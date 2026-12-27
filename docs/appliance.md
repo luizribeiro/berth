@@ -14,7 +14,7 @@ nix run .#appliance-vm              # one appliance, reached through a UDP port 
 nix run .#fleet-demo                # a home node, a relay and three appliances
 ```
 
-`appliance-vm` keeps its disk and the keys that it made in `$XDG_STATE_HOME/berth/appliance-vm` and
+`appliance-vm` keeps its disk and the keys that it made in `$XDG_STATE_HOME/roost/appliance-vm` and
 prints how to log in. `--fresh` starts over with an empty node, for which you first have to
 `roost logout appliance-vm`. `fleet-demo` prints commands to type, and deletes everything when it
 ends. With `--check` both test a temporary copy of themselves.
@@ -35,7 +35,7 @@ DHCP, on every wired network interface.
 ## Tell it who may use it
 
 A node without configuration is a fleet of its own that nobody can use. Its first configuration is a
-file in TOML, `berth.seed`, of at most 64 KiB. Everything later goes through the API.
+file in TOML, `roost.seed`, of at most 64 KiB. Everything later goes through the API.
 
 To start a fleet, name its administrators. The private keys never go near the node:
 
@@ -59,7 +59,7 @@ joinToken = "..."
 name = "cellar"
 ```
 
-`node` takes the same settings as `/etc/berth/node.toml` on any other host, except for `storageRoots`,
+`node` takes the same settings as `/etc/roost/node.toml` on any other host, except for `storageRoots`,
 `backupRoots`, `manifest` and `fleet.joinTokenFile`, because nobody can put files and directories into
 the appliance, or mount another disk there.
 Without `listen.iroh` the node only dials out, and is reached through the fleet's relay. With `0.0.0.0`
@@ -70,11 +70,11 @@ it, and nobody reaches the node in the meantime, not even through a relay.
 
 The node finds the seed in one of two places:
 
-- A partition or disk with the label `BERTH-SEED` and a FAT file system, with `berth.seed` in it. A
-  USB stick made with `mkfs.vfat -n BERTH-SEED` will do. Once the node is in a fleet, it overwrites and
+- A partition or disk with the label `ROOST-SEED` and a FAT file system, with `roost.seed` in it. A
+  USB stick made with `mkfs.vfat -n ROOST-SEED` will do. Once the node is in a fleet, it overwrites and
   deletes the file, if the medium can be written. A flash medium may keep an old copy all the same.
-- The systemd credential `berth.seed`, for a VM: `-fw_cfg
-  name=opt/io.systemd.credentials/berth.seed,file=berth.seed` in QEMU, or the same through SMBIOS.
+- The systemd credential `roost.seed`, for a VM: `-fw_cfg
+  name=opt/io.systemd.credentials/roost.seed,file=roost.seed` in QEMU, or the same through SMBIOS.
 
 A seed can be corrected, and applies again at the next start, until the node belongs to a fleet that
 somebody administers. From then on every seed is ignored, so a USB stick does not take a node over.
@@ -96,62 +96,22 @@ refused, and the command with which an administrator from the seed logs in:
 roost login --at ADDRESS --user alice --device-key laptop.pem --direct 192.0.2.10:7845
 ```
 
-## Update it
+## System images
 
-An update is a whole new system, which goes into the part of the disk that is free while the node
-works on. Only an authority of the fleet can sign one. This builds it and gives it to a node, from any
-machine where you are logged in:
-
-```sh
-nix build .#appliance-update --out-link update
-roost node update attic update --authority-key authority.pem
-```
-
-The node restarts, and with it all of its VMs, so update one node after the other. The others keep
-what was uploaded, as an image called `berth-appliance-...`, and need no second upload.
-
-The new system is on trial until roostd answers and shows its fleet and its VMs, and until the machine
-has an address again, if it had one before. If that does not happen within five minutes after roostd
-started, or ten minutes after the machine did, in two attempts, the node starts the system from before
-again. The same goes for one that does not get that far, or hangs. `roost node update` waits for the
-outcome and says which it was, and so does `roost node list --output json` under `os.lastChange`.
-
-To go back by hand, for example because the VMs do not run well on the new version:
-
-```sh
-roost node rollback attic
-```
-
-The VMs, keys and settings in `/var` are not part of this: they stay as they are, and an older roostd
-that cannot read what a newer one wrote does not get well, so the newer one comes back.
-
-What a node refuses, whatever roostd on it says:
-
-- A system that no trusted key signed. Those keys are the authorities that the fleet had when the node
-  got into it. A node never changes them later: when `roost fleet authority` replaces a key, the node
-  still trusts the old one, and takes no update from the new one until you install it again.
-- A system that was signed before the last one that it took. Nobody can bring an old version with
-  known holes back, except for the one that is still on the disk.
-- A system that is made of an older Roost or an older nixpkgs than the one that runs, also if it never
-  took an update and you once signed that system for another node. If you want it, say so with
-  `roost node update --older`. Such a signature is good for this one node. If you build the image in a
-  flake of your own, let it count too:
-
-  ```nix
-  berth.appliance.sources.mine = self.lastModified;
-  ```
-
-- Bytes other than the signed ones, and a system for which its disk has too little space. 1 GiB always
-  stays free. The system from before is still there after that, so you can go back to it.
+The appliance verifies the system image against the authority keys it received
+when it joined the fleet. Rotating fleet authorities leaves those keys unchanged.
+It checks the image contents, signature, age and available disk space before
+writing to the inactive system partition. Both system partitions share `/var`,
+including VM disks, keys and settings.
 
 ## What is on the disk
 
 | Partition              | Size             | Content                                         |
 | ---------------------- | ---------------- | ----------------------------------------------- |
-| `berth-esp`            | 512 MiB          | systemd-boot, and the kernel, initrd and command line in one file |
+| `roost-esp`            | 512 MiB          | systemd-boot, and the kernel, initrd and command line in one file |
 | `store-verity`,`store` | 24 MiB, 2 GiB    | the system, read-only, and the hashes of its blocks |
 | the same two again     | the same         | the version from before, or empty               |
-| `berth-var`            | the rest         | `/var`: the node's keys, its VMs and the journal |
+| `roost-var`            | the rest         | `/var`: the node's keys, its VMs and the journal |
 
 The root directory is in memory and becomes read-only during the start, and so is `/etc`. Only `/var`
 survives a restart. To reset a node, write the image again. The node then starts with an empty `/var`,

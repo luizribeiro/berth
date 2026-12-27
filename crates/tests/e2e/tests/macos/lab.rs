@@ -11,7 +11,7 @@ use tempfile::TempDir;
 #[path = "lab/tests.rs"]
 mod tests;
 
-const KEYS: [&str; 3] = ["BERTH_INSTANCE", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"];
+const KEYS: [&str; 3] = ["ROOST_INSTANCE", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"];
 
 pub(super) struct Lab {
     pub(super) home: PathBuf,
@@ -22,7 +22,7 @@ pub(super) struct Lab {
 
 impl Lab {
     pub(super) fn new(name: &str) -> Self {
-        Self::with_bundle(name, berth_e2e::bundle().canonicalize().unwrap())
+        Self::with_bundle(name, roost_e2e::bundle().canonicalize().unwrap())
     }
 
     pub(super) fn with_bundle(name: &str, bundle: PathBuf) -> Self {
@@ -38,17 +38,17 @@ impl Lab {
             .tempdir_in("/tmp")
             .unwrap();
         let home = scratch.path().to_owned();
-        let state = home.join("s/berth").join(name);
+        let state = home.join("s/roost").join(name);
         let mut env = BTreeMap::from([
             ("PATH".into(), "/usr/bin:/bin:/usr/sbin:/sbin".into()),
-            ("BERTH_INSTANCE".into(), name.into()),
+            ("ROOST_INSTANCE".into(), name.into()),
         ]);
         for (key, path) in [
             ("HOME", home.clone()),
             ("XDG_CONFIG_HOME", home.join("config")),
             ("XDG_STATE_HOME", home.join("s")),
             ("XDG_RUNTIME_DIR", home.join("r")),
-            ("BERTH_BUNDLE", bundle),
+            ("ROOST_BUNDLE", bundle),
         ] {
             env.insert(key.into(), path.to_str().unwrap().into());
         }
@@ -72,7 +72,7 @@ impl Lab {
         assert_eq!(self.home.join("s"), Path::new(&self.env["XDG_STATE_HOME"]));
         assert_eq!(
             self.state,
-            self.home.join("s/berth").join(&self.env["BERTH_INSTANCE"])
+            self.home.join("s/roost").join(&self.env["ROOST_INSTANCE"])
         );
         let home = self.home.canonicalize().unwrap();
         assert_eq!(
@@ -89,8 +89,8 @@ impl Lab {
 
     fn label(&self, path: &Path) -> String {
         let state = self.state.canonicalize().unwrap();
-        let id = berth_types::Blake3::of(state.as_os_str().as_encoded_bytes());
-        let prefix = format!("org.berth.vz.{id}");
+        let id = roost_types::Blake3::of(state.as_os_str().as_encoded_bytes());
+        let prefix = format!("org.roost.vz.{id}");
         if path == self.state.join("node.plist") {
             return prefix;
         }
@@ -118,7 +118,7 @@ impl Lab {
         let plist: Value = plist::from_bytes(&bytes).unwrap();
         assert_eq!(plist["Label"], label, "{path:?}");
         let settings = &plist["EnvironmentVariables"];
-        assert_eq!(settings["BERTH_MODE"], "user");
+        assert_eq!(settings["ROOST_MODE"], "user");
         for key in KEYS {
             assert_eq!(settings[key], self.env[key], "{path:?} {key}");
         }
@@ -226,7 +226,7 @@ impl Lab {
     pub(super) fn cleanup(&self, daemon: bool) {
         self.cleanup_with(daemon, &|args| self.launchctl(args), || {
             run(
-                self.command(bin("berthd"))
+                self.command(bin("roostd"))
                     .args(["user", "down", "--stop-vms"]),
                 None,
             );

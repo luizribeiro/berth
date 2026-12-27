@@ -13,7 +13,7 @@ def report(machine, since):
     # What a service printed last can reach the journal after systemd says that it is done.
     machine.succeed("journalctl --sync")
     said = machine.succeed(
-        f"journalctl --unit berth-converge --output cat --after-cursor {shlex.quote(since)}"
+        f"journalctl --unit roost-converge --output cat --after-cursor {shlex.quote(since)}"
     )
     print(said)
     headers = list(re.finditer(r"^ENTRY +PROJECT +(?=OUTCOME)", said, re.MULTILINE))
@@ -33,7 +33,7 @@ def switch(machine, base, name, works=True):
     command = f"{base}/specialisation/{name}/bin/switch-to-configuration test"
     if works:
         machine.succeed(command, timeout=900)
-        machine.succeed("systemctl is-active berth-converge")
+        machine.succeed("systemctl is-active roost-converge")
     else:
         machine.fail(command, timeout=900)
     return report(machine, since)

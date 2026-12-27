@@ -1,24 +1,24 @@
-# What the host of this virtual machine may do through berth-agent. Whatever is
-# absent is allowed, and a change counts at once. If berth-agent cannot use this
+# What the host of this virtual machine may do through roost-agent. Whatever is
+# absent is allowed, and a change counts at once. If roost-agent cannot use this
 # file, because of a mistake, because it is empty or because others than root may
 # write it, it allows nothing. If you delete the file, nothing is allowed until
-# you reload the service berth-agent, and then everything.
+# you reload the service roost-agent, and then everything.
 #
 # This does not protect the machine from whoever administers the host, who can
 # read and change its disks and memory.
 
-# Commands (berth vm exec).
+# Commands (roost vm exec).
 #[exec]
 #enable = false
 #users = ["deploy"]
 
-# Connections to ports on 127.0.0.1 (berth vm connect, berth vm ssh).
+# Connections to ports on 127.0.0.1 (roost vm connect, roost vm ssh).
 #[connect]
 #enable = false
 #ports = [22]
 
 # SSH keys, for one user of the host's choice, and the name of this machine.
-# After turning this off, reload the service berth-agent to remove the keys that
+# After turning this off, reload the service roost-agent to remove the keys that
 # are there.
 #[sshKeys]
 #enable = false

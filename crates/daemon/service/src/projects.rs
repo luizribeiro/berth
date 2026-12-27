@@ -3,10 +3,10 @@
 
 use std::collections::BTreeSet;
 
-use berth_api::{AskProject, Problem, ProblemCode, ProjectStep};
-use berth_auth::{Policy, PolicyKind};
-use berth_store::{Expect, Record, StoreError, Tx};
-use berth_types::{Millis, Name, UniqueName, UnixMillis};
+use roost_api::{AskProject, Problem, ProblemCode, ProjectStep};
+use roost_auth::{Policy, PolicyKind};
+use roost_store::{Expect, Record, StoreError, Tx};
+use roost_types::{Millis, Name, UniqueName, UnixMillis};
 use serde::{Deserialize, Serialize};
 
 use crate::Deps;
@@ -256,9 +256,9 @@ pub fn unknown(name: &Name) -> Problem {
 
 #[cfg(test)]
 mod tests {
-    use berth_auth::{PolicyKind, PolicyObject, PolicySpec, ProjectSpec};
-    use berth_store::Store;
-    use berth_types::{Blake3, Labels, ObjectId};
+    use roost_auth::{PolicyKind, PolicyObject, PolicySpec, ProjectSpec};
+    use roost_store::Store;
+    use roost_types::{Blake3, Labels, ObjectId};
 
     use super::*;
     use ProjectStep::{Close, Look, Open};
@@ -267,7 +267,7 @@ mod tests {
     fn rows_of_every_version_can_be_read() {
         use crate::moving::depart::Departure;
         use crate::moving::{Current, Issued, Journal, Release};
-        berth_forms::check_rows!(ClosedProject, Current, Issued, Journal, Release, Departure);
+        roost_forms::check_rows!(ClosedProject, Current, Issued, Journal, Release, Departure);
     }
 
     fn lab() -> Name {

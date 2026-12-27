@@ -17,10 +17,10 @@ pub const GUEST_HTTP_LIMITS: GuestHttpLimits = GuestHttpLimits {
 /// A request that carries one of these is refused. A trailing `*` matches any suffix.
 pub const REFUSED_HEADERS: &[&str] = &[
     "authorization",
-    "berth-manager",
-    "berth-on-behalf",
-    "berth-proof",
-    "berth-workload",
+    "roost-manager",
+    "roost-on-behalf",
+    "roost-proof",
+    "roost-workload",
     "forwarded",
     "origin",
     "sec-fetch-*",
@@ -93,9 +93,9 @@ mod tests {
     fn identity_and_proxy_headers_are_refused_in_any_case() {
         for name in [
             "Authorization",
-            "BERTH-PROOF",
-            "berth-on-behalf",
-            "Berth-Workload",
+            "ROOST-PROOF",
+            "roost-on-behalf",
+            "Roost-Workload",
             "X-Forwarded-For",
             "x-forwarded-",
             "Sec-Fetch-Site",
@@ -108,7 +108,7 @@ mod tests {
             "content-type",
             "x-forwarde",
             "viaduct",
-            "berth",
+            "roost",
             "",
         ] {
             assert!(!is_refused_header(name), "{name}");

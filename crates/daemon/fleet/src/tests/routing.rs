@@ -2,15 +2,15 @@
 
 use std::collections::BTreeMap;
 
-use berth_api::{
+use roost_api::{
     AskProject, JoinFleet, Method, Problem, ProblemCode, ProjectContents, ProjectStep,
 };
-use berth_auth::{
+use roost_auth::{
     ChannelPrincipal, PolicyObject, PolicySpec, Principal, ProjectSpec, RequestTarget, Target,
 };
-use berth_fleet_core::{ImageFacts, Origin, RosterOp};
-use berth_service::{FanoutCaller, ForwardReply, ForwardRequest};
-use berth_types::{Arch, ImageFormat, Labels, Sha256, UnixMillis, VmId, VmRef};
+use roost_fleet_core::{ImageFacts, Origin, RosterOp};
+use roost_service::{FanoutCaller, ForwardReply, ForwardRequest};
+use roost_types::{Arch, ImageFormat, Labels, Sha256, UnixMillis, VmId, VmRef};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 
@@ -19,7 +19,7 @@ use crate::records::FormerFleet;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_vm_is_found_from_every_node() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     let create = vm("web", 1024);
     world.nodes[2].fake.run(&create, &World::alice());
     let project = name("default");
@@ -35,7 +35,7 @@ async fn a_vm_is_found_from_every_node() {
     world.nodes[2].power_off();
     let away = fleet.locate(&by_name, &project).await.unwrap_err();
     assert_eq!(away.code, ProblemCode::Unreachable);
-    assert!(away.detail.contains("berth-3"), "{away:?}");
+    assert!(away.detail.contains("roost-3"), "{away:?}");
 
     // Somebody restored a copy of the database on another node.
     world.nodes[2].power_on();
@@ -47,7 +47,7 @@ async fn a_vm_is_found_from_every_node() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_name_that_two_nodes_have_says_nothing() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     let (one, other) = (vm("web", 1024), vm("web", 1024));
     world.nodes[1].fake.run(&one, &World::alice());
     let project = name("default");
@@ -79,7 +79,7 @@ async fn a_name_that_two_nodes_have_says_nothing() {
     let said = format!("{twice:?}");
     assert!(said.contains(&one.id.unwrap().to_string()), "{said}");
     assert!(
-        !said.contains(&other.id.unwrap().to_string()) && !said.contains("berth-3"),
+        !said.contains(&other.id.unwrap().to_string()) && !said.contains("roost-3"),
         "{said}"
     );
 
@@ -105,7 +105,7 @@ async fn a_name_that_two_nodes_have_says_nothing() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn every_node_says_what_it_has_in_a_project() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     for at in [0, 1, 2] {
         let create = vm(&format!("web-{at}"), 1024);
         world.nodes[at].fake.run(&create, &World::alice());
@@ -124,8 +124,8 @@ async fn every_node_says_what_it_has_in_a_project() {
         .collect();
     let one = ProjectContents { vms: 1, volumes: 0 };
     let expected = [
-        (name("berth-2"), Ok(one)),
-        (name("berth-3"), Err(ProblemCode::Unreachable)),
+        (name("roost-2"), Ok(one)),
+        (name("roost-3"), Err(ProblemCode::Unreachable)),
     ];
     assert_eq!(replies, expected.into());
 }
@@ -142,7 +142,7 @@ fn json(reply: ForwardReply) -> Value {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_request_goes_on_for_whoever_made_it() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     let request = ForwardRequest {
         node: world.nodes[1].id(),
         method: Method::Post,
@@ -173,7 +173,7 @@ async fn a_request_goes_on_for_whoever_made_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stream_goes_on_to_the_node_with_the_vm() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     let request = ForwardRequest {
         node: world.nodes[1].id(),
         method: Method::Get,
@@ -206,7 +206,7 @@ async fn a_stream_goes_on_to_the_node_with_the_vm() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_list_names_the_node_that_is_away() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     world.nodes[2].power_off();
     let entry = &world.nodes[0];
     let mut request = crate::peers::request(Method::Get, "/v1/vms", Default::default()).unwrap();
@@ -237,7 +237,7 @@ async fn a_list_names_the_node_that_is_away() {
         let names: Vec<_> = replies.iter().map(|reply| reply.name.as_str()).collect();
         assert_eq!(names.len(), 2);
         for reply in replies {
-            if reply.name == name("berth-3") {
+            if reply.name == name("roost-3") {
                 let problem = reply.reply.unwrap_err();
                 assert_eq!(problem.code, ProblemCode::Unreachable);
                 continue;
@@ -253,7 +253,7 @@ async fn a_list_names_the_node_that_is_away() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_image_comes_from_another_node() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     let facts = ImageFacts {
         digest: Sha256::of(b"content"),
         format: ImageFormat::Raw,
@@ -285,7 +285,7 @@ async fn an_image_comes_from_another_node() {
 /// and a manifest makes it a second time.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_joins_only_a_fleet_that_has_the_projects_of_its_vms() {
-    let world = World::new(&["berth-1", "berth-2"]).await;
+    let world = World::new(&["roost-1", "roost-2"]).await;
     world.claim(0).await.unwrap();
     let (home, node) = (&world.nodes[0], &world.nodes[1]);
     let own = node.roster().fleet_id();
@@ -321,7 +321,7 @@ async fn a_node_joins_only_a_fleet_that_has_the_projects_of_its_vms() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_joins_with_the_vms_that_it_has() {
-    let mut world = World::new(&["berth-1", "berth-2"]).await;
+    let mut world = World::new(&["roost-1", "roost-2"]).await;
     world.claim(0).await.unwrap();
     let own = world.nodes[1].roster().fleet_id();
     let create = vm("old", 512);

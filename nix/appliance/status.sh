@@ -15,11 +15,11 @@ screen() {
       if $fleet.claimed then "joined" else "nobody has claimed this node" end)",
     "System:     \(.status.version), image \(.status.os.imageVersion // "unknown"), verity \(
       .status.os.verity // "unknown")",
-    "Log in:     berth login --at \($address)"
+    "Log in:     roost login --at \($address)"
   ' "$ANSWERS" 2> /dev/null; then
     echo "Addresses:  $(addresses)"
-    echo "berthd:     $(systemctl show --property=ActiveState --value berthd.service)"
-    for unit in berth-seed berthd; do
+    echo "roostd:     $(systemctl show --property=ActiveState --value roostd.service)"
+    for unit in roost-seed roostd; do
       if [[ $(systemctl show --property=Result --value "$unit.service") != success ]]; then
         # What the program itself said, and not systemd about it.
         journalctl _SYSTEMD_UNIT="$unit.service" --boot --lines=1 --output=cat
@@ -33,7 +33,7 @@ while :; do
   now=$(screen)
   # A serial console is often a log, so it only gets what is new.
   if [[ $now != "$last" ]]; then
-    printf '\nberth appliance\n\n%s\n\n' "$now"
+    printf '\nroost appliance\n\n%s\n\n' "$now"
     last=$now
   fi
   sleep 5

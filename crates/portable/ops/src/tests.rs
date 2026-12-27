@@ -2,20 +2,20 @@
 
 use std::collections::BTreeMap;
 
-use berth_api::{Problem, ProblemCode};
-use berth_fleet_core::ImageFacts;
-use berth_privd_proto::{
+use proptest::prelude::*;
+use roost_api::{Problem, ProblemCode};
+use roost_fleet_core::ImageFacts;
+use roost_privd_proto::{
     ActiveState, BundleProgram, CoreRequest, ExitRecord, HostRefusal, HostReply, HostRequest,
     HostResult, LAUNCH_VERSION, LaunchLimits, LaunchProcess, LaunchStop, PoolId, ProcessRole,
     RefusalKind, RenderedLaunch, StorageRequest, UnitState, UnitVerb, VolumeOp, VolumeReply,
 };
-use berth_spec::ImageRef;
-use berth_types::{
+use roost_spec::ImageRef;
+use roost_types::{
     BackupId, Blake3, Generation, GiB, ImageFormat, Incarnation, MiB, Millis, RuntimeId, Sha256,
     UnixMillis, VmId, VolumeId,
 };
-use berth_vmm_proto::{Ack, BackendError, VmmCommand};
-use proptest::prelude::*;
+use roost_vmm_proto::{Ack, BackendError, VmmCommand};
 
 use crate::{
     Define, Effect, Errand, OwnVolume, Pause, Rendered, Saga, SagaIn, StepRecord, StepState, VmOp,
@@ -439,9 +439,9 @@ fn incarnation() -> Incarnation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fault {
     None,
-    /// berthd dies before the effect.
+    /// roostd dies before the effect.
     CrashBefore,
-    /// The effect happened, and berthd dies before it hears of it.
+    /// The effect happened, and roostd dies before it hears of it.
     CrashAfter,
     /// The effect is refused and changes nothing.
     Refuse,

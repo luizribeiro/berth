@@ -7,18 +7,18 @@ use std::{
 };
 
 use anyhow::{Context, anyhow, ensure};
-use berth_image_codec::abi_v1::{
+use roost_image_codec::abi_v1::{
     EXTERNAL_IMAGE, INVALID_ARGUMENT, INVALID_IMAGE, MAX_TRANSFER, QCOW2, RAW, UNSUPPORTED_FEATURE,
     WRONG_EXPECTED_SIZE, valid_virtual_size,
 };
-use berth_image_codec::{MAX_HEADER, worker_v1::ImportBudget};
+use roost_image_codec::{MAX_HEADER, worker_v1::ImportBudget};
 use sha2::{Digest, Sha256};
 use wasmi::{
     Caller, CompilationMode, Config, Engine, Error, Extern, Linker, Memory, Module, Store,
     StoreLimits, StoreLimitsBuilder, TrapCode, TypedFunc,
 };
 
-const ABI: &str = "berth_image_v1";
+const ABI: &str = "roost_image_v1";
 const PAGE_BYTES: usize = 64 << 10;
 const INSPECT_SPAN: u64 = MAX_HEADER as u64;
 const MAX_MODULE_BYTES: usize = 4 << 20;
@@ -411,8 +411,8 @@ mod tests {
     fn module(inspect: &str, expand: &str, extra: &str) -> Vec<u8> {
         wat::parse_str(format!(
             "(module
-                (import \"berth_image_v1\" \"read_at\" (func $read (param i64 i32 i32)))
-                (import \"berth_image_v1\" \"emit\" (func $emit (param i32 i32)))
+                (import \"roost_image_v1\" \"read_at\" (func $read (param i64 i32 i32)))
+                (import \"roost_image_v1\" \"emit\" (func $emit (param i32 i32)))
                 (memory (export \"memory\") 1)
                 (func (export \"inspect_v1\") (param i32 i64) (result i64) {inspect})
                 (func (export \"expand_qcow2_v1\") (param i64 i64) (result i32) {expand})
@@ -532,8 +532,8 @@ mod tests {
 
         let bytes = wat::parse_str(
             "(module
-                (import \"berth_image_v1\" \"read_at\" (func (param i32 i32 i32)))
-                (import \"berth_image_v1\" \"emit\" (func (param i32 i32)))
+                (import \"roost_image_v1\" \"read_at\" (func (param i32 i32 i32)))
+                (import \"roost_image_v1\" \"emit\" (func (param i32 i32)))
                 (memory (export \"memory\") 1)
                 (func (export \"inspect_v1\") (param i32 i64) (result i64) i64.const 1)
                 (func (export \"expand_qcow2_v1\") (param i64 i64) (result i32) i32.const 0))",
@@ -616,5 +616,5 @@ mod tests {
     }
 }
 
-#[cfg(all(test, berth_image_worker_guest))]
+#[cfg(all(test, roost_image_worker_guest))]
 mod guest_tests;

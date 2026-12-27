@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use berth_auth::GuestExposure;
+use roost_auth::GuestExposure;
 use schemars::{Schema, SchemaGenerator, generate::SchemaSettings};
 use serde_json::{Map, Value, json};
 
@@ -12,7 +12,7 @@ use crate::{
 static DOCUMENT: LazyLock<Value> = LazyLock::new(assemble);
 
 /// The OpenAPI 3.1 document, assembled from [`OPS`]. What an operation requires is in extensions
-/// that start with `x-berth-`.
+/// that start with `x-roost-`.
 ///
 /// Assembling it takes milliseconds, and roostd answers with it to whoever asks.
 pub fn openapi() -> &'static Value {
@@ -74,15 +74,15 @@ fn operation(op: &OpSpec, generator: &mut SchemaGenerator) -> Value {
             op.success.to_string(): response(op, generator),
             "default": { "$ref": "#/components/responses/Problem" },
         },
-        "x-berth-auth": auth(op),
-        "x-berth-privilege": op.privilege,
-        "x-berth-target": op.target,
-        "x-berth-guest": match op.guest {
+        "x-roost-auth": auth(op),
+        "x-roost-privilege": op.privilege,
+        "x-roost-target": op.target,
+        "x-roost-guest": match op.guest {
             GuestExposure::Never => "never",
             GuestExposure::SelfOnly => "self",
             GuestExposure::Granted => "granted",
         },
-        "x-berth-runs-on": match op.scope {
+        "x-roost-runs-on": match op.scope {
             OpScope::Local => "any",
             OpScope::Home => "home",
             OpScope::Host => "host",
@@ -92,10 +92,10 @@ fn operation(op: &OpSpec, generator: &mut SchemaGenerator) -> Value {
     });
     let uses: Vec<_> = op.reads().iter().chain(op.uses).copied().collect();
     if !uses.is_empty() {
-        operation["x-berth-uses"] = json!(uses);
+        operation["x-roost-uses"] = json!(uses);
     }
     if let Some((target, privilege)) = op.alternate {
-        operation["x-berth-alternate"] = json!({ "target": target, "privilege": privilege });
+        operation["x-roost-alternate"] = json!({ "target": target, "privilege": privilege });
     }
     if op.auth == AuthKind::Public {
         operation["security"] = json!([]);

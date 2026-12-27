@@ -1,10 +1,10 @@
 //! Every route of the API. A route that is not here does not exist.
 
-use berth_auth::{
+use roost_auth::{
     AclSpec, DeviceSpec, FleetSettings, GrantSpec, GroupSpec, GuestExposure, Privilege,
     ProjectSpec, RoleSpec, Signed, TargetKind, TokenSpec, UserSpec,
 };
-use berth_fleet_core::{
+use roost_fleet_core::{
     CommitReply, OutcomeReply, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, VmRecord,
 };
 use serde_json::Value;

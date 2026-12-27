@@ -4,7 +4,7 @@ use std::{
     path::Path,
 };
 
-use berth_types::{GuestProcess, ProcessSnapshot};
+use roost_types::{GuestProcess, ProcessSnapshot};
 use rustix::{
     fs::{Mode, OFlags, openat},
     param::{clock_ticks_per_second, page_size},

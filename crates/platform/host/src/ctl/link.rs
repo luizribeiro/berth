@@ -1,6 +1,6 @@
 use std::{io, sync::Arc};
 
-use berth_vmm_proto::{
+use roost_vmm_proto::{
     Decoded, FrameDecoder, FrameError, HEADER_LEN, Header, Message, ToBackend, encode,
 };
 use rustix::net::{SendFlags, send};
@@ -24,7 +24,7 @@ pub enum LinkError {
 }
 
 /// The first message of a client, and nothing of what follows it, which may be no message at all.
-/// `None` for one that only a newer release knows. Only for the side of the proxy, because berthd may
+/// `None` for one that only a newer release knows. Only for the side of the proxy, because roostd may
 /// never read from a socket like this.
 pub async fn read_first(client: &mut UnixStream) -> Result<Option<ToBackend>, LinkError> {
     let mut header = [0; HEADER_LEN];

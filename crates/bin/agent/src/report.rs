@@ -1,8 +1,8 @@
 use std::{fs, path::Path};
 
-use berth_agent_proto::{AgentHello, GuestReport, NicReport, PROTO};
-use berth_types::{Arch, MiB};
 use nix::ifaddrs::getifaddrs;
+use roost_agent_proto::{AgentHello, GuestReport, NicReport, PROTO};
+use roost_types::{Arch, MiB};
 
 use crate::login::default_user;
 

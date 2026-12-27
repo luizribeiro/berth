@@ -1,5 +1,5 @@
 [package]
-name = "berth-access"
+name = "roost-access"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,13 +9,13 @@ description = "Projects, users, roles, tokens, devices and the audit log"
 
 [dependencies]
 async-trait.workspace = true
-berth-api.workspace = true
-berth-auth.workspace = true
-berth-fleet-core.workspace = true
-berth-privd-proto.workspace = true
-berth-service.workspace = true
-berth-store.workspace = true
-berth-types.workspace = true
+roost-api.workspace = true
+roost-auth.workspace = true
+roost-fleet-core.workspace = true
+roost-privd-proto.workspace = true
+roost-service.workspace = true
+roost-store.workspace = true
+roost-types.workspace = true
 futures-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -25,10 +25,10 @@ rand.workspace = true
 rustix = { workspace = true, features = ["process"] }
 
 [dev-dependencies]
-berth-host.workspace = true
-berth-hostfx.workspace = true
-berth-service = { workspace = true, features = ["testing"] }
-berth-store = { workspace = true, features = ["testing"] }
+roost-host.workspace = true
+roost-hostfx.workspace = true
+roost-service = { workspace = true, features = ["testing"] }
+roost-store = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 

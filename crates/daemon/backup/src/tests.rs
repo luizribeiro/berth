@@ -11,27 +11,27 @@ use std::{
     },
 };
 
-use berth_age::{Key, Recipients};
-use berth_api::{Backup, BackupAccess, BackupOrigin, OPS, OpenedBackup, Problem, ProblemCode};
-use berth_archive::pretend::Pretend;
-use berth_auth::{
+use roost_age::{Key, Recipients};
+use roost_api::{Backup, BackupAccess, BackupOrigin, OPS, OpenedBackup, Problem, ProblemCode};
+use roost_archive::pretend::Pretend;
+use roost_auth::{
     AccessRequest, AuthContext, GuestExposure, Permit, PolicyKind, PolicySpec, Principal,
     ProjectSpec, SoftwareKey, authorize,
 };
-use berth_backup_core::{
+use roost_backup_core::{
     BackedUpVm, EfiStore, KeyLabel, Manifest, NVRAM, PieceList, SavedIdentity,
 };
-use berth_fleet_core::{BackupKey, RosterOp};
-use berth_host::{FakeEffects, HostEffects};
-use berth_hostfx::{Env, Paths};
-use berth_privd_proto::{CoreRequest, HostMode, HostRequest, PoolId, StorageRequest, VolumeOp};
-use berth_service::{
+use roost_fleet_core::{BackupKey, RosterOp};
+use roost_host::{FakeEffects, HostEffects};
+use roost_hostfx::{Env, Paths};
+use roost_privd_proto::{CoreRequest, HostMode, HostRequest, PoolId, StorageRequest, VolumeOp};
+use roost_service::{
     Backend, BackupService, Clock, Deps, DiskToTake, FillVolumes, FleetService, Late, NodeConfig,
     NodeIdentity, SomeServices, TakeBackup, WantedBackup, testing::TestFleet,
 };
-use berth_spec::VmSpec;
-use berth_store::Store;
-use berth_types::{
+use roost_spec::VmSpec;
+use roost_store::Store;
+use roost_types::{
     BackupId, BackupRoot, Bytes64, GiB, HowTaken, Labels, Millis, Name, NodeId, Origins, Sha256,
     UniqueName, UnixMillis, VmId, VolumeId,
 };
@@ -125,7 +125,7 @@ impl Node {
             backup_roots: [(name("vault"), root)].into(),
             ..NodeConfig::default()
         };
-        let key = berth_auth::Signer::public(&signer);
+        let key = roost_auth::Signer::public(&signer);
         let deps = Deps {
             store: Store::in_memory().unwrap(),
             host: host.clone(),
@@ -239,7 +239,7 @@ impl Node {
             labels: Labels::default(),
             spec: VmSpec::default(),
             origins: Origins::default(),
-            has: berth_caps::Granted::default(),
+            has: roost_caps::Granted::default(),
             identity: SavedIdentity {
                 smbios_uuid: "8a1b1ea2-3a57-4a39-a4c1-5d3f4b7b2d10".parse().unwrap(),
                 vmgenid: "0f8fad5b-d9cb-469f-a165-70867728950e".parse().unwrap(),
@@ -645,7 +645,7 @@ async fn a_damaged_or_missing_piece_is_noticed_before_the_backup_counts() {
     assert_eq!(gone.code, ProblemCode::NotFound);
 }
 
-fn fleet(node: &Node) -> berth_types::FleetId {
+fn fleet(node: &Node) -> roost_types::FleetId {
     node.fleet.roster().fleet_id()
 }
 
@@ -722,7 +722,7 @@ async fn a_large_receipt_number_cannot_prevent_the_next_backup() {
     let node = Node::new().await;
     node.back_up().await;
     let file = find(&node.vault(), "received.json");
-    let mut receipt: berth_backup_core::Received =
+    let mut receipt: roost_backup_core::Received =
         serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     receipt.number = u64::MAX;
     fs::write(file, serde_json::to_vec(&receipt).unwrap()).unwrap();
@@ -735,7 +735,7 @@ async fn an_efi_store_must_match_the_firmware_that_was_pinned_for_backup() {
     let mut node = Node::new().await;
     node.expected_efi = Some(EfiStore::Vz);
     node.volume(node.nvram)
-        .set_len(berth_types::ARM_VIRT_FLASH_BANK_BYTES)
+        .set_len(roost_types::ARM_VIRT_FLASH_BANK_BYTES)
         .unwrap();
     let refused = node.take().await.unwrap_err();
     assert!(
@@ -750,7 +750,7 @@ async fn an_efi_store_must_match_the_firmware_that_was_pinned_for_backup() {
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread")]
 async fn qemu_requires_a_matching_signed_layout_before_accepting_the_key() {
-    use berth_types::Arch;
+    use roost_types::Arch;
     for (arch, source, size, compatible) in [
         (Arch::X86_64, None, 540_672, true),
         (Arch::X86_64, None, 128 << 10, false),
@@ -795,7 +795,7 @@ async fn qemu_requires_a_matching_signed_layout_before_accepting_the_key() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires age >= 1.3, openssl, jq, zstd and GNU coreutils"]
 async fn the_trusted_helper_recovers_every_signed_firmware_layout() {
-    use berth_backup_core::{MANIFEST, SCRIPT};
+    use roost_backup_core::{MANIFEST, SCRIPT};
     for efi in [EfiStore::Ovmf, EfiStore::ArmVirt, EfiStore::Vz] {
         let mut node = Node::new().await;
         node.expected_efi = Some(efi);
@@ -835,8 +835,8 @@ async fn the_trusted_helper_recovers_every_signed_firmware_layout() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_mac_requires_signed_complete_raw_disks_and_known_efi_even_with_force() {
-    use berth_backup_core::{LeftOut, list_file};
-    use berth_types::VZ_EFI_VARIABLE_STORE_BYTES;
+    use roost_backup_core::{LeftOut, list_file};
+    use roost_types::VZ_EFI_VARIABLE_STORE_BYTES;
 
     let mut node = Node::new().await;
     node.expected_efi = Some(EfiStore::Vz);
@@ -910,7 +910,7 @@ async fn a_mac_cannot_restore_from_a_peer_in_the_same_fleet() {
     let mut node = Node::new().await;
     let backup = node.back_up().await;
     node.deps.node.id = node.fleet.add_node("cellar", 7);
-    node.deps.node.signer = Arc::new(berth_service::testing::key(7));
+    node.deps.node.signer = Arc::new(roost_service::testing::key(7));
     node.service = crate::new(node.deps.clone());
     let opened = node.open(backup).await.unwrap();
     assert_eq!(opened.backup.origin, BackupOrigin::Member);
@@ -1116,7 +1116,7 @@ async fn whoever_looks_at_the_disk_may_leave_files_there() {
     node.assert_same(&node.restore(second).await.unwrap());
 }
 
-/// Nobody could remove it, because the disk was gone or berthd was killed.
+/// Nobody could remove it, because the disk was gone or roostd was killed.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_first_backup_that_was_never_finished_does_not_harm_the_next_one() {
     let node = Node::new().await;
@@ -1196,7 +1196,7 @@ async fn a_store_that_is_gone_is_not_an_empty_one() {
     assert!(problems[0].contains("not mounted"), "{problems:?}");
 
     // Somebody has bought a new disk.
-    fs::write(vault.join("format"), "berth backup store 1\n").unwrap();
+    fs::write(vault.join("format"), "roost backup store 1\n").unwrap();
     let again = node.back_up().await;
     node.assert_same(&node.restore(again).await.unwrap());
 }
@@ -1207,7 +1207,7 @@ async fn an_attempt_that_failed_leaves_nothing_behind() {
     let first = node.back_up().await;
     let before = files(&node.vault());
     node.write("root", 3 * MIB, 9);
-    // berthd was killed before it could give up.
+    // roostd was killed before it could give up.
     node.take().await.unwrap();
     assert!(files(&node.vault()).len() > before.len());
     let next = node.back_up().await;

@@ -7,8 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use berth_privd_proto::{ActiveState, ArchiveKind, VolumeFormat};
-use berth_types::VmId;
+use roost_privd_proto::{ActiveState, ArchiveKind, VolumeFormat};
+use roost_types::VmId;
 use rustix::process::geteuid;
 
 use super::{Job, Launchd, call, check};
@@ -90,7 +90,7 @@ impl Launchd {
                     .vm_state(&task.vm())
                     .join(format!("{}.log", task.file()));
                 return Err(HostError::Program {
-                    program: "berth-archive".into(),
+                    program: "roost-archive".into(),
                     detail: format!(
                         "no ready socket for {}, see {}",
                         self.label(task),

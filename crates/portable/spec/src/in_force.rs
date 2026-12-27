@@ -2,7 +2,7 @@
 
 use std::{convert::Infallible, ops::ControlFlow};
 
-use berth_types::{FieldOrigin, Origins, SettingOrigin};
+use roost_types::{FieldOrigin, Origins, SettingOrigin};
 use serde_json::Value;
 
 use crate::{
@@ -65,7 +65,7 @@ pub fn in_force(levels: &[Level<'_>]) -> Vec<InForce> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use berth_types::{
+    use roost_types::{
         AgentDefaults, AgentInstall, AgentLimits, CutBy, GiB, MiB, PerNodeLimits, SettingLimits,
         StopDefaults, VmDefaults, VmLimits,
     };

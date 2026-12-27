@@ -6,15 +6,15 @@ use std::{
 };
 
 use async_trait::async_trait;
-use berth_hostfx::{
+use roost_hostfx::{
     Bundle, Executor, HostError, MemoryUnits, Paths, StartRecord, UnitKind, current_launch,
     prepare_runtime, prepare_user, read_start, write_exit, write_start,
 };
-use berth_privd_proto::{
+use roost_privd_proto::{
     ActiveState, ArchiveKind, CoreRequest, ExitRecord, HostRefusal, HostReply, HostRequest,
     HostResult, StopStep, UnitVerb,
 };
-use berth_types::{Arch, Incarnation, MiB, Millis, UnixMillis, VmId};
+use roost_types::{Arch, Incarnation, MiB, Millis, UnixMillis, VmId};
 use tokio::{net::UnixStream, sync::mpsc};
 use zeroize::Zeroizing;
 
@@ -47,7 +47,7 @@ struct State {
     archive_tasks: BTreeMap<VmId, Arc<tokio::sync::Mutex<()>>>,
 }
 
-/// Plays berth-archive.
+/// Plays roost-archive.
 pub trait Archiver: Send + Sync {
     /// Reads or writes the disks of a VM, on a thread of its own.
     fn serve(
@@ -160,7 +160,7 @@ impl FakeEffects {
         write_exit(self.paths(), vm, &record)
     }
 
-    /// What berth-launch and berth-vmctl do in the units.
+    /// What roost-launch and roost-vmctl do in the units.
     fn play_units(&self, vm: &VmId, verb: UnitVerb, was_running: bool) -> Result<(), HostError> {
         match verb {
             UnitVerb::Start if !was_running => {
@@ -198,7 +198,7 @@ impl FakeEffects {
     }
 
     fn is_running(&self, vm: &VmId) -> Result<bool, HostError> {
-        use berth_hostfx::UnitManager;
+        use roost_hostfx::UnitManager;
         let unit = UnitKind::Vmm.name(self.paths(), vm);
         let units = self.executor().units().states(&unit)?;
         Ok(units.iter().any(|unit| !unit.active.is_down()))
@@ -307,8 +307,8 @@ impl HostEffects for FakeEffects {
 mod tests {
     use std::path::Path;
 
-    use berth_privd_proto::{HostMode, RefusalKind, UnitState};
-    use berth_types::{Generation, OperationId};
+    use roost_privd_proto::{HostMode, RefusalKind, UnitState};
+    use roost_types::{Generation, OperationId};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;

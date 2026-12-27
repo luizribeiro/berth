@@ -63,7 +63,7 @@ directory=$1 self=$2 setup=$3
 shift 3
 mount --bind "$directory/resolv.conf" "$(readlink -f /etc/resolv.conf)"
 
-BERTH_CONFORMANCE_SERVE=outside unshare --net "$self" "$directory/outside" &
+ROOST_CONFORMANCE_SERVE=outside unshare --net "$self" "$directory/outside" &
 outside=$!
 while [ "$(readlink /proc/$outside/ns/net)" = "$(readlink /proc/self/ns/net)" ]; do sleep 0.05; done
 outside() { nsenter --net=/proc/$outside/ns/net "$@"; }
@@ -91,7 +91,7 @@ ip route add default via 192.168.7.1
 ip route add default via 2001:db8:7::1 dev uplink
 eval "$setup"
 
-BERTH_CONFORMANCE_SERVE=inside "$self" "$directory/inside" &
+ROOST_CONFORMANCE_SERVE=inside "$self" "$directory/inside" &
 until [ -e "$directory/inside" ] && [ -e "$directory/outside" ]; do sleep 0.05; done
 # As in user mode. Newer versions of passt cannot give up being root in a namespace with one account.
 program() { unshare --user --map-user=1000 --map-group=1000 "$@" >&2 & }
@@ -104,7 +104,7 @@ done
 
 /// Set for a process that is the services of the host, or of everybody outside of it. Its argument is
 /// the file that says that they are there. Or it calls a service itself, once.
-const SERVE: &str = "BERTH_CONFORMANCE_SERVE";
+const SERVE: &str = "ROOST_CONFORMANCE_SERVE";
 
 /// The addresses outside, with the length of the network's part.
 const OUTSIDE: [(IpAddr, u8); 12] = [
@@ -214,7 +214,7 @@ pub struct Host {
 /// What is particular about a host.
 pub struct Setup<'a> {
     pub resolvers: &'a [IpAddr],
-    /// Commands for its shell, before anything of berth starts.
+    /// Commands for its shell, before anything of roost starts.
     pub changes: &'a str,
 }
 
@@ -231,7 +231,7 @@ impl Default for Setup<'_> {
 impl Host {
     /// A host that runs `program`.
     pub fn start(setup: &Setup, program: &Command) -> anyhow::Result<Self> {
-        let directory = tempfile::Builder::new().prefix("berth-test-").tempdir()?;
+        let directory = tempfile::Builder::new().prefix("roost-test-").tempdir()?;
         let servers = setup.resolvers.iter();
         let servers = servers.map(|address| format!("nameserver {address}\n"));
         let resolv_conf = format!("search home.example\n{}", servers.collect::<String>());

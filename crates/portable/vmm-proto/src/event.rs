@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-use berth_caps::{CapSet, known};
-use berth_types::{DeviceSlot, GuestReport, Incarnation, MachineType, SemVer};
+use roost_caps::{CapSet, known};
+use roost_types::{DeviceSlot, GuestReport, Incarnation, MachineType, SemVer};
 use serde::{Deserialize, Serialize};
 
 use crate::{MAX_AGENT_TEXT, RunState, StopCause, StopMode, StreamId, clean, wire};

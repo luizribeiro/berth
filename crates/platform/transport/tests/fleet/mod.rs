@@ -6,16 +6,16 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use berth_auth::{
+use roost_auth::{
     PolicyKind, PolicyObject, PolicySpec, Signed, Signer as _, SignerId, SoftwareKey, UserSpec,
 };
-use berth_fleet_core::{
+use roost_fleet_core::{
     Assurance, ChainStore, Genesis, HelloAudience, HelloSigner, InviteGrant, InviteKind,
     KeyBinding, KeyEvidence, KeyGrant, KeyOwner, NodeAddr, NodeRecord, Origin, PeerHello,
     RelayRecord, Removed, Roster, RosterOp, Tombstone,
 };
-use berth_transport::{HelloSource, RosterAdmission};
-use berth_types::{
+use roost_transport::{HelloSource, RosterAdmission};
+use roost_types::{
     Arch, DeviceId, FleetId, Generation, Labels, Millis, Name, NodeId, UniqueName, UnixMillis,
 };
 
@@ -156,7 +156,7 @@ impl Fleet {
             pools: [].into(),
             explicit_only: false,
         };
-        let accept = berth_fleet_core::InviteAccept {
+        let accept = roost_fleet_core::InviteAccept {
             invite: InviteGrant::id_of(&key(once).public()),
             name: record.name.clone(),
             sign_key: record.sign_key,

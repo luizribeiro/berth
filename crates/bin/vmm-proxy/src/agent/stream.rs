@@ -5,9 +5,9 @@ use std::{
     time::Duration,
 };
 
-use berth_agent_proto::{FrameKind, StreamAnswer, StreamControl, StreamOpen, encode};
-use berth_types::StreamChannel;
-use berth_vmm_proto::{
+use roost_agent_proto::{FrameKind, StreamAnswer, StreamControl, StreamOpen, encode};
+use roost_types::StreamChannel;
+use roost_vmm_proto::{
     AgentRefusal, BackendError, CloseReason, ExecDecoder, MAX_EXEC_PAYLOAD, StreamKind, encode_exec,
 };
 use tokio::{
@@ -24,9 +24,9 @@ use super::wire::{Frames, WireError, refused, send};
 use crate::sockets::{DialError, Offered, VsockPort, abandoned, drain};
 
 const PIECE: usize = 16 << 10;
-/// For the agent to say whether there will be a stream. Less than berthd waits for this process.
+/// For the agent to say whether there will be a stream. Less than roostd waits for this process.
 const OPEN_TIME: Duration = Duration::from_secs(5);
-/// How long berthd may take to read the last output of a command.
+/// How long roostd may take to read the last output of a command.
 const LAST_READ: Duration = Duration::from_secs(30);
 
 /// Opens an exec or connect stream. The future carries its bytes once its client comes, and must run
@@ -112,12 +112,12 @@ fn state_of(host: &UnixStream) -> Result<OwnedFd, CloseReason> {
     state.map_err(|error| CloseReason::Io(error.to_string()))
 }
 
-/// berthd closed its end.
+/// roostd closed its end.
 fn host_lost(_: io::Error) -> CloseReason {
     CloseReason::Requested
 }
 
-/// Ends with the command, or when berthd hangs up, which ends the command.
+/// Ends with the command, or when roostd hangs up, which ends the command.
 async fn exec(guest: Guest, host: UnixStream) -> Result<(), CloseReason> {
     let Guest { frames, writer } = guest;
     let host_state = state_of(&host)?;
@@ -128,7 +128,7 @@ async fn exec(guest: Guest, host: UnixStream) -> Result<(), CloseReason> {
         () = abandoned(&host_state, pending()) => return Err(CloseReason::Requested),
     }
     to_host.shutdown().await.map_err(host_lost)?;
-    // Closing with something unread would cut off what berthd has not read yet.
+    // Closing with something unread would cut off what roostd has not read yet.
     let _ = timeout(LAST_READ, drain(&mut from_host)).await;
     Ok(())
 }
@@ -194,9 +194,9 @@ async fn input(host: &mut OwnedReadHalf, mut guest: OwnedWriteHalf) -> Result<()
                         | StreamControl::StdinEof),
                     ) => encode(FrameKind::Json, &json(&control)?),
                     Ok(StreamControl::Unknown) => continue,
-                    _ => return Err(broken("berthd sent an unknown control message")),
+                    _ => return Err(broken("roostd sent an unknown control message")),
                 },
-                _ => return Err(broken("berthd sent output")),
+                _ => return Err(broken("roostd sent output")),
             };
             let frame = frame.map_err(|error| broken(&error.to_string()))?;
             guest
@@ -267,10 +267,10 @@ async fn connect(guest: Guest, host: UnixStream) -> Result<(), CloseReason> {
 
 #[cfg(test)]
 mod tests {
-    use berth_agent_proto::{AgentError, AgentErrorCode, encode_message};
-    use berth_types::{ExecRequest, PtySize};
-    use berth_vmm_proto::MAX_AGENT_TEXT;
     use proptest::{collection::vec, prelude::*, test_runner::TestRunner};
+    use roost_agent_proto::{AgentError, AgentErrorCode, encode_message};
+    use roost_types::{ExecRequest, PtySize};
+    use roost_vmm_proto::MAX_AGENT_TEXT;
 
     use super::*;
     use crate::sockets::offer;
@@ -318,7 +318,7 @@ mod tests {
         })
     }
 
-    /// Whatever the guest sends, the stream ends, and berthd gets nothing that it cannot read.
+    /// Whatever the guest sends, the stream ends, and roostd gets nothing that it cannot read.
     async fn attack(bytes: &[u8], request: StreamOpen) {
         let is_exec = matches!(request, StreamOpen::Exec(_));
         let (ours, mut guest) = UnixStream::pair().unwrap();
@@ -362,7 +362,7 @@ mod tests {
         while let Some(frame) = decoder.take().unwrap() {
             length += encode_exec(frame.channel, &frame.payload).unwrap().len();
             match StreamChannel::from_byte(frame.channel).unwrap() {
-                StreamChannel::Stdin => panic!("input for berthd"),
+                StreamChannel::Stdin => panic!("input for roostd"),
                 StreamChannel::Stdout | StreamChannel::Stderr => {}
                 StreamChannel::Control => assert!(matches!(
                     serde_json::from_slice(&frame.payload).unwrap(),

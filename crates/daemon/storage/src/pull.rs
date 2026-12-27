@@ -6,11 +6,11 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use berth_api::{ImageState, Kind, Problem, ProblemCode};
-use berth_fleet_core::ImageFacts;
-use berth_privd_proto::PoolId;
-use berth_store::{Expect, Version};
-use berth_types::{Name, Sha256};
+use roost_api::{ImageState, Kind, Problem, ProblemCode};
+use roost_fleet_core::ImageFacts;
+use roost_privd_proto::PoolId;
+use roost_store::{Expect, Version};
+use roost_types::{Name, Sha256};
 use tokio::sync::watch;
 
 use crate::{
@@ -45,7 +45,7 @@ enum PullOutcome {
 }
 
 // A terminal diagnostic is useful to a polling client, even when the name must
-// remain eligible for recovery on the next start of berthd.
+// remain eligible for recovery on the next start of roostd.
 const RECENT_FAILURES: usize = 128;
 
 impl PullState {
@@ -278,7 +278,7 @@ impl Storage {
         }
     }
 
-    /// Goes on with the downloads that the last berthd did not finish.
+    /// Goes on with the downloads that the last roostd did not finish.
     pub async fn resume_images(self: &Arc<Self>) -> Result<(), Problem> {
         for row in self.image_rows().await?.into_iter().map(|row| row.record) {
             if !row.proven && row.failure.is_none() && row.spec.url.is_some() {

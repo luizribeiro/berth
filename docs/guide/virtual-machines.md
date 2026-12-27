@@ -111,7 +111,7 @@ roost vm resume builds
 roost -o json vm show builds
 ```
 
-The same `status.incarnation` before and after means you're back in the same run. Resume before asking for a graceful stop. If the guest paused on its own, check `vm show` for a disk fault or guest sleep first. If the host can't confirm the current run, wait for control to return. After a runtime upgrade, a node can advertise pause while an already running VM still uses an older proxy. Stop and start the VM to pick up the new proxy.
+The same `status.incarnation` before and after means you're back in the same run. Resume before asking for a graceful stop. If the guest paused on its own, check `vm show` for a disk fault or guest sleep first. If the host can't confirm the current run, wait for control to return. A running VM keeps the proxy it started with until it stops.
 
 ## Clone a stopped VM
 

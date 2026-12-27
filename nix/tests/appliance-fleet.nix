@@ -1,9 +1,9 @@
 # Three appliances that find their fleet with nothing but an invite in their seed, and a laptop that
 # uses them.
-{ pkgs, berth }:
+{ pkgs, roost }:
 let
   inherit (pkgs) lib;
-  image = berth.packages.appliance-image-test;
+  image = roost.packages.appliance-image-test;
   inherit ((image.variant [ { system.image.version = "0.2.0"; } ])) update;
   relayPort = 3340;
   settings = pkgs.writeText "settings.json" (
@@ -25,15 +25,15 @@ let
   };
 in
 {
-  name = "berth-appliance-fleet";
+  name = "roost-appliance-fleet";
 
   nodes = {
     home = {
       imports = [
-        berth.nixosModules.berth
-        (import ./lib/programs.nix { inherit pkgs berth; })
+        roost.nixosModules.roost
+        (import ./lib/programs.nix { inherit pkgs roost; })
       ];
-      services.berth = {
+      services.roost = {
         enable = true;
         openFirewall = true;
         node = {
@@ -68,7 +68,7 @@ in
     };
 
     laptop = {
-      environment.systemPackages = [ berth.packages.berth ];
+      environment.systemPackages = [ roost.packages.roost ];
       virtualisation.memorySize = 512;
     };
 
@@ -90,7 +90,7 @@ in
 
 
       def remote(*args):
-          return berth(laptop, "--relay-only", *args)
+          return roost(laptop, "--relay-only", *args)
 
 
       def status(name):
@@ -106,27 +106,27 @@ in
       with subtest("a home node with a relay, and a laptop"):
           home.start()
           laptop.start()
-          home.wait_for_unit("berthd.service")
-          home.wait_until_succeeds("berth whoami")
-          home.succeed("berth fleet init --user alice --device console")
-          home.succeed("berth node settings home --file ${settings}")
+          home.wait_for_unit("roostd.service")
+          home.wait_until_succeeds("roost whoami")
+          home.succeed("roost fleet init --user alice --device console")
+          home.succeed("roost node settings home --file ${settings}")
           home.wait_for_open_port(${toString relayPort})
           home.succeed(
-              "berth fleet relay set lab --node home --url http://home:${toString relayPort}"
+              "roost fleet relay set lab --node home --url http://home:${toString relayPort}"
               " --host-hint ${nodes.home.networking.primaryIPAddress}"
           )
-          home.succeed("berth image import guest ${import ./lib/guest.nix { inherit pkgs; }}")
-          token = berth(home, "fleet", "invite", "device", "--user", "alice")["token"]
+          home.succeed("roost image import guest ${import ./lib/guest.nix { inherit pkgs; }}")
+          token = roost(home, "fleet", "invite", "device", "--user", "alice")["token"]
           laptop.wait_for_unit("multi-user.target")
-          laptop.succeed(f"echo {token} | berth --relay-only login - --device laptop")
+          laptop.succeed(f"echo {token} | roost --relay-only login - --device laptop")
 
       with subtest("each appliance joins with the invite in its seed"):
           for name, machine in appliances.items():
-              token = berth(home, "fleet", "invite", "node")["token"]
+              token = roost(home, "fleet", "invite", "node")["token"]
               seed = f'joinToken = "{token}"\nnode.name = "{name}"\n'
               boot(machine, new_disk(name), seed_credential(name, seed), allow_reboot=True)
               machine.wait_for_unit("multi-user.target")
-              machine.wait_for_file("/var/lib/berth-os/claimed", timeout=timedelta(minutes=5))
+              machine.wait_for_file("/var/lib/roost-os/claimed", timeout=timedelta(minutes=5))
           for name in appliances:
               retry(lambda _, name=name: is_online(name), timeout=timedelta(minutes=3))
               t.assertEqual("ok", status(name)["os"]["verity"])
@@ -136,10 +136,10 @@ in
           vm = remote("vm", "create", "probe", "--somewhere", *create)
           host = vm["status"]["node"]["name"]
           t.assertIn(host, appliances)
-          units = appliances[host].succeed("systemctl list-units --plain --quiet 'berth-vm@*'")
+          units = appliances[host].succeed("systemctl list-units --plain --quiet 'roost-vm@*'")
           t.assertIn(vm["metadata"]["id"], units)
           # A console goes on for as long as its VM, so this always ends with the time limit.
-          console = "timeout 10 berth --relay-only vm console probe --replay 65536 < /dev/null"
+          console = "timeout 10 roost --relay-only vm console probe --replay 65536 < /dev/null"
           laptop.wait_until_succeeds(
               f"({console} || test $? = 124) | grep --text 'the guest is up'",
               timeout=timedelta(minutes=10),
@@ -154,8 +154,8 @@ in
           remote("vm", "set", "probe", "--protected", "off")
           remote("vm", "delete", "probe")
           # The code for something that does not exist.
-          t.assertEqual(4, laptop.execute("berth --relay-only vm show probe")[0])
-          appliances[host].succeed(f"test ! -e /var/lib/berth/vm/{vm['metadata']['id']}")
+          t.assertEqual(4, laptop.execute("roost --relay-only vm show probe")[0])
+          appliances[host].succeed(f"test ! -e /var/lib/roost/vm/{vm['metadata']['id']}")
 
       with subtest("the laptop updates a node, and takes that back"):
           def runs(version):
@@ -164,28 +164,28 @@ in
               t.assertTrue(now["lastChange"]["succeeded"])
 
           # The person who set up the fleet has it, and brings it along.
-          key = home.succeed("cat /root/.config/berth/keys/authority-*.pem")
+          key = home.succeed("cat /root/.config/roost/keys/authority-*.pem")
           laptop.succeed(f"umask 077; printf %s {shlex.quote(key)} > /root/authority.pem")
-          update = "berth --relay-only --timeout 10m node update attic"
+          update = "roost --relay-only --timeout 10m node update attic"
           laptop.succeed(
               f"{update} ${update} --authority-key /root/authority.pem",
               timeout=timedelta(minutes=12),
           )
           runs("0.2.0")
           laptop.succeed(
-              "berth --relay-only --timeout 10m node rollback attic", timeout=timedelta(minutes=12)
+              "roost --relay-only --timeout 10m node rollback attic", timeout=timedelta(minutes=12)
           )
           runs("${image.config.system.image.version}")
           # The connection of the test driver ended with the first restart.
           appliances["attic"].connected = False
-          appliances["attic"].wait_for_unit("berthd.service")
+          appliances["attic"].wait_for_unit("roostd.service")
 
       with subtest("a node that is off is reported, and the others go on"):
           remote("vm", "create", "asleep", "--on", "cellar", "--run-strategy", "halted", *create)
           appliances["cellar"].shutdown()
           retry(lambda _: not is_online("cellar"), timeout=timedelta(minutes=5))
           t.assertTrue(is_online("attic"))
-          code, said = laptop.execute("berth --relay-only --timeout 30s vm start asleep 2>&1")
+          code, said = laptop.execute("roost --relay-only --timeout 30s vm start asleep 2>&1")
           t.assertNotEqual(0, code)
           t.assertRegex(said, "could not be reached.*cellar")
           vm = remote("vm", "create", "awake", "--somewhere", *create)

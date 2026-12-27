@@ -1,5 +1,5 @@
-use berth_types::Millis;
-use berth_vmm_proto::{FromBackend, GuestRefused};
+use roost_types::Millis;
+use roost_vmm_proto::{FromBackend, GuestRefused};
 
 use super::{Endpoint, EndpointOut, FdToken, Outs, REFUSAL_INTERVAL};
 use crate::Translate;

@@ -1,5 +1,5 @@
-use berth_caps::Cap;
-use berth_types::{DeviceSlot, ExecRequest, GiB, GuestMetadata, Incarnation};
+use roost_caps::Cap;
+use roost_types::{DeviceSlot, ExecRequest, GiB, GuestMetadata, Incarnation};
 use serde::{Deserialize, Serialize};
 
 use crate::{Phase, wire};
@@ -206,7 +206,7 @@ pub enum Ack {
     /// The stream waits to be fetched, see [`crate::ToBackend::Fetch`].
     Stream(StreamId),
     Stats(VmStats),
-    Processes(berth_types::ProcessSnapshot),
+    Processes(roost_types::ProcessSnapshot),
     #[serde(other, deserialize_with = "wire::ignored")]
     Unknown,
 }

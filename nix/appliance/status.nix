@@ -28,11 +28,11 @@ in
   systemd.services = {
     # Without a key only root may ask, and whoever may ask may also change everything. So this one
     # does nothing else, and what works with the answers has no rights.
-    berth-answers = {
+    roost-answers = {
       description = "Write down what the node says about itself";
-      after = [ "berthd.service" ];
+      after = [ "roostd.service" ];
       wantedBy = [ "multi-user.target" ];
-      # berth looks for contexts there, and the real home is hidden from this unit.
+      # roost looks for contexts there, and the real home is hidden from this unit.
       environment.HOME = "/var/empty";
       serviceConfig = sandbox // {
         ExecStart = program "answers" [
@@ -42,16 +42,16 @@ in
         ];
         Restart = "always";
         RestartSec = 5;
-        RuntimeDirectory = "berth-answers";
-        InaccessiblePaths = [ "-/var/lib/berth" ];
+        RuntimeDirectory = "roost-answers";
+        InaccessiblePaths = [ "-/var/lib/roost" ];
         PrivateNetwork = true;
         RestrictAddressFamilies = [ "AF_UNIX" ];
       };
     };
 
-    "berth-status@" = {
+    "roost-status@" = {
       description = "Show the state of the node on %I";
-      environment.ANSWERS = "/run/berth-answers/node.json";
+      environment.ANSWERS = "/run/roost-answers/node.json";
       unitConfig.ConditionPathExists = "/dev/%I";
       serviceConfig = sandbox // {
         ExecStart = program "status" [
@@ -76,7 +76,7 @@ in
     };
   };
   systemd.targets.multi-user.wants = [
-    "berth-status@tty1.service"
-    "berth-status@ttyS0.service"
+    "roost-status@tty1.service"
+    "roost-status@ttyS0.service"
   ];
 }

@@ -1,20 +1,20 @@
 [package]
-name = "berth-vmctl"
+name = "roost-vmctl"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Unit hooks of one VM: bringup, stop and cleanup, with or without berthd"
+description = "Unit hooks of one VM: bringup, stop and cleanup, with or without roostd"
 
 [dependencies]
 anyhow.workspace = true
-berth-host.workspace = true
-berth-hostfx.workspace = true
-berth-ops.workspace = true
-berth-privd-proto.workspace = true
-berth-types.workspace = true
-berth-vmm-proto.workspace = true
+roost-host.workspace = true
+roost-hostfx.workspace = true
+roost-ops.workspace = true
+roost-privd-proto.workspace = true
+roost-types.workspace = true
+roost-vmm-proto.workspace = true
 clap.workspace = true
 rustix = { workspace = true, features = ["event", "process", "thread"] }
 

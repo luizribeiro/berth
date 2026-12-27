@@ -2,12 +2,12 @@
 
 use std::sync::atomic::Ordering;
 
-use berth_api::{InviteState, Method, Problem, ProblemCode, RosterPage};
-use berth_auth::{PolicyKind, RequestTarget, Signed, SignerId, Target};
-use berth_fleet_core::{InviteAccept, InviteToken, Origin, RosterOp};
-use berth_service::{NodeConfig, WriteOptions};
-use berth_types::{DeviceId, InviteId, Millis};
 use proptest::prelude::*;
+use roost_api::{InviteState, Method, Problem, ProblemCode, RosterPage};
+use roost_auth::{PolicyKind, RequestTarget, Signed, SignerId, Target};
+use roost_fleet_core::{InviteAccept, InviteToken, Origin, RosterOp};
+use roost_service::{NodeConfig, WriteOptions};
+use roost_types::{DeviceId, InviteId, Millis};
 
 use super::{
     rosters::{put_user, submit},
@@ -36,7 +36,7 @@ async fn revoke(world: &World, id: InviteId) -> Result<(), Problem> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_invite_works_once() {
-    let world = World::new(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::new(&["roost-1", "roost-2", "roost-3"]).await;
     world.claim(0).await.unwrap();
     let (grant, token) = world.node_invite();
     let id = grant.peek_unverified().unwrap().id;
@@ -58,7 +58,7 @@ async fn an_invite_works_once() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_name_that_is_taken_does_not_waste_the_invite() {
-    let world = World::new(&["berth-1", "berth-1"]).await;
+    let world = World::new(&["roost-1", "roost-1"]).await;
     world.claim(0).await.unwrap();
     let (grant, token) = world.node_invite();
     world.announce(grant).await.unwrap();
@@ -66,14 +66,14 @@ async fn a_name_that_is_taken_does_not_waste_the_invite() {
     assert_eq!(taken.code, ProblemCode::AlreadyExists, "{taken:?}");
     assert!(taken.hint.unwrap().contains("`--name`"));
     world
-        .join_as(1, &token, Some(name("berth-2")))
+        .join_as(1, &token, Some(name("roost-2")))
         .await
         .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_that_was_removed_while_it_was_off_can_join_again() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     world.nodes[2].power_off();
     let home = &world.nodes[0];
     let its = home.node_target(world.nodes[2].id());
@@ -99,7 +99,7 @@ async fn a_node_that_was_removed_while_it_was_off_can_join_again() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lost_answer_does_not_waste_the_invite() {
-    let world = World::new(&["berth-1", "berth-2"]).await;
+    let world = World::new(&["roost-1", "roost-2"]).await;
     world.claim(0).await.unwrap();
     let (grant, token) = world.node_invite();
     world.announce(grant).await.unwrap();
@@ -136,7 +136,7 @@ async fn a_lost_answer_does_not_waste_the_invite() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dead_invite_lets_nobody_in() {
-    let world = World::new(&["berth-1", "berth-2"]).await;
+    let world = World::new(&["roost-1", "roost-2"]).await;
     world.claim(0).await.unwrap();
     let (grant, token) = world.node_invite();
     let id = grant.peek_unverified().unwrap().id;
@@ -158,7 +158,7 @@ async fn a_dead_invite_lets_nobody_in() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_invite_needs_an_authority() {
-    let world = World::fleet(&["berth-1"]).await;
+    let world = World::fleet(&["roost-1"]).await;
     let (grant, token) = world.node_invite();
     let grant = grant.peek_unverified().unwrap();
     let forged = Signed::sign(&grant, &key(DEVICE)).unwrap();
@@ -168,13 +168,13 @@ async fn an_invite_needs_an_authority() {
     );
     let accept = InviteAccept {
         invite: grant.id,
-        name: name("berth-9"),
-        sign_key: berth_auth::Signer::public(&key(9)),
+        name: name("roost-9"),
+        sign_key: roost_auth::Signer::public(&key(9)),
         transport_key: Some([9; 32]),
-        arch: Some(berth_types::Arch::X86_64),
+        arch: Some(roost_types::Arch::X86_64),
     };
-    let once = berth_auth::SoftwareKey::from_secret(token.secret.expose()).unwrap();
-    let accept = berth_api::AcceptInvite {
+    let once = roost_auth::SoftwareKey::from_secret(token.secret.expose()).unwrap();
+    let accept = roost_api::AcceptInvite {
         invite: forged,
         accept: Signed::sign(&accept, &once).unwrap(),
         addrs: Vec::new(),
@@ -190,12 +190,12 @@ async fn bring_phone(world: &World, token: &InviteToken) -> Result<RosterPage, P
     let accept = InviteAccept {
         invite: token.grant.peek_unverified().unwrap().id,
         name: name("phone"),
-        sign_key: berth_auth::Signer::public(&key(PHONE)),
+        sign_key: roost_auth::Signer::public(&key(PHONE)),
         transport_key: None,
         arch: None,
     };
-    let once = berth_auth::SoftwareKey::from_secret(token.secret.expose()).unwrap();
-    let accept = berth_api::AcceptInvite {
+    let once = roost_auth::SoftwareKey::from_secret(token.secret.expose()).unwrap();
+    let accept = roost_api::AcceptInvite {
         invite: token.grant.clone(),
         accept: Signed::sign(&accept, &once).unwrap(),
         addrs: Vec::new(),
@@ -205,16 +205,16 @@ async fn bring_phone(world: &World, token: &InviteToken) -> Result<RosterPage, P
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_joins_with_an_invite() {
-    let world = World::fleet(&["berth-1"]).await;
+    let world = World::fleet(&["roost-1"]).await;
     let (grant, token) = world.invite(world.a_device_of("alice"), HOUR);
     let id = grant.peek_unverified().unwrap().id;
     world.announce(grant.clone()).await.unwrap();
     let target = world.nodes[0].fleet.fleet.invite_target(id).await.unwrap();
-    assert_eq!(target.kind, berth_auth::TargetKind::Key);
+    assert_eq!(target.kind, roost_auth::TargetKind::Key);
     bring_phone(&world, &token).await.unwrap();
-    let phone = berth_auth::Signer::public(&key(PHONE));
+    let phone = roost_auth::Signer::public(&key(PHONE));
     let phone = SignerId::Device(DeviceId::from_digest(&phone.digest()));
-    let key = berth_auth::KeyDirectory::key(&*world.nodes[0].roster(), &phone);
+    let key = roost_auth::KeyDirectory::key(&*world.nodes[0].roster(), &phone);
     assert_eq!(key.unwrap().owner, Some(name("alice")));
     let refused = world.join_with(0, &token).await.unwrap_err();
     assert!(refused.detail.contains("other") || refused.detail.contains("device"));
@@ -222,7 +222,7 @@ async fn a_device_joins_with_an_invite() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_invite_is_not_for_the_next_user_of_that_name() {
-    let world = World::fleet(&["berth-1"]).await;
+    let world = World::fleet(&["roost-1"]).await;
     let home = &world.nodes[0];
     submit(home, put_user("bob")).await.unwrap();
     let (grant, token) = world.invite(world.a_device_of("bob"), HOUR);
@@ -254,7 +254,7 @@ async fn an_invite_is_not_for_the_next_user_of_that_name() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_joins_by_itself_with_the_token_in_a_file() {
-    let mut world = World::new(&["berth-1"]).await;
+    let mut world = World::new(&["roost-1"]).await;
     world.claim(0).await.unwrap();
     let (grant, token) = world.node_invite();
     world.announce(grant).await.unwrap();
@@ -264,7 +264,7 @@ async fn a_node_joins_by_itself_with_the_token_in_a_file() {
         "[fleet]\njoinTokenFile = \"{}\"\n",
         file.display()
     ));
-    let node = world.add("berth-2", config.unwrap()).await;
+    let node = world.add("roost-2", config.unwrap()).await;
     // The file comes later than the node.
     std::fs::write(&file, token.to_text().as_bytes()).unwrap();
     let fleet = world.nodes[0].roster().fleet_id();
@@ -300,13 +300,13 @@ proptest! {
         let _ = parse::<RosterPage>(200, &body);
         let _ = parse::<RosterPage>(status, text.as_bytes());
         let _ = parse_token(&text);
-        let _ = parse_token(&format!("berth-invite-{text}"));
+        let _ = parse_token(&format!("roost-invite-{text}"));
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_change_names_the_request_that_asked_for_it() {
-    let world = World::fleet(&["berth-1"]).await;
+    let world = World::fleet(&["roost-1"]).await;
     let node = &world.nodes[0];
     let permit = node.as_root("fleet.get", &Target::fleet());
     let mut request = request(Method::Delete, "/v1/users/bob", Default::default()).unwrap();

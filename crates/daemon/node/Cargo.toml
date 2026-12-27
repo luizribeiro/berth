@@ -1,5 +1,5 @@
 [package]
-name = "berth-node"
+name = "roost-node"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,14 +10,14 @@ description = "The VMs of one node: lifecycle, adoption and admission"
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
-berth-api.workspace = true
-berth-auth.workspace = true
-berth-backup-core.workspace = true
-berth-fleet-core.workspace = true
-berth-host.workspace = true
-berth-service.workspace = true
-berth-store.workspace = true
-berth-types.workspace = true
+roost-api.workspace = true
+roost-auth.workspace = true
+roost-backup-core.workspace = true
+roost-fleet-core.workspace = true
+roost-host.workspace = true
+roost-service.workspace = true
+roost-store.workspace = true
+roost-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = [
@@ -29,34 +29,34 @@ tokio = { workspace = true, features = [
   "time",
 ] }
 tracing.workspace = true
-berth-backend-fake.workspace = true
-berth-backend-qemu.workspace = true
-berth-backend-vz.workspace = true
-berth-caps.workspace = true
-berth-lower.workspace = true
-berth-node-core.workspace = true
-berth-ops.workspace = true
-berth-privd-proto.workspace = true
-berth-spec.workspace = true
-berth-vmm-proto.workspace = true
+roost-backend-fake.workspace = true
+roost-backend-qemu.workspace = true
+roost-backend-vz.workspace = true
+roost-caps.workspace = true
+roost-lower.workspace = true
+roost-node-core.workspace = true
+roost-ops.workspace = true
+roost-privd-proto.workspace = true
+roost-spec.workspace = true
+roost-vmm-proto.workspace = true
 bytes.workspace = true
 rand.workspace = true
 rustix = { workspace = true, features = ["net"] }
 
 [dev-dependencies]
-berth-access.workspace = true
-berth-age.workspace = true
-berth-archive = { workspace = true, features = ["testing"] }
-berth-backup.workspace = true
-berth-fleet.workspace = true
-berth-forms.workspace = true
-berth-hostfx.workspace = true
-berth-lower = { workspace = true, features = ["props"] }
-berth-service = { workspace = true, features = ["testing"] }
-berth-spec = { workspace = true, features = ["testing"] }
-berth-store = { workspace = true, features = ["testing"] }
-berth-transport.workspace = true
-berth-transport-iroh.workspace = true
+roost-access.workspace = true
+roost-age.workspace = true
+roost-archive = { workspace = true, features = ["testing"] }
+roost-backup.workspace = true
+roost-fleet.workspace = true
+roost-forms.workspace = true
+roost-hostfx.workspace = true
+roost-lower = { workspace = true, features = ["props"] }
+roost-service = { workspace = true, features = ["testing"] }
+roost-spec = { workspace = true, features = ["testing"] }
+roost-store = { workspace = true, features = ["testing"] }
+roost-transport.workspace = true
+roost-transport-iroh.workspace = true
 rustix = { workspace = true, features = ["process"] }
 serde_json.workspace = true
 tempfile.workspace = true

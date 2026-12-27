@@ -4,20 +4,20 @@
 use std::{collections::BTreeSet, fs, path::PathBuf, time::SystemTime};
 
 use anyhow::{Context as _, ensure};
-use berth_api::{
+use roost_api::{
     ClaimFleet, CreateInvite, JoinFleet, NamePath, NewKey, NoBody, NoPath, NoQuery, NodePath,
     NodeSettings, PutKey, PutQuery, PutRequest, RelayServerSpec, RelaySpec, RelayTls, ops,
 };
-use berth_auth::{
+use roost_auth::{
     AclSpec, DeviceSpec, NodeRef, PolicyKind, Signed, Signer, SoftwareKey, Subject, TokenSpec,
     UserSpec,
 };
-use berth_client::{Client, ConnectOptions, Context, KeyKind, KeyRef, save_key};
-use berth_fleet_core::{
+use roost_client::{Client, ConnectOptions, Context, KeyKind, KeyRef, save_key};
+use roost_fleet_core::{
     Assurance, InviteGrant, InviteKind, InviteToken, KeyBinding, KeyGrant, KeyOwner, NodeAddr,
     Roster, SecretBytes,
 };
-use berth_types::{Labels, Millis, Name, NodeId, UniqueName, UnixMillis};
+use roost_types::{Labels, Millis, Name, NodeId, UniqueName, UnixMillis};
 use tempfile::TempDir;
 
 use crate::{ClientEnv, Instance};
@@ -99,7 +99,7 @@ pub struct Member {
 
 impl Member {
     fn new(roster: &Roster, kind: KeyKind, user: &Name, key: &SoftwareKey) -> anyhow::Result<Self> {
-        let home = TempDir::with_prefix("berth-test-")?;
+        let home = TempDir::with_prefix("roost-test-")?;
         let file: PathBuf = home.path().join("key");
         save_key(&file, key)?;
         let mut context = Context {
@@ -242,7 +242,7 @@ impl Instance {
     pub async fn add_token(
         &self,
         name: &str,
-        spec: impl FnOnce(berth_auth::PublicKey) -> TokenSpec,
+        spec: impl FnOnce(roost_auth::PublicKey) -> TokenSpec,
     ) -> anyhow::Result<Member> {
         let authority = self.authority().await?;
         let client = self.client().await?;
@@ -334,9 +334,9 @@ impl Instance {
         });
         let invite = invite.await?;
         let client = ClientEnv::new()?;
-        let output = client.berth(&["login", &invite]).await?;
+        let output = client.roost(&["login", &invite]).await?;
         let stderr = String::from_utf8_lossy(&output.stderr);
-        ensure!(output.status.success(), "berth login: {stderr}");
+        ensure!(output.status.success(), "roost login: {stderr}");
         Ok(client)
     }
 

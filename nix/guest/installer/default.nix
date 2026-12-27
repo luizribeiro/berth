@@ -1,4 +1,4 @@
-# Puts the package of the guest agent into a machine that berth did not install itself: from the
+# Puts the package of the guest agent into a machine that roost did not install itself: from the
 # disk that sets up a new VM, or from a release.
 {
   lib,
@@ -13,7 +13,7 @@ let
     name: source:
     builtins.toFile name ''
       #!/bin/sh
-      # Installs the guest agent of berth in a virtual machine, or brings it up to date.
+      # Installs the guest agent of roost in a virtual machine, or brings it up to date.
       version=${version}
       ${builtins.readFile source}
       ${builtins.readFile ./install.sh}'';
@@ -30,9 +30,9 @@ in
   # first eight letters.
   setup =
     packages:
-    derivation "berth-guest-agent-setup" ''
+    derivation "roost-guest-agent-setup" ''
       for package in ${packages}/*; do
-        cp "$package" "agent.''${package#*/berth-agent-*.}"
+        cp "$package" "agent.''${package#*/roost-agent-*.}"
       done
       cp ${./vendor-data} vendor-data
       cp ${installer "install.sh" ./from-disk.sh} install.sh
@@ -44,7 +44,7 @@ in
   # What is published, for all architectures.
   release =
     packages:
-    derivation "berth-guest-agent-release" ''
+    derivation "roost-guest-agent-release" ''
       cp ${lib.concatMapStringsSep " " (package: "${package}/*") packages} .
       sha256sum -- * >SHA256SUMS
       substitute ${installer "install-agent.sh" ./from-release.sh} install-agent.sh \

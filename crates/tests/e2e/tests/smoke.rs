@@ -4,8 +4,8 @@
 
 mod common;
 
-use berth_api::{DesiredPower, List, StopReason, Vm};
-use berth_spec::VmPhase;
+use roost_api::{DesiredPower, List, StopReason, Vm};
+use roost_spec::VmPhase;
 use serde_json::json;
 
 use common::{fails, fake, leaves_nothing, ok, read, settled, spec_file};
@@ -125,7 +125,7 @@ async fn vms_and_the_identity_of_the_node_outlive_a_crash() {
     node.kill_daemon().await.unwrap();
     node.start_daemon().await.unwrap();
 
-    // Fake units live in berthd, so they are gone with it, and berthd starts them again.
+    // Fake units live in roostd, so they are gone with it, and roostd starts them again.
     let after = settled(&node, "web", VmPhase::Running).await;
     assert_eq!(after.metadata.id, vm.metadata.id);
     assert_eq!(after.metadata.generation, vm.metadata.generation);

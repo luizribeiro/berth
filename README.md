@@ -1,33 +1,38 @@
 # Roost
 
-Roost is a virtualization platform written in Rust, inspired by Proxmox. It is
-at an early stage: it runs Linux VMs on one machine or on several, and much of
-what is planned [does not work yet](#what-does-not-work-yet).
+Roost is a virtualization platform written in Rust and inspired by Proxmox.
+Run Linux VMs on a single machine or manage a fleet from one terminal.
+Use `roost` to create and control VMs, `roostd` to run a node, and
+`roostop` to watch the fleet.
 
-Use trusted images and guests for RC2. Keep mutually untrusted tenants on
-separate hosts. The [hardening checklist](docs/untrusted-guests.md) tracks
-what remains before Roost can support untrusted workloads.
+> [!WARNING]
+> **Roost is experimental.** We're iterating quickly. Expect breaking changes
+> until 1.0, including changes to commands, APIs, configuration, and on-disk
+> formats. You may need to start fresh. Use disposable VMs and keep independent
+> copies of any data you care about.
+
+Use trusted images and guests. Keep mutually untrusted tenants on separate
+hosts. See [current limitations](#what-does-not-work-yet) and the
+[hardening checklist](docs/untrusted-guests.md).
 
 ## Quick start
 
-Choose a [first VM](docs/guide/start.md) or [compare the three backends](docs/rc2-parity.md).
-Run `just docs-serve` in the [development shell](#development-quickstart)
-to browse the linked guides and command reference locally.
-On Apple Silicon, a [Mac node](docs/macos.md) can run Virtualization.framework
-(VZ) and QEMU/HVF side by side. The standard package boots existing EFI disks.
-To [pull or import Debian 13 ARM64 and verify a cold restart](docs/guide/mac-debian.md),
-use the opt-in image worker on Darwin 27. The Mac walkthrough uses the boot log.
-SSH requires separate guest setup.
+Try the dashboard with `roostop --demo` or follow the Linux example below
+to boot your first VM. On Apple Silicon, start with the
+[Mac guide](docs/macos.md) or [boot Debian 13 ARM64](docs/guide/mac-debian.md).
+You can also [compare backends](docs/rc2-parity.md) or browse the
+[guides and command reference](website/README.md) locally with
+`just docs-serve` in the [development shell](#development-quickstart).
 
 The following Linux example runs Roost as your own user, with nothing installed
 and without root. It needs an x86_64 machine with systemd, access to `/dev/kvm`, and
 [Nix](https://nixos.org/download/) with
 [flakes](https://wiki.nixos.org/wiki/Flakes) switched on. Nix builds Roost from
-source, which takes a while the first time. Run these commands from the matching RC2 checkout.
+source, which takes a while the first time. Run these commands from the repository root.
 
 ```sh
 nix shell .#roost-dist .#roost-node-dist
-unset ROOST_CONTEXT BERTH_CONTEXT BERTH_INSTANCE
+unset ROOST_CONTEXT
 export ROOST_INSTANCE=default
 roostd user up
 ```
@@ -79,28 +84,6 @@ roostd user down --stop-vms --purge
 
 `roost --help` shows what else there is.
 
-## Upgrade from Berth RC1
-
-Berth is now Roost. Install the RC2 client and node packages together.
-Use `roost` for the CLI, `roostd` for the daemon and `roostop` for the terminal
-dashboard. The packages also provide the previous executable names as aliases.
-New shell configuration can use `ROOST_CONTEXT`, `ROOST_INSTANCE`,
-`ROOST_RELAY_ONLY`, `ROOST_NODE_CONFIG` and `ROOST_BUNDLE`. Their `BERTH_*`
-equivalents still work.
-
-Keep your existing state, runtime directories, configuration files and service
-identities when upgrading. Linux still uses paths such as `/var/lib/berth`,
-`/run/berth`, `/etc/berth/node.toml` and `~/.local/state/berth/default`, and systemd
-units such as `berthd.service` and `berth-converge.service`. On macOS, LaunchAgents
-keep their `org.berth.*` labels. The Nix examples use `nixosModules.roost`,
-`darwinModules.roost` and `services.roost`. Existing Berth declarations are
-accepted as aliases.
-
-Existing guest-agent packages keep their package and service identities.
-Fleet identities and keys, invitations, and backup formats keep their existing
-identifiers. Follow the [backup](docs/backups.md) and [deployment](docs/nix.md)
-procedures using the same instance and storage locations.
-
 ## Watch the fleet
 
 Roostop is a read-only terminal dashboard. The `roostop` command uses the
@@ -124,7 +107,7 @@ Redirecting output prints a single snapshot.
 
 The graphs show measured host usage across reporting nodes. The fraction
 under a graph counts the nodes contributing to it. A dash means a reading
-is unavailable. Older nodes can still show inventory. CPU across nodes is
+is unavailable. CPU across nodes is
 weighted by threads. For a VM or process, 100% is one busy thread. VM
 memory includes what the hypervisor uses. ALLOC is the configured RAM.
 Disk and network rates are bytes per second. Linux VM disk rates depend
@@ -168,7 +151,7 @@ requires Roost to run as a system service.
 When `roost vm show web` reports the agent as `ready`, delivery can still be in
 progress. Check for a `guestSettings` problem. To confirm delivery for the user
 `me`, look for the fingerprint from `ssh-keygen -lf eva.pub` in the output of
-`roost vm exec web -- ssh-keygen -lf /run/berth-guest/ssh/me`.
+`roost vm exec web -- ssh-keygen -lf /run/roost-guest/ssh/me`.
 
 To remove the disk, port and key, use the comment on the key or the public key
 file. Roost keeps the removed disk as a volume.
@@ -263,7 +246,7 @@ The qcow2 writer omits all-zero data clusters. For qcow2 inputs, the same
 format and temporary space limits apply as for portable disks below.
 
 Inside a guest with the agent `roost` asks the guest's own host, which gives it the
-rights of the VM. Only root and the members of the guest's group `berth-guest` can use it.
+rights of the VM. Only root and the members of the guest's group `roost-guest` can use it.
 
 ## What a VM reaches
 
@@ -307,10 +290,10 @@ And these may be more open than you expect:
   `--reach lan` reaches the private networks behind it, so use `internet` there, too.
 
 The log of a VM's network has a line for each address that was refused, and says why. With
-the module for NixOS that is `journalctl -u 'berth-net@*'`, and otherwise:
+the module for NixOS that is `journalctl -u 'roost-net@*'`, and otherwise:
 
 ```sh
-journalctl --user -u 'berth-default-net@*'
+journalctl --user -u 'roost-default-net@*'
 ```
 
 ## How VMs share a machine
@@ -373,7 +356,7 @@ snapshot. Check for `storage.snapshot` on each pool the VM uses.
 roost storage capabilities
 roost vm stop web
 roost vm set web --autostart off
-roost vm snapshot create web before-upgrade
+roost vm snapshot create web before-test
 roost vm snapshot list web
 roost vm start web
 ```
@@ -384,7 +367,7 @@ Take another snapshot first if you might need the current contents.
 
 ```sh
 roost vm stop web
-roost vm snapshot restore web before-upgrade --yes
+roost vm snapshot restore web before-test --yes
 roost vm start web
 ```
 
@@ -401,16 +384,12 @@ pending changes or has never started, start and stop it once first.
 Each snapshot counts its full virtual disk size
 against the project's disk quota, even when the filesystem shares blocks.
 A VM can have up to 32 local snapshots. Stop it and run
-`roost vm snapshot delete web before-upgrade --yes` to remove one.
+`roost vm snapshot delete web before-test --yes` to remove one.
 Remove all local snapshots before moving or deleting the VM.
 
 Snapshots share storage with the originals and receive no additional
 encryption. Keep an encrypted backup on a separate disk for recovery
 from storage failure.
-
-Plan upgrades with a separate backup. Older daemons cannot read the new
-snapshot records. Even after all snapshots are deleted, their operation
-history uses the new format until Roost prunes those entries.
 
 ## Backups
 
@@ -419,10 +398,10 @@ backup and restore procedure](docs/backups.md#back-up-a-mac-hosted-linux-guest).
 
 A disk that breaks takes the VMs on it along. `roost vm backup` puts an encrypted copy of a VM into a
 directory of its node, such as an external disk. Name the directory in
-`~/.local/state/berth/default/node.toml`, and restart roostd:
+`~/.local/state/roost/default/node.toml`, and restart roostd:
 
 ```toml
-backupRoots.usb.path = "/mnt/usb/berth"
+backupRoots.usb.path = "/mnt/usb/roost"
 ```
 
 Then make the recovery key once, best on a machine that is not a node, and put it on paper or into a
@@ -504,7 +483,7 @@ editor can check the file with it. The spec of a VM in it is also what
 
 Roost keeps images and disks in its own state directory. For a pool on another disk, name a
 directory above it in the `node.toml` of the node, which `roostd` reads when it starts. For
-your own roostd that is `~/.local/state/berth/default/node.toml`, and on NixOS it is
+your own roostd that is `~/.local/state/roost/default/node.toml`, and on NixOS it is
 `services.roost.node.storageRoots`:
 
 ```toml
@@ -539,7 +518,7 @@ planning, growth, conversion limits and offline interchange tests.
 ## On a machine of its own
 
 The appliance is an image for a disk: a whole operating system that does nothing but
-run Roost, and that `roost` updates and rolls back. Try it in QEMU with
+run Roost. Try it in QEMU with
 `nix run .#appliance-vm`, or read
 [how to install it](docs/appliance.md).
 
@@ -560,7 +539,7 @@ bootloader. Keep a recovery copy.
 
 Nodes form a fleet, and whoever is logged in to it reaches all of it from anywhere, also
 from a laptop that runs no VMs. Begin on one node, and tell it where others reach it: a
-free UDP port in `~/.local/state/berth/default/node.toml`, or
+free UDP port in `~/.local/state/roost/default/node.toml`, or
 `services.roost.node.listen.iroh` on NixOS. `roostd user up` makes it read that file again.
 
 ```toml
@@ -745,7 +724,7 @@ The flake builds the programs in two ways:
 
 - `roost-dist` (the CLI and Roostop) and `roost-node-dist` (everything a node runs) are the
   ones to install.
-- `roost` and `roost-node` (also available as `berth` and `berth-node`) are for tests.
+- `roost` and `roost-node` are for tests.
   They build faster, but still contain the addresses of public relays that Roost never uses.
 
 For the [experimental image workflow](docs/experiments/image-worker.md), pair
@@ -796,7 +775,7 @@ Common tasks are available through [just](https://github.com/casey/just):
 After a workspace build, `just fast` reuses the same Cargo features. With no
 arguments it selects packages with staged, unstaged or untracked changes.
 Pass a nextest filter to override selection, even on a clean checkout.
-Try `just fast -E 'package(=berth-node) & binary(=admission)'` or
+Try `just fast -E 'package(=roost-node) & binary(=admission)'` or
 `just fast -E 'test(the_exit_code)'`. Run `just test` for changes to
 workspace configuration or to cover dependents of the edited packages.
 

@@ -1,10 +1,10 @@
 //! A guest can write anything into its own volume, and an image comes from anywhere. QEMU would
-//! believe a header that names another file of the host, so a header may say only what berth knows.
+//! believe a header that names another file of the host, so a header may say only what roost knows.
 
 use std::{fs::File, os::unix::fs::FileExt};
 
 use anyhow::Context;
-use berth_types::{GiB, Sha256};
+use roost_types::{GiB, Sha256};
 
 use crate::refused;
 
@@ -20,7 +20,7 @@ pub enum Expected {
 }
 
 const MAGIC: &[u8] = b"QFI\xfb";
-/// Version 2 has no feature bits. berth imports no such images.
+/// Version 2 has no feature bits. roost imports no such images.
 const VERSION: u32 = 3;
 const MIN_HEADER: usize = 104;
 /// The largest clusters are 2 MiB, but no header that anybody writes needs more than this.
@@ -171,7 +171,7 @@ mod tests {
         }
     }
 
-    /// As `qemu-img create` and berth write it.
+    /// As `qemu-img create` and roost write it.
     fn header(extensions: &[(u32, &[u8])], backing: Option<&str>) -> Vec<u8> {
         let mut bytes = vec![0; 112];
         bytes[..4].copy_from_slice(MAGIC);
@@ -211,7 +211,7 @@ mod tests {
     }
 
     #[test]
-    fn what_berth_writes_is_accepted() {
+    fn what_roost_writes_is_accepted() {
         assert_eq!(check_header(&valid(), &overlay()), Ok(()));
         assert_eq!(check_header(&header(&[], None), &Expected::Base), Ok(()));
         for harmless in [0u8, 1, 8, 16, 25] {

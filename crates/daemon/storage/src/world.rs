@@ -3,10 +3,10 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use berth_api::{ImageSettings, Problem, Vm};
-use berth_auth::{Policy, Principal, Privilege, PrivilegeSet, Target, effective_on};
-use berth_service::{Deps, Growth, ImageContent, projects::hear_of_project};
-use berth_types::{Name, NodeId, Sha256};
+use roost_api::{ImageSettings, Problem, Vm};
+use roost_auth::{Policy, Principal, Privilege, PrivilegeSet, Target, effective_on};
+use roost_service::{Deps, Growth, ImageContent, projects::hear_of_project};
+use roost_types::{Name, NodeId, Sha256};
 
 #[async_trait]
 pub trait World: Send + Sync {
@@ -32,7 +32,7 @@ pub trait World: Send + Sync {
     ) -> Result<ImageContent, Problem>;
 }
 
-/// The services of this berthd.
+/// The services of this roostd.
 pub struct Services(pub Deps);
 
 #[async_trait]
@@ -88,7 +88,7 @@ impl World for Services {
     }
 }
 
-/// Work that berthd does on its own has no principal, and gets nothing beyond what it is about.
+/// Work that roostd does on its own has no principal, and gets nothing beyond what it is about.
 pub fn holds(
     world: &dyn World,
     who: Option<&Principal>,

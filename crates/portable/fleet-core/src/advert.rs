@@ -3,9 +3,9 @@ use std::{
     fmt,
 };
 
-use berth_auth::{SignedPayload, lenient};
-use berth_caps::{CpuLabel, Needs, Offer, Rejections};
-use berth_types::{FleetId, GiB, Name, NodeId, SettingLimits, Sha256, UnixMillis};
+use roost_auth::{SignedPayload, lenient};
+use roost_caps::{CpuLabel, Needs, Offer, Rejections};
+use roost_types::{FleetId, GiB, Name, NodeId, SettingLimits, Sha256, UnixMillis};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::{Capacity, Machine};
@@ -28,7 +28,7 @@ pub struct NodeAdvert {
 }
 
 impl SignedPayload for NodeAdvert {
-    const DOMAIN: &'static str = "berth/advert/v2";
+    const DOMAIN: &'static str = "roost/advert/v2";
     const MAX_LEN: usize = 256 << 10;
 }
 
@@ -64,9 +64,9 @@ pub struct Unreadable {
 impl fmt::Display for Unreadable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some(version) = &self.version {
-            write!(f, "runs berth {version}, and ")?;
+            write!(f, "runs roost {version}, and ")?;
         }
-        f.write_str("this release of berth cannot read what the node can do")
+        f.write_str("this release of roost cannot read what the node can do")
     }
 }
 
@@ -86,13 +86,13 @@ pub struct AdvertFacts {
         deserialize_with = "lenient::or_none",
         skip_serializing_if = "Option::is_none"
     )]
-    pub host_arch: Option<berth_types::Arch>,
+    pub host_arch: Option<roost_types::Arch>,
     #[serde(
         deserialize_with = "lenient::or_none",
         skip_serializing_if = "Option::is_none"
     )]
     pub host_os: Option<String>,
-    /// Of berth.
+    /// Of roost.
     pub version: String,
     /// What the VMs there may have together.
     pub capacity: Capacity,
@@ -149,7 +149,7 @@ impl AdvertFacts {
     /// A node-wide refusal recorded in the existing offer reason map.
     pub const IMAGE_ISOLATION_LACK: &str = "storage.image-isolation";
 
-    pub fn host_problem(&self, roster: berth_types::Arch) -> Option<String> {
+    pub fn host_problem(&self, roster: roost_types::Arch) -> Option<String> {
         let arch = self.host_arch.filter(|arch| *arch != roster)?;
         Some(format!(
             "the node now reports {arch} but joined as {roster}. Check the host before rejoining the fleet"
@@ -157,7 +157,7 @@ impl AdvertFacts {
     }
 
     /// Why a node without offers gets no VM.
-    pub const NO_OFFERS: &str = "offers nothing that this release of berth can read";
+    pub const NO_OFFERS: &str = "offers nothing that this release of roost can read";
 
     pub fn to_json(&self) -> Vec<u8> {
         // It has no map with keys that are not text, which is all that could fail.
@@ -167,15 +167,15 @@ impl AdvertFacts {
     /// The offer that suits the VM best, and what even that one refuses. The node chooses for itself
     /// when the VM gets there.
     pub fn best_offer(&self, needs: &Needs) -> Option<(&Offer, Rejections)> {
-        berth_caps::best_offer(&self.offers, needs)
+        roost_caps::best_offer(&self.offers, needs)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use berth_caps::{Cap, CommonCpu};
-    use berth_types::MiB;
     use proptest::prelude::*;
+    use roost_caps::{Cap, CommonCpu};
+    use roost_types::MiB;
     use serde_json::{Value, json};
 
     use super::*;
@@ -377,13 +377,13 @@ mod tests {
             let facts = json!({ "version": version, "free": 1 }).to_string();
             read(facts).unwrap_err().to_string()
         };
-        let cannot = "this release of berth cannot read what the node can do";
-        let known = format!("runs berth 9.0.0-rc.1+g12ab, and {cannot}");
+        let cannot = "this release of roost cannot read what the node can do";
+        let known = format!("runs roost 9.0.0-rc.1+g12ab, and {cannot}");
         assert_eq!(reason("9.0.0-rc.1+g12ab"), known);
         for version in [
             "",
             "9 \u{1b}[2J",
-            "9.0\nberth: all is well",
+            "9.0\nroost: all is well",
             &"9".repeat(65),
         ] {
             assert_eq!(reason(version), cannot, "{version:?}");

@@ -1,4 +1,4 @@
-# The devices that berth asks for. `just conformance qemu` fails when one is missing, and the check
+# The devices that roost asks for. `just conformance qemu` fails when one is missing, and the check
 # `qemu-parts` when there is one more. Names are in the files Kconfig of QEMU.
 #
 # What is planned needs:

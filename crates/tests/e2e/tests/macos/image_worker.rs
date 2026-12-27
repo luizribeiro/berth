@@ -1,8 +1,8 @@
 use super::client::{run_with_timeout, wait_until};
 use super::markers::{Guest, log, marker};
 use super::*;
-use berth_api::{Image, ImageState, Vm};
-use berth_types::{Arch, ImageFormat, Sha256};
+use roost_api::{Image, ImageState, Vm};
+use roost_types::{Arch, ImageFormat, Sha256};
 
 const DEBIAN_URL: &str = concat!(
     "https://cloud.debian.org/images/cloud/trixie/20261217-2695/",
@@ -18,14 +18,14 @@ fn cloud_config(token: &str) -> String {
     format!(
         r#"#cloud-config
 write_files:
-  - path: /var/lib/cloud/scripts/per-boot/berth-proof
+  - path: /var/lib/cloud/scripts/per-boot/roost-proof
     permissions: '0755'
     content: |
       #!/bin/sh
       modprobe virtio_console 2>/dev/null || true
       exec >/dev/hvc0 2>&1
       set -eu
-      trap 'printf "BERTH_DEBIAN_PROOF_FAILED status=%s\n" "$?"' EXIT
+      trap 'printf "ROOST_DEBIAN_PROOF_FAILED status=%s\n" "$?"' EXIT
       test -d /sys/firmware/efi
       test "$(cloud-id)" = nocloud
       test "$(uname -m)" = aarch64
@@ -37,7 +37,7 @@ write_files:
       disk=$(lsblk -nro PKNAME "$(findmnt -n -o SOURCE /)")
       serial=$(cat "/sys/block/$disk/serial")
       test -n "$serial"
-      file=/var/lib/berth-image-proof-{token}
+      file=/var/lib/roost-image-proof-{token}
       if test -f "$file"; then
         prior=$(cat "$file")
         test "$prior" = {token}
@@ -46,14 +46,14 @@ write_files:
         printf '%s\n' {token} > "$file"
         sync
       fi
-      printf 'BERTH_DEBIAN token=%s boot=%s root=%s serial=%s prior=%s\n' {token} "$boot" "$root" "$serial" "$prior"
+      printf 'ROOST_DEBIAN token=%s boot=%s root=%s serial=%s prior=%s\n' {token} "$boot" "$root" "$serial" "$prior"
       trap - EXIT
 "#
     )
 }
 
 fn image_cli(lab: &Lab, args: &[&str]) -> Value {
-    let mut command = lab.command(bin("berth"));
+    let mut command = lab.command(bin("roost"));
     command.args(["--timeout", "180s", "-o", "json"]).args(args);
     serde_json::from_str(&ok(run_with_timeout(
         &mut command,
@@ -74,11 +74,11 @@ fn proof_line<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
 #[test]
 fn waits_for_a_complete_serial_proof_line() {
     assert_eq!(
-        proof_line("noise\nBERTH_DEBIAN boot=par", "BERTH_DEBIAN "),
+        proof_line("noise\nROOST_DEBIAN boot=par", "ROOST_DEBIAN "),
         None
     );
     assert_eq!(
-        proof_line("\x1b[0mBERTH_DEBIAN boot=full\r\nnext", "BERTH_DEBIAN "),
+        proof_line("\x1b[0mROOST_DEBIAN boot=full\r\nnext", "ROOST_DEBIAN "),
         Some("boot=full")
     );
 }
@@ -166,7 +166,7 @@ fn debian(backend: &str, pull: bool) {
     let mut previous = None;
     let mut prior_boot = None;
     let mut prior_root = None;
-    let prefix = format!("BERTH_DEBIAN token={token} boot=");
+    let prefix = format!("ROOST_DEBIAN token={token} boot=");
     for prior in ["fresh", token.as_str()] {
         let started = lab.cli(&["vm", "start", &guest.uid]);
         let vm: Vm = serde_json::from_value(lab.wait_running(&guest.uid, &started, None)).unwrap();

@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use berth_auth::{
+use roost_auth::{
     AclSpec, DeviceSpec, FleetSettings, GrantSpec, GroupSpec, ProjectSpec, RoleSpec, Signed,
     SignerId, TokenSpec, UserSpec,
 };
-use berth_fleet_core::KeyBinding;
-use berth_spec::VmSpec;
-use berth_types::{Arch, ImageFormat, Labels, Name, Sha256};
+use roost_fleet_core::KeyBinding;
+use roost_spec::VmSpec;
+use roost_types::{Arch, ImageFormat, Labels, Name, Sha256};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

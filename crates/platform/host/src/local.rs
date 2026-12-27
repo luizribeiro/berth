@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
-use berth_hostfx::{Executor, UnitManager};
-use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, HostResult, RefusalKind};
+use roost_hostfx::{Executor, UnitManager};
+use roost_privd_proto::{CoreRequest, HostRefusal, HostRequest, HostResult, RefusalKind};
 
 use crate::looks::Looks;
 

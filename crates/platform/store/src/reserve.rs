@@ -1,5 +1,5 @@
 //! Space that is kept back. Guests share a disk with the store by default, and when they have filled
-//! it, only berth can make room again: by stopping a VM or by deleting one, which it writes down
+//! it, only roost can make room again: by stopping a VM or by deleting one, which it writes down
 //! first.
 
 use std::{
@@ -30,7 +30,7 @@ pub struct Reserve {
 impl Reserve {
     pub fn beside(database: &Path) -> Self {
         let path = database.with_extension("reserve");
-        // A berthd that was killed while it made the file may have left one that holds nothing.
+        // A roostd that was killed while it made the file may have left one that holds nothing.
         let holds = |file: fs::Metadata| file.blocks().saturating_mul(512).min(file.len());
         let kept = path.metadata().map_or(0, holds).min(SIZE);
         Self {
@@ -84,8 +84,8 @@ impl Reserve {
             .open(&self.path)
             .and_then(|file| file.set_len(kept));
         match shrunk {
-            Ok(()) => tracing::warn!(left = kept, "the disk is full; berth uses its reserve"),
-            Err(error) => tracing::warn!(%error, "the disk is full; berth cannot use its reserve"),
+            Ok(()) => tracing::warn!(left = kept, "the disk is full; roost uses its reserve"),
+            Err(error) => tracing::warn!(%error, "the disk is full; roost cannot use its reserve"),
         }
         self.kept.set(kept);
     }
@@ -115,11 +115,11 @@ mod tests {
     #[test]
     fn a_full_disk_gets_the_reserve_in_parts_and_gives_it_back() {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("berth.reserve");
+        let path = directory.path().join("roost.reserve");
         let kept = || (path.metadata()).map_or(0, |file| file.blocks() * 512 / PART);
-        let reserve = Reserve::beside(&directory.path().join("berth.db"));
+        let reserve = Reserve::beside(&directory.path().join("roost.db"));
         reserve.refill_from(Some(PLENTY));
-        assert_eq!(kept(), 0, "berth does not take the last of a disk");
+        assert_eq!(kept(), 0, "roost does not take the last of a disk");
         reserve.refill_from(Some(PLENTY + 1));
         assert_eq!(kept(), 16);
         reserve.give_to(Some(PART));
@@ -129,8 +129,8 @@ mod tests {
             assert_eq!(kept(), left);
         }
 
-        // Another berthd finds what the last one kept.
-        let reserve = Reserve::beside(&directory.path().join("berth.db"));
+        // Another roostd finds what the last one kept.
+        let reserve = Reserve::beside(&directory.path().join("roost.db"));
         for left in (0..14).rev() {
             reserve.give_to(Some(0));
             assert_eq!(kept(), left);
@@ -143,8 +143,8 @@ mod tests {
     #[test]
     fn a_reserve_that_cannot_be_made_now_is_made_later() {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("berth.reserve");
-        let reserve = Reserve::beside(&directory.path().join("berth.db"));
+        let path = directory.path().join("roost.reserve");
+        let reserve = Reserve::beside(&directory.path().join("roost.db"));
         fs::create_dir(&path).unwrap();
         reserve.refill_from(Some(PLENTY + 1));
         assert_eq!(reserve.kept.get(), 0);
@@ -156,9 +156,9 @@ mod tests {
     #[test]
     fn a_file_that_holds_nothing_is_no_reserve() {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("berth.reserve");
+        let path = directory.path().join("roost.reserve");
         File::create(&path).unwrap().set_len(SIZE).unwrap();
-        let reserve = Reserve::beside(&directory.path().join("berth.db"));
+        let reserve = Reserve::beside(&directory.path().join("roost.db"));
         assert_eq!(reserve.kept.get(), 0);
         reserve.refill_from(Some(PLENTY + 1));
         assert!(path.metadata().unwrap().blocks() * 512 >= SIZE);

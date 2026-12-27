@@ -1,15 +1,15 @@
-//! Which Unix accounts of this node may use berth, and as whom.
+//! Which Unix accounts of this node may use roost, and as whom.
 
 use std::collections::BTreeSet;
 
-use berth_api::{Problem, ProblemCode};
-use berth_auth::{CONVERGER, KeyDirectory, Principal, UserVia};
-use berth_privd_proto::HostMode;
-use berth_service::Deps;
-use berth_types::{Name, NodeId};
+use roost_api::{Problem, ProblemCode};
+use roost_auth::{CONVERGER, KeyDirectory, Principal, UserVia};
+use roost_privd_proto::HostMode;
+use roost_service::Deps;
+use roost_types::{Name, NodeId};
 
 /// The account that applies the manifest of the node.
-const CONVERGER_ACCOUNT: &str = "berth-converge";
+const CONVERGER_ACCOUNT: &str = "roost-converge";
 
 pub struct Accounts {
     admins: BTreeSet<u32>,
@@ -40,9 +40,9 @@ impl Accounts {
         }
     }
 
-    pub fn new(runs_berth: u32, configured: &BTreeSet<u32>, converger: Option<u32>) -> Self {
+    pub fn new(runs_roost: u32, configured: &BTreeSet<u32>, converger: Option<u32>) -> Self {
         let mut admins = configured.clone();
-        admins.insert(runs_berth);
+        admins.insert(runs_roost);
         Self { admins, converger }
     }
 
@@ -65,7 +65,7 @@ impl Accounts {
             return Ok(Principal::Service { name, node });
         }
         let user = keys.local_user(&node, uid).ok_or_else(|| {
-            let detail = format!("the Unix user {uid} may not use berth on this node");
+            let detail = format!("the Unix user {uid} may not use roost on this node");
             Problem::new(ProblemCode::Forbidden, detail)
         })?;
         Ok(Principal::User {
@@ -86,12 +86,12 @@ mod tests {
     #[test]
     fn an_account_is_found_by_its_whole_name() {
         let passwd = "root:x:0:0:root:/root:/bin/sh\n\
-            berth-converge-old:x:7:7::/:/bin/false\n\
+            roost-converge-old:x:7:7::/:/bin/false\n\
             broken\n\
-            berth-converge:x:960:960::/var/empty:/bin/false\n";
-        assert_eq!(uid_of("berth-converge", passwd), Some(960));
+            roost-converge:x:960:960::/var/empty:/bin/false\n";
+        assert_eq!(uid_of("roost-converge", passwd), Some(960));
         assert_eq!(uid_of("root", passwd), Some(0));
-        assert_eq!(uid_of("berth", passwd), None);
+        assert_eq!(uid_of("roost", passwd), None);
         assert_eq!(uid_of("broken", passwd), None);
         assert_eq!(uid_of("a", "a:x:-1:0"), None);
     }

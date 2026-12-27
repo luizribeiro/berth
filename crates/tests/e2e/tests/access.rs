@@ -9,16 +9,16 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{
+use roost_api::{
     AuditQuery, AuditRecord, ConsoleQuery, CreateVm, DeleteQuery, DeleteVmQuery, EffectiveQuery,
     EventQuery, ImagePath, ImportQuery, ListQuery, LocateRequest, NamePath, NoBody, NoPath,
     NoQuery, PowerQuery, PutQuery, PutRequest, Verdict, Vm, VmPath, ops,
 };
-use berth_auth::{Principal, Privilege, TokenRole, TokenSpec};
-use berth_client::{Client, ClientError, StreamError, Upload};
-use berth_e2e::{Instance, InstanceOptions, Member};
-use berth_transport::DialError;
-use berth_types::{ImageFormat, Name, NodeId, OperationId, VmId, VmRef};
+use roost_auth::{Principal, Privilege, TokenRole, TokenSpec};
+use roost_client::{Client, ClientError, StreamError, Upload};
+use roost_e2e::{Instance, InstanceOptions, Member};
+use roost_transport::DialError;
+use roost_types::{ImageFormat, Name, NodeId, OperationId, VmId, VmRef};
 use serde_json::{Value, json};
 use tokio::time::{Instant, sleep, timeout};
 
@@ -243,7 +243,7 @@ async fn create(
 fn new_id() -> VmId {
     let now = std::time::SystemTime::now();
     let now = now.duration_since(std::time::UNIX_EPOCH).unwrap();
-    let now = berth_types::UnixMillis(now.as_millis().try_into().unwrap());
+    let now = roost_types::UnixMillis(now.as_millis().try_into().unwrap());
     VmId::new(now, rand::random())
 }
 
@@ -365,7 +365,7 @@ async fn an_operator_of_one_project_learns_nothing_of_another() {
         for vm in &lab {
             assert_cannot_touch(client, vm).await;
             let get = |path, project: Option<&str>| {
-                let query = berth_api::ProjectQuery {
+                let query = roost_api::ProjectQuery {
                     project: project.map(|project| project.parse().unwrap()),
                 };
                 client.call(&ops::VM_GET, path, query, NoBody)
@@ -463,7 +463,7 @@ async fn rights_on_a_node_are_none_on_the_vms_of_others() {
     let fleet = Fleet::new().await;
     let [_, on_attic] = fleet.vms("lab").await;
     let client = fleet.alice.client(None).await.unwrap();
-    let attic = berth_api::NodePath {
+    let attic = roost_api::NodePath {
         node: "attic".parse().unwrap(),
     };
     let spec = serde_json::from_value(json!({ "spec": { "pools": ["gpu"] } })).unwrap();
@@ -761,8 +761,8 @@ async fn nobody_gives_what_they_do_not_have() {
     let staff = json!({ "path": "/", "subject": { "group": "staff" }, "role": "admin" });
     fleet.put("acl", "staff", staff).await.unwrap();
     let carol = fleet.member("carol", &[("/", "clerk")]).await;
-    let key = |n: u8| berth_auth::SoftwareKey::from_secret(&[n; 32]).unwrap();
-    let key = |n| berth_auth::Signer::public(&key(n));
+    let key = |n: u8| roost_auth::SoftwareKey::from_secret(&[n; 32]).unwrap();
+    let key = |n| roost_auth::Signer::public(&key(n));
     let me = json!({ "user": "carol" });
     for client in fleet.entrances(&carol).await {
         for (kind, name, spec) in [
@@ -1046,9 +1046,9 @@ async fn a_guessed_operation_says_nothing() {
     for client in fleet.entrances(&oscar).await {
         for operation in &known {
             let get = async |id: OperationId| {
-                let path = berth_api::OperationPath { operation: id };
-                let query = berth_api::OperationQuery {
-                    node: Some(berth_auth::NodeRef::Id(operation.node)),
+                let path = roost_api::OperationPath { operation: id };
+                let query = roost_api::OperationQuery {
+                    node: Some(roost_auth::NodeRef::Id(operation.node)),
                 };
                 refusal(client.call(&ops::OPERATION_GET, path, query, NoBody).await)
             };

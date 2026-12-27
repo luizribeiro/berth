@@ -2,7 +2,7 @@
 
 use std::io;
 
-use berth_types::ImageFormat;
+use roost_types::ImageFormat;
 
 pub mod abi_v1;
 mod expand;
@@ -64,9 +64,9 @@ pub fn inspect_prefix(start: &[u8], length: u64, format: ImageFormat) -> Result<
     }
 }
 
-/// Every header that berth accepts ends before this.
+/// Every header that roost accepts ends before this.
 pub const MAX_HEADER: usize = 64 << 10;
-/// What QEMU writes at most. Berth's overlays have the same limit.
+/// What QEMU writes at most. Roost's overlays have the same limit.
 pub const MAX_VIRTUAL_SIZE: u64 = 64 << 40;
 pub const SECTOR: u64 = 512;
 

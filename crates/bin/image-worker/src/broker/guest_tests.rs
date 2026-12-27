@@ -2,7 +2,7 @@
 
 use std::io;
 
-use berth_image_codec::worker_v1::{import_budget, policy};
+use roost_image_codec::worker_v1::{import_budget, policy};
 
 use super::*;
 
@@ -35,7 +35,7 @@ fn max_cluster_is_read_past_four_gibibytes() {
 
     let mut header = [0; 112];
     for (at, bytes) in [
-        (0, berth_image_codec::MAGIC),
+        (0, roost_image_codec::MAGIC),
         (4, &3u32.to_be_bytes()),
         (20, &21u32.to_be_bytes()),
         (24, &CLUSTER.to_be_bytes()),

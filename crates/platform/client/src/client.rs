@@ -4,26 +4,26 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{
-    AuthKind, ExportQuery, Image, ImagePath, Metadata, MoveReply, MoveVm, NoBody, NoPath, Op,
-    OpScope, OpState, Operation, OperationPath, OperationQuery, PathParams, Payload, PayloadKind,
-    PlanReply, Problem, ProblemCode, ProjectQuery, RosterPage, RosterQuery, Upgrade, VmPath,
-    ops::{IMAGE_EXPORT, OPERATION_GET, ROSTER_GET, VM_LOCATE, VM_MOVE},
-};
-use berth_auth::{NodeRef, RequestTarget, Signed, SignerId, SoftwareKey};
-use berth_fleet_core::{ChainStore, Decision, InviteToken, NodeAddr, Roster, VmRecord};
-use berth_spec::PlacementSpec;
-use berth_transport::{
-    ApiStream, BoxIo, DialError, Dialer, PathInfo, UnixDialer, UpgradeReply, request_upgrade, send,
-};
-use berth_transport_iroh::{IrohConfig, IrohTransport, PathPolicy};
-use berth_types::{Epoch, Manager, Name, NodeId, VmRef};
 use bytes::Bytes;
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use http::{HeaderValue, Response};
 use http_body_util::{BodyExt, Limited};
 use hyper::body::Incoming;
 use iroh::SecretKey;
+use roost_api::{
+    AuthKind, ExportQuery, Image, ImagePath, Metadata, MoveReply, MoveVm, NoBody, NoPath, Op,
+    OpScope, OpState, Operation, OperationPath, OperationQuery, PathParams, Payload, PayloadKind,
+    PlanReply, Problem, ProblemCode, ProjectQuery, RosterPage, RosterQuery, Upgrade, VmPath,
+    ops::{IMAGE_EXPORT, OPERATION_GET, ROSTER_GET, VM_LOCATE, VM_MOVE},
+};
+use roost_auth::{NodeRef, RequestTarget, Signed, SignerId, SoftwareKey};
+use roost_fleet_core::{ChainStore, Decision, InviteToken, NodeAddr, Roster, VmRecord};
+use roost_spec::PlacementSpec;
+use roost_transport::{
+    ApiStream, BoxIo, DialError, Dialer, PathInfo, UnixDialer, UpgradeReply, request_upgrade, send,
+};
+use roost_transport_iroh::{IrohConfig, IrohTransport, PathPolicy};
+use roost_types::{Epoch, Manager, Name, NodeId, VmRef};
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 
@@ -103,7 +103,7 @@ impl Client {
 
     pub async fn local_with(socket: &Path, options: ConnectOptions) -> Result<Self, ClientError> {
         #[cfg(target_os = "macos")]
-        berth_darwin_runtime::validate_socket(socket).map_err(|error| {
+        roost_darwin_runtime::validate_socket(socket).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
                 DialError::Unreachable(error.to_string())
             } else {
@@ -242,7 +242,7 @@ impl Client {
     }
 
     /// Changes made through the returned client fail with `precondition_failed` unless the object
-    /// still has this [`resource_version`](berth_api::Metadata::resource_version).
+    /// still has this [`resource_version`](roost_api::Metadata::resource_version).
     pub fn if_match(&self, resource_version: &str) -> Result<Self, ClientError> {
         let value = HeaderValue::from_str(&format!("\"{resource_version}\""))
             .map_err(|error| ClientError::Io(std::io::Error::other(error)))?;
@@ -347,7 +347,7 @@ impl Client {
 
     pub async fn upload<P, Q, R>(
         &self,
-        op: &Op<P, Q, berth_api::Bytes, R>,
+        op: &Op<P, Q, roost_api::Bytes, R>,
         path: P,
         query: Q,
         body: Upload,
@@ -995,9 +995,9 @@ fn needs_proof(auth: AuthKind) -> bool {
 }
 
 async fn bind(
-    relays: Vec<berth_fleet_core::RelayRecord>,
+    relays: Vec<roost_fleet_core::RelayRecord>,
     options: &ConnectOptions,
-    hello: Arc<dyn berth_transport::HelloSource>,
+    hello: Arc<dyn roost_transport::HelloSource>,
 ) -> Result<IrohTransport, ClientError> {
     let config = IrohConfig {
         key: SecretKey::from_bytes(&rand::random()),

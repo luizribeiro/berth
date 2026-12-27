@@ -1,6 +1,6 @@
 use std::{io, net::TcpListener};
 
-use berth_types::Sha256;
+use roost_types::Sha256;
 
 use super::markers::refused;
 use super::*;
@@ -34,7 +34,7 @@ fn stock_refuses_cli_images_and_allows_a_blank_volume() {
     );
 
     lab.cli(&["volume", "set", "blank", "--size", "1G"]);
-    let blank: berth_api::Volume =
+    let blank: roost_api::Volume =
         serde_json::from_value(lab.cli(&["volume", "show", "blank"])).unwrap();
     assert_eq!(blank.spec.size.0, 1);
     lab.cli(&["volume", "delete", "blank"]);

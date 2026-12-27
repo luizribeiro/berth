@@ -13,7 +13,7 @@ use std::{
 };
 
 use anyhow::{Context as _, bail};
-use berth_types::UnixMillis;
+use roost_types::UnixMillis;
 
 const USAGE: &str = "usage: roost-os seed FILE DIRECTORY | roost-os release KEYS NEWEST \
                      SOURCES NODE < RELEASE";

@@ -1,14 +1,14 @@
 use std::io::Read;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 
-use berth_api::{Backup, BackupOrigin, List};
-use berth_types::{ARM_VIRT_FLASH_BANK_BYTES, VZ_EFI_VARIABLE_STORE_BYTES};
+use roost_api::{Backup, BackupOrigin, List};
+use roost_types::{ARM_VIRT_FLASH_BANK_BYTES, VZ_EFI_VARIABLE_STORE_BYTES};
 
 use super::markers::{Guest, marker, refused};
 use super::*;
 
 fn register(lab: &Lab, sheet: &Path) {
-    let mut cmd = lab.command(bin("berth"));
+    let mut cmd = lab.command(bin("roost"));
     cmd.args(["backup", "init", "--file"]).arg(sheet);
     let prompt = run(&mut cmd, Some(""));
     assert!(!prompt.status.success());
@@ -100,7 +100,7 @@ fn alone(lab: &Lab, binary: &str) -> PathBuf {
 }
 
 pub(super) fn without_proxy_worker(lab: &mut Lab) {
-    let proxy = alone(lab, "berth-vmm-proxy");
+    let proxy = alone(lab, "roost-vmm-proxy");
     install::replace_bundle(lab, "vmm-proxy", &proxy);
 }
 
@@ -175,7 +175,7 @@ fn backup(backend: &str, setup: Setup) {
     let other = if backend == "vz" { "qemu" } else { "vz" };
     let order = format!("{backend},{other}");
     if setup == Setup::MissingDaemon {
-        let daemon = alone(&lab, "berthd");
+        let daemon = alone(&lab, "roostd");
         ok(run(
             lab.command(daemon)
                 .args(["user", "up", "--backend", &order]),

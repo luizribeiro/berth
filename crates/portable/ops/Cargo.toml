@@ -1,5 +1,5 @@
 [package]
-name = "berth-ops"
+name = "roost-ops"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,12 +8,12 @@ publish.workspace = true
 description = "Long-running VM operations as state machines without I/O"
 
 [dependencies]
-berth-api.workspace = true
-berth-fleet-core.workspace = true
-berth-privd-proto.workspace = true
-berth-spec.workspace = true
-berth-types.workspace = true
-berth-vmm-proto.workspace = true
+roost-api.workspace = true
+roost-fleet-core.workspace = true
+roost-privd-proto.workspace = true
+roost-spec.workspace = true
+roost-types.workspace = true
+roost-vmm-proto.workspace = true
 serde.workspace = true
 
 [dev-dependencies]

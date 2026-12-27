@@ -14,7 +14,7 @@ from typing import Any
 STDIN, STDOUT, STDERR, JSON = range(4)
 USER = "somebody"
 SSH_PORT = 2222
-SSHD_FILE = "/etc/ssh/sshd_config.d/50-berth.conf"
+SSHD_FILE = "/etc/ssh/sshd_config.d/50-roost.conf"
 bundle = tomllib.loads(Path(config["bundle"]).read_text())
 work = Path(tempfile.mkdtemp())
 helpers: list[subprocess.Popen[bytes]] = []
@@ -22,7 +22,7 @@ started: list[QemuMachine] = []
 
 
 class Stream:
-    """A connection to a port of the agent, as berth's proxy opens it."""
+    """A connection to a port of the agent, as roost's proxy opens it."""
 
     def __init__(self, port: int, patience: int = 300) -> None:
         self.socket = socket.socket(socket.AF_UNIX)
@@ -187,7 +187,7 @@ def boot_id() -> str:
 
 
 def is_new_program() -> bool:
-    return "newer" in run("tail -c 6 /proc/$(pidof berth-agent)/exe | tr -dc a-z; echo")
+    return "newer" in run("tail -c 6 /proc/$(pidof roost-agent)/exe | tr -dc a-z; echo")
 
 
 def has_sshd_file() -> bool:
@@ -210,17 +210,17 @@ def test() -> None:
     make_seed("first")
 
     with subtest("a disk that only looks like the host's installs nothing"):
-        machine = start_machine(serial="berth-data")
+        machine = start_machine(serial="roost-data")
         wait_until("ssh answers", lambda: ssh("root", "own_key", "true").returncode == 0)
         assert not answers()
         machine.crash()
 
     new_disk()
     with subtest("a new machine gets the agent from its setup disk"):
-        machine = start_machine(serial="berth-seed")
+        machine = start_machine(serial="roost-seed")
         wait_until("the agent answers", answers)
         run("cloud-init status --wait || [ $? = 2 ]  # with warnings")
-        assert "berth: installed the guest agent" in machine.get_console_log()
+        assert "roost: installed the guest agent" in machine.get_console_log()
         run(config["installed"])
 
     with subtest("the host's keys open a login"):
@@ -235,11 +235,11 @@ def test() -> None:
         file = f"/root/{newer.name}"
         run(f"cat >{file}", newer.read_bytes())
         before = boot_id()
-        run("echo '# mine' >>/etc/berth/agent.toml")
+        run("echo '# mine' >>/etc/roost/agent.toml")
         assert not is_new_program()
         run(f"{config['update']} {file}")
         wait_until("the new program runs", is_new_program, 30)
-        run("grep mine /etc/berth/agent.toml")
+        run("grep mine /etc/roost/agent.toml")
         assert boot_id() == before
 
     with subtest("the agent is back after a restart from inside"):
@@ -266,7 +266,7 @@ def test() -> None:
     with subtest("a removed agent stays away, also in a copy of the machine"):
         machine.crash()
         make_seed("copy")
-        machine = start_machine(serial="berth-seed")
+        machine = start_machine(serial="roost-seed")
         wait_until("ssh answers", lambda: ssh("root", "own_key", "true").returncode == 0)
         assert not answers()
 
@@ -280,8 +280,8 @@ def test() -> None:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         installer = (Path(config["release"]) / "install-agent.sh").read_text()
         releases = f"http://10.0.2.2:{server.server_port}"
-        installed = ssh("root", "own_key", f"export BERTH_RELEASES={releases}\n{installer}")
-        assert "berth: installed the guest agent" in installed.stdout, installed
+        installed = ssh("root", "own_key", f"export ROOST_RELEASES={releases}\n{installer}")
+        assert "roost: installed the guest agent" in installed.stdout, installed
         wait_until("the agent answers", answers, 30)
 
     with subtest("a removal leaves what somebody else wants from sshd"):

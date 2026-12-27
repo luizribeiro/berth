@@ -1,12 +1,12 @@
-//! What berthd and the program that touches the disks say to each other. Both are from the same
-//! release, so this may change. berthd never looks into a piece.
+//! What roostd and the program that touches the disks say to each other. Both are from the same
+//! release, so this may change. roostd never looks into a piece.
 
 use std::{
     fmt,
     io::{self, Read, Write},
 };
 
-use berth_types::Blake3;
+use roost_types::Blake3;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 

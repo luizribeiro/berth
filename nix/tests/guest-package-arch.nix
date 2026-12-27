@@ -1,8 +1,8 @@
-context@{ berth, ... }:
+context@{ roost, ... }:
 import ../guest/package/test.nix {
-  image = berth.packages.arch-cloud-image;
+  image = roost.packages.arch-cloud-image;
   package = "pkg.tar.zst";
   update = "pacman --upgrade --noconfirm";
-  remove = "pacman --remove --noconfirm berth-agent";
-  installed = "pacman --query --check --check berth-agent";
+  remove = "pacman --remove --noconfirm roost-agent";
+  installed = "pacman --query --check --check roost-agent";
 } context

@@ -1,22 +1,22 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use berth_api::{
+use roost_api::{
     AcceptInvite, AppendChange, Applied, AskProject, ClaimFleet, CreateInvite, CreateVm, Fleet,
     Invite, JoinFleet, Node, NodeSettings, NodeSettingsObject, NodeSpec, PlanReply, PlanRequest,
     Problem, ProjectContents, PutRequest, Relay, RelaySpec, RosterHead, RosterPage, RosterQuery,
     RosterSync, SystemAction, VmCreated,
 };
-use berth_auth::{NodeRef, Nodes, Permit, Principal, Signed, Target};
-use berth_fleet_core::{
+use roost_auth::{NodeRef, Nodes, Permit, Principal, Signed, Target};
+use roost_fleet_core::{
     CallerEvidence, Origin, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, Roster,
     RosterOp, VmRecord,
 };
-use berth_service::{
+use roost_service::{
     About as _, FanoutCaller, FanoutReply, FleetService, ForwardReply, ForwardRequest,
     ImageContent, PlacementService, WriteOptions,
 };
-use berth_types::{InviteId, Manager, Name, NodeId, Sha256, VmId, VmRef};
+use roost_types::{InviteId, Manager, Name, NodeId, Sha256, VmId, VmRef};
 use tokio::sync::watch;
 
 use crate::{
@@ -239,7 +239,7 @@ impl FleetService for Handle {
         self.check_new_name(name, project, vm, caller).await
     }
 
-    async fn move_stream(&self, node: NodeId) -> Result<berth_transport::BoxIo, Problem> {
+    async fn move_stream(&self, node: NodeId) -> Result<roost_transport::BoxIo, Problem> {
         self.open_move(node).await
     }
 

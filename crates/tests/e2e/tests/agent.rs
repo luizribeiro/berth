@@ -11,9 +11,9 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{AgentState, StopReason, Vm};
-use berth_e2e::{Instance, InstanceOptions, bundle, fixture};
-use berth_types::{
+use roost_api::{AgentState, StopReason, Vm};
+use roost_e2e::{Instance, InstanceOptions, bundle, fixture};
+use roost_types::{
     ExecRequest, GuestMetadata, GuestReport, Incarnation, MiB, PtySize, StreamControl, UnixMillis,
     VmId,
 };
@@ -42,7 +42,7 @@ const PATIENCE: Duration = Duration::from_secs(240);
 const CPUS: u16 = 2;
 const MEMORY: MiB = MiB(1024);
 const DISK_GIB: u64 = 6;
-const DISK_SERIAL: &str = "berth-root";
+const DISK_SERIAL: &str = "roost-root";
 const SMBIOS_UUID: &str = "0190f5fe-7c00-7a00-8000-0123456789ab";
 
 /// A VM without a network card. Dropping it kills its processes.
@@ -58,7 +58,7 @@ fn new_root() -> TempDir {
     // Under /tmp for the length of socket paths, and with the names that `just e2e-gc` expects.
     let root = tempfile::Builder::new()
         .prefix(&format!(
-            "berth-test-agent{:x}{next:02x}",
+            "roost-test-agent{:x}{next:02x}",
             std::process::id()
         ))
         .rand_bytes(0)
@@ -563,22 +563,22 @@ async fn ports_and_the_hosts_api_are_reached_without_a_network_card() {
                 "{request}"
             );
         }
-        let answer = "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nberth\n";
+        let answer = "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nroost\n";
         client.write_all(answer.as_bytes()).await.unwrap();
         request
     };
-    let ask = "curl -sS --max-time 20 --unix-socket /run/berth-guest/api.sock http://berth/v1/self";
+    let ask = "curl -sS --max-time 20 --unix-socket /run/roost-guest/api.sock http://roost/v1/self";
     let (request, answer) = tokio::join!(serve, guest.ok(ask));
     assert!(
         request.starts_with("GET /v1/self HTTP/1.1\r\n"),
         "{request}"
     );
-    assert_eq!(answer, "berth");
+    assert_eq!(answer, "roost");
 
     let mode = guest
-        .ok("stat -c '%U:%G %a' /run/berth-guest/api.sock")
+        .ok("stat -c '%U:%G %a' /run/roost-guest/api.sock")
         .await;
-    assert_eq!(mode, "root:berth-guest 660");
+    assert_eq!(mode, "root:roost-guest 660");
     let stranger = guest.exec(&as_user("nobody", ask)).await.end().await;
     assert_ne!(stranger.code, Some(0));
     assert!(stranger.stdout.is_empty());
@@ -597,7 +597,7 @@ async fn ports_and_the_hosts_api_are_reached_without_a_network_card() {
         let refused = ssh.stderr();
         assert!(!refused.contains("Failed to connect"), "{refused}");
     }
-    let log = guest.ok("journalctl --unit berth-agent --output cat").await;
+    let log = guest.ok("journalctl --unit roost-agent --output cat").await;
     let refused = log.matches("refused a connection from vsock address 1");
     assert_eq!(refused.count(), 2, "{log}");
 }
@@ -669,7 +669,7 @@ async fn an_agent_that_dies_comes_back_and_the_guest_stays_up() {
     let guest = Guest::boot().await;
     let mut before = guest.control().await;
     before.wait_ready().await;
-    let agent = "systemctl show --property MainPID --value berth-agent";
+    let agent = "systemctl show --property MainPID --value roost-agent";
     let first = guest.ok(agent).await;
 
     let mut kill = guest
@@ -736,15 +736,15 @@ async fn a_guest_reboots_through_its_agent() {
 
 #[tokio::test]
 #[ignore = "e2e"]
-async fn berth_shows_when_a_guest_is_ready() {
-    async fn berth(node: &Instance, args: &[&str]) -> Vec<u8> {
-        let output = node.berth(args).await.unwrap();
+async fn roost_shows_when_a_guest_is_ready() {
+    async fn roost(node: &Instance, args: &[&str]) -> Vec<u8> {
+        let output = node.roost(args).await.unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{args:?}: {stderr}");
         output.stdout
     }
     async fn show(node: &Instance) -> Vm {
-        let vm = berth(node, &["--output", "json", "vm", "show", "guest"]).await;
+        let vm = roost(node, &["--output", "json", "vm", "show", "guest"]).await;
         serde_json::from_slice(&vm).unwrap()
     }
 
@@ -752,7 +752,7 @@ async fn berth_shows_when_a_guest_is_ready() {
     let image: PathBuf = fixture("guest-image").canonicalize().unwrap();
     let image: &Path = &image;
     let import = ["image", "import", "nixos", image.to_str().unwrap()];
-    berth(&node, &[&import[..], &["--format", "qcow2"]].concat()).await;
+    roost(&node, &[&import[..], &["--format", "qcow2"]].concat()).await;
     let root = json!({ "source": { "image": "nixos" }, "size": DISK_GIB, "bootOrder": 1 });
     let spec = json!({
         "memory": { "mib": MEMORY.0 },
@@ -761,7 +761,7 @@ async fn berth_shows_when_a_guest_is_ready() {
     });
     let file = node.state_dir().join("spec.json");
     std::fs::write(&file, spec.to_string()).unwrap();
-    berth(
+    roost(
         &node,
         &["vm", "create", "guest", "--file", file.to_str().unwrap()],
     )
@@ -777,11 +777,11 @@ async fn berth_shows_when_a_guest_is_ready() {
         Some(env!("CARGO_PKG_VERSION"))
     );
     assert_eq!(
-        berth(&node, &["vm", "exec", "guest", "--", "id", "-un"]).await,
+        roost(&node, &["vm", "exec", "guest", "--", "id", "-un"]).await,
         b"root\n"
     );
     let refused = async |program| {
-        let output = node.berth(&["vm", "exec", "guest", "--", program]).await;
+        let output = node.roost(&["vm", "exec", "guest", "--", program]).await;
         let output = output.unwrap();
         let said = String::from_utf8(output.stderr).unwrap();
         (output.status.code().unwrap(), said)
@@ -790,20 +790,20 @@ async fn berth_shows_when_a_guest_is_ready() {
     assert_eq!(code, 127, "{said}");
     assert!(said.contains("The guest does not have this"), "{said}");
     let rules =
-        "rm /etc/berth/agent.toml && printf '[exec]\nenable = false\n' >/etc/berth/agent.toml";
-    berth(&node, &["vm", "exec", "guest", "--", "sh", "-c", rules]).await;
+        "rm /etc/roost/agent.toml && printf '[exec]\nenable = false\n' >/etc/roost/agent.toml";
+    roost(&node, &["vm", "exec", "guest", "--", "sh", "-c", rules]).await;
     let (code, said) = refused("id").await;
     assert_eq!(code, 126, "{said}");
     assert!(said.contains("The guest does not allow this"), "{said}");
 
-    berth(&node, &["vm", "stop", "guest"]).await;
+    roost(&node, &["vm", "stop", "guest"]).await;
     let stopped = show(&node).await;
     assert_eq!(stopped.status.agent.state, AgentState::Absent);
     assert_eq!(
         stopped.status.last_stop.unwrap().reason,
         StopReason::Requested
     );
-    berth(&node, &["vm", "delete", "guest"]).await;
+    roost(&node, &["vm", "delete", "guest"]).await;
     node.stop_daemon().await.unwrap();
     assert_eq!(node.leftovers().unwrap(), Vec::<String>::new());
 }

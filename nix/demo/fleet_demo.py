@@ -14,8 +14,8 @@ from pathlib import Path
 from common import (
     HOST_FROM_GUEST,
     Appliance,
-    Berth,
     Failure,
+    Roost,
     environment,
     expect,
     finish_undisturbed,
@@ -35,26 +35,26 @@ RELAY_HOST = "relay.fleet-demo.internal"
 GUEST = ["--image", "debian", "--cpus", "1", "--memory", "1G"]
 
 
-def berthd_user(directory: Path, *args: str) -> None:
-    """For a berthd of the user, away from the one that they may have."""
-    run("berthd", "user", *args, env=environment(XDG_STATE_HOME=str(directory / "home")))
+def roostd_user(directory: Path, *args: str) -> None:
+    """For a roostd of the user, away from the one that they may have."""
+    run("roostd", "user", *args, env=environment(XDG_STATE_HOME=str(directory / "home")))
 
 
-def start_home(directory: Path, instance: str) -> Berth:
-    config = directory / "home/berth" / instance / "node.toml"
+def start_home(directory: Path, instance: str) -> Roost:
+    config = directory / "home/roost" / instance / "node.toml"
     config.parent.mkdir(mode=0o700, parents=True)
     config.write_text('name = "home"\n')
-    berthd_user(directory, "up", "--instance", instance)
-    return Berth(directory / "admin", "--instance", instance)
+    roostd_user(directory, "up", "--instance", instance)
+    return Roost(directory / "admin", "--instance", instance)
 
 
 def remove_home(directory: Path) -> None:
     """The home node runs under the user's systemd, so it does not end with this program."""
-    for state in sorted(directory.glob("home/berth/*")):
-        berthd_user(directory, "down", "--purge", "--instance", state.name)
+    for state in sorted(directory.glob("home/roost/*")):
+        roostd_user(directory, "down", "--purge", "--instance", state.name)
 
 
-def set_up_home(berth: Berth, directory: Path) -> None:
+def set_up_home(roost: Roost, directory: Path) -> None:
     port = free_port(socket.SOCK_STREAM)
     url = f"http://{RELAY_HOST}:{port}"
     settings = directory / "settings.json"
@@ -66,15 +66,15 @@ def set_up_home(berth: Berth, directory: Path) -> None:
             }
         )
     )
-    berth("fleet", "init", "--user", "admin", "--device", "home", "--name", "demo")
-    berth("node", "settings", "home", "--file", settings)
+    roost("fleet", "init", "--user", "admin", "--device", "home", "--name", "demo")
+    roost("node", "settings", "home", "--file", settings)
     relay = ["--url", url, "--host-hint", "127.0.0.1", "--node", "home"]
-    berth("fleet", "relay", "set", "demo", *relay)
-    berth("image", "import", "debian", os.environ["BERTH_DEBIAN_IMAGE"])
+    roost("fleet", "relay", "set", "demo", *relay)
+    roost("image", "import", "debian", os.environ["ROOST_DEBIAN_IMAGE"])
 
 
-def seed(berth: Berth, name: str, path: Path) -> None:
-    token = berth("fleet", "invite", "node")["token"]
+def seed(roost: Roost, name: str, path: Path) -> None:
+    token = roost("fleet", "invite", "node")["token"]
     path.touch(mode=0o600)
     path.write_text(f"""\
 joinToken = "{token}"
@@ -85,7 +85,7 @@ fleet.hostHints."{RELAY_HOST}" = ["{HOST_FROM_GUEST}"]
 """)
 
 
-def wait_for_nodes(client: Berth, vms: list[Appliance]) -> None:
+def wait_for_nodes(client: Roost, vms: list[Appliance]) -> None:
     def all_online() -> bool:
         if stopped := [vm.name for vm in vms if not vm.is_running]:
             raise Failure(f"{', '.join(stopped)} stopped")
@@ -96,7 +96,7 @@ def wait_for_nodes(client: Berth, vms: list[Appliance]) -> None:
     wait_for("every node to be online", 600, all_online)
 
 
-def reads_login_prompt(client: Berth, vm: str) -> bool:
+def reads_login_prompt(client: Roost, vm: str) -> bool:
     """Watches the console for a while, as a person would."""
     command = [*client.command, "vm", "console", vm, "--replay", "65536"]
     # A pipe, so that the session leaves the terminal of whoever runs this alone.
@@ -111,7 +111,7 @@ def reads_login_prompt(client: Berth, vm: str) -> bool:
     return b"login:" in output
 
 
-def use_the_fleet(client: Berth) -> None:
+def use_the_fleet(client: Roost) -> None:
     created = client("vm", "create", "probe", "--somewhere", *GUEST)
     node = created["status"]["node"]["name"]
     expect(node in NODES, f"the VM was created on one of the appliances ({node})")
@@ -126,22 +126,22 @@ def use_the_fleet(client: Berth) -> None:
     expect(client("vm", "list")["items"] == [], "it is gone")
 
 
-def explain(client: Berth) -> None:
+def explain(client: Roost) -> None:
     guest = shlex.join(GUEST)
     config = shlex.quote(client.env["XDG_CONFIG_HOME"])
     print(
         f"""
 The fleet is up. In another terminal:
 
-  unset BERTH_CONTEXT BERTH_INSTANCE
-  export XDG_CONFIG_HOME={config} BERTH_RELAY_ONLY=1
+  unset ROOST_CONTEXT ROOST_INSTANCE
+  export XDG_CONFIG_HOME={config} ROOST_RELAY_ONLY=1
   {path_line()}
-  berth node list
-  berth vm create probe --somewhere {guest}
-  berth vm console probe
-  berth vm stop probe
-  berth vm set probe --protected off
-  berth vm delete probe
+  roost node list
+  roost vm create probe --somewhere {guest}
+  roost vm console probe
+  roost vm stop probe
+  roost vm set probe --protected off
+  roost vm delete probe
 
 Ctrl-C ends the demo and deletes all of it.""",
         flush=True,
@@ -158,7 +158,7 @@ def demo(prefix: str, *, unattended: bool) -> None:
         print("setting up the home node and its relay", flush=True)
         admin = start_home(directory, f"{prefix}{os.getpid()}")
         set_up_home(admin, directory)
-        client = Berth(directory / "client", "--relay-only")
+        client = Roost(directory / "client", "--relay-only")
         token = admin("fleet", "invite", "device", "--user", "admin")["token"]
         client("login", "-", "--device", "client", input=token.encode())
 
@@ -167,7 +167,7 @@ def demo(prefix: str, *, unattended: bool) -> None:
             for name, vm in zip(NODES, vms, strict=True):
                 print(f"starting {name}", flush=True)
                 vm.make_disk("16G", independent=False)
-                vm.seed = directory / name / "berth.seed"
+                vm.seed = directory / name / "roost.seed"
                 seed(admin, name, vm.seed)
                 vm.start()
             wait_for_nodes(client, vms)
@@ -192,7 +192,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="fleet-demo", description=__doc__)
     parser.add_argument("--check", action="store_true", help="test everything and exit")
     options = parser.parse_args()
-    prefix = "berth-test-demo-" if options.check else "fleet-demo-"
+    prefix = "roost-test-demo-" if options.check else "fleet-demo-"
     demo(prefix, unattended=options.check)
 
 

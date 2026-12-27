@@ -15,14 +15,14 @@ mod tests;
 
 use std::sync::Arc;
 
-use berth_service::{Deps, WorkloadService};
-use berth_transport::Listener;
+use roost_service::{Deps, WorkloadService};
+use roost_transport::Listener;
 
 use service::Workload;
 
 pub struct WorkloadServices {
     pub workload: Arc<dyn WorkloadService>,
-    /// What the guests of this node ask, for berthd to serve next to its other listeners.
+    /// What the guests of this node ask, for roostd to serve next to its other listeners.
     pub guests: Arc<dyn Listener>,
 }
 

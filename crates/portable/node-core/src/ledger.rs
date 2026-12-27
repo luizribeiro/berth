@@ -5,9 +5,9 @@ use std::{
     ops::RangeInclusive,
 };
 
-use berth_fleet_core::{Capacity, Refusal, RefusalClass};
-use berth_spec::{FieldError, Share, ShareLimit};
-use berth_types::{Blake3, Millis, Name, Protocol, ReservationId, VmId};
+use roost_fleet_core::{Capacity, Refusal, RefusalClass};
+use roost_spec::{FieldError, Share, ShareLimit};
+use roost_types::{Blake3, Millis, Name, Protocol, ReservationId, VmId};
 
 /// The node's only record of promised capacity and host ports. How often the node gives out what it
 /// has is up to whoever says what the capacity is. Beyond that, every request is refused.
@@ -513,9 +513,9 @@ fn lapsed(entry: &Entry, now: Millis) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use berth_spec::Level;
-    use berth_types::{GiB, MiB, SettingLimits, SettingOrigin, UnixMillis};
     use proptest::prelude::*;
+    use roost_spec::Level;
+    use roost_types::{GiB, MiB, SettingLimits, SettingOrigin, UnixMillis};
     use serde_json::json;
 
     use super::*;

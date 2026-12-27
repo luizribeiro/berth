@@ -1,15 +1,15 @@
 //! What every backend must do. A case plays a short story with one VM, and the reference model of
-//! `berth_vmm_proto` watches every message on the way.
+//! `roost_vmm_proto` watches every message on the way.
 
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, ensure};
-use berth_caps::{Cap, Limits, Offer};
-use berth_lower::{Lower, LowerInput, props};
-use berth_spec::ResolvedVmSpec;
-use berth_translate::campaign::Act;
-use berth_types::{DeviceSlot, GiB, MiB, Millis, Name};
-use berth_vmm_proto::{
+use roost_caps::{Cap, Limits, Offer};
+use roost_lower::{Lower, LowerInput, props};
+use roost_spec::ResolvedVmSpec;
+use roost_translate::campaign::Act;
+use roost_types::{DeviceSlot, GiB, MiB, Millis, Name};
+use roost_vmm_proto::{
     Ack, ErrorKind, Hint, Observed, RunClass, StopCause, StopMode, VmmCommand, VmmEvent,
     model::{FaultClass, GuestAction},
 };

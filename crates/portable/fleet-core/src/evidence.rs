@@ -1,9 +1,9 @@
-use berth_auth::{
+use roost_auth::{
     BodyDigest, Lease, NonceUse, Principal, ReplayCache, RequestProof, RequestTarget, Signed,
     SignerId, VerifyContext, VerifyError, headers_digest, is_placed, manager_meant, principal_of,
     verify_proof,
 };
-use berth_types::{Blake3, Manager, NodeId, VmId};
+use roost_types::{Blake3, Manager, NodeId, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +14,7 @@ pub struct CallerEvidence {
     /// The caller's own proof, or that of the node on whose channel the caller spoke. It was made
     /// for the entry node, so it also names every node that may run the VM.
     pub proof: Signed<RequestProof>,
-    /// The headers of the request that the proof covers, from [`berth_auth::covered_headers`].
+    /// The headers of the request that the proof covers, from [`roost_auth::covered_headers`].
     #[serde(default)]
     pub headers: Vec<(String, String)>,
     /// Capacity that the home node set aside. Always for a guest and never for anybody else.
@@ -137,7 +137,7 @@ fn manager(
 ) -> Result<Option<Manager>, VerifyError> {
     let mut managers = headers
         .iter()
-        .filter(|(name, _)| name.eq_ignore_ascii_case("berth-manager"));
+        .filter(|(name, _)| name.eq_ignore_ascii_case("roost-manager"));
     let manager = managers.next().map(|(_, value)| value.parse());
     let (Ok(named), None) = (manager.transpose(), managers.next()) else {
         return Err(VerifyError::Mismatch("headers"));
@@ -148,10 +148,10 @@ fn manager(
 
 #[cfg(test)]
 mod tests {
-    use berth_auth::{
+    use roost_auth::{
         ChannelPrincipal, Creator, Demand, GUEST_GRANTABLE, OwnerChain, UserVia, WorkloadId,
     };
-    use berth_types::{
+    use roost_types::{
         DeviceId, FleetId, GiB, Incarnation, LeaseId, MiB, Millis, ObjectId, Reach, UniqueName,
         UnixMillis,
     };
@@ -491,9 +491,9 @@ mod tests {
     fn the_headers_are_those_that_the_caller_signed() {
         let lab = Lab::new();
         let sent = [
-            ("Berth-Manager", &b"tofu"[..]),
+            ("Roost-Manager", &b"tofu"[..]),
             ("content-type", b"application/json"),
-            ("user-agent", b"berth"),
+            ("user-agent", b"roost"),
         ];
         let ask = |signed: &[(&str, &[u8])], passed_on: Vec<(String, String)>| {
             let mut proof = by_alice(&lab);
@@ -506,7 +506,7 @@ mod tests {
             Ok(caller.manager().cloned())
         };
         let mismatch = Err(VerifyError::Mismatch("headers"));
-        let covered = berth_auth::covered_headers(&sent);
+        let covered = roost_auth::covered_headers(&sent);
         assert_eq!(covered.len(), 2);
         assert_eq!(ask(&sent, covered.clone()), Ok(Some(name("tofu").into())));
         assert_eq!(ask(&[], Vec::new()), Ok(None));
@@ -515,9 +515,9 @@ mod tests {
         // Alice is on no node, so she has to say of which one nix is.
         for managers in [&[&b"Not a name"[..]][..], &[b"tofu", b"tofu"], &[b"nix"]] {
             let sent: Vec<_> = (managers.iter())
-                .map(|value| ("berth-manager", *value))
+                .map(|value| ("roost-manager", *value))
                 .collect();
-            assert_eq!(ask(&sent, berth_auth::covered_headers(&sent)), mismatch);
+            assert_eq!(ask(&sent, roost_auth::covered_headers(&sent)), mismatch);
         }
     }
 

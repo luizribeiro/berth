@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use berth_types::{Incarnation, Millis, NodeId, VmId};
+use roost_types::{Incarnation, Millis, NodeId, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 

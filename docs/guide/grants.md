@@ -23,7 +23,7 @@ roost --context home vm exec runner -- sh -c \
   'cat > /usr/local/bin/roost && chmod 755 /usr/local/bin/roost' < "$(command -v roost)"
 ```
 
-Root and members of the guest's `berth-guest` group can use the socket. Anyone with permission to [run commands as root](/docs/guest-agent/#decide-who-can-run-commands) in the runner can use its grant too.
+Root and members of the guest's `roost-guest` group can use the socket. Anyone with permission to [run commands as root](/docs/guest-agent/#decide-who-can-run-commands) in the runner can use its grant too.
 
 ## Allow one worker at a time
 
@@ -40,7 +40,7 @@ The grant pins the image by digest and restricts workers to the `default` storag
 
 ## Ask for a worker from inside the runner
 
-Open a shell in the guest. The CLI there finds `/run/berth-guest/api.sock` automatically.
+Open a shell in the guest. The CLI there finds `/run/roost-guest/api.sock` automatically.
 
 ```sh
 roost --context home vm exec --tty runner -- sh
@@ -57,8 +57,8 @@ roost whoami
 If the runner has `curl`, check its grants and usage. `/v1/self` always refers to the calling VM. The socket works without a network card.
 
 ```sh
-curl --unix-socket /run/berth-guest/api.sock http://roost/v1/self
-curl --unix-socket /run/berth-guest/api.sock http://roost/v1/self/quota
+curl --unix-socket /run/roost-guest/api.sock http://roost/v1/self
+curl --unix-socket /run/roost-guest/api.sock http://roost/v1/self/quota
 ```
 
 The first reply includes the VM's name, identity and expiry. The second lists grants with their limits (`ceilings`), usage and expiry. The example works on `attic`, the home node. A guest with grants on another host can't query its quota there yet. An administrator can still use `grant show`.

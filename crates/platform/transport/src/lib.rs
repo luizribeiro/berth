@@ -25,5 +25,5 @@ pub use traits::{
 };
 pub use unix::{UnixDialer, UnixTransport};
 
-/// The ALPN of berth's HTTP/1.1 over one bidirectional stream per connection.
-pub const ALPN: &[u8] = b"berth/1";
+/// The ALPN of roost's HTTP/1.1 over one bidirectional stream per connection.
+pub const ALPN: &[u8] = b"roost/1";

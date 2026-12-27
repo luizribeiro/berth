@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use berth_caps::{Cap, Needs, Rejection};
-use berth_types::{Arch, DeviceSlot, MiB, Name, Reach};
+use roost_caps::{Cap, Needs, Rejection};
+use roost_types::{Arch, DeviceSlot, MiB, Name, Reach};
 
 use crate::{
     AgentSpec, CompleteSpec, CpuModel, CpuSpec, DiskSource, DiskSpec, FieldError, FirmwareKind,
@@ -45,10 +45,10 @@ impl CompleteSpec {
             },
             // Up to the host's service manager.
             autostart: _,
-            // What berthd does when the time of the VM is up.
+            // What roostd does when the time of the VM is up.
             ttl_seconds: _,
             on_expire: _,
-            // Only berth itself deletes a VM.
+            // Only roost itself deletes a VM.
             protected: _,
             placement:
                 PlacementSpec {
@@ -89,7 +89,7 @@ impl CompleteSpec {
         for (name, disk) in disks {
             let DiskSpec {
                 source,
-                // Made by berth, whatever the backend is.
+                // Made by roost, whatever the backend is.
                 size: _,
                 storage: _,
                 // Every VMM can attach a disk so. Conformance writes to one from a guest.
@@ -116,7 +116,7 @@ impl CompleteSpec {
         }
         for (name, nic) in self.nics() {
             let NicSpec {
-                // A choice among berth's own networks.
+                // A choice among roost's own networks.
                 network: _,
                 // Chosen or not, the guest sees one that stays the same.
                 mac: _,
@@ -260,7 +260,7 @@ fn hardware(hardware: &Hardware<'_>) -> Needs {
     // original had, and a guest that goes on from saved memory would need it in any case: it does not
     // boot, and nothing else tells it to draw new random numbers.
     needs.wish(Cap::VmGenId, "");
-    // A VM goes on when berthd restarts.
+    // A VM goes on when roostd restarts.
     needs.ask(Cap::ReadoptAfterControllerCrash, "");
     match hardware.cpu_model {
         CpuModel::Host => {}

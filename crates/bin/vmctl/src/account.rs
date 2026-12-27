@@ -1,7 +1,7 @@
 use anyhow::{Context, ensure};
-use berth_hostfx::{Paths, vm_uid};
-use berth_privd_proto::HostMode;
-use berth_types::VmId;
+use roost_hostfx::{Paths, vm_uid};
+use roost_privd_proto::HostMode;
+use roost_types::VmId;
 use rustix::{
     process::{Gid, Uid, geteuid, getuid},
     thread::{set_thread_groups, set_thread_res_gid, set_thread_res_uid},

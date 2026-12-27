@@ -1232,7 +1232,7 @@
         "properties": {
           "headers": {
             "default": [],
-            "description": "The headers of the request that the proof covers, from [`berth_auth::covered_headers`].",
+            "description": "The headers of the request that the proof covers, from [`roost_auth::covered_headers`].",
             "items": {
               "maxItems": 2,
               "minItems": 2,
@@ -6630,7 +6630,7 @@
               }
             ],
             "default": null,
-            "description": "The value of the `Berth-Manager` header, which the evidence covers."
+            "description": "The value of the `Roost-Manager` header, which the evidence covers."
           },
           "vm": {
             "$ref": "#/components/schemas/VmId"
@@ -8982,7 +8982,7 @@
       "proof": {
         "description": "A signed request proof. Not needed on the local socket.",
         "in": "header",
-        "name": "berth-proof",
+        "name": "roost-proof",
         "type": "apiKey"
       }
     }
@@ -9039,11 +9039,11 @@
         "tags": [
           "acl"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "access.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "access"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "access.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "access"
       }
     },
     "/v1/access/acl/{name}": {
@@ -9090,7 +9090,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -9116,11 +9116,11 @@
         "tags": [
           "acl"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "access.modify",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "access"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "access.modify",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "access"
       },
       "get": {
         "operationId": "acl.get",
@@ -9153,11 +9153,11 @@
         "tags": [
           "acl"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "access.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "access"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "access.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "access"
       },
       "put": {
         "operationId": "acl.put",
@@ -9221,7 +9221,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -9264,12 +9264,12 @@
         "tags": [
           "acl"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "access.modify",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "access",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "access.modify",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "access",
+        "x-roost-uses": [
           "access.read"
         ]
       }
@@ -9319,11 +9319,11 @@
         "tags": [
           "device"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "key.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "key"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "key.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "key"
       }
     },
     "/v1/access/devices/{name}": {
@@ -9370,7 +9370,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -9396,11 +9396,11 @@
         "tags": [
           "device"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "key.manage",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "key"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "key.manage",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "key"
       },
       "get": {
         "operationId": "device.get",
@@ -9433,11 +9433,11 @@
         "tags": [
           "device"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "key.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "key"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "key.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "key"
       },
       "put": {
         "operationId": "device.put",
@@ -9501,7 +9501,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -9544,12 +9544,12 @@
         "tags": [
           "device"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "key.manage",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "key",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "key.manage",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "key",
+        "x-roost-uses": [
           "key.read"
         ]
       }
@@ -9614,11 +9614,11 @@
         "tags": [
           "access"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": null,
-        "x-berth-runs-on": "any",
-        "x-berth-target": "access"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": null,
+        "x-roost-runs-on": "any",
+        "x-roost-target": "access"
       }
     },
     "/v1/access/grants": {
@@ -9666,11 +9666,11 @@
         "tags": [
           "grant"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "grant.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "grant"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "grant.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "grant"
       }
     },
     "/v1/access/grants/{name}": {
@@ -9717,7 +9717,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -9743,11 +9743,11 @@
         "tags": [
           "grant"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "grant.modify",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "grant"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "grant.modify",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "grant"
       },
       "get": {
         "operationId": "grant.get",
@@ -9780,11 +9780,11 @@
         "tags": [
           "grant"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "grant.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "grant"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "grant.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "grant"
       },
       "put": {
         "operationId": "grant.put",
@@ -9848,7 +9848,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -9891,12 +9891,12 @@
         "tags": [
           "grant"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "grant.modify",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "grant",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "grant.modify",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "grant",
+        "x-roost-uses": [
           "grant.read",
           "grant.bind"
         ]
@@ -9947,11 +9947,11 @@
         "tags": [
           "group"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "access.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "access"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "access.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "access"
       }
     },
     "/v1/access/groups/{name}": {
@@ -9998,7 +9998,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -10024,11 +10024,11 @@
         "tags": [
           "group"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "access.modify",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "access"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "access.modify",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "access"
       },
       "get": {
         "operationId": "group.get",
@@ -10061,11 +10061,11 @@
         "tags": [
           "group"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "access.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "access"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "access.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "access"
       },
       "put": {
         "operationId": "group.put",
@@ -10129,7 +10129,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -10172,12 +10172,12 @@
         "tags": [
           "group"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "access.modify",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "access",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "access.modify",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "access",
+        "x-roost-uses": [
           "access.read"
         ]
       }
@@ -10232,11 +10232,11 @@
         "tags": [
           "key"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "key.manage",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "key"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "key.manage",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "key"
       }
     },
     "/v1/access/projects": {
@@ -10284,11 +10284,11 @@
         "tags": [
           "project"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "project.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "project"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "project.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "project"
       }
     },
     "/v1/access/projects/{name}": {
@@ -10335,7 +10335,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -10361,11 +10361,11 @@
         "tags": [
           "project"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "project.modify",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "project"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "project.modify",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "project"
       },
       "get": {
         "operationId": "project.get",
@@ -10398,11 +10398,11 @@
         "tags": [
           "project"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "project.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "project"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "project.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "project"
       },
       "put": {
         "operationId": "project.put",
@@ -10466,7 +10466,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -10509,12 +10509,12 @@
         "tags": [
           "project"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "project.modify",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "project",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "project.modify",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "project",
+        "x-roost-uses": [
           "project.read"
         ]
       }
@@ -10564,11 +10564,11 @@
         "tags": [
           "settings"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "project.read",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "project"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "project.read",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "project"
       }
     },
     "/v1/access/roles": {
@@ -10616,11 +10616,11 @@
         "tags": [
           "role"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "access.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "access"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "access.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "access"
       }
     },
     "/v1/access/roles/{name}": {
@@ -10667,7 +10667,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -10693,11 +10693,11 @@
         "tags": [
           "role"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "access.modify",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "access"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "access.modify",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "access"
       },
       "get": {
         "operationId": "role.get",
@@ -10730,11 +10730,11 @@
         "tags": [
           "role"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "access.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "access"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "access.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "access"
       },
       "put": {
         "operationId": "role.put",
@@ -10798,7 +10798,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -10841,12 +10841,12 @@
         "tags": [
           "role"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "access.modify",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "access",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "access.modify",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "access",
+        "x-roost-uses": [
           "access.read"
         ]
       }
@@ -10896,11 +10896,11 @@
         "tags": [
           "token"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "key.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "key"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "key.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "key"
       }
     },
     "/v1/access/tokens/{name}": {
@@ -10947,7 +10947,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -10973,11 +10973,11 @@
         "tags": [
           "token"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "key.manage",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "key"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "key.manage",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "key"
       },
       "get": {
         "operationId": "token.get",
@@ -11010,11 +11010,11 @@
         "tags": [
           "token"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "key.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "key"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "key.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "key"
       },
       "put": {
         "operationId": "token.put",
@@ -11078,7 +11078,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -11121,12 +11121,12 @@
         "tags": [
           "token"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "key.manage",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "key",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "key.manage",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "key",
+        "x-roost-uses": [
           "key.read"
         ]
       }
@@ -11176,11 +11176,11 @@
         "tags": [
           "user"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "access.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "access"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "access.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "access"
       }
     },
     "/v1/access/users/{name}": {
@@ -11227,7 +11227,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -11253,11 +11253,11 @@
         "tags": [
           "user"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "access.modify",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "access"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "access.modify",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "access"
       },
       "get": {
         "operationId": "user.get",
@@ -11290,11 +11290,11 @@
         "tags": [
           "user"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "access.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "access"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "access.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "access"
       },
       "put": {
         "operationId": "user.put",
@@ -11358,7 +11358,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -11401,12 +11401,12 @@
         "tags": [
           "user"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "access.modify",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "access",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "access.modify",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "access",
+        "x-roost-uses": [
           "access.read"
         ]
       }
@@ -11478,11 +11478,11 @@
         "tags": [
           "audit"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "audit.read",
-        "x-berth-runs-on": "all",
-        "x-berth-target": "audit"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "audit.read",
+        "x-roost-runs-on": "all",
+        "x-roost-target": "audit"
       }
     },
     "/v1/backup-keys": {
@@ -11530,11 +11530,11 @@
         "tags": [
           "backup"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "fleet.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "fleet"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "fleet.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "fleet"
       }
     },
     "/v1/backup-keys/{name}": {
@@ -11581,7 +11581,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -11607,11 +11607,11 @@
         "tags": [
           "backup"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "fleet.modify",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "fleet"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "fleet.modify",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "fleet"
       },
       "get": {
         "operationId": "backup.key.get",
@@ -11644,11 +11644,11 @@
         "tags": [
           "backup"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "fleet.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "fleet"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "fleet.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "fleet"
       },
       "put": {
         "operationId": "backup.key.put",
@@ -11712,7 +11712,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -11755,12 +11755,12 @@
         "tags": [
           "backup"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "fleet.modify",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "fleet",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "fleet.modify",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "fleet",
+        "x-roost-uses": [
           "fleet.read"
         ]
       }
@@ -11823,11 +11823,11 @@
         "tags": [
           "backup"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "backup.read",
-        "x-berth-runs-on": "all",
-        "x-berth-target": "backup"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "backup.read",
+        "x-roost-runs-on": "all",
+        "x-roost-target": "backup"
       }
     },
     "/v1/events": {
@@ -11879,11 +11879,11 @@
         "tags": [
           "event"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "vm.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "vm"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "vm.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "vm"
       }
     },
     "/v1/fleet": {
@@ -11909,11 +11909,11 @@
         "tags": [
           "fleet"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "fleet.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "fleet"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "fleet.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "fleet"
       }
     },
     "/v1/fleet/accept": {
@@ -11949,11 +11949,11 @@
         "tags": [
           "invite"
         ],
-        "x-berth-auth": "invite",
-        "x-berth-guest": "never",
-        "x-berth-privilege": null,
-        "x-berth-runs-on": "home",
-        "x-berth-target": "fleet"
+        "x-roost-auth": "invite",
+        "x-roost-guest": "never",
+        "x-roost-privilege": null,
+        "x-roost-runs-on": "home",
+        "x-roost-target": "fleet"
       }
     },
     "/v1/fleet/claim": {
@@ -11963,7 +11963,7 @@
           {
             "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -11998,11 +11998,11 @@
         "tags": [
           "fleet"
         ],
-        "x-berth-auth": "localAdmin",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "fleet.modify",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "fleet"
+        "x-roost-auth": "localAdmin",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "fleet.modify",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "fleet"
       }
     },
     "/v1/fleet/invites": {
@@ -12028,15 +12028,15 @@
         "tags": [
           "invite"
         ],
-        "x-berth-alternate": {
+        "x-roost-alternate": {
           "privilege": "key.manage",
           "target": "key"
         },
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "fleet.modify",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "fleet"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "fleet.modify",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "fleet"
       },
       "post": {
         "operationId": "invite.create",
@@ -12044,7 +12044,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -12079,15 +12079,15 @@
         "tags": [
           "invite"
         ],
-        "x-berth-alternate": {
+        "x-roost-alternate": {
           "privilege": "key.manage",
           "target": "key"
         },
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "fleet.modify",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "fleet"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "fleet.modify",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "fleet"
       }
     },
     "/v1/fleet/invites/{invite}": {
@@ -12105,7 +12105,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -12123,15 +12123,15 @@
         "tags": [
           "invite"
         ],
-        "x-berth-alternate": {
+        "x-roost-alternate": {
           "privilege": "key.manage",
           "target": "key"
         },
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "fleet.modify",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "fleet"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "fleet.modify",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "fleet"
       }
     },
     "/v1/fleet/join": {
@@ -12141,7 +12141,7 @@
           {
             "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -12176,11 +12176,11 @@
         "tags": [
           "fleet"
         ],
-        "x-berth-auth": "localAdmin",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "node.modify",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "node"
+        "x-roost-auth": "localAdmin",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "node.modify",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "node"
       }
     },
     "/v1/fleet/relays": {
@@ -12228,11 +12228,11 @@
         "tags": [
           "relay"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "relay.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "relay"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "relay.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "relay"
       }
     },
     "/v1/fleet/relays/{name}": {
@@ -12279,7 +12279,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -12305,11 +12305,11 @@
         "tags": [
           "relay"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "relay.modify",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "relay"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "relay.modify",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "relay"
       },
       "get": {
         "operationId": "relay.get",
@@ -12342,11 +12342,11 @@
         "tags": [
           "relay"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "relay.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "relay"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "relay.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "relay"
       },
       "put": {
         "operationId": "relay.put",
@@ -12410,7 +12410,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -12453,12 +12453,12 @@
         "tags": [
           "relay"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "relay.modify",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "relay",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "relay.modify",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "relay",
+        "x-roost-uses": [
           "relay.read"
         ]
       }
@@ -12512,11 +12512,11 @@
         "tags": [
           "roster"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "fleet.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "fleet"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "fleet.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "fleet"
       },
       "post": {
         "operationId": "roster.append",
@@ -12550,11 +12550,11 @@
         "tags": [
           "roster"
         ],
-        "x-berth-auth": "authority",
-        "x-berth-guest": "never",
-        "x-berth-privilege": null,
-        "x-berth-runs-on": "any",
-        "x-berth-target": "fleet"
+        "x-roost-auth": "authority",
+        "x-roost-guest": "never",
+        "x-roost-privilege": null,
+        "x-roost-runs-on": "any",
+        "x-roost-target": "fleet"
       }
     },
     "/v1/fleet/settings": {
@@ -12580,11 +12580,11 @@
         "tags": [
           "fleet"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "fleet.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "fleet"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "fleet.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "fleet"
       },
       "put": {
         "operationId": "fleet.settings.put",
@@ -12640,7 +12640,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -12683,12 +12683,12 @@
         "tags": [
           "fleet"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "fleet.modify",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "fleet",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "fleet.modify",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "fleet",
+        "x-roost-uses": [
           "fleet.read"
         ]
       }
@@ -12738,11 +12738,11 @@
         "tags": [
           "image"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "image.read",
-        "x-berth-runs-on": "all",
-        "x-berth-target": "image"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "image.read",
+        "x-roost-runs-on": "all",
+        "x-roost-target": "image"
       }
     },
     "/v1/images/by-digest/{sha256}/content": {
@@ -12786,11 +12786,11 @@
         "tags": [
           "image"
         ],
-        "x-berth-auth": "node",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "node.rpc",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "image"
+        "x-roost-auth": "node",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "node.rpc",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "image"
       }
     },
     "/v1/images/{image}": {
@@ -12837,7 +12837,7 @@
           {
             "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -12863,11 +12863,11 @@
         "tags": [
           "image"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "image.delete",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "image"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "image.delete",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "image"
       },
       "get": {
         "operationId": "image.get",
@@ -12912,11 +12912,11 @@
         "tags": [
           "image"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "image.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "image"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "image.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "image"
       },
       "put": {
         "operationId": "image.put",
@@ -12980,7 +12980,7 @@
           {
             "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -13023,12 +13023,12 @@
         "tags": [
           "image"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "image.import",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "image",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "image.import",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "image",
+        "x-roost-uses": [
           "image.read",
           "storage.use"
         ]
@@ -13072,12 +13072,12 @@
         "tags": [
           "image"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "image.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "image",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "image.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "image",
+        "x-roost-uses": [
           "image.use"
         ]
       },
@@ -13170,7 +13170,7 @@
           {
             "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -13209,12 +13209,12 @@
         "tags": [
           "image"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "image.import",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "image",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "image.import",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "image",
+        "x-roost-uses": [
           "image.read",
           "storage.use"
         ]
@@ -13235,7 +13235,7 @@
           {
             "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -13270,12 +13270,12 @@
         "tags": [
           "image"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "image.import",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "image",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "image.import",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "image",
+        "x-roost-uses": [
           "image.read",
           "image.read",
           "image.use",
@@ -13306,11 +13306,11 @@
         "tags": [
           "noderpc"
         ],
-        "x-berth-auth": "node",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "node.rpc",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "node"
+        "x-roost-auth": "node",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "node.rpc",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "node"
       }
     },
     "/v1/node/commit": {
@@ -13346,11 +13346,11 @@
         "tags": [
           "noderpc"
         ],
-        "x-berth-auth": "node",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "node.rpc",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "node"
+        "x-roost-auth": "node",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "node.rpc",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "node"
       }
     },
     "/v1/node/created": {
@@ -13386,11 +13386,11 @@
         "tags": [
           "noderpc"
         ],
-        "x-berth-auth": "node",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "node.rpc",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "node"
+        "x-roost-auth": "node",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "node.rpc",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "node"
       }
     },
     "/v1/node/lease": {
@@ -13426,11 +13426,11 @@
         "tags": [
           "noderpc"
         ],
-        "x-berth-auth": "node",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "node.rpc",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "grant"
+        "x-roost-auth": "node",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "node.rpc",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "grant"
       }
     },
     "/v1/node/locate": {
@@ -13466,11 +13466,11 @@
         "tags": [
           "noderpc"
         ],
-        "x-berth-auth": "node",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "node.rpc",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "node"
+        "x-roost-auth": "node",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "node.rpc",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "node"
       }
     },
     "/v1/node/move": {
@@ -13489,11 +13489,11 @@
         "tags": [
           "noderpc"
         ],
-        "x-berth-auth": "node",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "node.rpc",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "node"
+        "x-roost-auth": "node",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "node.rpc",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "node"
       }
     },
     "/v1/node/outcome": {
@@ -13529,11 +13529,11 @@
         "tags": [
           "noderpc"
         ],
-        "x-berth-auth": "node",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "node.rpc",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "node"
+        "x-roost-auth": "node",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "node.rpc",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "node"
       }
     },
     "/v1/node/project": {
@@ -13569,11 +13569,11 @@
         "tags": [
           "noderpc"
         ],
-        "x-berth-auth": "node",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "node.rpc",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "node"
+        "x-roost-auth": "node",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "node.rpc",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "node"
       }
     },
     "/v1/node/quote": {
@@ -13609,11 +13609,11 @@
         "tags": [
           "noderpc"
         ],
-        "x-berth-auth": "node",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "node.rpc",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "node"
+        "x-roost-auth": "node",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "node.rpc",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "node"
       }
     },
     "/v1/node/release": {
@@ -13642,11 +13642,11 @@
         "tags": [
           "noderpc"
         ],
-        "x-berth-auth": "node",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "node.rpc",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "node"
+        "x-roost-auth": "node",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "node.rpc",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "node"
       }
     },
     "/v1/node/reserve": {
@@ -13682,11 +13682,11 @@
         "tags": [
           "noderpc"
         ],
-        "x-berth-auth": "node",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "node.rpc",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "node"
+        "x-roost-auth": "node",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "node.rpc",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "node"
       }
     },
     "/v1/node/roster": {
@@ -13722,11 +13722,11 @@
         "tags": [
           "noderpc"
         ],
-        "x-berth-auth": "node",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "node.rpc",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "node"
+        "x-roost-auth": "node",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "node.rpc",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "node"
       }
     },
     "/v1/node/settle": {
@@ -13755,11 +13755,11 @@
         "tags": [
           "noderpc"
         ],
-        "x-berth-auth": "node",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "node.rpc",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "grant"
+        "x-roost-auth": "node",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "node.rpc",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "grant"
       }
     },
     "/v1/node/unlease": {
@@ -13788,11 +13788,11 @@
         "tags": [
           "noderpc"
         ],
-        "x-berth-auth": "node",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "node.rpc",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "grant"
+        "x-roost-auth": "node",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "node.rpc",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "grant"
       }
     },
     "/v1/nodes": {
@@ -13840,11 +13840,11 @@
         "tags": [
           "node"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "node.read",
-        "x-berth-runs-on": "all",
-        "x-berth-target": "node"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "node.read",
+        "x-roost-runs-on": "all",
+        "x-roost-target": "node"
       }
     },
     "/v1/nodes/{node}": {
@@ -13891,7 +13891,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -13917,11 +13917,11 @@
         "tags": [
           "node"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "fleet.modify",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "node"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "fleet.modify",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "node"
       },
       "get": {
         "operationId": "node.get",
@@ -13966,11 +13966,11 @@
         "tags": [
           "node"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "node.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "node"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "node.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "node"
       },
       "put": {
         "operationId": "node.put",
@@ -14034,7 +14034,7 @@
           {
             "description": "Whoever manages the object, such as `nix`",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -14077,12 +14077,12 @@
         "tags": [
           "node"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "fleet.modify",
-        "x-berth-runs-on": "home",
-        "x-berth-target": "node",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "fleet.modify",
+        "x-roost-runs-on": "home",
+        "x-roost-target": "node",
+        "x-roost-uses": [
           "node.read"
         ]
       }
@@ -14110,7 +14110,7 @@
           {
             "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -14128,11 +14128,11 @@
         "tags": [
           "backup"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "backup.delete",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "backup"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "backup.delete",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "backup"
       }
     },
     "/v1/nodes/{node}/backups/{backup}/open": {
@@ -14175,11 +14175,11 @@
         "tags": [
           "backup"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "backup.restore",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "backup"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "backup.restore",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "backup"
       }
     },
     "/v1/nodes/{node}/backups/{backup}/restore": {
@@ -14232,12 +14232,12 @@
         "tags": [
           "backup"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "backup.restore",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "backup",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "backup.restore",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "backup",
+        "x-roost-uses": [
           "vm.configure",
           "vm.credentials",
           "vm.create",
@@ -14280,11 +14280,11 @@
         "tags": [
           "node"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "node.read",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "node"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "node.read",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "node"
       },
       "put": {
         "operationId": "node.settings.put",
@@ -14348,7 +14348,7 @@
           {
             "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -14391,12 +14391,12 @@
         "tags": [
           "node"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "node.modify",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "node",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "node.modify",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "node",
+        "x-roost-uses": [
           "node.read"
         ]
       }
@@ -14416,7 +14416,7 @@
           {
             "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -14444,11 +14444,11 @@
         "tags": [
           "node"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "node.modify",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "node"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "node.modify",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "node"
       }
     },
     "/v1/openapi.json": {
@@ -14471,11 +14471,11 @@
         "tags": [
           "openapi"
         ],
-        "x-berth-auth": "public",
-        "x-berth-guest": "never",
-        "x-berth-privilege": null,
-        "x-berth-runs-on": "any",
-        "x-berth-target": "system"
+        "x-roost-auth": "public",
+        "x-roost-guest": "never",
+        "x-roost-privilege": null,
+        "x-roost-runs-on": "any",
+        "x-roost-target": "system"
       }
     },
     "/v1/operations": {
@@ -14523,11 +14523,11 @@
         "tags": [
           "operation"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "granted",
-        "x-berth-privilege": "operation.read",
-        "x-berth-runs-on": "all",
-        "x-berth-target": "operation"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "granted",
+        "x-roost-privilege": "operation.read",
+        "x-roost-runs-on": "all",
+        "x-roost-target": "operation"
       }
     },
     "/v1/operations/{operation}": {
@@ -14575,11 +14575,11 @@
         "tags": [
           "operation"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "granted",
-        "x-berth-privilege": "operation.read",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "operation"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "granted",
+        "x-roost-privilege": "operation.read",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "operation"
       }
     },
     "/v1/placement/plan": {
@@ -14615,12 +14615,12 @@
         "tags": [
           "placement"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "granted",
-        "x-berth-privilege": "vm.create",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "vm",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "granted",
+        "x-roost-privilege": "vm.create",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "vm",
+        "x-roost-uses": [
           "image.use",
           "volume.use",
           "storage.use",
@@ -14654,11 +14654,11 @@
         "tags": [
           "self"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "self",
-        "x-berth-privilege": "self.delete",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "self"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "self",
+        "x-roost-privilege": "self.delete",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "self"
       },
       "get": {
         "operationId": "self.get",
@@ -14682,11 +14682,11 @@
         "tags": [
           "self"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "self",
-        "x-berth-privilege": "self.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "self"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "self",
+        "x-roost-privilege": "self.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "self"
       }
     },
     "/v1/self/metadata": {
@@ -14712,11 +14712,11 @@
         "tags": [
           "self"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "self",
-        "x-berth-privilege": "self.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "self"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "self",
+        "x-roost-privilege": "self.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "self"
       }
     },
     "/v1/self/quota": {
@@ -14742,11 +14742,11 @@
         "tags": [
           "self"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "self",
-        "x-berth-privilege": "self.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "self"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "self",
+        "x-roost-privilege": "self.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "self"
       }
     },
     "/v1/self/ready": {
@@ -14765,11 +14765,11 @@
         "tags": [
           "self"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "self",
-        "x-berth-privilege": "self.write",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "self"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "self",
+        "x-roost-privilege": "self.write",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "self"
       }
     },
     "/v1/storage-pools": {
@@ -14817,11 +14817,11 @@
         "tags": [
           "storage"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "storage.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "storage"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "storage.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "storage"
       }
     },
     "/v1/storage-pools/{pool}": {
@@ -14868,7 +14868,7 @@
           {
             "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -14894,11 +14894,11 @@
         "tags": [
           "storage"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "storage.modify",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "storage"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "storage.modify",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "storage"
       },
       "get": {
         "operationId": "storage.get",
@@ -14943,11 +14943,11 @@
         "tags": [
           "storage"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "storage.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "storage"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "storage.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "storage"
       },
       "put": {
         "operationId": "storage.put",
@@ -15011,7 +15011,7 @@
           {
             "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -15054,12 +15054,12 @@
         "tags": [
           "storage"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "storage.modify",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "storage",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "storage.modify",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "storage",
+        "x-roost-uses": [
           "storage.read"
         ]
       }
@@ -15100,11 +15100,11 @@
         "tags": [
           "telemetry"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "vm.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "vm"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "vm.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "vm"
       }
     },
     "/v1/version": {
@@ -15131,11 +15131,11 @@
         "tags": [
           "version"
         ],
-        "x-berth-auth": "public",
-        "x-berth-guest": "self",
-        "x-berth-privilege": null,
-        "x-berth-runs-on": "any",
-        "x-berth-target": "system"
+        "x-roost-auth": "public",
+        "x-roost-guest": "self",
+        "x-roost-privilege": null,
+        "x-roost-runs-on": "any",
+        "x-roost-target": "system"
       }
     },
     "/v1/vms": {
@@ -15183,11 +15183,11 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "granted",
-        "x-berth-privilege": "vm.read",
-        "x-berth-runs-on": "all",
-        "x-berth-target": "vm"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "granted",
+        "x-roost-privilege": "vm.read",
+        "x-roost-runs-on": "all",
+        "x-roost-target": "vm"
       },
       "post": {
         "operationId": "vm.create",
@@ -15195,7 +15195,7 @@
           {
             "description": "Whoever will manage the VM, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -15230,12 +15230,12 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "granted",
-        "x-berth-privilege": "vm.create",
-        "x-berth-runs-on": "chosen",
-        "x-berth-target": "vm",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "granted",
+        "x-roost-privilege": "vm.create",
+        "x-roost-runs-on": "chosen",
+        "x-roost-target": "vm",
+        "x-roost-uses": [
           "image.use",
           "volume.use",
           "storage.use",
@@ -15300,7 +15300,7 @@
           {
             "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -15333,11 +15333,11 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "granted",
-        "x-berth-privilege": "vm.delete",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "granted",
+        "x-roost-privilege": "vm.delete",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm"
       },
       "get": {
         "operationId": "vm.get",
@@ -15382,11 +15382,11 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "granted",
-        "x-berth-privilege": "vm.read",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "granted",
+        "x-roost-privilege": "vm.read",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm"
       },
       "patch": {
         "operationId": "vm.patch",
@@ -15450,7 +15450,7 @@
           {
             "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -15493,12 +15493,12 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "vm.configure",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "vm.configure",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm",
+        "x-roost-uses": [
           "vm.read",
           "vm.power",
           "vm.credentials",
@@ -15573,7 +15573,7 @@
           {
             "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -15616,12 +15616,12 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "vm.configure",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "vm.configure",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm",
+        "x-roost-uses": [
           "vm.read",
           "vm.power",
           "vm.credentials",
@@ -15689,12 +15689,12 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "backup.create",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "backup.create",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm",
+        "x-roost-uses": [
           "vm.power"
         ]
       }
@@ -15753,12 +15753,12 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "vm.read",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "vm.read",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm",
+        "x-roost-uses": [
           "vm.configure",
           "vm.credentials",
           "vm.create",
@@ -15817,11 +15817,11 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "granted",
-        "x-berth-privilege": "vm.connect",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "granted",
+        "x-roost-privilege": "vm.connect",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm"
       }
     },
     "/v1/vms/{vm}/console": {
@@ -15875,11 +15875,11 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "granted",
-        "x-berth-privilege": "vm.console",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "granted",
+        "x-roost-privilege": "vm.console",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm"
       }
     },
     "/v1/vms/{vm}/exec": {
@@ -15907,7 +15907,7 @@
             }
           },
           {
-            "description": "A [`berth_types::ExecRequest`] as JSON. Part of the URL, so the proof and the audit log\ncover it.",
+            "description": "A [`roost_types::ExecRequest`] as JSON. Part of the URL, so the proof and the audit log\ncover it.",
             "in": "query",
             "name": "request",
             "schema": {
@@ -15928,11 +15928,11 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "granted",
-        "x-berth-privilege": "vm.exec",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "granted",
+        "x-roost-privilege": "vm.exec",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm"
       }
     },
     "/v1/vms/{vm}/log": {
@@ -15988,11 +15988,11 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "granted",
-        "x-berth-privilege": "vm.console",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "granted",
+        "x-roost-privilege": "vm.console",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm"
       }
     },
     "/v1/vms/{vm}/move": {
@@ -16022,7 +16022,7 @@
           {
             "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -16057,12 +16057,12 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "vm.configure",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "vm.configure",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm",
+        "x-roost-uses": [
           "vm.credentials",
           "vm.power",
           "vm.create",
@@ -16118,11 +16118,11 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "granted",
-        "x-berth-privilege": "vm.power",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "granted",
+        "x-roost-privilege": "vm.power",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm"
       }
     },
     "/v1/vms/{vm}/processes": {
@@ -16169,11 +16169,11 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "vm.process.read",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "vm.process.read",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm"
       }
     },
     "/v1/vms/{vm}/record": {
@@ -16220,11 +16220,11 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "granted",
-        "x-berth-privilege": "vm.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "vm"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "granted",
+        "x-roost-privilege": "vm.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "vm"
       }
     },
     "/v1/vms/{vm}/rename": {
@@ -16254,7 +16254,7 @@
           {
             "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -16289,12 +16289,12 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "vm.configure",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "vm.configure",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm",
+        "x-roost-uses": [
           "vm.read",
           "vm.create"
         ]
@@ -16367,11 +16367,11 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "granted",
-        "x-berth-privilege": "vm.power",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "granted",
+        "x-roost-privilege": "vm.power",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm"
       }
     },
     "/v1/vms/{vm}/restart": {
@@ -16441,11 +16441,11 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "granted",
-        "x-berth-privilege": "vm.power",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "granted",
+        "x-roost-privilege": "vm.power",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm"
       }
     },
     "/v1/vms/{vm}/restore": {
@@ -16502,12 +16502,12 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "backup.restore",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "backup.restore",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm",
+        "x-roost-uses": [
           "vm.configure",
           "vm.credentials"
         ]
@@ -16557,11 +16557,11 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "granted",
-        "x-berth-privilege": "vm.power",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "granted",
+        "x-roost-privilege": "vm.power",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm"
       }
     },
     "/v1/vms/{vm}/snapshots": {
@@ -16608,11 +16608,11 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "vm.read",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "vm.read",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm"
       },
       "post": {
         "operationId": "vm.snapshot.create",
@@ -16675,12 +16675,12 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "backup.create",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "backup.create",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm",
+        "x-roost-uses": [
           "vm.credentials",
           "storage.use"
         ]
@@ -16713,7 +16713,7 @@
           {
             "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -16756,12 +16756,12 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "vm.configure",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "vm.configure",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm",
+        "x-roost-uses": [
           "vm.credentials"
         ]
       }
@@ -16828,12 +16828,12 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "backup.restore",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "backup.restore",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm",
+        "x-roost-uses": [
           "vm.configure",
           "vm.power",
           "vm.credentials",
@@ -16908,11 +16908,11 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "granted",
-        "x-berth-privilege": "vm.power",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "granted",
+        "x-roost-privilege": "vm.power",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm"
       }
     },
     "/v1/vms/{vm}/stop": {
@@ -16982,11 +16982,11 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "granted",
-        "x-berth-privilege": "vm.power",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "granted",
+        "x-roost-privilege": "vm.power",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm"
       }
     },
     "/v1/vms/{vm}/unlock": {
@@ -17033,12 +17033,12 @@
         "tags": [
           "vm"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "vm.unlock",
-        "x-berth-runs-on": "host",
-        "x-berth-target": "vm",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "vm.unlock",
+        "x-roost-runs-on": "host",
+        "x-roost-target": "vm",
+        "x-roost-uses": [
           "vm.read"
         ]
       }
@@ -17088,11 +17088,11 @@
         "tags": [
           "volume"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "volume.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "volume"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "volume.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "volume"
       }
     },
     "/v1/volumes/{volume}": {
@@ -17139,7 +17139,7 @@
           {
             "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -17165,11 +17165,11 @@
         "tags": [
           "volume"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "volume.delete",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "volume"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "volume.delete",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "volume"
       },
       "get": {
         "operationId": "volume.get",
@@ -17214,11 +17214,11 @@
         "tags": [
           "volume"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "volume.read",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "volume"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "volume.read",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "volume"
       },
       "put": {
         "operationId": "volume.put",
@@ -17282,7 +17282,7 @@
           {
             "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
             "in": "header",
-            "name": "berth-manager",
+            "name": "roost-manager",
             "schema": {
               "type": "string"
             }
@@ -17325,12 +17325,12 @@
         "tags": [
           "volume"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "never",
-        "x-berth-privilege": "volume.create",
-        "x-berth-runs-on": "any",
-        "x-berth-target": "volume",
-        "x-berth-uses": [
+        "x-roost-auth": "principal",
+        "x-roost-guest": "never",
+        "x-roost-privilege": "volume.create",
+        "x-roost-runs-on": "any",
+        "x-roost-target": "volume",
+        "x-roost-uses": [
           "volume.read",
           "storage.use"
         ]
@@ -17359,11 +17359,11 @@
         "tags": [
           "whoami"
         ],
-        "x-berth-auth": "principal",
-        "x-berth-guest": "self",
-        "x-berth-privilege": null,
-        "x-berth-runs-on": "any",
-        "x-berth-target": "system"
+        "x-roost-auth": "principal",
+        "x-roost-guest": "self",
+        "x-roost-privilege": null,
+        "x-roost-runs-on": "any",
+        "x-roost-target": "system"
       }
     }
   },

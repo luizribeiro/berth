@@ -26,7 +26,7 @@ let
   );
 in
 assert client.version == node.version;
-pkgs.runCommand "berth-no-foreign-hosts" { inherit client node; } ''
+pkgs.runCommand "roost-no-foreign-hosts" { inherit client node; } ''
   # The Linux wrapper hides the daemon. The Darwin helper lives in its own output.
   find -L "$client" "$node" -type f -path '*/bin/*' > files
   for name in ${pkgs.lib.escapeShellArgs names}; do
@@ -38,7 +38,7 @@ pkgs.runCommand "berth-no-foreign-hosts" { inherit client node; } ''
   code=0
   LC_ALL=C grep --text --only-matching --with-filename --extended-regexp \
     -e '[a-z0-9.-]*(iroh\.link|iroh\.network|n0\.computer|pkarr\.org)[a-z0-9./-]*' \
-    -e 'BERTH_(FAILPOINTS|CLOCK_OFFSET_MS|TEST_ARM64)' \
+    -e 'ROOST_(FAILPOINTS|CLOCK_OFFSET_MS|TEST_ARM64)' \
     "''${programs[@]}" || code=$?
   if [ "$code" -ne 1 ]; then
     echo "could not exclude public infrastructure and test-only controls from the programs" >&2

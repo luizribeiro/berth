@@ -1,5 +1,5 @@
-//! Stands between one VMM and berthd, as the VM's own account. Everything that the VMM or the guest
-//! writes is parsed here, and berthd gets typed frames and streams.
+//! Stands between one VMM and roostd, as the VM's own account. Everything that the VMM or the guest
+//! writes is parsed here, and roostd gets typed frames and streams.
 
 mod agent;
 mod clock;
@@ -26,15 +26,15 @@ use std::{
 };
 
 use anyhow::Context;
-use berth_agent_proto::GUEST_API_PORT;
-use berth_backend_qemu::QemuTranslate;
-use berth_host::ctl::split;
-use berth_hostfx::{Paths, StartRecord, read_launch, read_start};
-use berth_lower::{ControlPlan, Lower, NativePlan, RuntimeView, native_plan};
-use berth_privd_proto::SocketFile;
-use berth_translate::{CodecIn, CodecOut, NativePlanOf, Translate};
-use berth_types::{Epoch, VmId};
-use berth_vmm_proto::{CloseReason, FromBackend, MAX_TEXT, clean};
+use roost_agent_proto::GUEST_API_PORT;
+use roost_backend_qemu::QemuTranslate;
+use roost_host::ctl::split;
+use roost_hostfx::{Paths, StartRecord, read_launch, read_start};
+use roost_lower::{ControlPlan, Lower, NativePlan, RuntimeView, native_plan};
+use roost_privd_proto::SocketFile;
+use roost_translate::{CodecIn, CodecOut, NativePlanOf, Translate};
+use roost_types::{Epoch, VmId};
+use roost_vmm_proto::{CloseReason, FromBackend, MAX_TEXT, clean};
 use tokio::{
     net::UnixStream,
     sync::watch,
@@ -46,7 +46,7 @@ use crate::{
     hub::{End, Hub, Site},
 };
 
-/// berthd and berth-vmctl may connect. Who they are is checked for each connection.
+/// roostd and roost-vmctl may connect. Who they are is checked for each connection.
 const CONTROL_MODE: u32 = 0o660;
 const PRIVATE_MODE: u32 = 0o600;
 const LOOK: Duration = Duration::from_millis(50);

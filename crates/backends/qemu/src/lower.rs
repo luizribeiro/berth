@@ -1,13 +1,13 @@
-use berth_caps::{
+use roost_caps::{
     Cap, CapReport, CapSet, HostFacts, Limits, Need, PlatformFacts, Rejections, Unavailability,
 };
-use berth_lower::{
+use roost_lower::{
     Arg, BundleProgram, ControlPlan, HostForward, LaunchPlan, LaunchProcess, LaunchResource,
     LaunchResourceKind, Lower, LowerInput, NativePlan, NetProcess, Probe, ProcessRole, ReadError,
     SidecarRole, SlotName, SocketFile, StopHints, VmmLimits, check, resources, slot_name,
 };
-use berth_spec::{CpuModel, FirmwareAbi, GuestAbi, PciDevice, ResolvedVmSpec, SEED_SERIAL};
-use berth_types::{
+use roost_spec::{CpuModel, FirmwareAbi, GuestAbi, PciDevice, ResolvedVmSpec, SEED_SERIAL};
+use roost_types::{
     ARM_VIRT_FLASH_BANK_BYTES, Arch, DeviceSlot, ImageFormat, MachineType, MiB, Millis, PciAddr,
     Sha256, X86_OVMF_VARS_BYTES,
 };

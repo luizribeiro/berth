@@ -55,9 +55,9 @@ impl DiskFiles<RawFd> {
     }
 }
 
-/// Takes a descriptor that berth-launch left for this program.
+/// Takes a descriptor that roost-launch left for this program.
 pub fn take(number: RawFd) -> File {
-    // SAFETY: the numbers come from the arguments, which name each descriptor of berth-launch once,
+    // SAFETY: the numbers come from the arguments, which name each descriptor of roost-launch once,
     // and every caller asks once for each.
     #[allow(unsafe_code)]
     File::from(unsafe { OwnedFd::from_raw_fd(number) })

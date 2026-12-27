@@ -7,10 +7,10 @@ fn var(name: &str) -> PathBuf {
     }
 }
 
-/// A binary of this workspace. Without `BERTH_BIN_DIR` it is the one that cargo built along with
+/// A binary of this workspace. Without `ROOST_BIN_DIR` it is the one that cargo built along with
 /// the running test.
 pub fn bin(name: &str) -> PathBuf {
-    if let Some(directory) = std::env::var_os("BERTH_BIN_DIR") {
+    if let Some(directory) = std::env::var_os("ROOST_BIN_DIR") {
         return PathBuf::from(directory).join(name);
     }
     let test =
@@ -19,15 +19,15 @@ pub fn bin(name: &str) -> PathBuf {
     let mut candidates = test.ancestors().skip(1).map(|built| built.join(name));
     match candidates.find(|bin| bin.is_file()) {
         Some(bin) => bin,
-        None => panic!("{name} is not built; test the whole workspace or set BERTH_BIN_DIR"),
+        None => panic!("{name} is not built; test the whole workspace or set ROOST_BIN_DIR"),
     }
 }
 
 pub fn bundle() -> PathBuf {
-    var("BERTH_BUNDLE")
+    var("ROOST_BUNDLE")
 }
 
 /// A guest image or other large input, by its file name.
 pub fn fixture(name: &str) -> PathBuf {
-    var("BERTH_FIXTURES").join(name)
+    var("ROOST_FIXTURES").join(name)
 }

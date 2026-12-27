@@ -1,7 +1,6 @@
 //! Consoles, commands and ports of a guest: a WebSocket whose binary messages start with a
 //! channel byte.
 
-use berth_api::{MAX_MESSAGE, StreamChannel};
 use bytes::{BufMut, Bytes, BytesMut};
 use futures_util::{
     SinkExt, StreamExt,
@@ -14,6 +13,7 @@ use http::{
 use http_body_util::Empty;
 use hyper::body::{Body, Incoming as ReceivedBody};
 use hyper_util::rt::TokioIo;
+use roost_api::{MAX_MESSAGE, StreamChannel};
 use tokio_tungstenite::{
     WebSocketStream,
     tungstenite::{
@@ -403,7 +403,7 @@ mod tests {
     }
 
     fn get() -> Request<Empty<Bytes>> {
-        let request = Request::get("/v1/vms/x/console").header("host", "berth");
+        let request = Request::get("/v1/vms/x/console").header("host", "roost");
         request.body(Empty::new()).unwrap()
     }
 

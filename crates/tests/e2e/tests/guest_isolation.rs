@@ -7,16 +7,16 @@ mod common;
 
 use std::{collections::BTreeSet, time::Duration};
 
-use berth_api::{
+use common::{agent, listening, ok, read, settled, unused};
+use roost_api::{
     AclEntry, AuditRecord, CreateVm, List, NoPath, NoQuery, OPS, OpSpec, OpState, Operation,
     PayloadKind, PeerKind, ProblemCode, Verdict, Vm, WhoAmI, ops,
 };
-use berth_auth::{DenyCode, GuestExposure, Principal, Subject};
-use berth_client::ClientError;
-use berth_e2e::{Instance, fixture};
-use berth_spec::VmPhase;
-use berth_types::{Generation, Incarnation};
-use common::{agent, listening, ok, read, settled, unused};
+use roost_auth::{DenyCode, GuestExposure, Principal, Subject};
+use roost_client::ClientError;
+use roost_e2e::{Instance, fixture};
+use roost_spec::VmPhase;
+use roost_types::{Generation, Incarnation};
 use serde_json::{Value, json};
 use tokio::time::{Instant, sleep, timeout};
 
@@ -205,7 +205,7 @@ impl Lab {
         let proxy = format!("{systemd}/lib/systemd/systemd-socket-proxyd");
         let listen = format!("{systemd}/bin/systemd-socket-activate --listen=127.0.0.1:1083");
         let script = format!(
-            "systemd-run --unit raw {listen} {proxy} /run/berth-guest/api.sock || exit; \
+            "systemd-run --unit raw {listen} {proxy} /run/roost-guest/api.sock || exit; \
              for n in $(seq 100); do (: 3<>/dev/tcp/127.0.0.1/1083) 2>/dev/null && exit; \
              sleep 0.3; done; systemctl status raw >&2; exit 1"
         );
@@ -243,7 +243,7 @@ impl Lab {
         };
         let length = body.len();
         let request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: berth\r\nConnection: close\r\n\
+            "{method} {path} HTTP/1.1\r\nHost: roost\r\nConnection: close\r\n\
              Content-Type: application/json\r\nContent-Length: {length}\r\n\r\n{body}"
         );
         let reply = self.raw(vm, &request).await;
@@ -274,7 +274,7 @@ impl Lab {
     }
 
     /// Waits until the audit log has that the proxy turned guests away this many times. It tells
-    /// berthd once a second.
+    /// roostd once a second.
     async fn turned_away(&self, why: &str, times: u32) {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
@@ -421,10 +421,10 @@ async fn a_grant_has_no_way_around_its_ceilings() {
             "exposes",
         ),
     ] {
-        let command = format!("berth {}", fits.replace(from, to));
+        let command = format!("roost {}", fits.replace(from, to));
         lab.is_denied(&lab.granted, &command, above(ceiling)).await;
     }
-    let command = format!("berth {fits} --project other");
+    let command = format!("roost {fits} --project other");
     lab.is_denied(&lab.granted, &command, DenyCode::NoGrant)
         .await;
     let user = &["--network", "user"][..];
@@ -436,7 +436,7 @@ async fn a_grant_has_no_way_around_its_ceilings() {
         (&[user, &["--total-disk", "5G"]].concat(), "totalDisk"),
     ] {
         lab.regrant(grant).await;
-        let command = format!("berth {fits}");
+        let command = format!("roost {fits}");
         lab.is_denied(&lab.granted, &command, above(ceiling)).await;
     }
 
@@ -503,13 +503,13 @@ async fn a_grant_has_no_way_around_its_ceilings() {
     let (status, reply) = lab.call("granted", "POST", "/v1/vms", &fits).await;
     assert!((200..300).contains(&status), "{status} {reply}");
     settled(node, "child", VmPhase::Running).await;
-    lab.inside("berth vm show child").await;
+    lab.inside("roost vm show child").await;
     for command in [
         "exec child --no-stdin -- true",
         "stop child",
         "delete child",
     ] {
-        let command = format!("berth vm {command}");
+        let command = format!("roost vm {command}");
         lab.is_denied(&lab.granted, &command, DenyCode::NoGrant)
             .await;
     }
@@ -529,7 +529,7 @@ async fn a_grant_has_no_way_around_its_ceilings() {
     let (length, start) = (create.len(), create.strip_suffix('}').unwrap());
     let script = format!(
         "start='{start}'; for n in N $(seq 7); do exec {{fd}}<>/dev/tcp/127.0.0.1/1083; \
-         printf 'POST /v1/vms HTTP/1.1\\r\\nHost: berth\\r\\nConnection: close\\r\\n\
+         printf 'POST /v1/vms HTTP/1.1\\r\\nHost: roost\\r\\nConnection: close\\r\\n\
          Content-Type: application/json\\r\\nContent-Length: {length}\\r\\n\\r\\n%s' \
          \"${{start/race-N/race-$n}}\" >&$fd; fds+=($fd); done; sleep 2; \
          for fd in ${{fds[@]}}; do printf '}}' >&$fd; done; \
@@ -553,7 +553,7 @@ async fn a_grant_has_no_way_around_its_ceilings() {
     let winner = race().await;
     settled(node, &winner, VmPhase::Running).await;
     // Volumes that outlive their VM would count for nobody.
-    let keep = format!("berth vm delete {winner} --keep-volumes");
+    let keep = format!("roost vm delete {winner} --keep-volumes");
     lab.is_denied(&lab.granted, &keep, DenyCode::GuestNever)
         .await;
     assert_eq!(lab.vms().await.len(), 3);
@@ -561,16 +561,16 @@ async fn a_grant_has_no_way_around_its_ceilings() {
     // Two VMs with one grant share its room, but not what they create.
     ok(node, &["grant", "bind", "agents", "sibling"]).await;
     let sibling = &lab.others[0];
-    let theirs = format!("berth vm create theirs {CHILD}");
+    let theirs = format!("roost vm create theirs {CHILD}");
     lab.is_denied(sibling, &theirs, full).await;
-    let stop = format!("berth vm stop {winner} --force");
+    let stop = format!("roost vm stop {winner} --force");
     lab.is_denied(sibling, &stop, DenyCode::NotOwned).await;
-    lab.inside(&format!("berth vm delete {winner} --force"))
+    lab.inside(&format!("roost vm delete {winner} --force"))
         .await;
     unused(node, "agents").await;
     let said = lab.try_inside("sibling", &theirs).await;
     assert_eq!(said.code, 0, "{}", said.stderr);
-    let stop = "berth vm stop theirs --force";
+    let stop = "roost vm stop theirs --force";
     lab.is_denied(&lab.granted, stop, DenyCode::NotOwned).await;
 }
 
@@ -590,14 +590,14 @@ async fn a_guest_cannot_dress_up_its_requests() {
     }
 
     let get = "GET /v1/whoami HTTP/1.1\r\n";
-    let vms = "GET /v1/vms HTTP/1.1\r\nHost: berth\r\n\r\n";
+    let vms = "GET /v1/vms HTTP/1.1\r\nHost: roost\r\n\r\n";
     let requests = [
-        format!("{get}Host: berth\r\nHost: other\r\n\r\n"),
-        format!("{get}Host: berth\r\nContent-Length: 0\r\nContent-Length: 5\r\n\r\n{vms}"),
+        format!("{get}Host: roost\r\nHost: other\r\n\r\n"),
+        format!("{get}Host: roost\r\nContent-Length: 0\r\nContent-Length: 5\r\n\r\n{vms}"),
         format!(
-            "{get}Host: berth\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n{vms}"
+            "{get}Host: roost\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n{vms}"
         ),
-        format!("{get}Host: berth\nX: y\r\n\r\n"),
+        format!("{get}Host: roost\nX: y\r\n\r\n"),
         "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_owned(),
     ];
     for request in requests {
@@ -606,11 +606,11 @@ async fn a_guest_cannot_dress_up_its_requests() {
         let answers = reply.matches("HTTP/1.1 ").count();
         assert_eq!(answers, 1, "{request:.80}: {reply}");
     }
-    let long = "printf 'GET /v1/whoami HTTP/1.1\\r\\nHost: berth\\r\\nX: %0100000d\\r\\n\\r\\n' 0";
+    let long = "printf 'GET /v1/whoami HTTP/1.1\\r\\nHost: roost\\r\\nX: %0100000d\\r\\n\\r\\n' 0";
     let reply = lab.send("granted", long).await;
     // The answer comes before all of it is sent, and may get lost then.
     assert!(!reply.contains(" 200 "), "{reply}");
-    let plain = format!("{get}Host: berth\r\nConnection: close\r\n\r\n");
+    let plain = format!("{get}Host: roost\r\nConnection: close\r\n\r\n");
     let reply = lab.raw("granted", &plain).await;
     assert!(reply.contains(" 200 "), "{reply}");
     for (why, times) in [("without_key", 2), ("malformed", 5), ("too_large", 1)] {
@@ -623,24 +623,24 @@ async fn a_guest_cannot_dress_up_its_requests() {
 async fn a_grant_belongs_to_one_vm_and_ends_at_once() {
     let lab = Lab::start().await;
     let node = &lab.node;
-    lab.inside(&format!("berth vm create child {CHILD}")).await;
+    lab.inside(&format!("roost vm create child {CHILD}")).await;
     let child = agent(node, "child").await;
-    let exec = "berth vm exec child --no-stdin -- true";
+    let exec = "roost vm exec child --no-stdin -- true";
     lab.inside(exec).await;
-    let operations = lab.inside("berth -o json op list").await;
+    let operations = lab.inside("roost -o json op list").await;
     let operations: List<Operation> = serde_json::from_str(&operations).unwrap();
     let vms = operations.items.iter().map(|operation| operation.vm);
     let vms: BTreeSet<_> = vms.map(|vm| vm.unwrap().to_string()).collect();
     assert_eq!(vms, [child.metadata.id.clone()].into());
 
     // The child has no grant, because none was passed on.
-    let create = format!("berth vm create grandchild {CHILD}");
+    let create = format!("roost vm create grandchild {CHILD}");
     lab.is_denied(&child, &create, DenyCode::NoGrant).await;
-    let stop = format!("berth vm stop {} --force", lab.granted.metadata.id);
+    let stop = format!("roost vm stop {} --force", lab.granted.metadata.id);
     lab.is_denied(&child, &stop, DenyCode::NotOwned).await;
 
     let console = "systemd-run --unit held --setenv=PATH --property=StandardOutput=file:/run/held \
-                   bash -c 'berth vm console child --replay 65536 < <(sleep 3600)' && timeout 60 \
+                   bash -c 'roost vm console child --replay 65536 < <(sleep 3600)' && timeout 60 \
                    bash -c 'until grep --text --quiet login: /run/held; do sleep 0.3; done'";
     lab.inside(console).await;
     assert_eq!(lab.unit("held").await, "active", "the console stays open");
@@ -656,9 +656,9 @@ async fn a_grant_belongs_to_one_vm_and_ends_at_once() {
     lab.grant("agents", "granted", USUAL).await;
     // Its name does not give back what was made under the one before, which takes no place either.
     lab.is_denied(&lab.granted, exec, DenyCode::NoGrant).await;
-    lab.inside(&format!("berth vm create next {CHILD}")).await;
+    lab.inside(&format!("roost vm create next {CHILD}")).await;
     agent(node, "next").await;
-    let exec = "berth vm exec next --no-stdin -- true";
+    let exec = "roost vm exec next --no-stdin -- true";
     lab.inside(exec).await;
     // The copy needs its place, because a stopped VM keeps its CPUs.
     let foreign = &lab.others[1].metadata.id;
@@ -673,7 +673,7 @@ async fn a_grant_belongs_to_one_vm_and_ends_at_once() {
     ok(node, &["vm", "start", "granted"]).await;
     let restarted = agent(node, "granted").await;
     lab.inside(exec).await;
-    let me: WhoAmI = serde_json::from_str(&lab.inside("berth -o json whoami").await).unwrap();
+    let me: WhoAmI = serde_json::from_str(&lab.inside("roost -o json whoami").await).unwrap();
     let Principal::Workload(who) = me.principal else {
         panic!("{:?}", me.principal);
     };
@@ -709,9 +709,9 @@ async fn nobody_becomes_another_vm() {
     .await;
     ok(node, &["vm", "stop", "far", "--force"]).await;
     let elsewhere = CHILD.replace("attic", "loft");
-    let create = format!("berth vm create child {elsewhere}");
+    let create = format!("roost vm create child {elsewhere}");
     lab.is_denied(&lab.granted, &create, above("nodes")).await;
-    lab.inside(&format!("berth vm create child {CHILD}")).await;
+    lab.inside(&format!("roost vm create child {CHILD}")).await;
     let child = agent(node, "child").await;
     lab.open_raw_socket("child").await;
 
@@ -721,15 +721,15 @@ async fn nobody_becomes_another_vm() {
     assert_eq!((status, itself), (200, &json!(child.metadata.id)), "{me}");
     let as_parent = json!({ "workload": { "vm": parent } });
     for header in [
-        format!("Berth-Proof: {parent}"),
-        format!("Berth-Proof: {as_parent}"),
-        format!("Berth-Workload: {parent}"),
-        format!("Berth-On-Behalf: {as_parent}"),
+        format!("Roost-Proof: {parent}"),
+        format!("Roost-Proof: {as_parent}"),
+        format!("Roost-Workload: {parent}"),
+        format!("Roost-On-Behalf: {as_parent}"),
         format!("Authorization: Bearer {parent}"),
-        "Berth-Manager: nix".to_owned(),
+        "Roost-Manager: nix".to_owned(),
         "X-Forwarded-For: 127.0.0.1".to_owned(),
     ] {
-        let rest = format!("Host: berth\r\nConnection: close\r\n{header}\r\n\r\n");
+        let rest = format!("Host: roost\r\nConnection: close\r\n{header}\r\n\r\n");
         for request in [
             "GET /v1/whoami".to_owned(),
             format!("DELETE /v1/vms/{parent}"),
@@ -747,7 +747,7 @@ async fn nobody_becomes_another_vm() {
         (&child, &far.metadata.id),
         (&lab.granted, &far.metadata.id),
     ] {
-        let delete = format!("berth vm delete {vm} --force");
+        let delete = format!("roost vm delete {vm} --force");
         lab.is_denied(who, &delete, DenyCode::NotOwned).await;
     }
     let left = ["child", "far", "foreign", "granted", "sibling"];
@@ -775,9 +775,9 @@ async fn nobody_becomes_another_vm() {
     ok(node, &[&["vm", "create", "granted"], SMALL].concat()).await;
     let heir = agent(node, "granted").await;
     // The child of the VM before it still takes the only place of the grant.
-    let create = format!("berth vm create second {CHILD}");
+    let create = format!("roost vm create second {CHILD}");
     lab.is_denied(&heir, &create, DenyCode::NoGrant).await;
-    let stop = format!("berth vm stop {} --force", child.metadata.id);
+    let stop = format!("roost vm stop {} --force", child.metadata.id);
     lab.is_denied(&heir, &stop, DenyCode::NotOwned).await;
 }
 
@@ -805,15 +805,15 @@ async fn a_grant_is_worth_what_its_author_may_do() {
         "--network",
         "user",
     ];
-    let granted = bob.berth(&grant).await.unwrap();
+    let granted = bob.roost(&grant).await.unwrap();
     assert!(granted.status.success(), "{granted:?}");
-    lab.inside(&format!("berth vm create child {CHILD}")).await;
+    lab.inside(&format!("roost vm create child {CHILD}")).await;
     agent(node, "child").await;
-    let exec = "berth vm exec child --no-stdin -- true";
+    let exec = "roost vm exec child --no-stdin -- true";
     lab.inside(exec).await;
 
     let is_worthless = async || {
-        let create = format!("berth vm create second {CHILD}");
+        let create = format!("roost vm create second {CHILD}");
         for command in [exec, &create] {
             lab.is_denied(&lab.granted, command, DenyCode::CreatorLost)
                 .await;
@@ -841,7 +841,7 @@ async fn a_guest_that_floods_harms_only_itself() {
     // The shell itself asks for the VM, so it can do that hundreds of times.
     let ask = format!(
         "exec 3<>/dev/tcp/127.0.0.1/1083; \
-         printf 'GET /v1/vms/{sibling} HTTP/1.1\\r\\nHost: berth\\r\\nConnection: close\\r\\n\\r\\n' \
+         printf 'GET /v1/vms/{sibling} HTTP/1.1\\r\\nHost: roost\\r\\nConnection: close\\r\\n\\r\\n' \
          >&3; while read -r -t 5 line <&3; do :; done"
     );
     let forty_seconds = |what: &str| {
@@ -849,19 +849,19 @@ async fn a_guest_that_floods_harms_only_itself() {
     };
     let (ask, create) = (
         forty_seconds(&ask).repeat(5),
-        forty_seconds("berth vm create endless").repeat(3),
+        forty_seconds("roost vm create endless").repeat(3),
     );
     // On a slow machine the others may never be too many. These wait for a body that never comes, so
     // all 20 are there at once, and only 8 may be.
     let wait = "(for n in $(seq 20); do exec {fd}<>/dev/tcp/127.0.0.1/1083; \
-                printf 'POST /v1/vms HTTP/1.1\\r\\nHost: berth\\r\\nContent-Length: 9\\r\\n\\r\\n' >&$fd; \
+                printf 'POST /v1/vms HTTP/1.1\\r\\nHost: roost\\r\\nContent-Length: 9\\r\\n\\r\\n' >&$fd; \
                 done; sleep 30) &";
     let flood = format!("(trap '' PIPE; {wait} {ask} {create} wait) >/dev/null 2>&1");
     let (_, ()) = tokio::join!(lab.inside(&flood), async {
         sleep(Duration::from_secs(10)).await;
         // Another guest is served, and so is whoever runs the node.
         let limit = Duration::from_secs(20);
-        let whoami = lab.try_inside("sibling", "berth whoami");
+        let whoami = lab.try_inside("sibling", "roost whoami");
         let said = timeout(limit, whoami).await.unwrap();
         assert_eq!(said.code, 0, "{}", said.stderr);
         let stop = ok(&lab.node, &["vm", "stop", "sibling", "--force"]);

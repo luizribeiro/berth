@@ -1,12 +1,12 @@
 #![allow(clippy::unwrap_used)]
 
-use berth_privd_proto::{
+use proptest::prelude::*;
+use roost_privd_proto::{
     AdmitImage, ArchiveJob, ArchiveKind, CoreRequest, FrameBuffer, FrameError, HostMode,
     HostRefusal, HostReply, HostRequest, HostResult, MAX_FRAME, MAX_SEED, PROTO, PoolId,
     RefusalKind, StorageRequest, UnitVerb, VolumeOp, encode,
 };
-use berth_types::{GiB, ImageFormat, MiB, Millis, OperationId, Sha256, UnixMillis, VmId, VolumeId};
-use proptest::prelude::*;
+use roost_types::{GiB, ImageFormat, MiB, Millis, OperationId, Sha256, UnixMillis, VmId, VolumeId};
 
 fn requests() -> Vec<HostRequest> {
     let vm = VmId::new(UnixMillis(1), [1; 10]);

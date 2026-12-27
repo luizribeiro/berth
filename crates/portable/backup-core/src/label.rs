@@ -1,6 +1,6 @@
 use std::{fmt, str::FromStr};
 
-use berth_types::{Name, ParseError};
+use roost_types::{Name, ParseError};
 use zeroize::Zeroizing;
 
 use crate::SeriesDir;

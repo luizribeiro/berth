@@ -3,10 +3,10 @@
 
 use std::{collections::BTreeMap, path::Path};
 
-use berth_api::{Problem, ProblemCode};
-use berth_privd_proto::MAX_SEED;
-use berth_spec::CloudInitSpec;
-use berth_types::{GuestMetadata, Name};
+use roost_api::{Problem, ProblemCode};
+use roost_privd_proto::MAX_SEED;
+use roost_spec::CloudInitSpec;
+use roost_types::{GuestMetadata, Name};
 use serde::Serialize;
 
 use crate::iso;
@@ -167,7 +167,7 @@ fn plain(json: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use berth_types::{UnixMillis, VmId};
+    use roost_types::{UnixMillis, VmId};
 
     use super::*;
 

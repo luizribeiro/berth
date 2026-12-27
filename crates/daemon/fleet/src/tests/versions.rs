@@ -1,11 +1,11 @@
-//! A fleet whose nodes have different versions of berth, as every fleet has while it is updated.
+//! A fleet whose nodes have different versions of roost, as every fleet has while it is updated.
 //! What a later version may say differently is in docs/adr/0055-what-may-grow.md.
 
 use std::sync::atomic::Ordering;
 
-use berth_api::ProblemCode;
-use berth_service::NodeConfig;
-use berth_types::VmRef;
+use roost_api::ProblemCode;
+use roost_service::NodeConfig;
+use roost_types::VmRef;
 use serde_json::json;
 
 use super::{
@@ -16,7 +16,7 @@ use super::{
 
 /// The first node is the home of the fleet. Either it is updated first, or another one.
 async fn work_together(newer: usize) {
-    let mut world = World::new(&["berth-1", "berth-2"]).await;
+    let mut world = World::new(&["roost-1", "roost-2"]).await;
     world.nodes[newer].is_newer.store(true, Ordering::SeqCst);
     world.claim(0).await.unwrap();
     world.join(1).await.unwrap();
@@ -58,7 +58,7 @@ async fn work_together(newer: usize) {
         }
     }
 
-    world.add("berth-3", NodeConfig::default()).await;
+    world.add("roost-3", NodeConfig::default()).await;
     world.join(2).await.unwrap();
     world.agree().await;
 }

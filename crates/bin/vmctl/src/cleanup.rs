@@ -1,9 +1,9 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use berth_hostfx::{
+use roost_hostfx::{
     Env, Paths, ProcessEnv, exit_from_systemd, finish_run, read_start, take_stop_note,
 };
-use berth_types::{UnixMillis, VmId};
+use roost_types::{UnixMillis, VmId};
 
 /// Stays root, because only root may write the record. Nothing that it reads comes from the VM.
 pub fn run(paths: &Paths, vm: VmId) -> anyhow::Result<()> {
@@ -37,9 +37,9 @@ fn record(paths: &Paths, vm: &VmId, env: &dyn Env, now: UnixMillis) -> anyhow::R
 mod tests {
     use std::collections::BTreeMap;
 
-    use berth_hostfx::{StartRecord, StopNote, read_exit, write_start};
-    use berth_privd_proto::{HostMode, StopStep};
-    use berth_types::{Generation, Incarnation};
+    use roost_hostfx::{StartRecord, StopNote, read_exit, write_start};
+    use roost_privd_proto::{HostMode, StopStep};
+    use roost_types::{Generation, Incarnation};
 
     use super::*;
 

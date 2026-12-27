@@ -3,16 +3,16 @@
 
 use std::sync::Arc;
 
-use berth_api::{NodeSettings, Problem, Vm};
-use berth_auth::{
+use roost_api::{NodeSettings, Problem, Vm};
+use roost_auth::{
     AuthContext, Ceilings, Lease, OwnerChain, Policy, PolicyEntry, PolicyKind, Principal,
     Privilege, ProjectSpec, grant_of,
 };
-use berth_fleet_core::Roster;
-use berth_spec::{
+use roost_fleet_core::Roster;
+use roost_spec::{
     Asker, CompleteSpec, Completed, FieldError, Level, SpecChange, VmSpec, code, resolve, rewrite,
 };
-use berth_types::{Name, OnExpire, Reach, SettingOrigin, USUAL_CPU_WEIGHT, UniqueName};
+use roost_types::{Name, OnExpire, Reach, SettingOrigin, USUAL_CPU_WEIGHT, UniqueName};
 
 use crate::{Deps, NodeConfig, WriteOptions};
 
@@ -281,11 +281,11 @@ pub fn of_vm(vm: &Vm) -> Result<Completed, Problem> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use berth_auth::{
+    use roost_auth::{
         Ceilings, Creator, FleetSettings, GrantResolved, GrantSpec, Nodes, PolicyObject,
         PolicySpec, ProjectSpec, WorkloadId,
     };
-    use berth_types::{
+    use roost_types::{
         CutBy, FieldOrigin, FleetId, Incarnation, Labels, NodeId, ObjectId, UnixMillis, VmId, VmRef,
     };
     use serde_json::{Value, json};

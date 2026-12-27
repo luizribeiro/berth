@@ -1,10 +1,10 @@
-use berth_caps::{Cap, CapSet};
-use berth_privd_proto::{
+use roost_caps::{Cap, CapSet};
+use roost_privd_proto::{
     LAUNCH_VERSION, LaunchError, LaunchLimits, LaunchProcess, LaunchResource, LaunchStop,
     NetProcess, RenderedLaunch, SocketFile,
 };
-use berth_spec::{AbiPin, GuestAbi};
-use berth_types::{Blake3, Epoch, Generation, Incarnation, MiB, Millis, RuntimeId, VmId};
+use roost_spec::{AbiPin, GuestAbi};
+use roost_types::{Blake3, Epoch, Generation, Incarnation, MiB, Millis, RuntimeId, VmId};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{Lower, ReadError};
@@ -63,7 +63,7 @@ pub struct LaunchContext {
 }
 
 impl<N: NativePlan> LaunchPlan<N> {
-    /// Drops everything backend-specific. The launcher and berth-privd see only the result. An error
+    /// Drops everything backend-specific. The launcher and roost-privd see only the result. An error
     /// is a mistake in the backend.
     pub fn render(&self, context: &LaunchContext) -> Result<RenderedLaunch, LaunchError> {
         let caps = self.native.caps();

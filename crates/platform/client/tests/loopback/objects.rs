@@ -1,14 +1,14 @@
 //! Replies of the API with as little in them as possible.
 
-use berth_api::{
+use roost_api::{
     AgentStatus, DesiredPower, Kind, Metadata, NodeSummary, OpKind, OpState, Operation, PlanReply,
     ProblemCode, Resource, Vm, VmCreated, VmPath, VmStatus,
 };
-use berth_auth::{Creator, OwnerChain, Signed};
-use berth_client::ClientError;
-use berth_fleet_core::{Decision, RejectedNode, ScoredNode, VmRecord};
-use berth_spec::{VmPhase, VmSpec};
-use berth_types::{
+use roost_auth::{Creator, OwnerChain, Signed};
+use roost_client::ClientError;
+use roost_fleet_core::{Decision, RejectedNode, ScoredNode, VmRecord};
+use roost_spec::{VmPhase, VmSpec};
+use roost_types::{
     Blake3, Epoch, FleetId, Generation, Labels, Name, NodeId, ObjectId, OperationId, Origins,
     ReservationId, UniqueName, UnixMillis, VmId, VmRef,
 };
@@ -125,7 +125,7 @@ pub fn plan(nodes: impl IntoIterator<Item = u8>) -> PlanReply {
                 excluded: false,
             }],
         },
-        pins: [(name("debian"), berth_types::Sha256::of(b"debian"))].into(),
+        pins: [(name("debian"), roost_types::Sha256::of(b"debian"))].into(),
     }
 }
 

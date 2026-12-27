@@ -44,7 +44,7 @@ Press **?** for shortcuts. To print one snapshot, run `roostop --instance defaul
 
 Open the process view to request a sample from the [guest agent](/docs/guest-agent/#check-whether-its-ready). A guest can be running even when its agent is unavailable. Check `roost vm show web` for agent readiness. A truncated list includes only part of the guest's processes. On a Mac, VZ can show guest processes with a compatible agent installed in the guest, even though per-VM usage is unavailable. QEMU/HVF has no agent channel.
 
-You need `vm.read` to see the VM and [`vm.process.read`](/docs/access/) to inspect its processes. The agent and VM proxy must support process inspection. After a host upgrade, stop and start the VM when it's safe to interrupt work so it picks up the new proxy.
+You need `vm.read` to see the VM and [`vm.process.read`](/docs/access/) to inspect its processes. The agent and VM proxy must support process inspection.
 
 ## Watch a fleet
 

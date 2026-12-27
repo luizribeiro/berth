@@ -1,16 +1,16 @@
 [
   {
-    "title": "berth/peer-hello/v1 device to a node",
+    "title": "roost/peer-hello/v1 device to a node",
     "value": {
-      "digest": "0d8954205cfdf038ae8cc353eaf3b188d5772bb873674227534143394b23ca5f",
-      "signed": "ZBAHBwcHBwcHBwcHBwcHBwcHCAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgBEEDY0iX0GA75KnZ72OiKQvAAHGRfdDNvZ2l3Y21ya2dzNWxqNDdrcjZqaXRleXWAiXohA500aqvhRm21AGdJrlJR91kSojNrUCJUDynx29yY6jI2QND0DJ1vHctQLHOWcvg5Uy3bC4Lzr8xBHkWaCOhd6JM8DZUMR2f2ZykvboUURFxpAxTWQ2-ouhimUIykmY99um4"
+      "digest": "64f70a1b4dd37168713f01b39c3165f8471132002756d8b19bb263b9e2a6205c",
+      "signed": "ZBAHBwcHBwcHBwcHBwcHBwcHCAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgBEEDY0iX0GA75KnZ72OiKQvAAHGRfdDNvZ2l3Y21ya2dzNWxqNDdrcjZqaXRleXWAiXohA500aqvhRm21AGdJrlJR91kSojNrUCJUDynx29yY6jI2QITfOq6KHxSDLbbdwOsNoZy8I8YJdLqEYHkhM7-Z4PzrKSC7fpT2hb5MNbtodvUT-R-w33ayimb0U0vex7G60vs"
     }
   },
   {
-    "title": "berth/peer-hello/v1 invite to a relay",
+    "title": "roost/peer-hello/v1 invite to a relay",
     "value": {
-      "digest": "119a79a11f0d5974424f32ff648eee0e0b01767d4eccf0a21ae1aae618e55c2b",
-      "signed": "iwIQBwcHBwcHBwcHBwcHBwcHBwgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIABVodHRwczovL3JlbGF5LmV4YW1wbGUBWxAHBwcHBwcHBwcHBwcHBwcHEBl2RlStV6y0z24HltcMxCQAAQRzaXRlBWF0dGljAQRyYWNrASEDKy_YLNf0W4mZReolUSkxCh2K5l32fiZNzSuVruSYc7aAiXohA500aqvhRm21AGdJrlJR91kSojNrUCJUDynx29yY6jI2QOHzPC01-xx6lP_eh_7C_XroCSYijpnv7XHwKTfRlHL8ENKUQ5DXXnbt4P5m9cEc59nYiEo5EkKi7dNSlY1AesiAiXohA500aqvhRm21AGdJrlJR91kSojNrUCJUDynx29yY6jI2QCOvN1Gq3BipPORAgBhy9851x6c01yOB7GJmf0WNgBPzT12vUmBDkOFfRS3M5VYFVsL0soR5McDo009Gnu2J6kw"
+      "digest": "52daa1e973b9990c4ead6d0c2ef2a8ece7a6398f3f82dcaacf848fb3f1de7089",
+      "signed": "iwIQBwcHBwcHBwcHBwcHBwcHBwgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIABVodHRwczovL3JlbGF5LmV4YW1wbGUBWxAHBwcHBwcHBwcHBwcHBwcHEBl2RlStV6y0z24HltcMxCQAAQRzaXRlBWF0dGljAQRyYWNrASEDKy_YLNf0W4mZReolUSkxCh2K5l32fiZNzSuVruSYc7aAiXohA500aqvhRm21AGdJrlJR91kSojNrUCJUDynx29yY6jI2QPfQrjx3N2AYMjQ1pNdHKNyAKpPGtHAeBLqYiwasGPuZWdTJ9m4FLdQuyLPZchTouI9LRmMBkRDm3sZR4GM4aSiAiXohA500aqvhRm21AGdJrlJR91kSojNrUCJUDynx29yY6jI2QN_GtMlK16PuAT6u7Ykq_xFQyiWU-MFHw13UXQ1MLEa3WMqI3WuLB4rV_RTAfp80CAQdvHCeE9z5D6mie2tdNaM"
     }
   }
 ]

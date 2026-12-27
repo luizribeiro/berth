@@ -34,7 +34,7 @@ guest. Only pass a descriptor from a trusted supervisor.
 
 This fixture leaves fleet capabilities unchanged. Restricted libslirp drops
 outbound traffic, including replies to the UDP forward tried on ferrum.
-It cannot deliver the Internet or LAN connectivity promised by Berth's
+It cannot deliver the Internet or LAN connectivity promised by Roost's
 restricted reach settings. Allowing routed traffic would also need a
 current view of host addresses, interface routes, VPNs and DNS destinations
 to enforce those settings. The helper's ordinary MAC-only path uses VZ NAT.

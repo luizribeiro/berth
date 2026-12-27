@@ -1,4 +1,4 @@
-//! How far a real guest gets, on the host's own network. `berth-conformance` and the VM test `reach`
+//! How far a real guest gets, on the host's own network. `roost-conformance` and the VM test `reach`
 //! have more places, on networks of their own.
 //! fixtures: debian-cloud-image
 #![allow(clippy::unwrap_used)]
@@ -12,8 +12,8 @@ use std::{
     time::Duration,
 };
 
-use berth_api::Vm;
-use berth_e2e::{Instance, fixture};
+use roost_api::Vm;
+use roost_e2e::{Instance, fixture};
 use serde_json::json;
 
 use common::{leaves_nothing, ok, read, spec_file, start};
@@ -46,7 +46,7 @@ fn serve(addresses: &[IpAddr]) -> Vec<SocketAddr> {
         let service = listener.local_addr().unwrap();
         thread::spawn(move || {
             for mut caller in listener.incoming().flatten() {
-                let _ = caller.write_all(b"berth");
+                let _ = caller.write_all(b"roost");
             }
         });
         service
@@ -78,7 +78,7 @@ async fn guest_reaches_its_host_only_if_somebody_said_so() {
     let saw = |reached: bool| {
         let reached = if reached { "True" } else { "False" };
         let reached = vec![reached; services.len()].join(", ");
-        format!("berth-test: names=True services=[{reached}] quick=True.")
+        format!("roost-test: names=True services=[{reached}] quick=True.")
     };
 
     let node = start(false).await;

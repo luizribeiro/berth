@@ -1,0 +1,12 @@
+---
+source: crates/platform/hostfx/src/tests.rs
+expression: before
+---
+# Written by roost from the current generation.
+[Service]
+MemoryMax=2560M
+TasksMax=256
+LimitNOFILE=1024
+CPUWeight=100
+TimeoutStartSec=60
+TimeoutStopSec=125

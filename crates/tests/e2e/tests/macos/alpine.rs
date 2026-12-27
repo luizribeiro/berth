@@ -37,7 +37,7 @@ pub(super) fn alpine_boot_via(
         }
         let text = now["text"].as_str()?;
         let (_, suffix) =
-            text.split_once("BERTH_ALPINE=3.25.1 ARCH=aarch64 EFI=1 CONSOLE=/dev/hvc0 SERIAL=")?;
+            text.split_once("ROOST_ALPINE=3.25.1 ARCH=aarch64 EFI=1 CONSOLE=/dev/hvc0 SERIAL=")?;
         let (line, _) = suffix.split_once('\n')?;
         let (identity, saved) = line.trim_end().split_once(" SAVED=").unwrap();
         assert_eq!(identity, format!("{serial} PRIOR={prior}"), "{backend}");

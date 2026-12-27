@@ -21,8 +21,8 @@ What does not exist yet:
 to make it write anywhere:
 
 ```toml
-# ~/.local/state/berth/default/node.toml, or /etc/berth/node.toml for a roostd of the system
-backupRoots.usb.path = "/mnt/usb/berth"
+# ~/.local/state/roost/default/node.toml, or /etc/roost/node.toml for a roostd of the system
+backupRoots.usb.path = "/mnt/usb/roost"
 ```
 
 On NixOS that is `services.roost.node.backupRoots.usb.path`. Restart roostd after a change. The
@@ -31,11 +31,11 @@ a disk is not mounted, the backups would land under its mount point and nobody w
 the module, once the disk is mounted:
 
 ```sh
-install -d -o berth -g berth -m 700 /mnt/usb/berth
+install -d -o roost -g roost -m 700 /mnt/usb/roost
 ```
 
 A roostd of the system without the module also needs the directory in a drop-in of its unit:
-`ReadWritePaths=/mnt/usb/berth`.
+`ReadWritePaths=/mnt/usb/roost`.
 
 | Setting | Default | |
 | --- | --- | --- |
@@ -177,10 +177,7 @@ well as `backup.create` and `backup.read`; only an administrator has `backup.del
 
 The signed manifest exposes the firmware layout alongside the disk sizes. The firmware
 entry is `uefi.vars` for x86 QEMU, `uefi.arm-virt-pflash` for ARM QEMU and `uefi.vz-efi` for
-VZ. A restore requires a matching layout and size, including with `--force`. RC1 x86
-backups still work. RC1 readers reject ARM archives. An early development backup
-that used `uefi.vars` for ARM cannot establish its firmware layout. Use the trusted
-offline helper to extract individual disks in that case.
+VZ. A restore requires a matching layout and size, including with `--force`.
 
 When a VM has been renamed, use its VM ID to restore a backup made under the old name.
 An explicit backup ID still has to match the requested VM. To replace the disks of a stopped
@@ -208,8 +205,8 @@ there or on another trusted device.
 With the client installed, list the backups and then inspect one by its ID.
 
 ```sh
-roost backup open /mnt/usb/berth
-roost backup open /mnt/usb/berth ID
+roost backup open /mnt/usb/roost
+roost backup open /mnt/usb/roost ID
 ```
 
 Check both the node ID and the public key against your trusted recovery sheet. Stop if
@@ -221,7 +218,7 @@ printed by the helper match the backup you want before using the image.
 
 The helper writes the raw disk image in a private temporary directory beside the output.
 Only a complete image gets the requested name. An existing file is never replaced.
-After a power loss or a forced kill, a hidden `.berth-recovery.*` directory may remain
+After a power loss or a forced kill, a hidden `.roost-recovery.*` directory may remain
 with decrypted disk data. Remove that directory once the helper has stopped.
 
 ### If the client is gone

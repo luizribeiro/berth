@@ -9,9 +9,9 @@ description = "Repository rules and generated files"
 
 [dependencies]
 anyhow.workspace = true
-berth-api.workspace = true
-berth-auth.workspace = true
-berth-spec.workspace = true
+roost-api.workspace = true
+roost-auth.workspace = true
+roost-spec.workspace = true
 cargo_metadata.workspace = true
 clap.workspace = true
 schemars.workspace = true

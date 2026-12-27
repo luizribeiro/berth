@@ -3,14 +3,14 @@
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
-use berth_api::{DesiredPower, EventAction, Problem, ProblemCode};
-use berth_auth::Signed;
-use berth_caps::Granted;
-use berth_fleet_core::{HandOver, RESERVATION_TTL, Roster, VmRecord, unsuitable};
-use berth_node_core::Ledger;
-use berth_ops::host_problem;
-use berth_privd_proto::{CoreRequest, RefusalKind, VolumeOp};
-use berth_service::{
+use roost_api::{DesiredPower, EventAction, Problem, ProblemCode};
+use roost_auth::Signed;
+use roost_caps::Granted;
+use roost_fleet_core::{HandOver, RESERVATION_TTL, Roster, VmRecord, unsuitable};
+use roost_node_core::Ledger;
+use roost_ops::host_problem;
+use roost_privd_proto::{CoreRequest, RefusalKind, VolumeOp};
+use roost_service::{
     moving::{
         Cancellation, Destination, Move, Moves, Phase, Ready, Stage, current, lookup,
         pending_release, released,
@@ -20,9 +20,9 @@ use berth_service::{
     settings,
     transfer::Volumes,
 };
-use berth_spec::{AbiPin, Asker, CompleteSpec, DiskSource, GuestIdentity, PlacementTarget, mint};
-use berth_store::{Expect, Record, StoreError, Tx};
-use berth_types::{
+use roost_spec::{AbiPin, Asker, CompleteSpec, DiskSource, GuestIdentity, PlacementTarget, mint};
+use roost_store::{Expect, Record, StoreError, Tx};
+use roost_types::{
     Blake3, Generation, GiB, HowTaken, Labels, LoginName, Name, OperationId, Origins,
     ReservationId, Sha256, UnixMillis,
 };
@@ -258,7 +258,7 @@ impl Incoming {
         &self,
         node: &Node,
         ready: Option<Signed<Ready>>,
-        fresh_efi_for: Option<berth_caps::BackendId>,
+        fresh_efi_for: Option<roost_caps::BackendId>,
     ) -> Result<Stage, Problem> {
         let mut volumes = self.volumes()?;
         if fresh_efi_for.is_some() {
@@ -322,7 +322,7 @@ impl Node {
         }
         let data = decode(value)?;
         let spec = &data.spec;
-        berth_spec::validate(spec).map_err(Problem::unprocessable)?;
+        roost_spec::validate(spec).map_err(Problem::unprocessable)?;
         if spec.delegate.is_some() {
             return Err(conflict("a VM with delegated rights cannot move"));
         }

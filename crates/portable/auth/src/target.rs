@@ -1,4 +1,4 @@
-use berth_types::{
+use roost_types::{
     BackupId, Incarnation, InviteId, Manager, Name, NodeId, ObjectId, OperationId, UniqueName,
     VmId, VolumeId, VolumeRef,
 };
@@ -8,7 +8,7 @@ use crate::{
     node::{node_named, same_place},
 };
 
-berth_types::keyed_enum!(TargetKind {
+roost_types::keyed_enum!(TargetKind {
     Vm => "vm",
     Image => "image",
     Backup => "backup",

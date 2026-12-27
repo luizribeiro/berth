@@ -1,7 +1,7 @@
 use std::io;
 
-use berth_agent_proto::{AgentError, AgentErrorCode, Frame, FrameDecoder, encode_message};
-use berth_vmm_proto::{AgentRefusal, BackendError, MAX_AGENT_TEXT, clean};
+use roost_agent_proto::{AgentError, AgentErrorCode, Frame, FrameDecoder, encode_message};
+use roost_vmm_proto::{AgentRefusal, BackendError, MAX_AGENT_TEXT, clean};
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -23,7 +23,7 @@ impl From<io::Error> for WireError {
     }
 }
 
-/// Says that these are the guest's words, so that they do not pass for berth's.
+/// Says that these are the guest's words, so that they do not pass for roost's.
 pub fn refused(error: &AgentError) -> BackendError {
     let message = clean(&error.message, MAX_AGENT_TEXT);
     let who = match error.code {

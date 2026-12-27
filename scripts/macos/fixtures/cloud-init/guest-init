@@ -16,9 +16,9 @@ trap finish EXIT
 
 test -d /sys/firmware/efi
 test "$(ls /sys/class/net)" = lo
-test "$(cat /sys/block/vdb/serial)" = berth-seed
+test "$(cat /sys/block/vdb/serial)" = roost-seed
 test "$(cat /sys/block/vdb/ro)" = 1
-echo "ALPINE=$(cat /etc/alpine-release) ARCH=$(uname -m) NETWORK=lo SEED=berth-seed READONLY=1"
+echo "ALPINE=$(cat /etc/alpine-release) ARCH=$(uname -m) NETWORK=lo SEED=roost-seed READONLY=1"
 for module in cdrom nls_iso8859-1 nls_utf8 isofs; do insmod "/$module.ko"; done
 mount -t tmpfs tmpfs /run
 mount -t tmpfs tmpfs /tmp
@@ -33,8 +33,8 @@ if ! test -x /usr/bin/cloud-init; then
 fi
 # PID 1 must restore the hostname across boots because cloud-init sets it once per instance.
 if test -s /etc/hostname; then hostname -F /etc/hostname; fi
-if test -e /var/tmp/berth-check; then
-    echo "PREVIOUS_DATA=$(cat /var/tmp/berth-check)"
+if test -e /var/tmp/roost-check; then
+    echo "PREVIOUS_DATA=$(cat /var/tmp/roost-check)"
 else
     echo PREVIOUS_DATA=fresh
 fi
@@ -57,4 +57,4 @@ cloud-init init
 cloud-init modules --mode config
 cloud-init modules --mode final
 cloud-init status --long
-echo "NOCLOUD=$(cloud-id) ID=$(cat /var/lib/cloud/data/instance-id) HOSTNAME=$(hostname) DATA=$(cat /var/tmp/berth-check)"
+echo "NOCLOUD=$(cloud-id) ID=$(cat /var/lib/cloud/data/instance-id) HOSTNAME=$(hostname) DATA=$(cat /var/tmp/roost-check)"

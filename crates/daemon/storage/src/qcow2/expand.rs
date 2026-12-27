@@ -4,8 +4,8 @@ use std::{
     os::unix::fs::FileExt,
 };
 
-use berth_image_codec::{CodecError, MAX_HEADER, ReadAt, expand_qcow2};
-use berth_types::Sha256;
+use roost_image_codec::{CodecError, MAX_HEADER, ReadAt, expand_qcow2};
+use roost_types::Sha256;
 use sha2::Digest;
 
 struct Image<'a>(&'a File, u64);

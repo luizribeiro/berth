@@ -1,7 +1,7 @@
 use std::{collections::BTreeSet, fmt};
 
-use berth_auth::{PolicyKind, PolicyObject, Principal, PublicKey, Signed, SignedPayload, SignerId};
-use berth_types::{
+use roost_auth::{PolicyKind, PolicyObject, Principal, PublicKey, Signed, SignedPayload, SignerId};
+use roost_types::{
     Blake3, DeviceId, Epoch, FleetId, Generation, InviteId, Labels, Manager, Name, NodeId, TokenId,
     UniqueName, UnixMillis,
 };
@@ -31,7 +31,7 @@ pub struct Genesis {
 }
 
 impl SignedPayload for Genesis {
-    const DOMAIN: &'static str = "berth/genesis/v1";
+    const DOMAIN: &'static str = "roost/genesis/v1";
     const MAX_LEN: usize = 16 << 10;
 }
 
@@ -48,7 +48,7 @@ pub struct Change {
 }
 
 impl SignedPayload for Change {
-    const DOMAIN: &'static str = "berth/change/v3";
+    const DOMAIN: &'static str = "roost/change/v3";
     const MAX_LEN: usize = 256 << 10;
 }
 
@@ -185,7 +185,7 @@ pub struct Tombstone {
 }
 
 impl SignedPayload for Tombstone {
-    const DOMAIN: &'static str = "berth/tombstone/v1";
+    const DOMAIN: &'static str = "roost/tombstone/v1";
     const MAX_LEN: usize = 1 << 10;
 }
 
@@ -269,6 +269,6 @@ pub struct KeyBinding {
 }
 
 impl SignedPayload for KeyBinding {
-    const DOMAIN: &'static str = "berth/key-binding/v3";
+    const DOMAIN: &'static str = "roost/key-binding/v3";
     const MAX_LEN: usize = 4 << 10;
 }

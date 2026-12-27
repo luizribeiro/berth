@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use berth_types::{Manager, Name, NodeId, ParseError, TokenId, UniqueName, UnixMillis};
+use roost_types::{Manager, Name, NodeId, ParseError, TokenId, UniqueName, UnixMillis};
 
 use crate::{
     AllowReason, AuthContext, BuiltinRole, Creator, Denied, DenyCode, Policy, PolicyEntry,
@@ -11,7 +11,7 @@ use crate::{
 /// The one service that has a role without an ACL entry, on the node it runs on.
 pub const CONVERGER: &str = "nix";
 
-/// Whether a manager of this name is a program that berth knows, and not only a tag.
+/// Whether a manager of this name is a program that roost knows, and not only a tag.
 pub(crate) fn is_service(name: &Name) -> bool {
     name.as_str() == CONVERGER
 }
@@ -93,7 +93,7 @@ pub(crate) fn live(
     Ok(())
 }
 
-/// A key that a newer version of berth knows a condition of is good for nothing here.
+/// A key that a newer version of roost knows a condition of is good for nothing here.
 fn readable(policy: &Policy, kind: PolicyKind, name: &Name) -> Result<(), Denied> {
     if policy.gives_nothing(kind, name) {
         return Err(Denied::needs_update(format_args!("the {kind} {name}")));
@@ -374,7 +374,7 @@ fn of_service(cx: &AuthContext<'_>, name: &Name, node: &NodeId) -> Rights {
 
 #[cfg(test)]
 mod tests {
-    use berth_types::DeviceId;
+    use roost_types::DeviceId;
 
     use super::*;
 

@@ -1,5 +1,5 @@
 [package]
-name = "berth-fleet"
+name = "roost-fleet"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,17 +9,17 @@ description = "Roster replication, invites, placement and requests between nodes
 
 [dependencies]
 async-trait.workspace = true
-berth-api.workspace = true
-berth-auth.workspace = true
-berth-caps.workspace = true
-berth-client.workspace = true
-berth-fleet-core.workspace = true
-berth-privd-proto.workspace = true
-berth-service.workspace = true
-berth-spec.workspace = true
-berth-store.workspace = true
-berth-transport.workspace = true
-berth-types.workspace = true
+roost-api.workspace = true
+roost-auth.workspace = true
+roost-caps.workspace = true
+roost-client.workspace = true
+roost-fleet-core.workspace = true
+roost-privd-proto.workspace = true
+roost-service.workspace = true
+roost-spec.workspace = true
+roost-store.workspace = true
+roost-transport.workspace = true
+roost-types.workspace = true
 bytes.workspace = true
 futures-util.workspace = true
 http.workspace = true
@@ -42,11 +42,11 @@ tracing.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-berth-forms.workspace = true
-berth-host.workspace = true
-berth-hostfx.workspace = true
-berth-service = { workspace = true, features = ["testing"] }
-berth-spec = { workspace = true, features = ["testing"] }
+roost-forms.workspace = true
+roost-host.workspace = true
+roost-hostfx.workspace = true
+roost-service = { workspace = true, features = ["testing"] }
+roost-spec = { workspace = true, features = ["testing"] }
 proptest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

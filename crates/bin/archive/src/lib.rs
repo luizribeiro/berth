@@ -1,5 +1,5 @@
-//! Reads the disks of a VM for a backup and writes them back, and encrypts what berthd must not be
-//! able to read again. A library too, so tests of berthd can play the program without a host.
+//! Reads the disks of a VM for a backup and writes them back, and encrypts what roostd must not be
+//! able to read again. A library too, so tests of roostd can play the program without a host.
 
 mod disk;
 mod keys;
@@ -19,7 +19,7 @@ use std::{
 };
 
 use anyhow::Context;
-use berth_backup_core::wire::{self, FromArchive, ToArchive};
+use roost_backup_core::wire::{self, FromArchive, ToArchive};
 
 pub use disk::{DiskFiles, Format};
 pub use keys::KeyTask;
@@ -56,11 +56,11 @@ pub fn serve(work: Work, site: &Site, stream: &UnixStream) -> anyhow::Result<()>
         );
         return Err(error);
     }
-    wire::send(&mut &*stream, &FromArchive::End, &[]).context("telling berthd that this is done")
+    wire::send(&mut &*stream, &FromArchive::End, &[]).context("telling roostd that this is done")
 }
 
 fn next(stream: &UnixStream) -> anyhow::Result<(ToArchive, Vec<u8>)> {
-    wire::receive(&mut &*stream).context("listening to berthd")
+    wire::receive(&mut &*stream).context("listening to roostd")
 }
 
 /// How many threads encrypt. More would take the machine from the VMs that run.

@@ -21,7 +21,7 @@ def new_disk(name, size="16G"):
 def seed_credential(name, text):
     seed = Path(os.environ["TMPDIR"]) / f"{name}.seed"
     seed.write_text(text)
-    return f"-fw_cfg name=opt/io.systemd.credentials/berth.seed,file={seed}"
+    return f"-fw_cfg name=opt/io.systemd.credentials/roost.seed,file={seed}"
 
 
 def boot(machine, disk, options="", **how):
@@ -30,6 +30,6 @@ def boot(machine, disk, options="", **how):
     machine.start(**how)
 
 
-def berth(machine, *args):
+def roost(machine, *args):
     """The answer of the API to a command on that machine."""
-    return json.loads(machine.succeed(shlex.join(["berth", "--output", "json", *args])))
+    return json.loads(machine.succeed(shlex.join(["roost", "--output", "json", *args])))

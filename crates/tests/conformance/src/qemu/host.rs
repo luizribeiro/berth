@@ -8,21 +8,21 @@ use std::{
 };
 
 use anyhow::{Context, anyhow, bail, ensure};
-use berth_backend_qemu::{QemuFacts, QemuLower};
-use berth_caps::{CpuFacts, HostFacts, PlatformFacts};
-use berth_hostfx::{Bundle, Executor, MemoryUnits, Paths, prepare_user};
-use berth_lower::Lower;
-use berth_privd_proto::{
+use roost_backend_qemu::{QemuFacts, QemuLower};
+use roost_caps::{CpuFacts, HostFacts, PlatformFacts};
+use roost_hostfx::{Bundle, Executor, MemoryUnits, Paths, prepare_user};
+use roost_lower::Lower;
+use roost_privd_proto::{
     AdmitImage, BundleProgram, CoreRequest, HostMode, HostReply, HostRequest, PoolId,
     StorageRequest, VolumeOp,
 };
-use berth_spec::ResolvedVmSpec;
-use berth_types::{ImageFormat, Name, Sha256, VmId};
+use roost_spec::ResolvedVmSpec;
+use roost_types::{ImageFormat, Name, Sha256, VmId};
 use tempfile::TempDir;
 
-const PREFIX: &str = "berth-test-";
+const PREFIX: &str = "roost-test-";
 
-/// An instance of berth without a daemon, in directories of its own.
+/// An instance of roost without a daemon, in directories of its own.
 pub struct Host {
     executor: Executor<MemoryUnits>,
     log: PathBuf,
@@ -68,7 +68,7 @@ impl Host {
     fn with(paths: Paths, state: TempDir, runtime: Option<TempDir>) -> anyhow::Result<Self> {
         // A bundle in the Nix store would get a garbage collector root for every case.
         let bundle = state.path().join("bundle.toml");
-        fs::copy(required("BERTH_BUNDLE")?, &bundle)?;
+        fs::copy(required("ROOST_BUNDLE")?, &bundle)?;
         let bundle = Bundle::load(&bundle)?;
         Ok(Self {
             executor: Executor::new(paths, bundle, MemoryUnits::default()),
@@ -164,7 +164,7 @@ impl Host {
         match format {
             ImageFormat::Raw => fs::copy(&raw, &target).map(|_| ())?,
             ImageFormat::Qcow2 => {
-                // berth takes such images, and QEMU reads them only if it was built with zstd.
+                // roost takes such images, and QEMU reads them only if it was built with zstd.
                 let status = Command::new("qemu-img")
                     .args(["convert", "-f", "raw", "-O", "qcow2"])
                     .args(["-c", "-o", "compression_type=zstd"])
@@ -217,7 +217,7 @@ impl Host {
     }
 
     pub fn launcher(&self, role: &str, vm: &VmId) -> anyhow::Result<Command> {
-        let mut command = Command::new(required("BERTH_BIN_DIR")?.join("berth-launch"));
+        let mut command = Command::new(required("ROOST_BIN_DIR")?.join("roost-launch"));
         command
             .args(["--role", role, &vm.to_string()])
             .envs(self.paths().environment().iter().cloned());

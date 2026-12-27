@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use berth_api::{CreateVm, Problem, ProblemCode};
-use berth_auth::{Demand, Nodes, Privilege, ScopePath, Target};
-use berth_spec::{CompleteSpec, DiskSource, FieldError, ImageRef, PlacementTarget, code};
-use berth_types::{GiB, Name, NodeId, Reach, Sha256, VolumeRef};
+use roost_api::{CreateVm, Problem, ProblemCode};
+use roost_auth::{Demand, Nodes, Privilege, ScopePath, Target};
+use roost_spec::{CompleteSpec, DiskSource, FieldError, ImageRef, PlacementTarget, code};
+use roost_types::{GiB, Name, NodeId, Reach, Sha256, VolumeRef};
 
 /// Everything that decides what a create needs.
 #[derive(Clone, Debug)]
@@ -162,7 +162,7 @@ fn unpinned(disk: &Name, image: &Name) -> Problem {
 
 #[cfg(test)]
 mod tests {
-    use berth_spec::CompleteSpec;
+    use roost_spec::CompleteSpec;
     use serde_json::{Value, json};
 
     use super::*;

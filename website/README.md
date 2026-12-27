@@ -38,17 +38,16 @@ source and binary before building, testing or starting the live site.
 
 ```sh
 export ROOST_SOURCE=/absolute/path/to/source
-export ROOST_BIN="$ROOST_SOURCE/target/debug/berth"
+export ROOST_BIN="$ROOST_SOURCE/target/debug/roost"
 "$ROOST_BIN" --version
 npm --prefix website run build
 ROOST_DOCS_RELEASE=1 npm --prefix website test
 ```
 
-The release check rejects a reference built with legacy command, environment or
-NixOS option names. Local previews can still use older sources.
+The release check ensures the generated reference uses the current command,
+environment and NixOS option names.
 
-Cargo still produces `target/debug/berth`. The installed CLI is `roost`. Use absolute
-paths. For an unpacked archive, keep build outputs outside the
+Use absolute paths. For an unpacked archive, keep build outputs outside the
 archive and set `ROOST_BIN` to that location. Nix copies the entire source
 directory for an archive input.
 

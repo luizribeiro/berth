@@ -3,22 +3,22 @@
 
 use std::{fs::File, io::Write, num::NonZeroUsize, path::Path};
 
-use berth_image_codec::worker_v1::policy;
-#[cfg(berth_image_worker_guest)]
-use berth_image_codec::worker_v1::{REFUSED, Report};
-use berth_sandbox::{
+use roost_image_codec::worker_v1::policy;
+#[cfg(roost_image_worker_guest)]
+use roost_image_codec::worker_v1::{REFUSED, Report};
+use roost_sandbox::{
     InterpretedLimits, InterpretedRequirements, MemoryLimit, RunError, Sandbox, SetupError,
     WorkerCommand,
 };
-#[cfg(berth_image_worker_guest)]
-use berth_types::Sha256;
+#[cfg(roost_image_worker_guest)]
+use roost_types::Sha256;
 
 fn start(
     args: &[&str],
     expanded: bool,
     max_stdout: u64,
 ) -> (WorkerCommand, InterpretedRequirements) {
-    let program = Path::new(env!("CARGO_BIN_EXE_berth-image-worker"));
+    let program = Path::new(env!("CARGO_BIN_EXE_roost-image-worker"));
     let limits = policy(expanded);
     let command = WorkerCommand::new(program, args.iter().copied()).unwrap();
     let requirements = InterpretedRequirements {
@@ -79,7 +79,7 @@ async fn refuses_a_different_managed_policy_or_unsupported_host_before_ready() {
     }
 }
 
-#[cfg(not(berth_image_worker_guest))]
+#[cfg(not(roost_image_worker_guest))]
 #[tokio::test]
 async fn missing_embedded_guest_refuses_setup() {
     let sandbox = Sandbox::new(NonZeroUsize::MIN);
@@ -92,7 +92,7 @@ async fn missing_embedded_guest_refuses_setup() {
     ));
 }
 
-#[cfg(berth_image_worker_guest)]
+#[cfg(roost_image_worker_guest)]
 async fn run(
     sandbox: &Sandbox,
     args: &[&str],
@@ -117,7 +117,7 @@ async fn run(
     (output, run.finish().await.unwrap().code().unwrap())
 }
 
-#[cfg(berth_image_worker_guest)]
+#[cfg(roost_image_worker_guest)]
 #[tokio::test]
 async fn approved_embedded_guest_reports_and_streams_after_ready() {
     if !supported_host() {
@@ -140,7 +140,7 @@ async fn approved_embedded_guest_reports_and_streams_after_ready() {
 
     let mut qcow = [0; 2048];
     for (offset, bytes) in [
-        (0, berth_image_codec::MAGIC),
+        (0, roost_image_codec::MAGIC),
         (4, &3u32.to_be_bytes()),
         (20, &9u32.to_be_bytes()),
         (24, &512u64.to_be_bytes()),
@@ -181,7 +181,7 @@ async fn approved_embedded_guest_reports_and_streams_after_ready() {
     assert!(stream.is_empty());
 }
 
-#[cfg(berth_image_worker_guest)]
+#[cfg(roost_image_worker_guest)]
 #[tokio::test]
 async fn compressed_guest_expansion_works_in_debug_builds() {
     if !supported_host() {
@@ -196,7 +196,7 @@ async fn compressed_guest_expansion_works_in_debug_builds() {
 
     let mut qcow = vec![0; DATA + 512];
     for (offset, bytes) in [
-        (0, berth_image_codec::MAGIC),
+        (0, roost_image_codec::MAGIC),
         (4, &3u32.to_be_bytes()),
         (20, &16u32.to_be_bytes()),
         (24, &(RAW_BYTES as u64).to_be_bytes()),

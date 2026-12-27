@@ -1,13 +1,10 @@
-//! Backups are read years after they were made. If one of these tests fails, the form has changed:
-//! never change the files, but let berth read them as well.
-
 #![allow(clippy::unwrap_used)]
-use berth_auth::{Signer as _, SoftwareKey};
-use berth_backup_core::{
+use roost_auth::{Signer as _, SoftwareKey};
+use roost_backup_core::{
     BackedUpVm, BackupDir, DEFINITION, DiskInfo, EfiStore, KeyLabel, LeftOut, Manifest,
     ManifestError, NVRAM, PieceList, Received, SeriesInfo, list_file,
 };
-use berth_types::{
+use roost_types::{
     BackupId, FleetId, HowTaken, NodeId, ObjectId, SeriesId, Sha256, UnixMillis, VmId,
 };
 use serde_json::json;
@@ -66,12 +63,12 @@ fn manifest() -> Manifest {
             (DEFINITION.to_owned(), Sha256::of(b"definition")),
         ]
         .into(),
-        berth: "0.1.0".to_owned(),
+        roost: "0.1.0".to_owned(),
     }
 }
 
 #[test]
-fn a_manifest_has_the_form_of_the_first_release() {
+fn the_manifest_matches_its_signed_fixture() {
     let (bytes, signature) = manifest().sign(&node()).unwrap();
     assert_eq!(str::from_utf8(&bytes), str::from_utf8(MANIFEST));
     assert_eq!(signature, SIGNATURE);
@@ -98,12 +95,12 @@ fn a_signature_does_not_make_a_disk_name_valid() {
 }
 
 #[test]
-fn the_signed_firmware_layout_is_unique_and_unknown_to_legacy_readers() {
+fn firmware_entries_cannot_collide_with_disk_names_or_each_other() {
     for (store, bytes) in [(EfiStore::ArmVirt, 64 << 20), (EfiStore::Vz, 128 << 10)] {
         let mut backup = manifest();
         let disk = store.disk();
         assert_ne!(disk, NVRAM);
-        assert!(disk.parse::<berth_types::Name>().is_err());
+        assert!(disk.parse::<roost_types::Name>().is_err());
         assert_eq!(store.bytes(), bytes);
         backup.disks.insert(
             disk.into(),
@@ -125,13 +122,13 @@ fn the_signed_firmware_layout_is_unique_and_unknown_to_legacy_readers() {
 }
 
 #[test]
-fn a_list_has_the_form_of_the_first_release() {
+fn the_piece_list_matches_its_fixture() {
     assert_eq!(list().to_text().as_bytes(), LIST);
     assert_eq!(manifest().list("root", LIST), Ok(list()));
 }
 
 #[test]
-fn what_a_vm_was_has_the_form_of_the_first_release() {
+fn the_vm_definition_round_trips() {
     let vm = BackedUpVm::parse(DEFINITION_JSON).unwrap();
     assert_eq!(vm.name.as_str(), "db");
     assert_eq!(vm.identity.ports.len(), 2);
@@ -141,7 +138,7 @@ fn what_a_vm_was_has_the_form_of_the_first_release() {
 }
 
 #[test]
-fn a_key_says_whose_it_is_in_the_form_of_the_first_release() {
+fn the_series_key_identifies_its_owner() {
     let label = KeyLabel {
         series: manifest().series_dir(),
         project: "lab".parse().unwrap(),
@@ -155,7 +152,7 @@ fn a_key_says_whose_it_is_in_the_form_of_the_first_release() {
 }
 
 #[test]
-fn what_a_keeper_wrote_has_the_form_of_the_first_release() {
+fn the_receipt_matches_its_fixture() {
     let received = Received {
         number: 3,
         at: UnixMillis(1_798_165_900_000),
@@ -226,8 +223,8 @@ fn fields_of_a_newer_version_are_passed_over() {
     json["cameFrom"] = json!({ "node": "n_other" });
     json["disks"]["root"]["cbt"] = json!(true);
     let bytes = serde_json::to_vec(&json).unwrap();
-    let signature = node().sign(berth_backup_core::DOMAIN, &bytes).unwrap();
-    let signature = berth_backup_core::signature_to_der(&signature).unwrap();
+    let signature = node().sign(roost_backup_core::DOMAIN, &bytes).unwrap();
+    let signature = roost_backup_core::signature_to_der(&signature).unwrap();
     let read = Manifest::open(&bytes, &signature).unwrap();
     assert_eq!(read.how, HowTaken::Unknown);
     assert_eq!(read.disks, manifest().disks);

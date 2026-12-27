@@ -7,12 +7,12 @@
 let
   cfg = config.services.roost;
   inherit (import ./render.nix { inherit lib pkgs cfg; }) manifestFile applyArgs;
-  user = "berth-converge";
+  user = "roost-converge";
 in
 {
   config = lib.mkIf cfg.enable {
-    environment.etc."berth/manifest.json".source = manifestFile;
-    services.roost.node.manifest = "/etc/berth/manifest.json";
+    environment.etc."roost/manifest.json".source = manifestFile;
+    services.roost.node.manifest = "/etc/roost/manifest.json";
 
     users = {
       users.${user} = {
@@ -23,13 +23,12 @@ in
       groups.${user} = { };
     };
 
-    systemd.services.berth-converge = {
-      aliases = [ "roost-converge.service" ];
+    systemd.services.roost-converge = {
       description = "Apply the Roost objects that are declared in Nix";
       wantedBy = [ "multi-user.target" ];
-      requires = [ "berthd.service" ];
-      after = [ "berthd.service" ];
-      restartTriggers = [ config.environment.etc."berth/manifest.json".source ];
+      requires = [ "roostd.service" ];
+      after = [ "roostd.service" ];
+      restartTriggers = [ config.environment.etc."roost/manifest.json".source ];
       # A node that is down for a while is no reason to give up.
       startLimitIntervalSec = 0;
       serviceConfig = {
@@ -45,7 +44,7 @@ in
         User = user;
         Group = user;
         # What was declared last, and what to do with it once it is gone.
-        StateDirectory = "berth-converge";
+        StateDirectory = "roost-converge";
         StateDirectoryMode = "0700";
 
         CapabilityBoundingSet = "";

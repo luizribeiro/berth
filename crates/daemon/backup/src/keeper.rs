@@ -7,12 +7,12 @@ use std::{
     path::Path,
 };
 
-use berth_backup_core::{
+use roost_backup_core::{
     BACKUP_KEY, BackupDir, DEFINITION, ENDED, FORMAT, FORMAT_FILE, MANIFEST, Manifest,
     ManifestError, PieceList, README, README_FILE, RECEIVED, Received, SCRIPT, SCRIPT_FILE,
     SIGNATURE, SeriesDir, chunk_path, list_file,
 };
-use berth_types::{BackupId, Sha256, UnixMillis};
+use roost_types::{BackupId, Sha256, UnixMillis};
 
 use crate::tree::Tree;
 
@@ -28,11 +28,11 @@ pub enum KeeperError {
     Busy,
     #[error("the backup is damaged: {0}")]
     Damaged(String),
-    #[error("berthd is ending")]
+    #[error("roostd is ending")]
     Leaving,
 }
 
-/// Tells whether berthd is about to end, for work that takes long.
+/// Tells whether roostd is about to end, for work that takes long.
 pub type Leaving<'a> = &'a (dyn Fn() -> bool + Sync);
 
 pub type Result<T, E = KeeperError> = std::result::Result<T, E>;
@@ -129,7 +129,7 @@ impl Keeper {
     #[cfg(target_os = "macos")]
     pub fn on_mac(
         path: &Path,
-        paths: &berth_hostfx::Paths,
+        paths: &roost_hostfx::Paths,
         known: bool,
         create: bool,
     ) -> Result<Option<Self>> {
@@ -145,7 +145,7 @@ impl Keeper {
             Some(format) if format.trim_ascii() == FORMAT.as_bytes() => {}
             Some(_) => {
                 return Err(KeeperError::NoStore(format!(
-                    "{} has backups in a form that this version of berth does not know",
+                    "{} has backups in a form that this version of roost does not know",
                     path.display()
                 )));
             }

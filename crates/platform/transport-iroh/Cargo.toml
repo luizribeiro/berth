@@ -1,18 +1,18 @@
 [package]
-name = "berth-transport-iroh"
+name = "roost-transport-iroh"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "The iroh transport, with berth's own relays and no public infrastructure"
+description = "The iroh transport, with roost's own relays and no public infrastructure"
 
 [dependencies]
 async-trait.workspace = true
-berth-auth.workspace = true
-berth-fleet-core.workspace = true
-berth-transport.workspace = true
-berth-types.workspace = true
+roost-auth.workspace = true
+roost-fleet-core.workspace = true
+roost-transport.workspace = true
+roost-types.workspace = true
 futures-util.workspace = true
 iroh.workspace = true
 n0-error.workspace = true

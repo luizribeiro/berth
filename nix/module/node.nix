@@ -12,11 +12,11 @@ let
   backupPaths = map (root: root.path) (lib.attrValues cfg.node.backupRoots);
 
   inherit (import ./render.nix { inherit lib pkgs cfg; }) nodeConfig;
-  units = pkgs.runCommand "berth-units" { } ''
-    ${lib.getExe' cfg.package "berth-vmctl"} render-units --mode system --bundle ${cfg.bundle} $out
+  units = pkgs.runCommand "roost-units" { } ''
+    ${lib.getExe' cfg.package "roost-vmctl"} render-units --mode system --bundle ${cfg.bundle} $out
   '';
 
-  # A disk that is missing holds up neither berthd nor the VMs that are elsewhere.
+  # A disk that is missing holds up neither roostd nor the VMs that are elsewhere.
   optional = map (root: "-${root}");
   waitFor = paths: lib.optionalAttrs (paths != [ ]) { WantsMountsFor = paths; };
 
@@ -27,7 +27,7 @@ let
     "/run/user/"
   ];
 
-  # Accounts of VMs, from berth_hostfx::accounts.
+  # Accounts of VMs, from roost_hostfx::accounts.
   firstVmUid = 900000;
   lastVmUid = 965535;
 in
@@ -68,25 +68,25 @@ in
     }) config.users.users;
 
     environment = {
-      etc."berth/node.toml".source = nodeConfig;
+      etc."roost/node.toml".source = nodeConfig;
     };
 
     users = {
       users = {
-        berth = {
+        roost = {
           isSystemUser = true;
-          group = "berth";
+          group = "roost";
           description = "Roost daemon";
         };
-        berth-relay = {
+        roost-relay = {
           isSystemUser = true;
-          group = "berth-relay";
+          group = "roost-relay";
           description = "Roost relay";
         };
       };
       groups = {
-        berth = { };
-        berth-relay = { };
+        roost = { };
+        roost-relay = { };
       };
     };
 
@@ -98,32 +98,29 @@ in
       packages = [ units ];
       tmpfiles.packages = [ units ];
       # NixOS ignores the [Install] section of packaged units.
-      sockets = lib.genAttrs [ "berth-privd-core" "berth-privd-storage" ] (_: {
+      sockets = lib.genAttrs [ "roost-privd-core" "roost-privd-storage" ] (_: {
         wantedBy = [ "sockets.target" ];
       });
       services = {
-        berthd = {
-          aliases = [ "roostd.service" ];
+        roostd = {
           wantedBy = [ "multi-user.target" ];
           restartTriggers = [ nodeConfig ];
           unitConfig = waitFor (roots ++ backupPaths);
           serviceConfig.ReadWritePaths = optional (roots ++ backupPaths);
         };
-        berth-autostart = {
-          aliases = [ "roost-autostart.service" ];
+        roost-autostart = {
           wantedBy = [ "multi-user.target" ];
           restartIfChanged = false;
         };
-        berth-shutdown = {
-          aliases = [ "roost-shutdown.service" ];
+        roost-shutdown = {
           wantedBy = [ "multi-user.target" ];
           restartIfChanged = false;
         };
-        # A switch that stops a helper closes its socket too, and berthd, which is still there for a
+        # A switch that stops a helper closes its socket too, and roostd, which is still there for a
         # moment, starts it again before that. The new socket then cannot listen. A socket whose
         # settings change therefore keeps the old ones until the host starts again.
-        berth-privd-core.stopIfChanged = false;
-        berth-privd-storage = {
+        roost-privd-core.stopIfChanged = false;
+        roost-privd-storage = {
           stopIfChanged = false;
           restartTriggers = roots;
           unitConfig = waitFor roots;
@@ -131,7 +128,7 @@ in
         };
       }
       // lib.optionalAttrs (roots != [ ]) (
-        lib.genAttrs [ "berth-vm@" "berth-backup@" "berth-restore@" ] (_: {
+        lib.genAttrs [ "roost-vm@" "roost-backup@" "roost-restore@" ] (_: {
           restartIfChanged = false;
           unitConfig = waitFor roots;
           serviceConfig.BindPaths = optional roots;

@@ -8,7 +8,6 @@ use std::{
     time::Duration,
 };
 
-use berth_types::Sha256;
 use bytes::Bytes;
 use http::{Request, Response};
 use hyper::{
@@ -17,6 +16,7 @@ use hyper::{
     service::{Service, service_fn},
 };
 use hyper_util::rt::{TokioIo, TokioTimer};
+use roost_types::Sha256;
 use sha2::Digest as _;
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
@@ -322,7 +322,7 @@ mod tests {
     }
 
     fn post(body: &'static str) -> Request<Full<Bytes>> {
-        let request = Request::post("/").header("host", "berth");
+        let request = Request::post("/").header("host", "roost");
         request.body(Full::from(body)).unwrap()
     }
 
@@ -350,7 +350,7 @@ mod tests {
                 answers.write_all(answer).await.unwrap();
             };
             let body = Full::new(Bytes::from(vec![0; 1 << 20]));
-            let request = Request::post("/").header("host", "berth");
+            let request = Request::post("/").header("host", "roost");
             let client = Box::new(join(reader, writer));
             let request = send(client, request.body(body).unwrap());
             let reply = async { tokio::join!(server, request).1 };
@@ -389,7 +389,7 @@ mod tests {
         let transport = MemoryTransport::default();
         let _stop = start(&transport, ServerLimits::default());
         let request = Request::get("/")
-            .header("host", "berth")
+            .header("host", "roost")
             .header("big", "x".repeat(MAX_HEAD))
             .body(Empty::<Bytes>::new())
             .unwrap();

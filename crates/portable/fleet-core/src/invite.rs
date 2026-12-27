@@ -1,8 +1,8 @@
 use std::{collections::BTreeSet, fmt, str::FromStr};
 
-use berth_auth::{PublicKey, Signed, SignedPayload};
-use berth_types::{Arch, FleetId, InviteId, Labels, Name, ParseError, UniqueName, UnixMillis};
 use data_encoding::BASE64URL_NOPAD;
+use roost_auth::{PublicKey, Signed, SignedPayload};
+use roost_types::{Arch, FleetId, InviteId, Labels, Name, ParseError, UniqueName, UnixMillis};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -26,7 +26,7 @@ impl InviteGrant {
 }
 
 impl SignedPayload for InviteGrant {
-    const DOMAIN: &'static str = "berth/invite/v2";
+    const DOMAIN: &'static str = "roost/invite/v2";
     const MAX_LEN: usize = 8 << 10;
 }
 
@@ -53,7 +53,7 @@ pub struct InviteAccept {
 }
 
 impl SignedPayload for InviteAccept {
-    const DOMAIN: &'static str = "berth/accept/v1";
+    const DOMAIN: &'static str = "roost/accept/v1";
     const MAX_LEN: usize = 4 << 10;
 }
 
@@ -78,8 +78,8 @@ impl fmt::Debug for SecretBytes {
     }
 }
 
-/// What a new node or device needs to join: `berth-invite-<base64url>`. Whoever reads it can have
-/// another version of berth than who made it.
+/// What a new node or device needs to join: `roost-invite-<base64url>`. Whoever reads it can have
+/// another version of roost than who made it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InviteToken {
     pub grant: Signed<InviteGrant>,
@@ -89,7 +89,7 @@ pub struct InviteToken {
 }
 
 impl InviteToken {
-    pub const PREFIX: &'static str = "berth-invite-";
+    pub const PREFIX: &'static str = "roost-invite-";
     const MAX_LEN: usize = 32 << 10;
     /// The first byte, raised with every change of the fields.
     const VERSION: u8 = 1;
@@ -112,7 +112,7 @@ impl FromStr for InviteToken {
     fn from_str(text: &str) -> Result<Self, ParseError> {
         const KIND: &str = "InviteToken";
         let body = (text.trim().strip_prefix(Self::PREFIX))
-            .ok_or(ParseError::new(KIND, "must start with berth-invite-"))?;
+            .ok_or(ParseError::new(KIND, "must start with roost-invite-"))?;
         if body.len() > Self::MAX_LEN.div_ceil(3) * 4 {
             return Err(ParseError::new(KIND, "is too long"));
         }
@@ -124,7 +124,7 @@ impl FromStr for InviteToken {
         {
             return Err(ParseError::new(
                 KIND,
-                "is from another version of berth, or damaged; update berth on both machines, or \
+                "is from another version of roost, or damaged; update roost on both machines, or \
                  copy the whole text",
             ));
         }
@@ -137,8 +137,8 @@ impl FromStr for InviteToken {
 
 #[cfg(test)]
 mod tests {
-    use berth_forms::{Sample, forms};
     use proptest::prelude::*;
+    use roost_forms::{Sample, forms};
 
     use super::*;
     use crate::testing::{HOME, ROOT, node, node_invite, record, sign};
@@ -173,7 +173,7 @@ mod tests {
         let cut = &text[..text.len() - 5];
         let doubled = format!("{}AAAA", *text);
         let long = format!("{}{}", InviteToken::PREFIX, "A".repeat(60_000));
-        for bad in ["", "berth-invite-", "invite", cut, &doubled, &long] {
+        for bad in ["", "roost-invite-", "invite", cut, &doubled, &long] {
             bad.parse::<InviteToken>().unwrap_err();
         }
     }
@@ -186,7 +186,7 @@ mod tests {
         bytes[0] += 1;
         let later = format!("{}{}", InviteToken::PREFIX, BASE64URL_NOPAD.encode(&bytes));
         let error = later.parse::<InviteToken>().unwrap_err().to_string();
-        assert!(error.contains("another version of berth"), "{error}");
+        assert!(error.contains("another version of roost"), "{error}");
 
         let samples = [Sample::new("node", serde_json::json!(*text))];
         forms!("invite-token").check(&samples, |sample| {

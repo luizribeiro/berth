@@ -5,8 +5,8 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use berth_privd_proto::ActiveState;
-use berth_types::{MiB, VmId};
+use roost_privd_proto::ActiveState;
+use roost_types::{MiB, VmId};
 
 use crate::{HostError, Paths, error::Context, files};
 
@@ -392,8 +392,8 @@ impl UnitManager for MemoryUnits {
 
 #[cfg(test)]
 mod tests {
-    use berth_privd_proto::HostMode;
-    use berth_types::UnixMillis;
+    use roost_privd_proto::HostMode;
+    use roost_types::UnixMillis;
 
     use super::*;
     use crate::ProcessEnv;
@@ -428,22 +428,22 @@ mod tests {
             assert_eq!(UnitKind::parse(&plain, &kind.name(&named, &vm)), None);
             assert_eq!(UnitKind::parse(&named, &kind.name(&plain, &vm)), None);
         }
-        for other in ["berth-vm@x.service", "berth-relay.service", "sshd.service"] {
+        for other in ["roost-vm@x.service", "roost-relay.service", "sshd.service"] {
             assert_eq!(UnitKind::parse(&plain, other), None);
         }
     }
 
     #[test]
     fn the_lists_of_systemctl_are_read() {
-        let units = "berth-vm@a.service loaded active running VM a\n\
-                     berth-net@a.service not-found failed failed berth-net@a.service\n";
+        let units = "roost-vm@a.service loaded active running VM a\n\
+                     roost-net@a.service not-found failed failed roost-net@a.service\n";
         let unit = |name: &str, active| RawUnit {
             name: name.into(),
             active,
         };
         let expected = [
-            unit("berth-vm@a.service", ActiveState::Active),
-            unit("berth-net@a.service", ActiveState::Failed),
+            unit("roost-vm@a.service", ActiveState::Active),
+            unit("roost-net@a.service", ActiveState::Failed),
         ];
         assert_eq!(parse_lists(units, ""), expected);
         assert_eq!(parse_lists("\n", "\n"), []);

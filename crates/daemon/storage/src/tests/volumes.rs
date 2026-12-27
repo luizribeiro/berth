@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 
-use berth_api::{
+use roost_api::{
     Applied, AskProject, ProjectStep, StoragePool, StoragePoolSpec, Volume, VolumeSpec,
 };
-use berth_service::projects::{ProjectsAfterJoin, close_project};
-use berth_store::{Expect, Record, Tx};
-use berth_types::{GiB, StorageCapability, VolumeId, VolumeRef};
+use roost_service::projects::{ProjectsAfterJoin, close_project};
+use roost_store::{Expect, Record, Tx};
+use roost_types::{GiB, StorageCapability, VolumeId, VolumeRef};
 
 use super::*;
 
@@ -202,7 +202,7 @@ async fn a_volume_grows_together_with_the_disk_of_its_vm() {
     assert_eq!(heard, [growth]);
 }
 
-/// Whatever happens to berthd then, the volume does not say less than its VM.
+/// Whatever happens to roostd then, the volume does not say less than its VM.
 #[tokio::test]
 async fn the_vm_of_a_volume_may_write_down_first_that_it_grew() {
     let node = Fixture::new().await;
@@ -429,7 +429,7 @@ async fn no_inspector_leaves_raw_volumes_usable() {
         async fn inspect(
             &self,
             _: std::fs::File,
-            _: berth_types::ImageFormat,
+            _: roost_types::ImageFormat,
         ) -> Result<u64, Problem> {
             unreachable!()
         }
@@ -454,7 +454,7 @@ async fn no_inspector_leaves_raw_volumes_usable() {
 async fn a_pool_on_a_broken_disk_says_so_and_hides_no_other() {
     let node = Fixture::new().await;
     node.put_pool("attic", None).await.unwrap();
-    let place = node.directory.path().join("berth/test/pools/attic");
+    let place = node.directory.path().join("roost/test/pools/attic");
     std::fs::remove_dir_all(&place).unwrap();
     // Every access fails, as it does with an I/O error.
     std::os::unix::fs::symlink(&place, &place).unwrap();
@@ -474,7 +474,7 @@ async fn a_pool_on_a_broken_disk_says_so_and_hides_no_other() {
 #[tokio::test]
 async fn a_pool_is_deleted_only_when_it_is_empty() {
     let node = Fixture::new().await;
-    let outside = node.put_pool("fast", Some("/srv/berth")).await.unwrap_err();
+    let outside = node.put_pool("fast", Some("/srv/roost")).await.unwrap_err();
     assert_eq!(outside.fields[0].path, "path");
     let trial = async |path| {
         let options = WriteOptions {
@@ -484,7 +484,7 @@ async fn a_pool_is_deleted_only_when_it_is_empty() {
         let put = node.put_pool_with("fast", path, Labels::default(), options);
         put.await
     };
-    assert_eq!(trial(Some("/srv/berth")).await.unwrap_err(), outside);
+    assert_eq!(trial(Some("/srv/roost")).await.unwrap_err(), outside);
     assert!(trial(None).await.unwrap().status.capabilities.is_empty());
     assert_eq!(node.service.pools(&user(0)).await.unwrap().len(), 1);
     node.put_pool("fast", None).await.unwrap();

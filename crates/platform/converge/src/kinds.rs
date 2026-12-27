@@ -1,16 +1,16 @@
 use std::fmt::Debug;
 
-use berth_api::{
+use roost_api::{
     Applied, BackupKeySpec, DeleteQuery, DeviceStatus, ImagePath, ImageSpec, KeyEntry, ListQuery,
     Manifest, ManifestEntry, ManifestImage, Metadata, NamePath, NoBody, NoPath, NodePath, NodeSpec,
     OnRemove, PoolPath, ProblemCode, ProjectQuery, PutKey, PutQuery, PutRequest, RelaySpec,
     Resource, StoragePoolSpec, TokenStatus, VolumeEntry, VolumePath, VolumeSpec, ops::*,
 };
-use berth_auth::{
+use roost_auth::{
     AclSpec, DeviceSpec, GrantSpec, GroupSpec, NodeRef, ProjectSpec, RoleSpec, TokenSpec, UserSpec,
 };
-use berth_client::{Client, ClientError};
-use berth_types::{Labels, Name, Sha256, VolumeRef};
+use roost_client::{Client, ClientError};
+use roost_types::{Labels, Name, Sha256, VolumeRef};
 use serde::Serialize;
 use serde_json::Value;
 

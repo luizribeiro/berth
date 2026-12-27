@@ -1,4 +1,4 @@
-//! What a node must know before it has an API, and what bounds a berthd that was taken over.
+//! What a node must know before it has an API, and what bounds a roostd that was taken over.
 //! Everything else is an API object.
 
 use std::{
@@ -9,10 +9,10 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use berth_api::HostConfigView;
-use berth_auth::PublicKey;
-use berth_spec::validate_limits;
-use berth_types::{BackupRoot, GiB, LogLevel, Name, SettingLimits};
+use roost_api::HostConfigView;
+use roost_auth::PublicKey;
+use roost_spec::validate_limits;
+use roost_types::{BackupRoot, GiB, LogLevel, Name, SettingLimits};
 use serde::{Deserialize, de::DeserializeOwned};
 
 /// In bytes. Longer files are refused before they are parsed.
@@ -36,7 +36,7 @@ pub struct NodeConfig {
     /// For every VM on this node, whatever the fleet allows. Whoever owns the machine has the last
     /// word about it, so no API changes them.
     pub limits: SettingLimits,
-    /// What berthd says about itself. `info` when absent.
+    /// What roostd says about itself. `info` when absent.
     pub log: Option<LogLevel>,
     pub fleet: FleetConfig,
 }
@@ -71,7 +71,7 @@ pub struct AdminKeys {
     pub devices: BTreeMap<Name, PublicKey>,
 }
 
-/// The file `berth.seed`, which gives the appliance its configuration on the first start.
+/// The file `roost.seed`, which gives the appliance its configuration on the first start.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct Seed {
@@ -273,12 +273,12 @@ mod tests {
             name = "attic"
             storageRoots = ["/srv/vms"]
             localAdmins = [1000]
-            manifest = "/etc/berth/manifest.json"
+            manifest = "/etc/roost/manifest.json"
             log = "debug"
             listen.iroh = "0.0.0.0:7845"
 
             [backupRoots.usb]
-            path = "/mnt/usb/berth"
+            path = "/mnt/usb/roost"
 
             [backupRoots.vault]
             path = "/mnt/vault"
@@ -326,13 +326,13 @@ mod tests {
                 "listen": "0.0.0.0:7845",
                 "storageRoots": ["/srv/vms"],
                 "backupRoots": {
-                    "usb": { "path": "/mnt/usb/berth", "perVm": 3, "minAgeDays": 14 },
+                    "usb": { "path": "/mnt/usb/roost", "perVm": 3, "minAgeDays": 14 },
                     "vault": {
                         "path": "/mnt/vault", "sizeGib": 2000, "perVm": 5, "minAgeDays": 30,
                     },
                 },
                 "localAdmins": [1000],
-                "manifest": "/etc/berth/manifest.json",
+                "manifest": "/etc/roost/manifest.json",
                 "log": "debug",
                 "limits": {
                     "agent": { "install": ["off"] },
@@ -430,7 +430,7 @@ mod tests {
 
     #[test]
     fn an_invite_never_gets_into_a_message() {
-        let secret = "berth-invite-AAAA-supersecret_AAAA";
+        let secret = "roost-invite-AAAA-supersecret_AAAA";
         let seed = Seed::parse(&format!("joinToken = \"{secret}\"")).unwrap();
         assert_eq!(seed.join_token.as_ref().unwrap().expose(), secret);
         assert!(!format!("{seed:?}").contains(secret));

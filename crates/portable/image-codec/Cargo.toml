@@ -1,5 +1,5 @@
 [package]
-name = "berth-image-codec"
+name = "roost-image-codec"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,7 @@ publish.workspace = true
 description = "Checked standalone RAW and QCOW2 image decoding"
 
 [dependencies]
-berth-types.workspace = true
+roost-types.workspace = true
 miniz_oxide.workspace = true
 serde.workspace = true
 thiserror.workspace = true

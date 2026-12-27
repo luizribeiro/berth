@@ -11,7 +11,6 @@ In a new terminal, [open a CLI shell](/docs/installation/#manage-an-existing-fle
 
 ```sh
 unset ROOST_CONTEXT ROOST_INSTANCE ROOST_RELAY_ONLY
-unset BERTH_CONTEXT BERTH_INSTANCE BERTH_RELAY_ONLY
 roost context list
 roost context use home
 roost whoami
@@ -35,7 +34,7 @@ An explicit `--context` or `--instance` overrides the environment. Without eithe
 4. The current saved context.
 5. The local system daemon.
 
-The CLI and [Roostop](/docs/roostop/) read `BERTH_CONTEXT` and `BERTH_INSTANCE` only when **neither** `ROOST_CONTEXT` nor `ROOST_INSTANCE` is set. For example, setting `ROOST_INSTANCE=default` overrides an old `BERTH_CONTEXT=home`. Relay settings are independent. `ROOST_RELAY_ONLY` takes precedence over `BERTH_RELAY_ONLY`.
+The CLI and [Roostop](/docs/roostop/) read `ROOST_CONTEXT` and `ROOST_INSTANCE` only when neither is set. For example, setting `ROOST_INSTANCE=default` selects the local default instance. Relay settings are independent; `ROOST_RELAY_ONLY` selects relay-only connections.
 
 ## Log in with a registered key
 
@@ -69,8 +68,8 @@ roost node settings attic -o json | jq '.spec | .relay = {
   "bind": "192.0.2.10:8443",
   "url": "https://relay.example.org:8443",
   "tls": {"files": {
-    "cert": "/etc/berth/relay/fullchain.pem",
-    "key": "/etc/berth/relay/key.pem"
+    "cert": "/etc/roost/relay/fullchain.pem",
+    "key": "/etc/roost/relay/key.pem"
   }}
 }' > with-relay.json
 roost node settings attic --file with-relay.json --dry-run

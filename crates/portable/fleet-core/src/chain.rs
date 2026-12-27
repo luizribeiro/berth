@@ -3,8 +3,8 @@ use std::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
 };
 
-use berth_auth::{KeyDirectory as _, PublicKey, Signed, SignerId};
-use berth_types::{Blake3, DeviceId, Epoch, NodeId, UnixMillis};
+use roost_auth::{KeyDirectory as _, PublicKey, Signed, SignerId};
+use roost_types::{Blake3, DeviceId, Epoch, NodeId, UnixMillis};
 
 use crate::{
     Change, Genesis, KeyEvidence, Origin, Removed, Roster, RosterError, RosterOp, Tombstone,
@@ -305,9 +305,9 @@ pub fn follow(chain: &ChainStore, incoming: &[Signed<Change>]) -> Result<Followe
 
 #[cfg(test)]
 mod tests {
-    use berth_auth::VerifyError;
-    use berth_types::TokenId;
     use proptest::prelude::*;
+    use roost_auth::VerifyError;
+    use roost_types::TokenId;
 
     use super::*;
     use crate::testing::{

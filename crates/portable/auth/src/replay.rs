@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use berth_types::{Blake3, UnixMillis, VmId};
+use roost_types::{Blake3, UnixMillis, VmId};
 
 use crate::{CLOCK_SKEW, SignerId, VerifyError};
 

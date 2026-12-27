@@ -4,9 +4,9 @@ use std::{
     net::Ipv4Addr,
 };
 
-use berth_auth::GUEST_GRANTABLE;
-use berth_caps::Cap;
-use berth_types::{Blake3, GiB, MAX_GRACEFUL_SECONDS, MiB, Name, NetworkName, OnExpire};
+use roost_auth::GUEST_GRANTABLE;
+use roost_caps::Cap;
+use roost_types::{Blake3, GiB, MAX_GRACEFUL_SECONDS, MiB, Name, NetworkName, OnExpire};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -177,7 +177,7 @@ fn hardware(spec: &VmSpec, issues: &mut Issues) {
         Some(CpuModel::Common(_)) => issues.add(
             "cpu.model",
             code::UNSUPPORTED,
-            "a common CPU is only needed to move VMs while they run, which berth cannot do yet",
+            "a common CPU is only needed to move VMs while they run, which roost cannot do yet",
         ),
         Some(CpuModel::Named(model)) => {
             if let Some(problem) = model.problem() {
@@ -425,7 +425,7 @@ fn placement(spec: &VmSpec, placement: &PlacementSpec, issues: &mut Issues) {
             ("arch", spec.arch),
             ("placement.require.arch", placement.require.arch),
         ] {
-            if arch.is_some_and(|arch| arch != berth_types::Arch::Aarch64) {
+            if arch.is_some_and(|arch| arch != roost_types::Arch::Aarch64) {
                 conflict(field, "aarch64");
             }
         }

@@ -14,10 +14,10 @@ pub mod user_session;
 use std::io;
 
 use async_trait::async_trait;
-pub use berth_hostfx::Backend;
-use berth_hostfx::Paths;
-use berth_privd_proto::{HostMode, HostRefusal, HostRequest, HostResult};
-use berth_types::VmId;
+pub use roost_hostfx::Backend;
+use roost_hostfx::Paths;
+use roost_privd_proto::{HostMode, HostRefusal, HostRequest, HostResult};
+use roost_types::VmId;
 use tokio::net::UnixStream;
 pub use zeroize::Zeroizing;
 
@@ -42,19 +42,19 @@ pub trait HostEffects: Send + Sync {
 
     /// Connects to the program that [`CoreRequest::Archive`] started, and checks the same.
     ///
-    /// [`CoreRequest::Archive`]: berth_privd_proto::CoreRequest::Archive
+    /// [`CoreRequest::Archive`]: roost_privd_proto::CoreRequest::Archive
     async fn connect_archive(&self, vm: VmId) -> io::Result<UnixStream> {
         let _ = vm;
         Err(io::ErrorKind::Unsupported.into())
     }
-    /// Runs berth-archive as berthd itself, for keys and for what berthd must not be able to read
+    /// Runs roost-archive as roostd itself, for keys and for what roostd must not be able to read
     /// again. Returns what it prints.
     async fn encrypt(&self, args: &[&str], input: &[u8]) -> io::Result<Zeroizing<Vec<u8>>> {
         encrypt::run(args, input).await
     }
     fn paths(&self) -> &Paths;
 
-    /// berthd ends. Undoes what only it needed.
+    /// roostd ends. Undoes what only it needed.
     async fn release(&self) -> Result<(), HostRefusal> {
         Ok(())
     }
@@ -64,14 +64,14 @@ pub trait HostEffects: Send + Sync {
     }
 }
 
-/// The smallest launch that berth-hostfx accepts.
+/// The smallest launch that roost-hostfx accepts.
 #[cfg(test)]
-fn test_launch(vm: VmId, runtime: berth_types::RuntimeId) -> berth_privd_proto::RenderedLaunch {
-    use berth_privd_proto::{
+fn test_launch(vm: VmId, runtime: roost_types::RuntimeId) -> roost_privd_proto::RenderedLaunch {
+    use roost_privd_proto::{
         BundleProgram, LAUNCH_VERSION, LaunchLimits, LaunchProcess, LaunchStop, ProcessRole,
         RenderedLaunch,
     };
-    use berth_types::{Blake3, Generation, MiB, Millis};
+    use roost_types::{Blake3, Generation, MiB, Millis};
 
     RenderedLaunch {
         v: LAUNCH_VERSION,

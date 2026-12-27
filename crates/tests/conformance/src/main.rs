@@ -1,5 +1,5 @@
-//! Runs one catalogue of cases against a backend. `BERTH_BUNDLE` names the runtime's manifest, and
-//! `BERTH_BIN_DIR` the directory with `berth-launch`.
+//! Runs one catalogue of cases against a backend. `ROOST_BUNDLE` names the runtime's manifest, and
+//! `ROOST_BIN_DIR` the directory with `roost-launch`.
 
 mod bench;
 mod capabilities;
@@ -13,9 +13,9 @@ mod qemu;
 use std::{path::PathBuf, process::ExitCode};
 
 use anyhow::{Context, ensure};
-use berth_caps::Cap;
 use clap::{Parser, ValueEnum};
 use libtest_mimic::{Arguments, Completion, Failed, Trial};
+use roost_caps::Cap;
 
 use crate::{bench::Bench, cases::Case};
 
@@ -53,7 +53,7 @@ fn main() -> anyhow::Result<ExitCode> {
             (trials, Some(4))
         }
         Backend::Ch => {
-            eprintln!("berth-conformance: the Cloud Hypervisor backend is not implemented");
+            eprintln!("roost-conformance: the Cloud Hypervisor backend is not implemented");
             return Ok(ExitCode::from(2));
         }
     };

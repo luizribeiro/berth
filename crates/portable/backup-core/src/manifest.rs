@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-use berth_auth::{PublicKey, SignError, Signer};
-use berth_types::{
+use roost_auth::{PublicKey, SignError, Signer};
+use roost_types::{
     BackupId, FleetId, HowTaken, Name, NodeId, ObjectId, SeriesId, Sha256, UnixMillis, VmId,
 };
 use schemars::JsonSchema;
@@ -35,8 +35,8 @@ pub struct Manifest {
     pub left_out: Vec<LeftOut>,
     /// The digest of every other file of the backup.
     pub files: BTreeMap<String, Sha256>,
-    /// The version of berth that made it.
-    pub berth: String,
+    /// The version of roost that made it.
+    pub roost: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

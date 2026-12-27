@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, fmt, net::Ipv4Addr, str::FromStr};
 
-use berth_auth::DelegateSpec;
-use berth_types::{
+use roost_auth::DelegateSpec;
+use roost_types::{
     AgentInstall, Arch, GiB, Mac, MiB, Name, NetworkName, OnExpire, ParseError, Protocol, Reach,
     Sha256,
 };
@@ -270,7 +270,7 @@ impl FromStr for ImageRef {
     }
 }
 
-berth_types::text_serde!(
+roost_types::text_serde!(
     ImageRef,
     "ImageRef",
     "^(sha256:[0-9a-f]{64}|[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)$"
@@ -373,7 +373,7 @@ pub struct StopSpec {
     pub graceful_timeout_seconds: Option<u32>,
 }
 
-berth_types::keyed_enum!(
+roost_types::keyed_enum!(
     VmPhase {
     Pending => "pending",
     Starting => "starting",

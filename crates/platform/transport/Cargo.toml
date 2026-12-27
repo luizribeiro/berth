@@ -1,5 +1,5 @@
 [package]
-name = "berth-transport"
+name = "roost-transport"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,10 +9,10 @@ description = "Byte streams between a client and a node, whatever carries them"
 
 [dependencies]
 async-trait.workspace = true
-berth-api.workspace = true
-berth-auth.workspace = true
-berth-fleet-core.workspace = true
-berth-types.workspace = true
+roost-api.workspace = true
+roost-auth.workspace = true
+roost-fleet-core.workspace = true
+roost-types.workspace = true
 bytes.workspace = true
 futures-util.workspace = true
 http.workspace = true

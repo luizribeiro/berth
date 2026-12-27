@@ -1,5 +1,5 @@
 [package]
-name = "berth-sandbox"
+name = "roost-sandbox"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

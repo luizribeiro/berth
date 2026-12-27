@@ -5,7 +5,7 @@ mod pack;
 pub use expand::expand;
 pub use pack::pack;
 
-use berth_image_codec::{MAGIC, SECTOR, VERSION};
+use roost_image_codec::{MAGIC, SECTOR, VERSION};
 
 const MIN_HEADER: u32 = 104;
 
@@ -35,7 +35,7 @@ pub fn probe_image() -> [u8; 2048] {
 
 #[cfg(test)]
 pub mod tests {
-    use berth_image_codec::{MAGIC, VERSION};
+    use roost_image_codec::{MAGIC, VERSION};
 
     /// What `qemu-img create -f qcow2 x 10G` writes, as far as it matters.
     pub fn header() -> Vec<u8> {

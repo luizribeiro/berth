@@ -1,11 +1,11 @@
-use berth_auth::{ScopePath, SignerId, Subject};
-use berth_types::{
+use roost_auth::{ScopePath, SignerId, Subject};
+use roost_types::{
     BackupId, Epoch, InviteId, Name, OperationId, Sha256, UnixMillis, VmId, VmRef, VolumeRef,
 };
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
-pub use berth_auth::NodeRef;
+pub use roost_auth::NodeRef;
 
 pub trait PathParams {
     const NAMES: &'static [&'static str];
@@ -132,7 +132,7 @@ query! {
     }
     ExecQuery {
         project: Option<Name>,
-        /// A [`berth_types::ExecRequest`] as JSON. Part of the URL, so the proof and the audit log
+        /// A [`roost_types::ExecRequest`] as JSON. Part of the URL, so the proof and the audit log
         /// cover it.
         request: String,
     }
@@ -143,8 +143,8 @@ query! {
     ImportQuery {
         sha256: Option<Sha256>,
         /// `qcow2` or `raw`; never guessed.
-        format: Option<berth_types::ImageFormat>,
-        arch: Option<berth_types::Arch>,
+        format: Option<roost_types::ImageFormat>,
+        arch: Option<roost_types::Arch>,
         storage: Option<Name>,
         /// Take over an image that has no manager.
         adopt: bool,

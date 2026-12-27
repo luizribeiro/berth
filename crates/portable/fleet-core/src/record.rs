@@ -3,8 +3,8 @@ use std::{
     net::{IpAddr, SocketAddr},
 };
 
-use berth_auth::{NodeFacts, OwnerChain, PublicKey, Signed, SignedPayload};
-use berth_types::{
+use roost_auth::{NodeFacts, OwnerChain, PublicKey, Signed, SignedPayload};
+use roost_types::{
     Arch, Blake3, Epoch, FleetId, Labels, Name, NodeId, ReservationId, UniqueName, UnixMillis, VmId,
 };
 use serde::{Deserialize, Serialize};
@@ -86,7 +86,7 @@ pub struct VmRecord {
 }
 
 impl SignedPayload for VmRecord {
-    const DOMAIN: &'static str = "berth/vm/v3";
+    const DOMAIN: &'static str = "roost/vm/v3";
     const MAX_LEN: usize = 64 << 10;
 }
 
@@ -105,7 +105,7 @@ pub struct HandOver {
 }
 
 impl SignedPayload for HandOver {
-    const DOMAIN: &'static str = "berth/handover/v1";
+    const DOMAIN: &'static str = "roost/handover/v1";
     const MAX_LEN: usize = 1 << 10;
 }
 
@@ -182,7 +182,7 @@ pub fn claimed_twice(records: &[VmRecord]) -> Option<(&VmRecord, &VmRecord)> {
 
 #[cfg(test)]
 mod tests {
-    use berth_types::ObjectId;
+    use roost_types::ObjectId;
 
     use super::*;
     use crate::testing::{ATTIC, CELLAR, HOME, NOBODY, node, record, sign, vm_record};

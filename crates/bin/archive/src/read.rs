@@ -5,12 +5,12 @@ use std::{
 };
 
 use anyhow::{Context, bail, ensure};
-use berth_age::Recipients;
-use berth_backup_core::{
+use roost_age::Recipients;
+use roost_backup_core::{
     piece_size,
     wire::{self, FromArchive, ToArchive},
 };
-use berth_types::Blake3;
+use roost_types::Blake3;
 
 use crate::{
     Site,
@@ -50,7 +50,7 @@ impl Job {
                         known,
                     }));
                 }
-                _ => bail!("berthd did not say what to read"),
+                _ => bail!("roostd did not say what to read"),
             }
         }
     }
@@ -117,7 +117,7 @@ impl Reader<'_> {
     fn send(&self, message: &FromArchive, body: &[u8]) -> anyhow::Result<()> {
         // Held until the whole message is out: the other threads send as well.
         let mut stream = lock(&self.stream);
-        wire::send(&mut *stream, message, body).context("sending to berthd")
+        wire::send(&mut *stream, message, body).context("sending to roostd")
     }
 
     fn read(&self, disk: &dyn Disk) -> anyhow::Result<()> {

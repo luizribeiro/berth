@@ -10,7 +10,7 @@ let
   cfg = config.services.roost;
   inherit (import ../module/render.nix { inherit lib pkgs cfg; }) manifestFile nodeConfig applyArgs;
   environment = {
-    BERTH_INSTANCE = cfg.instance;
+    ROOST_INSTANCE = cfg.instance;
     XDG_STATE_HOME = cfg.stateHome;
   }
   // lib.optionalAttrs (cfg.runtimeDir != null) {
@@ -42,19 +42,19 @@ let
   ];
   bin = "${cfg.package}/bin";
   paths = lib.filterAttrs (_: value: value != null) {
-    vz = "${bin}/berth-vz";
-    vmm-proxy = "${bin}/berth-vmm-proxy";
+    vz = "${bin}/roost-vz";
+    vmm-proxy = "${bin}/roost-vmm-proxy";
     inherit (cfg) kernel initrd qemu;
     ovmf-code = cfg.ovmfCode;
     ovmf-vars = cfg.ovmfVars;
   };
-  bundle = pkgs.writeText "berth-${cfg.instance}.toml" (
+  bundle = pkgs.writeText "roost-${cfg.instance}.toml" (
     lib.concatStrings (lib.mapAttrsToList (key: path: "${key} = ${builtins.toJSON path}\n") paths)
   );
-  socket = "${cfg.runtimeDir}/berth/${cfg.instance}/vm/00000000-0000-0000-0000-000000000000/io/archive.sock";
+  socket = "${cfg.runtimeDir}/roost/${cfg.instance}/vm/00000000-0000-0000-0000-000000000000/io/archive.sock";
 in
 {
-  key = "berth#darwinModules.berth";
+  key = "roost#darwinModules.roost";
   imports = [ ../module/shared.nix ];
   options.services.roost = {
     instance = mkOption {
@@ -119,13 +119,13 @@ in
       node.manifest = toString manifestFile;
     };
 
-    launchd.user.agents.berth-converge = {
+    launchd.user.agents.roost-converge = {
       environment = environment // {
-        STATE_DIRECTORY = "${cfg.stateHome}/berth/${cfg.instance}/converge";
+        STATE_DIRECTORY = "${cfg.stateHome}/roost/${cfg.instance}/converge";
       };
       serviceConfig = {
         Umask = 63;
-        Label = "org.berth.nix.${cfg.instance}.converge";
+        Label = "org.roost.nix.${cfg.instance}.converge";
         ProgramArguments = [
           (lib.getExe cfg.clientPackage)
           "--instance"
@@ -140,17 +140,17 @@ in
       };
     };
 
-    launchd.user.agents.berth = {
+    launchd.user.agents.roost = {
       environment = environment // {
-        BERTH_BUNDLE = toString cfg.bundle;
-        BERTH_MODE = "user";
-        BERTH_NODE_CONFIG = toString nodeConfig;
+        ROOST_BUNDLE = toString cfg.bundle;
+        ROOST_MODE = "user";
+        ROOST_NODE_CONFIG = toString nodeConfig;
       };
       serviceConfig = {
         Umask = 63;
-        Label = "org.berth.nix.${cfg.instance}";
+        Label = "org.roost.nix.${cfg.instance}";
         ProgramArguments = [
-          "${bin}/berthd"
+          "${bin}/roostd"
           "--backend"
           (lib.concatStringsSep "," cfg.backends)
         ];

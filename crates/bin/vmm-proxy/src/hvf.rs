@@ -12,18 +12,18 @@ use std::{
 };
 
 use anyhow::{Context, bail, ensure};
-use berth_backend_qemu::{QemuArgv, QemuHvfLower, QemuTranslate};
-use berth_host::{HostEffects, UserEffects, ctl::CtlClient};
-use berth_hostfx::{
+use roost_backend_qemu::{QemuArgv, QemuHvfLower, QemuTranslate};
+use roost_host::{HostEffects, UserEffects, ctl::CtlClient};
+use roost_hostfx::{
     Paths, Purpose, StartRecord, darwin, find_volume, read_launch, read_start, runtime,
 };
-use berth_lower::{
+use roost_lower::{
     Arg, BundleProgram, LaunchResourceKind, Lower, NativePlan, RenderedLaunch, SlotName,
     SocketFile, native_plan,
 };
-use berth_privd_proto::{StopStep, VolumeFormat};
-use berth_types::{ARM_VIRT_FLASH_BANK_BYTES, Incarnation, VmId, VolumeId};
-use berth_vmm_proto::{ClientRole, VmmCommand};
+use roost_privd_proto::{StopStep, VolumeFormat};
+use roost_types::{ARM_VIRT_FLASH_BANK_BYTES, Incarnation, VmId, VolumeId};
+use roost_vmm_proto::{ClientRole, VmmCommand};
 use rustix::{
     io::{FdFlags, fcntl_setfd},
     process::{Resource, Rlimit, getrlimit, setrlimit},

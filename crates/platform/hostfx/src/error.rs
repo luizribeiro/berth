@@ -1,6 +1,6 @@
 use std::{fmt::Display, io};
 
-use berth_privd_proto::{HostRefusal, LaunchError, RefusalKind};
+use roost_privd_proto::{HostRefusal, LaunchError, RefusalKind};
 
 #[derive(Debug, thiserror::Error)]
 pub enum HostError {

@@ -4,7 +4,7 @@
     { lib, pkgs, ... }:
     {
       packages = lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
-        # An independent reader of the seeds that berth writes.
+        # An independent reader of the seeds that roost writes.
         inherit (pkgs) xorriso;
         debian-cloud-image = pkgs.fetchurl {
           url = "https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2";

@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
-use berth_caps::{CapReport, Need, Rejections};
-use berth_privd_proto::{LaunchResource, LaunchResourceKind, SlotName, SocketFile, VolumeFormat};
-use berth_spec::ResolvedVmSpec;
-use berth_types::ImageFormat;
+use roost_caps::{CapReport, Need, Rejections};
+use roost_privd_proto::{LaunchResource, LaunchResourceKind, SlotName, SocketFile, VolumeFormat};
+use roost_spec::ResolvedVmSpec;
+use roost_types::ImageFormat;
 
 use crate::LowerInput;
 
@@ -16,7 +16,7 @@ pub fn check<F>(input: &LowerInput<'_, F>, report: &CapReport) -> Rejections {
     rejections
 }
 
-/// Finds what `berth_spec::mint` and the storage service should have filled in.
+/// Finds what `roost_spec::mint` and the storage service should have filled in.
 fn check_consistency(spec: &ResolvedVmSpec, rejections: &mut Rejections) {
     let mut lacks = |path: String, what: &str| {
         rejections.push(path, Need::ConsistentSpec, format!("the VM lacks {what}"));
@@ -115,9 +115,9 @@ pub fn slot_name(name: &str) -> SlotName {
 mod tests {
     use std::collections::BTreeSet;
 
-    use berth_caps::{Cap, CapSet, Limits, PlatformFacts};
-    use berth_types::{Arch, MiB, SemVer};
     use proptest::prelude::*;
+    use roost_caps::{Cap, CapSet, Limits, PlatformFacts};
+    use roost_types::{Arch, MiB, SemVer};
 
     use super::*;
     use crate::props;

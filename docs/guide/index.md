@@ -19,7 +19,7 @@ Already have Roost installed? [Check your setup](/docs/installation/) and use `r
 
 ## Get back to a working machine
 
-Take a [local snapshot](/docs/snapshots/) before an upgrade. To recover even if the host fails, store an [encrypted backup](/docs/backups/) elsewhere.
+Take a [local snapshot](/docs/snapshots/) before a risky change. To recover even if the host fails, store an [encrypted backup](/docs/backups/) elsewhere.
 
 If a command times out, [check its progress](/docs/operations/) before retrying. For boot, SSH or network problems, start with [Troubleshooting](/docs/troubleshooting/).
 

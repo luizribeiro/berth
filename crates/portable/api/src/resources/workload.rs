@@ -1,6 +1,6 @@
-use berth_auth::{Ceilings, Demand, Lease, Signed, Usage, WorkloadId};
-use berth_fleet_core::{NodeAdvert, Reservation, VmRecord};
-use berth_types::{Bytes64, Name, ReservationId, UniqueName, UnixMillis, VmId, VmRef};
+use roost_auth::{Ceilings, Demand, Lease, Signed, Usage, WorkloadId};
+use roost_fleet_core::{NodeAdvert, Reservation, VmRecord};
+use roost_types::{Bytes64, Name, ReservationId, UniqueName, UnixMillis, VmId, VmRef};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -171,8 +171,8 @@ json_payload!(
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
-    use berth_auth::{Creator, OwnerChain, Signer as _, SoftwareKey};
-    use berth_types::{
+    use roost_auth::{Creator, OwnerChain, Signer as _, SoftwareKey};
+    use roost_types::{
         Blake3, Epoch, FleetId, GiB, LeaseId, MiB, NodeId, ObjectId, Reach, UniqueName, UnixMillis,
     };
 

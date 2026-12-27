@@ -24,20 +24,20 @@ def directory(cluster, parent, child):
 
 def loader_entry(config):
     # systemd-boot requires a .conf extension, which cannot fit in an 8.3 name.
-    short = b"BERTH~1 CON"
+    short = b"ROOST~1 CON"
     checksum = 0
     for byte in short:
         checksum = (((checksum & 1) << 7) + (checksum >> 1) + byte) & 255
-    name = "berth.conf\0\uffff\uffff".encode("utf-16-le")
+    name = "roost.conf\0\uffff\uffff".encode("utf-16-le")
     long_name = struct.pack("<B10sBBB12sH4s", 0x41, name[:10], 15, 0, checksum, name[10:22], 0, name[22:])
     return long_name + entry(short, 6, len(config))
 
 
-IGNORE_POWER = b"berth.ignore_power=1"
+IGNORE_POWER = b"roost.ignore_power=1"
 
 
 def create(args):
-    config = b"title Berth\nlinux /Image\ninitrd /Initrd\noptions console=hvc0 quiet"
+    config = b"title Roost\nlinux /Image\ninitrd /Initrd\noptions console=hvc0 quiet"
     if args.ignore_power:
         config += b" " + IGNORE_POWER
     config += b"\n"
@@ -46,9 +46,9 @@ def create(args):
     image[510:512] = b"\x55\xaa"
     volume = memoryview(image)[START * SECTOR:]
     struct.pack_into(
-        "<3s8sHBHBHHBHHHII3BI11s8s", volume, 0, b"\xeb\x3c\x90", b"BERTH   ",
+        "<3s8sHBHBHHBHHHII3BI11s8s", volume, 0, b"\xeb\x3c\x90", b"ROOST   ",
         SECTOR, CLUSTER // SECTOR, 1, 2, 512, 0, 248, FAT_SECTORS, 63, 255, START, SECTORS,
-        128, 0, 41, 1, b"BERTH      ", b"FAT16   ",
+        128, 0, 41, 1, b"ROOST      ", b"FAT16   ",
     )
     volume[510:512] = b"\x55\xaa"
     fat = volume[SECTOR:(1 + FAT_SECTORS) * SECTOR]

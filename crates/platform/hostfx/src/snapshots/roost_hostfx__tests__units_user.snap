@@ -1,0 +1,172 @@
+---
+source: crates/platform/hostfx/src/tests.rs
+expression: "all.replace(&real, \"/nix/store/bundle\")"
+---
+### roost-default-vm@.service
+[Unit]
+Description=roost VM %i
+Wants=roost-default-vmm-proxy@%i.service roost-default-net@%i.service
+# At power-off systemd stops the VM first, so the proxy can still ask it to shut down.
+After=roost-default-vmm-proxy@%i.service roost-default-net@%i.service
+
+[Service]
+Type=exec
+ExecStart=/opt/roost/bin/roost-launch --role vmm %i
+ExecStartPost=/opt/roost/bin/roost-vmctl bringup %i
+ExecStop=/opt/roost/bin/roost-vmctl stop %i
+ExecStopPost=/opt/roost/bin/roost-vmctl cleanup %i
+KillMode=mixed
+# Whether to start again depends on the run strategy, which roostd knows.
+Restart=no
+Slice=roost-vms.slice
+Environment="ROOST_MODE=user"
+Environment="ROOST_INSTANCE=default"
+Environment="XDG_STATE_HOME=/home/me/.local/state"
+Environment="XDG_RUNTIME_DIR=/run/user/1000"
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX
+
+### roost-default-vmm-proxy@.service
+[Unit]
+Description=roost control proxy of VM %i
+StopWhenUnneeded=yes
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=/opt/roost/bin/roost-launch --role proxy %i
+Restart=always
+RestartPreventExitStatus=78
+RestartSec=1
+Slice=roost-vms.slice
+Environment="ROOST_MODE=user"
+Environment="ROOST_INSTANCE=default"
+Environment="XDG_STATE_HOME=/home/me/.local/state"
+Environment="XDG_RUNTIME_DIR=/run/user/1000"
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=256M
+TasksMax=64
+
+### roost-default-net@.service
+[Unit]
+Description=roost user-mode network of VM %i
+StopWhenUnneeded=yes
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/opt/roost/bin/roost-launch --role net %i
+# A VM without a NIC has nothing to run here, and the launcher exits cleanly.
+Restart=on-failure
+RestartPreventExitStatus=78
+RestartSec=1
+Slice=roost-vms.slice
+Environment="ROOST_MODE=user"
+Environment="ROOST_INSTANCE=default"
+Environment="XDG_STATE_HOME=/home/me/.local/state"
+Environment="XDG_RUNTIME_DIR=/run/user/1000"
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+MemoryMax=512M
+TasksMax=16
+
+### roost-default-backup@.service
+[Unit]
+Description=Read the disks of roost VM %i for a backup
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=/opt/roost/bin/roost-launch --role backup %i
+Restart=no
+TimeoutStartSec=60
+# The VMs that run come first.
+CPUWeight=20
+IOWeight=20
+Slice=roost-vms.slice
+Environment="ROOST_MODE=user"
+Environment="ROOST_INSTANCE=default"
+Environment="XDG_STATE_HOME=/home/me/.local/state"
+Environment="XDG_RUNTIME_DIR=/run/user/1000"
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=1G
+TasksMax=64
+
+### roost-default-restore@.service
+[Unit]
+Description=Write the disks of roost VM %i from a backup
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=/opt/roost/bin/roost-launch --role restore %i
+Restart=no
+TimeoutStartSec=60
+# The VMs that run come first.
+CPUWeight=20
+IOWeight=20
+Slice=roost-vms.slice
+Environment="ROOST_MODE=user"
+Environment="ROOST_INSTANCE=default"
+Environment="XDG_STATE_HOME=/home/me/.local/state"
+Environment="XDG_RUNTIME_DIR=/run/user/1000"
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=1G
+TasksMax=64
+
+### roost-default-relay.service
+[Unit]
+Description=roost relay
+After=network.target
+
+[Service]
+Type=notify
+ExecStart=/opt/roost/bin/roost-relay --config /home/me/.local/state/roost/default/relay/config.toml
+Restart=on-failure
+RestartSec=2
+MemoryMax=512M
+TasksMax=64
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+### roostd-default.service
+[Unit]
+# Nothing ties a VM to this unit: VMs outlive it.
+Description=roost daemon
+After=network.target
+# A node may wait for its address longer than systemd tries by default, and nobody can
+# reach a node that has given up.
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=/opt/roost/bin/roostd run --mode user --instance default
+Restart=always
+RestartSec=1
+Environment="ROOST_MODE=user"
+Environment="ROOST_INSTANCE=default"
+Environment="XDG_STATE_HOME=/home/me/.local/state"
+Environment="XDG_RUNTIME_DIR=/run/user/1000"
+Environment="ROOST_BUNDLE=/nix/store/bundle/bundle.toml"
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=default.target

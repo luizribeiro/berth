@@ -1,0 +1,272 @@
+//! The command line of Roost. It only talks to the API, so it needs nothing of a node.
+
+mod access;
+mod app;
+mod apply;
+mod backup;
+mod context;
+mod exit;
+mod fleet;
+mod grant;
+mod history;
+mod image;
+mod keys;
+mod login;
+mod node;
+mod object;
+mod output;
+mod parse;
+mod sandbox;
+mod settings;
+mod storage;
+mod system;
+mod terminal;
+mod vm;
+mod volume;
+
+use std::{ffi::OsString, process::ExitCode, str::FromStr, time::Duration};
+
+use anyhow::Context as _;
+use clap::{
+    CommandFactory, FromArgMatches as _, Parser, Subcommand, error::ErrorKind, parser::ValueSource,
+};
+use clap_complete::Shell;
+use roost_auth::NodeRef;
+use roost_types::{InstanceName, Name};
+
+use app::App;
+use output::Format;
+
+const CONTEXT_VAR: &str = "ROOST_CONTEXT";
+const INSTANCE_VAR: &str = "ROOST_INSTANCE";
+
+#[derive(Parser)]
+#[command(
+    name = "roost",
+    bin_name = "roost",
+    version,
+    about,
+    after_help = "Exit codes: 0 done, 1 failed, 2 not understood, 3 denied, 4 not found, \
+                  5 no answer in time or outcome unknown."
+)]
+struct Cli {
+    #[command(flatten)]
+    global: Global,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Clone, Debug, clap::Args)]
+#[command(next_help_heading = "Global options")]
+pub struct Global {
+    /// Use the fleet of this saved context.
+    #[arg(id = "context", long = "context", global = true, env = CONTEXT_VAR, hide_env_values = true, value_name = "NAME")]
+    context_arg: Option<OsString>,
+    #[arg(skip)]
+    context: Option<Name>,
+    /// Use the daemon that you run yourself under this name.
+    #[arg(id = "instance", long = "instance", global = true, env = INSTANCE_VAR, hide_env_values = true, value_name = "NAME")]
+    instance_arg: Option<OsString>,
+    #[arg(skip)]
+    instance: Option<InstanceName>,
+    #[arg(skip)]
+    is_instance_typed: bool,
+    /// Ask this node of the fleet, instead of the first one that answers.
+    #[arg(long, global = true, value_name = "NODE")]
+    via: Option<NodeRef>,
+    /// Reach the fleet through its relays only, never directly.
+    #[arg(
+        long,
+        global = true,
+        env = "ROOST_RELAY_ONLY",
+        value_parser = clap::builder::FalseyValueParser::new()
+    )]
+    relay_only: bool,
+    /// How long to wait for something to finish, such as 90s or 10m. Without it 5 minutes, and
+    /// `vm stop`, `vm restart` and `vm delete` add the time that the guest may take.
+    #[arg(long, global = true, value_parser = parse::duration)]
+    timeout: Option<Duration>,
+    #[arg(long, short, global = true, value_enum, default_value_t)]
+    output: Format,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Create, control and delete VMs.
+    #[command(subcommand)]
+    Vm(vm::Command),
+    /// Run disposable VMs.
+    #[command(subcommand)]
+    Sandbox(sandbox::Command),
+    /// Manage the images that disks start from.
+    #[command(subcommand)]
+    Image(image::Command),
+    /// Manage disks that outlive a VM.
+    #[command(subcommand)]
+    Volume(volume::Command),
+    /// See what backups there are, and manage the keys that open them. `roost vm backup` makes one.
+    #[command(subcommand)]
+    Backup(backup::Command),
+    /// Manage the storage pools of a node.
+    #[command(subcommand)]
+    Storage(storage::Command),
+    /// Manage the nodes of the fleet.
+    #[command(subcommand)]
+    Node(node::Command),
+    /// Set up the fleet, and add or remove its members.
+    #[command(subcommand)]
+    Fleet(fleet::Command),
+    /// See what counts for the VMs of a project, and who says so. `roost fleet settings`,
+    /// `roost node settings` and `roost access project set` change it.
+    #[command(subcommand)]
+    Settings(settings::Command),
+    /// Say who may do what.
+    #[command(subcommand)]
+    Access(access::Command),
+    /// Let a VM create VMs of its own.
+    #[command(subcommand)]
+    Grant(grant::Command),
+    /// Give this device access to a fleet.
+    Login(login::Login),
+    /// Forget a fleet and delete this device's key for it.
+    Logout(login::Logout),
+    /// Choose between the fleets that this device knows.
+    #[command(subcommand)]
+    Context(context::Command),
+    /// Show who you are to the node that answers.
+    Whoami,
+    /// Show what was allowed and what was denied.
+    Audit(history::Audit),
+    /// Follow changes as they happen.
+    Events(history::Events),
+    /// Show operations, or wait for one.
+    #[command(subcommand)]
+    Op(history::Operations),
+    /// Make the API match a file of declared objects.
+    Apply(apply::Apply),
+    /// Show the version of this program and of the node that answers.
+    Version,
+    /// Print a completion script for your shell.
+    Completions { shell: Shell },
+}
+
+impl Cli {
+    /// Clap resolves explicit flags even on subcommands. Defer decoding and validating selectors
+    /// until their precedence is known, since an ignored environment value may be invalid.
+    fn from_args(
+        args: impl IntoIterator<Item = impl Into<OsString> + Clone>,
+    ) -> Result<Self, clap::Error> {
+        let mut command = Self::command();
+        let matches = command.try_get_matches_from_mut(args)?;
+        let mut cli = Self::from_arg_matches(&matches)?;
+        let is_typed = |name| matches.value_source(name) == Some(ValueSource::CommandLine);
+        let context_typed = is_typed("context");
+        let global = &mut cli.global;
+        global.is_instance_typed = is_typed("instance");
+        if context_typed && global.is_instance_typed {
+            let message = "--context and --instance name two places; give only one of them";
+            return Err(command.error(ErrorKind::ArgumentConflict, message));
+        }
+        let context = global.context_arg.take();
+        let instance = global.instance_arg.take();
+        if !global.is_instance_typed
+            && let Some(value) = context.filter(|value| context_typed || !value.is_empty())
+        {
+            let source = if context_typed {
+                "--context"
+            } else {
+                CONTEXT_VAR
+            };
+            global.context = Some(parse_place(&mut command, value, source)?);
+        } else if let Some(value) =
+            instance.filter(|value| global.is_instance_typed || !value.is_empty())
+        {
+            let source = if global.is_instance_typed {
+                "--instance"
+            } else {
+                INSTANCE_VAR
+            };
+            global.instance = Some(parse_place(&mut command, value, source)?);
+        }
+        Ok(cli)
+    }
+}
+
+fn parse_place<T: FromStr>(
+    command: &mut clap::Command,
+    value: OsString,
+    source: &str,
+) -> Result<T, clap::Error>
+where
+    T::Err: std::fmt::Display,
+{
+    let value = value
+        .into_string()
+        .map_err(|_| command.error(ErrorKind::ValueValidation, format!("{source} is not UTF-8")))?;
+    value
+        .parse()
+        .map_err(|error| command.error(ErrorKind::ValueValidation, format!("{source}: {error}")))
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::from_args(std::env::args_os()).unwrap_or_else(|error| error.exit());
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("starting")
+    {
+        Ok(runtime) => runtime,
+        Err(error) => return exit::report(&error),
+    };
+    let result = runtime.block_on(run(cli));
+    // A read from the terminal cannot be interrupted, and would keep the program alive.
+    runtime.shutdown_background();
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => exit::report(&error),
+    }
+}
+
+async fn run(cli: Cli) -> anyhow::Result<()> {
+    let app = App::new(cli.global)?;
+    let result = match cli.command {
+        Command::Vm(command) => vm::run(&app, command).await,
+        Command::Sandbox(command) => sandbox::run(&app, command).await,
+        Command::Image(command) => image::run(&app, command).await,
+        Command::Volume(command) => volume::run(&app, command).await,
+        Command::Backup(command) => backup::run(&app, command).await,
+        Command::Storage(command) => storage::run(&app, command).await,
+        Command::Node(command) => node::run(&app, command).await,
+        Command::Fleet(command) => fleet::run(&app, command).await,
+        Command::Settings(command) => settings::run(&app, command).await,
+        Command::Access(command) => access::run(&app, command).await,
+        Command::Grant(command) => grant::run(&app, command).await,
+        Command::Login(options) => login::login(&app, options).await,
+        Command::Logout(options) => login::logout(&app, options).await,
+        Command::Context(command) => context::run(&app, command).await,
+        Command::Whoami => access::whoami(&app).await,
+        Command::Audit(options) => history::audit(&app, options).await,
+        Command::Events(options) => history::events(&app, options).await,
+        Command::Op(command) => history::operations(&app, command).await,
+        Command::Apply(options) => apply::run(&app, options).await,
+        Command::Version => app::version(&app).await,
+        Command::Completions { shell } => {
+            let mut script = Vec::new();
+            let mut command = Cli::command();
+            clap_complete::generate(shell, &mut command, "roost", &mut script);
+            output::raw(&script)
+        }
+    };
+    app.finish().await;
+    result.map_err(|error| app.explain(error))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_arguments_are_consistent() {
+        Cli::command().debug_assert();
+    }
+}

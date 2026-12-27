@@ -32,12 +32,10 @@ nix shell .#roost-dist .#roost-node-dist
 
 Check that `roost --version` and `roostd --version` match. If you're using a different release, [check which version the guides cover](/docs/installation/#check-your-version).
 
-If you've used Berth before, [check your shell settings](/docs/installation/#upgrading-from-berth) first.
-
 Start a local node under your account. Set `ROOST_INSTANCE` so the CLI connects to this instance, `default`, whenever you run `roost` in this shell.
 
 ```sh
-unset ROOST_CONTEXT BERTH_CONTEXT BERTH_INSTANCE
+unset ROOST_CONTEXT
 export ROOST_INSTANCE=default
 roostd user up
 roost vm list

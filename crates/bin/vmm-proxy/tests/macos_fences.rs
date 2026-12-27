@@ -8,17 +8,17 @@ use std::{
     process::Command,
 };
 
-use berth_backend_qemu::{QemuFacts, QemuHvfLower, QemuMachine};
-use berth_backend_vz::VzLower;
-use berth_hostfx::{
+use roost_backend_qemu::{QemuFacts, QemuHvfLower, QemuMachine};
+use roost_backend_vz::VzLower;
+use roost_hostfx::{
     Bundle, Executor, Launchd, MemoryUnits, Paths, current_launch, hold_down, lock_for_start,
     prepare_user, read_exit, read_start,
 };
-use berth_lower::{Lower, LowerInput, RenderedLaunch, props};
-use berth_privd_proto::{
+use roost_lower::{Lower, LowerInput, RenderedLaunch, props};
+use roost_privd_proto::{
     CoreRequest, HostMode, PoolId, RefusalKind, StorageRequest, UnitVerb, VolumeOp,
 };
-use berth_types::{Arch, GiB, ImageFormat, Name, OperationId, UnixMillis, VmId};
+use roost_types::{Arch, GiB, ImageFormat, Name, OperationId, UnixMillis, VmId};
 
 struct Guest {
     _root: tempfile::TempDir,
@@ -158,7 +158,7 @@ impl Guest {
     }
 
     fn denied(&self, runner: &str, reason: &str) {
-        let out = Command::new(env!("CARGO_BIN_EXE_berth-vmm-proxy"))
+        let out = Command::new(env!("CARGO_BIN_EXE_roost-vmm-proxy"))
             .env_clear()
             .envs(self.paths.environment().iter().cloned())
             .arg(runner)
@@ -246,7 +246,7 @@ fn runners_reject_replaced_state_and_linked_or_busy_identifiers_before_start() {
 
 #[test]
 fn only_hvf_and_archives_retain_the_identity_while_swift_locks_its_own() {
-    use berth_hostfx::darwin::{VmLease, startup};
+    use roost_hostfx::darwin::{VmLease, startup};
     for runner in ["vz", "hvf"] {
         let guest = Guest::new();
         let vm = guest.vm;

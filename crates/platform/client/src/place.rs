@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 
-use berth_api::{
+use roost_api::{
     CreateVm, NoPath, NoQuery, OpScope, Operation, PlanRequest, Problem, VmCreated,
     ops::{OPERATION_GET, PLACEMENT_PLAN, VM_CREATE},
 };
-use berth_auth::Signed;
-use berth_fleet_core::{Decision, NodeRecord, RejectedNode, VmRecord, unsuitable};
-use berth_spec::PlacementSpec;
-use berth_types::{Name, NodeId, Sha256, VmId, VmRef};
+use roost_auth::Signed;
+use roost_fleet_core::{Decision, NodeRecord, RejectedNode, VmRecord, unsuitable};
+use roost_spec::PlacementSpec;
+use roost_types::{Name, NodeId, Sha256, VmId, VmRef};
 use serde::de::DeserializeOwned;
 
 use crate::{

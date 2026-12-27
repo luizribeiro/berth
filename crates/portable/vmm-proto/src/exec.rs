@@ -1,7 +1,7 @@
 //! What the descriptor of an exec stream carries: `u8` channel, `u32` big-endian length, payload.
-//! The proxy builds these frames itself, and berthd moves the payloads without decoding them.
+//! The proxy builds these frames itself, and roostd moves the payloads without decoding them.
 
-use berth_types::StreamChannel;
+use roost_types::StreamChannel;
 
 pub const MAX_EXEC_PAYLOAD: usize = 64 << 10;
 

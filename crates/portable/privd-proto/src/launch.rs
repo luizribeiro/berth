@@ -1,6 +1,6 @@
 use std::{fmt, net::SocketAddrV4, str::FromStr};
 
-use berth_types::{
+use roost_types::{
     Blake3, DeviceSlot, Generation, GiB, ImageFormat, Mac, MiB, Millis, ParseError, Protocol,
     Reach, RuntimeId, Sha256, VmId, VolumeId,
 };
@@ -56,13 +56,13 @@ impl<'de> Deserialize<'de> for SlotName {
 }
 
 /// One generation of a VM, ready to launch: `gen/<n>/launch.bin`. Backend-neutral, and the only
-/// thing the launcher and berth-privd understand about a VM.
+/// thing the launcher and roost-privd understand about a VM.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RenderedLaunch {
     pub v: u16,
     pub vm: VmId,
     pub generation: Generation,
-    /// The bundle whose programs run this generation, also after berth was upgraded.
+    /// The bundle whose programs run this generation, also after roost was upgraded.
     pub runtime: RuntimeId,
     pub vmm: LaunchProcess,
     pub sidecars: Vec<LaunchProcess>,
@@ -253,11 +253,11 @@ impl SocketFile {
     }
 }
 
-/// berth-launch builds passt's arguments from this; the caller never supplies them.
+/// roost-launch builds passt's arguments from this; the caller never supplies them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetProcess {
     pub mac: Mac,
-    /// berth-launch passes nothing on that goes further.
+    /// roost-launch passes nothing on that goes further.
     pub reach: Reach,
     pub forwards: Vec<HostForward>,
 }

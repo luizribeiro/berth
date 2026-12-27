@@ -1,5 +1,5 @@
-use berth_auth::SignedPayload;
-use berth_types::{BackupId, UnixMillis};
+use roost_auth::SignedPayload;
+use roost_types::{BackupId, UnixMillis};
 use serde::{Deserialize, Serialize};
 
 /// A node that is to restore a backup says to whom its key may be encrypted. It has the other half,
@@ -12,6 +12,6 @@ pub struct BackupDoor {
 }
 
 impl SignedPayload for BackupDoor {
-    const DOMAIN: &'static str = "berth/backup-door/v1";
+    const DOMAIN: &'static str = "roost/backup-door/v1";
     const MAX_LEN: usize = 4 << 10;
 }

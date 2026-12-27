@@ -13,8 +13,8 @@ use std::{
     sync::Arc,
 };
 
-use berth_privd_proto::{HostMode, HostRefusal, PoolId, RefusalKind};
-use berth_types::{VmId, VolumeId};
+use roost_privd_proto::{HostMode, HostRefusal, PoolId, RefusalKind};
+use roost_types::{VmId, VolumeId};
 use rustix::{
     fs::{CWD, Gid, Uid},
     process::{getegid, geteuid},
@@ -175,7 +175,7 @@ impl Ownership {
         Err(error).context("opening", root.display())
     }
 
-    /// Whether berthd gets into a directory, on the way to what it stages.
+    /// Whether roostd gets into a directory, on the way to what it stages.
     pub fn may_enter(&self, daemon: Owner, dir: &File, path: &Path) -> Result<bool, HostError> {
         let metadata = dir.metadata().context("reading", path.display())?;
         Ok(may_enter(
@@ -198,7 +198,7 @@ pub(crate) fn may_enter(daemon: Owner, owner: Owner, mode: u32) -> bool {
 }
 
 /// Keeps a VM and the owner of its account as they are, and a stopped VM down, also against the
-/// other half of berth-privd and somebody who starts the unit by hand. What was read before may have
+/// other half of roost-privd and somebody who starts the unit by hand. What was read before may have
 /// changed.
 /// Only root may open the file: whoever holds this lock can keep the others waiting for ever.
 pub fn lock_vm(paths: &Paths, vm: &VmId) -> Result<File, HostError> {
@@ -231,7 +231,7 @@ pub(crate) fn me() -> Owner {
     }
 }
 
-/// The account of berthd: whoever owns its state directory, which root creates.
+/// The account of roostd: whoever owns its state directory, which root creates.
 pub fn daemon_uid(paths: &Paths) -> Result<u32, HostError> {
     daemon(paths).map(|owner| owner.uid)
 }
@@ -335,7 +335,7 @@ fn add_owners(
         let path = paths.volume(pool, &volume);
         match path.symlink_metadata() {
             Ok(metadata) => drop(taken.insert(ownership.owners.get(&metadata).uid)),
-            // The other half of berth-privd may have removed it just now.
+            // The other half of roost-privd may have removed it just now.
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => return Err(error).context("reading", path.display()),
         }
@@ -399,7 +399,7 @@ pub fn prepare_user(paths: &Paths) -> Result<(), HostError> {
 
 fn prepare_instance_runtime(paths: &Paths) -> Result<bool, HostError> {
     #[cfg(target_os = "macos")]
-    if berth_darwin_runtime::prepare(paths.runtime())
+    if roost_darwin_runtime::prepare(paths.runtime())
         .context("preparing", paths.runtime().display())?
     {
         return Ok(true);
@@ -410,7 +410,7 @@ fn prepare_instance_runtime(paths: &Paths) -> Result<bool, HostError> {
 }
 
 /// The three runtime directories of a VM. The launcher calls this at every start, because they are
-/// gone after a reboot and berthd may not be running.
+/// gone after a reboot and roostd may not be running.
 pub fn prepare_runtime(paths: &Paths, vm: &VmId) -> Result<(), HostError> {
     prepare_with(paths, &Ownership::new(paths.mode()), vm)
 }

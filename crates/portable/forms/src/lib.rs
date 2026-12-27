@@ -1,9 +1,5 @@
-//! Tests that this version reads what every earlier one stored, signed and sent.
-//!
-//! `tests/forms/<name>-<version>.json` of a crate has samples of what that version wrote. The file of
-//! this version follows the code, and `just bless` writes it again. Those of versions that are out
-//! never change, because nobody can change what they wrote. What a form may become is in
-//! docs/adr/0055-what-may-grow.md.
+//! Retained fixtures catch accidental changes to stored rows and wire formats.
+//! See docs/adr/0055-what-may-grow.md.
 
 use std::{
     collections::BTreeMap,
@@ -45,7 +41,7 @@ pub fn again<T: Serialize + DeserializeOwned>(sample: &Sample) -> Result<Value, 
     serde_json::to_value(read).map_err(|error| error.to_string())
 }
 
-/// A message as berth writes it, with its tag `t` first. Only then does serde read what follows as
+/// A message as roost writes it, with its tag `t` first. Only then does serde read what follows as
 /// JSON, where the keys of a map may be numbers.
 fn text(value: &Value) -> String {
     match value {
@@ -82,18 +78,18 @@ macro_rules! check_rows {
     ($($row:ty),+ $(,)?) => {
         $crate::Files::new($crate::forms!("rows"))
             $(.with(
-                <$row as ::berth_store::Record>::KIND,
-                Some(<$row as ::berth_store::Record>::SCHEMA),
+                <$row as ::roost_store::Record>::KIND,
+                Some(<$row as ::roost_store::Record>::SCHEMA),
                 |sample| {
                     let schema = sample.schema.unwrap_or_default();
-                    let row = ::berth_store::read_row::<$row>(schema, sample.value.clone());
+                    let row = ::roost_store::read_row::<$row>(schema, sample.value.clone());
                     ::serde_json::to_value(row.map_err(|error| error.to_string())?)
                         .map_err(|error| error.to_string())
                 },
-            ).row_schema(<$row as ::berth_store::Record>::KIND, |sample| {
+            ).row_schema(<$row as ::roost_store::Record>::KIND, |sample| {
                 let schema = sample.schema.unwrap_or_default();
-                let row = ::berth_store::read_row::<$row>(schema, sample.value.clone()).ok()?;
-                Some(<$row as ::berth_store::Record>::write_schema(&row))
+                let row = ::roost_store::read_row::<$row>(schema, sample.value.clone()).ok()?;
+                Some(<$row as ::roost_store::Record>::write_schema(&row))
             }))+
             .check()
     };

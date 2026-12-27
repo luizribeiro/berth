@@ -24,13 +24,13 @@ slow-timeout = { period = "120s", terminate-after = 10 }
 
 # Starting long crash sweeps and network timeouts early lets the shorter tests use idle slots.
 [[profile.local.overrides]]
-filter = 'package(=berth-node) & (binary(=backups) | binary(=recovery)) & (test(survives) | test(a_restore_))'
+filter = 'package(=roost-node) & (binary(=backups) | binary(=recovery)) & (test(survives) | test(a_restore_))'
 priority = 90
 
 [[profile.local.overrides]]
-filter = 'package(=berth-transport-iroh) | package(=berth-relay) | (package(=berthd) & binary(=route_walk) & test(limits::))'
+filter = 'package(=roost-transport-iroh) | package(=roost-relay) | (package(=roostd) & binary(=route_walk) & test(limits::))'
 priority = 80
 
 [[profile.local.overrides]]
-filter = '(package(=berthd) & (binary(=route_walk) | test(/^route_walk::manifest::/))) | package(=berth-vmm-proxy)'
+filter = '(package(=roostd) & (binary(=route_walk) | test(/^route_walk::manifest::/))) | package(=roost-vmm-proxy)'
 priority = 60

@@ -1,11 +1,11 @@
 //! What there is to say about the agent of a guest when it does not answer.
 
-use berth_api::{AgentState, AgentStatus, Problem, ProblemCode};
-use berth_ops::vmm_problem;
-use berth_privd_proto::UnitState;
-use berth_spec::limits_of;
-use berth_types::{Incarnation, Millis, Protocol, SettingOrigin, UnixMillis};
-use berth_vmm_proto::BackendError;
+use roost_api::{AgentState, AgentStatus, Problem, ProblemCode};
+use roost_ops::vmm_problem;
+use roost_privd_proto::UnitState;
+use roost_spec::limits_of;
+use roost_types::{Incarnation, Millis, Protocol, SettingOrigin, UnixMillis};
+use roost_vmm_proto::BackendError;
 
 use crate::{
     Node,
@@ -16,7 +16,7 @@ use crate::{
 /// How long a guest may take to start before a missing agent is no surprise any more.
 const BOOT: Millis = Millis(5 * 60_000);
 const SSH_PORT: u16 = 22;
-const BY_HAND: &str = "install the package berth-agent in the guest";
+const BY_HAND: &str = "install the package roost-agent in the guest";
 
 fn is_young(run: Incarnation, now: UnixMillis) -> bool {
     now < run.time().after(BOOT)
@@ -55,7 +55,7 @@ impl VmRow {
     fn whence_agent(&self) -> &'static str {
         match self.definition.agent {
             AgentSetup::OldSystem => {
-                "berth installs none, because the disk was there before the VM, but its system may \
+                "roost installs none, because the disk was there before the VM, but its system may \
                  have one"
             }
             _ => "the guest installs it while it boots first",
@@ -74,7 +74,7 @@ impl VmRow {
         match self.definition.agent {
             AgentSetup::OnSeed => format!(
                 "the guest has not taken it; it may have no cloud-init, or `roost vm console \
-                 {name}` shows a line that begins with `berth:` and says why; {BY_HAND}"
+                 {name}` shows a line that begins with `roost:` and says why; {BY_HAND}"
             ),
             AgentSetup::Off => {
                 let origin = self.definition.origins.get("agent.install");
@@ -92,10 +92,10 @@ impl VmRow {
                 format!("agent.install is off{whose}")
             }
             AgentSetup::NoSystem => format!(
-                "the VM may start an installer, so berth has not set its guest up; {BY_HAND}"
+                "the VM may start an installer, so roost has not set its guest up; {BY_HAND}"
             ),
             AgentSetup::OldSystem => format!(
-                "the disk was there before the VM, so berth has not set its system up anew; \
+                "the disk was there before the VM, so roost has not set its system up anew; \
                  {BY_HAND}, or make the VM with `--agent on`"
             ),
             AgentSetup::NoChannel => "the backend of the VM has no channel to the guest".into(),
@@ -136,7 +136,7 @@ impl VmRow {
 }
 
 impl Node {
-    /// Why berthd has no answer from the proxy of a VM that runs. Whoever comes right after the
+    /// Why roostd has no answer from the proxy of a VM that runs. Whoever comes right after the
     /// start is not turned away, because it takes a moment until the two know each other.
     pub fn no_proxy(&self, row: &VmRow, unit: &UnitState, error: BackendError) -> Problem {
         let is_young = (unit.incarnation).is_some_and(|run| is_young(run, self.deps.clock.now()));
@@ -199,7 +199,7 @@ impl Node {
                     why += "; if the guest has an agent of its own, it may still be starting";
                 }
                 let detail = format!(
-                    "no guest agent has answered in {name}, so berth cannot {wanted}: {why}"
+                    "no guest agent has answered in {name}, so roost cannot {wanted}: {why}"
                 );
                 problem(detail).with_hint(without)
             }

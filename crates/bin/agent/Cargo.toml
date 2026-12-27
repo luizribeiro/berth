@@ -1,5 +1,5 @@
 [package]
-name = "berth-agent"
+name = "roost-agent"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,8 +9,8 @@ description = "Runs inside a guest: shutdown, commands, ports and the guest API 
 
 [dependencies]
 anyhow.workspace = true
-berth-agent-proto.workspace = true
-berth-types.workspace = true
+roost-agent-proto.workspace = true
+roost-types.workspace = true
 nix = { workspace = true, features = ["net", "socket", "user"] }
 rustix = { workspace = true, features = [
   "event",

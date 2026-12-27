@@ -1,45 +1,39 @@
 { self, ... }:
 {
-  flake.darwinModules = rec {
+  flake.darwinModules = {
     roost = import ./darwin/module.nix {
       inherit (self.packages.aarch64-darwin) roost-node-dist roost-dist;
     };
-    berth = roost;
   };
 
   perSystem =
     {
       lib,
       pkgs,
-      berthBuild,
+      roostBuild,
       ...
     }:
     let
       onMac = lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "aarch64-darwin");
       helper = pkgs.callPackage ./darwin/vz.nix { };
-      node = berthBuild {
+      node = roostBuild {
         pname = "roost-node";
         crates = [
-          "berthd"
-          "berth-vmm-proxy"
-          "berth-archive"
+          "roostd"
+          "roost-vmm-proxy"
+          "roost-archive"
         ];
         # The workspace also has Linux-only launchers.
         cargoArtifacts = null;
         postFixup = ''
-          for program in berthd berth-vmm-proxy berth-archive; do
+          for program in roostd roost-vmm-proxy roost-archive; do
             test -x "$out/bin/$program"
           done
-          ln -s berthd "$out/bin/roostd"
-          for helper in vmm-proxy archive; do
-            ln -s "berth-$helper" "$out/bin/roost-$helper"
-          done
-          ln -s ${helper}/bin/berth-vz "$out/bin/berth-vz"
-          ln -s berth-vz "$out/bin/roost-vz"
-          mkdir -p "$out/libexec/berth"
-          cat > "$out/libexec/berth/bundle.toml" <<EOF
-          vz = "${helper}/bin/berth-vz"
-          vmm-proxy = "$out/bin/berth-vmm-proxy"
+          ln -s ${helper}/bin/roost-vz "$out/bin/roost-vz"
+          mkdir -p "$out/libexec/roost"
+          cat > "$out/libexec/roost/bundle.toml" <<EOF
+          vz = "${helper}/bin/roost-vz"
+          vmm-proxy = "$out/bin/roost-vmm-proxy"
           EOF
         '';
         meta.mainProgram = "roostd";
@@ -48,12 +42,10 @@
     {
       packages = onMac {
         roost-node = node;
-        berth-node = node;
         roost-vz = helper;
-        berth-vz = helper;
       };
       checks = onMac {
-        berth-darwin-module = import ./darwin/check.nix { inherit lib pkgs; };
+        roost-darwin-module = import ./darwin/check.nix { inherit lib pkgs; };
       };
     };
 }

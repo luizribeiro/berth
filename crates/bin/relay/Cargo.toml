@@ -1,5 +1,5 @@
 [package]
-name = "berth-relay"
+name = "roost-relay"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,11 +9,11 @@ description = "An iroh relay that admits only the fleet"
 
 [dependencies]
 anyhow.workspace = true
-berth-api.workspace = true
-berth-auth.workspace = true
-berth-fleet-core.workspace = true
-berth-transport.workspace = true
-berth-types.workspace = true
+roost-api.workspace = true
+roost-auth.workspace = true
+roost-fleet-core.workspace = true
+roost-transport.workspace = true
+roost-types.workspace = true
 clap.workspace = true
 iroh-base.workspace = true
 iroh-relay = { workspace = true, features = ["server"] }
@@ -35,7 +35,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
-berth-transport-iroh.workspace = true
+roost-transport-iroh.workspace = true
 http.workspace = true
 rcgen.workspace = true
 tempfile.workspace = true

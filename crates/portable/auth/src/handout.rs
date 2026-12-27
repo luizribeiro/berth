@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use berth_types::{DeviceId, Name, NodeId, ObjectId, Reach, TokenId, UnixMillis, VmId, VolumeRef};
+use roost_types::{DeviceId, Name, NodeId, ObjectId, Reach, TokenId, UnixMillis, VmId, VolumeRef};
 
 use crate::{
     Approval, AuthContext, BuiltinRole, Denied, DenyCode, GrantResolved, GrantSpec, NodeCeiling,
@@ -750,8 +750,8 @@ fn check_grant(
 
 #[cfg(test)]
 mod tests {
-    use berth_types::{Labels, UnixMillis};
     use proptest::prelude::*;
+    use roost_types::{Labels, UnixMillis};
 
     use super::*;
     use crate::{
@@ -1018,7 +1018,7 @@ mod tests {
         type Change = fn(&mut GrantSpec, &mut GrantResolved);
         let small: Change = |spec, _| {
             spec.privileges = [Privilege::VmRead].into();
-            spec.expires_at = Some(NOW.after(berth_types::Millis(1)));
+            spec.expires_at = Some(NOW.after(roost_types::Millis(1)));
         };
         let mut world = clerk();
         world.put("agents", grant_by("alice", small));
@@ -1028,10 +1028,10 @@ mod tests {
             }),
             ("no end", |spec, _| spec.expires_at = None),
             ("a later end", |spec, _| {
-                spec.expires_at = Some(NOW.after(berth_types::Millis(2)));
+                spec.expires_at = Some(NOW.after(roost_types::Millis(2)));
             }),
             ("another image of the same name", |_, resolved| {
-                resolved.images = [(name("debian"), berth_types::Sha256::of(b"evil"))].into();
+                resolved.images = [(name("debian"), roost_types::Sha256::of(b"evil"))].into();
             }),
             ("the same VM id on another node", |_, resolved| {
                 resolved.bound = [(vm(1), node(2))].into();

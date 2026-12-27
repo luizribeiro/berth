@@ -17,7 +17,7 @@ from vz_probe import FIXTURES, HELPER, expect, guest
 
 def initramfs(args, root):
     initrd = root / "initrd"
-    env = dict(os.environ, ROOST_GUEST_AGENT="", BERTH_GUEST_AGENT="")
+    env = dict(os.environ, ROOST_GUEST_AGENT="")
     subprocess.run([FIXTURES / "initrd", args.busybox, initrd, args.modules], env=env, check=True)
     extras = root / "extras"
     extras.mkdir()
@@ -78,7 +78,7 @@ def test(args, root):
         api.bind(str(base) + "_1083")
         api.listen()
         with guest(command) as (console, child):
-            expect(console, b"BERTH READY arch=aarch64 serial=none mac=none ip=none")
+            expect(console, b"ROOST READY arch=aarch64 serial=none mac=none ip=none")
             if stat.S_IMODE(base.stat().st_mode) != 0o600:
                 raise RuntimeError("vsock must be private")
             with dial(base, b"CONNECT 8888\n") as denied:
@@ -99,7 +99,7 @@ def test(args, root):
                 exchange(base)
             expect(console, b"VSOCK DONE")
             child.send_signal(signal.SIGUSR1)
-            expect(console, b"BERTH POWER BUTTON")
+            expect(console, b"ROOST POWER BUTTON")
     print(f"PASS guest API port 1083, {args.rounds} pairs on 1000 and 1001, half-close and port rejection")
 
 

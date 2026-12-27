@@ -5,8 +5,8 @@ use std::{
     path::Path,
 };
 
-use berth_privd_proto::{BundleProgram, HostMode, RenderedLaunch};
-use berth_types::VmId;
+use roost_privd_proto::{BundleProgram, HostMode, RenderedLaunch};
+use roost_types::VmId;
 use rustix::{
     fs::{Mode, OFlags, open},
     process::geteuid,

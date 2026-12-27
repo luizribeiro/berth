@@ -1,4 +1,4 @@
-//! A relay on 127.0.0.1 that follows the files berthd writes for it.
+//! A relay on 127.0.0.1 that follows the files roostd writes for it.
 #![allow(clippy::unwrap_used)]
 
 use std::{
@@ -8,13 +8,13 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{RelayLimits, RelayServerSpec, RelayTls};
-use berth_fleet_core::{RelayRecord, Removed};
-use berth_transport::{
+use roost_api::{RelayLimits, RelayServerSpec, RelayTls};
+use roost_fleet_core::{RelayRecord, Removed};
+use roost_transport::{
     Connection, DialError, Incoming, NoHello, PathInfo, is_not_a_member, refusals_log,
     write_relay_files,
 };
-use berth_transport_iroh::{
+use roost_transport_iroh::{
     IrohConfig, IrohTransport,
     PathPolicy::{self, RelayOnly},
     endpoint_key,
@@ -75,7 +75,7 @@ impl Running {
             let stopped = async {
                 let _ = stopped.await;
             };
-            berth_relay::run(&config, ready, stopped).await
+            roost_relay::run(&config, ready, stopped).await
         });
         is_ready.await.unwrap();
         Self { task, stop }
@@ -332,7 +332,7 @@ async fn it_serves_tls_with_the_certificate_from_the_files() {
         },
         limits: RelayLimits::default(),
     };
-    let relay = berth_relay::serve(&spec, fleet.admission(), None)
+    let relay = roost_relay::serve(&spec, fleet.admission(), None)
         .await
         .unwrap();
 

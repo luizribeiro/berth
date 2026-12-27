@@ -1,7 +1,7 @@
-//! Services depend on these traits and never on each other. berthd wires them together, so a
+//! Services depend on these traits and never on each other. roostd wires them together, so a
 //! service can be replaced or tested alone.
 //!
-//! A method that takes a [`berth_auth::Permit`] begins with `permit.require(<op>)` and reads the
+//! A method that takes a [`roost_auth::Permit`] begins with `permit.require(<op>)` and reads the
 //! object that it is about from the permit, see [`About`]. So what was checked is what is used.
 
 mod about;
@@ -43,9 +43,9 @@ pub use vm::{
 };
 pub use workload::{GuestRefusals, WorkloadService};
 
-use berth_api::{Problem, ProblemCode};
-use berth_auth::{Permit, RequestProof, Signed};
-use berth_types::Manager;
+use roost_api::{Problem, ProblemCode};
+use roost_auth::{Permit, RequestProof, Signed};
+use roost_types::Manager;
 
 // `--force` of `roost vm delete` cuts the power of the VM and says nothing about its manager.
 pub const HOW_TO_OVERRIDE: &str =

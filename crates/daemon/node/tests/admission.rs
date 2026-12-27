@@ -8,27 +8,27 @@ use std::{
     sync::{atomic::Ordering, mpsc},
 };
 
-use berth_api::{AskProject, CloneVm, CreateVm, PatchVm, Problem, ProblemCode, ProjectStep, Vm};
-use berth_auth::{
+use roost_api::{AskProject, CloneVm, CreateVm, PatchVm, Problem, ProblemCode, ProjectStep, Vm};
+use roost_auth::{
     Ceilings, ChannelPrincipal, Creator, GrantResolved, GrantSpec, Lease, OwnerChain, Policy,
     PolicyKind, PolicyObject, PolicySpec, Principal, Privilege, ProjectSpec, Signed, SoftwareKey,
     Target, WorkloadId,
 };
-use berth_fleet_core::{
+use roost_fleet_core::{
     CommitReply, OutcomeReply, RESERVATION_TTL, Refusal, RefusalClass, Reservation, ReserveReply,
     ReserveRequest, RosterOp,
 };
-use berth_privd_proto::{
+use roost_privd_proto::{
     CoreRequest, HostRefusal, HostRequest, RefusalKind, StorageRequest, UnitVerb, VolumeOp,
 };
-use berth_service::{
+use roost_service::{
     Ask, DeleteOptions, FleetService, Needs, PowerVerb, WriteOptions,
     projects::{CLOSED_FOR, ProjectsAfterJoin, check_project, close_project, project_named},
     testing::TestFleet,
 };
-use berth_spec::{CompleteSpec, VmPhase};
-use berth_store::Tx;
-use berth_types::{
+use roost_spec::{CompleteSpec, VmPhase};
+use roost_store::Tx;
+use roost_types::{
     Bytes64, GiB, Incarnation, Labels, LeaseId, MiB, Millis, Name, NodeId, ObjectId, SettingOrigin,
     UniqueName, UnixMillis, VmId, VmRef,
 };
@@ -63,7 +63,7 @@ fn volume_ops(world: &World) -> Vec<&'static str> {
 #[cfg(target_os = "linux")]
 async fn a_portable_image_is_only_needed_when_its_disk_is_created() {
     let world = World::arm64();
-    world.host.lack([berth_caps::Cap::DiskOverlay]);
+    world.host.lack([roost_caps::Cap::DiskOverlay]);
     let node = world.boot().await;
     let digest = world.storage.add_raw_image("arm");
     let image = format!("sha256:{digest}");
@@ -170,7 +170,7 @@ async fn an_id_is_new_or_belongs_to_the_same_request() {
     let body = create("web", json!({}));
     let ten_minutes = 10 * 60 * 1_000;
     let now = world.clock.as_ref();
-    let now = berth_service::Clock::now(now).0;
+    let now = roost_service::Clock::now(now).0;
     for wrong in [now - ten_minutes - 5_000, now + ten_minutes + 5_000] {
         let vm = VmId::new(UnixMillis(wrong), rand::random());
         let reply = node.reserve(vm, &body).await.unwrap();
@@ -340,8 +340,8 @@ async fn memory_is_given_out_twice_only_if_the_node_says_so() {
     let gate = world.host.hold_next(limit);
     world.host.fake.refuse_next(
         limit,
-        berth_privd_proto::HostRefusal::new(
-            berth_privd_proto::RefusalKind::Unsupported,
+        roost_privd_proto::HostRefusal::new(
+            roost_privd_proto::RefusalKind::Unsupported,
             "user services",
         ),
     );

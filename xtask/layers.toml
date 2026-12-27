@@ -6,125 +6,125 @@ peers = true
 # Must build for wasm32-unknown-unknown.
 portable = true
 crates = [
-  "berth-agent-proto",
-  "berth-api",
-  "berth-auth",
-  "berth-backup-core",
-  "berth-caps",
-  "berth-fleet-core",
-  "berth-forms",
-  "berth-image-codec",
-  "berth-image-codec-guest",
-  "berth-lower",
-  "berth-node-core",
-  "berth-ops",
-  "berth-privd-proto",
-  "berth-spec",
-  "berth-translate",
-  "berth-types",
-  "berth-vmm-proto",
+  "roost-agent-proto",
+  "roost-api",
+  "roost-auth",
+  "roost-backup-core",
+  "roost-caps",
+  "roost-fleet-core",
+  "roost-forms",
+  "roost-image-codec",
+  "roost-image-codec-guest",
+  "roost-lower",
+  "roost-node-core",
+  "roost-ops",
+  "roost-privd-proto",
+  "roost-spec",
+  "roost-translate",
+  "roost-types",
+  "roost-vmm-proto",
 ]
 
 [[layer]]
 name = "platform"
 peers = true
 crates = [
-  "berth-age",
-  "berth-archive",
-  "berth-backend-ch",
-  "berth-backend-fake",
-  "berth-backend-qemu",
-  "berth-backend-vz",
-  "berth-client",
-  "berth-converge",
-  "berth-darwin-runtime",
-  "berth-host",
-  "berth-hostfx",
-  "berth-sandbox",
-  "berth-service",
-  "berth-store",
-  "berth-transport",
-  "berth-transport-iroh",
+  "roost-age",
+  "roost-archive",
+  "roost-backend-ch",
+  "roost-backend-fake",
+  "roost-backend-qemu",
+  "roost-backend-vz",
+  "roost-client",
+  "roost-converge",
+  "roost-darwin-runtime",
+  "roost-host",
+  "roost-hostfx",
+  "roost-sandbox",
+  "roost-service",
+  "roost-store",
+  "roost-transport",
+  "roost-transport-iroh",
 ]
 
-# Services reach each other through the traits of berth-service, never directly.
+# Services reach each other through the traits of roost-service, never directly.
 [[layer]]
 name = "services"
 peers = false
 crates = [
-  "berth-access",
-  "berth-backup",
-  "berth-fleet",
-  "berth-node",
-  "berth-relay",
-  "berth-storage",
-  "berth-workload",
+  "roost-access",
+  "roost-backup",
+  "roost-fleet",
+  "roost-node",
+  "roost-relay",
+  "roost-storage",
+  "roost-workload",
 ]
 
 [[layer]]
 name = "binaries"
 peers = false
 crates = [
-  "berth",
-  "berth-agent",
-  "berth-image-worker",
-  "berth-launch",
-  "berth-os",
-  "berth-privd",
-  "berth-vmctl",
-  "berth-vmm-proxy",
-  "berthd",
-  "berthtop",
+  "roost",
+  "roost-agent",
+  "roost-image-worker",
+  "roost-launch",
+  "roost-os",
+  "roost-privd",
+  "roost-vmctl",
+  "roost-vmm-proxy",
+  "roostd",
+  "roostop",
 ]
 
 [[layer]]
 name = "tools"
 peers = false
-crates = ["berth-conformance", "berth-e2e", "xtask"]
+crates = ["roost-conformance", "roost-e2e", "xtask"]
 
 # A laptop that only talks to a fleet must not need anything of a hypervisor.
 [[closure]]
 name = "client"
-roots = ["berth", "berthtop", "berth-client", "berth-converge"]
+roots = ["roost", "roostop", "roost-client", "roost-converge"]
 workspace = [
-  "berth-age",
-  "berth-api",
-  "berth-auth",
-  "berth-backup-core",
-  "berth-caps",
-  "berth-client",
-  "berth-converge",
-  "berth-darwin-runtime",
-  "berth-fleet-core",
-  "berth-spec",
-  "berth-transport",
-  "berth-transport-iroh",
-  "berth-types",
+  "roost-age",
+  "roost-api",
+  "roost-auth",
+  "roost-backup-core",
+  "roost-caps",
+  "roost-client",
+  "roost-converge",
+  "roost-darwin-runtime",
+  "roost-fleet-core",
+  "roost-spec",
+  "roost-transport",
+  "roost-transport-iroh",
+  "roost-types",
 ]
 forbid = ["axum", "rusqlite", "zbus"]
 forbid-features = { iroh-relay = ["server"] }
 
-# berthd holds the node's keys, so nothing in it may parse bytes that a guest or a VMM wrote, or
+# roostd holds the node's keys, so nothing in it may parse bytes that a guest or a VMM wrote, or
 # that strangers send to a relay. Neither may it be able to open a backup.
 [[closure]]
 name = "daemon"
-roots = ["berthd"]
-forbid = ["age", "berth-agent-proto", "berth-relay", "zstd"]
-forbid-features = { berth-backend-qemu = ["endpoint"], iroh-relay = ["server"] }
+roots = ["roostd"]
+forbid = ["age", "roost-agent-proto", "roost-relay", "zstd"]
+forbid-features = { roost-backend-qemu = ["endpoint"], iroh-relay = ["server"] }
 
 # Everything in here runs as root.
 [[closure]]
 name = "privileged"
-roots = ["berth-privd"]
+roots = ["roost-privd"]
 workspace = [
-  "berth-darwin-runtime",
-  "berth-hostfx",
-  "berth-privd-proto",
-  "berth-types",
+  "roost-darwin-runtime",
+  "roost-hostfx",
+  "roost-privd-proto",
+  "roost-types",
 ]
 forbid = ["hyper", "iroh", "rusqlite", "serde_json", "tokio", "zbus"]
 
-# Whoever holds a `SystemAuthority` can act without a principal, so one file of berthd hands it out.
+# Whoever holds a `SystemAuthority` can act without a principal, so one file of roostd hands it out.
 [[source]]
 name = "system authority"
 # Only the method, so an alias of the type does not hide a use.
@@ -132,5 +132,5 @@ text = "for_wiring"
 allow = [
   "crates/portable/auth",
   "crates/daemon/node/tests",
-  "crates/bin/berthd/src/wiring.rs",
+  "crates/bin/roostd/src/wiring.rs",
 ]

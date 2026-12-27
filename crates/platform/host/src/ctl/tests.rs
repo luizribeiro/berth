@@ -8,17 +8,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use berth_caps::CapSet;
-use berth_hostfx::{Paths, read_start};
-use berth_privd_proto::{CoreRequest, HostMode, UnitVerb};
-use berth_types::{Epoch, Millis, UnixMillis, VmId};
-use berth_vmm_proto::{
+use proptest::{collection::vec, prelude::*, test_runner::TestRunner};
+use roost_caps::CapSet;
+use roost_hostfx::{Paths, read_start};
+use roost_privd_proto::{CoreRequest, HostMode, UnitVerb};
+use roost_types::{Epoch, Millis, UnixMillis, VmId};
+use roost_vmm_proto::{
     Ack, AgentCommand, BackendError, ClientRole, CloseReason, CmdId, EndpointHello, ErrorKind,
     FromBackend, GuestBudget, GuestPolicy, GuestRefusal, GuestRefused, HEADER_LEN, Hosting,
     MAX_BODY, MAX_PENDING, PROTO, ProtoVersion, RunState, StreamId, StreamKind, ToBackend,
     VmmCommand, VmmEvent, encode,
 };
-use proptest::{collection::vec, prelude::*, test_runner::TestRunner};
 use rustix::net::{
     SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg, sockopt::set_socket_linger,
 };
@@ -792,7 +792,7 @@ async fn a_silent_proxy_is_given_up() {
     assert!(matches!(error, CtlError::Timeout));
 }
 
-/// berth-vmctl's way in: a real socket, and no runtime of its own.
+/// roost-vmctl's way in: a real socket, and no runtime of its own.
 #[test]
 fn the_blocking_client_talks_to_a_real_socket() {
     let runtime = tokio::runtime::Runtime::new().unwrap();

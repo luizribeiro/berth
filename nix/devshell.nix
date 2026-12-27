@@ -46,9 +46,9 @@
         ++ lib.optionals isLinux [
           pkgs.clang
           pkgs.mold
-          # The conformance cases make images with qemu-img, which berth itself does not run.
+          # The conformance cases make images with qemu-img, which roost itself does not run.
           pkgs.qemu-utils
-          # One test gets a disk out of a backup as somebody without berth does.
+          # One test gets a disk out of a backup as somebody without roost does.
           pkgs.age
           pkgs.openssl
           pkgs.zstd

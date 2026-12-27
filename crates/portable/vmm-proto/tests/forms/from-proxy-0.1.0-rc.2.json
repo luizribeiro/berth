@@ -8,7 +8,7 @@
           "boot.uefi",
           "lifecycle.pause"
         ],
-        "endpoint": "berth-vmm-proxy 0.1.0",
+        "endpoint": "roost-vmm-proxy 0.1.0",
         "generation": 2,
         "hosting": "per_vm_proxy",
         "incarnation": "01a2aab6-3e80-7202-8202-020202020202",

@@ -49,13 +49,13 @@ run_package_manager() {
 # --if-never        only if this machine has no agent and never had one
 # --unless-removed  the same, or if it has an older one
 main() {
-  if old=$(berth-agent --version 2>/dev/null); then
-    old=${old#berth-agent }
+  if old=$(roost-agent --version 2>/dev/null); then
+    old=${old#roost-agent }
     if [ "$1" = --if-never ] || ! is_newer "$version" "$old"; then
       [ "$1" ] || say "the guest agent $old is installed already"
       return 0
     fi
-  elif [ "$1" ] && [ -e /var/lib/berth/agent-installed ]; then
+  elif [ "$1" ] && [ -e /var/lib/roost/agent-installed ]; then
     return 0
   fi
   if [ "$(id -u)" != 0 ]; then

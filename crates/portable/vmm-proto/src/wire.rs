@@ -1,9 +1,9 @@
 //! Reading what the other side wrote. A proxy runs as its VM's account, so its text may come from a
-//! hostile guest, and it may be older or newer than berthd.
+//! hostile guest, and it may be older or newer than roostd.
 
 use std::{collections::BTreeMap, fmt, marker::PhantomData, net::IpAddr};
 
-use berth_types::GuestReport;
+use roost_types::GuestReport;
 use serde::{
     Deserialize, Deserializer,
     de::{IgnoredAny, MapAccess, SeqAccess, Visitor},

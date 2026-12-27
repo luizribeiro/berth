@@ -11,8 +11,8 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{ImageState, Problem, ProblemCode};
-use berth_types::{GiB, Name, Sha256, all_zero};
+use roost_api::{ImageState, Problem, ProblemCode};
+use roost_types::{GiB, Name, Sha256, all_zero};
 use sha2::Digest as _;
 use tokio::{
     io::{AsyncSeekExt, AsyncWriteExt},

@@ -1,9 +1,9 @@
-//! One line for each request and one for its outcome. They go to the journal, which berthd can add
+//! One line for each request and one for its outcome. They go to the journal, which roostd can add
 //! to but not change.
 
 use std::fmt;
 
-use berth_privd_proto::{
+use roost_privd_proto::{
     ArchiveKind, CoreRequest, HostRequest, HostResult, StorageRequest, UnitVerb, VolumeOp,
 };
 
@@ -12,7 +12,7 @@ use berth_privd_proto::{
 pub enum Level {
     Warning,
     Info,
-    /// Requests that change nothing. berthd repeats them all the time.
+    /// Requests that change nothing. roostd repeats them all the time.
     Debug,
 }
 
@@ -122,7 +122,7 @@ fn describe_storage(request: &StorageRequest) -> String {
     match request {
         StorageRequest::Hello { proto } => format!("hello proto={proto}"),
         StorageRequest::PutPool { pool, path } => {
-            // The path is any text that berthd sent.
+            // The path is any text that roostd sent.
             format!("put-pool pool={} path={path:?}", pool.0)
         }
         StorageRequest::CheckPool { pool, path } => {
@@ -191,7 +191,7 @@ fn describe_volume(op: &VolumeOp) -> String {
     }
 }
 
-/// A refusal can quote what berthd sent, so it is escaped to stay on its line.
+/// A refusal can quote what roostd sent, so it is escaped to stay on its line.
 pub fn outcome(level: Level, result: &HostResult) -> (Level, String) {
     match result {
         Ok(_) => (level, "done".into()),

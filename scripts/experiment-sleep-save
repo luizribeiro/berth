@@ -231,7 +231,7 @@ def debian(work, args, options):
         digest(disk) == "439392024a2d372cd83d32f115196f3eec70436ae98a5d3adbf3f9232b1b4369",
         "expected the Debian 13 fixture from nix/fixtures.nix",
     )
-    (work / "meta-data").write_text("instance-id: berth-restore-test\n")
+    (work / "meta-data").write_text("instance-id: roost-restore-test\n")
     (work / "network-config").write_text("version: 2\nethernets: {}\n")
     (work / "user-data").write_text(
         """#cloud-boothook
@@ -282,11 +282,11 @@ fi
         "-drive",
         "if=none,id=root,file=root.qcow2,format=qcow2",
         "-device",
-        "virtio-blk-pci,drive=root,serial=BERTH-ROOT,bootindex=1",
+        "virtio-blk-pci,drive=root,serial=ROOST-ROOT,bootindex=1",
         "-drive",
         "if=none,id=seed,file=seed.iso,format=raw,readonly=on",
         "-device",
-        "virtio-blk-pci,drive=seed,serial=BERTH-SEED",
+        "virtio-blk-pci,drive=seed,serial=ROOST-SEED",
     ]
     uuid = rb"([0-9a-f-]{36})"
     stream = work / "ram"
@@ -368,7 +368,7 @@ def main():
         require(
             Path(bundle[key]).is_absolute() and Path(bundle[key]).is_file(), f"missing local {key}"
         )
-    with tempfile.TemporaryDirectory(prefix="berth-sleep-", dir="/tmp") as directory:
+    with tempfile.TemporaryDirectory(prefix="roost-sleep-", dir="/tmp") as directory:
         work = Path(directory)
         os.environ["TMPDIR"] = directory
 

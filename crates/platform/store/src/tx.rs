@@ -1,4 +1,4 @@
-use berth_api::Event;
+use roost_api::Event;
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
 use serde::{Serialize, de::DeserializeOwned};
 

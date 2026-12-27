@@ -41,7 +41,7 @@ pub(super) fn start(lab: &Lab, uid: &str, previous: Option<&str>) -> Value {
 fn online(lab: &Lab) {
     wait_for(|| {
         run(
-            lab.command(bin("berth"))
+            lab.command(bin("roost"))
                 .args(["--timeout", "2s", "node", "list"]),
             None,
         )
@@ -58,7 +58,7 @@ pub(super) fn ready(lab: &Lab, uid: &str, status: &Value) -> Option<Ipv4Addr> {
         [nic] => nic["mac"].as_str().unwrap(),
         nics => panic!("unexpected NICs: {nics:?}"),
     };
-    let marker = format!("BERTH READY arch=aarch64 serial={serial} mac={mac} ip=");
+    let marker = format!("ROOST READY arch=aarch64 serial={serial} mac={mac} ip=");
     let address = wait_for(|| {
         let out = lab.output(&["vm", "log", uid], None);
         if !out.status.success() {
@@ -122,7 +122,7 @@ fn crossed_instances_cannot_start_or_stop_each_others_daemon() {
         for args in [&["user", "up"][..], &["user", "down", "--stop-vms"]] {
             let out = run(
                 state
-                    .command(bin("berthd"))
+                    .command(bin("roostd"))
                     .env("XDG_RUNTIME_DIR", &runtime.env["XDG_RUNTIME_DIR"])
                     .args(args),
                 None,
@@ -149,7 +149,7 @@ fn lifecycle(order: &str, backend: &str, efi: bool) {
     lab.up(order);
     online(&lab);
     let daemon = ok(run(
-        lab.command(bin("berthd")).args(["user", "status"]),
+        lab.command(bin("roostd")).args(["user", "status"]),
         None,
     ));
     assert!(daemon.contains("running"), "{daemon}");
@@ -197,7 +197,7 @@ fn lifecycle(order: &str, backend: &str, efi: bool) {
     }
 
     const MOUNT: &str = "mount -t efivarfs efivarfs /sys/firmware/efi/efivars";
-    const VARIABLE: &str = "/sys/firmware/efi/efivars/Berth-910a1156-49d4-42e7-b02b-75229bc19b13";
+    const VARIABLE: &str = "/sys/firmware/efi/efivars/Roost-910a1156-49d4-42e7-b02b-75229bc19b13";
     let data = marker();
     let variable = marker();
     // The EFI system partition occupies the first 97 MiB.
@@ -260,7 +260,7 @@ fn lifecycle(order: &str, backend: &str, efi: bool) {
     assert_eq!(stopped["status"]["lastStop"]["reason"], "requested");
     if vz {
         let log = lab.cli(&["vm", "log", uid]);
-        assert!(log["text"].as_str().unwrap().contains("BERTH POWER BUTTON"));
+        assert!(log["text"].as_str().unwrap().contains("ROOST POWER BUTTON"));
     }
     let second = start(&lab, uid, None);
     assert_ne!(second["incarnation"], original["incarnation"]);
@@ -273,7 +273,7 @@ fn lifecycle(order: &str, backend: &str, efi: bool) {
         refused(&lab, &["vm", "reset", uid], "reset");
     }
     ok(run(
-        lab.command(bin("berthd"))
+        lab.command(bin("roostd"))
             .args(["user", "down", "--stop-vms"]),
         None,
     ));

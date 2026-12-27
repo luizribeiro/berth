@@ -3,7 +3,7 @@
 On one Linux x86_64 KVM host, a minimal guest resumed from both ACPI S3
 sleep and a QEMU pause after the original QEMU process exited. Its boot ID
 and a random marker held in the guest process survived both tests.
-This is a standalone experiment. Berth's current Q35 launch disables S3.
+This is a standalone experiment. Roost's current Q35 launch disables S3.
 Local disk snapshots exclude guest memory.
 
 ## Run offline
@@ -15,8 +15,8 @@ free under `/tmp`. Supply trusted local files. The script does no downloads.
   GNU `cpio`.
 - A local RC2 Linux bundle TOML with absolute paths for `qemu`,
   `ovmf-code` and `ovmf-vars`. Use the x86_64 QEMU 11.1 machine and
-  matching firmware. A previous Berth end-to-end run may already have
-  created `target/fixtures/berth-bundle`.
+  matching firmware. A previous Roost end-to-end run may already have
+  created `target/fixtures/roost-bundle`.
 - A local x86_64 Linux bzImage with EFI boot, KVM guest support,
   initramfs, devtmpfs, serial console, sysfs, procfs, ACPI and suspend
   built in. The default is `/run/current-system/kernel`. The script builds
@@ -29,7 +29,7 @@ From the project root, for example, run
 
 ```sh
 scripts/slot vm 2 scripts/experiment-sleep-save --run \
-  --bundle target/fixtures/berth-bundle \
+  --bundle target/fixtures/roost-bundle \
   --kernel /run/current-system/kernel \
   --rom-dir "$QEMU_ROMS"
 ```
@@ -69,7 +69,7 @@ The temporary migration stream contains unencrypted guest RAM. Use only
 the disposable guest. A separate run sent SIGTERM to the script after the
 first guest booted and verified that both the QEMU child and the mode 0700
 directory disappeared. A hard kill or host crash can leave a private
-`/tmp/berth-sleep-*` directory and a QEMU child. Confirm ownership and the
+`/tmp/roost-sleep-*` directory and a QEMU child. Confirm ownership and the
 specific child's working directory before cleanup. The experiment provides
 no durable checkpoint, retry or rollback after an interruption.
 
@@ -90,9 +90,9 @@ kernel and EFI bootloader. The time limit is 400 seconds. Creating the
 fixtures may fetch packages. The actual experiment needs no network.
 
 ```sh
-just fixtures berth-bundle debian-cloud-image xorriso
+just fixtures roost-bundle debian-cloud-image xorriso
 scripts/slot vm 2 scripts/experiment-sleep-save --run \
-  --bundle target/fixtures/berth-bundle \
+  --bundle target/fixtures/roost-bundle \
   --debian target/fixtures/debian-cloud-image \
   --xorriso "$PWD/target/fixtures/xorriso/bin/xorriso"
 ```

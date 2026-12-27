@@ -1,18 +1,18 @@
-//! What berthd and berth-privd tell each other. A form that changes needs a new number, because
+//! What roostd and roost-privd tell each other. A form that changes needs a new number, because
 //! nothing else says that the two are of different versions. With a new number, another file is
 //! compared here.
 #![allow(clippy::unwrap_used)]
 
 use std::{collections::BTreeSet, fmt::Debug, fmt::Write as _};
 
-use berth_privd_proto::{
+use roost_privd_proto::{
     ActiveState, AdmitImage, ArchiveJob, ArchiveKind, Arg, BundleProgram, ConsoleLog, CoreRequest,
     ExitRecord, HostFactsRaw, HostMode, HostRefusal, HostReply, HostRequest, HostResult,
     LAUNCH_VERSION, LaunchLimits, LaunchProcess, LaunchResource, LaunchResourceKind, LaunchStop,
     PROTO, PoolId, ProcessRole, RefusalKind, RenderedLaunch, SidecarRole, SocketFile, StopStep,
     StorageRequest, UnitState, UnitVerb, VolumeFormat, VolumeOp, VolumeReply, encode,
 };
-use berth_types::{
+use roost_types::{
     Arch, Autostart, Blake3, Generation, GiB, ImageFormat, Incarnation, MiB, Millis, OperationId,
     Protocol, Reach, RuntimeId, Sha256, UnixMillis, VmId, VolumeId,
 };

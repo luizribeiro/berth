@@ -1,19 +1,19 @@
 // Every test file uses a part of this.
 #![allow(dead_code)]
 
-use berth_backend_fake::{
-    FakeEndpoint, FakeFacts, FakeLower, FakeMachine, FakePlan, FakeVmm, Mood,
-};
-use berth_caps::CapReport;
-use berth_lower::{Lower, LowerInput, RuntimeView, props};
-use berth_spec::ResolvedVmSpec;
-use berth_translate::EndpointInfo;
-use berth_types::{Arch, DeviceSlot, Epoch, Generation, Incarnation, Millis, UnixMillis, VmId};
-use berth_vmm_proto::Hosting;
 use proptest::{
     strategy::{Strategy, ValueTree},
     test_runner::TestRunner,
 };
+use roost_backend_fake::{
+    FakeEndpoint, FakeFacts, FakeLower, FakeMachine, FakePlan, FakeVmm, Mood,
+};
+use roost_caps::CapReport;
+use roost_lower::{Lower, LowerInput, RuntimeView, props};
+use roost_spec::ResolvedVmSpec;
+use roost_translate::EndpointInfo;
+use roost_types::{Arch, DeviceSlot, Epoch, Generation, Incarnation, Millis, UnixMillis, VmId};
+use roost_vmm_proto::Hosting;
 
 fn spec() -> ResolvedVmSpec {
     let spec = props::spec(Arch::X86_64);

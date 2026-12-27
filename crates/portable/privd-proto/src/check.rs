@@ -1,9 +1,9 @@
-//! What must hold for a launch whoever rendered it. Lowering tests, berth-privd and the launcher
+//! What must hold for a launch whoever rendered it. Lowering tests, roost-privd and the launcher
 //! use the same rules.
 
 use std::collections::BTreeSet;
 
-use berth_types::{Generation, MAX_GRACEFUL_SECONDS, Millis};
+use roost_types::{Generation, MAX_GRACEFUL_SECONDS, Millis};
 
 use crate::{
     Arg, BundleProgram, LaunchProcess, LaunchResourceKind, NetProcess, ProcessRole, RenderedLaunch,

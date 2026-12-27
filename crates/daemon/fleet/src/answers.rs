@@ -6,22 +6,22 @@ use std::{
     sync::{PoisonError, atomic::Ordering},
 };
 
-use berth_api::{
+use roost_api::{
     AuditRecord, CreateVm, OpKind, PeerKind, Problem, ProblemCode, Validate as _, Verdict,
     VmCreated,
 };
-use berth_auth::{
+use roost_auth::{
     AccessRequest, Denied, GuestExposure, OwnerChain, Permit, Principal, Privilege, Target, Use,
     VerifyContext, VerifyError, authorize,
 };
-use berth_fleet_core::{
+use roost_fleet_core::{
     CallerEvidence, EvidenceUse, ImageFacts, QuoteReply, QuoteRequest, Refusal, RefusalClass,
     ReserveReply, ReserveRequest, VerifiedCaller, verify_evidence,
 };
-use berth_service::{Ask, Needs, failpoint, settings};
-use berth_spec::{DiskSource, ImageRef, VmSpec};
-use berth_store::Expect;
-use berth_types::{Blake3, GiB, Name, NodeId, Sha256, VmId, VmRef, VolumeRef};
+use roost_service::{Ask, Needs, failpoint, settings};
+use roost_spec::{DiskSource, ImageRef, VmSpec};
+use roost_store::Expect;
+use roost_types::{Blake3, GiB, Name, NodeId, Sha256, VmId, VmRef, VolumeRef};
 
 use crate::{FleetNode, peers::asking, placement::deleted, records::FloorRecord};
 
@@ -47,11 +47,11 @@ impl From<Denied> for Rejected {
 /// The VM that the caller signed for.
 ///
 /// The node that took the request has checked it. A mistake in it is something that a later version
-/// of berth knows and this one cannot do.
+/// of roost knows and this one cannot do.
 pub(crate) fn parse_create(body: &[u8]) -> Result<CreateVm, Problem> {
     let create: CreateVm = serde_json::from_slice(body).map_err(|error| {
         let version = env!("CARGO_PKG_VERSION");
-        let detail = format!("berth {version} on this node does not know the request: {error}");
+        let detail = format!("roost {version} on this node does not know the request: {error}");
         Problem::new(ProblemCode::Unsupported, detail)
     })?;
     create.validate().map_err(Problem::unsupported)?;

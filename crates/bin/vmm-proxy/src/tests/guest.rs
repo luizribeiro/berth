@@ -1,19 +1,19 @@
 use std::os::unix::net::UnixStream as StdUnixStream;
 
-use berth_agent_proto::{ApiKey, GUEST_API_PORT, GUEST_HTTP_LIMITS};
-use berth_api::{Problem, StreamChannel};
-use berth_host::ctl::CtlStream;
-use berth_transport::{
-    ApiStream, Incoming, PeerIdentity, ServerLimits, UpgradeReply, accept_upgrade, request_upgrade,
-    send, serve_stream,
-};
-use berth_vmm_proto::{GuestRefusal, GuestRefused};
 use http_body_util::{BodyExt, Full, combinators::BoxBody};
 use hyper::{
     Request, Response, StatusCode,
     body::{Bytes, Incoming as Body},
     service::service_fn,
 };
+use roost_agent_proto::{ApiKey, GUEST_API_PORT, GUEST_HTTP_LIMITS};
+use roost_api::{Problem, StreamChannel};
+use roost_host::ctl::CtlStream;
+use roost_transport::{
+    ApiStream, Incoming, PeerIdentity, ServerLimits, UpgradeReply, accept_upgrade, request_upgrade,
+    send, serve_stream,
+};
+use roost_vmm_proto::{GuestRefusal, GuestRefused};
 
 use super::*;
 
@@ -50,7 +50,7 @@ impl Rig {
     async fn open_door(&self, client: &CtlClient, policy: GuestPolicy) {
         client.set_guest_policy(policy).await;
         // Answered after the policy was taken.
-        let probe = berth_vmm_proto::VmmCommand::Probe;
+        let probe = roost_vmm_proto::VmmCommand::Probe;
         client.command(probe, COMMAND).await.unwrap();
     }
 }
@@ -78,14 +78,14 @@ async fn status(guest: &mut UnixStream) -> (u16, String) {
     (status, answer)
 }
 
-const GET: &[u8] = b"GET /v1/vms HTTP/1.1\r\nhost: berth\r\n\r\n";
+const GET: &[u8] = b"GET /v1/vms HTTP/1.1\r\nhost: roost\r\n\r\n";
 const UPGRADE: &str = "GET /v1/vms/web/console HTTP/1.1\r\nhost: b\r\nconnection: upgrade\r\n\
                        upgrade: websocket\r\n\r\n";
 
-/// What berthd does with a request of a guest.
-async fn berthd(stream: CtlStream) {
+/// What roostd does with a request of a guest.
+async fn roostd(stream: CtlStream) {
     let service = service_fn(async |mut request: Request<Body>| {
-        assert_eq!(request.headers()["host"], "berth");
+        assert_eq!(request.headers()["host"], "roost");
         let body = |body: Bytes| BoxBody::new(Full::new(body));
         if request.uri().path().ends_with("/console") {
             let (reply, upgraded) = accept_upgrade(&mut request).unwrap();
@@ -110,14 +110,14 @@ async fn berthd(stream: CtlStream) {
 }
 
 #[tokio::test]
-async fn requests_and_streams_reach_berthd_with_the_real_client_and_server() {
+async fn requests_and_streams_reach_roostd_with_the_real_client_and_server() {
     local(async {
         let (rig, _proxy) = greeted().await;
         let (client, mut events) = rig.connect().await;
         rig.open_door(&client, rig.policy()).await;
         let sent = Bytes::from(vec![b'x'; GUEST_HTTP_LIMITS.max_body]);
         let request = Request::post("/v1/vms")
-            .header("host", "berth")
+            .header("host", "roost")
             .body(Full::new(sent.clone()))
             .unwrap();
         let call = async {
@@ -125,11 +125,11 @@ async fn requests_and_streams_reach_berthd_with_the_real_client_and_server() {
             assert_eq!(reply.status(), StatusCode::OK);
             reply.collect().await.unwrap().to_bytes()
         };
-        let serve = async { berthd(guest_stream(&mut events).await).await };
+        let serve = async { roostd(guest_stream(&mut events).await).await };
         assert!(within(async { tokio::join!(call, serve) }).await.0 == sent);
 
         let request = Request::get("/v1/vms/web/console?replay=5")
-            .header("host", "berth")
+            .header("host", "roost")
             .body(Full::<Bytes>::default())
             .unwrap();
         let call = async {
@@ -149,7 +149,7 @@ async fn requests_and_streams_reach_berthd_with_the_real_client_and_server() {
             }
             stream.close().await.unwrap();
         };
-        let serve = async { berthd(guest_stream(&mut events).await).await };
+        let serve = async { roostd(guest_stream(&mut events).await).await };
         within(async { tokio::join!(call, serve) }).await;
     })
     .await;
@@ -190,7 +190,7 @@ async fn the_door_is_closed_without_a_policy() {
         let mut stream = guest_stream(&mut events).await;
         let mut request = [0; 64];
         let count = within(stream.read(&mut request)).await.unwrap();
-        assert!(request[..count].starts_with(b"GET /v1/vms HTTP/1.1\r\nhost: berth\r\n"));
+        assert!(request[..count].starts_with(b"GET /v1/vms HTTP/1.1\r\nhost: roost\r\n"));
 
         drop((client, events, stream));
         sleep(Duration::from_millis(100)).await;
@@ -207,7 +207,7 @@ async fn bad_requests_are_answered_and_reported() {
         rig.open_door(&client, rig.policy()).await;
         for (request, wanted, reason) in [
             (
-                "GET /v1/vms?token=secret HTTP/1.1\r\nhost: b\r\nberth-on-behalf: root\r\n\r\n",
+                "GET /v1/vms?token=secret HTTP/1.1\r\nhost: b\r\nroost-on-behalf: root\r\n\r\n",
                 400,
                 GuestRefusal::RefusedHeader,
             ),
@@ -229,7 +229,7 @@ async fn bad_requests_are_answered_and_reported() {
     .await;
 }
 
-/// A guest that misbehaves all the time must not become traffic for berthd.
+/// A guest that misbehaves all the time must not become traffic for roostd.
 #[tokio::test]
 async fn refusals_are_counted_not_repeated() {
     local(async {
@@ -280,10 +280,10 @@ async fn a_guest_has_a_budget() {
         };
         refused().await;
         assert_eq!(refusal(&mut events).await.reason, GuestRefusal::OverBudget);
-        // The same policy again, as after a restart of berthd, fills nothing up.
+        // The same policy again, as after a restart of roostd, fills nothing up.
         rig.open_door(&client, policy).await;
 
-        // berthd answers all, and there is room for two more, but only so soon.
+        // roostd answers all, and there is room for two more, but only so soon.
         for (mut guest, mut stream) in running {
             stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await.unwrap();
             drop(stream);
@@ -310,10 +310,10 @@ async fn somebody_in_the_guest_without_the_key_is_refused() {
             guest.shutdown().await.unwrap();
             let (status, answer) = status(&mut guest).await;
             assert_eq!(status, 403);
-            assert!(answer.contains("/run/berth-guest/api.sock"), "{answer}");
+            assert!(answer.contains("/run/roost-guest/api.sock"), "{answer}");
             let next = event(&mut events, |event| match event {
                 CtlEvent::Refused(refused) => Some(refused.reason),
-                CtlEvent::Guest(_) => panic!("berthd got the request"),
+                CtlEvent::Guest(_) => panic!("roostd got the request"),
                 _ => None,
             });
             assert_eq!(next.await, GuestRefusal::WithoutKey);
@@ -380,7 +380,7 @@ async fn connections_that_say_nothing_are_limited() {
     .await;
 }
 
-/// berthd refuses some requests by their head alone, and then does not read the rest.
+/// roostd refuses some requests by their head alone, and then does not read the rest.
 #[tokio::test]
 async fn an_answer_before_the_end_of_the_request_reaches_the_guest() {
     local(async {
@@ -474,14 +474,14 @@ async fn a_guest_that_leaves_a_full_stream_is_noticed() {
     .await;
 }
 
-/// What a guest hides behind a request never reaches berthd.
+/// What a guest hides behind a request never reaches roostd.
 #[tokio::test]
 async fn nothing_can_be_smuggled() {
     local(async {
         let (rig, _proxy) = greeted().await;
         let (client, mut events) = rig.connect().await;
         rig.open_door(&client, rig.policy()).await;
-        let second = "DELETE /v1/vms/web HTTP/1.1\r\nhost: b\r\nberth-on-behalf: root\r\n\r\n";
+        let second = "DELETE /v1/vms/web HTTP/1.1\r\nhost: b\r\nroost-on-behalf: root\r\n\r\n";
         for first in [
             "GET / HTTP/1.1\r\nhost: b\r\n\r\n",
             "POST / HTTP/1.1\r\nhost: b\r\ncontent-length: 2\r\n\r\n{}",
@@ -495,7 +495,7 @@ async fn nothing_can_be_smuggled() {
             let mut stream = guest_stream(&mut events).await;
             let mut seen = Vec::new();
             let read = async { while within(stream.read_buf(&mut seen)).await.unwrap() > 0 {} };
-            // berthd does not agree to the upgrade, or takes its time.
+            // roostd does not agree to the upgrade, or takes its time.
             let _ = timeout(Duration::from_millis(100), read).await;
             assert!(!String::from_utf8_lossy(&seen).contains("DELETE"));
             stream

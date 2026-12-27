@@ -1,9 +1,9 @@
 use std::fmt::Debug;
 
-use berth_lower::{Lower, RuntimeView};
-use berth_privd_proto::SocketFile;
-use berth_types::Millis;
-use berth_vmm_proto::{
+use roost_lower::{Lower, RuntimeView};
+use roost_privd_proto::SocketFile;
+use roost_types::Millis;
+use roost_vmm_proto::{
     Ack, BackendError, CloseReason, CmdId, ExitInfo, Hint, StopCause, StreamKind, VmmCommand,
     VmmEvent,
 };
@@ -95,7 +95,7 @@ pub type CodecIn<T> = <<T as Translate>::Codec as Codec>::In;
 pub type CodecOut<T> = <<T as Translate>::Codec as Codec>::Out;
 pub type NativePlanOf<T> = <<T as Translate>::L as Lower>::Native;
 
-/// Between berth's commands and a VMM's own protocol, for one VMM process.
+/// Between roost's commands and a VMM's own protocol, for one VMM process.
 pub trait Translate: Sized + 'static {
     type L: Lower;
     type Codec: Codec;

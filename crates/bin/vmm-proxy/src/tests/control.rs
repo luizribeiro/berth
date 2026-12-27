@@ -1,4 +1,4 @@
-use berth_vmm_proto::{
+use roost_vmm_proto::{
     Ack, CloseReason, ErrorKind, Hint, StopCause, StopMode, ToBackend, VmmCommand,
 };
 
@@ -145,7 +145,7 @@ async fn the_next_run_of_the_vm_gets_a_new_endpoint() {
         assert_eq!(hello.incarnation, rig.incarnation());
         assert_eq!(observed(&mut events).await.run, RunState::Created);
 
-        // berth-vmctl comes right after the launcher, when the proxy may not have looked yet, and
+        // roost-vmctl comes right after the launcher, when the proxy may not have looked yet, and
         // before the VMM has made its sockets.
         rig.vmm().kill();
         rig.launch();
@@ -250,15 +250,15 @@ async fn a_client_that_does_not_read_is_dropped() {
         let socket = UnixStream::connect(rig.paths().control_socket(&rig.vm))
             .await
             .unwrap();
-        let (_reader, mut writer) = berth_host::ctl::split(socket);
-        let proto = berth_vmm_proto::PROTO;
+        let (_reader, mut writer) = roost_host::ctl::split(socket);
+        let proto = roost_vmm_proto::PROTO;
         let client = ClientRole::Controller;
         let hello = ToBackend::Hello { proto, client };
         writer.write(&hello).await.unwrap();
         let flood = async {
             for id in 0.. {
                 let cmd = ToBackend::Cmd {
-                    id: berth_vmm_proto::CmdId(id),
+                    id: roost_vmm_proto::CmdId(id),
                     vm: rig.vm,
                     timeout: None,
                     cmd: VmmCommand::Unknown,

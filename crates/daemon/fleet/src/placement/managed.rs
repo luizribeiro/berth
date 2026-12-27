@@ -1,9 +1,9 @@
 //! VMs that belong to a manager, which knows them by their names and not by their ids.
 
-use berth_api::{Problem, ProblemCode, VmCreated};
-use berth_service::ManagedBinding;
-use berth_store::Expect;
-use berth_types::{Manager, Name, NodeId, VmRef};
+use roost_api::{Problem, ProblemCode, VmCreated};
+use roost_service::ManagedBinding;
+use roost_store::Expect;
+use roost_types::{Manager, Name, NodeId, VmRef};
 
 use super::{Fate, Placing};
 use crate::{FleetNode, records::BindingRecord};

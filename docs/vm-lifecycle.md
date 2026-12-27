@@ -163,14 +163,12 @@ a saved run. Roost has no public operation that writes a saved run today.
 
 | Backend | In-memory test | Still to prove |
 | --- | --- | --- |
-| Linux QEMU/KVM x86_64 | `just conformance qemu pause` checks a silent guest during pause and delivery of queued input after resume. Other cases cover reset, quit and full-disk pauses. | Guest sleep followed by save, VMM exit, restore and wake through Berth. |
+| Linux QEMU/KVM x86_64 | `just conformance qemu pause` checks a silent guest during pause and delivery of queued input after resume. Other cases cover reset, quit and full-disk pauses. | Guest sleep followed by save, VMM exit, restore and wake through Roost. |
 | Linux QEMU/KVM ARM64 | ARM lowering tests and emulated boot tests only. | Repeat lifecycle tests on real ARM64 KVM. |
 | macOS QEMU/HVF | The supervised guest held queued input, survived daemon reattachment while paused, and resumed the same boot and ABI. | Verify actual guest wake and a working inner KVM guest after restore. |
 | macOS VZ | Eight pause cycles, queued input, daemon reattachment and shutdown while paused. Legacy plans reject pause. | Investigate VZ error 11 and require a complete machine-state round trip. |
 
-On Linux x86_64, the RC2 daemon reattached to a running RC1 proxy and
-refused both guarded operations until a stop and start. With the new
-proxy, a Debian guest kept its boot ID and RAM marker across a public
+On Linux x86_64, a Debian guest kept its boot ID and RAM marker across a public
 pause, daemon restart and resume. A full VM restart kept the disk marker
 and replaced the boot ID and RAM. On ferrum, both packaged backends ran
 a fresh inner KVM workload after in-memory resume. The failure with nested
@@ -188,7 +186,7 @@ HVF above occurred after restoring memory from a file.
   stop deadlines. Keep control loss visible as unknown. A missing heartbeat
   cannot authorize a second owner. Verify stale event rejection after restart.
 - **Host lifecycle** — Exercise ordered autostart, deliberate manual stop,
-  graceful host shutdown, crashes, upgrades, logouts, host sleep and wake.
+  graceful host shutdown, crashes, restarts, logouts, host sleep and wake.
   A per-user LaunchAgent depends on its user session. Test bounded restart
   retries and a maintenance drain with no automatic restart on the old node.
 - **Storage and fleet** — Verify durable disks and EFI, single-owner fencing,

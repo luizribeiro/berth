@@ -13,7 +13,7 @@ export default defineConfig({
             logo: { src: './public/roost.svg' },
             favicon: '/roost.svg',
             social: [
-                { icon: 'github', label: 'GitHub', href: 'https://github.com/luizribeiro/berth' },
+                { icon: 'github', label: 'GitHub', href: 'https://github.com/luizribeiro/roost' },
             ],
             customCss: ['./src/styles/docs.css'],
             components: { SiteTitle: './src/components/DocsTitle.astro' },

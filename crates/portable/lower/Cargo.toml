@@ -1,5 +1,5 @@
 [package]
-name = "berth-lower"
+name = "roost-lower"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,10 +12,10 @@ description = "From a resolved spec to a launch plan: the contract every backend
 props = ["dep:proptest", "dep:uuid"]
 
 [dependencies]
-berth-caps.workspace = true
-berth-privd-proto.workspace = true
-berth-spec.workspace = true
-berth-types.workspace = true
+roost-caps.workspace = true
+roost-privd-proto.workspace = true
+roost-spec.workspace = true
+roost-types.workspace = true
 proptest = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true

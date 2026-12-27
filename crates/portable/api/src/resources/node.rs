@@ -5,10 +5,10 @@ use std::{
     str::FromStr,
 };
 
-use berth_auth::lenient;
-use berth_caps::{CpuLabel, Offer};
-use berth_fleet_core::{Capacity, Machine};
-use berth_types::{
+use roost_auth::lenient;
+use roost_caps::{CpuLabel, Offer};
+use roost_fleet_core::{Capacity, Machine};
+use roost_types::{
     Arch, BackupRoot, GiB, LogLevel, MiB, Millis, Name, NodeId, Overcommit, Reach, SettingLimits,
     Sha256, UnixMillis, VmDefaults,
 };
@@ -80,8 +80,8 @@ pub struct NodeStatus {
     pub last_seen: Option<UnixMillis>,
 }
 
-berth_types::keyed_enum!(Isolation {
-    /// Every VM runs as the user that runs berth.
+roost_types::keyed_enum!(Isolation {
+    /// Every VM runs as the user that runs roost.
     User => "user",
     /// Every VM has an account of its own.
     PerVmUid => "perVmUid",
@@ -98,7 +98,7 @@ pub struct HostConfigView {
     pub listen: Option<SocketAddr>,
     pub storage_roots: Vec<String>,
     /// Where the node keeps backups.
-    #[serde(default, deserialize_with = "berth_auth::lenient::entries")]
+    #[serde(default, deserialize_with = "roost_auth::lenient::entries")]
     pub backup_roots: BTreeMap<Name, BackupRoot>,
     /// Unix user ids.
     pub local_admins: BTreeSet<u32>,
@@ -163,7 +163,7 @@ pub enum SystemAction {
     Rollback {},
 }
 
-berth_types::keyed_enum!(
+roost_types::keyed_enum!(
     /// What the kernel says about the signature over the system partition.
     Verity {
         Ok => "ok",

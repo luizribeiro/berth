@@ -1,12 +1,12 @@
 //! What a backend declares, it has to prove. What it does not declare, it has to refuse.
 
 use anyhow::{Context, bail, ensure};
-use berth_caps::{Cap, Need, Rejections};
-use berth_lower::{Lower, LowerInput, props};
-use berth_spec::{CompleteSpec, RunStrategy, VmSpec};
-use berth_types::{DeviceSlot, GiB, Name, Reach};
-use berth_vmm_proto::{AgentCommand, ErrorKind, StopMode, StreamId, StreamKind, VmmCommand};
 use libtest_mimic::Completion;
+use roost_caps::{Cap, Need, Rejections};
+use roost_lower::{Lower, LowerInput, props};
+use roost_spec::{CompleteSpec, RunStrategy, VmSpec};
+use roost_types::{DeviceSlot, GiB, Name, Reach};
+use roost_vmm_proto::{AgentCommand, ErrorKind, StopMode, StreamId, StreamKind, VmmCommand};
 
 use crate::{
     bench::{Bench, LowerOf, Shape, Vm, offer},

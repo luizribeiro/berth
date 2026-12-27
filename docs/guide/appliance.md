@@ -15,7 +15,7 @@ Your account needs access to `/dev/kvm`.
 nix run .#appliance-vm
 ```
 
-In another terminal, follow the printed instructions to put the CLI on your path and log in. The demo keeps its disk and keys under `$XDG_STATE_HOME/berth/appliance-vm` between runs. Press Ctrl-C in the first terminal to shut it down.
+In another terminal, follow the printed instructions to put the CLI on your path and log in. The demo keeps its disk and keys under `$XDG_STATE_HOME/roost/appliance-vm` between runs. Press Ctrl-C in the first terminal to shut it down.
 
 For a home node, relay and three appliances, run `nix run .#fleet-demo`. This demo needs 9 GB of memory and a systemd user session. It removes its data when it ends.
 
@@ -34,7 +34,7 @@ ls result
 
 ## Choose one seed
 
-On first boot, the appliance reads `berth.seed` from the root of a separate FAT USB drive labeled `BERTH-SEED`. Save one of these configurations there.
+On first boot, the appliance reads `roost.seed` from the root of a separate FAT USB drive labeled `ROOST-SEED`. Save one of these configurations there.
 
 - [Join an existing fleet](#join-an-existing-fleet) with a single-use node invite from its administrator.
 - [Start a new fleet](#start-a-new-fleet-from-a-seed) with two public keys generated on the administrator's computer.
@@ -114,24 +114,13 @@ roost --context loft-fleet node list
 
 Compare the fleet ID with the console, the authority with your public key and the home node with `loft`. [Prepare a backup authority](/docs/recovery/#prepare-a-second-authority) using your new context.
 
-## Update or roll back
+## Check the running system
 
-The appliance trusts the authorities from its initial enrollment to approve updates. Rotating fleet authorities leaves installed appliances' trusted keys unchanged.
-
-A system update reboots the node and its VMs. Schedule the interruption and update one host at a time. On an x86_64 Linux administrator computer with Nix and the CLI, use a fleet authority key trusted by that appliance. Substitute `loft-fleet` for `home` if you started a new fleet.
+Ask the appliance directly for its operating system status.
 
 ```sh
-roost --context home --via loft node show loft -o json
-nix build .#appliance-update --out-link update
-roost --context home node update loft update --authority-key /media/primary/authority.pem
+roost --context loft-fleet --via loft node show loft -o json
 ```
 
-Wait for `loft` to come back online. Ask the appliance directly with `--via loft` because only that node can report its operating system status.
-
-```sh
-roost --context home --via loft node show loft -o json
-```
-
-Compare `status.os` before and after. Check the image version, `rootReadOnly` and the integrity check `verity`, which should report `ok`.
-
-The node falls back if the new system fails startup checks. To return manually to the previous system, run `roost --context home node rollback loft` and check the system again after reboot. Rollback keeps the data in `/var`, including VM disks. It won't undo writes a guest has made.
+Check the image version under `status.os`. Look for `rootReadOnly` and a `verity` result of `ok`.
+The appliance trusts the authorities from its initial enrollment. Rotating fleet authorities leaves those trusted keys unchanged.

@@ -21,7 +21,7 @@ Once these checks pass, [open a shell with the node tools](/docs/start/#open-a-s
 ```sh
 roostd user status
 roostd user up
-journalctl --user -u berthd-default.service -b
+journalctl --user -u roostd-default.service -b
 ```
 
 ## My VM list is empty
@@ -33,7 +33,7 @@ roost --instance default vm list
 roost context list
 ```
 
-If that instance has your VM, set `export ROOST_INSTANCE=default` and run `unset ROOST_CONTEXT BERTH_CONTEXT` in that shell. For a fleet, select the [saved connection](/docs/connections/) explicitly with `roost --context home vm list`.
+If that instance has your VM, set `export ROOST_INSTANCE=default` and run `unset ROOST_CONTEXT` in that shell. For a fleet, select the [saved connection](/docs/connections/) explicitly with `roost --context home vm list`.
 
 If the right fleet still looks empty, check `roost whoami` and your [permissions](/docs/access/). Check `roost node list` for unreachable hosts. Test [the relay path](/docs/architecture/#how-machines-find-each-other) if direct connections fail.
 
@@ -46,7 +46,7 @@ roost vm show web
 roost vm console web
 ```
 
-Look for a line starting with `berth:` during boot. Leave the console with **Ctrl+]** followed by **.**. Check the [agent status](/docs/guest-agent/#check-whether-its-ready). A working agent can reach the guest's SSH server, but you still need a public key authorized for the user you're logging in as.
+Look for a line starting with `roost:` during boot. Leave the console with **Ctrl+]** followed by **.**. Check the [agent status](/docs/guest-agent/#check-whether-its-ready). A working agent can reach the guest's SSH server, but you still need a public key authorized for the user you're logging in as.
 
 ## A guest cannot reach a service
 
@@ -55,10 +55,10 @@ First check whether the VM has a network card and which [outbound policy](/docs/
 For the default user instance, run this on the host.
 
 ```sh
-journalctl --user -u 'berth-default-net@*' -b
+journalctl --user -u 'roost-default-net@*' -b
 ```
 
-For a NixOS system service, run `journalctl -u 'berth-net@*' -b`. If you only need to connect **to** the guest, try `roost vm connect web 8080` before changing what it can reach.
+For a NixOS system service, run `journalctl -u 'roost-net@*' -b`. If you only need to connect **to** the guest, try `roost vm connect web 8080` before changing what it can reach.
 
 ## A node won't accept or expand an image
 
@@ -72,7 +72,7 @@ roost -o json image show debian-13
 In a fleet, select the receiving node with `roost --context home --via attic storage capabilities`, substituting your context and node names. Check the receiving pool for `storage.import-raw` or `storage.import-qcow2`, `storage.convert` for named conversions, and `storage.materialize` for independent raw disks.
 
 - If the reason mentions `image inspection on macOS`, use an [installed disk](/docs/macos/#boot-an-installed-system) with the stock daemon or follow the [opt-in setup](/docs/mac-debian/).
-- If the node reports `image isolation is unavailable on this node`, check the daemon log for an image isolation startup failure. On stock Linux, check that the daemon can use seccomp and `close_range`. For the opt-in package, check that the running daemon and the packaged `berth-image-worker` executable are siblings.
+- If the node reports `image isolation is unavailable on this node`, check the daemon log for an image isolation startup failure. On stock Linux, check that the daemon can use seccomp and `close_range`. For the opt-in package, check that the running daemon and the packaged `roost-image-worker` executable are siblings.
 - If a delegated public-only pull fails on macOS, use an authorized local import or an image already ready on that node. The public-only check depends on Linux route data.
 - If conversion or materialization fails, check the [qcow2 requirements](/docs/images/#convert-and-export-an-image), image size limit and space in the pool. The opt-in worker can exhaust its resource budget on a valid image. A failed expansion leaves the source intact and discards staged output. Try a verified raw image or convert on another capable node.
 

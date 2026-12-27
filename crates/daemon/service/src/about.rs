@@ -1,9 +1,9 @@
-use berth_api::{Problem, ProblemCode};
-use berth_auth::{ObjectRef, Permit, PolicyKind, ScopePath, SignerId};
-use berth_types::{BackupId, InviteId, Name, NodeId, OperationId, VmId, VolumeRef};
+use roost_api::{Problem, ProblemCode};
+use roost_auth::{ObjectRef, Permit, PolicyKind, ScopePath, SignerId};
+use roost_types::{BackupId, InviteId, Name, NodeId, OperationId, VmId, VolumeRef};
 
 /// What a permit is about. Each getter fails when the permit is about another kind of object, which
-/// is a mistake in berthd and not in the request.
+/// is a mistake in roostd and not in the request.
 pub trait About {
     fn vm_id(&self) -> Result<VmId, Problem>;
     fn node_id(&self) -> Result<NodeId, Problem>;

@@ -9,7 +9,7 @@ Start a [user instance named `default`](/docs/installation/#run-as-your-own-user
 
 Give each host a stable LAN address and allow inbound UDP on a free port from the other host and the laptop.
 
-On `attic`, add this top-level setting to `~/.local/state/berth/default/node.toml`, creating the file if needed. Replace `192.0.2.10` with the LAN address of `attic`.
+On `attic`, add this top-level setting to `~/.local/state/roost/default/node.toml`, creating the file if needed. Replace `192.0.2.10` with the LAN address of `attic`.
 
 ```toml
 listen.iroh = "192.0.2.10:7845"
@@ -65,7 +65,6 @@ On the laptop, open a [CLI shell](/docs/installation/#manage-an-existing-fleet) 
 
 ```sh
 unset ROOST_INSTANCE ROOST_CONTEXT ROOST_RELAY_ONLY
-unset BERTH_INSTANCE BERTH_CONTEXT BERTH_RELAY_ONLY
 roost login - --device laptop --name home
 roost --context home node list
 ```

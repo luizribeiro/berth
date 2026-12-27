@@ -2,16 +2,16 @@
 
 use std::collections::BTreeSet;
 
-use berth_api::{
+use roost_api::{
     AuditRecord, LeaseRequest, PeerKind, Problem, ProblemCode, SettleRequest, UnleaseRequest,
     Verdict, ops,
 };
-use berth_auth::{
+use roost_auth::{
     Demand, Denied, Lease, LeaseAsk, NodeRef, Principal, ScopePath, Signed, WorkloadId, grant_of,
 };
-use berth_client::verify_record;
-use berth_fleet_core::{Roster, VmRecord};
-use berth_types::{Bytes64, FleetId, Name, NodeId, VmId, VmRef};
+use roost_client::verify_record;
+use roost_fleet_core::{Roster, VmRecord};
+use roost_types::{Bytes64, FleetId, Name, NodeId, VmId, VmRef};
 
 use crate::{
     children::{Child, is_transient, is_unanswered},
@@ -268,7 +268,7 @@ impl Workload {
             return Err(quiet("did not answer"));
         }
         let dialer = self.around.dialer()?;
-        let body = berth_api::LocateRequest {
+        let body = roost_api::LocateRequest {
             vm: VmRef::Id(vm),
             project: Name::default_project(),
         };

@@ -1,21 +1,21 @@
 use std::{collections::BTreeMap, net::SocketAddrV4};
 
-use berth_api::{
+use roost_api::{
     Condition, DesiredPower, LockInfo, OpKind, OpState, Operation, Problem, ProblemCode, StopRecord,
 };
-use berth_auth::{OwnerChain, RequestTarget, Signed, Target};
-use berth_caps::{Cap, Granted, Needs};
-use berth_fleet_core::{CallerEvidence, Capacity, VmRecord, requirements};
-use berth_node_core::{Demand, ForwardName, Holding, HostPort, PortDemand};
-use berth_ops::{Define, OwnVolume, StepRecord, StepState, VmOp, may_have_worked};
-use berth_privd_proto::UnitState;
-use berth_service::{KeptVolume, VolumeBase};
-use berth_spec::{
+use roost_auth::{OwnerChain, RequestTarget, Signed, Target};
+use roost_caps::{Cap, Granted, Needs};
+use roost_fleet_core::{CallerEvidence, Capacity, VmRecord, requirements};
+use roost_node_core::{Demand, ForwardName, Holding, HostPort, PortDemand};
+use roost_ops::{Define, OwnVolume, StepRecord, StepState, VmOp, may_have_worked};
+use roost_privd_proto::UnitState;
+use roost_service::{KeptVolume, VolumeBase};
+use roost_spec::{
     AbiPin, CompleteSpec, Completed, DiskSource, DiskSpec, GuestIdentity, ImageRef, PortForward,
     Share, spec_hash,
 };
-use berth_store::{Record, Tx};
-use berth_types::{
+use roost_store::{Record, Tx};
+use roost_types::{
     Autostart, Blake3, Generation, GiB, HowTaken, ImageFormat, Incarnation, Labels, LoginName,
     Manager, MiB, Millis, Name, NodeId, OnExpire, OperationId, Origins, RuntimeId, Sha256,
     UniqueName, UnixMillis, VmId, VolumeId,
@@ -389,7 +389,7 @@ impl Definition {
     /// Every volume that it uses.
     pub fn volumes(&self) -> Vec<OwnVolume> {
         let nvram =
-            (self.spec.firmware.kind == berth_spec::FirmwareKind::Uefi).then_some(self.nvram);
+            (self.spec.firmware.kind == roost_spec::FirmwareKind::Uefi).then_some(self.nvram);
         let made = [nvram, self.seed].into_iter().flatten();
         made.map(|id| OwnVolume { id, keep: false })
             .chain(self.disks.values().map(DiskRow::own))
@@ -446,9 +446,9 @@ impl Record for VmRow {
     fn upgrade(
         from: u16,
         row: serde_json::Value,
-    ) -> Result<serde_json::Value, berth_store::StoreError> {
+    ) -> Result<serde_json::Value, roost_store::StoreError> {
         if from != 9 {
-            return Err(berth_store::StoreError::Corrupt(format!(
+            return Err(roost_store::StoreError::Corrupt(format!(
                 "cannot upgrade {} schema {from}",
                 Self::KIND
             )));
@@ -621,7 +621,7 @@ impl VmRow {
         self.last_run = Some(run);
     }
 
-    /// What the guest had in the latest run, also if an earlier berthd saw that and did not note it.
+    /// What the guest had in the latest run, also if an earlier roostd saw that and did not note it.
     pub fn has_run(&self) -> Option<Ran> {
         let was_seen = self.last_run.is_some() && self.definition.applied;
         let unnoted = || was_seen.then(|| self.definition.when_run(None));
@@ -715,9 +715,9 @@ impl VmRow {
         self.drop.retain(is_free);
     }
 
-    /// How the host starts the VM when it boots, which it does without asking berthd. It has no
-    /// definition that berthd did not bring to it, and does not know who has the memory of the VM. In
-    /// both cases berthd starts the VM.
+    /// How the host starts the VM when it boots, which it does without asking roostd. It has no
+    /// definition that roostd did not bring to it, and does not know who has the memory of the VM. In
+    /// both cases roostd starts the VM.
     pub fn starts_with_host(&self) -> Option<Autostart> {
         let autostart = self.spec().autostart();
         autostart.filter(|_| self.definition.applied && !self.must_claim)
@@ -940,9 +940,9 @@ impl Record for OperationRow {
     fn upgrade(
         from: u16,
         row: serde_json::Value,
-    ) -> Result<serde_json::Value, berth_store::StoreError> {
+    ) -> Result<serde_json::Value, roost_store::StoreError> {
         if from != 8 {
-            return Err(berth_store::StoreError::Corrupt(format!(
+            return Err(roost_store::StoreError::Corrupt(format!(
                 "cannot upgrade {} schema {from}",
                 Self::KIND
             )));
@@ -1091,6 +1091,6 @@ mod tests {
 
     #[test]
     fn rows_of_every_version_can_be_read() {
-        berth_forms::check_rows!(VmRow, OperationRow, Tombstone, crate::moving::Incoming);
+        roost_forms::check_rows!(VmRow, OperationRow, Tombstone, crate::moving::Incoming);
     }
 }

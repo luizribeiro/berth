@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
-use berth_spec::{Asker, VmSpec, resolve, spec_hash, validate};
 use proptest::prelude::*;
+use roost_spec::{Asker, VmSpec, resolve, spec_hash, validate};
 use serde_json::{Value, json};
 
 fn parse(spec: Value) -> VmSpec {
@@ -273,7 +273,7 @@ fn every_problem_is_reported_at_once() {
     );
 }
 
-fn hash(spec: Value) -> berth_types::Blake3 {
+fn hash(spec: Value) -> roost_types::Blake3 {
     spec_hash(&resolve(&parse(spec), Asker::Person, &[]).unwrap().spec)
 }
 

@@ -13,19 +13,19 @@ use std::{
 };
 
 use anyhow::Context;
-use berth_backend_fake::{
+use roost_backend_fake::{
     FakeEndpoint, FakeFacts, FakeIn, FakeLower, FakeMachine, FakeOut, FakePlan, FakeReply,
     FakeRequest, FakeRun, FakeTranslate, FakeVmm,
 };
-use berth_caps::{Cap, PlatformFacts};
-use berth_lower::{LaunchPlan, Lower, LowerInput, RuntimeView, props};
-use berth_spec::GuestAbi;
-use berth_translate::{
+use roost_caps::{Cap, PlatformFacts};
+use roost_lower::{LaunchPlan, Lower, LowerInput, RuntimeView, props};
+use roost_spec::GuestAbi;
+use roost_translate::{
     ChannelId, EndpointInfo, FdToken, Happening, StreamRecipe, Vmm,
     campaign::{Campaign, Simulation},
 };
-use berth_types::{Arch, Epoch, Generation, GiB, Incarnation, Millis, Sha256, UnixMillis, VmId};
-use berth_vmm_proto::{
+use roost_types::{Arch, Epoch, Generation, GiB, Incarnation, Millis, Sha256, UnixMillis, VmId};
+use roost_vmm_proto::{
     BackendError, Hosting,
     model::{FaultClass, GuestAction},
 };

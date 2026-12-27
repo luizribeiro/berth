@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use berth_privd_proto::HostResult;
+use roost_privd_proto::HostResult;
 use tokio::sync::Mutex;
 
 /// Looks at which units there are. Every request about a VM needs one, and it takes the service
@@ -32,7 +32,7 @@ impl Looks {
 mod tests {
     use std::{sync::Arc, time::Duration};
 
-    use berth_privd_proto::{HostRefusal, RefusalKind};
+    use roost_privd_proto::{HostRefusal, RefusalKind};
     use tokio::{task::JoinSet, time::sleep};
 
     use super::*;

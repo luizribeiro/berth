@@ -49,7 +49,7 @@ fast *args:
 
 [doc("Test the Mac guest harness on any host without starting launchd jobs")]
 test-macos-helpers:
-    {{ build_slot }} cargo nextest run -p berth-e2e --test macos
+    {{ build_slot }} cargo nextest run -p roost-e2e --test macos
 
 lint:
     {{ build_slot }} cargo clippy --workspace --all-targets -- --deny warnings
@@ -89,7 +89,7 @@ schema-check:
 
 [private]
 docs-inputs:
-    {{ build_slot }} cargo build --locked -p berth --bin berth
+    {{ build_slot }} cargo build --locked -p roost --bin roost
     test -x website/node_modules/.bin/astro || npm --prefix website ci --ignore-scripts --no-audit --no-fund
 
 [doc("Build the website and searchable documentation.")]
@@ -127,10 +127,10 @@ test-bins *flags:
     {{ build_slot }} cargo build --workspace --bins {{ flags }}
 
 # Run the VMM case catalogue against fake, qemu or ch.
-conformance backend *filter: test-bins (fixtures 'berth-bundle')
-    BERTH_BUNDLE="$(readlink -f "{{ fixture_dir }}/berth-bundle")" \
-    BERTH_BIN_DIR="{{ justfile_directory() }}/target/debug" \
-        {{ if backend == 'fake' { '' } else { vm_slot } }} "{{ justfile_directory() }}/target/debug/berth-conformance" {{ backend }} {{ filter }}
+conformance backend *filter: test-bins (fixtures 'roost-bundle')
+    ROOST_BUNDLE="$(readlink -f "{{ fixture_dir }}/roost-bundle")" \
+    ROOST_BIN_DIR="{{ justfile_directory() }}/target/debug" \
+        {{ if backend == 'fake' { '' } else { vm_slot } }} "{{ justfile_directory() }}/target/debug/roost-conformance" {{ backend }} {{ filter }}
 
 # Run an end-to-end suite. Linux tests declare their flake inputs on a `//! fixtures:` line.
 [positional-arguments]
@@ -141,7 +141,7 @@ e2e file *args:
     shift
     if [[ $file == macos ]]; then
         [[ $(uname -sm) == 'Darwin arm64' ]] || { echo "macos tests need Apple Silicon" >&2; exit 2; }
-        for key in BERTH_BIN_DIR BERTH_FIXTURES BERTH_BUNDLE; do
+        for key in ROOST_BIN_DIR ROOST_FIXTURES ROOST_BUNDLE; do
             [[ ${!key:-} == /* ]] || { echo "Set $key to an absolute path (docs/experiments/macos-lab.md)" >&2; exit 2; }
         done
     else
@@ -153,17 +153,17 @@ e2e file *args:
         products=$(mktemp -d "$build/e2e-bin.XXXXXX")
         trap 'rm -rf "$products"' EXIT
         CARGO_BUILD_BUILD_DIR="$build" {{ build_slot }} cargo build --workspace --bins \
-            --target-dir "$products" --features berthd/failpoints,berth/failpoints
-        export BERTH_BIN_DIR="$products/debug" BERTH_FIXTURES="{{ fixture_dir }}"
+            --target-dir "$products" --features roostd/failpoints,roost/failpoints
+        export ROOST_BIN_DIR="$products/debug" ROOST_FIXTURES="{{ fixture_dir }}"
 
         fixtures=$(sed -n 's|^//! fixtures: *||p' "$source")
         if [[ $fixtures != none ]]; then
-            "{{ just_executable() }}" fixtures berth-bundle $fixtures
-            BERTH_BUNDLE="$(readlink -f "$BERTH_FIXTURES/berth-bundle")"
-            export BERTH_BUNDLE
+            "{{ just_executable() }}" fixtures roost-bundle $fixtures
+            ROOST_BUNDLE="$(readlink -f "$ROOST_FIXTURES/roost-bundle")"
+            export ROOST_BUNDLE
         fi
     fi
-    run=(cargo nextest run --profile e2e -p berth-e2e --test "$file" --run-ignored only)
+    run=(cargo nextest run --profile e2e -p roost-e2e --test "$file" --run-ignored only)
     # Compile before taking a VM slot, which must not wait for a compiler.
     {{ build_slot }} "${run[@]}" --no-run
     {{ vm_slot }} "${run[@]}" "$@"

@@ -1,14 +1,14 @@
-# What berth-seed does with a seed, without a VM. Which seeds are good is up to `berth-os seed`.
+# What roost-seed does with a seed, without a VM. Which seeds are good is up to `roost-os seed`.
 {
   pkgs,
-  berth,
-  berth-os,
+  roost,
+  roost-os,
 }:
 let
   inherit (pkgs) lib;
-  seed = pkgs.callPackage ./seed-program.nix { inherit berth berth-os; };
+  seed = pkgs.callPackage ./seed-program.nix { inherit roost roost-os; };
 in
-pkgs.runCommand "berth-seed-check" { nativeBuildInputs = [ pkgs.yj ]; } ''
+pkgs.runCommand "roost-seed-check" { nativeBuildInputs = [ pkgs.yj ]; } ''
   secret=i_supersecret
   mkdir credentials state
   fail() {
@@ -17,9 +17,9 @@ pkgs.runCommand "berth-seed-check" { nativeBuildInputs = [ pkgs.yj ]; } ''
     exit 1
   }
 
-  # Runs berth-seed with what is in standard input as the credential.
+  # Runs roost-seed with what is in standard input as the credential.
   apply() {
-    cat > credentials/berth.seed
+    cat > credentials/roost.seed
     SEED_STATE=$PWD/state/seed SEED_GROUP=$(id -g) CREDENTIALS_DIRECTORY=$PWD/credentials \
       ${lib.getExe seed} apply > said 2>&1
   }
@@ -28,7 +28,7 @@ pkgs.runCommand "berth-seed-check" { nativeBuildInputs = [ pkgs.yj ]; } ''
     if apply; then
       fail "$1 was applied"
     fi
-    grep --quiet "berth.seed is refused: ." said || fail "nobody hears why $1 is refused"
+    grep --quiet "roost.seed is refused: ." said || fail "nobody hears why $1 is refused"
     if grep --quiet "$secret" said; then
       fail "the message about $1 quotes the invite"
     fi
@@ -47,7 +47,7 @@ pkgs.runCommand "berth-seed-check" { nativeBuildInputs = [ pkgs.yj ]; } ''
   authority=A2sX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKW
   seed="node.fleet.admins.alice.authority = \"$authority\""
   apply <<< "$seed" || fail "administrators are refused"
-  grep --quiet "$authority" state/seed/node.toml || fail "berthd does not hear of them"
+  grep --quiet "$authority" state/seed/node.toml || fail "roostd does not hear of them"
   [[ $(stat --format=%a state/seed/node.toml) == 444 ]] || fail "modes"
   [[ ! -e state/seed/keys ]] || fail "somebody may update a node that belongs to nobody"
   # Such as after a crash: the same seed is no reason to write anything.

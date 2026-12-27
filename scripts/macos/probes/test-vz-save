@@ -51,8 +51,8 @@ def probe(helper, args, root, mode):
             if status != b"R":
                 raise RuntimeError(f"{phase} startup failed")
             if phase == "save":
-                serial = "none" if mode == "minimal" else "BERTH-DISK"
-                expect(console, f"BERTH READY arch=aarch64 serial={serial} mac=none ip=none".encode())
+                serial = "none" if mode == "minimal" else "ROOST-DISK"
+                expect(console, f"ROOST READY arch=aarch64 serial={serial} mac=none ip=none".encode())
                 console.sendall(f"echo {nonce} >/tmp/nonce; "
                                 "echo BEFORE-$(cat /proc/sys/kernel/random/boot_id)-$(cat /tmp/nonce)\n".encode())
                 boot = expect(console, rb"BEFORE-([0-9a-f-]{36})-" + nonce.encode())[1]

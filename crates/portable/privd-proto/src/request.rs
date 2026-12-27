@@ -1,4 +1,4 @@
-use berth_types::{
+use roost_types::{
     Autostart, GiB, ImageFormat, MiB, Millis, Name, OperationId, Sha256, VmId, VolumeId,
 };
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ pub const MAX_SEED: usize = 4 << 20;
 #[serde(transparent)]
 pub struct PoolId(pub Name);
 
-/// Each half has a berth-privd of its own, so a long image copy never delays the start of a VM.
+/// Each half has a roost-privd of its own, so a long image copy never delays the start of a VM.
 /// Every request may be repeated: one that already took effect succeeds again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HostRequest {
@@ -61,12 +61,12 @@ pub enum CoreRequest {
     Applied {
         vm: VmId,
     },
-    /// How long the VMs may take to shut down when the host does. It holds without berthd.
+    /// How long the VMs may take to shut down when the host does. It holds without roostd.
     SetShutdownLimit {
         limit: Millis,
     },
     /// The most memory that all VMs together may use. If they want more, the kernel ends one of them
-    /// and nothing else of the host. It holds without berthd. Refused while they use more.
+    /// and nothing else of the host. It holds without roostd. Refused while they use more.
     SetMemoryLimit {
         limit: Option<MiB>,
     },
@@ -76,7 +76,7 @@ pub enum CoreRequest {
         before: bool,
     },
     /// Starts the program that reads or writes disks of a VM that is down, as the VM's account.
-    /// Returns once berthd can connect to it. It ends with that connection.
+    /// Returns once roostd can connect to it. It ends with that connection.
     Archive {
         vm: VmId,
         job: ArchiveJob,
@@ -248,7 +248,7 @@ pub struct AdmitImage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UnitVerb {
     Start,
-    /// Runs the stop ladder of `berth-vmctl`, which gives the guest at most this long, whatever
+    /// Runs the stop ladder of `roost-vmctl`, which gives the guest at most this long, whatever
     /// the VM's own limit is. The VM then stays down when its host boots, until the next start.
     Stop {
         graceful: Millis,

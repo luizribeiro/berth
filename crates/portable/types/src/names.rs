@@ -174,7 +174,7 @@ impl Name {
 }
 
 impl NetworkName {
-    /// The only network berth offers so far: user-mode networking through passt.
+    /// The only network roost offers so far: user-mode networking through passt.
     pub fn user() -> Self {
         Self("user".to_owned())
     }

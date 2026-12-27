@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use berth_api::{
+use roost_api::{
     AppendChange, Applied, Image, ImagePath, ImageSpec, ImageState, ImportQuery, KeyPath,
     ManifestImage, ManifestImageSource, NoBody, NoPath, NoQuery, NoStatus, NodePath, NodeSettings,
     Problem, ProblemCode, ProjectQuery, PutQuery, PutRequest, Resource, RevokeQuery, RosterQuery,
@@ -12,9 +12,9 @@ use berth_api::{
         NODE_SETTINGS_GET, NODE_SETTINGS_PUT, ROSTER_APPEND, ROSTER_GET,
     },
 };
-use berth_auth::{FleetSettings, NodeRef, SignerId};
-use berth_client::{Client, ClientError, PATIENCE, Upload};
-use berth_types::{Labels, Name};
+use roost_auth::{FleetSettings, NodeRef, SignerId};
+use roost_client::{Client, ClientError, PATIENCE, Upload};
+use roost_types::{Labels, Name};
 use serde::Serialize;
 use tokio::{
     fs::File,

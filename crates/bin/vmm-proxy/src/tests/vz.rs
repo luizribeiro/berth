@@ -3,42 +3,42 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use berth_hostfx::{Bundle, Executor, MemoryUnits, prepare_user, read_exit};
-use berth_privd_proto::{CoreRequest, PoolId, StorageRequest, VolumeOp};
-use berth_types::{ExecRequest, GiB, ImageFormat, MiB, Name, StreamControl};
-use berth_vmm_proto::{
+use roost_hostfx::{Bundle, Executor, MemoryUnits, prepare_user, read_exit};
+use roost_privd_proto::{CoreRequest, PoolId, StorageRequest, VolumeOp};
+use roost_types::{ExecRequest, GiB, ImageFormat, MiB, Name, StreamControl};
+use roost_vmm_proto::{
     Ack, AgentEvent, ErrorKind, ExecDecoder, PauseReason, StopMode, StreamKind, VmmCommand,
 };
 
 use super::*;
 
 #[tokio::test]
-#[ignore = "requires BERTH_BUNDLE with the scripts/macos/fixtures/initrd test guest and a signed VZ helper"]
+#[ignore = "requires ROOST_BUNDLE with the scripts/macos/fixtures/initrd test guest and a signed VZ helper"]
 async fn a_vz_guest_keeps_its_disk_and_machine_across_runs() {
     exercise_guest(Guest::Direct).await;
 }
 
 #[tokio::test]
-#[ignore = "requires BERTH_BUNDLE with the scripts/macos/fixtures/initrd test guest and a signed VZ helper"]
+#[ignore = "requires ROOST_BUNDLE with the scripts/macos/fixtures/initrd test guest and a signed VZ helper"]
 async fn a_legacy_vz_plan_still_rejects_pause() {
     exercise_guest(Guest::Legacy).await;
 }
 
 #[tokio::test]
-#[ignore = "requires BERTH_BUNDLE with a signed VZ helper and BERTH_EFI_DISK from scripts/macos/fixtures/efi-disk"]
+#[ignore = "requires ROOST_BUNDLE with a signed VZ helper and ROOST_EFI_DISK from scripts/macos/fixtures/efi-disk"]
 async fn a_vz_efi_guest_keeps_its_variables_and_raw_disks_across_runs() {
-    let image = std::env::var_os("BERTH_EFI_DISK").unwrap();
+    let image = std::env::var_os("ROOST_EFI_DISK").unwrap();
     exercise_guest(Guest::Efi(image.into())).await;
 }
 
 #[tokio::test]
-#[ignore = "requires BERTH_BUNDLE with scripts/macos/fixtures/initrd, the ARM64 guest agent and matching vsock modules"]
+#[ignore = "requires ROOST_BUNDLE with scripts/macos/fixtures/initrd, the ARM64 guest agent and matching vsock modules"]
 async fn a_vz_agent_reports_and_executes_without_a_nic() {
     exercise_guest(Guest::Agent).await;
 }
 
 #[tokio::test]
-#[ignore = "requires BERTH_BUNDLE with the scripts/macos/fixtures/initrd test guest and a signed VZ helper"]
+#[ignore = "requires ROOST_BUNDLE with the scripts/macos/fixtures/initrd test guest and a signed VZ helper"]
 async fn a_vz_guest_reads_the_seed_after_its_raw_disk() {
     exercise_guest(Guest::Seed).await;
 }
@@ -131,7 +131,7 @@ async fn exercise_guest(guest: Guest) {
     let seed = matches!(guest, Guest::Seed);
     let efi = matches!(guest, Guest::Efi(_));
     let root = tempfile::tempdir_in("/tmp").unwrap();
-    let bundle = Bundle::load(Path::new(&std::env::var_os("BERTH_BUNDLE").unwrap())).unwrap();
+    let bundle = Bundle::load(Path::new(&std::env::var_os("ROOST_BUNDLE").unwrap())).unwrap();
     let probe = tokio::process::Command::new(&bundle.vz().unwrap().vz)
         .arg("probe")
         .kill_on_drop(true)
@@ -145,11 +145,11 @@ async fn exercise_guest(guest: Guest) {
         limits.as_object_mut().unwrap().remove("pause");
         probe = serde_json::to_vec(&limits).unwrap();
     }
-    let facts = berth_backend_vz::VzLower::interpret(&props::host(Arch::Aarch64), &probe).unwrap();
+    let facts = roost_backend_vz::VzLower::interpret(&props::host(Arch::Aarch64), &probe).unwrap();
     if agent {
-        let caps = berth_backend_vz::VzLower::declared(&facts).effective();
+        let caps = roost_backend_vz::VzLower::declared(&facts).effective();
         assert!(
-            caps.contains(&berth_caps::Cap::VsockChannel),
+            caps.contains(&roost_caps::Cap::VsockChannel),
             "VZ helper lacks vsock"
         );
     }
@@ -242,7 +242,7 @@ async fn exercise_guest(guest: Guest) {
     } else {
         "/dev/vda"
     };
-    let plan = berth_backend_vz::VzLower::lower(&LowerInput {
+    let plan = roost_backend_vz::VzLower::lower(&LowerInput {
         spec: &spec,
         facts: &facts,
     })
@@ -284,14 +284,14 @@ async fn exercise_guest(guest: Guest) {
                     }
                 }
             };
-            until("BERTH READY arch=aarch64 serial=ONE").await;
+            until("ROOST READY arch=aarch64 serial=ONE").await;
             let mut stream = lines.into_inner().into_inner();
             if legacy {
                 let err = client
                     .command(VmmCommand::Pause, COMMAND)
                     .await
                     .unwrap_err();
-                assert_eq!(err.kind, ErrorKind::Unsupported(berth_caps::Cap::Pause));
+                assert_eq!(err.kind, ErrorKind::Unsupported(roost_caps::Cap::Pause));
             } else {
                 verify_pause(&client, &mut events).await;
             }
@@ -299,7 +299,7 @@ async fn exercise_guest(guest: Guest) {
                 stream
                     .write_all(
                         b"test $(cat /sys/block/vdb/ro) = 1 && \
-                    test $(cat /sys/block/vdb/serial) = berth-seed && \
+                    test $(cat /sys/block/vdb/serial) = roost-seed && \
                     dd if=/dev/vdb bs=11 count=1 2>/dev/null\n",
                     )
                     .await
@@ -311,7 +311,7 @@ async fn exercise_guest(guest: Guest) {
                         b"test $(cat /sys/block/vda/ro) = 1 && \
                     test $(cat /sys/block/vdb/serial) = TWO && \
                     mount -t efivarfs efivarfs /sys/firmware/efi/efivars && \
-                    V=/sys/firmware/efi/efivars/Berth-910a1156-49d4-42e7-b02b-75229bc19b13\n",
+                    V=/sys/firmware/efi/efivars/Roost-910a1156-49d4-42e7-b02b-75229bc19b13\n",
                     )
                     .await
                     .unwrap();
@@ -328,7 +328,7 @@ async fn exercise_guest(guest: Guest) {
             }
             if write {
                 stream
-                    .write_all(format!("echo berth-proof >{data}; sync\n").as_bytes())
+                    .write_all(format!("echo roost-proof >{data}; sync\n").as_bytes())
                     .await
                     .unwrap();
             }
@@ -343,7 +343,7 @@ async fn exercise_guest(guest: Guest) {
                 let line = lines.next_line().await.unwrap().unwrap();
                 variables |= line.contains("EFI-saved");
                 read_seed |= line.contains("seed-proof");
-                if line.contains("berth-proof") {
+                if line.contains("roost-proof") {
                     break;
                 }
             }

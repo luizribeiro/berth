@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
-use berth_types::Millis;
-use berth_vmm_proto::{
+use roost_types::Millis;
+use roost_vmm_proto::{
     BackendError, ClientRole, CloseReason, EndpointHello, FromBackend, Hint, Observed, PROTO,
     PauseReason, RunState, ToBackend, VmmEvent,
 };
@@ -165,7 +165,7 @@ impl<T: Translate> Endpoint<T> {
         }
     }
 
-    pub(super) fn disk_error(&self, disk: &berth_types::DeviceSlot) -> Option<&Hint> {
+    pub(super) fn disk_error(&self, disk: &roost_types::DeviceSlot) -> Option<&Hint> {
         self.hints
             .iter()
             .rev()

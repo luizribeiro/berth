@@ -2,15 +2,15 @@
 
 use std::collections::BTreeSet;
 
-use berth_spec::{
+use proptest::prelude::*;
+use roost_spec::{
     Asker, CompleteSpec, Completed, FieldError, Level, PlacementSpec, RunStrategy, SpecChange,
     VmSize, VmSpec, code, grown_over_limit, merge, over_limit, validate, validate_limits,
 };
-use berth_types::{
+use roost_types::{
     AgentInstall, AgentLimits, Autostart, CutBy, FieldOrigin, GiB, MiB, Name, OnExpire,
     PerNodeLimits, Reach, SettingLimits, SettingOrigin, VmDefaults, VmLimits,
 };
-use proptest::prelude::*;
 use serde_json::{Value, json};
 
 fn parse(spec: Value) -> VmSpec {
@@ -26,7 +26,7 @@ fn project(defaults: &VmDefaults) -> [Level<'_>; 1] {
 }
 
 fn resolve(asked: &VmSpec, levels: &[Level<'_>]) -> Result<Completed, Vec<FieldError>> {
-    berth_spec::resolve(asked, Asker::Person, levels)
+    roost_spec::resolve(asked, Asker::Person, levels)
 }
 
 fn rewrite(
@@ -34,7 +34,7 @@ fn rewrite(
     change: SpecChange<'_>,
     levels: &[Level<'_>],
 ) -> Result<Completed, Vec<FieldError>> {
-    berth_spec::rewrite(stored, change, Asker::Person, levels)
+    roost_spec::rewrite(stored, change, Asker::Person, levels)
 }
 
 const GRACEFUL: &str = "stop.gracefulTimeoutSeconds";
@@ -172,7 +172,7 @@ fn a_default_is_cut_to_the_strictest_limit() {
         reach: Reach::All,
         cpu_weight: 10,
     };
-    let vm = berth_spec::resolve(&delete, light, &levels).unwrap();
+    let vm = roost_spec::resolve(&delete, light, &levels).unwrap();
     assert_eq!(weight(&vm), (10, Some(CutBy::Grant)));
 
     let guest = |max_ttl_seconds| {
@@ -181,7 +181,7 @@ fn a_default_is_cut_to_the_strictest_limit() {
             reach: Reach::All,
             cpu_weight: 100,
         };
-        let vm = berth_spec::resolve(&delete, asker, &levels).unwrap();
+        let vm = roost_spec::resolve(&delete, asker, &levels).unwrap();
         (vm.spec.ttl_seconds, cut(&vm, "ttlSeconds"))
     };
     assert_eq!(guest(60), (Some(60), Some(CutBy::Grant)));
@@ -638,7 +638,7 @@ fn a_grant_cuts_only_what_its_guest_does_not_say() {
             reach: Reach::Lan,
             cpu_weight: 100,
         };
-        berth_spec::resolve(&parse(spec), asker, &[]).unwrap()
+        roost_spec::resolve(&parse(spec), asker, &[]).unwrap()
     };
     let delete = json!({ "onExpire": "delete" });
     let vm = guest(600, delete.clone());
@@ -667,7 +667,7 @@ fn a_guest_gets_no_more_of_a_network_by_default_than_its_grant_allows() {
             reach,
             cpu_weight: 100,
         };
-        berth_spec::resolve(&parse(spec), asker, &[]).unwrap()
+        roost_spec::resolve(&parse(spec), asker, &[]).unwrap()
     };
     let child = guest(Reach::Internet, json!({}));
     assert_eq!(reach(&child), (Reach::Internet, BUILT_IN));
@@ -685,7 +685,7 @@ fn a_guest_gets_no_more_of_a_network_by_default_than_its_grant_allows() {
     };
     let patch = json!({ "cpu": { "vcpus": 3 }, "nics": { "more": {} } });
     let child = guest(Reach::Lan, json!({}));
-    let changed = berth_spec::rewrite(&child, SpecChange::Patch(&patch), least, &[]).unwrap();
+    let changed = roost_spec::rewrite(&child, SpecChange::Patch(&patch), least, &[]).unwrap();
     assert_eq!(reach(&changed), (Reach::Lan, BUILT_IN));
     let origin = &changed.origins["nics.more.reach"];
     assert_eq!(
@@ -766,20 +766,20 @@ fn a_put_does_not_take_what_a_former_end_brought_to_another_one() {
         reach: Reach::All,
         cpu_weight: 100,
     };
-    let child = berth_spec::resolve(&VmSpec::default(), guest, &[]).unwrap();
+    let child = roost_spec::resolve(&VmSpec::default(), guest, &[]).unwrap();
     let mut read = serde_json::to_value(&child.spec).unwrap();
     read["onExpire"] = json!("delete");
     read.as_object_mut().unwrap().remove("nics");
     let change = parse(read);
-    let once = berth_spec::rewrite(&child, SpecChange::Put(&change), guest, &[]).unwrap();
-    let twice = berth_spec::rewrite(&once, SpecChange::Put(&change), guest, &[]);
+    let once = roost_spec::rewrite(&child, SpecChange::Put(&change), guest, &[]).unwrap();
+    let twice = roost_spec::rewrite(&once, SpecChange::Put(&change), guest, &[]);
     assert_eq!(twice.unwrap(), once);
 }
 
 #[test]
 fn only_a_vm_of_a_person_that_stays_is_protected() {
     let is_protected = |spec: Value, asker| {
-        let vm = berth_spec::resolve(&parse(spec), asker, &[]).unwrap();
+        let vm = roost_spec::resolve(&parse(spec), asker, &[]).unwrap();
         (vm.spec.protected(), from(&vm, "protected"))
     };
     let guest = Asker::Guest {
@@ -795,11 +795,11 @@ fn only_a_vm_of_a_person_that_stays_is_protected() {
     let chosen = json!({ "protected": false });
     assert_eq!(is_protected(chosen, Asker::Person), (false, None));
 
-    let child = berth_spec::resolve(&VmSpec::default(), guest, &[]).unwrap();
+    let child = roost_spec::resolve(&VmSpec::default(), guest, &[]).unwrap();
     assert!(!child.spec.protected() && child.for_clone().spec.protected());
     let temporary = resolve(&parse(delete), &[]).unwrap();
     assert!(!temporary.for_clone().spec.protected());
-    let chosen = berth_spec::resolve(&parse(json!({ "protected": false })), guest, &[]).unwrap();
+    let chosen = roost_spec::resolve(&parse(json!({ "protected": false })), guest, &[]).unwrap();
     assert!(!chosen.for_clone().spec.protected());
 }
 
@@ -999,7 +999,7 @@ proptest! {
     ) {
         let guest = Asker::Guest { max_ttl_seconds: u64::MAX, reach: Reach::Internet, cpu_weight: 100 };
         let asker = if of_a_guest { guest } else { Asker::Person };
-        let vm = berth_spec::resolve(&parse(first), asker, &project(&then)).unwrap();
+        let vm = roost_spec::resolve(&parse(first), asker, &project(&then)).unwrap();
         let mut read = serde_json::to_value(&vm.spec).unwrap();
         merge(&mut read, second.clone());
         let (spec, edited) = (parse(second.clone()), parse(read));
@@ -1009,7 +1009,7 @@ proptest! {
             2 => SpecChange::Declared(&spec),
             _ => SpecChange::Put(&edited),
         };
-        let write = |vm: &Completed| berth_spec::rewrite(vm, change, asker, &project(&now));
+        let write = |vm: &Completed| roost_spec::rewrite(vm, change, asker, &project(&now));
         let once = match write(&vm) {
             Ok(once) => once,
             Err(errors) => {

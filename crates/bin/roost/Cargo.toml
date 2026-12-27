@@ -1,0 +1,68 @@
+[package]
+name = "roost"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Command-line interface for the Roost virtualization platform"
+
+[[bin]]
+name = "roost"
+path = "src/main.rs"
+
+[features]
+# Lets a test move this client's clock.
+failpoints = ["roost-client/failpoints", "roost-converge/failpoints"]
+
+[dependencies]
+anyhow.workspace = true
+roost-age.workspace = true
+roost-api.workspace = true
+roost-auth.workspace = true
+roost-backup-core.workspace = true
+roost-caps.workspace = true
+roost-client.workspace = true
+roost-converge.workspace = true
+roost-fleet-core.workspace = true
+roost-spec.workspace = true
+roost-types.workspace = true
+bytes.workspace = true
+clap.workspace = true
+clap_complete.workspace = true
+data-encoding.workspace = true
+jiff.workspace = true
+rand.workspace = true
+rustix = { workspace = true, features = ["stdio", "system", "termios"] }
+serde.workspace = true
+serde_json.workspace = true
+similar.workspace = true
+tar.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = [
+  "io-std",
+  "fs",
+  "io-util",
+  "macros",
+  "net",
+  "rt-multi-thread",
+  "signal",
+  "sync",
+  "time",
+] }
+zeroize.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+roost-transport.workspace = true
+roost-transport-iroh.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+iroh.workspace = true
+rustix = { workspace = true, features = ["fs", "process", "pty"] }
+serde_urlencoded.workspace = true
+tokio = { workspace = true, features = ["process"] }
+
+[lints]
+workspace = true

@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, fmt::Write as _};
 
-use berth_types::Sha256;
+use roost_types::Sha256;
 
 const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;

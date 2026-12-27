@@ -1,5 +1,5 @@
 [package]
-name = "berth-agent-proto"
+name = "roost-agent-proto"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,14 +8,14 @@ publish.workspace = true
 description = "Frames and messages between a node and the guest agent"
 
 [dependencies]
-berth-types.workspace = true
+roost-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 subtle.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-berth-forms.workspace = true
+roost-forms.workspace = true
 proptest.workspace = true
 
 [lints]

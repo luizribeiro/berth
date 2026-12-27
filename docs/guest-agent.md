@@ -18,7 +18,7 @@ automatically. QEMU/HVF has no agent channel or port forwards.
 
 On a Linux host with agent installation enabled, a new VM gets a cloud-init disk
 with the packages below. At the first boot cloud-init installs the one that fits. Nothing is
-downloaded. On the console a line that begins with `berth:` says how it went.
+downloaded. On the console a line that begins with `roost:` says how it went.
 
 | `roost vm show` says of the agent | That is because |
 | --- | --- |
@@ -110,7 +110,7 @@ Whoever administers the host can read and change a guest's disk and memory
 anyway. The agent gives them nothing new, but it makes it easy, and it does so
 for more people: everybody who may use `vm.exec` on a machine is root in it.
 
-The administrator of the guest can limit that in `/etc/berth/agent.toml`, or
+The administrator of the guest can limit that in `/etc/roost/agent.toml`, or
 remove the package, which does not come back at the next boot. The file names every
 limit; if the agent starts without it, the host may do everything above. User data can
 write it with `write_files`: at the first boot the agent answers nobody before cloud-init
@@ -126,10 +126,10 @@ you run. A sample contains up to 1,024 processes and says if more were present.
 Guests with an older agent may lack this feature.
 
 To turn off these requests, set `enable = false` under `[processes]` in
-`/etc/berth/agent.toml`. Disabling `[report]` also prevents these requests.
+`/etc/roost/agent.toml`. Disabling `[report]` also prevents these requests.
 
 Inside the guest nobody gains anything: the agent answers to nobody but the
-host. The socket in `/run/berth-guest` is for members of the group `berth-guest`,
+host. The socket in `/run/roost-guest` is for members of the group `roost-guest`,
 which has none at first.
 
 ## Packages
@@ -152,11 +152,11 @@ those for x86_64 and aarch64 with their checksums and an installer. They have no
 signature. Copy the one that fits into the guest and install it as root:
 
 ```sh
-apt install ./berth-agent-x86_64.deb                              # Debian
-dnf install ./berth-agent-x86_64.rpm                              # Fedora
-zypper install --allow-unsigned-rpm ./berth-agent-x86_64.rpm      # openSUSE
-pacman -U berth-agent-x86_64.pkg.tar.zst                          # Arch
-apk add --allow-untrusted ./berth-agent-x86_64.apk                # Alpine
+apt install ./roost-agent-x86_64.deb                              # Debian
+dnf install ./roost-agent-x86_64.rpm                              # Fedora
+zypper install --allow-unsigned-rpm ./roost-agent-x86_64.rpm      # openSUSE
+pacman -U roost-agent-x86_64.pkg.tar.zst                          # Arch
+apk add --allow-untrusted ./roost-agent-x86_64.apk                # Alpine
 ```
 
 Or copy all of `.#guest-agent-release` and run `sh install-agent.sh`. It finds
@@ -167,13 +167,13 @@ none or an older one. `ROOST_RELEASES` names another place to download from.
 - **The service starts at once**, and again whenever it ends. If its package is
   updated, the new program takes over when nobody uses the old one, so an update
   may run through the agent itself. The same holds for removing it.
-- **SSH**: the package adds `/run/berth-guest/ssh/%u` to the places where sshd
-  looks for keys, in `/etc/ssh/sshd_config.d/50-berth.conf`. If somebody has set
+- **SSH**: the package adds `/run/roost-guest/ssh/%u` to the places where sshd
+  looks for keys, in `/etc/ssh/sshd_config.d/50-roost.conf`. If somebody has set
   `AuthorizedKeysFile` to places of their own, it changes nothing and says what
   to add.
-- **What stays after a removal** is the group `berth-guest`, settings that
+- **What stays after a removal** is the group `roost-guest`, settings that
   somebody has changed (on Debian all of them, until `apt purge`), and the empty
-  file `/var/lib/berth/agent-installed`. It keeps an agent that somebody has
+  file `/var/lib/roost/agent-installed`. It keeps an agent that somebody has
   removed from being installed again by the disk that sets up a machine.
 - **Systems that change only as a whole**, such as Fedora CoreOS, need the
   package in their image.

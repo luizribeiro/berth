@@ -6,7 +6,7 @@ use std::{
 };
 
 use anyhow::{Context, ensure};
-use berth_types::{DeviceSlot, PciAddr};
+use roost_types::{DeviceSlot, PciAddr};
 use serde_json::{Value, json};
 
 use crate::bench::Hardware;

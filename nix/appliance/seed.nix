@@ -1,5 +1,5 @@
-# `berth.seed`: what a node must know before it has an API (berth_service::Seed). It comes as a
-# systemd credential, or as a file in a FAT file system labelled BERTH-SEED.
+# `roost.seed`: what a node must know before it has an API (roost_service::Seed). It comes as a
+# systemd credential, or as a file in a FAT file system labelled ROOST-SEED.
 {
   config,
   lib,
@@ -7,9 +7,9 @@
   ...
 }:
 let
-  state = config.berth.appliance.stateDirectory;
+  state = config.roost.appliance.stateDirectory;
   claimed = "${state}/claimed";
-  berth = lib.getExe config.services.roost.clientPackage;
+  roost = lib.getExe config.services.roost.clientPackage;
   systemctl = lib.getExe' config.systemd.package "systemctl";
   jq = lib.getExe pkgs.jq;
 
@@ -17,33 +17,33 @@ let
     SEED_CLAIMED = claimed;
     SEED_STATE = "${state}/seed";
     # Who may read an invite.
-    SEED_GROUP = "berth";
+    SEED_GROUP = "roost";
   };
   seed = pkgs.callPackage ./seed-program.nix {
-    berth = config.services.roost.clientPackage;
-    berth-os = config.berth.appliance.package;
+    roost = config.services.roost.clientPackage;
+    roost-os = config.roost.appliance.package;
     systemd = config.systemd.package;
   };
 in
 {
-  # Root's file, because it bounds what berthd can do. Until there is one, the defaults apply.
-  environment.etc."berth/node.toml".source = lib.mkForce "${state}/seed/node.toml";
+  # Root's file, because it bounds what roostd can do. Until there is one, the defaults apply.
+  environment.etc."roost/node.toml".source = lib.mkForce "${state}/seed/node.toml";
 
   systemd.services = {
-    berth-seed = {
-      description = "Apply berth.seed";
+    roost-seed = {
+      description = "Apply roost.seed";
       unitConfig = {
         # Whoever can plug in a disk must not reconfigure a node that belongs to somebody.
         ConditionPathExists = "!${claimed}";
         RequiresMountsFor = state;
       };
-      before = [ "berthd.service" ];
-      requiredBy = [ "berthd.service" ];
+      before = [ "roostd.service" ];
+      requiredBy = [ "roostd.service" ];
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
         ExecStart = "${lib.getExe seed} apply";
-        ImportCredential = "berth.seed";
+        ImportCredential = "roost.seed";
         UMask = "0077";
         CapabilityBoundingSet = [
           "CAP_CHOWN"
@@ -59,11 +59,11 @@ in
       inherit environment;
     };
 
-    berth-claimed = {
-      description = "Ignore every other berth.seed, because the node is in a fleet";
+    roost-claimed = {
+      description = "Ignore every other roost.seed, because the node is in a fleet";
       unitConfig.ConditionPathExists = "!${claimed}";
-      after = [ "berthd.service" ];
-      # berth looks for contexts there.
+      after = [ "roostd.service" ];
+      # roost looks for contexts there.
       environment = environment // {
         HOME = "/var/empty";
       };
@@ -74,19 +74,19 @@ in
         ProtectSystem = "strict";
         # An attempt that finds nothing to do is not news.
         LogLevelMax = "notice";
-        ExecCondition = pkgs.writeShellScript "berth-is-claimed" ''
+        ExecCondition = pkgs.writeShellScript "roost-is-claimed" ''
           set -o pipefail
-          ${berth} --output json fleet status | ${jq} --exit-status .claimed > /dev/null
+          ${roost} --output json fleet status | ${jq} --exit-status .claimed > /dev/null
         '';
         ExecStart = [
           "+${lib.getExe seed} done"
-          "+${systemctl} stop --no-block berth-claimed.timer"
+          "+${systemctl} stop --no-block roost-claimed.timer"
         ];
       };
     };
   };
 
-  systemd.timers.berth-claimed = {
+  systemd.timers.roost-claimed = {
     wantedBy = [ "timers.target" ];
     unitConfig.ConditionPathExists = "!${claimed}";
     timerConfig = {

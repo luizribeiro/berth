@@ -1,5 +1,5 @@
 # Another place for the same files, as for machines without the internet.
-releases=${ROOST_RELEASES:-${BERTH_RELEASES:-https://github.com/luizribeiro/berth/releases/download/v$version}}
+releases=${ROOST_RELEASES:-https://github.com/luizribeiro/roost/releases/download/v$version}
 sums='
 @sums@'
 # Seconds.
@@ -8,7 +8,7 @@ patience=120
 # The packages belong to a release. Their checksums are in here, so they are what this script was
 # made with, wherever they come from.
 get() {
-  file=berth-agent-$(uname -m).$1
+  file=roost-agent-$(uname -m).$1
   sum=$(echo "$sums" | sed -n "s/  $file\$//p")
   [ "$sum" ] || {
     why="there is no $file"
@@ -44,4 +44,4 @@ $file can also be beside this script, or in another place that ROOST_RELEASES na
   }
 }
 
-say() { echo "berth: $*"; }
+say() { echo "roost: $*"; }

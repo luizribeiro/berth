@@ -8,16 +8,16 @@ use std::{
     path::PathBuf,
 };
 
-use berth_api::{Operation, Problem, ProblemCode, SnapshotVm, VmSnapshots};
-use berth_auth::{Permit, Privilege, Target};
-use berth_host::HostEffects;
-use berth_privd_proto::{
+use common::{Node, World, id, killed_everywhere, name};
+use roost_api::{Operation, Problem, ProblemCode, SnapshotVm, VmSnapshots};
+use roost_auth::{Permit, Privilege, Target};
+use roost_host::HostEffects;
+use roost_privd_proto::{
     CoreRequest, HostRefusal, HostRequest, PoolId, RefusalKind, StorageRequest, VolumeOp,
 };
-use berth_service::{DeleteOptions, PowerOptions, PowerVerb};
-use berth_spec::VmPhase;
-use berth_types::{GiB, Name, VmId};
-use common::{Node, World, id, killed_everywhere, name};
+use roost_service::{DeleteOptions, PowerOptions, PowerVerb};
+use roost_spec::VmPhase;
+use roost_types::{GiB, Name, VmId};
 use serde_json::{Value, json};
 
 const CREATE: &str = "vm.snapshot.create";
@@ -215,7 +215,7 @@ async fn snapshot_capture_requires_version_and_credentials_and_excludes_concurre
     assert!(!list(&node, vm).await.snapshots[0].ready);
     let outside = CoreRequest::Unit {
         vm,
-        verb: berth_privd_proto::UnitVerb::Start,
+        verb: roost_privd_proto::UnitVerb::Start,
     };
     assert_eq!(
         world.host.fake.call(outside.into()).await.unwrap_err().kind,
@@ -358,7 +358,7 @@ async fn a_snapshot_uses_project_quota_and_cannot_reverse_disk_growth() {
         let rule = json!({"limits":{"perNode":{"diskGib":size}}});
         fleet.put(
             "fleet",
-            &berth_auth::PolicySpec::Settings(serde_json::from_value(rule).unwrap()),
+            &roost_auth::PolicySpec::Settings(serde_json::from_value(rule).unwrap()),
         );
     };
     limit(1);

@@ -1,8 +1,8 @@
 use std::{collections::BTreeMap, future::Future, path::Path};
 
-use berth_api::{AuditRecord, EventAction, Kind, PeerKind, Problem, ProblemCode, Verdict};
-use berth_types::{NodeId, ObjectId, UnixMillis};
 use proptest::prelude::*;
+use roost_api::{AuditRecord, EventAction, Kind, PeerKind, Problem, ProblemCode, Verdict};
+use roost_types::{NodeId, ObjectId, UnixMillis};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -158,7 +158,7 @@ async fn old_events_are_dropped() {
 #[tokio::test]
 async fn only_one_process_opens_a_store_and_it_can_be_reopened() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("berth.db");
+    let path = directory.path().join("roost.db");
     let store = Store::open(&path).unwrap();
     assert!(matches!(Store::open(&path), Err(StoreError::InUse)));
     store
@@ -184,7 +184,7 @@ async fn only_one_process_opens_a_store_and_it_can_be_reopened() {
 #[tokio::test]
 async fn old_records_are_upgraded_and_newer_ones_are_left_alone() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("berth.db");
+    let path = directory.path().join("roost.db");
     drop(Store::open(&path).unwrap());
     edit(
         &path,
@@ -230,7 +230,7 @@ async fn old_records_are_upgraded_and_newer_ones_are_left_alone() {
 #[tokio::test]
 async fn an_unreadable_record_names_itself() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("berth.db");
+    let path = directory.path().join("roost.db");
     drop(Store::open(&path).unwrap());
     edit(
         &path,
@@ -244,7 +244,7 @@ async fn an_unreadable_record_names_itself() {
 #[test]
 fn every_edit_of_the_audit_log_shows() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("berth.db");
+    let path = directory.path().join("roost.db");
     for (edit_sql, broken_at) in [
         ("", None),
         (

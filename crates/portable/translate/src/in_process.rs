@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-use berth_types::Millis;
-use berth_vmm_proto::{CloseReason, ExitInfo};
+use roost_types::Millis;
+use roost_vmm_proto::{CloseReason, ExitInfo};
 use serde::{Deserialize, Serialize};
 
 use crate::{ChannelId, CodecIn, CodecOut, Endpoint, EndpointIn, EndpointOut, NativeIn, Translate};

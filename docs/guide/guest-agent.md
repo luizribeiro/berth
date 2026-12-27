@@ -22,7 +22,7 @@ On [Apple silicon](/docs/macos/), both backends can supply cloud-init data. The 
 | --- | --- |
 | `ready` | Run commands or [connect to a service](/docs/networking/). SSH also needs a server and valid login credentials. |
 | `not there yet` | Wait for boot. Debian and Ubuntu can take two minutes with `--network none`. |
-| `none: the guest has not taken it` | Look for a line beginning with `berth:` in `roost vm console web`. Check whether the image includes cloud-init. |
+| `none: the guest has not taken it` | Look for a line beginning with `roost:` in `roost vm console web`. Check whether the image includes cloud-init. |
 | `none: agent.install is off` | Check the [installation setting](#choose-what-to-install). |
 
 ## Run a command as a guest user
@@ -37,7 +37,7 @@ Arguments after `--` go directly to the program. For shell syntax, run a shell e
 
 ## Change an SSH key
 
-With the guest agent, `roost vm set web --ssh-key eva.pub` can add a trusted public key without a reboot. Substitute your key file. Compare `ssh-keygen -lf eva.pub` with `roost vm exec web -- ssh-keygen -lf /run/berth-guest/ssh/me`. Check `vm show` for a `guestSettings` problem if the new key hasn't arrived.
+With the guest agent, `roost vm set web --ssh-key eva.pub` can add a trusted public key without a reboot. Substitute your key file. Compare `ssh-keygen -lf eva.pub` with `roost vm exec web -- ssh-keygen -lf /run/roost-guest/ssh/me`. Check `vm show` for a `guestSettings` problem if the new key hasn't arrived.
 
 Use `roost vm set web --remove-ssh-key eva.pub` to withdraw that key. A key present at first boot can also remain in the guest's `~/.ssh/authorized_keys`. Remove it there too if you need to revoke access.
 
@@ -66,10 +66,10 @@ nix build .#roost-guest-agent-packages
 ls result
 ```
 
-Distribution packages keep the `berth-agent` name so existing installations can upgrade in place. For x86_64 Debian, copy `berth-agent-x86_64.deb` into the guest, then run `apt install ./berth-agent-x86_64.deb` there as root. The packages are unsigned. Use a build you trust. For NixOS guests, see [the guest module](/docs/nixos/#build-a-guest-image).
+For x86_64 Debian, copy `roost-agent-x86_64.deb` into the guest, then run `apt install ./roost-agent-x86_64.deb` there as root. The packages are unsigned. Use a build you trust. For NixOS guests, see [the guest module](/docs/nixos/#build-a-guest-image).
 
 ## Decide who can run commands
 
-The `vm.exec` permission lets someone run commands inside a VM. By default, anyone with it can run commands there as root. A guest administrator can restrict the agent in `/etc/berth/agent.toml` or remove it. The file lists the available limits. These settings apply to requests through the agent. They leave ports forwarded over the guest's network unchanged. A host administrator still controls the VM's disk and memory.
+The `vm.exec` permission lets someone run commands inside a VM. By default, anyone with it can run commands there as root. A guest administrator can restrict the agent in `/etc/roost/agent.toml` or remove it. The file lists the available limits. These settings apply to requests through the agent. They leave ports forwarded over the guest's network unchanged. A host administrator still controls the VM's disk and memory.
 
 See [Roles and permissions](/docs/access/) to give a teammate access. The reverse direction, letting a guest ask the host to create VMs, requires a separate [grant](/docs/grants/).

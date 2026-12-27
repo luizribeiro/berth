@@ -1,5 +1,5 @@
 # How far guests get in system mode: a host behind a router, and VMs that differ in what they may reach.
-{ pkgs, berth }:
+{ pkgs, roost }:
 let
   inherit (pkgs) lib;
   keys = import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs;
@@ -33,7 +33,7 @@ let
     };
 in
 {
-  name = "berth-reach";
+  name = "roost-reach";
   globalTimeout = 3600;
 
   nodes = {
@@ -74,15 +74,15 @@ in
 
     host = {
       imports = [
-        berth.nixosModules.berth
+        roost.nixosModules.roost
         ./lib/emulator.nix
       ];
 
-      services.berth = {
+      services.roost = {
         enable = true;
-        package = berth.packages.berth-node;
-        clientPackage = berth.packages.berth;
-        bundle = import ./lib/bundle.nix { inherit pkgs berth; };
+        package = roost.packages.roost-node;
+        clientPackage = roost.packages.roost;
+        bundle = import ./lib/bundle.nix { inherit pkgs roost; };
         node.name = "attic";
       };
       networking = {
@@ -151,8 +151,8 @@ in
     RESOLVER = ["169.254.1.1"]
 
 
-    def berth(*args):
-        return shlex.join(["berth", *args])
+    def roost(*args):
+        return shlex.join(["roost", *args])
 
 
     class Vm:
@@ -174,7 +174,7 @@ in
             } | more
             file = f"/tmp/{name}.json"
             host.succeed(f"echo {shlex.quote(json.dumps(spec))} > {file}")
-            host.succeed(berth("vm", "create", name, "--file", file), timeout=300)
+            host.succeed(roost("vm", "create", name, "--file", file), timeout=300)
 
         def ssh(self, command):
             options = "-n -F none -i /etc/guest-key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5"
@@ -199,19 +199,19 @@ in
                     assert heard == expected, f"{self.name} hears {heard!r} from {address}"
 
         def reaches(self):
-            shown = host.succeed(berth("vm", "show", self.name)).splitlines()
+            shown = host.succeed(roost("vm", "show", self.name)).splitlines()
             return next(line for line in shown if line.startswith("reaches"))
 
 
     start_all()
     router.wait_for_unit("somebody.service")
     router.wait_for_unit("dnsmasq.service")
-    host.wait_for_unit("berthd.service")
+    host.wait_for_unit("roostd.service")
     host.wait_for_unit("somebody.service")
     for address in HOST:
         at = f"[{address}]" if ":" in address else address
         assert host.succeed(f"socat -u TCP:{at}:{PORT} -").strip() == "host"
-    host.succeed(berth("image", "import", "guest", "/etc/guest.qcow2"), timeout=300)
+    host.succeed(roost("image", "import", "guest", "/etc/guest.qcow2"), timeout=300)
     stays = Vm("stays", 2201, 8001)
     ends = Vm("ends", 2202, 8002, onExpire="delete", ttlSeconds=7200)
     stays.comes_up()
@@ -224,7 +224,7 @@ in
             assert vm.asks("internet.test") == "router"
 
     with subtest("the log says what was refused"):
-        journal = host.succeed("journalctl -u 'berth-net@*'")
+        journal = host.succeed("journalctl -u 'roost-net@*'")
         for address, why in [
             ("192.168.1.2", "only the host reaches: the VM has reach lan"),
             ("192.168.1.1", "is in the local network of the host: the VM has reach internet"),
@@ -262,14 +262,14 @@ in
         host.succeed("echo nameserver 192.168.1.3 > /etc/new && mv /etc/new /etc/resolv.conf")
         # This one gets no answer, and its own connection ends.
         host.execute(stays.ssh("nslookup internet.test"), timeout=60)
-        host.wait_until_succeeds("journalctl -u 'berth-net@*' | grep 'has other resolvers now'")
+        host.wait_until_succeeds("journalctl -u 'roost-net@*' | grep 'has other resolvers now'")
         host.wait_until_succeeds(stays.ssh("nc internet.test ${toString port} < /dev/null | grep router"))
 
     with subtest("a VM reaches its host after its next start, if somebody said so"):
-        host.succeed(berth("vm", "set", "stays", "--reach", "all"))
+        host.succeed(roost("vm", "set", "stays", "--reach", "all"))
         assert stays.reaches().endswith("once it restarts"), stays.reaches()
         stays.hears([(HOST, "")])
-        host.succeed(berth("vm", "restart", "stays"), timeout=300)
+        host.succeed(roost("vm", "restart", "stays"), timeout=300)
         stays.comes_up()
         assert stays.reaches().endswith("and the host itself"), stays.reaches()
         stays.hears([(INTERNET + LAN, "router"), (HOST, "host"), (RESOLVER, "")])

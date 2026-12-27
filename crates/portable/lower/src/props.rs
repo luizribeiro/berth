@@ -5,22 +5,22 @@ use std::{
     net::{Ipv4Addr, SocketAddrV4},
 };
 
-use berth_caps::{Cap, CapSet, CpuFacts, HostFacts, Limits, Offer, PlatformFacts, Rejections};
-use berth_privd_proto::RenderedLaunch;
-use berth_spec::{
-    CpuModel, FirmwareKind, GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic,
-    ResolvedVmSpec, SEED_SERIAL,
-};
-use berth_types::{
-    Arch, DeviceSlot, Generation, GiB, ImageFormat, Mac, MiB, Millis, Name, Protocol, Reach,
-    RuntimeId, SemVer, Sha256, UnixMillis, VmId, VolumeId,
-};
 use proptest::{
     array::uniform10,
     collection::{btree_map, vec},
     option,
     prelude::*,
     sample::select,
+};
+use roost_caps::{Cap, CapSet, CpuFacts, HostFacts, Limits, Offer, PlatformFacts, Rejections};
+use roost_privd_proto::RenderedLaunch;
+use roost_spec::{
+    CpuModel, FirmwareKind, GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic,
+    ResolvedVmSpec, SEED_SERIAL,
+};
+use roost_types::{
+    Arch, DeviceSlot, Generation, GiB, ImageFormat, Mac, MiB, Millis, Name, Protocol, Reach,
+    RuntimeId, SemVer, Sha256, UnixMillis, VmId, VolumeId,
 };
 use uuid::Uuid;
 
@@ -407,7 +407,7 @@ struct Variation {
 /// field, so that a new one does not compile before somebody has decided what it changes.
 fn variations(spec: &ResolvedVmSpec, cpu: &CpuModel) -> Vec<Variation> {
     let ResolvedVmSpec {
-        // Only for people and for berth itself.
+        // Only for people and for roost itself.
         vm: _,
         name: _,
         generation: _,

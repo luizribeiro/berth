@@ -15,32 +15,32 @@ use std::{
 };
 
 use async_trait::async_trait;
-use berth_api::{
+use roost_api::{
     Applied, AuditRecord, CloneVm, CreateVm, Image, ImageSpec, ImageState, ImageStatus, Kind,
     LeaseReply, LeaseRequest, Metadata, OpState, Operation, PatchVm, Problem, ProblemCode,
     PutRequest, Quota, SelfInfo, SelfMetadata, SettleRequest, StoragePool, StoragePoolSpec,
     StoragePoolStatus, UnleaseRequest, Vm, VmCreated, Volume, VolumeSpec, VolumeStatus, find,
 };
-use berth_archive::pretend::Pretend;
-use berth_auth::{
+use roost_archive::pretend::Pretend;
+use roost_auth::{
     AccessRequest, AuthContext, BodyDigest, ChannelPrincipal, Demand, Lease, MAX_PROOF_LIFETIME,
     Permit, PolicyKind, Principal, Privilege, RequestProof, RequestTarget, Signed, Signer,
     SignerId, SoftwareKey, SystemAuthority, Target, Use, WorkloadId, authorize, headers_digest,
 };
-use berth_caps::{Cap, CapSet};
-use berth_fleet_core::{
+use roost_caps::{Cap, CapSet};
+use roost_fleet_core::{
     CallerEvidence, CommitReply, ImageFacts, ReserveReply, ReserveRequest, VmRecord,
 };
-use berth_host::{
+use roost_host::{
     FakeEffects, HostEffects,
     ctl::{FrameReader, FrameWriter, read_first, split},
 };
-use berth_hostfx::{Bundle, Paths, UnitKind, prepare_user, read_start};
-use berth_privd_proto::{
+use roost_hostfx::{Bundle, Paths, UnitKind, prepare_user, read_start};
+use roost_privd_proto::{
     ActiveState, AdmitImage, CoreRequest, HostMode, HostReply, HostRequest, HostResult, PoolId,
     StorageRequest, UnitVerb, VolumeOp, VolumeReply,
 };
-use berth_service::{
+use roost_service::{
     Admission, Backend, BoxRead, Clock, Deps, FleetService, GuestRefusals, ImageContent,
     ImageSource, ImportImage, KeptVolume, Late, NodeConfig, NodeIdentity, PlacementService,
     PowerOptions, PowerVerb, Services, StorageService, SystemClock, VmService, VolumeBase,
@@ -48,15 +48,15 @@ use berth_service::{
     projects::ProjectsAfterJoin,
     testing::{TestFleet, TestPlacement},
 };
-use berth_spec::{CloudInitSpec, GuestIdentity, ImageRef, VmPhase};
-use berth_store::{Expect, Record, Store, StoreError, Tx};
-use berth_transport::{BoxIo, MemoryTransport};
-use berth_types::{
+use roost_spec::{CloudInitSpec, GuestIdentity, ImageRef, VmPhase};
+use roost_store::{Expect, Record, Store, StoreError, Tx};
+use roost_transport::{BoxIo, MemoryTransport};
+use roost_types::{
     AgentHello, Arch, Blake3, Bytes64, Epoch, Generation, GiB, GuestMetadata, GuestReport,
     ImageFormat, Incarnation, Labels, Mac, MiB, Millis, Name, NicReport, NodeId, OperationId,
     RuntimeId, Sha256, UniqueName, UnixMillis, VmId, VmRef, VolumeId, VolumeRef,
 };
-use berth_vmm_proto::{
+use roost_vmm_proto::{
     ClientRole, CloseReason, EndpointHello, FromBackend, Hosting, PROTO, ToBackend, VmmEvent,
 };
 use serde::{Deserialize, Serialize};
@@ -95,7 +95,7 @@ impl Clock for TestClock {
     }
 }
 
-/// A host on which berthd can be cut off in the middle of a call.
+/// A host on which roostd can be cut off in the middle of a call.
 pub struct TestHost {
     pub fail_after_publish: AtomicBool,
     pub fake: FakeEffects,
@@ -105,7 +105,7 @@ pub struct TestHost {
     holds: Mutex<Vec<(Matcher, Arc<Gate>)>>,
     /// How often somebody asked which units run.
     looks: AtomicU64,
-    /// The runtime of another version of berth.
+    /// The runtime of another version of roost.
     update: Mutex<Option<RuntimeId>>,
     lacks: Mutex<CapSet>,
     pub free_per_pool: Mutex<Option<GiB>>,
@@ -190,7 +190,7 @@ impl TestHost {
         }
     }
 
-    /// The next berthd finds a host that lacks these.
+    /// The next roostd finds a host that lacks these.
     pub fn lack(&self, caps: impl Into<CapSet>) {
         *self.lacks.lock().unwrap() = caps.into();
     }
@@ -223,7 +223,7 @@ impl TestHost {
         }
     }
 
-    /// The next berthd has the guest agent and can install it.
+    /// The next roostd has the guest agent and can install it.
     pub fn has_guest_agent(&self) {
         *self.guest_agent.lock().unwrap() = Some("/agent".into());
     }
@@ -233,7 +233,7 @@ impl TestHost {
         self.ends_later.store(by.0, Ordering::SeqCst);
     }
 
-    /// The next berthd belongs to another version of berth.
+    /// The next roostd belongs to another version of roost.
     pub fn update(&self) {
         let paths = self.fake.paths();
         let current = Bundle::load(&paths.daemon().join("bundle.toml")).unwrap();
@@ -338,8 +338,8 @@ impl HostEffects for TestHost {
         let publishing = matches!(request, HostRequest::Core(CoreRequest::Apply { .. }));
         let mut reply = self.fake.call(request).await?;
         if publishing && self.fail_after_publish.swap(false, Ordering::Relaxed) {
-            return Err(berth_privd_proto::HostRefusal::new(
-                berth_privd_proto::RefusalKind::NoSpace,
+            return Err(roost_privd_proto::HostRefusal::new(
+                roost_privd_proto::RefusalKind::NoSpace,
                 "failed after publishing launch",
             ));
         }
@@ -375,7 +375,7 @@ impl HostEffects for TestHost {
         &self,
         args: &[&str],
         input: &[u8],
-    ) -> io::Result<berth_host::Zeroizing<Vec<u8>>> {
+    ) -> io::Result<roost_host::Zeroizing<Vec<u8>>> {
         self.fake.encrypt(args, input).await
     }
 
@@ -384,7 +384,7 @@ impl HostEffects for TestHost {
     }
 }
 
-/// What outlives berthd.
+/// What outlives roostd.
 pub struct World {
     _root: TempDir,
     pub host: Arc<TestHost>,
@@ -392,7 +392,7 @@ pub struct World {
     pub clock: Arc<TestClock>,
     pub storage: Arc<Storage>,
     pub workload: Arc<Workload>,
-    /// The file `node.toml`, for the next start of berthd.
+    /// The file `node.toml`, for the next start of roostd.
     pub config: NodeConfig,
     pub image_isolation: bool,
     key: Arc<SoftwareKey>,
@@ -446,7 +446,7 @@ impl World {
 
     fn with_arch(arch: Arch) -> Self {
         let root = tempfile::Builder::new()
-            .prefix("berth-test-")
+            .prefix("roost-test-")
             .tempdir_in("/tmp")
             .unwrap();
         let home = root.path().to_str().unwrap().to_owned();
@@ -506,7 +506,7 @@ impl World {
                 id: self.storage.node,
                 name: name("attic"),
                 signer: self.key.clone(),
-                transport_key: berth_transport_iroh::endpoint_key(&[7; 32]),
+                transport_key: roost_transport_iroh::endpoint_key(&[7; 32]),
             },
             config: Arc::new(self.config.clone()),
             backends: vec![Backend::Fake],
@@ -514,14 +514,14 @@ impl World {
         }
     }
 
-    /// Starts berthd. The one before ends with the runtime that it ran in.
+    /// Starts roostd. The one before ends with the runtime that it ran in.
     pub async fn boot(&self) -> Node {
         let deps = self.deps();
-        let own = berth_fleet::new(deps.clone()).await.unwrap();
+        let own = roost_fleet::new(deps.clone()).await.unwrap();
         self.start(deps, own.fleet, own.placement).await
     }
 
-    /// Starts berthd in a fleet whose projects the test decides.
+    /// Starts roostd in a fleet whose projects the test decides.
     pub async fn boot_in_fleet(&self) -> (Node, Arc<TestFleet>) {
         let deps = self.deps();
         let fleet = TestFleet::new(&deps);
@@ -536,7 +536,7 @@ impl World {
         placement: Arc<dyn PlacementService>,
     ) -> Node {
         let authority = SystemAuthority::for_wiring();
-        let node = berth_node::new(deps.clone(), authority, self.image_isolation)
+        let node = roost_node::new(deps.clone(), authority, self.image_isolation)
             .await
             .unwrap();
         deps.late.fill(Services {
@@ -544,8 +544,8 @@ impl World {
             admission: node.admission.clone(),
             placement,
             storage: self.storage.clone(),
-            access: berth_access::new(deps.clone()),
-            backups: berth_backup::new(deps.clone()),
+            access: roost_access::new(deps.clone()),
+            backups: roost_backup::new(deps.clone()),
             fleet,
             workload: self.workload.clone(),
             dialer: Arc::new(MemoryTransport::default()),
@@ -558,7 +558,7 @@ impl World {
         }
     }
 
-    /// Berthd lost its database.
+    /// Roostd lost its database.
     pub fn forget_records(&mut self) {
         self.store = Store::in_memory().unwrap();
     }
@@ -581,8 +581,8 @@ impl World {
     }
 }
 
-/// One life of berthd. Everything that it does ends with it.
-pub fn berthd<T>(life: impl Future<Output = T>) -> T {
+/// One life of roostd. Everything that it does ends with it.
+pub fn roostd<T>(life: impl Future<Output = T>) -> T {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -591,7 +591,7 @@ pub fn berthd<T>(life: impl Future<Output = T>) -> T {
     runtime.block_on(life)
 }
 
-/// Kills berthd before and after every call that `act` makes, and starts it again. Returns how
+/// Kills roostd before and after every call that `act` makes, and starts it again. Returns how
 /// often.
 pub fn killed_everywhere(
     world: impl Fn() -> World + Sync,
@@ -603,7 +603,7 @@ pub fn killed_everywhere(
     let sweep = |works| {
         for calls_before in 0.. {
             let world = world();
-            let vm = berthd(async {
+            let vm = roostd(async {
                 let node = world.boot().await;
                 let vm = prepare(&world, &node).await;
                 world.host.cut(Some(Cut {
@@ -620,7 +620,7 @@ pub fn killed_everywhere(
             let Some(vm) = vm else {
                 return calls_before;
             };
-            berthd(async { check(&world, &world.boot().await, vm).await });
+            roostd(async { check(&world, &world.boot().await, vm).await });
         }
         unreachable!()
     };
@@ -989,7 +989,7 @@ struct RawVm(Value);
 impl Record for RawVm {
     const KIND: &'static str = "vm";
     const SCHEMA: u16 = 10;
-    fn upgrade(from: u16, row: Value) -> Result<Value, berth_store::StoreError> {
+    fn upgrade(from: u16, row: Value) -> Result<Value, roost_store::StoreError> {
         assert_eq!(from, 9);
         Ok(row)
     }
@@ -1006,7 +1006,7 @@ struct RawOperation(Value);
 impl Record for RawOperation {
     const KIND: &'static str = "operation";
     const SCHEMA: u16 = 9;
-    fn upgrade(from: u16, row: Value) -> Result<Value, berth_store::StoreError> {
+    fn upgrade(from: u16, row: Value) -> Result<Value, roost_store::StoreError> {
         assert_eq!(from, 8);
         Ok(row)
     }
@@ -1074,7 +1074,7 @@ impl Storage {
             spec: StoragePoolSpec::default(),
             status: StoragePoolStatus {
                 node: self.node,
-                capabilities: [berth_types::StorageCapability::Snapshot].into(),
+                capabilities: [roost_types::StorageCapability::Snapshot].into(),
                 lacking: Default::default(),
                 total: 0,
                 used: 0,
@@ -1506,7 +1506,7 @@ impl Proxy {
         world: &World,
         vm: VmId,
         caps: CapSet,
-        proto: berth_vmm_proto::ProtoVersion,
+        proto: roost_vmm_proto::ProtoVersion,
     ) -> Self {
         loop {
             let (of, socket) = world.host.fake.accept_ctl().await.unwrap();

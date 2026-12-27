@@ -14,22 +14,22 @@ use std::{
 };
 
 use async_trait::async_trait;
-use berth_api::{ImageSettings, Problem, ProblemCode, PutRequest, Vm};
-use berth_auth::{
+use roost_api::{ImageSettings, Problem, ProblemCode, PutRequest, Vm};
+use roost_auth::{
     AccessRequest, AuthContext, GuestExposure, NodeFacts, Nodes, Permit, Policy, PolicyKind,
     PolicyObject, PolicySpec, Principal, Privilege, PrivilegeSet, ProjectSpec, ScopePath,
     SoftwareKey, Target, authorize, effective_on,
 };
-use berth_host::FakeEffects;
-use berth_hostfx::{Env, Paths};
-use berth_privd_proto::{HostMode, HostRefusal, HostRequest, PoolId, RefusalKind, StorageRequest};
-use berth_service::{
+use roost_host::FakeEffects;
+use roost_hostfx::{Env, Paths};
+use roost_privd_proto::{HostMode, HostRefusal, HostRequest, PoolId, RefusalKind, StorageRequest};
+use roost_service::{
     Backend, Clock, Deps, Growth, ImageContent, Late, NodeConfig, NodeIdentity, StorageService,
     WriteOptions, projects::project_named,
 };
-use berth_spec::{Asker, GuestIdentity, VmSpec, mint, resolve};
-use berth_store::Store;
-use berth_types::{
+use roost_spec::{Asker, GuestIdentity, VmSpec, mint, resolve};
+use roost_store::Store;
+use roost_types::{
     FleetId, Labels, Millis, Name, NodeId, ObjectId, Sha256, UniqueName, UnixMillis, VmId,
 };
 use serde_json::json;
@@ -56,7 +56,7 @@ fn identity() -> GuestIdentity {
 
 #[test]
 fn rows_of_every_version_can_be_read() {
-    berth_forms::check_rows!(
+    roost_forms::check_rows!(
         crate::volumes::VolumeRow,
         crate::pools::PoolRow,
         crate::images::ImageRow,
@@ -233,7 +233,7 @@ fn user(uid: u32) -> Principal {
 }
 
 fn permit(uid: u32, op: &'static str, target: &Target) -> Permit {
-    let spec = berth_api::OPS.iter().find(|spec| spec.id == op).unwrap();
+    let spec = roost_api::OPS.iter().find(|spec| spec.id == op).unwrap();
     let request = AccessRequest {
         op,
         privilege: spec.privilege.unwrap(),
@@ -339,7 +339,7 @@ impl Fixture {
 
     fn files(&self, part: &str) -> usize {
         let state = self.directory.path();
-        let pool = state.join("berth/test/pools/default");
+        let pool = state.join("roost/test/pools/default");
         let entries = pool.join(part).read_dir().unwrap();
         entries.count()
     }
@@ -358,7 +358,7 @@ impl Fixture {
             "status": {
                 "phase": "running", "desiredPower": "running",
                 "node": { "id": ME, "name": "attic" }, "observedGeneration": 1,
-                "incarnation": null, "lastStop": null, "agent": berth_api::AgentStatus::default(),
+                "incarnation": null, "lastStop": null, "agent": roost_api::AgentStatus::default(),
                 "forwards": [], "pendingRestart": [], "expiresAt": null, "lock": null,
                 "conditions": [], "missing": [], "userDataDigest": null, "abi": null,
             },

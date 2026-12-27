@@ -65,7 +65,7 @@ Removing `builder` from the file leaves the VM alone until you apply with `--pru
 | `deleteData` | Delete the VM and its new disks. |
 | `release` | Leave the VM under manual control. |
 
-Run the preview from the same account and computer. The CLI records VM and volume declarations under `$XDG_STATE_HOME/berth/apply` (usually `~/.local/state/berth/apply`), separately for each manager and fleet. On another computer, a missing record can leave the VM in place. For automation, use the same persistent [`--state-dir`](/docs/reference/cli/apply/) on every run.
+Run the preview from the same account and computer. The CLI records VM and volume declarations under `$XDG_STATE_HOME/roost/apply` (usually `~/.local/state/roost/apply`), separately for each manager and fleet. On another computer, a missing record can leave the VM in place. For automation, use the same persistent [`--state-dir`](/docs/reference/cli/apply/) on every run.
 
 Save a copy of `build.json`, then replace its contents with `{"vms": {}}` and preview the removal.
 

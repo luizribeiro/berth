@@ -1,0 +1,21 @@
+[Unit]
+Description=roost guest agent
+Documentation=https://github.com/luizribeiro/roost
+ConditionVirtualization=vm
+# It writes /etc/roost/agent.toml if it was told to. The agent waits for it as well, but cannot tell
+# a cloud-init that comes later from none.
+After=cloud-init.service cloud-init-network.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/roost-agent
+# The program that is installed now takes over once nobody uses this one.
+ExecReload=/bin/sh -c 'kill -HUP "$MAINPID"'
+Restart=always
+RestartSec=1
+# The host's commands run in this unit; one that eats all memory must not end the agent.
+OOMPolicy=continue
+TasksMax=infinity
+
+[Install]
+WantedBy=multi-user.target

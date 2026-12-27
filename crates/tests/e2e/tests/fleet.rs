@@ -9,30 +9,30 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use berth_api::{
+use roost_api::{
     AppendChange, AuditQuery, AuditRecord, CapacityOverride, ConsoleQuery, CreateInvite, CreateVm,
     DeleteVmQuery, ImagePath, ImportQuery, JoinFleet, List, ListQuery, NamePath, NoBody, NoPath,
     NoQuery, Node, NodePath, NodeSettings, NodeSpec, OpState, Operation, PowerQuery, Problem,
     ProblemCode, ProjectQuery, PutQuery, PutRequest, RosterHead, RosterPage, RosterSync,
     StreamChannel, Vm, VmCreated, VmPath, ops,
 };
-use berth_auth::{
+use roost_auth::{
     BodyDigest, ChannelPrincipal, Creator, KeyDirectory as _, NodeRef, OwnerChain, PolicyKind,
     RequestProof, RequestTarget, Signed, Signer as _, SignerId, SoftwareKey, UserSpec, WorkloadId,
     headers_digest,
 };
-use berth_client::{
+use roost_client::{
     Client, ClientError, ConnectOptions, Context, KeyKind, KeyRef, Upload, save_key,
 };
-use berth_e2e::{Instance, InstanceOptions, fixture};
-use berth_fleet_core::{
+use roost_e2e::{Instance, InstanceOptions, fixture};
+use roost_fleet_core::{
     InviteGrant, InviteKind, InviteToken, NodeAddr, Origin, Removed, Roster, RosterOp, SecretBytes,
     Tombstone,
 };
-use berth_spec::{PlacementTarget, VmPhase, VmSpec};
-use berth_transport::{ApiStream, DialError, NoHello};
-use berth_transport_iroh::{IrohConfig, IrohTransport, PathPolicy, endpoint_key};
-use berth_types::{
+use roost_spec::{PlacementTarget, VmPhase, VmSpec};
+use roost_transport::{ApiStream, DialError, NoHello};
+use roost_transport_iroh::{IrohConfig, IrohTransport, PathPolicy, endpoint_key};
+use roost_types::{
     Blake3, DeviceId, FleetId, ImageFormat, Incarnation, InviteId, Labels, MiB, Millis, Name,
     NodeId, UnixMillis, VmId, VmRef,
 };
@@ -100,7 +100,7 @@ struct Lab {
 }
 
 fn called(at: usize) -> String {
-    format!("berth-{}", at + 1)
+    format!("roost-{}", at + 1)
 }
 
 async fn start(at: usize, config: &str) -> Instance {
@@ -153,7 +153,7 @@ impl Lab {
             let fleet = client.call(&ops::FLEET_GET, NoPath {}, NoQuery {}, NoBody);
             ids.push(fleet.await.unwrap().node);
         }
-        let keys = TempDir::with_prefix("berth-test-").unwrap();
+        let keys = TempDir::with_prefix("roost-test-").unwrap();
         for n in [LAPTOP, PHONE] {
             save_key(&keys.path().join(n.to_string()), &key(n)).unwrap();
         }
@@ -460,7 +460,7 @@ async fn a_vm_goes_where_it_fits_and_answers_from_every_node() {
     });
     assert_eq!(on.await.unwrap(), lab.ids[1]);
     let on = placed(0, "named", |spec| {
-        spec.placement.target = PlacementTarget::Node(name("berth-3"));
+        spec.placement.target = PlacementTarget::Node(name("roost-3"));
     });
     assert_eq!(on.await.unwrap(), lab.ids[2]);
     let nowhere = placed(0, "nowhere", |spec| {
@@ -645,7 +645,7 @@ async fn a_real_guest_is_used_through_another_node() {
         "protected": false,
     }))
     .unwrap();
-    web.spec.placement.target = PlacementTarget::Node(name("berth-2"));
+    web.spec.placement.target = PlacementTarget::Node(name("roost-2"));
     let created = client.call(&ops::VM_CREATE, NoPath {}, NoQuery {}, web);
     let created = created.await.unwrap();
     assert_eq!(node_of(&created), there);
@@ -679,7 +679,7 @@ async fn an_invite_that_is_not_good_any_more_lets_nobody_in() {
     lab.join_with(1, used.clone()).await.unwrap();
     let (revoked, token) = lab.invite(HOUR).await;
     let alice = lab.alice(0).await;
-    let path = berth_api::InvitePath { invite: revoked };
+    let path = roost_api::InvitePath { invite: revoked };
     let gone = alice.call(&ops::INVITE_DELETE, path, NoQuery {}, NoBody);
     gone.await.unwrap();
     let (_, expired) = lab.invite(Millis(1500)).await;
@@ -717,7 +717,7 @@ async fn a_list_names_the_node_that_is_down() {
     let left = list(&alice).await;
     assert!(left.items.is_empty());
     let names: Vec<_> = left.unreachable.iter().map(|node| &node.name).collect();
-    assert_eq!(names, [&name("berth-3")]);
+    assert_eq!(names, [&name("roost-3")]);
     let away = show(&lab.alice(1).await, "web").await;
     let away = code(away);
     assert!(
@@ -821,9 +821,9 @@ async fn a_removed_node_is_a_stranger() {
     let mut lab = Lab::new(3).await;
     let alice = lab.alice(0).await;
     let path = NodePath {
-        node: NodeRef::Name(name("berth-3")),
+        node: NodeRef::Name(name("roost-3")),
     };
-    let query = berth_api::DeleteQuery::default();
+    let query = roost_api::DeleteQuery::default();
     let gone = alice.call(&ops::NODE_DELETE, path, query, NoBody).await;
     gone.unwrap();
     lab.agree(0..2).await;
@@ -875,7 +875,7 @@ async fn send(link: &IrohTransport, to: &NodeAddr, asked: &Asked) -> Result<(u16
         let connection = link.dialer().dial(to).await.map_err(|e| e.to_string())?;
         let mut io = connection.open().await.map_err(|e| e.to_string())?;
         let mut head = format!(
-            "{} {} HTTP/1.1\r\nhost: berth\r\nconnection: close\r\nberth-proof: {}\r\n",
+            "{} {} HTTP/1.1\r\nhost: roost\r\nconnection: close\r\nroost-proof: {}\r\n",
             asked.method,
             asked.path,
             asked.proof.to_token()
@@ -998,7 +998,7 @@ async fn a_hostile_member_gets_nothing_that_is_not_its_own() {
     lab.offer(0, 512).await;
     let alice = lab.alice(0).await;
     let mut web = vm("web", 1024);
-    web.spec.placement.target = PlacementTarget::Node(name("berth-2"));
+    web.spec.placement.target = PlacementTarget::Node(name("roost-2"));
     create(&alice, web).await.unwrap();
     let web = show(&alice, "web").await.unwrap();
     let web: VmId = web.metadata.id.parse().unwrap();
@@ -1051,7 +1051,7 @@ async fn a_hostile_member_gets_nothing_that_is_not_its_own() {
     for op in [
         RosterOp::SetNode {
             node: hostile.id,
-            name: name("berth-3"),
+            name: name("roost-3"),
             labels: Labels::default(),
             pools: [name("trusted")].into(),
             explicit_only: false,
@@ -1185,7 +1185,7 @@ async fn a_hostile_member_gets_nothing_that_is_not_its_own() {
     );
     let reserve = json!({
         "vm": request.id.unwrap(),
-        "create": berth_types::Bytes64(body),
+        "create": roost_types::Bytes64(body),
         "evidence": {
             "proof": place.proof,
             "headers": [["content-type", "application/json"]],

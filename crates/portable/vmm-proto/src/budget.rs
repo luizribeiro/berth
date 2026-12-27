@@ -1,4 +1,4 @@
-use berth_types::Millis;
+use roost_types::Millis;
 use serde::{Deserialize, Serialize};
 
 const REQUEST: u64 = 1000;
@@ -22,7 +22,7 @@ impl Default for GuestBudget {
     }
 }
 
-/// A token bucket and a count of running requests. The proxy keeps one per VM and berthd one per
+/// A token bucket and a count of running requests. The proxy keeps one per VM and roostd one per
 /// principal, because a compromised proxy would not count.
 #[derive(Clone, Debug)]
 pub struct BudgetMeter {

@@ -1,5 +1,5 @@
 [package]
-name = "berth-launch"
+name = "roost-launch"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,9 +9,9 @@ description = "Starts one VMM from its applied launch file, without privileges i
 
 [dependencies]
 anyhow.workspace = true
-berth-hostfx.workspace = true
-berth-privd-proto.workspace = true
-berth-types.workspace = true
+roost-hostfx.workspace = true
+roost-privd-proto.workspace = true
+roost-types.workspace = true
 rustix = { workspace = true, features = [
   "fs",
   "net",

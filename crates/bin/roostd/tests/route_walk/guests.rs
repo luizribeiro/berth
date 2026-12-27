@@ -1,0 +1,251 @@
+//! VMs that guests create, with the real count of what their grants have left.
+
+use std::time::Duration;
+
+use http::StatusCode;
+use roost_api::{List, PlanReply, Problem, ProblemCode, Verdict, Vm, VmCreated, ops};
+use roost_auth::{DenyCode, PolicySpec};
+use roost_service::FanoutReply;
+use roost_transport::PeerIdentity;
+use serde_json::{Value, json};
+use tokio::time::{Instant, sleep};
+
+use crate::world::{Answer, World, code, name, request, root};
+
+/// Fits the grant that [`granted`] makes.
+fn child(called: &str) -> Value {
+    json!({ "name": called, "project": "lab", "spec": {
+        "onExpire": "delete", "ttlSeconds": 60, "nics": {}, "cpu": { "vcpus": 1 }, "memory": { "mib": 128 },
+    } })
+}
+
+/// A VM that may have one child at a time.
+async fn granted(world: &World) -> PeerIdentity {
+    granted_on(world, json!("any")).await
+}
+
+async fn granted_on(world: &World, nodes: Value) -> PeerIdentity {
+    let web = world.vm("web").await;
+    grant(world, &web, nodes).await;
+    world.guest_is(&web).await
+}
+
+async fn grant(world: &World, to: &Vm, nodes: Value) {
+    let grant = json!({ "spec": {
+        "project": "lab", "bind": [to.metadata.id], "privileges": ["vm.create", "vm.delete"],
+        "ceilings": {
+            "maxVms": 1, "totalVcpus": 1, "totalMemory": 128, "vmVcpus": 1, "vmMemory": 128,
+            "maxTtlSeconds": 60, "maxDepth": 2, "nodes": nodes,
+        },
+    } });
+    let put = request("PUT", "/v1/access/grants/agents", &grant);
+    let put = world.send(root(), put).await;
+    assert!(put.status.is_success(), "{}", put.body);
+}
+
+async fn create(world: &World, guest: PeerIdentity, body: &Value) -> Answer {
+    world.send(guest, request("POST", "/v1/vms", body)).await
+}
+
+async fn created(world: &World, guest: PeerIdentity, called: &str) -> Vm {
+    let answer = create(world, guest, &child(called)).await;
+    assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+    let created: VmCreated = serde_json::from_value(answer.body).unwrap();
+    world.idle(&created.vm).await
+}
+
+async fn plans(world: &World) -> usize {
+    let records = world.audit().await;
+    let plan = ops::PLACEMENT_PLAN.spec.id;
+    records.iter().filter(|record| record.op == plan).count()
+}
+
+async fn refusals(world: &World) -> Vec<(String, DenyCode)> {
+    let records = world.audit().await.into_iter();
+    let denied = records.filter_map(|record| match record.verdict {
+        Verdict::Deny { code } => Some((record.op, code)),
+        _ => None,
+    });
+    denied.collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_creates_vms_until_its_grant_is_used_up() {
+    let world = World::with_ledger().await;
+    let guest = granted(&world).await;
+    let first = created(&world, guest, "first").await;
+    assert_eq!(first.metadata.name.as_str(), "first");
+
+    let mut large = child("large");
+    large["spec"]["cpu"]["vcpus"] = 2.into();
+    let mut heavy = child("heavy");
+    heavy["spec"]["cpu"]["weight"] = 101.into();
+    for (body, field) in [
+        (large, "vmVcpus"),
+        (heavy, "vmCpuWeight"),
+        (child("second"), "maxVms"),
+    ] {
+        let refused = create(&world, guest, &body).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+        let field = field.to_owned();
+        let code = DenyCode::CeilingExceeded { field };
+        let last = refusals(&world).await.pop();
+        assert_eq!(last, Some(("vm.create".to_owned(), code)));
+    }
+    let delete = format!("/v1/vms/{}?force=true", first.metadata.id);
+    let deleted = request("DELETE", &delete, &Value::Null);
+    let deleted = world.send(guest, deleted).await;
+    assert!(deleted.status.is_success(), "{}", deleted.body);
+    // The grant has room again once the VM is gone.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while create(&world, guest, &child("second")).await.status != StatusCode::ACCEPTED {
+        assert!(Instant::now() < deadline, "the capacity never came back");
+        sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// It would belong to the project and count against no grant, so a guest could fill the pool one VM
+/// after the other.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_cannot_leave_disks_behind() {
+    let world = World::with_ledger().await;
+    let guest = granted(&world).await;
+    let first = created(&world, guest, "first").await;
+    let path = format!("/v1/vms/{}?force=true&keepVolumes=true", first.metadata.id);
+    let refused = world.send(guest, request("DELETE", &path, &Value::Null));
+    assert_eq!(refused.await.status, StatusCode::FORBIDDEN);
+    let last = refusals(&world).await.pop();
+    assert_eq!(last, Some(("vm.delete".to_owned(), DenyCode::GuestNever)));
+    let records = world.audit().await.into_iter();
+    let deletions = records.filter(|record| record.op == "vm.delete");
+    assert_eq!(deletions.count(), 1, "nothing says that it was allowed");
+    // Whoever is no guest answers for the space.
+    let deleted = world.send(root(), request("DELETE", &path, &Value::Null));
+    assert!(deleted.await.status.is_success());
+}
+
+/// The VM would fit on another node as well, and nobody who only asks for one says where.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_gets_vms_where_its_grant_lets_it() {
+    let world = World::with_ledger().await;
+    let guest = granted_on(&world, json!("host")).await;
+    let mut plan = child("any");
+    plan.as_object_mut().unwrap().remove("name");
+    let planned = world.send(guest, request("POST", "/v1/placement/plan", &plan));
+    let planned = planned.await;
+    assert_eq!(planned.status, StatusCode::OK, "{}", planned.body);
+    let planned: PlanReply = serde_json::from_value(planned.body).unwrap();
+    let chosen: Vec<_> = (planned.decision.chosen.iter())
+        .map(|node| node.node)
+        .collect();
+    assert_eq!(chosen, [world.me()]);
+    assert!(planned.decision.rejected.is_empty());
+
+    let mut fussy = child("fussy");
+    fussy["spec"]["placement"] = json!({ "require": { "nodeLabels": { "disk": "tape" } } });
+    let refused = create(&world, guest, &fussy).await;
+    assert_eq!(code(&refused.body), Some(ProblemCode::NoCapacity));
+    // Nothing is held for a VM that fits nowhere, or the grant would be used up.
+    created(&world, guest, "first").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_hears_of_no_node_that_its_grant_does_not_name() {
+    let world = World::with_ledger().await;
+    let list = async |who| {
+        world.fleet.asked.lock().unwrap().clear();
+        world.fleet.replies.lock().unwrap().push(FanoutReply {
+            node: world.attic,
+            name: name("attic"),
+            reply: Err(Problem::new(ProblemCode::Unreachable, "no answer in time")),
+        });
+        let answer = world
+            .send(who, request("GET", "/v1/vms", &Value::Null))
+            .await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        let list: List<Vm> = serde_json::from_value(answer.body).unwrap();
+        world.fleet.replies.lock().unwrap().clear();
+        let asked = world.fleet.asked.lock().unwrap().len();
+        (asked, list.unreachable.len())
+    };
+    let web = world.vm("web").await;
+    let guest = world.guest_is(&web).await;
+    // It may have VMs elsewhere from the time when its grant named more nodes.
+    for (nodes, heard) in [
+        (json!("any"), 1),
+        (json!("host"), 0),
+        (json!({ "named": [] }), 0),
+    ] {
+        grant(&world, &web, nodes).await;
+        assert_eq!(list(guest).await, (1, heard));
+    }
+    assert_eq!(list(root()).await, (1, 1));
+    let delete = async || {
+        let delete = request("DELETE", "/v1/access/grants/agents", &Value::Null);
+        assert!(world.send(root(), delete).await.status.is_success());
+    };
+    delete().await;
+    assert_eq!(list(guest).await, (0, 0));
+    let nobody = "/v1/vms/01900000-0000-7000-8000-000000000000";
+    world.fleet.silent.send_replace(true);
+    let refused = world.send(guest, request("GET", nobody, &Value::Null));
+    assert_eq!(refused.await.status, StatusCode::FORBIDDEN);
+    world.fleet.silent.send_replace(false);
+}
+
+/// A VM that is refused for a limit takes nothing from the grant, which has room for one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_is_held_to_the_limits_whatever_its_grant_allows() {
+    let world = World::with_ledger().await;
+    let guest = granted(&world).await;
+    let short = json!({ "vm": { "ttlSeconds": 30 } });
+    for limits in [
+        json!({ "limits": short }),
+        json!({ "projectLimits": { "lab": short } }),
+    ] {
+        let limits = PolicySpec::Settings(serde_json::from_value(limits).unwrap());
+        world.fleet.put("fleet", &limits);
+        let refused = create(&world, guest, &child("first")).await;
+        assert_eq!(code(&refused.body), Some(ProblemCode::Unprocessable));
+        assert_eq!(refused.body["fields"][0]["path"], "ttlSeconds");
+    }
+    let mut fits = child("first");
+    fits["spec"]["ttlSeconds"] = 30.into();
+    let made = create(&world, guest, &fits).await;
+    assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
+}
+
+/// How full the nodes are is not for everybody who may talk to roost.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_node_is_asked_about_a_vm_that_a_grant_has_no_room_for() {
+    let world = World::with_ledger().await;
+    let guest = granted(&world).await;
+    let mut plan = child("any");
+    plan.as_object_mut().unwrap().remove("name");
+    let plan = async |guest| {
+        let plan = request("POST", "/v1/placement/plan", &plan);
+        world.send(guest, plan).await
+    };
+    // A plan takes nothing from the grant.
+    for _ in 0..3 {
+        let planned = plan(guest).await;
+        assert_eq!(planned.status, StatusCode::OK, "{}", planned.body);
+    }
+    let first = created(&world, guest, "first").await;
+    let asked = plans(&world).await;
+
+    let nobody_passed_on = world.guest_is(&first).await;
+    let refused = [(guest, "maxVms"), (nobody_passed_on, "passed no grant on")];
+    for (guest, why) in refused {
+        for answer in [
+            create(&world, guest, &child("second")).await,
+            plan(guest).await,
+        ] {
+            assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+            assert_eq!(code(&answer.body), Some(ProblemCode::Forbidden));
+            let detail = answer.body["detail"].as_str().unwrap();
+            assert!(detail.contains(why), "{detail}");
+        }
+    }
+    assert_eq!(plans(&world).await, asked);
+}

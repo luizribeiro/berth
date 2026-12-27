@@ -1,8 +1,8 @@
-# Usage: berth-seed apply | done
-# `apply` splits berth.seed into berthd's node.toml and the invite. `done` ends that for good, once
+# Usage: roost-seed apply | done
+# `apply` splits roost.seed into roostd's node.toml and the invite. `done` ends that for good, once
 # the node is in a fleet. No message quotes the seed, because an invite is a secret until it is used.
 refuse() {
-  echo "berth.seed is refused: $1" >&2
+  echo "roost.seed is refused: $1" >&2
   exit 1
 }
 
@@ -19,14 +19,14 @@ trap cleanup EXIT
 seed_on_medium() {
   local link
   mkdir --parents "$work/medium"
-  for link in /dev/disk/by-label/BERTH-SEED /dev/disk/by-partlabel/BERTH-SEED; do
+  for link in /dev/disk/by-label/ROOST-SEED /dev/disk/by-partlabel/ROOST-SEED; do
     [[ -b $link ]] || continue
     if ! mount --types vfat --options "$1,nosuid,nodev,noexec" "$link" "$work/medium"; then
       touch "$work/unreadable"
       continue
     fi
-    if [[ -f $work/medium/berth.seed ]]; then
-      echo "$work/medium/berth.seed"
+    if [[ -f $work/medium/roost.seed ]]; then
+      echo "$work/medium/roost.seed"
       return
     fi
     umount "$work/medium"
@@ -42,7 +42,7 @@ put() {
 
 apply() {
   local digest given reason
-  given=${CREDENTIALS_DIRECTORY:-/nonexistent}/berth.seed
+  given=${CREDENTIALS_DIRECTORY:-/nonexistent}/roost.seed
   if [[ ! -e $given ]]; then
     udevadm settle --timeout=10 || true
     # USB disks appear late.
@@ -52,24 +52,24 @@ apply() {
     done
     if [[ -z $given ]]; then
       if [[ -e $work/unreadable ]]; then
-        refuse "the medium BERTH-SEED has no FAT file system that can be read"
+        refuse "the medium ROOST-SEED has no FAT file system that can be read"
       fi
-      echo "there is no berth.seed"
+      echo "there is no roost.seed"
       return
     fi
   fi
 
-  # One byte more than it may have, so that berth-os can tell.
+  # One byte more than it may have, so that roost-os can tell.
   head --bytes=$((SEED_MAX + 1)) "$given" > "$work/seed"
 
   digest=$(sha256sum < "$work/seed")
   if [[ $digest == "$(cat "$SEED_STATE/digest" 2> /dev/null)" ]]; then
-    echo "berth.seed was applied before"
+    echo "roost.seed was applied before"
     return
   fi
 
   mkdir "$work/parts"
-  reason=$(berth-os seed "$work/seed" "$work/parts" 2>&1) || refuse "$reason"
+  reason=$(roost-os seed "$work/seed" "$work/parts" 2>&1) || refuse "$reason"
 
   install --directory --mode=0755 "$SEED_STATE"
   if [[ -e $work/parts/join-token ]]; then
@@ -81,19 +81,19 @@ apply() {
   # Last, because it says that the others are complete.
   echo "$digest" > "$work/parts/digest"
   put digest 0444
-  echo "applied berth.seed"
+  echo "applied roost.seed"
 }
 
 # Whoever decides about the fleet of the node decides about its system too. That is settled once and
-# here, and so is which node this is, because berthd must not be able to change it later. The seed is
+# here, and so is which node this is, because roostd must not be able to change it later. The seed is
 # not asked: a second one, right after the first start, can name other administrators, and the fleet
 # does not listen to it.
 trust() {
   install --directory "$work/parts"
   install --directory --mode=0755 "$SEED_STATE"
-  berth --output json fleet status | jq --raw-output '.authorities[].key' \
+  roost --output json fleet status | jq --raw-output '.authorities[].key' \
     | grep --extended-regexp --line-regexp '[A-Za-z0-9_-]{44}' > "$work/parts/keys"
-  berth --output json whoami | jq --raw-output .node > "$work/parts/node"
+  roost --output json whoami | jq --raw-output .node > "$work/parts/node"
   put node 0444
   put keys 0444
 }
@@ -104,13 +104,13 @@ finish() {
   trust
   touch "$SEED_CLAIMED"
   if ! given=$(seed_on_medium rw); then
-    said="there is no berth.seed on a medium that can be written"
+    said="there is no roost.seed on a medium that can be written"
   elif [[ $(sha256sum < "$given") != "$(cat "$SEED_STATE/digest" 2> /dev/null)" ]]; then
-    said="the berth.seed on the medium is another one"
+    said="the roost.seed on the medium is another one"
   elif shred --iterations=1 --zero --remove "$given" && sync --file-system "$work/medium"; then
-    said="erased berth.seed from the medium"
+    said="erased roost.seed from the medium"
   else
-    said="the medium cannot be written, so it still holds berth.seed"
+    said="the medium cannot be written, so it still holds roost.seed"
   fi
   # The unit drops what is less than a notice.
   echo "<5>$said"

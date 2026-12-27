@@ -1,12 +1,12 @@
 # The client can be installed without anything that runs VMs.
-{ pkgs, berth }:
+{ pkgs, roost }:
 let
-  client = berth.packages.roost;
+  client = roost.packages.roost;
   closure = pkgs.closureInfo { rootPaths = [ client ]; };
 in
-pkgs.runCommand "berth-client-closure" { } ''
+pkgs.runCommand "roost-client-closure" { } ''
   sed 's|^${builtins.storeDir}/[^-]*-||' ${closure}/store-paths > names
-  if grep -iE 'qemu|OVMF|edk2|berthd|berth-node|roostd|roost-node|passt|vhost-device|systemd' names; then
+  if grep -iE 'qemu|OVMF|edk2|roostd|roost-node|passt|vhost-device|systemd' names; then
     echo 'the client brings these along'
     exit 1
   fi
@@ -24,14 +24,8 @@ pkgs.runCommand "berth-client-closure" { } ''
     fi
     "$program" --version | grep -Fx "$name ${client.version}"
   done
-  for pair in "roost berth" "roostop berthtop"; do
-    read -r current legacy <<< "$pair"
-    test "${client}/bin/$current" -ef "${client}/bin/$legacy"
-  done
-  for cmd in roost berth; do
-    grep -Fq "complete -F _$cmd " "${client}/share/bash-completion/completions/$cmd.bash"
-    grep -Fq "complete -c $cmd " "${client}/share/fish/vendor_completions.d/$cmd.fish"
-    grep -Fxq "#compdef $cmd" "${client}/share/zsh/site-functions/_$cmd"
-  done
+  grep -Fq 'complete -F _roost ' "${client}/share/bash-completion/completions/roost.bash"
+  grep -Fq 'complete -c roost ' "${client}/share/fish/vendor_completions.d/roost.fish"
+  grep -Fxq '#compdef roost' "${client}/share/zsh/site-functions/_roost"
   echo "$size" > $out
 ''

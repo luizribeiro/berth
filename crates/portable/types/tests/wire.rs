@@ -1,9 +1,9 @@
-use berth_types::{
+use proptest::prelude::*;
+use roost_types::{
     Arch, Autostart, Blake3, Bytes64, DeviceSlot, FleetId, GiB, GuestMetadata, InstanceName,
     LabelKey, LabelValue, Labels, LoginName, Mac, MiB, Millis, Name, NodeId, ObjectId, ParseError,
     RuntimeId, SemVer, Sha256, UniqueName, UnixMillis, VmId, VmRef,
 };
-use proptest::prelude::*;
 use serde::{Serialize, de::DeserializeOwned};
 
 fn round_trips<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(
@@ -201,7 +201,7 @@ proptest! {
     }
 }
 
-berth_types::keyed_enum!(Verb {
+roost_types::keyed_enum!(Verb {
     Read => "vm.read",
     Delete => "vm.delete",
 });
@@ -214,7 +214,7 @@ fn keyed_enums_use_their_key_on_the_wire() {
     assert!(serde_json::from_str::<Verb>("\"Read\"").is_err());
 }
 
-berth_types::keyed_enum!(Phase {
+roost_types::keyed_enum!(Phase {
     Running => "running",
     Unknown => "unknown",
 } else Unknown);

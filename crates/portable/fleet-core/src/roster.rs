@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use berth_auth::{
+use roost_auth::{
     AuthContext, KeyDirectory, KeyRecord, Nodes, Policy, PolicyError, PublicKey, Signed, SignerId,
     VerifyError,
 };
-use berth_types::{Blake3, Epoch, FleetId, InviteId, Name, NodeId, UnixMillis};
+use roost_types::{Blake3, Epoch, FleetId, InviteId, Name, NodeId, UnixMillis};
 
 use crate::{
     Assurance, Authority, Change, Genesis, HelloAudience, HelloSigner, InviteGrant, InviteKind,
@@ -19,7 +19,7 @@ pub enum RosterError {
     #[error(transparent)]
     Signature(#[from] VerifyError),
     /// The node keeps what it has and enforces it, but takes no more changes.
-    #[error("the change needs a newer version of berth")]
+    #[error("the change needs a newer version of roost")]
     Outdated,
     #[error("the change belongs to another fleet")]
     WrongFleet,
@@ -181,7 +181,7 @@ impl Roster {
         }
     }
 
-    /// Everything [`berth_auth::authorize`] needs on this node.
+    /// Everything [`roost_auth::authorize`] needs on this node.
     pub fn auth(&self, me: NodeId, now: UnixMillis) -> AuthContext<'_> {
         AuthContext {
             fleet: self.fleet_id(),
@@ -288,7 +288,7 @@ impl Roster {
     /// Whether no clock that is about right can have dated a new change so. Everything after it gets
     /// the same date at least, and an invite that ends before that lets nobody in.
     pub fn is_postdated(&self, at: UnixMillis, now: UnixMillis) -> bool {
-        at > now.max(self.chain.latest).after(berth_auth::CLOCK_SKEW)
+        at > now.max(self.chain.latest).after(roost_auth::CLOCK_SKEW)
     }
 
     /// What the home node still has to sign so that every node learns of the burials from the chain.
@@ -383,7 +383,7 @@ impl Roster {
         if hello.endpoint != *endpoint || hello.audience != *audience {
             return Err(RosterError::NotAdmitted);
         }
-        let latest = now.after(MAX_HELLO_LIFETIME).after(berth_auth::CLOCK_SKEW);
+        let latest = now.after(MAX_HELLO_LIFETIME).after(roost_auth::CLOCK_SKEW);
         if hello.exp <= now || hello.exp > latest {
             return Err(RosterError::Signature(VerifyError::Expired));
         }
@@ -480,9 +480,9 @@ impl KeyDirectory for Roster {
 
 #[cfg(test)]
 mod tests {
-    use berth_auth::{PolicyKind, PolicySpec, UserSpec};
-    use berth_types::{DeviceId, Millis, TokenId};
     use proptest::prelude::*;
+    use roost_auth::{PolicyKind, PolicySpec, UserSpec};
+    use roost_types::{DeviceId, Millis, TokenId};
 
     use super::*;
     use crate::{

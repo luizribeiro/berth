@@ -13,7 +13,6 @@ mod validate;
 mod vm;
 
 pub use abi::{AbiPin, FirmwareAbi, GuestAbi, PciDevice};
-pub use berth_auth::DelegateSpec;
 pub use cpu::{CpuModel, CpuModelName};
 pub use in_force::{InForce, in_force};
 pub use limits::{
@@ -32,6 +31,7 @@ pub use resolved::{
     GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic, ResolvedVmSpec, SEED_SERIAL, mint,
     mint_copy, mint_with_cards,
 };
+pub use roost_auth::DelegateSpec;
 pub use validate::{FieldError, Issues, MAX_TTL_SECONDS, code, spec_hash, validate};
 use validate::{MIN_MEMORY, canonical_json};
 pub use vm::{

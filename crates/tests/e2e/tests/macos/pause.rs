@@ -27,7 +27,7 @@ fn guest_reboot(lab: &Lab, uid: &str, nonce: &str) {
         lab.cli(&["vm", "log", uid])["text"]
             .as_str()
             .unwrap()
-            .matches("BERTH READY")
+            .matches("ROOST READY")
             .count()
     };
     let before = boots();
@@ -87,7 +87,7 @@ fn exercise(backend: &str, efi: bool, legacy: bool) {
     if legacy {
         let bundle = fixture("old.toml").canonicalize().unwrap();
         lab.env
-            .insert("BERTH_BUNDLE".into(), bundle.to_str().unwrap().to_owned());
+            .insert("ROOST_BUNDLE".into(), bundle.to_str().unwrap().to_owned());
     }
     let up = || {
         lab.up(backend);

@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
-use berth_store::Record;
-use berth_types::{Name, SeriesId, Sha256, UniqueName, VmId};
+use roost_store::Record;
+use roost_types::{Name, SeriesId, Sha256, UniqueName, VmId};
 use serde::{Deserialize, Serialize};
 
 /// A directory that had backups. If it has none any more, its disk is not there.
@@ -79,6 +79,6 @@ mod tests {
 
     #[test]
     fn rows_of_every_version_can_be_read() {
-        berth_forms::check_rows!(RootRow, SeriesRow, NameRow);
+        roost_forms::check_rows!(RootRow, SeriesRow, NameRow);
     }
 }

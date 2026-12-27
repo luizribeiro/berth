@@ -1,14 +1,14 @@
 { self, ... }:
 {
-  flake.nixosModules = rec {
+  flake.nixosModules = {
     roost =
       { lib, pkgs, ... }:
       let
         packages = self.packages.${pkgs.stdenv.hostPlatform.system};
       in
       {
-        # The appliance can import this module even if the consumer imported the legacy name.
-        key = "berth#nixosModules.berth";
+        # Consumers can import both this module and the appliance, which also imports it.
+        key = "roost#nixosModules.roost";
         imports = [ ./module ];
         services.roost = {
           package = lib.mkDefault packages.roost-node-dist;
@@ -16,6 +16,5 @@
           bundle = lib.mkDefault packages.roost-bundle;
         };
       };
-    berth = roost;
   };
 }

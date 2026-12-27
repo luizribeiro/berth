@@ -1,5 +1,5 @@
-# Prints the udev rules that name the partitions of the node's own disk, /dev/disk/by-berth/var and
-# /dev/disk/by-berth/esp. Labels are no help, because another disk can have the same ones. The node's
+# Prints the udev rules that name the partitions of the node's own disk, /dev/disk/by-roost/var and
+# /dev/disk/by-roost/esp. Labels are no help, because another disk can have the same ones. The node's
 # own disk is the one that the system comes from, which dm-verity has checked.
 blocks=$SYS/class/block
 
@@ -60,6 +60,6 @@ for at in "$blocks"/dm-*; do
 done
 [[ $disk ]] || refuse "nobody can say which disk the system is on"
 
-var=$(labelled berth-var)
-esp=$(labelled berth-esp)
-printf 'SUBSYSTEM=="block", KERNEL=="%s", SYMLINK+="disk/by-berth/%s"\n' "$var" var "$esp" esp
+var=$(labelled roost-var)
+esp=$(labelled roost-esp)
+printf 'SUBSYSTEM=="block", KERNEL=="%s", SYMLINK+="disk/by-roost/%s"\n' "$var" var "$esp" esp

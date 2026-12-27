@@ -1,17 +1,17 @@
 # Test NoCloud on an offline ARM64 Linux guest
 
 This opt-in test boots a disposable Alpine 3.25.1 EFI guest twice through
-the Apple Silicon user node on each selected backend. Berth supplies a
+the Apple Silicon user node on each selected backend. Roost supplies a
 separate read-only `cidata` disk on each boot. The guest runs cloud-init
 26.2.1 with only loopback networking.
 
 ## Prepare the host
 
 Follow [Build a user node](macos-lab.md#build-a-user-node) from the repository
-root. Keep `BERTH_BUNDLE` pointing to a private bundle with the VZ helper
+root. Keep `ROOST_BUNDLE` pointing to a private bundle with the VZ helper
 and proxy. Check that its signed helper reports `efi` and `seed` as true
 when invoked with `probe`. Use the same logged-in development shell with
-`BERTH_BIN_DIR` and `BERTH_FIXTURES` set to the absolute paths prepared
+`ROOST_BIN_DIR` and `ROOST_FIXTURES` set to the absolute paths prepared
 in that guide. For QEMU/HVF, follow
 [Test both EFI backends](macos-lab.md#test-both-efi-backends) to add `qemu`,
 `ovmf-code` and `ovmf-vars` to a fresh bundle. Only the bundle is needed
@@ -45,7 +45,7 @@ v3.25 aarch64 repositories into temporary storage on the host.
 
 ```sh
 umask 077
-scripts/macos/fixtures/cloud-init/build "$BERTH_FIXTURES/cloud.raw" "$inputs" --fetch
+scripts/macos/fixtures/cloud-init/build "$ROOST_FIXTURES/cloud.raw" "$inputs" --fetch
 just e2e macos cloud_init::vz_efi
 just e2e macos cloud_init::hvf_efi
 ```
@@ -57,7 +57,7 @@ for the available backends.
 ```sh
 nix shell --offline --option builders '' --option post-build-hook '' --no-write-lock-file \
   nixpkgs#{coreutils,gnutar,cpio,gzip,mtools,squashfsTools,gptfdisk,e2fsprogs} \
-  -c scripts/macos/fixtures/cloud-init/build "$BERTH_FIXTURES/cloud.raw" "$inputs" "$apks"
+  -c scripts/macos/fixtures/cloud-init/build "$ROOST_FIXTURES/cloud.raw" "$inputs" "$apks"
 ```
 
 The build refuses to overwrite an image. It checks each APK against its
@@ -81,7 +81,7 @@ The [Rust cases](../../crates/tests/e2e/tests/macos/cloud_init.rs)
 check for distinct incarnation IDs, a stable VM ID and hostname and
 `GUEST_END=0` on both boots. The first boot must report `PREVIOUS_DATA=fresh`.
 The second must report the random file contents from the first boot before
-cloud-init runs again. Both boots must see `berth-seed` read-only,
+cloud-init runs again. Both boots must see `roost-seed` read-only,
 `DataSourceNoCloud [seed=/dev/vdb]`, the VM ID as the NoCloud instance ID,
 the requested hostname and the file written by `userData`, with no
 cloud-init errors.

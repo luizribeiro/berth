@@ -1,17 +1,17 @@
 # What only tests may do is not in the programs that people run.
-{ pkgs, berth }:
-pkgs.runCommand "berth-release-binaries"
+{ pkgs, roost }:
+pkgs.runCommand "roost-release-binaries"
   {
     # It knows both words, or the search would find nothing whatever it looked at.
-    forTests = berth.packages.berth-failpoints;
+    forTests = roost.packages.roost-failpoints;
     programs = [
-      berth.packages.berth
-      berth.packages.berth-agent
-      berth.packages.berth-node
+      roost.packages.roost
+      roost.packages.roost-agent
+      roost.packages.roost-node
     ];
   }
   ''
-    for word in BERTH_FAILPOINTS BERTH_CLOCK_OFFSET_MS; do
+    for word in ROOST_FAILPOINTS ROOST_CLOCK_OFFSET_MS; do
       grep --recursive --quiet --binary-files=text "$word" "$forTests"
       code=0
       grep --recursive --files-with-matches --binary-files=text "$word" $programs || code=$?

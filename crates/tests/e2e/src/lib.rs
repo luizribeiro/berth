@@ -20,7 +20,7 @@ pub async fn check_guest_copy(
     let dir = tempfile::tempdir()?;
     let source = dir.path().join("source");
     let copy = dir.path().join("copy");
-    let file = "/tmp/berth-roundtrip.bin";
+    let file = "/tmp/roost-roundtrip.bin";
     let remote = format!("{vm}:{file}");
     // Cross stream frame boundaries with binary data and a short final write.
     let mut bytes: Vec<_> = (0..32_768u32).flat_map(u32::to_le_bytes).collect();
@@ -45,7 +45,7 @@ pub async fn check_guest_copy(
     Ok(())
 }
 
-pub fn assert_vm_identity(original: &berth_api::Vm, current: &berth_api::Vm) {
+pub fn assert_vm_identity(original: &roost_api::Vm, current: &roost_api::Vm) {
     assert_eq!(current.metadata.id, original.metadata.id);
     assert_eq!(current.metadata.project_id, original.metadata.project_id);
     assert_eq!(current.metadata.owner, original.metadata.owner);

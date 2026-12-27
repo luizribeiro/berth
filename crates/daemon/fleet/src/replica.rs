@@ -11,11 +11,11 @@ use std::{
     },
 };
 
-use berth_api::{NodeSettings, Problem};
-use berth_auth::{Nodes, Policy, Signed};
-use berth_fleet_core::{ChainStore, Roster, RosterError};
-use berth_service::{Clock, Deps};
-use berth_store::{Store, StoreError, Tx};
+use roost_api::{NodeSettings, Problem};
+use roost_auth::{Nodes, Policy, Signed};
+use roost_fleet_core::{ChainStore, Roster, RosterError};
+use roost_service::{Clock, Deps};
+use roost_store::{Store, StoreError, Tx};
 use tokio::sync::{Mutex, watch};
 
 use crate::{
@@ -30,7 +30,7 @@ pub struct Live {
     pub chain: ChainStore,
     pub roster: Arc<Roster>,
     pub facts: Arc<Nodes>,
-    /// Another node has a change that this version of berth cannot read.
+    /// Another node has a change that this version of roost cannot read.
     pub outdated: bool,
     history: OnceLock<History>,
 }
@@ -83,7 +83,7 @@ impl Replica {
                     .roster()
                     .fleet_id();
                 let high = match read_high(&high).map_err(|error| cannot("read", &high, &error))? {
-                    // The last join was stored, and berthd stopped before it could note that.
+                    // The last join was stored, and roostd stopped before it could note that.
                     Some(high) if high.fleet != fleet && stored.former.contains(&high.fleet) => {
                         None
                     }
@@ -202,7 +202,7 @@ impl Replica {
             .map_err(|_| internal("the move to another fleet panicked"))?
     }
 
-    /// What the end of berthd does: nothing is written after it.
+    /// What the end of roostd does: nothing is written after it.
     #[cfg(test)]
     pub async fn stop(&self) {
         std::mem::forget(self.writing.lock().await);

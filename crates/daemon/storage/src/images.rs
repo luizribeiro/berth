@@ -8,16 +8,16 @@ use std::{
     sync::Arc,
 };
 
-use berth_api::{
+use roost_api::{
     Applied, Image, ImageSpec, ImageState, ImageStatus, Kind, Problem, ProblemCode, PutRequest, Vm,
 };
-use berth_auth::{Permit, Principal, Privilege, Target};
-use berth_fleet_core::ImageFacts;
-use berth_privd_proto::{AdmitImage, PoolId, StorageRequest};
-use berth_service::{About, BoxRead, ImageContent, ImageSource, ImportImage, WriteOptions};
-use berth_spec::{DiskSource, ImageRef, code};
-use berth_store::{Expect, Record, StoreError, Tx, Versioned};
-use berth_types::{Arch, ImageFormat, Labels, Name, NodeId, Sha256, UnixMillis, VmId};
+use roost_auth::{Permit, Principal, Privilege, Target};
+use roost_fleet_core::ImageFacts;
+use roost_privd_proto::{AdmitImage, PoolId, StorageRequest};
+use roost_service::{About, BoxRead, ImageContent, ImageSource, ImportImage, WriteOptions};
+use roost_spec::{DiskSource, ImageRef, code};
+use roost_store::{Expect, Record, StoreError, Tx, Versioned};
+use roost_types::{Arch, ImageFormat, Labels, Name, NodeId, Sha256, UnixMillis, VmId};
 use rustix::fs::OFlags;
 use serde::{Deserialize, Serialize};
 use tokio::{io::AsyncReadExt, time::timeout};
@@ -516,10 +516,10 @@ impl Storage {
     pub async fn convert_image(
         &self,
         name: &Name,
-        request: berth_api::ConvertImage,
+        request: roost_api::ConvertImage,
         options: WriteOptions,
     ) -> Result<Image, Problem> {
-        let berth_api::ConvertImage {
+        let roost_api::ConvertImage {
             source,
             sha256,
             format,

@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
-use berth_auth::{OwnerChain, Signed, SignedPayload, VerifyError};
-use berth_types::{Blake3, Epoch, NodeId, ReservationId, UnixMillis, VmId};
+use roost_auth::{OwnerChain, Signed, SignedPayload, VerifyError};
+use roost_types::{Blake3, Epoch, NodeId, ReservationId, UnixMillis, VmId};
 
 use crate::{HandOver, Roster, VmRecord};
 
@@ -96,7 +96,7 @@ impl MoveReservation {
             .ok_or(VerifyError::Mismatch("the next VM epoch"))?;
         let content = Blake3::of(
             &[
-                b"berth/move/v1\0".as_slice(),
+                b"roost/move/v1\0".as_slice(),
                 source.digest().as_bytes(),
                 self.id.as_uuid().as_bytes(),
                 self.content.as_bytes(),

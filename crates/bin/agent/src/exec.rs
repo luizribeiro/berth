@@ -12,11 +12,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use berth_agent_proto::{
+use nix::unistd::{Gid, Uid, User, getgrouplist};
+use roost_agent_proto::{
     AgentError, AgentErrorCode, ExecRequest, FrameKind, PtySize, StreamControl, encode,
     encode_message,
 };
-use nix::unistd::{Gid, Uid, User, getgrouplist};
 use rustix::{
     pipe::fcntl_getpipe_size,
     process::{Pid, Signal, chdir, ioctl_tiocsctty, kill_process_group, setsid},

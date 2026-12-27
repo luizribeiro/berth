@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use berth_types::UnixMillis;
+use roost_types::UnixMillis;
 use serde::Serialize;
 
 /// Strangers cause these lines, so they may neither fill the disk nor hide each other for long.
@@ -23,7 +23,7 @@ struct Line<'a> {
     skipped: u32,
 }
 
-/// The file that berthd copies into its audit log.
+/// The file that roostd copies into its audit log.
 #[derive(Debug)]
 pub(crate) struct Refusals(Mutex<State>);
 
@@ -37,7 +37,7 @@ struct State {
 
 impl Refusals {
     pub(crate) fn open(path: &Path) -> io::Result<Self> {
-        // The directory belongs to berthd, which creates the file for a relay of another user.
+        // The directory belongs to roostd, which creates the file for a relay of another user.
         let file = OpenOptions::new().append(true).create(true).open(path)?;
         Ok(Self(Mutex::new(State {
             file,

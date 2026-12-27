@@ -2,18 +2,18 @@
 
 use std::os::unix::fs::MetadataExt;
 
-use berth_api::{
+use roost_api::{
     Applied, EventAction, Kind, Problem, PutRequest, Vm, Volume, VolumeSpec, VolumeStatus,
 };
-use berth_auth::{OwnerChain, Permit, Target};
-use berth_privd_proto::{PoolId, VolumeOp};
-use berth_service::{
+use roost_auth::{OwnerChain, Permit, Target};
+use roost_privd_proto::{PoolId, VolumeOp};
+use roost_service::{
     About, Growth, KeptVolume, VolumeBase, WriteOptions,
     projects::{check_project, project_named},
 };
-use berth_spec::{DiskSource, GuestIdentity, code};
-use berth_store::{Expect, Record, StoreError, Tx, Versioned};
-use berth_types::{
+use roost_spec::{DiskSource, GuestIdentity, code};
+use roost_store::{Expect, Record, StoreError, Tx, Versioned};
+use roost_types::{
     Generation, GiB, ImageFormat, Labels, Name, Sha256, UniqueName, VmId, VolumeId, VolumeRef,
 };
 use serde::{Deserialize, Serialize};
@@ -130,7 +130,7 @@ impl Storage {
         let row = &stored.record;
         let path = PoolId(row.spec.storage.clone());
         let path = self.deps.host.paths().volume(&path, &row.id);
-        // In system mode berthd may not look into the directory of the volumes, so it can only say
+        // In system mode roostd may not look into the directory of the volumes, so it can only say
         // how large the volume may become.
         let allocated = match path.metadata() {
             Ok(file) => file.blocks() * 512,

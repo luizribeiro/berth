@@ -3,9 +3,9 @@ use std::{
     sync::Arc,
 };
 
-use berth_auth::{Signed, SignedPayload};
-use berth_spec::{FieldError, PlacementSpec};
-use berth_types::{Blake3, Bytes64, Epoch, FleetId, Manager, Millis, NodeId, ReservationId, VmId};
+use roost_auth::{Signed, SignedPayload};
+use roost_spec::{FieldError, PlacementSpec};
+use roost_types::{Blake3, Bytes64, Epoch, FleetId, Manager, Millis, NodeId, ReservationId, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -51,7 +51,7 @@ pub struct ReserveRequest {
     /// The exact body of the create request, which the evidence covers.
     pub create: Bytes64,
     pub evidence: CallerEvidence,
-    /// The value of the `Berth-Manager` header, which the evidence covers.
+    /// The value of the `Roost-Manager` header, which the evidence covers.
     #[serde(default)]
     pub manager: Option<Manager>,
 }
@@ -73,7 +73,7 @@ pub struct Reservation {
 }
 
 impl SignedPayload for Reservation {
-    const DOMAIN: &'static str = "berth/reservation/v1";
+    const DOMAIN: &'static str = "roost/reservation/v1";
     const MAX_LEN: usize = 1 << 10;
 }
 
@@ -640,8 +640,8 @@ impl Issued for VmRecord {
 mod tests {
     use std::sync::LazyLock;
 
-    use berth_caps::Needs;
     use proptest::prelude::*;
+    use roost_caps::Needs;
 
     use super::*;
     use crate::{
@@ -670,10 +670,10 @@ mod tests {
                 capacity: vcpus(1),
                 images: [].into(),
                 storage: [].into(),
-                size: berth_spec::VmSize {
+                size: roost_spec::VmSize {
                     vcpus: 1,
                     cpu_weight: 100,
-                    memory: berth_types::MiB(0),
+                    memory: roost_types::MiB(0),
                     disk: None,
                     ttl_seconds: None,
                     agent: None,
@@ -900,11 +900,11 @@ mod tests {
         for (facts_json, reason) in [
             (
                 r#"{"version":"9.0.0","free":"plenty"}"#,
-                "runs berth 9.0.0, and this release of berth cannot read what the node can do",
+                "runs roost 9.0.0, and this release of roost cannot read what the node can do",
             ),
             (
                 "\u{1}",
-                "this release of berth cannot read what the node can do",
+                "this release of roost cannot read what the node can do",
             ),
         ] {
             let advert = NodeAdvert {

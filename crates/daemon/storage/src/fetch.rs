@@ -1,4 +1,4 @@
-//! Downloads for users, who must not reach through berthd what they cannot reach themselves.
+//! Downloads for users, who must not reach through roostd what they cannot reach themselves.
 
 use std::{
     collections::BTreeSet,
@@ -9,13 +9,13 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{Problem, ProblemCode};
 use reqwest::{
     Certificate, Client, ClientBuilder, Response, Url,
     dns::{Addrs, Name, Resolve, Resolving},
     header::LOCATION,
     redirect::Policy,
 };
+use roost_api::{Problem, ProblemCode};
 
 use crate::{
     addresses::{Nearby, is_public},
@@ -113,7 +113,7 @@ impl Fetcher {
                 .tls_certs_merge(roots.iter().cloned())
                 .connect_timeout(CONNECT)
                 .read_timeout(STALLED)
-                .user_agent(concat!("berth/", env!("CARGO_PKG_VERSION")))
+                .user_agent(concat!("roost/", env!("CARGO_PKG_VERSION")))
                 .build()
                 .map_err(|error| {
                     let reasons = reasons(&error);

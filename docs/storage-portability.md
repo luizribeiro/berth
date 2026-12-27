@@ -83,7 +83,7 @@ filesystem can still need an explicit expansion inside the guest.
 On Linux with Python 3 and `qemu-img`, run the following from a checkout.
 
 ```sh
-cargo build -p berth -p berthd
+cargo build -p roost -p roostd
 scripts/test-storage-interop
 ```
 

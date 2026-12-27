@@ -14,7 +14,7 @@ from vz_probe import FIXTURES, HELPER, expect, guest, refused
 
 def fixture(args, root):
     initrd = root / "initrd"
-    env = dict(os.environ, ROOST_GUEST_AGENT="", BERTH_GUEST_AGENT="", ZIG_GLOBAL_CACHE_DIR=str(root / "global"),
+    env = dict(os.environ, ROOST_GUEST_AGENT="", ZIG_GLOBAL_CACHE_DIR=str(root / "global"),
                ZIG_LOCAL_CACHE_DIR=str(root / "cache"))
     subprocess.run([FIXTURES / "initrd", args.busybox, initrd], env=env, check=True)
     subprocess.run([
@@ -29,7 +29,7 @@ def fixture(args, root):
 
 def boot(command, enabled):
     with guest(command) as (console, child):
-        expect(console, b"BERTH READY arch=aarch64 serial=none mac=none ip=none")
+        expect(console, b"ROOST READY arch=aarch64 serial=none mac=none ip=none")
         if enabled:
             console.sendall(b"test -c /dev/kvm && /kvm-proof && echo INNER-OK || echo INNER-FAIL\n")
             result = expect(console, rb"KVM-PASS arm64 MMIO 42\r?\nINNER-OK|INNER-FAIL")
@@ -41,7 +41,7 @@ def boot(command, enabled):
             expect(console, rb"(?s).*DIAGNOSTICS-DONE")
             raise RuntimeError(f"unexpected KVM result with nested={enabled}")
         child.send_signal(signal.SIGUSR1)
-        expect(console, b"BERTH POWER BUTTON")
+        expect(console, b"ROOST POWER BUTTON")
 
 
 def test(args, root):

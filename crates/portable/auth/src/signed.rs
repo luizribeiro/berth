@@ -1,7 +1,7 @@
 use std::{fmt, marker::PhantomData, ops::Deref, str::FromStr};
 
-use berth_types::Blake3;
 use data_encoding::BASE64URL_NOPAD;
+use roost_types::Blake3;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::DeserializeOwned};
 
@@ -20,7 +20,7 @@ pub enum VerifyError {
     #[error("the signed message is too large")]
     TooLarge,
     /// The signature holds, so the signer probably runs a newer version.
-    #[error("the signed message cannot be read by this version of berth")]
+    #[error("the signed message cannot be read by this version of roost")]
     Undecodable,
     #[error("the signature does not match")]
     BadSignature,
@@ -259,7 +259,7 @@ mod tests {
     }
 
     impl SignedPayload for Note {
-        const DOMAIN: &'static str = "berth/test/v1";
+        const DOMAIN: &'static str = "roost/test/v1";
         const MAX_LEN: usize = 64;
     }
 
@@ -267,7 +267,7 @@ mod tests {
     struct OtherNote(Note);
 
     impl SignedPayload for OtherNote {
-        const DOMAIN: &'static str = "berth/other/v1";
+        const DOMAIN: &'static str = "roost/other/v1";
         const MAX_LEN: usize = 64;
     }
 

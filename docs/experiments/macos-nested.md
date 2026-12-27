@@ -1,7 +1,7 @@
 # Nested ARM64 Linux on Apple Silicon
 
 Nesting is off by default. Request it when creating a VM with
-`berth vm create NAME --nested` or `cpu.nested = true`. The choice is
+`roost vm create NAME --nested` or `cpu.nested = true`. The choice is
 part of the guest ABI. An explicit request needs a node offering
 `cpu.nested`. The `arm64-linux-v1` portable profile requires nesting off.
 
@@ -10,10 +10,10 @@ part of the guest ABI. An explicit request needs a node offering
   requires Swift 6 or newer and checks the SDK selected by its build hooks.
   Both helpers target macOS 13. At runtime, nesting requires macOS 15 or
   later and a positive `VZGenericPlatformConfiguration.isNestedVirtualizationSupported`.
-  A helper built without `BERTH_VZ_NESTED` reports `nested: false`.
+  A helper built without `ROOST_VZ_NESTED` reports `nested: false`.
   An omitted field also means unsupported. The helper rejects an unavailable
   `run --nested` before creating a machine identity.
-* **QEMU/HVF** uses EFI. Berth probes the selected QEMU with HVF and
+* **QEMU/HVF** uses EFI. Roost probes the selected QEMU with HVF and
   `virtualization=on,gic-version=3` separately from the ordinary boot
   configuration. The node offers nesting only if this EL2 probe succeeds.
   Firmware and guest support still matter.
@@ -21,8 +21,8 @@ part of the guest ABI. An explicit request needs a node offering
 ## Build the disposable guest
 
 Run from this checkout in a user login session. Use the local
-[Darwin node build](macos-lab.md#build-a-user-node) for `berth`, `berthd`
-and `berth-vmm-proxy`. Keep `BERTH_BIN_DIR` and `BERTH_FIXTURES` set to
+[Darwin node build](macos-lab.md#build-a-user-node) for `roost`, `roostd`
+and `roost-vmm-proxy`. Keep `ROOST_BIN_DIR` and `ROOST_FIXTURES` set to
 the trusted absolute paths from that guide. Run these commands in the
 same development shell. They need Python 3.9+, Zig, an uncompressed ARM64 kernel with KVM built
 in, and static ARM64 BusyBox with `taskset`. These inputs worked on ferrum.
@@ -35,10 +35,10 @@ work=$(mktemp -d "$PWD/target/nested.XXXXXXXX")
 kernel=/nix/store/7fpxjsg1qa5sw9xcghvyh3wwklv48yy1-linux-6.12.49/Image
 busybox=/nix/store/28nzi2v91ncawdkjvi3n5cxkr5h56y20-busybox-static-aarch64-unknown-linux-musl-1.37.0/bin/busybox
 zig=/nix/store/3q4mq52v6s59n82npsdhn9icm99arkc3-zig-0.16.0/bin/zig
-scripts/build-vz "$work/berth-vz"
-"$work/berth-vz" probe
+scripts/build-vz "$work/roost-vz"
+"$work/roost-vz" probe
 scripts/macos/probes/test-vz-nested "$kernel" "$busybox" --zig "$zig" \
-  --helper "$work/berth-vz" --write-initrd "$work/inner.cpio"
+  --helper "$work/roost-vz" --write-initrd "$work/inner.cpio"
 ```
 
 This first test boots Linux without a disk or NIC three times under
@@ -48,7 +48,7 @@ For an older helper that reports no nesting, use `--expect-unsupported`
 on this command. It checks for explicit refusal before and after the
 first default boot and verifies that the existing identity stays intact.
 
-## Run through Berth and launchd
+## Run through Roost and launchd
 
 Use the same shell. The first four bundle entries suffice for direct VZ.
 The tests create separate user instances in temporary directories. They
@@ -56,10 +56,10 @@ start and remove their own launchd jobs and attach no NIC. The generated
 bundle and fixtures stay under `$work` so the next steps can reuse them.
 
 ```sh
-export BERTH_BUNDLE="$work/direct.toml"
-cat >"$BERTH_BUNDLE" <<EOF
-vz = "$work/berth-vz"
-vmm-proxy = "$BERTH_BIN_DIR/berth-vmm-proxy"
+export ROOST_BUNDLE="$work/direct.toml"
+cat >"$ROOST_BUNDLE" <<EOF
+vz = "$work/roost-vz"
+vmm-proxy = "$ROOST_BIN_DIR/roost-vmm-proxy"
 kernel = "$kernel"
 initrd = "$work/inner.cpio"
 EOF
@@ -82,10 +82,10 @@ codesign --verify --strict "$qemu/bin/qemu-system-aarch64"
 codesign -d --entitlements - "$qemu/bin/qemu-system-aarch64"
 PATH="$mtools:$PATH" scripts/macos/fixtures/nested/efi-fixture "$kernel" "$work/inner.cpio" \
   "$bootloader" "$qemu/share/qemu/edk2-arm-vars.fd" "$work/efi"
-cp "$work/efi/guest.raw" "$BERTH_FIXTURES/nested.raw"
-export BERTH_BUNDLE="$BERTH_FIXTURES/nested.toml"
-cp "$work/direct.toml" "$BERTH_BUNDLE"
-cat >>"$BERTH_BUNDLE" <<EOF
+cp "$work/efi/guest.raw" "$ROOST_FIXTURES/nested.raw"
+export ROOST_BUNDLE="$ROOST_FIXTURES/nested.toml"
+cp "$work/direct.toml" "$ROOST_BUNDLE"
+cat >>"$ROOST_BUNDLE" <<EOF
 qemu = "$qemu/bin/qemu-system-aarch64"
 ovmf-code = "$qemu/share/qemu/edk2-aarch64-code.fd"
 ovmf-vars = "$work/efi/vars.fd"
@@ -95,15 +95,15 @@ just e2e macos nested::qemu_efi
 ```
 
 Use an ad hoc signed QEMU with `com.apple.security.hypervisor`. If a
-backend cannot expose EL2, set `BERTH_EXPECT_UNSUPPORTED_NESTING=1`
+backend cannot expose EL2, set `ROOST_EXPECT_UNSUPPORTED_NESTING=1`
 for that backend's test. For example, on a host without HVF nesting, run
-`BERTH_EXPECT_UNSUPPORTED_NESTING=1 just e2e macos nested::qemu_efi`.
+`ROOST_EXPECT_UNSUPPORTED_NESTING=1 just e2e macos nested::qemu_efi`.
 That case requires rejection before VM creation and still boots default
 and explicitly disabled guests. The standalone VZ probe keeps its
 `--expect-unsupported` argument.
 
 For the [full lab](macos-lab.md#run-the-end-to-end-tests), keep
-`BERTH_BUNDLE` pointing to the newly created `nested.toml`. Its
+`ROOST_BUNDLE` pointing to the newly created `nested.toml`. Its
 initramfs adds `/kvm-proof` to the regular direct-boot fixture.
 Keep the generated files in `$work` in place.
 
@@ -118,7 +118,7 @@ twice, keeping its VM ID, disk serial and ABI across stop/start. VZ
 also kept its machine identifier.
 
 On each enabled boot, the test pins `/kvm-proof` to each outer vCPU
-in turn, pauses and resumes the outer VM through the public Berth CLI,
+in turn, pauses and resumes the outer VM through the public Roost CLI,
 then repeats both checks. The Linux boot ID, RAM marker, runner, guest ABI
 and disks stay the same. Each check starts a fresh inner vCPU. This leaves
 continuity of a running inner VM across pause untested.
@@ -146,5 +146,5 @@ scripts/macos/probes/test-hvf-save --nested --qemu "$qemu/bin/qemu-system-aarch6
   --variables "$work/efi/vars.fd" --disk "$work/efi/guest.raw"
 ```
 
-This separate experiment uses local QEMU state files. Berth does not
+This separate experiment uses local QEMU state files. Roost does not
 offer nested RAM restore. Live migration remains experimental.

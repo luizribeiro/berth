@@ -9,14 +9,14 @@ use std::{
 };
 
 use anyhow::{Context, bail, ensure};
-use berth_backend_qemu::parts;
-use berth_caps::Cap;
-use berth_hostfx::vm_uid;
-use berth_lower::{Arg, SocketFile};
-use berth_spec::CpuModel;
-use berth_translate::EndpointIn;
-use berth_types::{DeviceSlot, ImageFormat, Millis, Reach};
-use berth_vmm_proto::{
+use roost_backend_qemu::parts;
+use roost_caps::Cap;
+use roost_hostfx::vm_uid;
+use roost_lower::{Arg, SocketFile};
+use roost_spec::CpuModel;
+use roost_translate::EndpointIn;
+use roost_types::{DeviceSlot, ImageFormat, Millis, Reach};
+use roost_vmm_proto::{
     Ack, AgentEvent, Hint, PauseReason, RunClass, RunState, StopMode, VmmCommand, VmmEvent,
 };
 use serde_json::Value;
@@ -57,7 +57,7 @@ pub fn catalogue() -> Vec<Case> {
         };
     }
     add![
-        vmm_has_every_part_that_berth_asks_for [SerialConsole],
+        vmm_has_every_part_that_roost_asks_for [SerialConsole],
         launcher_refuses_a_crafted_overlay [],
         vm_never_runs_with_less_than_its_launch_file_says [],
         nested_vm_never_runs_where_the_host_has_no_nesting [],
@@ -85,7 +85,7 @@ pub fn catalogue() -> Vec<Case> {
 const REFUSED: Option<i32> = Some(78);
 
 /// QEMU is built with hardly anything else, so what it lacks shows only when a VM asks for it.
-fn vmm_has_every_part_that_berth_asks_for() -> anyhow::Result<()> {
+fn vmm_has_every_part_that_roost_asks_for() -> anyhow::Result<()> {
     let qcow2 = Disk::Guest(ImageFormat::Qcow2);
     let shape = Shape::new(&[qcow2, Disk::Blank, Disk::ReadOnly]).reaching(Reach::Internet);
     let mut bench = QemuBench::new(&shape)?;
@@ -106,7 +106,7 @@ fn vmm_has_every_part_that_berth_asks_for() -> anyhow::Result<()> {
     let known: BTreeSet<_> = parts().map(str::to_owned).collect();
     ensure!(
         asked == known,
-        "this case asks for {asked:?}, and berth can ask for {known:?}"
+        "this case asks for {asked:?}, and roost can ask for {known:?}"
     );
     let mut vm = Vm::boot(&mut bench)?;
     vm.boots()?;
@@ -180,7 +180,7 @@ fn lacks_features(bench: &QemuBench) -> anyhow::Result<()> {
 /// Runs this case again as root of a namespace that has the accounts of VMs, because the launcher
 /// changes its account only in system mode.
 fn vmm_has_an_account_of_its_own() -> anyhow::Result<()> {
-    const INSIDE: &str = "BERTH_CONFORMANCE_INSIDE";
+    const INSIDE: &str = "ROOST_CONFORMANCE_INSIDE";
     const SCRIPT: &str = "mount -t tmpfs none /var/lib && mount -t tmpfs none /run && exec \"$@\"";
     if std::env::var_os(INSIDE).is_some() {
         return in_system_mode();

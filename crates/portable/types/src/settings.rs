@@ -123,7 +123,7 @@ crate::keyed_enum!(
         Stopped => "stopped",
         /// The guest was cut off, so its disks are as after a power failure.
         PowerCut => "powerCut",
-        /// A later version of berth has another way.
+        /// A later version of roost has another way.
         Unknown => "unknown",
     } else Unknown
 );
@@ -259,7 +259,7 @@ impl PerNodeLimits {
 pub const USUAL_CPU_WEIGHT: u16 = 100;
 
 crate::keyed_enum!(
-    /// Whether berth puts its agent into a new guest.
+    /// Whether roost puts its agent into a new guest.
     AgentInstall {
         /// It does nothing about it. An image may have the agent all the same.
         Off => "off",

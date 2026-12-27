@@ -17,19 +17,19 @@ use std::{
 };
 
 use anyhow::{Context, bail, ensure};
-use berth_agent_proto::GUEST_API_PORT;
-use berth_backend_vz::{VzLower, VzPlan};
-use berth_caps::Cap;
-use berth_hostfx::{Paths, Purpose, Ring, StartRecord, darwin, find_volume, runtime};
-use berth_lower::{
+use roost_agent_proto::GUEST_API_PORT;
+use roost_backend_vz::{VzLower, VzPlan};
+use roost_caps::Cap;
+use roost_hostfx::{Paths, Purpose, Ring, StartRecord, darwin, find_volume, runtime};
+use roost_lower::{
     Arg, ControlPlan, Lower, NativePlan, RenderedLaunch, RuntimeView, SocketFile, native_plan,
 };
 #[cfg(test)]
-use berth_privd_proto::HostMode;
-use berth_privd_proto::{BundleProgram, LaunchResourceKind, StopStep, VolumeFormat};
-use berth_translate::{ChannelId, Codec, CodecError, In, NativeIn, Out, StreamRecipe, Translate};
-use berth_types::{Millis, VmId};
-use berth_vmm_proto::{
+use roost_privd_proto::HostMode;
+use roost_privd_proto::{BundleProgram, LaunchResourceKind, StopStep, VolumeFormat};
+use roost_translate::{ChannelId, Codec, CodecError, In, NativeIn, Out, StreamRecipe, Translate};
+use roost_types::{Millis, VmId};
+use roost_vmm_proto::{
     Ack, BackendError, CmdId, Observed, RunState, StopMode, StreamKind, VmmCommand, VmmEvent,
 };
 use rustix::process::{Pid, Signal, kill_process};
@@ -268,7 +268,7 @@ async fn launch_guest(
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .context("starting berth-vz")?;
+        .context("starting roost-vz")?;
     drop(inherited);
     drop(command);
     let pid = Pid::from_raw(child.id().context("missing VZ pid")?.try_into()?)
@@ -282,20 +282,20 @@ async fn launch_guest(
                 return Ok(());
             }
             tracing::warn!("{line}");
-            if line.starts_with("berth-vz: ") {
+            if line.starts_with("roost-vz: ") {
                 failure = Some(line);
             }
         }
         bail!(
             "{}",
-            failure.as_deref().unwrap_or("berth-vz exited before ready")
+            failure.as_deref().unwrap_or("roost-vz exited before ready")
         );
     };
     tokio::select! {
         result = timeout(Duration::from_millis(launch.bringup_timeout.0), ready) => {
-            result.context("timed out starting berth-vz")??;
+            result.context("timed out starting roost-vz")??;
         }
-        _ = terminate.recv() => bail!("stopped while starting berth-vz"),
+        _ = terminate.recv() => bail!("stopped while starting roost-vz"),
     }
     remember_identity(&paths.vm_state(&vm))?;
     drop(lock);
@@ -357,7 +357,7 @@ async fn launch_guest(
         stop.send_replace(true);
         let (status, step) = result?;
         crate::darwin::exited(paths, vm, start, status, step)?;
-        ensure!(status.success(), "berth-vz exited with {status}");
+        ensure!(status.success(), "roost-vz exited with {status}");
         Ok(())
     };
     let (result, _) = tokio::join!(monitor, serve);
@@ -506,17 +506,17 @@ impl Translate for Vz {
 mod tests {
     use std::{collections::BTreeMap, fs};
 
-    use berth_hostfx::Bundle;
-    use berth_lower::{LowerInput, props};
-    use berth_privd_proto::PoolId;
-    use berth_types::{Arch, ImageFormat, Incarnation, Name, UnixMillis};
+    use roost_hostfx::Bundle;
+    use roost_lower::{LowerInput, props};
+    use roost_privd_proto::PoolId;
+    use roost_types::{Arch, ImageFormat, Incarnation, Name, UnixMillis};
     use std::os::unix::process::ExitStatusExt;
 
     use super::*;
 
     #[tokio::test]
     async fn pause_requires_a_matching_confirmation_and_excludes_other_changes() {
-        use berth_vmm_proto::ErrorKind as Kind;
+        use roost_vmm_proto::ErrorKind as Kind;
         let (runner, mut helper) = UnixStream::pair().unwrap();
         let control = Some(Arc::new(Mutex::new(runner)));
         let first = transition(control.clone(), b'P');
@@ -726,7 +726,7 @@ mod tests {
             "rw",
             second.to_str().unwrap(),
             "--disk",
-            "berth-seed",
+            "roost-seed",
             "ro",
             seed.to_str().unwrap()
         ]));

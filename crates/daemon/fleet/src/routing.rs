@@ -2,20 +2,20 @@
 
 use std::{io, time::Duration};
 
-use berth_api::{
-    AskProject, IMAGE_FACTS_HEADER, LocateRequest, Method, NoPath, Problem, ProblemCode,
-    ProjectContents,
-    ops::{NODERPC_LOCATE, NODERPC_PROJECT},
-};
-use berth_auth::{BodyDigest, Policy, Principal, RequestTarget, Signed, Target};
-use berth_fleet_core::{ImageFacts, NodeRecord, VmRecord, claimed_twice};
-use berth_service::{FanoutCaller, FanoutReply, ForwardReply, ForwardRequest, ImageContent};
-use berth_transport::{UpgradeReply, request_upgrade};
-use berth_types::{Name, NodeId, Sha256, VmId, VmRef};
 use bytes::Bytes;
 use futures_util::{TryStreamExt as _, future::join_all};
 use http::{HeaderMap, HeaderName, HeaderValue, Request, header::UPGRADE};
 use http_body_util::{BodyDataStream, Full};
+use roost_api::{
+    AskProject, IMAGE_FACTS_HEADER, LocateRequest, Method, NoPath, Problem, ProblemCode,
+    ProjectContents,
+    ops::{NODERPC_LOCATE, NODERPC_PROJECT},
+};
+use roost_auth::{BodyDigest, Policy, Principal, RequestTarget, Signed, Target};
+use roost_fleet_core::{ImageFacts, NodeRecord, VmRecord, claimed_twice};
+use roost_service::{FanoutCaller, FanoutReply, ForwardReply, ForwardRequest, ImageContent};
+use roost_transport::{UpgradeReply, request_upgrade};
+use roost_types::{Name, NodeId, Sha256, VmId, VmRef};
 use tokio::time::{Instant, timeout_at};
 use tokio_util::io::StreamReader;
 
@@ -314,16 +314,16 @@ impl FleetNode {
         }
     }
 
-    pub(crate) async fn open_move(&self, to: NodeId) -> Result<berth_transport::BoxIo, Problem> {
+    pub(crate) async fn open_move(&self, to: NodeId) -> Result<roost_transport::BoxIo, Problem> {
         let node = self.peers.node(&to)?;
         let until = Instant::now() + UPGRADED;
         let failed = |error: CallError| error.into_problem(ProblemCode::HostUnreachable);
         let io = self.peers.stream(&node, until).await.map_err(failed)?;
-        let op = berth_api::ops::NODERPC_MOVE;
+        let op = roost_api::ops::NODERPC_MOVE;
         let mut request = request(op.spec.method, &op.path(&NoPath {}), Bytes::new())?;
         request
             .headers_mut()
-            .extend([berth_transport::UPGRADE_HEADER]);
+            .extend([roost_transport::UPGRADE_HEADER]);
         self.peers.sign(
             &mut request,
             RequestTarget::Node(to),

@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
-use berth_translate::{ChannelId, Happening, Vmm, campaign::Simulation};
-use berth_types::{GiB, Millis};
-use berth_vmm_proto::{
+use roost_translate::{ChannelId, Happening, Vmm, campaign::Simulation};
+use roost_types::{GiB, Millis};
+use roost_vmm_proto::{
     CloseReason, ExitInfo, VmStats,
     model::{FaultClass, GuestAction},
 };

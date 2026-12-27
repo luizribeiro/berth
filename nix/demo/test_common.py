@@ -9,7 +9,7 @@ from unittest import mock
 
 from common import Failure, environment, temporary
 
-PREFIX = "berth-test-common-"
+PREFIX = "roost-test-common-"
 # Makes a directory and dies without the chance to clean up.
 KILLED = f"""
 import os, signal
@@ -78,7 +78,7 @@ class Temporary(unittest.TestCase):
 
 class Environment(unittest.TestCase):
     def test_the_choices_of_the_shell_do_not_get_in(self) -> None:
-        with mock.patch.dict(os.environ, {"BERTH_CONTEXT": "work", "LANG": "C"}):
+        with mock.patch.dict(os.environ, {"ROOST_CONTEXT": "work", "LANG": "C"}):
             given = environment(XDG_STATE_HOME="/state")
-        self.assertNotIn("BERTH_CONTEXT", given)
+        self.assertNotIn("ROOST_CONTEXT", given)
         self.assertEqual(("C", "/state"), (given["LANG"], given["XDG_STATE_HOME"]))

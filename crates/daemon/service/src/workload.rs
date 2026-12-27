@@ -1,13 +1,13 @@
 use async_trait::async_trait;
-use berth_api::{
+use roost_api::{
     LeaseReply, LeaseRequest, Operation, Problem, Quota, SelfInfo, SelfMetadata, SettleRequest,
     UnleaseRequest,
 };
-use berth_auth::{Demand, Lease, Permit, Signed, Usage, WorkloadId};
-use berth_fleet_core::VmRecord;
-use berth_transport::BoxIo;
-use berth_types::{Incarnation, Name, VmId};
-use berth_vmm_proto::GuestRefusal;
+use roost_auth::{Demand, Lease, Permit, Signed, Usage, WorkloadId};
+use roost_fleet_core::VmRecord;
+use roost_transport::BoxIo;
+use roost_types::{Incarnation, Name, VmId};
+use roost_vmm_proto::GuestRefusal;
 
 /// Requests of one guest that its proxy turned away.
 #[derive(Clone, Debug, PartialEq, Eq)]

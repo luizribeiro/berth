@@ -1,5 +1,5 @@
 [package]
-name = "berth-caps"
+name = "roost-caps"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,10 +8,10 @@ publish.workspace = true
 description = "Capabilities, platform facts and lowering rejections"
 
 [features]
-schema = ["berth-types/schema", "dep:schemars"]
+schema = ["roost-types/schema", "dep:schemars"]
 
 [dependencies]
-berth-types.workspace = true
+roost-types.workspace = true
 schemars = { workspace = true, optional = true }
 serde.workspace = true
 

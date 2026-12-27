@@ -9,11 +9,11 @@ use std::{
     sync::{MutexGuard, PoisonError},
 };
 
-use berth_privd_proto::{
+use roost_privd_proto::{
     AdmitImage, HostMode, HostRefusal, HostReply, HostResult, LaunchResourceKind, MAX_SEED, PoolId,
     RefusalKind, RenderedLaunch, StorageRequest, VolumeFormat, VolumeOp, VolumeReply,
 };
-use berth_types::{GiB, ImageFormat, Incarnation, Name, Sha256, VmId, VolumeId, all_zero};
+use roost_types::{GiB, ImageFormat, Incarnation, Name, Sha256, VmId, VolumeId, all_zero};
 use rustix::fs::{Mode, OFlags, SeekFrom};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::Digest as _;
@@ -29,13 +29,13 @@ use crate::{
 
 const RECORD_VERSION: u16 = 1;
 const COPY_BUFFER: usize = 1 << 20;
-/// berthd has to get to the files that it stages.
+/// roostd has to get to the files that it stages.
 const POOL_MODE: u32 = 0o755;
-/// Says that berth made the directories next to it, which may have taken more than one attempt. Holds
+/// Says that roost made the directories next to it, which may have taken more than one attempt. Holds
 /// the same as [`Paths::pool_id`].
-const MARKER: &str = ".berth-pool";
+const MARKER: &str = ".roost-pool";
 
-/// What berth knows about a volume without opening it. Lies next to it, where only berth writes.
+/// What roost knows about a volume without opening it. Lies next to it, where only roost writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct VolumeRecord {
@@ -369,7 +369,7 @@ impl<U: UnitManager> Executor<U> {
                 if files::exists_in(&directory, name, path)? {
                     return Err(refuse(
                         RefusalKind::Exists,
-                        format!("{} exists and is not from berth", path.join(name).display()),
+                        format!("{} exists and is not from roost", path.join(name).display()),
                     ));
                 }
             }
@@ -473,7 +473,7 @@ impl<U: UnitManager> Executor<U> {
         if !self.ownership.may_enter(daemon, directory, path)? {
             return Err(refuse(
                 RefusalKind::NotOwned,
-                format!("berthd may not enter {}", path.display()),
+                format!("roostd may not enter {}", path.display()),
             ));
         }
         Ok(())
@@ -589,7 +589,7 @@ impl<U: UnitManager> Executor<U> {
             }
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             VolumeOp::CreateVzNvram { id, vm, pool } if self.paths().mode() == HostMode::User => {
-                use berth_types::VZ_EFI_VARIABLE_STORE_BYTES as SIZE;
+                use roost_types::VZ_EFI_VARIABLE_STORE_BYTES as SIZE;
                 let record = new_record(Some(vm), Purpose::Nvram, VolumeFormat::Raw);
                 let helper = &self.bundle().vz()?.vz;
                 self.create(&pool, &id, record, Length::Fixed(SIZE), |mut file| {
@@ -998,7 +998,7 @@ impl<U: UnitManager> Executor<U> {
         let metadata = source
             .metadata()
             .context("reading", image.staged.as_str())?;
-        // A second name could belong to a file that berthd may not read itself.
+        // A second name could belong to a file that roostd may not read itself.
         if !metadata.is_file() || metadata.nlink() != 1 {
             return Err(refuse(
                 RefusalKind::Invalid,
@@ -1006,7 +1006,7 @@ impl<U: UnitManager> Executor<U> {
             ));
         }
         let temporary = files::temporary(&place)?;
-        // berthd serves images to other nodes. A VM gets its own as a descriptor.
+        // roostd serves images to other nodes. A VM gets its own as a descriptor.
         let target = files::create_new(&temporary, 0o440)?;
         self.ownership
             .give(&target, for_daemon(accounts::daemon(paths)?), &temporary)?;
@@ -1059,7 +1059,7 @@ impl<U: UnitManager> Executor<U> {
     }
 }
 
-/// Only root changes it and only berthd reads it.
+/// Only root changes it and only roostd reads it.
 fn for_daemon(daemon: Owner) -> Owner {
     Owner {
         uid: me().uid,
@@ -1345,8 +1345,8 @@ fn write_sparse_blocks(target: &File, offset: u64, bytes: &[u8]) -> io::Result<(
 
 #[cfg(test)]
 mod tests {
-    use berth_forms::{Sample, forms};
-    use berth_types::UnixMillis;
+    use roost_forms::{Sample, forms};
+    use roost_types::UnixMillis;
     use serde_json::Value;
 
     use super::*;

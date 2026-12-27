@@ -13,14 +13,14 @@ use std::{
 };
 
 use anyhow::{Context, ensure};
-use berth_archive::{DiskFiles, Site, Work, serve};
-use berth_hostfx::{
+use roost_archive::{DiskFiles, Site, Work, serve};
+use roost_hostfx::{
     Bundle, Paths, ProcessEnv,
     darwin::{VmLease, owned_directory, owned_file},
     prepare_runtime, read_archive,
 };
-use berth_privd_proto::{ArchiveKind, VolumeFormat};
-use berth_types::VmId;
+use roost_privd_proto::{ArchiveKind, VolumeFormat};
+use roost_types::VmId;
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     fs::Mode,
@@ -47,7 +47,7 @@ fn open_disks(paths: &Paths, vm: &VmId, work: Work) -> anyhow::Result<Vec<File>>
         Work::Write => (ArchiveKind::Write, true),
     };
     let archive = read_archive(paths, vm, kind)?;
-    let source = PathBuf::from(std::env::var_os("BERTH_BUNDLE").context("missing BERTH_BUNDLE")?);
+    let source = PathBuf::from(std::env::var_os("ROOST_BUNDLE").context("missing ROOST_BUNDLE")?);
     ensure!(
         source.is_absolute() && Bundle::load(&source)?.id() == archive.bundle.id(),
         "archive job was prepared for another runtime"

@@ -1,15 +1,15 @@
 use std::io;
 
-use berth_api::{MANAGER_HEADER, Method, Op, OpSpec, PathParams, Payload, ops::PLACEMENT_PLAN};
-use berth_auth::{BodyDigest, NodeRef};
-use berth_transport::UPGRADE_HEADER;
-use berth_types::{Blake3, Manager, Name, NodeId, OperationId, VmId, VmRef};
 use bytes::Bytes;
 use http::{
     HeaderName, HeaderValue, Request,
     header::{CONTENT_TYPE, HOST, IF_MATCH},
 };
 use http_body_util::{BodyExt, Empty, Full, combinators::UnsyncBoxBody};
+use roost_api::{MANAGER_HEADER, Method, Op, OpSpec, PathParams, Payload, ops::PLACEMENT_PLAN};
+use roost_auth::{BodyDigest, NodeRef};
+use roost_transport::UPGRADE_HEADER;
+use roost_types::{Blake3, Manager, Name, NodeId, OperationId, VmId, VmRef};
 use serde::Serialize;
 
 use crate::{ClientError, Upload, upload::Returned};
@@ -160,7 +160,7 @@ impl Draft {
         *request.method_mut() = self.spec.method.key().parse().map_err(invalid_request)?;
         *request.uri_mut() = self.path_and_query.parse().map_err(invalid_request)?;
         let headers = request.headers_mut();
-        headers.insert(HOST, HeaderValue::from_static("berth"));
+        headers.insert(HOST, HeaderValue::from_static("roost"));
         if matches!(self.content, Content::Json(_)) {
             headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         }

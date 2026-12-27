@@ -7,22 +7,22 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{
+use roost_api::{
     AcceptInvite, AppendChange, AuthorityInfo, ClaimFleet, Fleet, Invite, InviteState,
     InviteSummary, NewKey, NoPath, Problem, ProblemCode, RosterHead, RosterPage,
     ops::ROSTER_APPEND,
 };
-use berth_auth::{
+use roost_auth::{
     AclSpec, ObjectRef, PolicyKind, PolicyObject, PolicySpec, PublicKey, ScopePath, Signed,
     SignerId, Subject, Target, TargetKind, UserSpec,
 };
-use berth_fleet_core::{
+use roost_fleet_core::{
     Assurance, ChainStore, Change, InviteAccept, InviteGrant, InviteKind, KeyEvidence, KeyGrant,
     KeyOwner, NodeRecord, Origin, Roster, RosterError, RosterOp, follow,
 };
-use berth_service::config::AdminKeys;
-use berth_store::Expect;
-use berth_types::{DeviceId, InviteId, Labels, Name, NodeId, UnixMillis};
+use roost_service::config::AdminKeys;
+use roost_store::Expect;
+use roost_types::{DeviceId, InviteId, Labels, Name, NodeId, UnixMillis};
 
 use crate::{
     FleetNode,
@@ -595,8 +595,8 @@ fn describe_invite(roster: &Roster, grant: &InviteGrant, now: UnixMillis) -> Inv
 /// Who asked, for whoever reads the chain later.
 pub(crate) fn origin(
     node: NodeId,
-    permit: &berth_auth::Permit,
-    proof: Option<&Signed<berth_auth::RequestProof>>,
+    permit: &roost_auth::Permit,
+    proof: Option<&Signed<roost_auth::RequestProof>>,
 ) -> Result<Origin, Problem> {
     if let Some(proof) = proof {
         return Ok(Origin::Request(proof.to_token().into_bytes()));

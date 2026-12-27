@@ -1,9 +1,9 @@
 use std::str::FromStr;
 
-use berth_types::{BackupId, FleetId, NodeId, ParseError, SeriesId, Sha256, UnixMillis, VmId};
+use roost_types::{BackupId, FleetId, NodeId, ParseError, SeriesId, Sha256, UnixMillis, VmId};
 
 /// The whole content of [`FORMAT_FILE`], before a line break.
-pub const FORMAT: &str = "berth backup store 1";
+pub const FORMAT: &str = "roost backup store 1";
 pub const FORMAT_FILE: &str = "format";
 pub const README_FILE: &str = "README.txt";
 pub const README: &str = include_str!("README.txt");
@@ -25,8 +25,7 @@ pub const ENDED: &str = "ended";
 /// Stands where a disk has its name. No disk can be called so.
 pub const NVRAM: &str = "uefi.vars";
 
-/// A reserved disk name puts the firmware layout under the signature. RC1 ignores
-/// additional manifest fields but rejects any unknown disk name containing a dot.
+/// A reserved disk name puts the firmware layout under the signature.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EfiStore {
     Ovmf,
@@ -35,18 +34,18 @@ pub enum EfiStore {
 }
 
 impl EfiStore {
-    pub const fn for_qemu(arch: berth_types::Arch) -> Self {
+    pub const fn for_qemu(arch: roost_types::Arch) -> Self {
         match arch {
-            berth_types::Arch::X86_64 => Self::Ovmf,
-            berth_types::Arch::Aarch64 => Self::ArmVirt,
+            roost_types::Arch::X86_64 => Self::Ovmf,
+            roost_types::Arch::Aarch64 => Self::ArmVirt,
         }
     }
 
     pub const fn bytes(self) -> u64 {
         match self {
-            Self::Ovmf => berth_types::X86_OVMF_VARS_BYTES,
-            Self::ArmVirt => berth_types::ARM_VIRT_FLASH_BANK_BYTES,
-            Self::Vz => berth_types::VZ_EFI_VARIABLE_STORE_BYTES,
+            Self::Ovmf => roost_types::X86_OVMF_VARS_BYTES,
+            Self::ArmVirt => roost_types::ARM_VIRT_FLASH_BANK_BYTES,
+            Self::Vz => roost_types::VZ_EFI_VARIABLE_STORE_BYTES,
         }
     }
 
@@ -110,7 +109,7 @@ impl SeriesDir {
 }
 
 /// The directory of one backup, below that of its series. The time is for people who look at the
-/// store without berth.
+/// store without roost.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackupDir {
     name: String,
@@ -233,6 +232,6 @@ mod tests {
 
     #[test]
     fn no_disk_has_the_name_of_the_firmware_variables() {
-        assert!(NVRAM.parse::<berth_types::Name>().is_err());
+        assert!(NVRAM.parse::<roost_types::Name>().is_err());
     }
 }

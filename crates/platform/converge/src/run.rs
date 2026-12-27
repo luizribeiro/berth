@@ -1,12 +1,12 @@
 use std::{path::PathBuf, time::Duration};
 
-use berth_api::{
+use roost_api::{
     DeleteQuery, Fleet, Manifest, Metadata, NoBody, NoPath, NoQuery, OnRemove, Problem,
     ProblemCode, PutQuery, Validate, ops::FLEET_GET,
 };
-use berth_auth::CONVERGER;
-use berth_client::{Client, ClientError};
-use berth_types::{Manager, Name, NodeId};
+use roost_auth::CONVERGER;
+use roost_client::{Client, ClientError};
+use roost_types::{Manager, Name, NodeId};
 use tokio::time::sleep;
 
 use crate::{
@@ -399,7 +399,7 @@ impl Run<'_> {
             let outcome = match self.is_left_behind::<K>(metadata).await {
                 Ok(true) => {
                     // Only volumes are in a project.
-                    let command = format!("berth volume delete {} --force", metadata.id);
+                    let command = format!("roost volume delete {} --force", metadata.id);
                     Ok(left_behind(&command))
                 }
                 Ok(false) if wanted.iter().any(|wanted| wanted.is(metadata)) => continue,
@@ -424,7 +424,7 @@ impl Run<'_> {
         let Existing { metadata, spec, .. } = object;
         if wish == OnRemove::KeepData {
             // Only volumes have data.
-            let command = format!("berth volume delete {} --force", metadata.id);
+            let command = format!("roost volume delete {} --force", metadata.id);
             let detail =
                 "no entry declares it any more, and none is known here that let its data go";
             let hint = format!("remove it with `{command}` if nobody needs it");

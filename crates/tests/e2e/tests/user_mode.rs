@@ -1,4 +1,4 @@
-//! `berthd user`: berth in a user's own systemd, with nothing installed.
+//! `roostd user`: roost in a user's own systemd, with nothing installed.
 //!
 //! fixtures: debian-cloud-image
 #![allow(clippy::unwrap_used)]
@@ -11,14 +11,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use berth_e2e::{bin, bundle, fixture};
+use roost_e2e::{bin, bundle, fixture};
 use serde_json::Value;
 use tempfile::TempDir;
 
 /// For a guest that boots or shuts down.
 const GUEST: Duration = Duration::from_secs(180);
 
-/// An instance that only `berthd user` starts and stops. Dropping it purges it.
+/// An instance that only `roostd user` starts and stops. Dropping it purges it.
 struct Session {
     name: String,
     root: TempDir,
@@ -30,7 +30,7 @@ impl Session {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let next = NEXT.fetch_add(1, Ordering::Relaxed);
         // `scripts/e2e-gc` finds what a killed test left behind by this name and the file below.
-        let name = format!("berth-test-{:x}u{next}", std::process::id());
+        let name = format!("roost-test-{:x}u{next}", std::process::id());
         let root = tempfile::Builder::new()
             .prefix(&name)
             .rand_bytes(0)
@@ -55,8 +55,8 @@ impl Session {
             .env("HOME", self.root.path())
             .env("XDG_STATE_HOME", self.root.path().join("state"))
             .env("XDG_RUNTIME_DIR", &self.runtime)
-            .env("BERTH_INSTANCE", &self.name)
-            .env("BERTH_BUNDLE", bundle());
+            .env("ROOST_INSTANCE", &self.name)
+            .env("ROOST_BUNDLE", bundle());
         command
     }
 
@@ -65,16 +65,16 @@ impl Session {
     }
 
     fn user(&self, args: &[&str]) -> String {
-        ok(args, self.run(bin("berthd"), &[&["user"], args].concat()))
+        ok(args, self.run(bin("roostd"), &[&["user"], args].concat()))
     }
 
-    fn berth(&self, args: &[&str]) -> String {
-        ok(args, self.run(bin("berth"), args))
+    fn roost(&self, args: &[&str]) -> String {
+        ok(args, self.run(bin("roost"), args))
     }
 
     fn json(&self, args: &[&str]) -> Value {
         let args = [&["--output", "json"], args].concat();
-        serde_json::from_str(&self.berth(&args)).unwrap()
+        serde_json::from_str(&self.roost(&args)).unwrap()
     }
 
     fn systemctl(&self, args: &[&str]) -> String {
@@ -93,11 +93,11 @@ impl Session {
     }
 
     fn daemon(&self) -> String {
-        format!("berthd-{}.service", self.name)
+        format!("roostd-{}.service", self.name)
     }
 
     fn state(&self) -> PathBuf {
-        self.root.path().join("state/berth").join(&self.name)
+        self.root.path().join("state/roost").join(&self.name)
     }
 
     /// Everything of this instance outside its state, which is in a directory of the test.
@@ -108,13 +108,13 @@ impl Session {
             .map(|entry| entry.unwrap().path())
             .filter(|path| path.to_string_lossy().contains(&self.name))
             .collect();
-        let own = self.runtime.join("berth").join(&self.name);
+        let own = self.runtime.join("roost").join(&self.name);
         left.extend(own.exists().then_some(own));
         left
     }
 
     fn units(&self) -> String {
-        let pattern = format!("berth*{}*", self.name);
+        let pattern = format!("roost*{}*", self.name);
         self.systemctl(&["list-units", "--all", "--plain", "--no-legend", &pattern])
     }
 }
@@ -122,10 +122,10 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         let args = ["user", "down", "--stop-vms", "--purge"];
-        let down = self.run(bin("berthd"), &args);
+        let down = self.run(bin("roostd"), &args);
         if std::thread::panicking() {
             let journal = ["--user", "--no-pager", "--lines=200", "--unit"];
-            let units = format!("berth*{}*", self.name);
+            let units = format!("roost*{}*", self.name);
             let journal = self.run("journalctl", &[&journal[..], &[&units]].concat());
             eprintln!("{}", String::from_utf8_lossy(&journal.stdout));
         } else {
@@ -162,7 +162,7 @@ fn an_instance_comes_up_once_and_goes_without_a_trace() {
     let said = session.user(&["up"]);
     assert!(said.contains(&format!("roost --instance {} vm list", session.name)));
     assert!(session.is_active(&session.daemon()));
-    session.berth(&["vm", "list"]);
+    session.roost(&["vm", "list"]);
 
     let bundle = fs::canonicalize(bundle()).unwrap();
     let state = session.state();
@@ -184,21 +184,21 @@ fn an_instance_comes_up_once_and_goes_without_a_trace() {
 
 #[test]
 #[ignore = "e2e"]
-fn a_vm_runs_stops_and_starts_without_berthd() {
+fn a_vm_runs_stops_and_starts_without_roostd() {
     let session = Session::new();
     session.user(&["up"]);
     let image = fixture("debian-cloud-image");
     let image = image.to_str().unwrap();
-    session.berth(&["image", "import", "debian", image, "--format", "qcow2"]);
+    session.roost(&["image", "import", "debian", image, "--format", "qcow2"]);
     let create = ["vm", "create", "web", "--image", "debian", "--memory", "1G"];
-    session.berth(&create);
+    session.roost(&create);
     let vm = session.json(&["vm", "show", "web"]);
     let id = vm["metadata"]["id"].as_str().unwrap();
-    let unit = format!("berth-{}-vm@{id}.service", session.name);
+    let unit = format!("roost-{}-vm@{id}.service", session.name);
     let first = session.invocation(&unit);
     assert!(session.is_active(&unit) && !first.is_empty());
 
-    let refused = session.run(bin("berthd"), &["user", "down", "--purge"]);
+    let refused = session.run(bin("roostd"), &["user", "down", "--purge"]);
     assert!(!refused.status.success());
     assert!(session.is_active(&session.daemon()));
 
@@ -214,9 +214,9 @@ fn a_vm_runs_stops_and_starts_without_berthd() {
     let second = session.invocation(&unit);
     assert_ne!(second, first);
 
-    // berthd takes over what it finds, and starts nothing twice.
+    // roostd takes over what it finds, and starts nothing twice.
     session.user(&["up"]);
-    wait("berthd reports the VM", || {
+    wait("roostd reports the VM", || {
         session.json(&["vm", "show", "web"])["status"]["phase"] == "running"
     });
     assert_eq!(session.invocation(&unit), second);

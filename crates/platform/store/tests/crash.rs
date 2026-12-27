@@ -7,12 +7,12 @@ use std::{
     process::{Command, Stdio},
 };
 
-use berth_api::{AuditRecord, EventAction, Kind, PeerKind, Verdict};
-use berth_store::{Expect, NewEvent, Record, Store};
-use berth_types::{NodeId, UnixMillis};
+use roost_api::{AuditRecord, EventAction, Kind, PeerKind, Verdict};
+use roost_store::{Expect, NewEvent, Record, Store};
+use roost_types::{NodeId, UnixMillis};
 use serde::{Deserialize, Serialize};
 
-const DATABASE: &str = "BERTH_TEST_CRASH_DATABASE";
+const DATABASE: &str = "ROOST_TEST_CRASH_DATABASE";
 
 #[derive(Serialize, Deserialize)]
 struct Entry {
@@ -103,7 +103,7 @@ async fn writer() {
 #[tokio::test]
 async fn nothing_acknowledged_is_lost_to_a_kill() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("berth.db");
+    let path = directory.path().join("roost.db");
     let mut before = 0;
     for round in [1, 7, 20, 60] {
         let mut writer = Command::new(std::env::current_exe().unwrap())

@@ -1,17 +1,17 @@
 //! A member of the fleet that has its own keys and no good intentions.
 
-use berth_api::{
+use roost_api::{
     AppendChange, AuditRecord, Method, Payload, Problem, ProblemCode, RosterHead, RosterPage,
     RosterSync, Verdict,
 };
-use berth_auth::{
+use roost_auth::{
     ChannelPrincipal, OwnerChain, Principal, RequestTarget, Signed, SignerId, Target, WorkloadId,
 };
-use berth_fleet_core::{
+use roost_fleet_core::{
     CallerEvidence, HandOver, Origin, QuoteRequest, ReserveReply, ReserveRequest, RosterOp,
     VmRecord,
 };
-use berth_types::{Blake3, Bytes64, DeviceId, Epoch, Incarnation, Millis, VmId, VmRef};
+use roost_types::{Blake3, Bytes64, DeviceId, Epoch, Incarnation, Millis, VmId, VmRef};
 use serde_json::Value;
 
 use super::world::{DEVICE, World, as_node, key, name, vm, with_proof};
@@ -24,7 +24,7 @@ const HOSTILE: usize = 2;
 const ITS_KEY: u8 = HOSTILE as u8 + 1;
 
 async fn world() -> World {
-    World::fleet(&["berth-1", "berth-2", "berth-3"]).await
+    World::fleet(&["roost-1", "roost-2", "roost-3"]).await
 }
 
 fn assert_refused<T>(result: Result<T, Problem>, status: u16) {
@@ -71,7 +71,7 @@ async fn it_is_not_the_home() {
         // To another pool.
         RosterOp::SetNode {
             node: hostile.id(),
-            name: name("berth-3"),
+            name: name("roost-3"),
             labels: Default::default(),
             pools: [name("trusted")].into(),
             explicit_only: false,
@@ -115,14 +115,14 @@ async fn it_speaks_only_for_its_own_users_and_guests() {
     let (hostile, victim) = (&world.nodes[HOSTILE], &world.nodes[VICTIM]);
     let guest = |on: usize| {
         let (vm, node) = (
-            VmId::new(berth_types::UnixMillis(9), [9; 10]),
+            VmId::new(roost_types::UnixMillis(9), [9; 10]),
             world.nodes[on].id(),
         );
         let root = victim.creator("alice");
         ChannelPrincipal::Workload(WorkloadId {
             vm,
             node,
-            incarnation: Incarnation::new(berth_types::UnixMillis(9), [1; 10]),
+            incarnation: Incarnation::new(roost_types::UnixMillis(9), [1; 10]),
             project: victim.project("default"),
             chain: OwnerChain::new(root, vm, node),
         })
@@ -234,7 +234,7 @@ async fn it_cannot_create_vms_with_the_requests_of_others() {
         create: Blake3::of(&body),
         evidence: evidence.clone(),
     };
-    let quoted: Result<berth_fleet_core::QuoteReply, _> =
+    let quoted: Result<roost_fleet_core::QuoteReply, _> =
         ask(&world, "/v1/node/quote", &quote).await;
     assert_refused(quoted, 401);
     let asked = reserve(id, body.clone(), evidence);
@@ -250,7 +250,7 @@ async fn it_cannot_create_vms_with_the_requests_of_others() {
     // It is the coordinator, and changes what was asked for.
     let (body, evidence) = world.evidence(HOSTILE, &create, nodes.clone(), None);
     let mut larger = create.clone();
-    larger.spec.memory.mib = Some(berth_types::MiB(4096));
+    larger.spec.memory.mib = Some(roost_types::MiB(4096));
     let larger = serde_json::to_vec(&larger).unwrap();
     let asked = reserve(id, larger, evidence.clone());
     assert_refused(
@@ -271,7 +271,7 @@ async fn it_cannot_create_vms_with_the_requests_of_others() {
     let good = reserve(id, body.clone(), evidence.clone());
     let reserved = ask::<ReserveReply>(&world, "/v1/node/reserve", &good).await;
     assert!(matches!(reserved, Ok(ReserveReply::Reserved(_))));
-    let another = VmId::new(berth_types::UnixMillis(3), [3; 10]);
+    let another = VmId::new(roost_types::UnixMillis(3), [3; 10]);
     let second = reserve(another, body, evidence);
     assert_refused(
         ask::<ReserveReply>(&world, "/v1/node/reserve", &second).await,
@@ -402,12 +402,12 @@ async fn it_cannot_take_the_vm_of_another_node() {
 async fn it_gets_no_vm_that_is_meant_for_others() {
     let world = world().await;
     let mut create = vm("web", 1024);
-    create.spec.placement.require.not_on = [name("berth-3")].into();
+    create.spec.placement.require.not_on = [name("roost-3")].into();
     let hostile = &world.nodes[HOSTILE];
     hostile.fake.run(&create, &World::alice());
     let refused = world.create(HOME, &create).await.unwrap_err();
     assert_eq!(refused.code, ProblemCode::AlreadyExists);
-    assert!(refused.detail.contains("berth-3"), "{refused:?}");
+    assert!(refused.detail.contains("roost-3"), "{refused:?}");
     let refused = world.plan(HOME, &create).await.unwrap_err();
     assert_eq!(refused.code, ProblemCode::AlreadyExists);
 }
@@ -449,11 +449,11 @@ async fn a_revoked_device_creates_nothing_elsewhere() {
     let create = vm("web", 1024);
     let (body, evidence) = world.evidence(HOSTILE, &create, nodes, None);
     let laptop = SignerId::Device(DeviceId::from_digest(
-        &berth_auth::Signer::public(&key(DEVICE)).digest(),
+        &roost_auth::Signer::public(&key(DEVICE)).digest(),
     ));
-    let tombstone = berth_fleet_core::Tombstone {
+    let tombstone = roost_fleet_core::Tombstone {
         fleet: world.nodes[HOME].roster().fleet_id(),
-        what: berth_fleet_core::Removed::Key(laptop),
+        what: roost_fleet_core::Removed::Key(laptop),
         at: world.nodes[HOME].deps.clock.now().after(Millis(1)),
     };
     let tombstone = Signed::sign(&tombstone, &key(super::world::AUTHORITY)).unwrap();

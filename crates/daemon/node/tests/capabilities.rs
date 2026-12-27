@@ -5,19 +5,19 @@ mod common;
 
 use std::sync::atomic::Ordering;
 
-use berth_api::{AgentState, Condition, OpState, Problem, ProblemCode, StopReason};
-use berth_caps::{Cap, CapSet};
-use berth_fleet_core::{RefusalClass, ReserveReply};
-use berth_privd_proto::{CoreRequest, HostRequest};
-use berth_service::{
+use roost_api::{AgentState, Condition, OpState, Problem, ProblemCode, StopReason};
+use roost_caps::{Cap, CapSet};
+use roost_fleet_core::{RefusalClass, ReserveReply};
+use roost_privd_proto::{CoreRequest, HostRequest};
+use roost_service::{
     DeleteOptions, PowerOptions, PowerVerb, StorageService, StreamRequest, WriteOptions,
 };
-use berth_spec::VmPhase;
-use berth_types::{MiB, Millis, VmId};
-use berth_vmm_proto::{AgentEvent, Observed, PauseReason, RunState, VmmEvent};
+use roost_spec::VmPhase;
+use roost_types::{MiB, Millis, VmId};
+use roost_vmm_proto::{AgentEvent, Observed, PauseReason, RunState, VmmEvent};
 use serde_json::{Value, json};
 
-use common::{Node, Proxy, World, berthd, create, id};
+use common::{Node, Proxy, World, create, id, roostd};
 
 async fn world_without<const N: usize>(caps: [Cap; N]) -> (World, Node) {
     let world = World::new();
@@ -102,7 +102,7 @@ async fn what_a_spec_asks_for_in_vain_is_refused_before_anything_is_made() {
     ] {
         let mut spec = spec;
         if field != "runStrategy" {
-            berth_spec::merge(&mut spec, always.clone());
+            roost_spec::merge(&mut spec, always.clone());
         }
         let reply = node.reserve(node.new_id(), &create("web", spec)).await;
         let ReserveReply::Refuse(refusal) = reply.unwrap() else {
@@ -119,7 +119,7 @@ async fn what_a_spec_asks_for_in_vain_is_refused_before_anything_is_made() {
     let advert = node.admission.advert().await.unwrap();
     let facts = advert.peek_unverified().unwrap().facts().unwrap();
     assert_eq!(facts.host_os.as_deref(), Some(std::env::consts::OS));
-    assert_eq!(facts.host_arch, Some(berth_types::Arch::X86_64));
+    assert_eq!(facts.host_arch, Some(roost_types::Arch::X86_64));
     let [offer] = &facts.offers[..] else {
         panic!("{facts:?}");
     };
@@ -617,10 +617,10 @@ async fn a_disk_on_an_image_grows_only_with_a_vmm_that_can_do_that() {
 
 /// The host would start the VM from its old launch file, and the owner would be told nothing of it.
 #[test]
-fn a_vm_whose_change_waits_starts_with_its_host_only_through_berthd() {
+fn a_vm_whose_change_waits_starts_with_its_host_only_through_roostd() {
     let world = World::new();
     world.host.has_autostart();
-    let vms = berthd(async {
+    let vms = roostd(async {
         let node = world.boot().await;
         let mut spec = a_named_cpu();
         spec["autostart"] = json!({ "enabled": true, "order": 1 });
@@ -634,7 +634,7 @@ fn a_vm_whose_change_waits_starts_with_its_host_only_through_berthd() {
         vms
     });
     world.host.lack([Cap::CpuModels]);
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         for &vm in &vms {
             let smaller = json!({ "memory": { "mib": 512 } });
@@ -650,7 +650,7 @@ fn a_vm_whose_change_waits_starts_with_its_host_only_through_berthd() {
     });
     world.host.reboot(&vms);
     world.host.lack([]);
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         for &vm in &vms {
             node.settled(vm, VmPhase::Running).await;
@@ -711,11 +711,11 @@ async fn what_only_a_newer_vmm_can_do_waits_for_a_restart() {
     assert_eq!(status.pending_restart, [""; 0]);
 }
 
-/// So a rollback of berthd costs at most the VMs that have something new.
+/// So a rollback of roostd costs at most the VMs that have something new.
 #[test]
 fn a_vm_of_a_newer_release_stops_only_itself() {
     let world = World::new();
-    let (newer, other) = berthd(async {
+    let (newer, other) = roostd(async {
         let node = world.boot().await;
         let manual = || json!({ "runStrategy": "manual" });
         let newer = id(&node.create("newer", manual()).await);
@@ -737,7 +737,7 @@ fn a_vm_of_a_newer_release_stops_only_itself() {
         let texts = ["no capability tpm", "the VM has cpu.later"];
         texts.map(|text| condition.message.contains(text))
     };
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         assert_eq!(node.vms.list(&node.admin()).await.unwrap().len(), 2);
         node.try_power(other, PowerVerb::Start, false)
@@ -755,7 +755,7 @@ fn a_vm_of_a_newer_release_stops_only_itself() {
         patch.await.unwrap();
         assert_eq!(has_new(&node).await, [false, true]);
     });
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         assert_eq!(has_new(&node).await, [false, true]);
     });
@@ -768,7 +768,7 @@ fn a_requirement_that_reached_no_host_can_be_withdrawn() {
     world.host.lack([Cap::VmGenId]);
     let mut spec = a_named_cpu();
     spec["runStrategy"] = "manual".into();
-    let vm = berthd(async {
+    let vm = roostd(async {
         let node = world.boot().await;
         id(&node.create("web", spec).await)
     });
@@ -778,7 +778,7 @@ fn a_requirement_that_reached_no_host_can_be_withdrawn() {
         patch.await.unwrap();
     };
     world.host.lack([Cap::CpuModels]);
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         require(&node, json!(["identity.vmgenid"])).await;
         assert_eq!(node.missing(vm).await, []);
@@ -786,7 +786,7 @@ fn a_requirement_that_reached_no_host_can_be_withdrawn() {
         assert_eq!(node.missing(vm).await.len(), 1);
     });
     world.host.lack([Cap::VmGenId]);
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         node.try_power(vm, PowerVerb::Start, false).await.unwrap();
         assert!(!last_launch(&world, vm).contains("vmgenid="));
@@ -798,7 +798,7 @@ fn a_requirement_that_reached_no_host_can_be_withdrawn() {
 fn what_a_vm_was_promised_and_the_host_lost_meanwhile_is_not_promised_any_more() {
     let world = World::new();
     world.host.lack([Cap::VmGenId]);
-    let vm = berthd(async {
+    let vm = roostd(async {
         let node = world.boot().await;
         id(&node.create("web", json!({})).await)
     });
@@ -807,7 +807,7 @@ fn what_a_vm_was_promised_and_the_host_lost_meanwhile_is_not_promised_any_more()
         ([Cap::VmGenId].into(), "cannot tell a guest"),
     ] {
         world.host.lack(lacks);
-        berthd(async {
+        roostd(async {
             let node = world.boot().await;
             let caps = json!(["identity.vmgenid"]);
             let change = json!({ "placement": { "require": { "capabilities": caps } } });
@@ -823,7 +823,7 @@ fn what_a_vm_was_promised_and_the_host_lost_meanwhile_is_not_promised_any_more()
 fn a_vm_runs_without_what_it_only_wished_for_and_gets_no_other_hardware_later() {
     let world = World::new();
     world.host.lack([Cap::VmGenId]);
-    let vm = berthd(async {
+    let vm = roostd(async {
         let node = world.boot().await;
         let vm = id(&node.create("web", json!({})).await);
         let launch = last_launch(&world, vm);
@@ -841,7 +841,7 @@ fn a_vm_runs_without_what_it_only_wished_for_and_gets_no_other_hardware_later() 
 
     world.host.lack([]);
     world.host.update();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         node.try_power(vm, PowerVerb::Restart, false).await.unwrap();
         assert!(!last_launch(&world, vm).contains("vmgenid="));
@@ -891,7 +891,7 @@ fn a_vm_runs_without_what_it_only_wished_for_and_gets_no_other_hardware_later() 
 #[test]
 fn a_vm_and_its_copies_never_lose_what_the_vm_has() {
     let world = World::new();
-    let has_all = berthd(async {
+    let has_all = roostd(async {
         let node = world.boot().await;
         let has_all = id(&node.create("web", json!({})).await);
         node.try_power(has_all, PowerVerb::Stop, false)
@@ -901,7 +901,7 @@ fn a_vm_and_its_copies_never_lose_what_the_vm_has() {
     });
 
     world.host.lack([Cap::SmbiosIdentity, Cap::VmGenId]);
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let conditions = node.vm(has_all).await.status.conditions;
         assert_eq!(conditions.len(), 1);
@@ -928,13 +928,13 @@ fn a_vm_and_its_copies_never_lose_what_the_vm_has() {
 
 #[tokio::test]
 async fn a_joined_arm_node_is_chosen_only_for_supported_linux_guests() {
-    use berth_backend_vz::VzLower;
-    use berth_caps::{CpuFacts, HostFacts};
-    use berth_fleet_core::{Candidate, decide, requirements};
-    use berth_lower::Lower;
-    use berth_service::FleetService;
-    use berth_spec::CompleteSpec;
-    use berth_types::Arch;
+    use roost_backend_vz::VzLower;
+    use roost_caps::{CpuFacts, HostFacts};
+    use roost_fleet_core::{Candidate, decide, requirements};
+    use roost_lower::Lower;
+    use roost_service::FleetService;
+    use roost_spec::CompleteSpec;
+    use roost_types::Arch;
 
     let world = World::new();
     let (home, fleet) = world.boot_in_fleet().await;

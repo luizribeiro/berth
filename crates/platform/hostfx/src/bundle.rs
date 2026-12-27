@@ -1,12 +1,12 @@
 use std::path::{Path, PathBuf};
 
-use berth_privd_proto::BundleProgram;
-use berth_types::{Blake3, RuntimeId};
+use roost_privd_proto::BundleProgram;
+use roost_types::{Blake3, RuntimeId};
 use serde::Deserialize;
 
 use crate::{HostError, error::Context, files};
 
-/// The programs and firmware that berth was built with, listed in `bundle.toml`.
+/// The programs and firmware that roost was built with, listed in `bundle.toml`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bundle {
     source: PathBuf,
@@ -61,7 +61,7 @@ impl crate::Programs {
     pub fn archive_worker(&self) -> Result<PathBuf, HostError> {
         use rustix::fs::{Access, access};
 
-        let binary = self.path("berth-archive");
+        let binary = self.path("roost-archive");
         if !binary.is_absolute() || !binary.is_file() {
             return Err(HostError::Missing(format!(
                 "archive worker {}",
@@ -153,7 +153,7 @@ impl Vz {
             }
         }
         if self.qemu.is_some() || self.ovmf_code.is_some() || self.ovmf_vars.is_some() {
-            use berth_types::ARM_VIRT_FLASH_BANK_BYTES;
+            use roost_types::ARM_VIRT_FLASH_BANK_BYTES;
             let hvf = self.hvf()?;
             for path in [hvf.ovmf_code, hvf.ovmf_vars] {
                 access(path, Access::READ_OK).context("reading", path.display())?;
@@ -176,7 +176,7 @@ impl Bundle {
     #[cfg(target_os = "macos")]
     pub fn for_macos_daemon() -> Result<Self, HostError> {
         Self::load_macos_daemon(
-            std::env::var_os(crate::bundle_variable(&crate::ProcessEnv))
+            std::env::var_os(crate::BUNDLE_VAR)
                 .as_deref()
                 .map(Path::new),
             std::env::current_exe,
@@ -199,7 +199,7 @@ impl Bundle {
             .parent()
             .and_then(Path::parent)
             .ok_or_else(|| HostError::Invalid("the daemon has no package directory".into()))?;
-        let path = package.join("libexec/berth/bundle.toml");
+        let path = package.join("libexec/roost/bundle.toml");
         match Self::load(&path) {
             Err(HostError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
                 Err(HostError::Missing(format!(
@@ -374,16 +374,16 @@ mod tests {
     fn mac_daemon_finds_the_bundle_beside_its_real_installation() {
         let directory = tempfile::tempdir().unwrap();
         let package = directory.path().join("node");
-        let daemon = package.join("bin/berthd");
+        let daemon = package.join("bin/roostd");
         let helper = std::env::current_exe().unwrap();
         std::fs::create_dir_all(daemon.parent().unwrap()).unwrap();
         std::fs::write(&daemon, "").unwrap();
-        let entry = directory.path().join("berthd");
+        let entry = directory.path().join("roostd");
         std::os::unix::fs::symlink(&daemon, &entry).unwrap();
         let discover = || Bundle::load_macos_daemon(None, || Ok(entry.clone()));
         assert!(discover().unwrap_err().to_string().contains("ROOST_BUNDLE"));
 
-        let manifest = package.join("libexec/berth/bundle.toml");
+        let manifest = package.join("libexec/roost/bundle.toml");
         std::fs::create_dir_all(manifest.parent().unwrap()).unwrap();
         std::fs::write(&manifest, format!("vz={helper:?}\nvmm-proxy={helper:?}\n")).unwrap();
         let found = discover().unwrap();

@@ -1,5 +1,5 @@
 [package]
-name = "berth-darwin-runtime"
+name = "roost-darwin-runtime"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,7 @@ publish.workspace = true
 description = "Private macOS runtime directory and socket discovery"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-berth-types.workspace = true
+roost-types.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
 
 [lints]

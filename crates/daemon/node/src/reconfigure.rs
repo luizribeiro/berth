@@ -2,24 +2,24 @@
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
-use berth_api::{Applied, CloneVm, DesiredPower, EventAction, Problem, ProblemCode, Vm, VmCreated};
-use berth_auth::{OwnerChain, Permit, Privilege, Signed};
-use berth_caps::{Cap, CapSet, Granted};
-use berth_fleet_core::{Roster, VmRecord};
-use berth_node_core::{HostPort, Ledger, LedgerError, LedgerState};
-use berth_ops::{Define, OwnVolume, VmOp};
-use berth_privd_proto::UnitState;
-use berth_service::{
+use roost_api::{Applied, CloneVm, DesiredPower, EventAction, Problem, ProblemCode, Vm, VmCreated};
+use roost_auth::{OwnerChain, Permit, Privilege, Signed};
+use roost_caps::{Cap, CapSet, Granted};
+use roost_fleet_core::{Roster, VmRecord};
+use roost_node_core::{HostPort, Ledger, LedgerError, LedgerState};
+use roost_ops::{Define, OwnVolume, VmOp};
+use roost_privd_proto::UnitState;
+use roost_service::{
     About, Growth, HOW_TO_OVERRIDE, KeptVolume, WriteOptions,
     projects::{hear_of_project, project_named},
     settings,
 };
-use berth_spec::{
+use roost_spec::{
     CompleteSpec, Completed, CpuSpec, DiskSource, FieldError, ImageRef, Level, PlacementRequire,
     PlacementSpec, SpecChange, VmSpec, code, mint_copy,
 };
-use berth_store::{Expect, StoreError, Version, Versioned};
-use berth_types::{Blake3, Generation, GiB, HowTaken, Labels, LoginName, Name, Reach, VmId};
+use roost_store::{Expect, StoreError, Version, Versioned};
+use roost_types::{Blake3, Generation, GiB, HowTaken, Labels, LoginName, Name, Reach, VmId};
 use serde_json::{Value, json};
 
 use crate::{
@@ -80,9 +80,9 @@ fn hardware(spec: &VmSpec) -> [(&'static str, Value); 7] {
         cloud_init,
         // Counts only when the VM is made.
         agent: _,
-        // `berth-vmctl` reads it when the VM stops.
+        // `roost-vmctl` reads it when the VM stops.
         stop: _,
-        // berthd acts on these by itself, whatever the VM was started with.
+        // roostd acts on these by itself, whatever the VM was started with.
         run_strategy: _,
         autostart: _,
         ttl_seconds: _,
@@ -205,7 +205,7 @@ fn check_fixed(from: &Definition, to: &CompleteSpec) -> Result<(), Problem> {
     fixed(
         "agent.install".into(),
         old.installs_agent() == to.installs_agent(),
-        "counts only when the VM is made; install the package berth-agent in the guest, or remove \
+        "counts only when the VM is made; install the package roost-agent in the guest, or remove \
          it there",
     );
     for (name, disk) in &to.disks {
@@ -379,7 +379,7 @@ impl Node {
         }
         let system = |row: &VmRow| Some(row.definition.system()?.volume);
         let next_system = system(&row);
-        // If an earlier berthd did not note it, only the old definition tells.
+        // If an earlier roostd did not note it, only the old definition tells.
         row.ran = old.has_run();
         if let Some(ran) = &mut row.ran
             && let Some(before) = system(old).filter(|before| ran.system == Some(*before))
@@ -403,7 +403,7 @@ impl Node {
             Some(VmOp::Reconfigure { vm, define })
         } else {
             // The host may still have the launch file of another definition, and when it boots, it asks
-            // nobody. Such a VM is started by berthd.
+            // nobody. Such a VM is started by roostd.
             let autostart = row.spec().autostart().filter(|_| row.definition.applied);
             let is_new = redefined && autostart != old.spec().autostart();
             is_new.then_some(VmOp::Autostart { vm, autostart })
@@ -461,7 +461,7 @@ impl Node {
                 let kept = kept.unwrap_or_default();
                 if has_new_name {
                     problem = problem.with_hint(
-                        "the VM has the new name; its guest gets it when berth starts the VM the \
+                        "the VM has the new name; its guest gets it when roost starts the VM the \
                          next time, or if you repeat this",
                     );
                 } else if !kept.is_empty() {
@@ -625,13 +625,13 @@ impl Node {
         let hardware = !changes.is_empty() || !grown.is_empty();
         next.generation = Generation(old.generation.0 + u64::from(next.spec != old.spec));
         next.runtime = old.runtime;
-        // Where this berth cannot give the VM its hardware, the host can still start it from the file
-        // that it has, and berthd names the new time whenever it stops the VM.
+        // Where this roost cannot give the VM its hardware, the host can still start it from the file
+        // that it has, and roostd names the new time whenever it stops the VM.
         let new_stop = old.spec.stop != next.spec.stop;
         let new_weight = old.spec.cpu_weight() != next.spec.cpu_weight();
         let for_host = (new_stop || new_weight) && self.keeps_hardware(row, &next);
         if new_weight && !self.weighs_at_once(row, &next, running.is_some()) {
-            let message = "this version of berth cannot make the VM as its guest knows it, and so \
+            let message = "this version of roost cannot make the VM as its guest knows it, and so \
                            cannot tell the host about another weight";
             return Err(unprocessable("cpu.weight", code::CONFLICT, message));
         }
@@ -711,7 +711,7 @@ impl Node {
         Ok(())
     }
 
-    fn check_image_growth(offer: &berth_caps::Offer, path: &str) -> Result<(), Problem> {
+    fn check_image_growth(offer: &roost_caps::Offer, path: &str) -> Result<(), Problem> {
         let can = offer.has(Cap::DiskGrow);
         can.map_err(|why| Problem::unsupported(vec![FieldError::unsupported(path, why)]))
     }
@@ -731,7 +731,7 @@ impl Node {
             let offer = match &stored {
                 Some(stored) => self.platform.offer_for(&stored.record.definition)?,
                 None => {
-                    let mut needs = berth_caps::Needs::default();
+                    let mut needs = roost_caps::Needs::default();
                     needs.ask(Cap::DiskGrow, "size");
                     self.platform.select(&needs, None)?
                 }

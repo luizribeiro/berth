@@ -10,11 +10,11 @@ use std::{
 };
 
 use anyhow::{Context, anyhow, bail};
-use berth_hostfx::{
+use roost_hostfx::{
     Purpose, StartRecord, check_not_held_down, find_image, find_volume, write_start,
 };
-use berth_privd_proto::{LaunchProcess, LaunchResourceKind, SocketFile, VolumeFormat};
-use berth_types::{ImageFormat, Incarnation, Sha256, UnixMillis, VolumeId};
+use roost_privd_proto::{LaunchProcess, LaunchResourceKind, SocketFile, VolumeFormat};
+use roost_types::{ImageFormat, Incarnation, Sha256, UnixMillis, VolumeId};
 use rustix::{
     fs::{Mode, OFlags},
     process::{Signal, set_parent_process_death_signal, umask},

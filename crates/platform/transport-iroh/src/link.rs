@@ -5,14 +5,14 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use berth_fleet_core::{HelloAudience, RelayRecord};
-use berth_transport::{ALPN, DialError, HelloSource};
-use berth_types::{Millis, UnixMillis};
 use iroh::{
     Endpoint, NetReportConfig, RelayConfig, RelayMap, RelayMode, RelayProtocolVersion, RelayUrl,
     SecretKey, Watcher,
     endpoint::{BindError, PortmapperConfig, QuicTransportConfig, RelayStatus, VarInt, presets},
 };
+use roost_fleet_core::{HelloAudience, RelayRecord};
+use roost_transport::{ALPN, DialError, HelloSource};
+use roost_types::{Millis, UnixMillis};
 use tokio::{sync::Notify, time::timeout};
 
 use crate::{PathPolicy, names::Names};
@@ -113,7 +113,7 @@ impl Link {
             .min_relay_protocol_version(RelayProtocolVersion::V3)
             .dns_resolver(settings.names.resolver())
             .net_report_config(probes)
-            // Asking the router to open a port is not berth's decision.
+            // Asking the router to open a port is not roost's decision.
             .portmapper_config(PortmapperConfig::Disabled)
             .transport_config(transport_config(MAX_STREAMS));
         if settings.accepts {
@@ -303,7 +303,7 @@ fn refusal(relay: &RelayStatus) -> Option<String> {
         return Some(format!("the relay {}: {reason}", relay.url()));
     }
     let foreign = relay.is_protocol_incompatible();
-    foreign.then(|| format!("the relay {} runs another version of berth", relay.url()))
+    foreign.then(|| format!("the relay {} runs another version of roost", relay.url()))
 }
 
 /// What is wrong with the relays of a node, for errors that would be just a timeout.

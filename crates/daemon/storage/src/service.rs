@@ -6,22 +6,22 @@ use std::{
 };
 
 use async_trait::async_trait;
-use berth_api::{
+use reqwest::Certificate;
+use roost_api::{
     Applied, Image, ImageSpec, Problem, ProblemCode, PutRequest, StoragePool, StoragePoolSpec, Vm,
     Volume, VolumeSpec,
 };
-use berth_auth::{Permit, Principal, Privilege, Target};
-use berth_fleet_core::ImageFacts;
-use berth_ops::host_problem;
-use berth_privd_proto::{HostReply, HostRequest, PoolId, RefusalKind};
-use berth_service::{
+use roost_auth::{Permit, Principal, Privilege, Target};
+use roost_fleet_core::ImageFacts;
+use roost_ops::host_problem;
+use roost_privd_proto::{HostReply, HostRequest, PoolId, RefusalKind};
+use roost_service::{
     About, BoxRead, Deps, ImageContent, ImageSource, ImportImage, KeptVolume, StorageService,
     VolumeBase, WriteOptions, projects::ProjectsAfterJoin,
 };
-use berth_spec::{CloudInitSpec, GuestIdentity, ImageRef};
-use berth_store::{Expect, Record as _, StoreError, Tx, Versioned};
-use berth_types::{GiB, GuestMetadata, Name, NodeId, Sha256, UnixMillis, VolumeId, VolumeRef};
-use reqwest::Certificate;
+use roost_spec::{CloudInitSpec, GuestIdentity, ImageRef};
+use roost_store::{Expect, Record as _, StoreError, Tx, Versioned};
+use roost_types::{GiB, GuestMetadata, Name, NodeId, Sha256, UnixMillis, VolumeId, VolumeRef};
 use tokio::sync::Semaphore;
 
 use crate::{
@@ -79,7 +79,7 @@ impl Recovery {
     }
 }
 
-/// Finishes what the last berthd began, and then looks for content that nobody needs.
+/// Finishes what the last roostd began, and then looks for content that nobody needs.
 async fn run(storage: Weak<Storage>) {
     // The first tick is immediate.
     let mut ticks = tokio::time::interval(SWEEP_EVERY);
@@ -240,7 +240,7 @@ impl StorageService for Handle {
     async fn convert_image(
         &self,
         permit: &Permit,
-        request: berth_api::ConvertImage,
+        request: roost_api::ConvertImage,
         options: WriteOptions,
     ) -> Result<Image, Problem> {
         permit.require("image.convert")?;

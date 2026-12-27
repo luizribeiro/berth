@@ -1,15 +1,15 @@
 //! Linux guests on Apple Silicon.
 
-use berth_caps::{
+use roost_caps::{
     Cap, CapReport, CapSet, HostFacts, Limits, Need, PlatformFacts, Rejections, Unavailability,
 };
-use berth_lower::{
+use roost_lower::{
     Arg, BundleProgram, ControlPlan, LaunchPlan, LaunchProcess, LaunchResource, LaunchResourceKind,
     Lower, LowerInput, NativePlan, Probe, ProcessRole, ReadError, SocketFile, StopHints, VmmLimits,
     check, resources, slot_name,
 };
-use berth_spec::{FirmwareAbi, FirmwareKind, GuestAbi, SEED_SERIAL};
-use berth_types::{
+use roost_spec::{FirmwareAbi, FirmwareKind, GuestAbi, SEED_SERIAL};
+use roost_types::{
     Arch, DeviceSlot, Mac, MiB, Millis, SemVer, VZ_EFI_VARIABLE_STORE_BYTES, VolumeId,
 };
 use serde::{Deserialize, Serialize};

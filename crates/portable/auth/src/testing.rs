@@ -2,11 +2,11 @@
 
 use std::{collections::BTreeSet, sync::OnceLock};
 
-use berth_types::{
+use proptest::prelude::*;
+use roost_types::{
     Blake3, DeviceId, FleetId, GiB, Incarnation, Labels, MiB, Name, NodeId, ObjectId, Reach,
     Sha256, TokenId, UniqueName, UnixMillis, VmId,
 };
-use proptest::prelude::*;
 
 use crate::{
     AclSpec, AuthContext, Ceilings, Creator, Demand, DeviceSpec, GUEST_GRANTABLE, GrantResolved,

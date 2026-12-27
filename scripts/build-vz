@@ -2,12 +2,12 @@
 set -eu
 cd "$(dirname "$0")/.."
 src=crates/backends/vz/helper
-out=${1:-target/debug/berth-vz}
+out=${1:-target/debug/roost-vz}
 mkdir -p "$(dirname "$out")" target/vz-modules
 sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-version)
 set --
 if [ "${sdk%%.*}" -ge 15 ]; then
-    set -- -D BERTH_VZ_NESTED
+    set -- -D ROOST_VZ_NESTED
 fi
 /usr/bin/xcrun --sdk macosx swiftc "$@" -target arm64-apple-macos13 -module-cache-path target/vz-modules \
     -warnings-as-errors -O "$src/main.swift" "$src/Vsock.swift" -o "$out"

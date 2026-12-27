@@ -11,14 +11,14 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{
+use roost_api::{
     ConvertImage, CreateVm, DeleteQuery, DeleteVmQuery, Image, ImagePath, ImageState, ImportQuery,
     List, ListQuery, NoBody, NoPath, NoQuery, OpState, Operation, PlanReply, PlanRequest, Problem,
     ProblemCode, ProjectQuery, Vm, VmPath, Volume, ops,
 };
-use berth_client::{Client, ClientError, Upload};
-use berth_e2e::{Instance, InstanceOptions, bin, fixture};
-use berth_types::{ImageFormat, Labels, Name, Sha256, VmId, VmRef};
+use roost_client::{Client, ClientError, Upload};
+use roost_e2e::{Instance, InstanceOptions, bin, fixture};
+use roost_types::{ImageFormat, Labels, Name, Sha256, VmId, VmRef};
 use serde_json::json;
 use tokio::time::sleep;
 
@@ -81,12 +81,12 @@ fn hostile() -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
-/// The child process that berthd reads headers in.
+/// The child process that roostd reads headers in.
 fn inspect(image: &[u8]) -> Output {
     let mut file = tempfile::tempfile().unwrap();
     file.write_all(image).unwrap();
     std::io::Seek::rewind(&mut file).unwrap();
-    Command::new(bin("berthd"))
+    Command::new(bin("roostd"))
         .args(["inspect-image", "--format", "qcow2"])
         .env_clear()
         .stdin(Stdio::from(file))
@@ -211,7 +211,7 @@ async fn an_upload_that_breaks_off_leaves_nothing() {
     let content = qcow2(0);
     let head = format!(
         "POST /v1/images/debian/content?sha256={}&format=qcow2 HTTP/1.1\r\n\
-         host: berth\r\ncontent-type: application/octet-stream\r\ncontent-length: {}\r\n\r\n",
+         host: roost\r\ncontent-type: application/octet-stream\r\ncontent-length: {}\r\n\r\n",
         Sha256::of(&content),
         content.len(),
     );
@@ -463,7 +463,7 @@ async fn other_programs_can_read_the_seed() {
     let spec = json!({
         "memory": { "mib": 512 },
         "disks": { "data": { "source": "blank", "size": 1, "bootOrder": 1 } },
-        "cloudInit": { "hostname": "berth-test", "userData": "#cloud-config\n{}\n" },
+        "cloudInit": { "hostname": "roost-test", "userData": "#cloud-config\n{}\n" },
     });
     let planned = plan(&client, &spec).await;
     let vm = run(&client, create("web", spec, &planned)).await.unwrap();
@@ -489,7 +489,7 @@ async fn other_programs_can_read_the_seed() {
     assert!(said.contains("Volume Id    : cidata"), "{said}");
     let content = |name: &str| std::fs::read_to_string(files.join(name)).unwrap();
     assert_eq!(content("user-data"), "#cloud-config\n{}\n");
-    assert!(content("meta-data").contains("berth-test"));
+    assert!(content("meta-data").contains("roost-test"));
     delete_vm(&client, &vm, false).await;
 }
 
@@ -519,7 +519,7 @@ async fn log_in(
     let keys = tempfile::tempdir().unwrap();
     let key = keys.path().join("id");
     let made = Command::new("ssh-keygen")
-        .args(["-q", "-t", "ed25519", "-N", "", "-C", "berth-test", "-f"])
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", "roost-test", "-f"])
         .arg(&key)
         .status();
     assert!(made.unwrap().success());
@@ -538,7 +538,7 @@ async fn log_in(
         "memory": { "mib": 1024 },
         "disks": { "root": { "source": { "image": "system" }, "size": 8 } },
         "nics": { "lan": { "forwards": { "ssh": { "guestPort": 22 } } } },
-        "cloudInit": { "hostname": "berth-test", "sshAuthorizedKeys": [public.trim()] },
+        "cloudInit": { "hostname": "roost-test", "sshAuthorizedKeys": [public.trim()] },
     });
     if let Some(asked) = asked {
         spec["cloudInit"]["user"] = json!(asked);
@@ -575,7 +575,7 @@ async fn a_debian_guest_lets_in_the_key_it_was_given() {
     let commands = ["hostname", DISK_SIZE];
     let answers = log_in("debian-cloud-image", None, "debian", &commands).await;
     // The disk grew to what the spec says.
-    assert_eq!(answers, ["berth-test", &(8u64 << 30).to_string()]);
+    assert_eq!(answers, ["roost-test", &(8u64 << 30).to_string()]);
 }
 
 #[tokio::test]

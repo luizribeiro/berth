@@ -9,7 +9,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use berth_api::{
+use roost_api::{
     CreateVm, DeleteVmQuery, ListQuery, NoBody, NoPath, NoQuery, ProblemCode, ProjectQuery,
     PutQuery, PutRequest,
     ops::{
@@ -17,12 +17,12 @@ use berth_api::{
         VM_GET, VM_LIST, WHOAMI_GET,
     },
 };
-use berth_auth::{BodyDigest, NodeRef, RequestTarget, UserSpec};
-use berth_client::{Client, ClientError, ConnectOptions, Context, RequestSigner};
-use berth_fleet_core::NodeAddr;
-use berth_spec::PlacementTarget;
-use berth_transport::{Connection, DialError, Dialer, MemoryTransport, PathInfo};
-use berth_types::{Blake3, Name, Sha256};
+use roost_auth::{BodyDigest, NodeRef, RequestTarget, UserSpec};
+use roost_client::{Client, ClientError, ConnectOptions, Context, RequestSigner};
+use roost_fleet_core::NodeAddr;
+use roost_spec::PlacementTarget;
+use roost_transport::{Connection, DialError, Dialer, MemoryTransport, PathInfo};
+use roost_types::{Blake3, Name, Sha256};
 
 use crate::{
     fleet::{Answer, Fleet, addr, misdirected, name, node, now, ok, problem, status},
@@ -165,7 +165,7 @@ async fn a_change_of_policy_finds_the_home_node_and_remembers_it() {
         dry_run: true,
         ..PutQuery::default()
     };
-    let path = berth_api::NamePath { name: name("ana") };
+    let path = roost_api::NamePath { name: name("ana") };
     let error = client
         .call(&USER_PUT, path, query, a_user())
         .await
@@ -184,7 +184,7 @@ async fn a_change_of_policy_finds_the_home_node_and_remembers_it() {
             request.path,
             "/v1/access/users/ana?dryRun=true&force=false&adopt=false&release=false"
         );
-        assert_eq!(request.headers["berth-manager"], "nix");
+        assert_eq!(request.headers["roost-manager"], "nix");
         assert_eq!(request.headers["if-match"], "\"v7\"");
         assert_eq!(request.headers["content-type"], "application/json");
         let digest = BodyDigest::Blake3(Blake3::of(&request.body));
@@ -199,7 +199,7 @@ async fn a_change_says_that_the_home_node_is_away() {
     fleet.start(2, |_| problem(ProblemCode::Forbidden));
     let client = fleet.client([1, 2]);
     let change = async || {
-        let path = berth_api::NamePath { name: name("ana") };
+        let path = roost_api::NamePath { name: name("ana") };
         let change = client.call(&USER_PUT, path, PutQuery::default(), a_user());
         change.await.unwrap_err()
     };
@@ -222,11 +222,11 @@ async fn the_manager_can_be_chosen_after_connecting() {
     let nix = fleet.client_with([1], options);
     let cli = nix.managed_by(name("cli").into());
     for (client, manager) in [(&nix, "nix"), (&cli, "cli")] {
-        let path = berth_api::NamePath { name: name("ana") };
+        let path = roost_api::NamePath { name: name("ana") };
         let put = client.call(&USER_PUT, path, PutQuery::default(), a_user());
         put.await.unwrap_err();
         let last = fleet.seen().pop().unwrap();
-        assert_eq!(last.headers["berth-manager"], manager);
+        assert_eq!(last.headers["roost-manager"], manager);
     }
 }
 
@@ -291,7 +291,7 @@ async fn the_settings_of_a_node_are_asked_from_that_node() {
     fleet.start(1, |_| ok(&NoBody));
     fleet.start(2, |_| ok(&NoBody));
     let client = fleet.client([1, 2]);
-    let path = berth_api::NodePath {
+    let path = roost_api::NodePath {
         node: NodeRef::Id(node(2)),
     };
     let reply = client
@@ -513,7 +513,7 @@ async fn a_stale_proof_is_replaced_once() {
     assert_ne!(seen[0].token, seen[1].token);
 
     // A real check, against a node that claims to have started later than now.
-    let started = berth_types::UnixMillis(now().0 + 60_000);
+    let started = roost_types::UnixMillis(now().0 + 60_000);
     fleet.start_since(2, started, |_| panic!("the proof is stale"));
     let client = fleet.client([2]);
     let reply = client.call(&VM_GET, by_id(1), no_project(), NoBody).await;
@@ -632,10 +632,10 @@ async fn a_reply_without_a_body_is_a_success() {
     let fleet = Fleet::default();
     fleet.start(1, |_| Answer::Raw(204, ""));
     let client = fleet.client([1]);
-    let path = berth_api::ImagePath {
+    let path = roost_api::ImagePath {
         image: name("debian"),
     };
-    let query = berth_api::DeleteQuery::default();
+    let query = roost_api::DeleteQuery::default();
     client
         .call(&IMAGE_DELETE, path, query, NoBody)
         .await
@@ -674,11 +674,11 @@ async fn a_request_signed_for_one_node_is_refused_by_another() {
 
     let connection = fleet.transport.dial(&addr(2)).await.unwrap();
     let request = http::Request::get(&seen.path)
-        .header("host", "berth")
-        .header(berth_api::PROOF_HEADER, seen.token.unwrap())
+        .header("host", "roost")
+        .header(roost_api::PROOF_HEADER, seen.token.unwrap())
         .body(http_body_util::Empty::<bytes::Bytes>::new())
         .unwrap();
     let io = connection.open().await.unwrap();
-    let reply = berth_transport::send(io, request).await.unwrap();
+    let reply = roost_transport::send(io, request).await.unwrap();
     assert_eq!(reply.status(), 401);
 }

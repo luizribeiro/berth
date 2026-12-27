@@ -4,11 +4,11 @@
 
 use std::{collections::BTreeSet, time::Duration};
 
-use berth_api::{AppendChange, NoPath, NoQuery, RosterHead, ops::ROSTER_APPEND};
-use berth_auth::{NodeRef, Signed};
-use berth_fleet_core::{ChainStore, Change, RosterError, follow};
-use berth_types::NodeId;
 use futures_util::future::join_all;
+use roost_api::{AppendChange, NoPath, NoQuery, RosterHead, ops::ROSTER_APPEND};
+use roost_auth::{NodeRef, Signed};
+use roost_fleet_core::{ChainStore, Change, RosterError, follow};
+use roost_types::NodeId;
 use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 
 use crate::{Client, ClientError, route::rolled_back};

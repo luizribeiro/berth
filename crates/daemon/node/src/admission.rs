@@ -1,29 +1,29 @@
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
-use berth_api::{
+use roost_api::{
     CreateVm, DesiredPower, EventAction, ImageState, Problem, ProblemCode, Validate, VmCreated,
     Volume,
 };
-use berth_auth::{
+use roost_auth::{
     BodyDigest, Denied, DenyCode, KeyDirectory, Lease, OwnerChain, Permit, PolicyKind, Principal,
     Signed, SignerId, VerifyError,
 };
-use berth_fleet_core::{
+use roost_fleet_core::{
     AdvertFacts, CommitReply, NodeAdvert, OutcomeReply, PoolFacts, QuoteReply, QuoteRequest,
     RESERVATION_TTL, Refusal, RefusalClass, Reservation, ReserveReply, ReserveRequest, Roster,
     VmRecord, requirements,
 };
-use berth_node_core::{Demand, Held, LedgerError, LedgerState};
-use berth_ops::VmOp;
-use berth_service::{
+use roost_node_core::{Demand, Held, LedgerError, LedgerState};
+use roost_ops::VmOp;
+use roost_service::{
     Admission, Ask, Needs, failpoint,
     projects::{check_project, hear_of_project, unknown},
     settings,
 };
-use berth_spec::{CompleteSpec, DiskSource, ImageRef, RunStrategy, VmSpec};
-use berth_store::{Expect, StoreError, Tx};
-use berth_types::{
+use roost_spec::{CompleteSpec, DiskSource, ImageRef, RunStrategy, VmSpec};
+use roost_store::{Expect, StoreError, Tx};
+use roost_types::{
     Blake3, Epoch, FleetId, GiB, Labels, Millis, Name, ReservationId, Sha256, UniqueName,
     UnixMillis, VmId, VolumeRef,
 };
@@ -73,7 +73,7 @@ pub struct NewVm {
 
 pub const STALE_ID: &str = "the id of a new VM has to be made at the time of the request";
 
-pub fn sign<T: berth_auth::SignedPayload>(node: &Node, payload: &T) -> Result<Signed<T>, Problem> {
+pub fn sign<T: roost_auth::SignedPayload>(node: &Node, payload: &T) -> Result<Signed<T>, Problem> {
     Signed::sign(payload, &*node.deps.node.signer).map_err(|error| internal(error.to_string()))
 }
 
@@ -107,7 +107,7 @@ fn asked_for(request: &ReserveRequest) -> Result<Result<CreateVm, Refusal>, Prob
     let create = serde_json::from_slice::<CreateVm>(body);
     let version = env!("CARGO_PKG_VERSION");
     let create = create.map_err(|error| {
-        let reason = format!("berth {version} on this node does not know the request: {error}");
+        let reason = format!("roost {version} on this node does not know the request: {error}");
         refuse(RefusalClass::Unsupported, reason, None)
     });
     Ok(create.and_then(|create| match create.validate() {
@@ -161,7 +161,7 @@ impl Node {
         let state = self.deps.store.read(move |tx| {
             Ok(match tx.get::<VmRow>(&key)? {
                 Some(stored) => IdState::Known(Box::new(stored.record)),
-                None if berth_service::moving::current(tx, vm)?.is_some() => IdState::Buried,
+                None if roost_service::moving::current(tx, vm)?.is_some() => IdState::Buried,
                 None if tx.get::<Tombstone>(&key)?.is_some() => IdState::Buried,
                 None => IdState::New,
             })
@@ -641,7 +641,7 @@ pub fn store_new(
     row: &VmRow,
     operation: &OperationRow,
 ) -> Result<(), StoreError> {
-    if berth_service::moving::current(tx, row.id)?.is_some() {
+    if roost_service::moving::current(tx, row.id)?.is_some() {
         return Err(StoreError::Exists);
     }
     check_project(tx, roster.policy(), &row.project, now)?;

@@ -1,4 +1,4 @@
-use berth_types::StreamChannel;
+use roost_types::StreamChannel;
 use serde::{Serialize, de::DeserializeOwned};
 
 /// Limit for the kind byte and the payload together.

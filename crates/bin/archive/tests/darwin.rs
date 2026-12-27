@@ -14,18 +14,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use berth_age::{Key, Recipients};
-use berth_backup_core::{
+use roost_age::{Key, Recipients};
+use roost_backup_core::{
     piece_size,
     wire::{self, Content, FromArchive, Secret, ToArchive},
 };
-use berth_hostfx::{
+use roost_hostfx::{
     Bundle, Executor, MemoryUnits, Paths, check_not_held_down, lock_vm, prepare_user,
 };
-use berth_privd_proto::{
+use roost_privd_proto::{
     ArchiveJob, ArchiveKind, CoreRequest, HostMode, PoolId, StorageRequest, VolumeOp,
 };
-use berth_types::{GiB, Name, UnixMillis, VmId, VolumeId};
+use roost_types::{GiB, Name, UnixMillis, VmId, VolumeId};
 
 struct Guest {
     _root: tempfile::TempDir,
@@ -101,10 +101,10 @@ impl Guest {
     }
 
     fn command(&self, action: &str) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_berth-archive"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_roost-archive"));
         cmd.env_clear()
             .envs(self.paths.environment().iter().cloned())
-            .env("BERTH_BUNDLE", self.bundle.source())
+            .env("ROOST_BUNDLE", self.bundle.source())
             .arg(action)
             .arg(self.vm.to_string());
         cmd
@@ -158,13 +158,13 @@ fn archive_process_keeps_the_vm_down_and_restores_encrypted_raw_bytes() {
 }
 
 #[test]
-#[ignore = "starts disposable launchd archive jobs, requires BERTH_BUNDLE with a sibling berth-archive"]
+#[ignore = "starts disposable launchd archive jobs, requires ROOST_BUNDLE with a sibling roost-archive"]
 fn launchd_archives_restore_encrypted_raw_bytes() {
-    use berth_hostfx::{Launchd, UnitKind, UnitManager};
-    use berth_privd_proto::RefusalKind;
-    use berth_types::OperationId;
+    use roost_hostfx::{Launchd, UnitKind, UnitManager};
+    use roost_privd_proto::RefusalKind;
+    use roost_types::OperationId;
     let mut guest = Guest::new();
-    let source = PathBuf::from(std::env::var_os("BERTH_BUNDLE").unwrap());
+    let source = PathBuf::from(std::env::var_os("ROOST_BUNDLE").unwrap());
     guest.bundle = Bundle::load(&source).unwrap();
     let host = Executor::new(
         guest.paths.clone(),

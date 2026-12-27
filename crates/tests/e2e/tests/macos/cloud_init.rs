@@ -1,7 +1,7 @@
 use super::markers::{Guest, log, marker};
 use super::*;
-use berth_api::Vm;
-use berth_spec::VmPhase;
+use roost_api::Vm;
+use roost_spec::VmPhase;
 
 fn nocloud(backend: &str) {
     let lab = Lab::new("cloud");
@@ -19,7 +19,7 @@ fn nocloud(backend: &str) {
         "runStrategy": "manual",
         "cloudInit": {
             "hostname": hostname,
-            "userData": format!("#cloud-config\nwrite_files:\n  - path: /var/tmp/berth-check\n    content: '{data}'\n"),
+            "userData": format!("#cloud-config\nwrite_files:\n  - path: /var/tmp/roost-check\n    content: '{data}'\n"),
         },
     });
     let created = lab.input(
@@ -55,7 +55,7 @@ fn nocloud(backend: &str) {
         });
         previous = Some(output.incarnation);
         for expected in [
-            "ALPINE=3.25.1 ARCH=aarch64 NETWORK=lo SEED=berth-seed READONLY=1",
+            "ALPINE=3.25.1 ARCH=aarch64 NETWORK=lo SEED=roost-seed READONLY=1",
             "/usr/bin/cloud-init 26.2.1",
             &format!("PREVIOUS_DATA={prior}"),
             "detail: DataSourceNoCloud [seed=/dev/vdb]",

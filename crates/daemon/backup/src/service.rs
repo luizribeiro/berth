@@ -8,19 +8,19 @@ use std::{
 };
 
 use async_trait::async_trait;
-use berth_api::{Backup, BackupAccess, BackupOrigin, OpenedBackup, Problem, ProblemCode};
-use berth_auth::{Permit, PolicyKind, Signed, Target};
-use berth_backup_core::{
+use roost_api::{Backup, BackupAccess, BackupOrigin, OpenedBackup, Problem, ProblemCode};
+use roost_auth::{Permit, PolicyKind, Signed, Target};
+use roost_backup_core::{
     BackedUpVm, BackupDoor, DEFINITION, DiskInfo, EfiStore, KeyLabel, MANIFEST, Manifest,
     PieceList, SIGNATURE, SeriesDir, SeriesInfo, list_file, wire::Secret,
 };
-use berth_fleet_core::{Membership, Roster};
-use berth_host::Zeroizing;
-use berth_hostfx::Paths;
-use berth_privd_proto::{ArchiveJob, ArchiveKind, CoreRequest, HostReply, HostRequest, PoolId};
-use berth_service::{About, Backend, BackupService, Deps, FillVolumes, TakeBackup, WantedBackup};
-use berth_store::Expect;
-use berth_types::{
+use roost_fleet_core::{Membership, Roster};
+use roost_host::Zeroizing;
+use roost_hostfx::Paths;
+use roost_privd_proto::{ArchiveJob, ArchiveKind, CoreRequest, HostReply, HostRequest, PoolId};
+use roost_service::{About, Backend, BackupService, Deps, FillVolumes, TakeBackup, WantedBackup};
+use roost_store::Expect;
+use roost_types::{
     BackupId, BackupRoot, Bytes64, HowTaken, Millis, Name, SeriesId, Sha256, UniqueName,
     UnixMillis, VmId, VolumeId,
 };
@@ -102,8 +102,8 @@ impl From<KeeperError> for Problem {
             .with_hint("mount its disk and choose a private backup directory owned by this user");
         #[cfg(not(target_os = "macos"))]
         problem.with_hint(
-            "mount its disk; the directory has to exist and to belong to the user that berthd runs \
-             as, and the systemd unit of berthd needs it in ReadWritePaths",
+            "mount its disk; the directory has to exist and to belong to the user that roostd runs \
+             as, and the systemd unit of roostd needs it in ReadWritePaths",
         )
     }
 }
@@ -404,7 +404,7 @@ impl Backups {
         started.map_err(|refusal| internal(refusal.message))?;
         let stream = self.deps.host.connect_archive(vm).await;
         (stream.and_then(tokio::net::UnixStream::into_std))
-            .map_err(|error| internal(format!("connecting to berth-archive: {error}")))
+            .map_err(|error| internal(format!("connecting to roost-archive: {error}")))
     }
 
     /// Reads the disks and writes the files that say what is where.
@@ -492,7 +492,7 @@ impl Backups {
                 disks: disks.collect(),
                 left_out: Vec::new(),
                 files,
-                berth: env!("CARGO_PKG_VERSION").to_owned(),
+                roost: env!("CARGO_PKG_VERSION").to_owned(),
             };
             let (manifest, signature) = manifest.sign(&*signer).map_err(internal)?;
             keeper.put(&dir, backup.id, MANIFEST, &manifest)?;
@@ -676,7 +676,7 @@ impl Backups {
     }
 
     fn mac(&self) -> bool {
-        cfg!(target_os = "macos") && self.deps.backends != [berth_service::Backend::Fake]
+        cfg!(target_os = "macos") && self.deps.backends != [roost_service::Backend::Fake]
     }
 
     async fn check_restore_efi(&self, kept: &Kept) -> Result<(), Problem> {
@@ -841,7 +841,7 @@ impl BackupService for Backups {
                 [only] => (*only).clone(),
                 [] => {
                     return Err(conflict("this node has no directory for backups").with_hint(
-                        "name one in its node.toml: backupRoots.<name>.path = \"/mnt/usb/berth\"",
+                        "name one in its node.toml: backupRoots.<name>.path = \"/mnt/usb/roost\"",
                     ));
                 }
                 several => {

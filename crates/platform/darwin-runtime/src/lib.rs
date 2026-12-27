@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use berth_types::InstanceName;
+use roost_types::InstanceName;
 use rustix::{
     fs::{CWD, Mode, OFlags, mkdirat, openat},
     io::Errno,
@@ -34,7 +34,7 @@ pub fn runtime_home(explicit: Option<&Path>) -> io::Result<PathBuf> {
 }
 
 pub fn instance_runtime(home: &Path, instance: Option<&InstanceName>) -> PathBuf {
-    home.join("berth")
+    home.join("roost")
         .join(instance.map_or("default", InstanceName::as_str))
 }
 
@@ -98,14 +98,14 @@ fn private_directory(parent: &File, path: &Path, create: bool) -> io::Result<Fil
 
 fn private_tree(root: &File, base: &Path, runtime: &Path, create: bool) -> io::Result<()> {
     let home = private_directory(root, base, create)?;
-    let berth = private_directory(&home, &base.join("berth"), create)?;
-    private_directory(&berth, runtime, create)?;
+    let roost = private_directory(&home, &base.join("roost"), create)?;
+    private_directory(&roost, runtime, create)?;
     Ok(())
 }
 
 pub fn prepare(runtime: &Path) -> io::Result<bool> {
     let base = default_home();
-    if runtime.parent() != Some(base.join("berth").as_path()) {
+    if runtime.parent() != Some(base.join("roost").as_path()) {
         return Ok(false);
     }
     private_tree(&temp_root()?, &base, runtime, true)?;
@@ -116,7 +116,7 @@ pub fn validate_socket(socket: &Path) -> io::Result<()> {
     let base = default_home();
     if socket.file_name().is_some_and(|name| name == "api.sock")
         && let Some(runtime) = socket.parent()
-        && runtime.parent() == Some(base.join("berth").as_path())
+        && runtime.parent() == Some(base.join("roost").as_path())
     {
         private_tree(&temp_root()?, &base, runtime, false)?;
     }
@@ -148,7 +148,7 @@ mod tests {
         assert!(runtime_home(Some(Path::new("relative"))).is_err());
         assert_eq!(
             api_socket(Some(explicit), None).unwrap(),
-            explicit.join("berth/default/api.sock")
+            explicit.join("roost/default/api.sock")
         );
     }
 
@@ -156,7 +156,7 @@ mod tests {
     fn creation_and_lookup_require_private_runtime_directories() {
         let instant = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
         let directory = Path::new(TEMP).join(format!(
-            "berth-runtime-test-{}-{}",
+            "roost-runtime-test-{}-{}",
             std::process::id(),
             instant.as_nanos()
         ));
@@ -167,8 +167,8 @@ mod tests {
         let directory = TestDirectory(directory);
         let root = File::open(&directory.0).unwrap();
         let base = directory.0.join("base");
-        let berth = base.join("berth");
-        let runtime = berth.join("instance");
+        let roost = base.join("roost");
+        let runtime = roost.join("instance");
 
         assert!(private_tree(&root, &base, &runtime, false).is_err());
         assert!(!base.exists());
@@ -177,22 +177,22 @@ mod tests {
         fs::create_dir(&other).unwrap();
         symlink(&other, &base).unwrap();
         assert!(private_tree(&root, &base, &runtime, true).is_err());
-        assert!(!other.join("berth").exists());
+        assert!(!other.join("roost").exists());
         fs::remove_file(&base).unwrap();
 
         fs::DirBuilder::new().mode(0o700).create(&base).unwrap();
-        symlink(&other, &berth).unwrap();
+        symlink(&other, &roost).unwrap();
         assert!(private_tree(&root, &base, &runtime, true).is_err());
         assert!(private_tree(&root, &base, &runtime, false).is_err());
         assert!(!other.join("instance").exists());
-        fs::remove_file(&berth).unwrap();
+        fs::remove_file(&roost).unwrap();
 
         private_tree(&root, &base, &runtime, true).unwrap();
         private_tree(&root, &base, &runtime, false).unwrap();
 
-        fs::set_permissions(&berth, fs::Permissions::from_mode(0o777)).unwrap();
+        fs::set_permissions(&roost, fs::Permissions::from_mode(0o777)).unwrap();
         assert!(private_tree(&root, &base, &runtime, true).is_err());
         assert!(private_tree(&root, &base, &runtime, false).is_err());
-        assert_eq!(berth.metadata().unwrap().mode() & 0o777, 0o777);
+        assert_eq!(roost.metadata().unwrap().mode() & 0o777, 0o777);
     }
 }

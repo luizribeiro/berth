@@ -342,1073 +342,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "efbd3e1070bbdf4cd88a75264e18e8a26f7cb5c6949eadf0ceb85fb159cf08f8"
 
 [[package]]
-name = "berth"
-version = "0.1.0-rc.2"
-dependencies = [
- "anyhow",
- "async-trait",
- "berth-age",
- "berth-api",
- "berth-auth",
- "berth-backup-core",
- "berth-caps",
- "berth-client",
- "berth-converge",
- "berth-fleet-core",
- "berth-spec",
- "berth-transport",
- "berth-transport-iroh",
- "berth-types",
- "bytes",
- "clap",
- "clap_complete",
- "data-encoding",
- "http",
- "http-body-util",
- "hyper",
- "iroh",
- "jiff",
- "rand",
- "rustix",
- "serde",
- "serde_json",
- "serde_urlencoded",
- "similar 3.3.0",
- "tar",
- "tempfile",
- "tokio",
- "zeroize",
-]
-
-[[package]]
-name = "berth-access"
-version = "0.1.0-rc.2"
-dependencies = [
- "async-trait",
- "berth-api",
- "berth-auth",
- "berth-fleet-core",
- "berth-host",
- "berth-hostfx",
- "berth-privd-proto",
- "berth-service",
- "berth-store",
- "berth-types",
- "futures-util",
- "rand",
- "rustix",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "berth-age"
-version = "0.1.0-rc.2"
-dependencies = [
- "age",
- "thiserror 2.0.24",
- "zeroize",
-]
-
-[[package]]
-name = "berth-agent"
-version = "0.1.0-rc.2"
-dependencies = [
- "anyhow",
- "berth-agent-proto",
- "berth-types",
- "nix",
- "rustix",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "toml 1.2.3+spec-1.1.0",
-]
-
-[[package]]
-name = "berth-agent-proto"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-forms",
- "berth-types",
- "proptest",
- "serde",
- "serde_json",
- "subtle",
- "thiserror 2.0.24",
-]
-
-[[package]]
-name = "berth-api"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-auth",
- "berth-backup-core",
- "berth-caps",
- "berth-fleet-core",
- "berth-forms",
- "berth-spec",
- "berth-types",
- "jsonschema",
- "proptest",
- "schemars",
- "serde",
- "serde_json",
- "thiserror 2.0.24",
-]
-
-[[package]]
-name = "berth-archive"
-version = "0.1.0-rc.2"
-dependencies = [
- "anyhow",
- "berth-age",
- "berth-backup-core",
- "berth-host",
- "berth-hostfx",
- "berth-privd-proto",
- "berth-types",
- "rustix",
- "sd-notify",
- "serde_json",
- "tempfile",
- "zeroize",
- "zstd",
-]
-
-[[package]]
-name = "berth-auth"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-forms",
- "berth-types",
- "blake3",
- "data-encoding",
- "p256",
- "postcard",
- "proptest",
- "rand",
- "rand_core",
- "schemars",
- "serde",
- "serde_json",
- "thiserror 2.0.24",
- "zeroize",
-]
-
-[[package]]
-name = "berth-backend-ch"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-caps",
- "berth-lower",
- "berth-privd-proto",
- "berth-spec",
- "berth-translate",
- "berth-types",
- "berth-vmm-proto",
- "insta",
- "proptest",
- "serde",
- "serde_json",
- "uuid",
-]
-
-[[package]]
-name = "berth-backend-fake"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-caps",
- "berth-lower",
- "berth-spec",
- "berth-translate",
- "berth-types",
- "berth-vmm-proto",
- "proptest",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "berth-backend-qemu"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-backend-qemu",
- "berth-caps",
- "berth-lower",
- "berth-privd-proto",
- "berth-spec",
- "berth-translate",
- "berth-types",
- "berth-vmm-proto",
- "insta",
- "proptest",
- "serde",
- "serde_json",
- "uuid",
-]
-
-[[package]]
-name = "berth-backend-vz"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-caps",
- "berth-lower",
- "berth-spec",
- "berth-types",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "berth-backup"
-version = "0.1.0-rc.2"
-dependencies = [
- "async-trait",
- "berth-age",
- "berth-api",
- "berth-archive",
- "berth-auth",
- "berth-backup-core",
- "berth-caps",
- "berth-fleet-core",
- "berth-forms",
- "berth-host",
- "berth-hostfx",
- "berth-privd-proto",
- "berth-service",
- "berth-spec",
- "berth-store",
- "berth-types",
- "postcard",
- "rand",
- "rustix",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.24",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "berth-backup-core"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-auth",
- "berth-caps",
- "berth-spec",
- "berth-types",
- "data-encoding",
- "p256",
- "postcard",
- "proptest",
- "schemars",
- "serde",
- "serde_json",
- "thiserror 2.0.24",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "berth-caps"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-types",
- "proptest",
- "schemars",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "berth-client"
-version = "0.1.0-rc.2"
-dependencies = [
- "async-trait",
- "berth-api",
- "berth-auth",
- "berth-darwin-runtime",
- "berth-fleet-core",
- "berth-forms",
- "berth-spec",
- "berth-transport",
- "berth-transport-iroh",
- "berth-types",
- "bytes",
- "futures-util",
- "http",
- "http-body-util",
- "hyper",
- "iroh",
- "rand",
- "serde",
- "serde_json",
- "serde_urlencoded",
- "sha2",
- "tempfile",
- "thiserror 2.0.24",
- "tokio",
- "toml 1.2.3+spec-1.1.0",
- "tracing",
- "zeroize",
-]
-
-[[package]]
-name = "berth-conformance"
-version = "0.1.0-rc.2"
-dependencies = [
- "anyhow",
- "berth-backend-fake",
- "berth-backend-qemu",
- "berth-caps",
- "berth-hostfx",
- "berth-lower",
- "berth-privd-proto",
- "berth-spec",
- "berth-translate",
- "berth-types",
- "berth-vmm-proto",
- "clap",
- "libtest-mimic",
- "rustix",
- "serde_json",
- "tempfile",
- "uuid",
-]
-
-[[package]]
-name = "berth-converge"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-api",
- "berth-auth",
- "berth-client",
- "berth-fleet-core",
- "berth-forms",
- "berth-spec",
- "berth-transport",
- "berth-types",
- "bytes",
- "http",
- "http-body-util",
- "hyper",
- "serde",
- "serde_json",
- "serde_urlencoded",
- "tempfile",
- "thiserror 2.0.24",
- "tokio",
-]
-
-[[package]]
-name = "berth-darwin-runtime"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-types",
- "rustix",
-]
-
-[[package]]
-name = "berth-e2e"
-version = "0.1.0-rc.2"
-dependencies = [
- "anyhow",
- "assert_cmd",
- "berth-api",
- "berth-auth",
- "berth-client",
- "berth-fleet-core",
- "berth-spec",
- "berth-transport",
- "berth-transport-iroh",
- "berth-types",
- "futures-util",
- "plist",
- "rand",
- "rustix",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "berth-fleet"
-version = "0.1.0-rc.2"
-dependencies = [
- "async-trait",
- "berth-api",
- "berth-auth",
- "berth-caps",
- "berth-client",
- "berth-fleet-core",
- "berth-forms",
- "berth-host",
- "berth-hostfx",
- "berth-privd-proto",
- "berth-service",
- "berth-spec",
- "berth-store",
- "berth-transport",
- "berth-types",
- "bytes",
- "futures-util",
- "http",
- "http-body-util",
- "hyper",
- "proptest",
- "rand",
- "rustix",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.24",
- "tokio",
- "tokio-util",
- "tracing",
- "zeroize",
-]
-
-[[package]]
-name = "berth-fleet-core"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-auth",
- "berth-caps",
- "berth-forms",
- "berth-spec",
- "berth-types",
- "data-encoding",
- "postcard",
- "proptest",
- "schemars",
- "serde",
- "serde_json",
- "thiserror 2.0.24",
- "zeroize",
-]
-
-[[package]]
-name = "berth-forms"
-version = "0.1.0-rc.2"
-dependencies = [
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "berth-host"
-version = "0.1.0-rc.2"
-dependencies = [
- "anyhow",
- "async-trait",
- "berth-caps",
- "berth-hostfx",
- "berth-privd-proto",
- "berth-types",
- "berth-vmm-proto",
- "clap",
- "nix",
- "proptest",
- "rustix",
- "tempfile",
- "thiserror 2.0.24",
- "tokio",
- "tracing",
- "zeroize",
-]
-
-[[package]]
-name = "berth-hostfx"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-darwin-runtime",
- "berth-forms",
- "berth-privd-proto",
- "berth-types",
- "insta",
- "postcard",
- "proptest",
- "rustix",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror 2.0.24",
- "toml 1.2.3+spec-1.1.0",
-]
-
-[[package]]
-name = "berth-image-codec"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-types",
- "miniz_oxide",
- "proptest",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.24",
-]
-
-[[package]]
-name = "berth-image-codec-guest"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-image-codec",
-]
-
-[[package]]
-name = "berth-image-worker"
-version = "0.1.0-rc.2"
-dependencies = [
- "anyhow",
- "berth-image-codec",
- "berth-sandbox",
- "berth-types",
- "clap",
- "miniz_oxide",
- "serde_json",
- "sha2",
- "tempfile",
- "tokio",
- "wasmi",
- "wat",
-]
-
-[[package]]
-name = "berth-launch"
-version = "0.1.0-rc.2"
-dependencies = [
- "anyhow",
- "berth-hostfx",
- "berth-privd-proto",
- "berth-types",
- "postcard",
- "proptest",
- "rustix",
- "tempfile",
-]
-
-[[package]]
-name = "berth-lower"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-caps",
- "berth-privd-proto",
- "berth-spec",
- "berth-types",
- "proptest",
- "serde",
- "serde_json",
- "uuid",
-]
-
-[[package]]
-name = "berth-node"
-version = "0.1.0-rc.2"
-dependencies = [
- "anyhow",
- "async-trait",
- "berth-access",
- "berth-age",
- "berth-api",
- "berth-archive",
- "berth-auth",
- "berth-backend-fake",
- "berth-backend-qemu",
- "berth-backend-vz",
- "berth-backup",
- "berth-backup-core",
- "berth-caps",
- "berth-fleet",
- "berth-fleet-core",
- "berth-forms",
- "berth-host",
- "berth-hostfx",
- "berth-lower",
- "berth-node-core",
- "berth-ops",
- "berth-privd-proto",
- "berth-service",
- "berth-spec",
- "berth-store",
- "berth-transport",
- "berth-transport-iroh",
- "berth-types",
- "berth-vmm-proto",
- "bytes",
- "rand",
- "rustix",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "berth-node-core"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-fleet-core",
- "berth-privd-proto",
- "berth-spec",
- "berth-types",
- "proptest",
- "serde_json",
- "thiserror 2.0.24",
-]
-
-[[package]]
-name = "berth-ops"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-api",
- "berth-fleet-core",
- "berth-privd-proto",
- "berth-spec",
- "berth-types",
- "berth-vmm-proto",
- "proptest",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "berth-os"
-version = "0.1.0-rc.2"
-dependencies = [
- "anyhow",
- "berth-auth",
- "berth-fleet-core",
- "berth-service",
- "berth-types",
- "proptest",
- "serde_json",
- "tempfile",
- "toml 1.2.3+spec-1.1.0",
-]
-
-[[package]]
-name = "berth-privd"
-version = "0.1.0-rc.2"
-dependencies = [
- "anyhow",
- "berth-hostfx",
- "berth-privd-proto",
- "berth-types",
- "proptest",
- "rustix",
- "sd-notify",
- "tempfile",
-]
-
-[[package]]
-name = "berth-privd-proto"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-types",
- "insta",
- "postcard",
- "proptest",
- "serde",
- "thiserror 2.0.24",
-]
-
-[[package]]
-name = "berth-relay"
-version = "0.1.0-rc.2"
-dependencies = [
- "anyhow",
- "berth-api",
- "berth-auth",
- "berth-fleet-core",
- "berth-transport",
- "berth-transport-iroh",
- "berth-types",
- "clap",
- "http",
- "iroh-base",
- "iroh-relay",
- "rcgen",
- "rustix",
- "rustls",
- "sd-notify",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.24",
- "tokio",
- "tokio-rustls",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "berth-sandbox"
-version = "0.1.0-rc.2"
-dependencies = [
- "libc",
- "libtest-mimic",
- "rustix",
- "tempfile",
- "thiserror 2.0.24",
- "tokio",
-]
-
-[[package]]
-name = "berth-service"
-version = "0.1.0-rc.2"
-dependencies = [
- "async-trait",
- "berth-api",
- "berth-archive",
- "berth-auth",
- "berth-backup-core",
- "berth-caps",
- "berth-fleet-core",
- "berth-forms",
- "berth-host",
- "berth-hostfx",
- "berth-privd-proto",
- "berth-spec",
- "berth-store",
- "berth-transport",
- "berth-types",
- "berth-vmm-proto",
- "bytes",
- "proptest",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.24",
- "tokio",
- "toml 1.2.3+spec-1.1.0",
-]
-
-[[package]]
-name = "berth-spec"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-auth",
- "berth-caps",
- "berth-types",
- "data-encoding",
- "proptest",
- "rand",
- "rand_core",
- "schemars",
- "serde",
- "serde_json",
- "uuid",
-]
-
-[[package]]
-name = "berth-storage"
-version = "0.1.0-rc.2"
-dependencies = [
- "anyhow",
- "async-trait",
- "berth-api",
- "berth-auth",
- "berth-fleet-core",
- "berth-forms",
- "berth-host",
- "berth-hostfx",
- "berth-image-codec",
- "berth-ops",
- "berth-privd-proto",
- "berth-sandbox",
- "berth-service",
- "berth-spec",
- "berth-store",
- "berth-types",
- "clap",
- "insta",
- "proptest",
- "rand",
- "rcgen",
- "reqwest",
- "rustix",
- "rustls",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tokio",
- "tokio-rustls",
- "tracing",
-]
-
-[[package]]
-name = "berth-store"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-api",
- "berth-types",
- "proptest",
- "rusqlite",
- "rustix",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.24",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "berth-translate"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-caps",
- "berth-lower",
- "berth-privd-proto",
- "berth-types",
- "berth-vmm-proto",
- "serde",
- "serde_json",
- "thiserror 2.0.24",
-]
-
-[[package]]
-name = "berth-transport"
-version = "0.1.0-rc.2"
-dependencies = [
- "async-trait",
- "berth-api",
- "berth-auth",
- "berth-fleet-core",
- "berth-types",
- "bytes",
- "futures-util",
- "http",
- "http-body-util",
- "hyper",
- "hyper-util",
- "postcard",
- "proptest",
- "serde",
- "sha2",
- "tempfile",
- "thiserror 2.0.24",
- "tokio",
- "tokio-tungstenite",
- "tokio-util",
- "toml 1.2.3+spec-1.1.0",
- "tracing",
-]
-
-[[package]]
-name = "berth-transport-iroh"
-version = "0.1.0-rc.2"
-dependencies = [
- "async-trait",
- "berth-auth",
- "berth-fleet-core",
- "berth-transport",
- "berth-types",
- "futures-util",
- "iroh",
- "n0-error",
- "postcard",
- "rand",
- "thiserror 2.0.24",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "berth-types"
-version = "0.1.0-rc.2"
-dependencies = [
- "blake3",
- "data-encoding",
- "postcard",
- "proptest",
- "schemars",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.24",
- "uuid",
-]
-
-[[package]]
-name = "berth-vmctl"
-version = "0.1.0-rc.2"
-dependencies = [
- "anyhow",
- "berth-host",
- "berth-hostfx",
- "berth-ops",
- "berth-privd-proto",
- "berth-types",
- "berth-vmm-proto",
- "clap",
- "rustix",
- "tempfile",
-]
-
-[[package]]
-name = "berth-vmm-proto"
-version = "0.1.0-rc.2"
-dependencies = [
- "berth-caps",
- "berth-forms",
- "berth-types",
- "proptest",
- "serde",
- "serde_json",
- "thiserror 2.0.24",
-]
-
-[[package]]
-name = "berth-vmm-proxy"
-version = "0.1.0-rc.2"
-dependencies = [
- "anyhow",
- "async-trait",
- "berth-agent-proto",
- "berth-api",
- "berth-backend-fake",
- "berth-backend-qemu",
- "berth-backend-vz",
- "berth-caps",
- "berth-host",
- "berth-hostfx",
- "berth-lower",
- "berth-privd-proto",
- "berth-translate",
- "berth-transport",
- "berth-types",
- "berth-vmm-proto",
- "http-body-util",
- "httparse",
- "hyper",
- "proptest",
- "rand",
- "rustix",
- "sd-notify",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.24",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "berth-workload"
-version = "0.1.0-rc.2"
-dependencies = [
- "async-trait",
- "berth-api",
- "berth-auth",
- "berth-client",
- "berth-fleet-core",
- "berth-forms",
- "berth-service",
- "berth-spec",
- "berth-store",
- "berth-transport",
- "berth-types",
- "berth-vmm-proto",
- "bytes",
- "http",
- "http-body-util",
- "hyper",
- "rand",
- "serde",
- "serde_json",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "berthd"
-version = "0.1.0-rc.2"
-dependencies = [
- "anyhow",
- "async-trait",
- "berth-access",
- "berth-age",
- "berth-api",
- "berth-archive",
- "berth-auth",
- "berth-backup",
- "berth-client",
- "berth-fleet",
- "berth-fleet-core",
- "berth-forms",
- "berth-host",
- "berth-hostfx",
- "berth-node",
- "berth-privd-proto",
- "berth-sandbox",
- "berth-service",
- "berth-spec",
- "berth-storage",
- "berth-store",
- "berth-transport",
- "berth-transport-iroh",
- "berth-types",
- "berth-workload",
- "bytes",
- "clap",
- "futures-util",
- "http",
- "http-body-util",
- "hyper",
- "hyper-util",
- "iroh",
- "nix",
- "rand",
- "rustix",
- "sd-notify",
- "serde",
- "serde_json",
- "serde_urlencoded",
- "sha2",
- "tempfile",
- "tokio",
- "tokio-tungstenite",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "zeroize",
-]
-
-[[package]]
-name = "berthtop"
-version = "0.1.0-rc.2"
-dependencies = [
- "anyhow",
- "berth-api",
- "berth-auth",
- "berth-client",
- "berth-transport",
- "berth-types",
- "clap",
- "futures-util",
- "iocraft",
- "tokio",
- "unicode-width 0.2.3",
-]
-
-[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4765,6 +3698,1073 @@ dependencies = [
 ]
 
 [[package]]
+name = "roost"
+version = "0.1.0-rc.2"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "bytes",
+ "clap",
+ "clap_complete",
+ "data-encoding",
+ "http",
+ "http-body-util",
+ "hyper",
+ "iroh",
+ "jiff",
+ "rand",
+ "roost-age",
+ "roost-api",
+ "roost-auth",
+ "roost-backup-core",
+ "roost-caps",
+ "roost-client",
+ "roost-converge",
+ "roost-fleet-core",
+ "roost-spec",
+ "roost-transport",
+ "roost-transport-iroh",
+ "roost-types",
+ "rustix",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "similar 3.3.0",
+ "tar",
+ "tempfile",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
+name = "roost-access"
+version = "0.1.0-rc.2"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "rand",
+ "roost-api",
+ "roost-auth",
+ "roost-fleet-core",
+ "roost-host",
+ "roost-hostfx",
+ "roost-privd-proto",
+ "roost-service",
+ "roost-store",
+ "roost-types",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "roost-age"
+version = "0.1.0-rc.2"
+dependencies = [
+ "age",
+ "thiserror 2.0.24",
+ "zeroize",
+]
+
+[[package]]
+name = "roost-agent"
+version = "0.1.0-rc.2"
+dependencies = [
+ "anyhow",
+ "nix",
+ "roost-agent-proto",
+ "roost-types",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+]
+
+[[package]]
+name = "roost-agent-proto"
+version = "0.1.0-rc.2"
+dependencies = [
+ "proptest",
+ "roost-forms",
+ "roost-types",
+ "serde",
+ "serde_json",
+ "subtle",
+ "thiserror 2.0.24",
+]
+
+[[package]]
+name = "roost-api"
+version = "0.1.0-rc.2"
+dependencies = [
+ "jsonschema",
+ "proptest",
+ "roost-auth",
+ "roost-backup-core",
+ "roost-caps",
+ "roost-fleet-core",
+ "roost-forms",
+ "roost-spec",
+ "roost-types",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+]
+
+[[package]]
+name = "roost-archive"
+version = "0.1.0-rc.2"
+dependencies = [
+ "anyhow",
+ "roost-age",
+ "roost-backup-core",
+ "roost-host",
+ "roost-hostfx",
+ "roost-privd-proto",
+ "roost-types",
+ "rustix",
+ "sd-notify",
+ "serde_json",
+ "tempfile",
+ "zeroize",
+ "zstd",
+]
+
+[[package]]
+name = "roost-auth"
+version = "0.1.0-rc.2"
+dependencies = [
+ "blake3",
+ "data-encoding",
+ "p256",
+ "postcard",
+ "proptest",
+ "rand",
+ "rand_core",
+ "roost-forms",
+ "roost-types",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "zeroize",
+]
+
+[[package]]
+name = "roost-backend-ch"
+version = "0.1.0-rc.2"
+dependencies = [
+ "insta",
+ "proptest",
+ "roost-caps",
+ "roost-lower",
+ "roost-privd-proto",
+ "roost-spec",
+ "roost-translate",
+ "roost-types",
+ "roost-vmm-proto",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "roost-backend-fake"
+version = "0.1.0-rc.2"
+dependencies = [
+ "proptest",
+ "roost-caps",
+ "roost-lower",
+ "roost-spec",
+ "roost-translate",
+ "roost-types",
+ "roost-vmm-proto",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "roost-backend-qemu"
+version = "0.1.0-rc.2"
+dependencies = [
+ "insta",
+ "proptest",
+ "roost-backend-qemu",
+ "roost-caps",
+ "roost-lower",
+ "roost-privd-proto",
+ "roost-spec",
+ "roost-translate",
+ "roost-types",
+ "roost-vmm-proto",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "roost-backend-vz"
+version = "0.1.0-rc.2"
+dependencies = [
+ "roost-caps",
+ "roost-lower",
+ "roost-spec",
+ "roost-types",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "roost-backup"
+version = "0.1.0-rc.2"
+dependencies = [
+ "async-trait",
+ "postcard",
+ "rand",
+ "roost-age",
+ "roost-api",
+ "roost-archive",
+ "roost-auth",
+ "roost-backup-core",
+ "roost-caps",
+ "roost-fleet-core",
+ "roost-forms",
+ "roost-host",
+ "roost-hostfx",
+ "roost-privd-proto",
+ "roost-service",
+ "roost-spec",
+ "roost-store",
+ "roost-types",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "roost-backup-core"
+version = "0.1.0-rc.2"
+dependencies = [
+ "data-encoding",
+ "p256",
+ "postcard",
+ "proptest",
+ "roost-auth",
+ "roost-caps",
+ "roost-spec",
+ "roost-types",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "roost-caps"
+version = "0.1.0-rc.2"
+dependencies = [
+ "proptest",
+ "roost-types",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "roost-client"
+version = "0.1.0-rc.2"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures-util",
+ "http",
+ "http-body-util",
+ "hyper",
+ "iroh",
+ "rand",
+ "roost-api",
+ "roost-auth",
+ "roost-darwin-runtime",
+ "roost-fleet-core",
+ "roost-forms",
+ "roost-spec",
+ "roost-transport",
+ "roost-transport-iroh",
+ "roost-types",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
+name = "roost-conformance"
+version = "0.1.0-rc.2"
+dependencies = [
+ "anyhow",
+ "clap",
+ "libtest-mimic",
+ "roost-backend-fake",
+ "roost-backend-qemu",
+ "roost-caps",
+ "roost-hostfx",
+ "roost-lower",
+ "roost-privd-proto",
+ "roost-spec",
+ "roost-translate",
+ "roost-types",
+ "roost-vmm-proto",
+ "rustix",
+ "serde_json",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "roost-converge"
+version = "0.1.0-rc.2"
+dependencies = [
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyper",
+ "roost-api",
+ "roost-auth",
+ "roost-client",
+ "roost-fleet-core",
+ "roost-forms",
+ "roost-spec",
+ "roost-transport",
+ "roost-types",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+]
+
+[[package]]
+name = "roost-darwin-runtime"
+version = "0.1.0-rc.2"
+dependencies = [
+ "roost-types",
+ "rustix",
+]
+
+[[package]]
+name = "roost-e2e"
+version = "0.1.0-rc.2"
+dependencies = [
+ "anyhow",
+ "assert_cmd",
+ "futures-util",
+ "plist",
+ "rand",
+ "roost-api",
+ "roost-auth",
+ "roost-client",
+ "roost-fleet-core",
+ "roost-spec",
+ "roost-transport",
+ "roost-transport-iroh",
+ "roost-types",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "roost-fleet"
+version = "0.1.0-rc.2"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures-util",
+ "http",
+ "http-body-util",
+ "hyper",
+ "proptest",
+ "rand",
+ "roost-api",
+ "roost-auth",
+ "roost-caps",
+ "roost-client",
+ "roost-fleet-core",
+ "roost-forms",
+ "roost-host",
+ "roost-hostfx",
+ "roost-privd-proto",
+ "roost-service",
+ "roost-spec",
+ "roost-store",
+ "roost-transport",
+ "roost-types",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
+name = "roost-fleet-core"
+version = "0.1.0-rc.2"
+dependencies = [
+ "data-encoding",
+ "postcard",
+ "proptest",
+ "roost-auth",
+ "roost-caps",
+ "roost-forms",
+ "roost-spec",
+ "roost-types",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "zeroize",
+]
+
+[[package]]
+name = "roost-forms"
+version = "0.1.0-rc.2"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "roost-host"
+version = "0.1.0-rc.2"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "clap",
+ "nix",
+ "proptest",
+ "roost-caps",
+ "roost-hostfx",
+ "roost-privd-proto",
+ "roost-types",
+ "roost-vmm-proto",
+ "rustix",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
+name = "roost-hostfx"
+version = "0.1.0-rc.2"
+dependencies = [
+ "insta",
+ "postcard",
+ "proptest",
+ "roost-darwin-runtime",
+ "roost-forms",
+ "roost-privd-proto",
+ "roost-types",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.24",
+ "toml 1.2.3+spec-1.1.0",
+]
+
+[[package]]
+name = "roost-image-codec"
+version = "0.1.0-rc.2"
+dependencies = [
+ "miniz_oxide",
+ "proptest",
+ "roost-types",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.24",
+]
+
+[[package]]
+name = "roost-image-codec-guest"
+version = "0.1.0-rc.2"
+dependencies = [
+ "roost-image-codec",
+]
+
+[[package]]
+name = "roost-image-worker"
+version = "0.1.0-rc.2"
+dependencies = [
+ "anyhow",
+ "clap",
+ "miniz_oxide",
+ "roost-image-codec",
+ "roost-sandbox",
+ "roost-types",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "wasmi",
+ "wat",
+]
+
+[[package]]
+name = "roost-launch"
+version = "0.1.0-rc.2"
+dependencies = [
+ "anyhow",
+ "postcard",
+ "proptest",
+ "roost-hostfx",
+ "roost-privd-proto",
+ "roost-types",
+ "rustix",
+ "tempfile",
+]
+
+[[package]]
+name = "roost-lower"
+version = "0.1.0-rc.2"
+dependencies = [
+ "proptest",
+ "roost-caps",
+ "roost-privd-proto",
+ "roost-spec",
+ "roost-types",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "roost-node"
+version = "0.1.0-rc.2"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "bytes",
+ "rand",
+ "roost-access",
+ "roost-age",
+ "roost-api",
+ "roost-archive",
+ "roost-auth",
+ "roost-backend-fake",
+ "roost-backend-qemu",
+ "roost-backend-vz",
+ "roost-backup",
+ "roost-backup-core",
+ "roost-caps",
+ "roost-fleet",
+ "roost-fleet-core",
+ "roost-forms",
+ "roost-host",
+ "roost-hostfx",
+ "roost-lower",
+ "roost-node-core",
+ "roost-ops",
+ "roost-privd-proto",
+ "roost-service",
+ "roost-spec",
+ "roost-store",
+ "roost-transport",
+ "roost-transport-iroh",
+ "roost-types",
+ "roost-vmm-proto",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "roost-node-core"
+version = "0.1.0-rc.2"
+dependencies = [
+ "proptest",
+ "roost-fleet-core",
+ "roost-privd-proto",
+ "roost-spec",
+ "roost-types",
+ "serde_json",
+ "thiserror 2.0.24",
+]
+
+[[package]]
+name = "roost-ops"
+version = "0.1.0-rc.2"
+dependencies = [
+ "proptest",
+ "roost-api",
+ "roost-fleet-core",
+ "roost-privd-proto",
+ "roost-spec",
+ "roost-types",
+ "roost-vmm-proto",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "roost-os"
+version = "0.1.0-rc.2"
+dependencies = [
+ "anyhow",
+ "proptest",
+ "roost-auth",
+ "roost-fleet-core",
+ "roost-service",
+ "roost-types",
+ "serde_json",
+ "tempfile",
+ "toml 1.2.3+spec-1.1.0",
+]
+
+[[package]]
+name = "roost-privd"
+version = "0.1.0-rc.2"
+dependencies = [
+ "anyhow",
+ "proptest",
+ "roost-hostfx",
+ "roost-privd-proto",
+ "roost-types",
+ "rustix",
+ "sd-notify",
+ "tempfile",
+]
+
+[[package]]
+name = "roost-privd-proto"
+version = "0.1.0-rc.2"
+dependencies = [
+ "insta",
+ "postcard",
+ "proptest",
+ "roost-types",
+ "serde",
+ "thiserror 2.0.24",
+]
+
+[[package]]
+name = "roost-relay"
+version = "0.1.0-rc.2"
+dependencies = [
+ "anyhow",
+ "clap",
+ "http",
+ "iroh-base",
+ "iroh-relay",
+ "rcgen",
+ "roost-api",
+ "roost-auth",
+ "roost-fleet-core",
+ "roost-transport",
+ "roost-transport-iroh",
+ "roost-types",
+ "rustix",
+ "rustls",
+ "sd-notify",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "roost-sandbox"
+version = "0.1.0-rc.2"
+dependencies = [
+ "libc",
+ "libtest-mimic",
+ "rustix",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+]
+
+[[package]]
+name = "roost-service"
+version = "0.1.0-rc.2"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "proptest",
+ "roost-api",
+ "roost-archive",
+ "roost-auth",
+ "roost-backup-core",
+ "roost-caps",
+ "roost-fleet-core",
+ "roost-forms",
+ "roost-host",
+ "roost-hostfx",
+ "roost-privd-proto",
+ "roost-spec",
+ "roost-store",
+ "roost-transport",
+ "roost-types",
+ "roost-vmm-proto",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+]
+
+[[package]]
+name = "roost-spec"
+version = "0.1.0-rc.2"
+dependencies = [
+ "data-encoding",
+ "proptest",
+ "rand",
+ "rand_core",
+ "roost-auth",
+ "roost-caps",
+ "roost-types",
+ "schemars",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "roost-storage"
+version = "0.1.0-rc.2"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "clap",
+ "insta",
+ "proptest",
+ "rand",
+ "rcgen",
+ "reqwest",
+ "roost-api",
+ "roost-auth",
+ "roost-fleet-core",
+ "roost-forms",
+ "roost-host",
+ "roost-hostfx",
+ "roost-image-codec",
+ "roost-ops",
+ "roost-privd-proto",
+ "roost-sandbox",
+ "roost-service",
+ "roost-spec",
+ "roost-store",
+ "roost-types",
+ "rustix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+]
+
+[[package]]
+name = "roost-store"
+version = "0.1.0-rc.2"
+dependencies = [
+ "proptest",
+ "roost-api",
+ "roost-types",
+ "rusqlite",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "roost-translate"
+version = "0.1.0-rc.2"
+dependencies = [
+ "roost-caps",
+ "roost-lower",
+ "roost-privd-proto",
+ "roost-types",
+ "roost-vmm-proto",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+]
+
+[[package]]
+name = "roost-transport"
+version = "0.1.0-rc.2"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures-util",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "postcard",
+ "proptest",
+ "roost-api",
+ "roost-auth",
+ "roost-fleet-core",
+ "roost-types",
+ "serde",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+]
+
+[[package]]
+name = "roost-transport-iroh"
+version = "0.1.0-rc.2"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "iroh",
+ "n0-error",
+ "postcard",
+ "rand",
+ "roost-auth",
+ "roost-fleet-core",
+ "roost-transport",
+ "roost-types",
+ "thiserror 2.0.24",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "roost-types"
+version = "0.1.0-rc.2"
+dependencies = [
+ "blake3",
+ "data-encoding",
+ "postcard",
+ "proptest",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.24",
+ "uuid",
+]
+
+[[package]]
+name = "roost-vmctl"
+version = "0.1.0-rc.2"
+dependencies = [
+ "anyhow",
+ "clap",
+ "roost-host",
+ "roost-hostfx",
+ "roost-ops",
+ "roost-privd-proto",
+ "roost-types",
+ "roost-vmm-proto",
+ "rustix",
+ "tempfile",
+]
+
+[[package]]
+name = "roost-vmm-proto"
+version = "0.1.0-rc.2"
+dependencies = [
+ "proptest",
+ "roost-caps",
+ "roost-forms",
+ "roost-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+]
+
+[[package]]
+name = "roost-vmm-proxy"
+version = "0.1.0-rc.2"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "http-body-util",
+ "httparse",
+ "hyper",
+ "proptest",
+ "rand",
+ "roost-agent-proto",
+ "roost-api",
+ "roost-backend-fake",
+ "roost-backend-qemu",
+ "roost-backend-vz",
+ "roost-caps",
+ "roost-host",
+ "roost-hostfx",
+ "roost-lower",
+ "roost-privd-proto",
+ "roost-translate",
+ "roost-transport",
+ "roost-types",
+ "roost-vmm-proto",
+ "rustix",
+ "sd-notify",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "roost-workload"
+version = "0.1.0-rc.2"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyper",
+ "rand",
+ "roost-api",
+ "roost-auth",
+ "roost-client",
+ "roost-fleet-core",
+ "roost-forms",
+ "roost-service",
+ "roost-spec",
+ "roost-store",
+ "roost-transport",
+ "roost-types",
+ "roost-vmm-proto",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "roostd"
+version = "0.1.0-rc.2"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "bytes",
+ "clap",
+ "futures-util",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "iroh",
+ "nix",
+ "rand",
+ "roost-access",
+ "roost-age",
+ "roost-api",
+ "roost-archive",
+ "roost-auth",
+ "roost-backup",
+ "roost-client",
+ "roost-fleet",
+ "roost-fleet-core",
+ "roost-forms",
+ "roost-host",
+ "roost-hostfx",
+ "roost-node",
+ "roost-privd-proto",
+ "roost-sandbox",
+ "roost-service",
+ "roost-spec",
+ "roost-storage",
+ "roost-store",
+ "roost-transport",
+ "roost-transport-iroh",
+ "roost-types",
+ "roost-workload",
+ "rustix",
+ "sd-notify",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "zeroize",
+]
+
+[[package]]
+name = "roostop"
+version = "0.1.0-rc.2"
+dependencies = [
+ "anyhow",
+ "clap",
+ "futures-util",
+ "iocraft",
+ "roost-api",
+ "roost-auth",
+ "roost-client",
+ "roost-transport",
+ "roost-types",
+ "tokio",
+ "unicode-width 0.2.3",
+]
+
+[[package]]
 name = "rsqlite-vfs"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6912,11 +6912,11 @@ name = "xtask"
 version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
- "berth-api",
- "berth-auth",
- "berth-spec",
  "cargo_metadata",
  "clap",
+ "roost-api",
+ "roost-auth",
+ "roost-spec",
  "schemars",
  "serde",
  "serde_json",

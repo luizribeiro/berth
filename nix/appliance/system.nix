@@ -6,16 +6,16 @@
   ...
 }:
 let
-  state = config.berth.appliance.stateDirectory;
-  inherit (config.berth.appliance) patience;
-  request = "/var/lib/berth/daemon/system";
+  state = config.roost.appliance.stateDirectory;
+  inherit (config.roost.appliance) patience;
+  request = "/var/lib/roost/daemon/system";
   # Set by systemd-boot for an entry whose attempts it counts.
   trial = "/sys/firmware/efi/efivars/LoaderBootCountPath-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f";
   system = lib.getExe (
     pkgs.writeShellApplication {
-      name = "berth-system";
+      name = "roost-system";
       runtimeInputs = [
-        config.berth.appliance.package
+        config.roost.appliance.package
         config.services.roost.clientPackage
         config.systemd.package
         pkgs.coreutils
@@ -31,9 +31,9 @@ let
         NODE = "${state}/seed/node";
         REQUEST = request;
         RUNNING = config.system.image.version;
-        SOURCES = pkgs.writeText "berth-sources.json" (builtins.toJSON (import ./sources.nix config));
+        SOURCES = pkgs.writeText "roost-sources.json" (builtins.toJSON (import ./sources.nix config));
         STATE = state;
-        STATUS = "/run/berth-os";
+        STATUS = "/run/roost-os";
         TRIAL = trial;
       };
       text = builtins.readFile ./system.sh;
@@ -59,7 +59,7 @@ let
 in
 {
   fileSystems."/boot" = {
-    device = "/dev/disk/by-berth/esp";
+    device = "/dev/disk/by-roost/esp";
     fsType = "vfat";
     options = [
       "nodev"
@@ -73,19 +73,19 @@ in
     ];
   };
 
-  systemd.paths.berth-system-change = {
+  systemd.paths.roost-system-change = {
     wantedBy = [ "multi-user.target" ];
     pathConfig.PathExists = "${request}/request";
   };
   systemd.services = {
-    berth-system-change = {
+    roost-system-change = {
       description = "Change the system of the appliance";
       unitConfig = {
         RequiresMountsFor = state;
         # It says whether the system is on trial.
-        After = "berth-system-settle.service";
-        # berthd shows what became of it, also if the script was killed.
-        OnFailure = "berth-os-status.service";
+        After = "roost-system-settle.service";
+        # roostd shows what became of it, also if the script was killed.
+        OnFailure = "roost-os-status.service";
       };
       serviceConfig = sandbox // {
         Type = "oneshot";
@@ -94,39 +94,39 @@ in
         TimeoutStartSec = "30min";
         ReadWritePaths = [
           "/boot"
-          "-/run/berth-os"
+          "-/run/roost-os"
           state
           "-${request}"
         ];
       };
     };
 
-    berth-system-settle = {
+    roost-system-settle = {
       description = "Find out what became of the last change of the system";
       unitConfig.RequiresMountsFor = state;
       wantedBy = [ "multi-user.target" ];
-      before = [ "berth-os-status.service" ];
+      before = [ "roost-os-status.service" ];
       serviceConfig = sandbox // {
         Type = "oneshot";
         RemainAfterExit = true;
         ExecStart = "${system} settle";
-        RuntimeDirectory = "berth-os";
+        RuntimeDirectory = "roost-os";
         RuntimeDirectoryPreserve = true;
         ReadWritePaths = [ state ];
       };
     };
 
     # systemd-boot stops counting only after this has succeeded.
-    berth-system-well = {
+    roost-system-well = {
       description = "Wait until a new system works";
       unitConfig = {
         ConditionPathExists = trial;
         FailureAction = "reboot";
-        OnSuccess = "berth-os-status.service";
+        OnSuccess = "roost-os-status.service";
       };
       after = [
-        "berthd.service"
-        "berth-system-settle.service"
+        "roostd.service"
+        "roost-system-settle.service"
       ];
       requiredBy = [ "boot-complete.target" ];
       before = [ "boot-complete.target" ];
@@ -137,28 +137,28 @@ in
         ExecStartPost = "+${system} finish";
         TimeoutStartSec = "5min";
       };
-      # berth looks for contexts there.
+      # roost looks for contexts there.
       environment.HOME = "/var/empty";
     };
 
-    berth-system-late = late // {
+    roost-system-late = late // {
       serviceConfig = {
         Type = "oneshot";
         ExecStart = "${system} late";
       };
     };
   };
-  # The limit above begins only when everything that berthd waits for has ended.
-  systemd.timers.berth-system-late = late // {
+  # The limit above begins only when everything that roostd waits for has ended.
+  systemd.timers.roost-system-late = late // {
     wantedBy = [ "sysinit.target" ];
     timerConfig.OnBootSec = patience;
   };
   # What the initrd starts ends with it.
-  boot.initrd.systemd.timers.berth-system-late = late // {
+  boot.initrd.systemd.timers.roost-system-late = late // {
     wantedBy = [ "initrd.target" ];
     timerConfig.OnBootSec = patience;
   };
-  boot.initrd.systemd.services.berth-system-late = lib.recursiveUpdate late {
+  boot.initrd.systemd.services.roost-system-late = lib.recursiveUpdate late {
     unitConfig.SuccessAction = "reboot-force";
     serviceConfig = {
       Type = "oneshot";

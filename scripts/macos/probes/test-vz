@@ -87,7 +87,7 @@ def efi_disk(args, command, initrd, store):
         [FIXTURES / "efi-disk", args.kernel, initrd, args.efi, boot],
         check=True,
     )
-    command.extend(["--efi-variable-store", store, "--disk", "BERTH-EFI", "ro", boot])
+    command.extend(["--efi-variable-store", store, "--disk", "ROOST-EFI", "ro", boot])
     refused(command + ["--kernel", args.kernel], b"EFI cannot be combined")
     refused(command, b"EFI variable store")
     template = subprocess.check_output([args.helper, "efi-template"], timeout=10)
@@ -96,7 +96,7 @@ def efi_disk(args, command, initrd, store):
 
 
 def verify_efi(console, token, create):
-    path = "/sys/firmware/efi/efivars/Berth-910a1156-49d4-42e7-b02b-75229bc19b13"
+    path = "/sys/firmware/efi/efivars/Roost-910a1156-49d4-42e7-b02b-75229bc19b13"
     command = (
         "test $(cat /sys/block/vda/ro) = 1 && "
         "test $(cat /sys/block/vdb/serial) = ABCDEFGHIJ0123456789 && "
@@ -115,7 +115,7 @@ def dmi(console):
         b"echo DMI-$(cat /sys/class/dmi/id/product_uuid)"
         b"-$(cat /sys/class/dmi/id/product_serial)-$(cat /sys/block/vda/serial)\n"
     )
-    report = expect(console, rb"DMI-([0-9a-fA-F-]{36})-(\S+)-BERTH-EFI\r?\n")
+    report = expect(console, rb"DMI-([0-9a-fA-F-]{36})-(\S+)-ROOST-EFI\r?\n")
     return report[1], report[2]
 
 
@@ -149,8 +149,8 @@ def test(args, root):
     command.extend(["--disk", serial, "rw", disk])
     if args.network:
         command.extend(["--mac", mac])
-    first = "BERTH-EFI" if args.efi else serial
-    ready = f"BERTH READY arch=aarch64 serial={first} mac={mac} ip=".encode()
+    first = "ROOST-EFI" if args.efi else serial
+    ready = f"ROOST READY arch=aarch64 serial={first} mac={mac} ip=".encode()
     ready += rb"([0-9.]+)\r?\n" if args.network else rb"none\r?\n"
     token = secrets.token_hex(16)
     wrong = command.copy()
@@ -171,7 +171,7 @@ def test(args, root):
         expect(console, rb"SAVED\r?\n")
         control(b"P")
         child.send_signal(signal.SIGUSR1)
-        expect(console, b"BERTH POWER BUTTON")
+        expect(console, b"ROOST POWER BUTTON")
     identity = machine.read_bytes()
     with disk.open("rb") as raw:
         if not identity or raw.read(32) != token.encode():
@@ -205,7 +205,7 @@ def test(args, root):
                     raise RuntimeError("unexpected DMI identity after changing platform file")
                 verify_efi(console, token, False)
                 child.send_signal(signal.SIGUSR1)
-                expect(console, b"BERTH POWER BUTTON")
+                expect(console, b"ROOST POWER BUTTON")
         print("PASS Linux DMI UUID and serial followed the opaque VZ identity")
     link = root / "linked"
     os.link(machine, link)

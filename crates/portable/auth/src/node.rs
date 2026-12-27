@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use berth_types::{Labels, Name, NodeId};
+use roost_types::{Labels, Name, NodeId};
 
 use crate::{NodeRef, ScopePath};
 

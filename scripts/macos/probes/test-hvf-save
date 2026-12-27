@@ -44,7 +44,7 @@ def copy(source, destination, size):
         info = os.fstat(src.fileno())
         require(stat.S_ISREG(info.st_mode) and info.st_size == size, source)
         if size == 97 << 20:
-            require(os.pread(src.fileno(), 8, (1 << 20) + 3) == b"BERTH   ", "use scripts/macos/fixtures/efi-disk")
+            require(os.pread(src.fileno(), 8, (1 << 20) + 3) == b"ROOST   ", "use scripts/macos/fixtures/efi-disk")
         shutil.copyfileobj(src, dst)
         require(dst.tell() == size, source)
 
@@ -124,7 +124,7 @@ def machine(args, root, incoming):
             "-object", "rng-builtin,id=entropy",
             "-device", "virtio-rng-pci,id=rng,rng=entropy,bus=port-1",
             "-device", "pvpanic-pci,id=pvpanic,bus=port-2",
-            "-device", "virtio-blk-pci,drive=disk-0,serial=BERTHHVF,bus=port-3",
+            "-device", "virtio-blk-pci,drive=disk-0,serial=ROOSTHVF,bus=port-3",
         ]
         env = {"PATH": "/usr/bin:/bin", "HOME": str(root), "TMPDIR": str(root)}
         with subprocess.Popen(command, stdin=subprocess.DEVNULL, pass_fds=fds, preexec_fn=no_core,
@@ -186,7 +186,7 @@ def check_ram(console):
         b"test -d /sys/firmware/efi && taskset 1 true && taskset 2 true && sha256sum /tmp/random && "
         b"echo RAM-$(cat /proc/sys/kernel/random/boot_id)-$(cat /tmp/nonce)-$(cat /sys/block/vda/serial)\n"
     )
-    pattern = rb"([0-9a-f]{64})  /tmp/random\r?\nRAM-([0-9a-f-]{36})-([0-9a-f]{32})-BERTHHVF"
+    pattern = rb"([0-9a-f]{64})  /tmp/random\r?\nRAM-([0-9a-f-]{36})-([0-9a-f]{32})-ROOSTHVF"
     return expect(console, pattern).groups()
 
 
@@ -196,7 +196,7 @@ def probe(args, root, state):
     copy(args.disk, root / "disk-0", 97 << 20)
     with machine(args, root, False) as (source, control, console):
         control("cont")
-        expect(console, b"BERTH READY arch=aarch64 serial=BERTHHVF mac=none ip=none")
+        expect(console, b"ROOST READY arch=aarch64 serial=ROOSTHVF mac=none ip=none")
         require(proof(console, args.nested), "initial guest CPU proof failed")
         nonce = secrets.token_hex(16).encode()
         console.sendall(b"mount -t tmpfs tmpfs /tmp && dd if=/dev/urandom of=/tmp/random "

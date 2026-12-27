@@ -6,7 +6,7 @@ private func report(_ text: String) {
 }
 
 private func fail(_ text: String) -> Never {
-    report("berth-vz: " + text)
+    report("roost-vz: " + text)
     exit(1)
 }
 
@@ -14,7 +14,7 @@ private let mib: UInt64 = 1024 * 1024
 private typealias Config = VZVirtualMachineConfiguration
 
 private func nestedSupported() -> Bool {
-    #if BERTH_VZ_NESTED
+    #if ROOST_VZ_NESTED
     if #available(macOS 15, *) {
         return VZGenericPlatformConfiguration.isNestedVirtualizationSupported
     }
@@ -74,7 +74,7 @@ private func efiTemplate() throws -> Data {
     _ = try VZEFIVariableStore(creatingVariableStoreAt: url, options: [])
     let data = try Data(contentsOf: url)
     guard data.count >= 56, data[40..<44] == Data("_FVH".utf8) else {
-        throw NSError(domain: "berth-vz", code: 1, userInfo: [
+        throw NSError(domain: "roost-vz", code: 1, userInfo: [
             NSLocalizedDescriptionKey: "unsupported VZ EFI firmware volume format"
         ])
     }
@@ -223,7 +223,7 @@ private func machine(_ arguments: ArraySlice<String>, parent: pid_t) throws -> M
         fail("--network-fd requires --mac")
     }
     let platform = VZGenericPlatformConfiguration()
-    #if BERTH_VZ_NESTED
+    #if ROOST_VZ_NESTED
     if #available(macOS 15, *), nested {
         platform.isNestedVirtualizationEnabled = true
         guard platform.isNestedVirtualizationEnabled else { fail("cannot enable nested virtualization") }

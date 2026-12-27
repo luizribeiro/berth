@@ -4,9 +4,9 @@
 
 use std::{process::Output, time::Duration};
 
-use berth_api::{AgentState, Grant, Vm};
-use berth_e2e::{Instance, InstanceOptions};
-use berth_spec::VmPhase;
+use roost_api::{AgentState, Grant, Vm};
+use roost_e2e::{Instance, InstanceOptions};
+use roost_spec::VmPhase;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::time::{Instant, sleep};
@@ -35,7 +35,7 @@ pub async fn listening(name: &str) -> Instance {
 }
 
 pub async fn ok(node: &Instance, args: &[&str]) -> String {
-    let output = node.berth(args).await.unwrap();
+    let output = node.roost(args).await.unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{args:?}: {stderr}");
     String::from_utf8(output.stdout).unwrap()
@@ -47,13 +47,13 @@ pub async fn read<T: DeserializeOwned>(node: &Instance, args: &[&str]) -> T {
 }
 
 pub async fn fails(node: &Instance, args: &[&str], code: i32) -> String {
-    let Output { status, stderr, .. } = node.berth(args).await.unwrap();
+    let Output { status, stderr, .. } = node.roost(args).await.unwrap();
     let stderr = String::from_utf8(stderr).unwrap();
     assert_eq!(status.code(), Some(code), "{args:?}: {stderr}");
     stderr
 }
 
-/// Writes a spec to a file that `berth vm create --file` reads.
+/// Writes a spec to a file that `roost vm create --file` reads.
 pub fn spec_file(node: &Instance, name: &str, spec: &Value) -> String {
     let file = node.state_dir().join(format!("{name}.json"));
     std::fs::write(&file, spec.to_string()).unwrap();
@@ -104,7 +104,7 @@ pub async fn unused(home: &Instance, grant: &str) {
 /// Runs a script as root in a VM.
 pub async fn try_inside(node: &Instance, vm: &str, script: &str) -> Output {
     let args = ["vm", "exec", vm, "--no-stdin", "--", "bash", "-c", script];
-    node.berth(&args).await.unwrap()
+    node.roost(&args).await.unwrap()
 }
 
 pub async fn inside(node: &Instance, vm: &str, script: &str) -> String {

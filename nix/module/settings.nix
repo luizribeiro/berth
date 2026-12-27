@@ -21,7 +21,7 @@ let
 in
 {
   options.services.roost = {
-    # Written as they are, so their names are those of berth_service::NodeConfig.
+    # Written as they are, so their names are those of roost_service::NodeConfig.
     node = {
       name = mkOption {
         type = types.nullOr (types.strMatching "[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?");
@@ -69,10 +69,10 @@ in
             options = {
               path = mkOption {
                 type = plainPath;
-                example = "/mnt/usb/berth";
+                example = "/mnt/usb/roost";
                 description = ''
                   The directory. Make it once its disk is mounted, and give it to the daemon account. On NixOS use
-                  `install -d -o berth -g berth -m 700 /mnt/usb/berth`. Roost does not make it, because
+                  `install -d -o roost -g roost -m 700 /mnt/usb/roost`. Roost does not make it, because
                   without the disk it would then be on the disk of the host.
                 '';
               };
@@ -103,7 +103,7 @@ in
           }
         );
         default = { };
-        example.usb.path = "/mnt/usb/berth";
+        example.usb.path = "/mnt/usb/roost";
         description = ''
           Directories for the backups that people make of the VMs on this node, by a name of your own.
           Choose another disk than that of the VMs. There are no automatic backups yet.
@@ -190,7 +190,7 @@ in
         joinTokenFile = mkOption {
           type = types.nullOr types.externalPath;
           default = null;
-          example = "/run/secrets/berth-invite";
+          example = "/run/secrets/roost-invite";
           description = ''
             A file with an invite, to join an existing fleet. The account running roostd must be able to read it.
           '';

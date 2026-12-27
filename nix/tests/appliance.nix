@@ -1,17 +1,17 @@
 # The image of the appliance on one machine: what it checks and refuses at boot, what its first
 # start keeps, and who may configure it.
-{ pkgs, berth }:
+{ pkgs, roost }:
 let
   inherit (pkgs) lib;
-  image = berth.packages.appliance-image-test;
-  shipped = berth.packages.appliance-image.variant [
-    (import ./lib/programs.nix { inherit pkgs berth; })
+  image = roost.packages.appliance-image-test;
+  shipped = roost.packages.appliance-image.variant [
+    (import ./lib/programs.nix { inherit pkgs roost; })
     {
-      berth.appliance = {
-        package = berth.packages.berth-os;
+      roost.appliance = {
+        package = roost.packages.roost-os;
         # The same for every commit, so that only what changes an image builds it again.
         sources = {
-          berth = 2;
+          roost = 2;
           nixpkgs = 2;
         };
       };
@@ -23,7 +23,7 @@ let
   # The generator of P-256 and its double, so everybody knows the private keys.
   authority = "A2sX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKW";
   laptop = "A3zyexiNA09-ilI4AwS1GsPAiWnid_IbNaYLSPxHZpl4";
-  seed = pkgs.writeText "berth.seed" ''
+  seed = pkgs.writeText "roost.seed" ''
     [node]
     name = "attic"
     listen.iroh = "0.0.0.0:7845"
@@ -45,7 +45,7 @@ let
       seed.text;
 in
 {
-  name = "berth-appliance";
+  name = "roost-appliance";
 
   nodes.machine = ../appliance/test-machine.nix;
 
@@ -81,53 +81,53 @@ in
     with subtest("without a seed the node is a fleet of its own and says so on the console"):
         boot(machine, new_disk("unclaimed"))
         machine.wait_for_unit(booted)
-        machine.wait_for_unit("berthd.service")
+        machine.wait_for_unit("roostd.service")
         machine.wait_for_console_text("nobody has claimed this node", timeout=timedelta(minutes=5))
-        t.assertFalse(berth(machine, "fleet", "status")["claimed"])
+        t.assertFalse(roost(machine, "fleet", "status")["claimed"])
         t.assertEqual("", machine.succeed("systemctl list-units --failed --plain --quiet"))
 
     with subtest("the console says what is wrong with a seed, and a correct one still works"):
         def apply(seed):
-            store = f"echo {shlex.quote(seed)} > /run/credstore/berth.seed"
+            store = f"echo {shlex.quote(seed)} > /run/credstore/roost.seed"
             machine.succeed("mkdir -p /run/credstore", store)
             # systemd allows only so many attempts in a short time.
-            machine.execute("systemctl reset-failed berth-seed.service berthd.service")
-            machine.execute("systemctl restart berth-seed.service")
-            machine.execute("systemctl restart --no-block berthd.service")
+            machine.execute("systemctl reset-failed roost-seed.service roostd.service")
+            machine.execute("systemctl restart roost-seed.service")
+            machine.execute("systemctl restart --no-block roostd.service")
 
         for seed, answer in [
-            ("nodes = 1", "berth.seed is refused: line 1: unknown field .nodes."),
+            ("nodes = 1", "roost.seed is refused: line 1: unknown field .nodes."),
             ("node.nome = 'attic'", "unknown field .nome."),
         ]:
             apply(seed)
             machine.wait_for_console_text(answer, timeout=timedelta(minutes=5))
         # A disk with the right label, but nothing that can be mounted.
         machine.succeed(
-            "rm /run/credstore/berth.seed",
-            "ln -s ../../mapper/usr /dev/disk/by-label/BERTH-SEED",
+            "rm /run/credstore/roost.seed",
+            "ln -s ../../mapper/usr /dev/disk/by-label/ROOST-SEED",
         )
-        machine.execute("systemctl restart berth-seed.service")
-        machine.succeed("journalctl --unit berth-seed --grep 'has no FAT file system'")
-        machine.succeed("rm /dev/disk/by-label/BERTH-SEED")
+        machine.execute("systemctl restart roost-seed.service")
+        machine.succeed("journalctl --unit roost-seed --grep 'has no FAT file system'")
+        machine.succeed("rm /dev/disk/by-label/ROOST-SEED")
 
     with subtest("a second seed in the first seconds does not say who updates the node"):
-        machine.succeed("systemctl stop berth-claimed.timer")
+        machine.succeed("systemctl stop roost-claimed.timer")
         apply(Path("${seed}").read_text())
-        machine.wait_until_succeeds("berth --output json fleet status | jq -e .claimed")
+        machine.wait_until_succeeds("roost --output json fleet status | jq -e .claimed")
         apply(${builtins.toJSON otherSeed})
-        machine.wait_until_succeeds("berth fleet status && grep mallory /etc/berth/node.toml")
-        machine.succeed("systemctl start berth-claimed.timer")
-        machine.wait_for_file("/var/lib/berth-os/claimed", timeout=timedelta(minutes=5))
-        t.assertEqual("${authority}\n", machine.succeed("cat /var/lib/berth-os/seed/keys"))
+        machine.wait_until_succeeds("roost fleet status && grep mallory /etc/roost/node.toml")
+        machine.succeed("systemctl start roost-claimed.timer")
+        machine.wait_for_file("/var/lib/roost-os/claimed", timeout=timedelta(minutes=5))
+        t.assertEqual("${authority}\n", machine.succeed("cat /var/lib/roost-os/seed/keys"))
         machine.shutdown()
 
     medium = Path(os.environ["TMPDIR"]) / "medium.img"
     subprocess.run(["${lib.getExe' pkgs.coreutils "truncate"}", "-s", "8M", medium], check=True)
     subprocess.run(
-        ["${lib.getExe' pkgs.dosfstools "mkfs.vfat"}", "-n", "BERTH-SEED", medium], check=True
+        ["${lib.getExe' pkgs.dosfstools "mkfs.vfat"}", "-n", "ROOST-SEED", medium], check=True
     )
     mtools = "${lib.getExe' pkgs.mtools "mtools"}"
-    subprocess.run([mtools, "-c", "mcopy", "-i", medium, "${seed}", "::berth.seed"], check=True)
+    subprocess.run([mtools, "-c", "mcopy", "-i", medium, "${seed}", "::roost.seed"], check=True)
     disk = new_disk("attic")
 
     with subtest("the first start applies the seed on a disk and erases it"):
@@ -137,21 +137,21 @@ in
             f"-drive if=none,id=seed,format=raw,file={medium} -device virtio-blk-pci,drive=seed",
         )
         machine.wait_for_unit(booted)
-        machine.wait_for_unit("berthd.service")
+        machine.wait_for_unit("roostd.service")
         machine.wait_until_succeeds(
-            "journalctl --unit berth-claimed.service --grep 'erased berth.seed from the medium'",
+            "journalctl --unit roost-claimed.service --grep 'erased roost.seed from the medium'",
             timeout=timedelta(minutes=5),
         )
-        fleet = berth(machine, "fleet", "status")
+        fleet = roost(machine, "fleet", "status")
         t.assertTrue(fleet["claimed"])
         t.assertEqual(["${authority}"], [each["key"] for each in fleet["authorities"]])
-        node = berth(machine, "node", "show", "attic")
+        node = roost(machine, "node", "show", "attic")
         t.assertEqual("attic", node["metadata"]["name"])
         t.assertEqual("0.0.0.0:7845", node["status"]["hostConfig"]["listen"])
         listing = subprocess.run(
             [mtools, "-c", "mdir", "-b", "-i", medium, "::"], capture_output=True, text=True
         )
-        t.assertNotIn("berth.seed", listing.stdout)
+        t.assertNotIn("roost.seed", listing.stdout)
         t.assertNotIn(b"alice", medium.read_bytes())
 
     with subtest("the API describes the system"):
@@ -161,8 +161,8 @@ in
         boot_id = machine.succeed("cat /proc/sys/kernel/random/boot_id").strip()
         t.assertEqual(boot_id, node["status"]["os"]["bootId"])
         for option, expected in [("rw", False), ("ro", True)]:
-            machine.succeed(f"mount -o remount,{option} /", "systemctl start berth-os-status.service")
-            answer = berth(machine, "node", "show", "attic")["status"]["os"]
+            machine.succeed(f"mount -o remount,{option} /", "systemctl start roost-os-status.service")
+            answer = roost(machine, "node", "show", "attic")["status"]["os"]
             t.assertEqual(expected, answer["rootReadOnly"])
 
     with subtest("nothing but /var can be written"):
@@ -175,14 +175,14 @@ in
         t.assertEqual("", machine.succeed("systemctl list-units --failed --plain --quiet"))
 
     with subtest("the disk has room for the next version"):
-        var = "/dev/disk/by-berth/var"
+        var = "/dev/disk/by-roost/var"
         table = machine.succeed(
             f"lsblk --json --bytes --output NAME,PARTLABEL,SIZE $(lsblk -no PKNAME --paths {var})"
         )
         parts = json.loads(table)["blockdevices"][0]["children"]
         labels = [part["partlabel"] for part in parts]
         t.assertEqual(
-            ["berth-esp", "store-verity", "store", "_empty", "_empty", "berth-var"], labels
+            ["roost-esp", "store-verity", "store", "_empty", "_empty", "roost-var"], labels
         )
         t.assertEqual(
             [part["size"] for part in parts[1:3]], [part["size"] for part in parts[3:5]]
@@ -197,8 +197,8 @@ in
 
     with subtest("the daemons run under their own accounts"):
         relay = shlex.quote(Path("${relay}").read_text())
-        machine.succeed(f"printf %s {relay} | berth node settings attic --file -")
-        machine.wait_for_unit("berth-relay.service")
+        machine.succeed(f"printf %s {relay} | roost node settings attic --file -")
+        machine.wait_for_unit("roost-relay.service")
 
         def account(unit):
             pid = machine.succeed(f"systemctl show --property=MainPID --value {unit}").strip()
@@ -208,19 +208,19 @@ in
             name = machine.succeed(f"id --name --user {uid}").strip()
             return name, int(fields["CapEff"], 16)
 
-        t.assertEqual(("berth", 0), account("berthd.service"))
-        t.assertEqual(("berth-relay", 0), account("berth-relay.service"))
+        t.assertEqual(("roost", 0), account("roostd.service"))
+        t.assertEqual(("roost-relay", 0), account("roost-relay.service"))
         for instance in ["core", "storage"]:
-            t.assertEqual("root", account(f"berth-privd-{instance}.service")[0])
+            t.assertEqual("root", account(f"roost-privd-{instance}.service")[0])
 
     with subtest("a second start keeps /var, and ignores another seed and the /var of another disk"):
         machine_id = machine.succeed("cat /etc/machine-id")
-        config = machine.succeed("cat /etc/berth/node.toml")
+        config = machine.succeed("cat /etc/roost/node.toml")
         machine.shutdown()
         stick = Path(os.environ["TMPDIR"]) / "stick.img"
         with stick.open("wb") as file:
             file.truncate(64 << 20)
-        table = 'label: gpt\ntype=linux, name="berth-var"\n'
+        table = 'label: gpt\ntype=linux, name="roost-var"\n'
         sfdisk = "${lib.getExe' pkgs.util-linux "sfdisk"}"
         subprocess.run([sfdisk, "--quiet", stick], input=table, text=True, check=True)
         with_stick = f"-drive if=none,id=stick,format=raw,file={stick}"
@@ -228,18 +228,18 @@ in
         other_seed = seed_credential("other", ${builtins.toJSON otherSeed})
         boot(machine, disk, f"{with_stick} {other_seed}")
         machine.wait_for_unit(booted)
-        machine.wait_for_unit("berthd.service")
+        machine.wait_for_unit("roostd.service")
         # Otherwise nothing would be there to ignore.
-        machine.succeed("systemd-creds --system cat berth.seed | grep mallory")
-        again = berth(machine, "node", "show", "attic")
+        machine.succeed("systemd-creds --system cat roost.seed | grep mallory")
+        again = roost(machine, "node", "show", "attic")
         t.assertEqual(node["status"]["id"], again["status"]["id"])
         t.assertEqual(node["metadata"]["name"], again["metadata"]["name"])
         t.assertNotEqual(boot_id, again["status"]["os"]["bootId"])
-        t.assertEqual(config, machine.succeed("cat /etc/berth/node.toml"))
-        t.assertEqual(fleet, berth(machine, "fleet", "status"))
+        t.assertEqual(config, machine.succeed("cat /etc/roost/node.toml"))
+        t.assertEqual(fleet, roost(machine, "fleet", "status"))
         t.assertEqual(machine_id, machine.succeed("cat /etc/machine-id"))
         machine.succeed("[ $(journalctl --list-boots --quiet | wc -l) = 2 ]")
-        machine.succeed("[ $(lsblk --noheadings --list --output PARTLABEL | grep -c berth-var) = 2 ]")
+        machine.succeed("[ $(lsblk --noheadings --list --output PARTLABEL | grep -c roost-var) = 2 ]")
 
     with subtest("damage that a running system finds is reported"):
         # The last block, which no file is in.
@@ -251,8 +251,8 @@ in
             " oflag=direct conv=notrunc"
         )
         machine.fail(read)
-        machine.succeed("systemctl start berth-os-status.service")
-        t.assertEqual("corrupt", berth(machine, "node", "show", "attic")["status"]["os"]["verity"])
+        machine.succeed("systemctl start roost-os-status.service")
+        t.assertEqual("corrupt", roost(machine, "node", "show", "attic")["status"]["os"]["verity"])
         machine.shutdown()
 
     with subtest("a damaged system does not start"):

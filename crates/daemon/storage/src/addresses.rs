@@ -1,4 +1,4 @@
-//! Which addresses anybody on the internet can reach, and which ones only because berthd runs where
+//! Which addresses anybody on the internet can reach, and which ones only because roostd runs where
 //! it does.
 
 use std::{

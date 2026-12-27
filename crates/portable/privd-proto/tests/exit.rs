@@ -1,10 +1,10 @@
-//! What `berth-vmctl cleanup` writes about a run and a VM's proxy of any other version may read.
+//! What `roost-vmctl cleanup` writes about a run and a VM's proxy of any other version may read.
 #![allow(clippy::unwrap_used)]
 
 use std::fmt::Write as _;
 
-use berth_privd_proto::{EXIT_VERSION, ExitError, ExitRecord, StopStep};
-use berth_types::{Incarnation, UnixMillis};
+use roost_privd_proto::{EXIT_VERSION, ExitError, ExitRecord, StopStep};
+use roost_types::{Incarnation, UnixMillis};
 
 fn exit(stop: Option<StopStep>) -> ExitRecord {
     ExitRecord {

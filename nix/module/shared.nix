@@ -14,10 +14,7 @@ let
   misplaced = lib.filter (name: !isEmpty cfg.${name}) generated.fleetWide;
 in
 {
-  imports = [
-    ./settings.nix
-    (lib.mkAliasOptionModule [ "services" "berth" ] [ "services" "roost" ])
-  ];
+  imports = [ ./settings.nix ];
   options.services.roost = kinds // {
     enable = lib.mkEnableOption "Roost, a virtualization platform";
     package = lib.mkOption {

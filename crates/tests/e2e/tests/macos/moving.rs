@@ -1,7 +1,7 @@
 use super::{fleet::Fleet, *};
-use berth_api::{MoveReply, Vm};
-use berth_spec::{RunStrategy, VmPhase};
-use berth_types::{ARM_VIRT_FLASH_BANK_BYTES, NodeId, VZ_EFI_VARIABLE_STORE_BYTES};
+use roost_api::{MoveReply, Vm};
+use roost_spec::{RunStrategy, VmPhase};
+use roost_types::{ARM_VIRT_FLASH_BANK_BYTES, NodeId, VZ_EFI_VARIABLE_STORE_BYTES};
 use rustix::fs::{Mode, OFlags, open};
 use std::thread;
 use uuid::Uuid;
@@ -96,8 +96,8 @@ impl Peer {
         let runner = if self.backend == "vz" { "vz" } else { "hvf" };
         let denied = run(
             self.lab
-                .command(bin("berth-vmm-proxy"))
-                .env("BERTH_MODE", "user")
+                .command(bin("roost-vmm-proxy"))
+                .env("ROOST_MODE", "user")
                 .args([runner, uid]),
             None,
         );
@@ -159,7 +159,7 @@ fn interrupt(fleet: &Fleet<'_>, source: &Peer, target: &Peer, uid: &str, args: &
     // Returning to the retired VM requires this lock to publish its staged volumes.
     let guard = owned_file(&target.directory(uid).join("lock"), false);
     guard.try_lock().unwrap();
-    let mut cmd = fleet.home.command(bin("berth"));
+    let mut cmd = fleet.home.command(bin("roost"));
     // The client must outlive the 35-second staging wait, even on a busy host.
     cmd.args(["-o", "json", "--timeout", "45s"])
         .args(fleet.prefix())

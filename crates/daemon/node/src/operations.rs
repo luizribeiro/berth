@@ -1,16 +1,16 @@
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
-use berth_api::{
+use roost_api::{
     Condition, EventAction, Kind, LockInfo, OpKind, OpState, Operation, Problem, ProblemCode, Step,
 };
-use berth_fleet_core::{Capacity, ImageFacts};
-use berth_ops::{Effect, OwnVolume, Saga, SagaIn, StepRecord, StepState, VmOp, VmSaga};
-use berth_privd_proto::{ActiveState, CoreRequest, HostRequest, UnitState, UnitVerb};
-use berth_service::{ImageSource, KeptVolume, failpoint};
-use berth_spec::{DiskSource, ImageRef, mint_with_cards};
-use berth_store::{Expect, NewEvent, Record, StoreError, Tx, Version, Versioned};
-use berth_types::{Millis, OperationId, UnixMillis, VmId, VolumeId};
-use berth_vmm_proto::VmmCommand;
+use roost_fleet_core::{Capacity, ImageFacts};
+use roost_ops::{Effect, OwnVolume, Saga, SagaIn, StepRecord, StepState, VmOp, VmSaga};
+use roost_privd_proto::{ActiveState, CoreRequest, HostRequest, UnitState, UnitVerb};
+use roost_service::{ImageSource, KeptVolume, failpoint};
+use roost_spec::{DiskSource, ImageRef, mint_with_cards};
+use roost_store::{Expect, NewEvent, Record, StoreError, Tx, Version, Versioned};
+use roost_types::{Millis, OperationId, UnixMillis, VmId, VolumeId};
+use roost_vmm_proto::VmmCommand;
 use tokio::{sync::OwnedMutexGuard, task::JoinHandle};
 
 use crate::{
@@ -215,16 +215,16 @@ impl Node {
             if let Some(lock) = &row.lock {
                 return Err(locked(lock, node.deps.clock.now()).into());
             }
-            if berth_service::moving::pending_release(tx, vm)?.is_some() {
+            if roost_service::moving::pending_release(tx, vm)?.is_some() {
                 return Err(Problem::new(
                     ProblemCode::Locked,
                     "the host must finish releasing a move",
                 )
                 .into());
             }
-            if berth_service::moving::current(tx, vm)?.is_some() {
+            if roost_service::moving::current(tx, vm)?.is_some() {
                 let roster = node.deps.late.fleet()?.roster();
-                berth_service::moving::Moves {
+                roost_service::moving::Moves {
                     node: &node.deps.node,
                     roster: &roster,
                 }
@@ -285,7 +285,7 @@ impl Node {
         self.state().ledger.adopt(row.id, holding);
     }
 
-    /// Goes on without the caller. After a crash, the next berthd continues from the journal.
+    /// Goes on without the caller. After a crash, the next roostd continues from the journal.
     pub fn run(self: Arc<Self>, row: OperationRow, claim: Claim) -> JoinHandle<()> {
         let id = row.operation.id;
         tokio::spawn(async move {
@@ -301,7 +301,7 @@ impl Node {
         })
     }
 
-    /// Continues an operation that nobody drives: berthd ended in the middle of it, or could not
+    /// Continues an operation that nobody drives: roostd ended in the middle of it, or could not
     /// write down how it went.
     pub async fn pick_up(self: &Arc<Self>, id: OperationId) -> Result<(), Problem> {
         let Some(claim) = self.claim(id) else {
@@ -332,7 +332,7 @@ impl Node {
                 .host
                 .call(request.into())
                 .await
-                .map_err(berth_ops::host_problem)?;
+                .map_err(roost_ops::host_problem)?;
         }
         Ok(())
     }
@@ -406,7 +406,7 @@ impl Node {
                     {
                         // The host can fail after publishing the generation. Replay Apply
                         // until confirmed, since rollback could unlink its live EFI store.
-                        return Err(berth_ops::host_problem(error.clone()));
+                        return Err(roost_ops::host_problem(error.clone()));
                     }
                     SagaIn::Host(outcome)
                 }
@@ -473,7 +473,7 @@ impl Node {
                     if let Err(problem) = &result
                         && self.deps.late.is_leaving()
                     {
-                        // Nothing went wrong but that berthd ends. The next one goes on.
+                        // Nothing went wrong but that roostd ends. The next one goes on.
                         return Err(problem.clone());
                     }
                     SagaIn::Errand(result)
@@ -502,12 +502,12 @@ impl Node {
         }
         let turn = self.reading.clone().lock_owned().await;
         if self.deps.late.is_leaving() {
-            return Err(Problem::new(ProblemCode::Unavailable, "berthd is ending"));
+            return Err(Problem::new(ProblemCode::Unavailable, "roostd is ending"));
         }
         Ok(Some(turn))
     }
 
-    /// Remembers which run is about to end because berthd wants it to.
+    /// Remembers which run is about to end because roostd wants it to.
     async fn will_stop(&self, vm: VmId) {
         let run = self.unit(vm).await.ok().flatten();
         if let Some(run) = run.and_then(|unit| unit.incarnation) {
@@ -540,7 +540,7 @@ impl Node {
                 Ok(None) => self.settle_stop(vm, requested).await,
                 Err(problem) => Err(problem),
             };
-            // berth-privd may be restarting.
+            // roost-privd may be restarting.
             let is_late = self.deps.clock.monotonic() > since.saturating_add(START_WAITS);
             if settled.is_ok() || is_late {
                 return settled;

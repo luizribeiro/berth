@@ -4,10 +4,10 @@
 
 mod common;
 
-use berth_api::{Vm, VmSnapshots};
-use berth_e2e::fixture;
-use berth_spec::VmPhase;
 use common::{inside, leaves_nothing, ok, read, settled, start};
+use roost_api::{Vm, VmSnapshots};
+use roost_e2e::fixture;
+use roost_spec::VmPhase;
 
 #[tokio::test]
 #[ignore = "e2e"]
@@ -35,8 +35,8 @@ async fn guest_debian_can_restore_the_same_snapshot_twice() {
         "off",
     ];
     let web: Vm = read(&node, &create).await;
-    let saved = "/sys/firmware/efi/efivars/BerthSaved-749a8f18-c785-4b82-a051-90b3ba0180eb";
-    let later = "/sys/firmware/efi/efivars/BerthLater-749a8f18-c785-4b82-a051-90b3ba0180eb";
+    let saved = "/sys/firmware/efi/efivars/RoostSaved-749a8f18-c785-4b82-a051-90b3ba0180eb";
+    let later = "/sys/firmware/efi/efivars/RoostLater-749a8f18-c785-4b82-a051-90b3ba0180eb";
     let write = format!(
         r"set -e
         printf '\x07\x00\x00\x00saved' > {saved}
@@ -75,7 +75,7 @@ async fn guest_debian_can_restore_the_same_snapshot_twice() {
         let restore = ["vm", "snapshot", "restore", "web", "saved", "--yes"];
         ok(&node, &restore).await;
         let restored = settled(&node, "web", VmPhase::Stopped).await;
-        berth_e2e::assert_vm_identity(&web, &restored);
+        roost_e2e::assert_vm_identity(&web, &restored);
         ok(&node, &["vm", "start", "web"]).await;
         assert_eq!(inside(&node, "web", &check).await, original);
     }

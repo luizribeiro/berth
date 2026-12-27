@@ -1,9 +1,9 @@
 use std::fmt;
 
-use berth_auth::{Denied, DenyCode, VerifyError};
-use berth_caps::{Need, Rejection, Rejections};
-use berth_fleet_core::Decision;
-use berth_spec::{FieldError, code};
+use roost_auth::{Denied, DenyCode, VerifyError};
+use roost_caps::{Need, Rejection, Rejections};
+use roost_fleet_core::Decision;
+use roost_spec::{FieldError, code};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +11,7 @@ use crate::payload::json_payload;
 
 macro_rules! problem_codes {
     ($($(#[$doc:meta])* $variant:ident => $key:literal, $status:literal, $title:literal;)*) => {
-        berth_types::keyed_enum!(ProblemCode { $($(#[$doc])* $variant => $key,)* } else Unknown);
+        roost_types::keyed_enum!(ProblemCode { $($(#[$doc])* $variant => $key,)* } else Unknown);
 
         impl ProblemCode {
             pub const fn status(self) -> u16 {
@@ -68,7 +68,7 @@ problem_codes! {
     HomeUnreachable => "home_unreachable", 503, "The home node could not be reached";
     NoCapacity => "no_capacity", 503, "No node can take this VM";
     Unavailable => "unavailable", 503, "Temporarily unavailable";
-    /// Nobody in the guest answers yet, and berth expects that somebody will soon.
+    /// Nobody in the guest answers yet, and roost expects that somebody will soon.
     GuestStarting => "guest_starting", 503, "The guest is still starting";
     /// Nobody in the guest answered, so nothing happened there.
     AgentUnavailable => "agent_unavailable", 503, "The guest cannot be reached";
@@ -100,7 +100,7 @@ json_payload!(Problem);
 impl Problem {
     pub fn new(code: ProblemCode, detail: impl Into<String>) -> Self {
         Self {
-            r#type: format!("urn:berth:problem:{code}"),
+            r#type: format!("urn:roost:problem:{code}"),
             title: code.title().to_owned(),
             status: code.status(),
             code,
@@ -210,8 +210,8 @@ impl From<VerifyError> for Problem {
 
 #[cfg(test)]
 mod tests {
-    use berth_caps::Cap;
-    use berth_fleet_core::RejectedNode;
+    use roost_caps::Cap;
+    use roost_fleet_core::RejectedNode;
 
     use super::*;
 
@@ -234,7 +234,7 @@ mod tests {
         }]);
         let json = serde_json::to_value(&problem).unwrap();
         assert_eq!(json["code"], "unprocessable");
-        assert_eq!(json["type"], "urn:berth:problem:unprocessable");
+        assert_eq!(json["type"], "urn:roost:problem:unprocessable");
         assert_eq!(json["fields"][0]["path"], "cpu.vcpus");
         assert_eq!(json["detail"], "cpu.vcpus: must be at least 1");
         assert_eq!(serde_json::from_value::<Problem>(json).unwrap(), problem);
@@ -274,7 +274,7 @@ mod tests {
         let lack = FieldError::unsupported("cpu.model", "no other CPU");
         let decision = |unsupported: &[&FieldError]| {
             let rejected = unsupported.iter().map(|field| RejectedNode {
-                node: berth_types::NodeId::new([1; 16]),
+                node: roost_types::NodeId::new([1; 16]),
                 name: "attic".parse().unwrap(),
                 reasons: vec![field.to_string()],
                 unsupported: vec![(*field).clone()],
@@ -307,7 +307,7 @@ mod tests {
     #[test]
     fn a_problem_from_a_newer_release_keeps_its_status_and_text() {
         let problem: Problem = serde_json::from_value(serde_json::json!({
-            "type": "urn:berth:problem:out_of_ink",
+            "type": "urn:roost:problem:out_of_ink",
             "title": "Out of ink",
             "status": 507,
             "code": "out_of_ink",

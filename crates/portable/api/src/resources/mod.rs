@@ -9,10 +9,10 @@ mod telemetry;
 mod vm;
 mod workload;
 
-use berth_auth::{OwnerChain, Signed};
-use berth_fleet_core::KeyBinding;
-use berth_spec::VmSpec;
-use berth_types::{Generation, Labels, Manager, Name, NodeId, ObjectId, UnixMillis, VmId};
+use roost_auth::{OwnerChain, Signed};
+use roost_fleet_core::KeyBinding;
+use roost_spec::VmSpec;
+use roost_types::{Generation, Labels, Manager, Name, NodeId, ObjectId, UnixMillis, VmId};
 use schemars::JsonSchema;
 use serde::{
     Deserialize, Deserializer, Serialize,
@@ -33,7 +33,7 @@ pub use workload::*;
 
 use crate::{Payload, payload};
 
-berth_types::keyed_enum!(Kind {
+roost_types::keyed_enum!(Kind {
     Vm => "vm",
     Image => "image",
     Volume => "volume",
@@ -88,7 +88,7 @@ where
             spec,
             status,
         } = Sent::deserialize(deserializer)?;
-        let spec = berth_auth::lenient::read(spec).map_err(D::Error::custom)?;
+        let spec = roost_auth::lenient::read(spec).map_err(D::Error::custom)?;
         metadata.partial |= !spec.unknown.is_empty();
         Ok(Self {
             kind,

@@ -1,5 +1,5 @@
 [package]
-name = "berth-backend-qemu"
+name = "roost-backend-qemu"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,24 +9,24 @@ description = "Runs VMs with QEMU"
 
 [features]
 # Speaks to a running QEMU. Only a process of the VM's own account needs it.
-endpoint = ["dep:berth-translate", "dep:berth-vmm-proto"]
+endpoint = ["dep:roost-translate", "dep:roost-vmm-proto"]
 
 [dependencies]
-berth-caps.workspace = true
-berth-lower.workspace = true
-berth-privd-proto.workspace = true
-berth-spec.workspace = true
-berth-translate = { workspace = true, optional = true }
-berth-types.workspace = true
-berth-vmm-proto = { workspace = true, optional = true }
+roost-caps.workspace = true
+roost-lower.workspace = true
+roost-privd-proto.workspace = true
+roost-spec.workspace = true
+roost-translate = { workspace = true, optional = true }
+roost-types.workspace = true
+roost-vmm-proto = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
 # Its own tests cover the endpoint too.
-berth-backend-qemu = { path = ".", features = ["endpoint"] }
-berth-lower = { workspace = true, features = ["props"] }
+roost-backend-qemu = { path = ".", features = ["endpoint"] }
+roost-lower = { workspace = true, features = ["props"] }
 insta.workspace = true
 proptest.workspace = true
 

@@ -1,15 +1,15 @@
-//! What is signed must never change, or fleets with different versions of berth stop trusting each
+//! What is signed must never change, or fleets with different versions of roost stop trusting each
 //! other. Every payload is here twice: with everything in it, and with as little as possible.
 
 use std::fmt::Debug;
 
-use berth_auth::{
+use roost_auth::{
     Creator, OwnerChain, PolicyKind, PolicyObject, PolicySpec, Principal, Signed, SignedPayload,
     SignerId,
 };
-use berth_caps::{Cap, CommonCpu, CpuLabel, Offer};
-use berth_forms::{Sample, forms};
-use berth_types::{
+use roost_caps::{Cap, CommonCpu, CpuLabel, Offer};
+use roost_forms::{Sample, forms};
+use roost_types::{
     Arch, Blake3, DeviceId, Epoch, FleetId, Generation, GiB, InviteId, Labels, MiB, Millis, Name,
     ObjectId, ReservationId, Sha256, TokenId, UniqueName, UnixMillis,
 };
@@ -46,7 +46,7 @@ fn form<T: SignedPayload>(signed: &Signed<T>) -> Value {
     json!({ "signed": signed.to_token(), "digest": signed.digest() })
 }
 
-/// Reads what any version of berth signed.
+/// Reads what any version of roost signed.
 fn again(sample: &Sample) -> Result<Value, String> {
     match sample.kind() {
         Genesis::DOMAIN => verified::<Genesis>(sample),
@@ -430,7 +430,7 @@ fn systems() {
         tree_size: 4096,
         store_size: 8192,
         root_hash: Sha256::of(b"store"),
-        sources: [("berth".to_owned(), NOW), ("nixpkgs".to_owned(), NOW)].into(),
+        sources: [("roost".to_owned(), NOW), ("nixpkgs".to_owned(), NOW)].into(),
     };
     let release = SystemRelease {
         build,
@@ -452,7 +452,7 @@ fn systems() {
 fn facts() {
     let pools = [(name("fast"), PoolFacts { free: GiB(100) })];
     let facts = AdvertFacts {
-        host_arch: Some(berth_types::Arch::X86_64),
+        host_arch: Some(roost_types::Arch::X86_64),
         host_os: Some("linux".into()),
         version: "0.1.0".to_owned(),
         capacity: testing::capacity(8, 8192, 100),
@@ -479,5 +479,5 @@ fn facts() {
         limits: serde_json::from_value(json!({ "vm": { "vcpus": 4 } })).unwrap(),
     };
     let samples = [Sample::new("facts", serde_json::to_value(facts).unwrap())];
-    forms!("facts").check(&samples, berth_forms::again::<AdvertFacts>);
+    forms!("facts").check(&samples, roost_forms::again::<AdvertFacts>);
 }

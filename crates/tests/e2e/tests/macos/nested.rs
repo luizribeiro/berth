@@ -68,10 +68,10 @@ fn refused(lab: &Lab, backend: &str, flags: &[&str], reason: &str) {
 }
 
 fn exercise(backend: &str, image: Option<&Path>) {
-    let supported = match std::env::var_os("BERTH_EXPECT_UNSUPPORTED_NESTING") {
+    let supported = match std::env::var_os("ROOST_EXPECT_UNSUPPORTED_NESTING") {
         None => true,
         Some(value) if value == "1" => false,
-        Some(_) => panic!("set BERTH_EXPECT_UNSUPPORTED_NESTING=1 or leave it unset"),
+        Some(_) => panic!("set ROOST_EXPECT_UNSUPPORTED_NESTING=1 or leave it unset"),
     };
     let lab = Lab::new("nested");
     lab.up(backend);
@@ -147,7 +147,7 @@ fn boot(
     );
     let run = status["incarnation"].as_str().unwrap();
     let serial = status["disks"][0]["serial"].as_str().unwrap();
-    let ready = format!("BERTH READY arch=aarch64 serial={serial} mac=none ip=none");
+    let ready = format!("ROOST READY arch=aarch64 serial={serial} mac=none ip=none");
     wait_for(|| {
         let result = lab.output(&["vm", "log", uid], None);
         if !result.status.success() {

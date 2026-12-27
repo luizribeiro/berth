@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use berth_types::{Arch, Generation, Incarnation, MiB, RuntimeId, UnixMillis, VmId};
+use roost_types::{Arch, Generation, Incarnation, MiB, RuntimeId, UnixMillis, VmId};
 use serde::{Deserialize, Serialize};
 
 use crate::BundleProgram;
@@ -33,7 +33,7 @@ pub struct ConsoleLog {
     pub output: Vec<u8>,
 }
 
-/// Whether berth runs as one user, or as a system service with accounts of its own.
+/// Whether roost runs as one user, or as a system service with accounts of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HostMode {
@@ -98,11 +98,11 @@ pub struct UnitState {
 
 pub const EXIT_VERSION: u16 = 1;
 
-/// Written by `berth-vmctl cleanup` when a VMM exits, with or without berthd, and only from what
+/// Written by `roost-vmctl cleanup` when a VMM exits, with or without roostd, and only from what
 /// systemd says.
 ///
 /// A VM keeps the proxy that it was started with, so one of an earlier version may have to read what
-/// a later `berth-vmctl` wrote. A new version may therefore only add fields after the last one.
+/// a later `roost-vmctl` wrote. A new version may therefore only add fields after the last one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExitRecord {
     pub incarnation: Incarnation,
@@ -118,7 +118,7 @@ pub struct ExitRecord {
 pub enum ExitError {
     #[error("it is damaged")]
     Damaged,
-    #[error("it has version {0}, and this berth knows version {EXIT_VERSION}")]
+    #[error("it has version {0}, and this roost knows version {EXIT_VERSION}")]
     Version(u16),
 }
 
@@ -143,7 +143,7 @@ impl ExitRecord {
     }
 }
 
-/// The last thing that `berth-vmctl stop` did. The VMM ends the same way after each of them.
+/// The last thing that `roost-vmctl stop` did. The VMM ends the same way after each of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StopStep {
@@ -189,7 +189,7 @@ pub enum RefusalKind {
     NoSpace,
     DigestMismatch,
     Unsupported,
-    /// Sent to the berth-privd that serves the other half.
+    /// Sent to the roost-privd that serves the other half.
     WrongInstance,
     Io,
     Internal,

@@ -12,28 +12,28 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{
+use roost_api::{
     Applied, Condition, DesiredPower, OpState, Operation, PatchVm, PeerKind, Problem, ProblemCode,
     StopReason, Verdict, Vm,
 };
-use berth_auth::{AllowReason, SystemTask};
-use berth_fleet_core::{ReserveReply, Roster};
-use berth_host::{FakeEffects, HostEffects};
-use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, PoolId, RefusalKind, UnitVerb};
-use berth_service::{
+use roost_auth::{AllowReason, SystemTask};
+use roost_fleet_core::{ReserveReply, Roster};
+use roost_host::{FakeEffects, HostEffects};
+use roost_privd_proto::{CoreRequest, HostRefusal, HostRequest, PoolId, RefusalKind, UnitVerb};
+use roost_service::{
     Clock as _, DeleteOptions, FleetService as _, NodeIdentity, PowerOptions, PowerVerb,
     StorageService as _, WriteOptions,
     moving::{Move, Moves, Phase, lookup, pending_release, released},
     testing::key,
 };
-use berth_spec::VmPhase;
-use berth_store::{Store, StoreError, Tx};
-use berth_types::{
+use roost_spec::VmPhase;
+use roost_store::{Store, StoreError, Tx};
+use roost_types::{
     Blake3, GiB, Millis, ObjectId, OperationId, ReservationId, UniqueName, VmId, VmRef,
 };
 use serde_json::{Value, json};
 
-use common::{Cut, Node, World, berthd, create, id, killed_everywhere, name};
+use common::{Cut, Node, World, create, id, killed_everywhere, name, roostd};
 
 fn spec() -> Value {
     json!({
@@ -311,7 +311,7 @@ impl MoveJournal {
         let node = self.node.clone();
         let roster = self.roster.clone();
         let store = Store::open(&self.path).unwrap();
-        berthd(store.write(move |tx| {
+        roostd(store.write(move |tx| {
             let moves = Moves {
                 node: &node,
                 roster: &roster,
@@ -325,7 +325,7 @@ impl MoveJournal {
 #[test]
 fn after_a_crash_only_a_cancelled_move_releases_its_own_host_block() {
     let world = World::new();
-    let (vm, record, from, to, roster) = berthd(async {
+    let (vm, record, from, to, roster) = roostd(async {
         let (node, fleet) = world.boot_in_fleet().await;
         let vm = id(&node.create("web", json!({})).await);
         node.power(vm, PowerVerb::Stop).await;
@@ -363,7 +363,7 @@ fn after_a_crash_only_a_cancelled_move_releases_its_own_host_block() {
     let next = OperationId::new(now, [2; 10]);
     let first = plan(old);
     source.run(move |moves, tx| moves.begin(tx, first));
-    berthd(host().call(block(old))).unwrap();
+    roostd(host().call(block(old))).unwrap();
 
     // Even an unacknowledged block can persist on the host.
     source.run(move |moves, tx| moves.cancel(tx, old));
@@ -372,17 +372,17 @@ fn after_a_crash_only_a_cancelled_move_releases_its_own_host_block() {
     assert_eq!(token, old);
     let refused = |request| {
         assert_eq!(
-            berthd(host().call(request)).unwrap_err().kind,
+            roostd(host().call(request)).unwrap_err().kind,
             RefusalKind::Busy
         )
     };
     refused(release(next));
     refused(unit(UnitVerb::Start));
-    berthd(host().call(release(token))).unwrap();
+    roostd(host().call(release(token))).unwrap();
 
     // A lost release reply must be safe to retry after both processes restart.
     let token = pending();
-    berthd(host().call(release(token))).unwrap();
+    roostd(host().call(release(token))).unwrap();
     let signed = record.clone();
     source.run(move |moves, tx| {
         assert!(moves.may_start(tx, &signed).is_err());
@@ -394,15 +394,15 @@ fn after_a_crash_only_a_cancelled_move_releases_its_own_host_block() {
         let stop = UnitVerb::Stop {
             graceful: Millis(0),
         };
-        berthd(restarted.call(unit(UnitVerb::Start))).unwrap();
-        assert!(berthd(restarted.connect_ctl(vm)).is_ok());
-        berthd(restarted.call(unit(stop))).unwrap();
+        roostd(restarted.call(unit(UnitVerb::Start))).unwrap();
+        assert!(roostd(restarted.connect_ctl(vm)).is_ok());
+        roostd(restarted.call(unit(stop))).unwrap();
     }
 
     let second = plan(next);
     let copy = second.clone();
     source.run(move |moves, tx| moves.begin(tx, second));
-    berthd(host().call(block(next))).unwrap();
+    roostd(host().call(block(next))).unwrap();
     source.run(move |moves, tx| moves.blocked(tx, vm, next));
     let reservation = ReservationId::new(now, [3; 10]);
     let content = Blake3::of(b"verified disks and definition");
@@ -430,10 +430,10 @@ fn after_a_crash_only_a_cancelled_move_releases_its_own_host_block() {
 }
 
 #[test]
-fn a_vm_outlives_berthd() {
+fn a_vm_outlives_roostd() {
     let world = World::new();
-    let before = berthd(async { world.boot().await.create("web", spec()).await });
-    let after = berthd(async {
+    let before = roostd(async { world.boot().await.create("web", spec()).await });
+    let after = roostd(async {
         let node = world.boot().await;
         let vm = node.vm(id(&before)).await;
         // Its port is still its own.
@@ -490,7 +490,7 @@ async fn a_vm_that_ends_by_itself_is_started_as_its_strategy_says() {
     let stopped = node.vm(id(&manual)).await;
     assert_eq!(stopped.status.phase, VmPhase::Stopped);
 
-    let system = |record: &berth_api::AuditRecord| {
+    let system = |record: &roost_api::AuditRecord| {
         let task = SystemTask::Reconcile;
         record.peer == PeerKind::System
             && record.op == "vm.start"
@@ -506,7 +506,7 @@ async fn a_vm_that_ends_by_itself_is_started_as_its_strategy_says() {
 #[test]
 fn vms_come_back_after_the_host_went_down() {
     let world = World::new();
-    let (always, manual) = berthd(async {
+    let (always, manual) = roostd(async {
         let node = world.boot().await;
         let always = node
             .create("always", json!({ "runStrategy": "always" }))
@@ -519,7 +519,7 @@ fn vms_come_back_after_the_host_went_down() {
         (id(&always), id(&manual))
     });
     world.host.reboot(&[always, manual]);
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let vm = node.settled(always, VmPhase::Running).await;
         let stop = vm.status.last_stop.unwrap();
@@ -724,7 +724,7 @@ async fn a_vm_whose_time_is_up_leaves_its_memory_to_others() {
 
 /// The host asks nobody when it boots, so there would be two VMs with the same memory.
 #[test]
-fn a_vm_whose_memory_others_have_starts_with_its_host_only_through_berthd() {
+fn a_vm_whose_memory_others_have_starts_with_its_host_only_through_roostd() {
     let world = World::new();
     world.host.has_autostart();
     let by_host = |vm| world.host.starts_with_host(vm);
@@ -734,7 +734,7 @@ fn a_vm_whose_memory_others_have_starts_with_its_host_only_through_berthd() {
         };
         autostart.is_none()
     };
-    let (first, second) = berthd(async {
+    let (first, second) = roostd(async {
         let node = world.boot().await;
         let (first, second) = the_only_one(&node).await;
         let with_host = json!({
@@ -772,10 +772,10 @@ fn a_vm_whose_memory_others_have_starts_with_its_host_only_through_berthd() {
         (first, id(&second.vm))
     });
     world.host.reboot(&[first, second]);
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         node.settled(second, VmPhase::Running).await;
-        node.eventually("berthd tried", async || {
+        node.eventually("roostd tried", async || {
             let conditions = node.vm(first).await.status.conditions;
             let failed = conditions.iter().any(|now| now.message.contains("memory"));
             failed.then_some(())
@@ -798,7 +798,7 @@ fn a_vm_whose_memory_others_have_starts_with_its_host_only_through_berthd() {
 fn a_look_that_comes_late_does_not_start_a_vm_with_its_host_again() {
     let world = World::new();
     world.host.has_autostart();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let look = world.host.hold_next(|request| {
             let HostRequest::Core(CoreRequest::SetAutostart { autostart, .. }) = request else {
@@ -836,7 +836,7 @@ fn is_stop(request: &HostRequest) -> bool {
 #[test]
 fn a_vm_that_runs_on_after_its_time_keeps_its_memory() {
     let world = World::new();
-    let (vm, second) = berthd(async {
+    let (vm, second) = roostd(async {
         let node = world.boot().await;
         let (vm, second) = the_only_one(&node).await;
         let refusal = HostRefusal::new(RefusalKind::Io, "the unit does not stop");
@@ -851,7 +851,7 @@ fn a_vm_that_runs_on_after_its_time_keeps_its_memory() {
         assert!(!fits(&node, &second).await);
         (vm, second)
     });
-    berthd(async {
+    roostd(async {
         let guest_takes_its_time = world.host.hold_next(is_stop);
         let node = world.boot().await;
         guest_takes_its_time.reached.notified().await;
@@ -868,7 +868,7 @@ fn a_vm_that_runs_on_after_its_time_keeps_its_memory() {
 #[test]
 fn a_clock_that_is_set_back_gives_nobody_the_memory_of_another_vm() {
     let world = World::new();
-    let (first, second) = berthd(async {
+    let (first, second) = roostd(async {
         let node = world.boot().await;
         let (first, create) = the_only_one(&node).await;
         world.clock.pass(HOUR);
@@ -883,7 +883,7 @@ fn a_clock_that_is_set_back_gives_nobody_the_memory_of_another_vm() {
         (first, id(&created.vm))
     });
     world.clock.go_back(HOUR);
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let start = async || start(&node, first).await;
         // A stop of a VM that is down does nothing, also not for its memory.
@@ -1015,13 +1015,13 @@ async fn a_vm_whose_time_is_over_says_how_to_keep_it() {
 #[test]
 fn a_vm_without_a_record_is_left_alone() {
     let mut world = World::new();
-    let vm = berthd(async {
+    let vm = roostd(async {
         let node = world.boot().await;
         id(&node.create("web", json!({})).await)
     });
     world.forget_records();
     let before = world.host.fake.requests().len();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         world.host.looked().await;
         assert_eq!(node.vms.list(&node.admin()).await.unwrap(), []);
@@ -1174,9 +1174,9 @@ fn has_its_data(world: &World) -> bool {
 #[test]
 fn changes_that_fail_never_cost_a_vm_its_disk() {
     let world = World::new();
-    let vm = berthd(with_a_doubtful_change(&world));
+    let vm = roostd(with_a_doubtful_change(&world));
     world.host.fake.refuse_next(is_new_account, full());
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         node.settled(vm, VmPhase::Stopped).await;
         // Now every volume of the VM counts as new for the next change, and that fails as well.
@@ -1185,7 +1185,7 @@ fn changes_that_fail_never_cost_a_vm_its_disk() {
         let start = node.finished(&start).await;
         assert_eq!(start.error.unwrap().code, ProblemCode::NoCapacity);
     });
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         node.power(vm, PowerVerb::Start).await;
         assert!(has_its_data(&world));
@@ -1196,7 +1196,7 @@ fn changes_that_fail_never_cost_a_vm_its_disk() {
 #[test]
 fn a_change_goes_through_after_one_that_the_host_had_and_refused() {
     let world = World::new();
-    let vm = berthd(async {
+    let vm = roostd(async {
         let node = world.boot().await;
         let vm = id(&node.create("web", spec()).await);
         node.power(vm, PowerVerb::Stop).await;
@@ -1218,7 +1218,7 @@ fn a_change_goes_through_after_one_that_the_host_had_and_refused() {
     });
     world.host.cut(None);
     world.host.fake.refuse_next(is_apply, full());
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         node.settled(vm, VmPhase::Stopped).await;
         let more = json!({ "memory": { "mib": 768 } });
@@ -1231,7 +1231,7 @@ fn a_change_goes_through_after_one_that_the_host_had_and_refused() {
 #[test]
 fn a_vm_whose_launch_file_is_damaged_starts_with_its_data() {
     let world = World::new();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let vm = id(&node.create("web", spec()).await);
         let file = world.host.paths().current(&vm).join("launch.bin");
@@ -1252,7 +1252,7 @@ fn a_vm_whose_launch_file_is_damaged_starts_with_its_data() {
 #[test]
 fn a_damaged_record_keeps_no_other_vm_down() {
     let world = World::new();
-    let [damaged, web] = berthd(async {
+    let [damaged, web] = roostd(async {
         let node = world.boot().await;
         let damaged = id(&node.create("damaged", spec()).await);
         let web = id(&node.create("web", spec()).await);
@@ -1261,7 +1261,7 @@ fn a_damaged_record_keeps_no_other_vm_down() {
             .await;
         [damaged, web]
     });
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         node.power(web, PowerVerb::Start).await;
         node.create("another", spec()).await;
@@ -1280,11 +1280,11 @@ fn a_damaged_record_keeps_no_other_vm_down() {
     });
 }
 
-/// An earlier berthd may have written down that the disks of a VM are to go.
+/// An earlier roostd may have written down that the disks of a VM are to go.
 #[test]
 fn a_volume_in_use_is_never_dropped() {
     let world = World::new();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let vm = id(&node.create("web", spec()).await);
         let disk = std::fs::OpenOptions::new().write(true).open(world.disk());
@@ -1420,8 +1420,8 @@ async fn portable(node: &Node) -> VmId {
     vm
 }
 
-async fn switch_request(node: &Node, vm: VmId) -> (berth_auth::Permit, PatchVm, WriteOptions) {
-    use berth_auth::Privilege;
+async fn switch_request(node: &Node, vm: VmId) -> (roost_auth::Permit, PatchVm, WriteOptions) {
+    use roost_auth::Privilege;
     let permit = node
         .on_with(
             "vm.patch",
@@ -1430,7 +1430,7 @@ async fn switch_request(node: &Node, vm: VmId) -> (berth_auth::Permit, PatchVm, 
         )
         .await;
     let patch = PatchVm {
-        switch_backend: Some(berth_api::SwitchBackend {
+        switch_backend: Some(roost_api::SwitchBackend {
             to: "fake".parse().unwrap(),
             reset_efi: true,
         }),
@@ -1445,16 +1445,16 @@ async fn switch_request(node: &Node, vm: VmId) -> (berth_auth::Permit, PatchVm, 
 
 #[tokio::test]
 async fn a_portable_move_omits_the_efi_store_only_with_credential_access() {
-    use berth_auth::{Privilege, Signer as _};
+    use roost_auth::{Privilege, Signer as _};
     let world = World::arm64();
     let node = world.boot().await;
     let vm = portable(&node).await;
     let before = node.definition(vm).await;
     let seen = node.vm(vm).await.metadata.resource_version;
-    let target = berth_types::NodeId::from_digest(&key(7).public().digest());
+    let target = roost_types::NodeId::from_digest(&key(7).public().digest());
     let source = node.vms.source().unwrap();
     let permit = node.on_with("vm.move", vm, &[Privilege::VmPower]).await;
-    let switch = Some(berth_api::SwitchBackend {
+    let switch = Some(roost_api::SwitchBackend {
         to: "fake".parse().unwrap(),
         reset_efi: true,
     });

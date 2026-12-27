@@ -4,9 +4,9 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use berth_hostfx::{Bundle, Paths, ProcessEnv, Programs, render_tmpfiles, render_units};
-use berth_privd_proto::HostMode;
-use berth_types::InstanceName;
+use roost_hostfx::{Bundle, Paths, ProcessEnv, Programs, render_tmpfiles, render_units};
+use roost_privd_proto::HostMode;
+use roost_types::InstanceName;
 
 #[derive(Debug, clap::Args)]
 pub struct Args {
@@ -16,9 +16,9 @@ pub struct Args {
     #[arg(long)]
     instance: Option<InstanceName>,
     /// Which programs VMs run with from now on.
-    #[arg(long, env = berth_hostfx::bundle_variable(&ProcessEnv))]
+    #[arg(long, env = roost_hostfx::BUNDLE_VAR)]
     bundle: PathBuf,
-    /// The directory with berth's own programs. The one of this program unless given.
+    /// The directory with roost's own programs. The one of this program unless given.
     #[arg(long)]
     programs: Option<PathBuf>,
     /// Gets `lib/systemd` and `lib/tmpfiles.d`, as a package has them.
@@ -90,14 +90,14 @@ mod tests {
             "render-units".as_ref(),
             "--bundle".as_ref(),
             bundle.as_os_str(),
-            "--programs=/opt/berth".as_ref(),
+            "--programs=/opt/roost".as_ref(),
             out.as_os_str(),
         ]);
         run(&cli.args).unwrap();
-        let unit = out.join("lib/systemd/system/berth-vm@.service");
+        let unit = out.join("lib/systemd/system/roost-vm@.service");
         let unit = fs::read_to_string(unit).unwrap();
-        assert!(unit.contains("ExecStart=/opt/berth/berth-launch --role vmm %i\n"));
-        assert!(out.join("lib/tmpfiles.d/berth.conf").exists());
+        assert!(unit.contains("ExecStart=/opt/roost/roost-launch --role vmm %i\n"));
+        assert!(out.join("lib/tmpfiles.d/roost.conf").exists());
         assert!(Cli::try_parse_from(["render-units", "--mode=both", "out"]).is_err());
     }
 }

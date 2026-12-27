@@ -29,7 +29,7 @@ def resolves():
 def answers(address, port):
     """A silent refusal would take longer than this, and what waits for it would look broken."""
     with socket.create_connection((address, port), 20) as service:
-        return service.recv(5) == b"berth"
+        return service.recv(5) == b"roost"
 
 
 def serve():
@@ -45,4 +45,4 @@ since = time.monotonic()
 reached = [until_there_is_a_network(lambda: answers(*service)) for service in SERVICES]
 quick = time.monotonic() - since < 60
 with open("/dev/ttyS0", "w") as console:
-    console.write(f"berth-test: names={named} services={reached} quick={quick}.\n")
+    console.write(f"roost-test: names={named} services={reached} quick={quick}.\n")

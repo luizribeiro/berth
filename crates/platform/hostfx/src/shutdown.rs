@@ -1,7 +1,7 @@
 //! How long the VMs may hold up their host when it goes down. Each has a time of its own, but one
 //! that may take an hour must not keep the machine from its owner for an hour.
 
-use berth_types::{MAX_SHUTDOWN_SECONDS, Millis, SHUTDOWN_SECONDS, VmId};
+use roost_types::{MAX_SHUTDOWN_SECONDS, Millis, SHUTDOWN_SECONDS, VmId};
 
 use crate::{HostError, Paths, files, records, runtimes};
 

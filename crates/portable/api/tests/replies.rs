@@ -1,13 +1,13 @@
 //! A client must be able to read what a server of the next release answers.
 
-use berth_api::{
+use proptest::prelude::*;
+use roost_api::{
     AgentState, Applied, AuditRecord, EffectiveAccess, Image, ImageState, Kind, List, Manifest,
     OpKind, Operation, OwnerInfo, PeerKind, Quota, StopReason, Verdict, Vm, VmCreated,
 };
-use berth_auth::{Creator, OwnerChain, OwnerLink, Privilege, PrivilegeSet};
-use berth_spec::VmPhase;
-use berth_types::{Labels, NodeId, ObjectId, UniqueName, UnixMillis, VmId};
-use proptest::prelude::*;
+use roost_auth::{Creator, OwnerChain, OwnerLink, Privilege, PrivilegeSet};
+use roost_spec::VmPhase;
+use roost_types::{Labels, NodeId, ObjectId, UniqueName, UnixMillis, VmId};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -46,8 +46,8 @@ fn read<T: DeserializeOwned>(json: &Value) -> T {
 
 #[test]
 fn a_pool_may_offer_more_or_less_than_this_client_knows() {
-    use berth_api::StoragePoolStatus;
-    use berth_types::StorageCapability;
+    use roost_api::StoragePoolStatus;
+    use roost_types::StorageCapability;
 
     let mut reply = json!({
         "node": NodeId::new([1; 16]), "total": 30, "used": 20, "free": 10,

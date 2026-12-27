@@ -1,4 +1,4 @@
-use berth_types::{Generation, ObjectId, UnixMillis};
+use roost_types::{Generation, ObjectId, UnixMillis};
 
 use crate::PassiveObject;
 

@@ -4,10 +4,10 @@ mod sessions;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use berth_caps::{BackendId, Cap, CapSet};
-use berth_lower::{Lower, NativePlan, RuntimeView};
-use berth_types::{Blake3, Epoch, Millis};
-use berth_vmm_proto::{
+use roost_caps::{BackendId, Cap, CapSet};
+use roost_lower::{Lower, NativePlan, RuntimeView};
+use roost_types::{Blake3, Epoch, Millis};
+use roost_vmm_proto::{
     Ack, AgentCommand, AgentEvent, BackendError, ClientRole, CloseReason, CmdId, ExitInfo,
     FromBackend, GuestPolicy, GuestRefusal, GuestRefused, Hint, Hosting, Observed, RunState,
     StreamId, StreamKind, ToBackend, VmmCommand, VmmEvent,
@@ -100,7 +100,7 @@ pub enum EndpointOut<N> {
     DropFd(FdToken),
     /// What to do with the guest's requests. `None`: refuse them all.
     GuestPolicy(Option<GuestPolicy>),
-    /// Appended to the VM's hint log, so the stop cause survives without berthd.
+    /// Appended to the VM's hint log, so the stop cause survives without roostd.
     RecordHint(Hint),
 }
 

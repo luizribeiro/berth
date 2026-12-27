@@ -1,4 +1,4 @@
-use berth_translate::{Codec, CodecError};
+use roost_translate::{Codec, CodecError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 

@@ -1,13 +1,13 @@
 # Where a crate belongs
 
-Choose the first row that describes the package's primary job. Keep the Cargo package name, including any `berth-` prefix. Use the short name for the directory.
+Choose the first row that describes the package's primary job. Keep the Cargo package name, including any `roost-` prefix. Use the short name for the directory.
 
 | Directory | When to use it | Examples |
 | --- | --- | --- |
 | `tests/` | Runs a suite across crates or provides its harness | `conformance`, `e2e` |
-| `bin/` | Ships an executable, including a package that also exports a library | `berth`, `berthd`, `archive`, `relay` |
+| `bin/` | Ships an executable, including a package that also exports a library | `roost`, `roostd`, `archive`, `relay` |
 | `backends/` | Implements a specific virtual machine monitor or simulator | `qemu`, `ch`, `fake` |
-| `daemon/` | Defines or implements an internal service wired into `berthd` | `service`, `storage`, `backup` |
+| `daemon/` | Defines or implements an internal service wired into `roostd` | `service`, `storage`, `backup` |
 | `portable/` | Provides logic or contracts that must build for `wasm32-unknown-unknown` | `types`, `api`, `backup-core` |
 | `platform/` | Provides or consumes runtime infrastructure | `store`, `host`, `client`, `transport` |
 

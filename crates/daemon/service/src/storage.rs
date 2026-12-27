@@ -5,15 +5,15 @@ use std::{
 };
 
 use async_trait::async_trait;
-use berth_api::{
+use roost_api::{
     Applied, Image, ImageSpec, Problem, PutRequest, StoragePool, StoragePoolSpec, Volume,
     VolumeSpec,
 };
-use berth_auth::{OwnerChain, Permit, Principal, Target};
-use berth_fleet_core::ImageFacts;
-use berth_spec::{CloudInitSpec, GuestIdentity, ImageRef};
-use berth_store::{StoreError, Tx};
-use berth_types::{
+use roost_auth::{OwnerChain, Permit, Principal, Target};
+use roost_fleet_core::ImageFacts;
+use roost_spec::{CloudInitSpec, GuestIdentity, ImageRef};
+use roost_store::{StoreError, Tx};
+use roost_types::{
     Arch, GiB, GuestMetadata, ImageFormat, Name, NodeId, Sha256, UniqueName, VmId, VolumeId,
     VolumeRef,
 };
@@ -98,7 +98,7 @@ pub trait StorageService: Send + Sync {
     async fn convert_image(
         &self,
         _permit: &Permit,
-        _request: berth_api::ConvertImage,
+        _request: roost_api::ConvertImage,
         _options: WriteOptions,
     ) -> Result<Image, Problem> {
         Err(Problem::not_implemented("image conversion"))

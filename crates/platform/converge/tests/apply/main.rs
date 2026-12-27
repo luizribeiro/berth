@@ -6,16 +6,16 @@ mod node;
 
 use std::{path::Path, time::Duration};
 
-use berth_api::{Manifest, Problem, ProblemCode};
-use berth_auth::{Signed, Signer, SoftwareKey};
-use berth_client::Client;
-use berth_converge::{ApplyError, ApplyOptions, Outcome, Report, run};
-use berth_fleet_core::{Assurance, KeyBinding, KeyGrant, KeyOwner, Removed, Tombstone};
-use berth_spec::{Asker, resolve};
-use berth_types::{
+use node::{Node, failed, id, name};
+use roost_api::{Manifest, Problem, ProblemCode};
+use roost_auth::{Signed, Signer, SoftwareKey};
+use roost_client::Client;
+use roost_converge::{ApplyError, ApplyOptions, Outcome, Report, run};
+use roost_fleet_core::{Assurance, KeyBinding, KeyGrant, KeyOwner, Removed, Tombstone};
+use roost_spec::{Asker, resolve};
+use roost_types::{
     DeviceId, FleetId, Generation, Manager, ObjectId, Sha256, UniqueName, UnixMillis, VmId,
 };
-use node::{Node, failed, id, name};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -380,7 +380,7 @@ async fn a_ledger_that_cannot_be_used_holds_up_only_the_vms() {
         std::fs::write(state.join("nix.json"), "[{").unwrap();
     }
     fn lead_nowhere(state: &Path) {
-        std::os::unix::fs::symlink("/nonexistent/berth", state.join("lost")).unwrap();
+        std::os::unix::fs::symlink("/nonexistent/roost", state.join("lost")).unwrap();
     }
     for (directory, breaks) in [("", damage as fn(&Path)), ("lost", lead_nowhere)] {
         let bench = Bench::new();
@@ -469,7 +469,7 @@ async fn what_an_earlier_project_left_behind_is_named_and_kept() {
     assert_eq!((&vm[..], &volume[..]), ("vms.web", "volumes.data"));
     let command = format!("roost vm delete {} ", bench.node.id(&left[0]));
     assert!(vm_hint.contains(&command), "{vm_hint}");
-    let command = format!("berth volume delete {} ", bench.node.id(&left[1]));
+    let command = format!("roost volume delete {} ", bench.node.id(&left[1]));
     assert!(volume_hint.contains(&command), "{volume_hint}");
 
     bench.node.writes();
@@ -877,7 +877,7 @@ async fn a_volume_goes_only_if_its_last_entry_said_so() {
         panic!("{report}");
     };
     let hint = problem.hint.unwrap();
-    let command = format!("berth volume delete {} --force", bench.node.id(path));
+    let command = format!("roost volume delete {} --force", bench.node.id(path));
     assert!(hint.contains(&command), "{hint}");
     // It is as if nothing had happened, once the entry is back.
     assert_eq!(entry(&bench.apply(&manifest).await), Outcome::Unchanged);

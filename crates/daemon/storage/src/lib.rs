@@ -20,7 +20,7 @@ mod world;
 
 pub use service::{Recovery, new};
 
-use berth_api::{Problem, ProblemCode};
+use roost_api::{Problem, ProblemCode};
 
 fn internal(detail: impl Into<String>) -> Problem {
     Problem::new(ProblemCode::Internal, detail)
@@ -32,7 +32,7 @@ fn conflict(detail: impl Into<String>) -> Problem {
 
 /// A mistake in one field of a request.
 fn invalid(path: &str, code: &str, message: impl Into<String>) -> Problem {
-    Problem::unprocessable(vec![berth_spec::FieldError {
+    Problem::unprocessable(vec![roost_spec::FieldError {
         path: path.to_owned(),
         code: code.to_owned(),
         message: message.into(),

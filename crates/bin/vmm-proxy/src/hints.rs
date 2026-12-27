@@ -6,8 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use berth_types::Incarnation;
-use berth_vmm_proto::Hint;
+use roost_types::Incarnation;
+use roost_vmm_proto::Hint;
 use rustix::fs::OFlags;
 use serde::{Deserialize, Serialize};
 
@@ -70,7 +70,7 @@ fn read(path: &Path) -> io::Result<Log> {
 
 #[cfg(test)]
 mod tests {
-    use berth_types::UnixMillis;
+    use roost_types::UnixMillis;
 
     use super::*;
 

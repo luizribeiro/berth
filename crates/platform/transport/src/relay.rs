@@ -1,5 +1,5 @@
-//! What berthd tells the relay of its node. The relay is another process, which does not trust
-//! berthd to say who is in the fleet.
+//! What roostd tells the relay of its node. The relay is another process, which does not trust
+//! roostd to say who is in the fleet.
 
 use std::{
     fs::{self, File, Permissions},
@@ -8,10 +8,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use berth_api::RelayServerSpec;
-use berth_auth::Signed;
-use berth_fleet_core::{ChainStore, Change, Genesis, RosterError, Tombstone};
-use berth_types::FleetId;
+use roost_api::RelayServerSpec;
+use roost_auth::Signed;
+use roost_fleet_core::{ChainStore, Change, Genesis, RosterError, Tombstone};
+use roost_types::FleetId;
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
@@ -34,7 +34,7 @@ pub enum RelayFilesError {
     Roster(#[from] RosterError),
 }
 
-/// The argument of `berth-relay --config`.
+/// The argument of `roost-relay --config`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RelayConfig {
@@ -92,7 +92,7 @@ impl RosterSnapshot {
     }
 }
 
-/// Written by the relay, one JSON document per line, and read by berthd for its audit log.
+/// Written by the relay, one JSON document per line, and read by roostd for its audit log.
 pub fn refusals_log(directory: &Path) -> PathBuf {
     directory.join(REFUSALS)
 }

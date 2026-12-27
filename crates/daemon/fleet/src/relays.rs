@@ -10,11 +10,11 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{AuditRecord, PeerKind, Problem, RelayServerSpec, Verdict};
-use berth_privd_proto::{CoreRequest, HostMode};
-use berth_store::Expect;
-use berth_transport::{RelayConfig, refusals_log, write_relay_files};
-use berth_types::UnixMillis;
+use roost_api::{AuditRecord, PeerKind, Problem, RelayServerSpec, Verdict};
+use roost_privd_proto::{CoreRequest, HostMode};
+use roost_store::Expect;
+use roost_transport::{RelayConfig, refusals_log, write_relay_files};
+use roost_types::UnixMillis;
 use serde::Deserialize;
 use tokio::{
     net::TcpStream,
@@ -86,7 +86,7 @@ impl FleetNode {
         done.map(drop).map_err(|refusal| internal(refusal.message))
     }
 
-    /// A relay believes in one fleet until it ends, and it may have outlived the berthd that
+    /// A relay believes in one fleet until it ends, and it may have outlived the roostd that
     /// started it.
     async fn relay_serves_another_fleet(&self, live: &Live) -> Result<bool, Problem> {
         let config = self.deps.host.paths().relay().join("config.toml");

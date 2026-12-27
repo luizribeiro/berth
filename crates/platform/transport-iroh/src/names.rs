@@ -5,13 +5,13 @@ use std::{
     sync::{Arc, Mutex, PoisonError, RwLock},
 };
 
-use berth_fleet_core::RelayRecord;
 use futures_util::future::BoxFuture;
 use iroh::{
     RelayUrl,
     dns::{BoxIter, DnsError, DnsResolver, Resolver, TxtRecordData},
 };
 use n0_error::AnyError;
+use roost_fleet_core::RelayRecord;
 
 /// Resolves the hosts of the fleet's relays and refuses every other name, so that nothing in iroh
 /// can ask the public DNS for anything else.
@@ -125,7 +125,7 @@ impl Resolver for Names {
         Box::pin(async {
             Err(failed(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "berth publishes nothing in DNS",
+                "roost publishes nothing in DNS",
             )))
         })
     }

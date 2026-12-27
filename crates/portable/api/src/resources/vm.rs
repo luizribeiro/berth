@@ -1,9 +1,9 @@
 use std::{collections::BTreeMap, net::SocketAddrV4};
 
-use berth_caps::{BackendId, CpuLabel};
-use berth_fleet_core::Decision;
-use berth_spec::{AbiPin, VmPhase, VmSpec};
-use berth_types::{
+use roost_caps::{BackendId, CpuLabel};
+use roost_fleet_core::Decision;
+use roost_spec::{AbiPin, VmPhase, VmSpec};
+use roost_types::{
     Blake3, Generation, GiB, HowTaken, Incarnation, Labels, LoginName, Mac, Name, NodeId,
     OperationId, Origins, Protocol, Sha256, UnixMillis, VmId, VolumeId,
 };
@@ -70,7 +70,7 @@ impl Vm {
     }
 }
 
-berth_types::keyed_enum!(
+roost_types::keyed_enum!(
     /// What was last asked for. A property of the VM's state and not of its spec, so stopping a
     /// declared VM is not a drift from its declaration.
     DesiredPower {
@@ -132,7 +132,7 @@ pub struct VmProcesses {
     pub incarnation: Incarnation,
     pub uptime_ms: u64,
     pub truncated: bool,
-    pub processes: Vec<berth_types::GuestProcess>,
+    pub processes: Vec<roost_types::GuestProcess>,
 }
 
 /// The last output of a serial console, at most 1 MiB.
@@ -155,7 +155,7 @@ pub struct StopRecord {
     pub at: UnixMillis,
 }
 
-berth_types::keyed_enum!(StopReason {
+roost_types::keyed_enum!(StopReason {
     /// The guest shut itself down.
     Guest => "guest",
     GuestPanic => "guestPanic",
@@ -190,7 +190,7 @@ pub struct AgentStatus {
     pub since: Option<UnixMillis>,
 }
 
-berth_types::keyed_enum!(
+roost_types::keyed_enum!(
     #[derive(Default)]
     AgentState {
         /// Never seen since the VM started.
@@ -202,7 +202,7 @@ berth_types::keyed_enum!(
         Connected => "connected",
         /// Connected, and the guest reported that it is ready.
         Ready => "ready",
-        /// It answered once and does not any more, or not in a way that berth understands.
+        /// It answered once and does not any more, or not in a way that roost understands.
         Lost => "lost",
         Unknown => "unknown",
     } else Unknown

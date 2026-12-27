@@ -1,5 +1,5 @@
-//! What systemd runs around a VMM. None of it needs berthd, so a VM starts, stops and comes back
-//! after a reboot while berthd is down.
+//! What systemd runs around a VMM. None of it needs roostd, so a VM starts, stops and comes back
+//! after a reboot while roostd is down.
 
 mod account;
 mod bringup;
@@ -10,9 +10,9 @@ mod vmm;
 
 use std::process::ExitCode;
 
-use berth_hostfx::{Executor, Paths, ProcessEnv, limit_stops};
-use berth_types::VmId;
 use clap::{Parser, Subcommand};
+use roost_hostfx::{Executor, Paths, ProcessEnv, limit_stops};
+use roost_types::VmId;
 
 #[derive(Parser)]
 #[command(name = "roost-vmctl", bin_name = "roost-vmctl", version, about)]

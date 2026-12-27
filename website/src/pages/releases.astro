@@ -6,7 +6,7 @@ import FieldGuide from '../layouts/FieldGuide.astro'
     title="Releases"
     description="Find the current development build, installation instructions, and release history."
 >
-    <p>Roost is in development. The first stable release is still ahead.</p>
+    <p>Roost is experimental. Expect breaking changes until 1.0.</p>
     <h2>Try the current build</h2>
     <p>
         The <a href="/docs/">guides</a> cover version <code>0.1.0-rc.2</code>. Check your installed
@@ -23,11 +23,10 @@ import FieldGuide from '../layouts/FieldGuide.astro'
     <pre><code>{'nix flake show .\nnix shell .#roost-dist .#roost-node-dist'}</code></pre>
     <p>
         For a Git checkout, record the full revision with <code>git rev-parse HEAD</code>. Use that
-        same revision on each host. A checkout that only lists <code>berth-dist</code> predates the
-        rename.
+        same revision on each host.
     </p>
     <p>
-        Follow <a href="https://github.com/luizribeiro/berth/releases">releases on GitHub</a> for
+        Follow <a href="https://github.com/luizribeiro/roost/releases">releases on GitHub</a> for
         published builds and release notes.
     </p>
 </FieldGuide>

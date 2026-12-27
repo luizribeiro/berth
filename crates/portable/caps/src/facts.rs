@@ -1,6 +1,6 @@
 use std::{collections::BTreeSet, fmt, str::FromStr};
 
-use berth_types::{Arch, MiB, ParseError, SemVer};
+use roost_types::{Arch, MiB, ParseError, SemVer};
 use serde::{Deserialize, Serialize};
 
 use crate::CpuLabel;
@@ -39,7 +39,7 @@ impl FromStr for BackendId {
     }
 }
 
-berth_types::text_serde!(BackendId, "BackendId", "^[a-z0-9-]{1,32}$");
+roost_types::text_serde!(BackendId, "BackendId", "^[a-z0-9-]{1,32}$");
 
 /// Everything lowering may know about the machine it lowers for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -7,10 +7,10 @@ mod common;
 
 use std::time::Duration;
 
-use berth_api::{NoBody, ProblemCode, ProjectQuery, VmPath, VmProcesses, ops};
-use berth_e2e::{Instance, bin, fixture};
-use berth_types::{GuestProcess, VmRef};
 use common::{agent, inside, leaves_nothing, listening, ok};
+use roost_api::{NoBody, ProblemCode, ProjectQuery, VmPath, VmProcesses, ops};
+use roost_e2e::{Instance, bin, fixture};
+use roost_types::{GuestProcess, VmRef};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::UnixStream,
@@ -24,14 +24,14 @@ fn busy(sample: &VmProcesses) -> &GuestProcess {
     sample
         .processes
         .iter()
-        .find(|p| p.name == "berth-loop")
+        .find(|p| p.name == "roost-loop")
         .expect("the busy process")
 }
 
 async fn first_sample(node: &Instance, path: &VmPath) -> anyhow::Result<VmProcesses> {
     // A typed decoder could discard an unexpected field containing command arguments.
     let url = ops::VM_PROCESSES.path(path);
-    let request = format!("GET {url} HTTP/1.1\r\nHost: berth\r\nConnection: close\r\n\r\n");
+    let request = format!("GET {url} HTTP/1.1\r\nHost: roost\r\nConnection: close\r\n\r\n");
     let mut socket = UnixStream::connect(node.api_socket()).await?;
     socket.write_all(request.as_bytes()).await?;
     let mut reply = String::new();
@@ -44,7 +44,7 @@ async fn first_sample(node: &Instance, path: &VmPath) -> anyhow::Result<VmProces
 }
 
 async fn dashboard(node: &Instance) -> anyhow::Result<()> {
-    let output = Command::new(bin("berthtop"))
+    let output = Command::new(bin("roostop"))
         .env_clear()
         .env("HOME", node.state_dir())
         .env(
@@ -67,7 +67,7 @@ async fn dashboard(node: &Instance) -> anyhow::Result<()> {
         String::from_utf8_lossy(&output.stderr)
     );
     let screen = String::from_utf8(output.stdout)?;
-    assert!(screen.contains("berth-loop"), "{screen}");
+    assert!(screen.contains("roost-loop"), "{screen}");
     assert!(!screen.contains(ARGUMENT));
     Ok(())
 }
@@ -117,7 +117,7 @@ async fn only_an_authorized_observer_can_follow_a_busy_guest_process() -> anyhow
 
     let run = format!(
         "set -e; systemd-run --quiet --unit=busy --expand-environment=no --service-type=exec /bin/sh -c \
-         'printf berth-loop >/proc/self/comm; echo $$ >/run/loop.pid; while :; do :; done' {ARGUMENT}; \
+         'printf roost-loop >/proc/self/comm; echo $$ >/run/loop.pid; while :; do :; done' {ARGUMENT}; \
          timeout 10 /bin/sh -c 'until test -s /run/loop.pid; do sleep 0.05; done'; \
          pid=$(cat /run/loop.pid); grep -aq {ARGUMENT} /proc/$pid/cmdline; echo $pid"
     );

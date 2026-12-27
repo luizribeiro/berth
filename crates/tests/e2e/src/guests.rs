@@ -3,11 +3,11 @@
 use std::time::Duration;
 
 use anyhow::{bail, ensure};
-use berth_api::{
+use roost_api::{
     AgentState, ConsoleQuery, ExecQuery, NoBody, ProjectQuery, StreamChannel, VmPath, ops,
 };
-use berth_client::{ApiStream, Client};
-use berth_types::{ExecRequest, VmId, VmRef};
+use roost_client::{ApiStream, Client};
+use roost_types::{ExecRequest, VmId, VmRef};
 use tokio::time::{Instant, sleep, timeout_at};
 
 use crate::Instance;
@@ -16,7 +16,7 @@ use crate::Instance;
 const BOOT: Duration = Duration::from_secs(180);
 
 /// What a guest without an agent writes before the id to its console at every boot.
-pub const BOOT_ID: &str = "berth-test-boot-id=";
+pub const BOOT_ID: &str = "roost-test-boot-id=";
 
 fn path(vm: &VmId) -> VmPath {
     VmPath { vm: VmRef::Id(*vm) }

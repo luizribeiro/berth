@@ -1,4 +1,4 @@
-use berth_api::{Problem, ProblemCode};
+use roost_api::{Problem, ProblemCode};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -10,14 +10,14 @@ pub enum StoreError {
     Stale,
     #[error("the stored record is not valid: {0}")]
     Corrupt(String),
-    /// Guessing at what a newer berthd meant could lose data, so nothing is read or replaced.
-    #[error("newer_schema: {what} has schema {found}, and this berthd knows {known}")]
+    /// Guessing at what a newer roostd meant could lose data, so nothing is read or replaced.
+    #[error("newer_schema: {what} has schema {found}, and this roostd knows {known}")]
     NewerSchema {
         what: String,
         found: u32,
         known: u32,
     },
-    #[error("another berthd is using this store")]
+    #[error("another roostd is using this store")]
     InUse,
     #[error("the store closed before the request was finished")]
     Closed,

@@ -1,9 +1,9 @@
 use std::{io::Cursor, path::Path};
 
-use berth_api::{ImagePath, ImportQuery, MAX_MESSAGE, ProblemCode, ops::IMAGE_IMPORT};
-use berth_auth::BodyDigest;
-use berth_client::{Client, ClientError, Upload};
-use berth_types::Sha256;
+use roost_api::{ImagePath, ImportQuery, MAX_MESSAGE, ProblemCode, ops::IMAGE_IMPORT};
+use roost_auth::BodyDigest;
+use roost_client::{Client, ClientError, Upload};
+use roost_types::Sha256;
 
 use crate::fleet::{Fleet, name, now, problem};
 
@@ -64,7 +64,7 @@ async fn an_upload_is_repeated_in_full_after_a_stale_proof() {
 #[tokio::test]
 async fn an_upload_that_is_refused_early_says_why() {
     let fleet = Fleet::default();
-    let later = berth_types::UnixMillis(now().0 + 60_000);
+    let later = roost_types::UnixMillis(now().0 + 60_000);
     fleet.start_since(1, later, |_| panic!("the proof is stale"));
     let error = import(&fleet.client([1])).await;
     assert_eq!(error.problem().unwrap().code, ProblemCode::ProofStale);
@@ -80,16 +80,16 @@ async fn an_upload_that_is_refused_early_says_why() {
 }
 
 fn serve_refusals(socket: &Path) {
-    let listener = berth_transport::UnixTransport::bind(socket, 0o600).unwrap();
+    let listener = roost_transport::UnixTransport::bind(socket, 0o600).unwrap();
     tokio::spawn(async move {
         let refuse = hyper::service::service_fn(|_| async {
-            let problem = berth_api::Problem::new(ProblemCode::Forbidden, "no");
+            let problem = roost_api::Problem::new(ProblemCode::Forbidden, "no");
             let body = serde_json::to_vec(&problem).unwrap();
             let mut reply = http::Response::new(http_body_util::Full::<bytes::Bytes>::from(body));
             *reply.status_mut() = http::StatusCode::FORBIDDEN;
             Ok::<_, std::convert::Infallible>(reply)
         });
-        let limits = berth_transport::ServerLimits::default();
-        berth_transport::serve(&listener, refuse, limits, std::future::pending()).await;
+        let limits = roost_transport::ServerLimits::default();
+        roost_transport::serve(&listener, refuse, limits, std::future::pending()).await;
     });
 }

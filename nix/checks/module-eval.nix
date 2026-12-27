@@ -1,11 +1,11 @@
 # The NixOS module and `lib` work from another flake, and refuse what the API would refuse.
-{ pkgs, berth }:
+{ pkgs, roost }:
 let
   inherit (pkgs) lib;
   nixosSystem = args: import (pkgs.path + "/nixos/lib/eval-config.nix") (args // { system = null; });
 
   consumer = (import ./consumer/flake.nix).outputs {
-    inherit berth;
+    inherit roost;
     nixpkgs = {
       lib = lib // {
         inherit nixosSystem;
@@ -20,7 +20,7 @@ let
     }).config;
 
   minimal = {
-    imports = [ berth.nixosModules.roost ];
+    imports = [ roost.nixosModules.roost ];
     nixpkgs.hostPlatform = pkgs.stdenv.hostPlatform.system;
     system.stateVersion = lib.trivial.release;
     boot.isContainer = true;
@@ -34,10 +34,6 @@ let
         module
       ];
     }).config;
-  legacy = configOf {
-    imports = [ berth.nixosModules.berth ];
-    services.berth.node.name = "legacy";
-  };
   works = module: (builtins.tryEval (configOf module).system.build.toplevel.drvPath).success;
   withSettings = lib.mapAttrs (_: settings: { services.roost = settings; });
   withUsers = count: {
@@ -46,7 +42,7 @@ let
     );
   };
   appliance = {
-    imports = [ berth.nixosModules.berth-appliance ];
+    imports = [ roost.nixosModules.roost-appliance ];
     boot.isContainer = lib.mkForce false;
     system.image.version = "1";
     system.stateVersion = lib.mkForce lib.trivial.release;
@@ -77,11 +73,11 @@ let
       };
       "a limit under which there is no VM".node.limits.vm.memoryMib = 64;
       "a limit that allows nothing".node.limits.agent.install = [ ];
-      "a directory for backups that berth does not see" = {
+      "a directory for backups that roost does not see" = {
         node.backupRoots.usb.path = "/home/ana/backups";
       };
       "no room for any backup".node.backupRoots.usb = {
-        path = "/mnt/usb/berth";
+        path = "/mnt/usb/roost";
         perVm = 0;
       };
       "a private key".tokens.bot.spec = {
@@ -114,7 +110,7 @@ let
         projectLimits.lab.vm.ttlSeconds = 3600;
       };
       "backups on another disk and somebody who can open them" = {
-        node.backupRoots.usb.path = "/mnt/usb/berth";
+        node.backupRoots.usb.path = "/mnt/usb/roost";
         backupKeys.owner.spec.recipient = "age1pq1example";
       };
       "objects of its own on a node that joins a fleet" = {
@@ -132,11 +128,8 @@ let
     map (name: "not refused: ${name}") (names false refused)
     ++ map (name: "refused: ${name}") (names true accepted);
 in
-assert legacy.services.roost.node.name == "legacy";
-assert legacy.services.berth.node.name == "legacy";
-assert legacy.systemd.services.berthd.aliases == [ "roostd.service" ];
 lib.throwIfNot (wrong == [ ]) (lib.concatStringsSep "\n" wrong) (
-  pkgs.runCommand "berth-module-eval"
+  pkgs.runCommand "roost-module-eval"
     {
       parity = import ../darwin/check.nix {
         inherit pkgs lib;
@@ -149,7 +142,7 @@ lib.throwIfNot (wrong == [ ]) (lib.concatStringsSep "\n" wrong) (
         consumer.packages.x86_64-linux.image
       ];
       manifests = [
-        attic.environment.etc."berth/manifest.json".source
+        attic.environment.etc."roost/manifest.json".source
         consumer.packages.x86_64-linux.manifest
       ];
       inherit (consumer.packages.x86_64-linux) vm;
@@ -160,7 +153,7 @@ lib.throwIfNot (wrong == [ ]) (lib.concatStringsSep "\n" wrong) (
             agent.install = [ "off" ];
             vm.memoryMib = 4096;
           };
-        }).environment.etc."berth/node.toml".source;
+        }).environment.etc."roost/node.toml".source;
     }
     ''
       check-jsonschema --schemafile $schemas/manifest.json $manifests

@@ -5,7 +5,6 @@
   stdenv,
   runCommand,
   nukeReferences,
-  aliases ? { },
 }:
 name: package: names:
 let
@@ -23,7 +22,7 @@ runCommand "${name}-${lib.getVersion package}"
       "out"
       stdenv.cc.libc
     ];
-    meta.mainProgram = lib.head (lib.attrNames aliases ++ names);
+    meta.mainProgram = lib.head names;
   }
   ''
     mkdir --parents $out/bin $out/lib
@@ -40,7 +39,4 @@ runCommand "${name}-${lib.getVersion package}"
     printf '%s\n' $programs | cat - libraries |
       sed --regexp-extended "s|^$NIX_STORE/[^-]*-([^/]*)/.*|\1|" | sort --unique > $out/made-from
     if ldd $out/bin/* | grep 'not found'; then exit 1; fi
-    ${lib.concatStrings (
-      lib.mapAttrsToList (alias: program: "ln -s ${program} $out/bin/${alias}\n") aliases
-    )}
   ''

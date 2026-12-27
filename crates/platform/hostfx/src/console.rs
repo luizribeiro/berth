@@ -6,8 +6,8 @@ use std::{
     str,
 };
 
-use berth_privd_proto::ConsoleLog;
-use berth_types::{Incarnation, VmId};
+use roost_privd_proto::ConsoleLog;
+use roost_types::{Incarnation, VmId};
 use rustix::fs::{FallocateFlags, OFlags, fallocate};
 
 use crate::{
@@ -210,8 +210,8 @@ fn until_wrap(position: u64) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use berth_types::UnixMillis;
     use proptest::{collection::vec, prelude::*};
+    use roost_types::UnixMillis;
 
     use super::*;
 

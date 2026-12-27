@@ -24,16 +24,6 @@ For automatic startup at boot, use the NixOS system service. It runs each VM und
 
 These guides cover Roost 0.1.0-rc.2. Compare `roost --version` and `roostd --version` on the host. Keep the CLI, daemon and runtime helpers on the same release. Run the Nix commands in these guides from the root of the [matching source checkout](/releases/).
 
-### Upgrading from Berth
-
-Install the CLI and node packages together. Use `roost` for the CLI and `roostd` for the daemon. The old commands still work. For shell settings, change the prefix from `BERTH_` to `ROOST_` on `CONTEXT`, `INSTANCE`, `RELAY_ONLY`, `BUNDLE` and `NODE_CONFIG`. Remove the old settings from your shell profile. Once both `ROOST_CONTEXT` and `ROOST_INSTANCE` are unset, the CLI can pick up an old `BERTH_CONTEXT` again. [Check the destination](/docs/connections/#switch-destinations) before changing a VM.
-
-Roost still uses the same state directories, sockets and systemd units, including on new installations. Leave paths such as `~/.local/state/berth/default` in place.
-
-For Nix, you can keep the name of your flake input. Use `nixosModules.roost` or `darwinModules.roost` with `services.roost`. For a guest, use `nixosModules.roost-guest` and `services.roost-guest`. Keep the same instance and storage settings.
-
-Before taking your first [snapshot](/docs/snapshots/), make a separate [backup](/docs/backups/). The RC1 daemon cannot read snapshot history if you downgrade.
-
 ## Run as your own user
 
 On x86_64 Linux with systemd, install [Nix](https://nixos.org/download/) and [enable flakes](https://wiki.nixos.org/wiki/Flakes). Your user account needs read and write access to `/dev/kvm`. This path works on distributions that meet those requirements, including Debian and Fedora.
@@ -45,13 +35,13 @@ nix shell .#roost-dist .#roost-node-dist
 [Check the tool versions](#check-your-version) in the new shell. Then clear any saved connection selected through `ROOST_CONTEXT` and use your local instance named `default`.
 
 ```sh
-unset ROOST_CONTEXT BERTH_CONTEXT BERTH_INSTANCE
+unset ROOST_CONTEXT
 export ROOST_INSTANCE=default
 roostd user up
 roost vm list
 ```
 
-The first build compiles Roost from source. Nix makes the programs available for the lifetime of the shell. Your VM data lives outside it, under `~/.local/state/berth/default` by default.
+The first build compiles Roost from source. Nix makes the programs available for the lifetime of the shell. Your VM data lives outside it, under `~/.local/state/roost/default` by default.
 
 VMs run as you and normally stop when your last session ends. Enable systemd lingering to keep user services alive after logout. After reboot, run `roostd user up` again. Roost can resume VMs according to their [power settings](/docs/virtual-machines/#decide-when-it-runs). Set `ROOST_INSTANCE` in each shell where you'll manage this instance.
 
@@ -71,7 +61,7 @@ Ask [a fleet administrator](/docs/fleet/#log-in-on-a-laptop) to send you a singl
 
 ## Check the local service
 
-On the host, run `roostd user status` to check the default user instance. On Linux its socket is at `$XDG_RUNTIME_DIR/berth/default/api.sock`. On [macOS](/docs/macos/#use-an-existing-efi-volume) the service and CLI discover a private runtime directory automatically. The system service uses `/run/berth/api.sock`. See [daemon commands](/docs/daemon/) for other instances and foreground use.
+On the host, run `roostd user status` to check the default user instance. On Linux its socket is at `$XDG_RUNTIME_DIR/roost/default/api.sock`. On [macOS](/docs/macos/#use-an-existing-efi-volume) the service and CLI discover a private runtime directory automatically. The system service uses `/run/roost/api.sock`. See [daemon commands](/docs/daemon/) for other instances and foreground use.
 
 ## Shut down a user instance
 
@@ -79,7 +69,7 @@ Leave the service running for the next guides. When you're done, `roostd user do
 
 ```sh
 roostd user down --stop-vms
-unset ROOST_INSTANCE BERTH_INSTANCE
+unset ROOST_INSTANCE
 ```
 
 On Linux, **adding `--purge` deletes the instance's state and disks**. This option is unavailable on macOS. Disks stored in separately configured directories on the host remain. Check [storage pools](/docs/storage-pools/) before deciding what to keep.

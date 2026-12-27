@@ -8,7 +8,7 @@ fi
 client=$1/bin
 node=$2/bin
 version=$3
-for program in "$client"/{roost,berth,roostop,berthtop} "$node"/{roostd,berthd,{roost,berth}-{vmm-proxy,archive,vz}}; do
+for program in "$client"/{roost,roostop} "$node"/{roostd,roost-{vmm-proxy,archive,vz}}; do
   [[ -x "$program" ]] || { echo "Missing executable $program" >&2; exit 1; }
   /usr/bin/codesign --verify --strict "$program"
 done
@@ -20,9 +20,9 @@ check_version() {
     exit 1
   }
 }
-for program in "$client"/{roost,berth}; do check_version "$program" roost; done
-for program in "$client"/{roostop,berthtop}; do check_version "$program" roostop; done
-for program in "$node"/{roostd,berthd}; do check_version "$program" roostd; done
+check_version "$client/roost" roost
+check_version "$client/roostop" roostop
+check_version "$node/roostd" roostd
 # The probe checks its own virtualization entitlement before reading the framework limits.
 /usr/bin/codesign -d --entitlements - "$node/roost-vz"
 "$node/roost-vz" probe | jq -e '

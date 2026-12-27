@@ -2,19 +2,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use berth_api::{Problem, ProblemCode};
-use berth_caps::{Cap, Granted, Rejections};
-use berth_fleet_core::ImageFacts;
-use berth_node_core::{HostPort, LedgerError};
-use berth_ops::{Define, OwnVolume, Rendered, VmOp};
-use berth_privd_proto::{PoolId, VolumeOp};
-use berth_spec::{
+use roost_api::{Problem, ProblemCode};
+use roost_caps::{Cap, Granted, Rejections};
+use roost_fleet_core::ImageFacts;
+use roost_node_core::{HostPort, LedgerError};
+use roost_ops::{Define, OwnVolume, Rendered, VmOp};
+use roost_privd_proto::{PoolId, VolumeOp};
+use roost_spec::{
     AbiPin, CompleteSpec, Completed, CpuSpec, DiskSource, DiskSpec, FieldError, FirmwareSpec,
     ImageRef, MemorySpec, NicSpec, PortForward, ResolvedDisk, ResolvedForward, ResolvedNic,
     ResolvedVmSpec, VmSpec, code, mint,
 };
-use berth_store::Expect;
-use berth_types::{
+use roost_store::Expect;
+use roost_types::{
     Arch, DeviceSlot, Generation, GiB, GuestMetadata, ImageFormat, Millis, Name, Origins, Sha256,
     VmId, VolumeId,
 };
@@ -153,7 +153,7 @@ impl Definition {
             stop: _,
             // The host's service manager has it.
             autostart: _,
-            // For berthd, which looks at them while the VM runs or before it is made.
+            // For roostd, which looks at them while the VM runs or before it is made.
             run_strategy: _,
             ttl_seconds: _,
             on_expire: _,
@@ -717,7 +717,7 @@ pub fn metadata(row: &VmRow, spec: &VmSpec) -> GuestMetadata {
 
 fn abi_changed(before: &AbiPin, now: &AbiPin) -> Problem {
     let detail = format!(
-        "the VM was made for {} {} revision {}, and this version of berth would give it other \
+        "the VM was made for {} {} revision {}, and this version of roost would give it other \
          virtual hardware ({} revision {})",
         before.backend, before.machine, before.platform_rev, now.machine, now.platform_rev
     );
@@ -739,9 +739,9 @@ fn is_taken(port: &HostPort) -> bool {
     use std::net::{SocketAddrV4, TcpListener, UdpSocket};
     let address = SocketAddrV4::new(port.address, port.port);
     let bound = match port.protocol {
-        berth_types::Protocol::Tcp => TcpListener::bind(address).map(drop),
-        berth_types::Protocol::Udp => UdpSocket::bind(address).map(drop),
+        roost_types::Protocol::Tcp => TcpListener::bind(address).map(drop),
+        roost_types::Protocol::Udp => UdpSocket::bind(address).map(drop),
     };
-    // Any other error is for the VM to run into, because it may have rights that berthd lacks.
+    // Any other error is for the VM to run into, because it may have rights that roostd lacks.
     bound.is_err_and(|error| error.kind() == std::io::ErrorKind::AddrInUse)
 }

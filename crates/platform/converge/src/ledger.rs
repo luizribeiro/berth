@@ -5,8 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use berth_api::{Manifest, Metadata, OnRemove};
-use berth_types::{Manager, Name};
+use roost_api::{Manifest, Metadata, OnRemove};
+use roost_types::{Manager, Name};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, thiserror::Error)]
@@ -220,7 +220,7 @@ fn write(path: &Path, known: &Known) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use berth_forms::{Sample, again, forms};
+    use roost_forms::{Sample, again, forms};
     use serde_json::json;
 
     use super::*;

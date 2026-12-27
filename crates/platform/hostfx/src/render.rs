@@ -1,4 +1,4 @@
-//! The only source of unit text. In user mode berthd writes these files itself; in system mode the
+//! The only source of unit text. In user mode roostd writes these files itself; in system mode the
 //! package does, and only the drop-ins of single VMs are written at run time.
 
 use std::{
@@ -6,23 +6,23 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use berth_privd_proto::{HostMode, RenderedLaunch};
-use berth_types::Millis;
+use roost_privd_proto::{HostMode, RenderedLaunch};
+use roost_types::Millis;
 
 use crate::{Bundle, HostError, Paths, UnitKind, error::Context, files};
 
-/// The accounts of berthd and of the relay in system mode. Their groups have the same names.
-const DAEMON: &str = "berth";
-const RELAY: &str = "berth-relay";
+/// The accounts of roostd and of the relay in system mode. Their groups have the same names.
+const DAEMON: &str = "roost";
+const RELAY: &str = "roost-relay";
 
 /// Given to systemd on top of what the stop ladder takes by itself.
 const STOP_MARGIN: Millis = Millis(30_000);
 
-/// berthd waits for the VMs that start with the host, but VMs that hang must not keep the API away
+/// roostd waits for the VMs that start with the host, but VMs that hang must not keep the API away
 /// from whoever wants to repair them.
 const AUTOSTART_PATIENCE: Millis = Millis(180_000);
 
-/// berth's own programs. They always come from the installed package, unlike those in a [`Bundle`],
+/// roost's own programs. They always come from the installed package, unlike those in a [`Bundle`],
 /// which stay the same for as long as a VM runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Programs {
@@ -69,8 +69,8 @@ pub fn render_units(
 
 pub fn daemon_unit(paths: &Paths) -> String {
     match paths.instance() {
-        Some(instance) => format!("berthd-{instance}.service"),
-        None => "berthd.service".to_owned(),
+        Some(instance) => format!("roostd-{instance}.service"),
+        None => "roostd.service".to_owned(),
     }
 }
 
@@ -82,14 +82,14 @@ pub fn daemon_unit(paths: &Paths) -> String {
 pub fn vms_slice(paths: &Paths) -> String {
     match (paths.mode(), paths.instance()) {
         (HostMode::System, Some(instance)) => {
-            format!("berth_{}-vms.slice", instance.as_str().replace('-', "_"))
+            format!("roost_{}-vms.slice", instance.as_str().replace('-', "_"))
         }
-        _ => "berth-vms.slice".to_owned(),
+        _ => "roost-vms.slice".to_owned(),
     }
 }
 
 /// For what a VM needs beside its VMM. When the VMs together use too much memory, the kernel has to
-/// take a VM: these give nothing back, and berth starts them again.
+/// take a VM: these give nothing back, and roost starts them again.
 const KEPT_LONGER_THAN_VMS: &str = "OOMScoreAdjust=-900\n";
 
 pub fn relay_unit(paths: &Paths) -> String {
@@ -115,7 +115,7 @@ pub fn remove_units(paths: &Paths) -> Result<(), HostError> {
     Ok(())
 }
 
-/// Everything but the unit of berthd.
+/// Everything but the unit of roostd.
 pub(crate) fn remove_vm_units(paths: &Paths) -> Result<(), HostError> {
     let directory = paths.units();
     let kinds = UnitKind::ALL.map(|kind| kind.template(paths));
@@ -123,7 +123,7 @@ pub(crate) fn remove_vm_units(paths: &Paths) -> Result<(), HostError> {
         files::remove_file(&directory.join(name))?;
     }
     for name in files::entries::<String>(directory)? {
-        // Not by prefix: `berth-a-` also begins the units of an instance `a-b`.
+        // Not by prefix: `roost-a-` also begins the units of an instance `a-b`.
         let unit = name.strip_suffix(".d").unwrap_or_default();
         if UnitKind::parse(paths, unit).is_some() {
             files::remove_tree(&directory.join(&name))?;
@@ -137,17 +137,17 @@ pub(crate) fn remove_vm_units(paths: &Paths) -> Result<(), HostError> {
 pub fn render_tmpfiles(paths: &Paths) -> Result<String, HostError> {
     let mut text = String::new();
     for (path, mode, user, group) in [
-        // Whoever is not berth has no business in here. Units that run as another account get
+        // Whoever is not roost has no business in here. Units that run as another account get
         // their part of it mounted.
         (paths.state().to_owned(), "0750", "root", DAEMON),
         (paths.daemon(), "0700", DAEMON, DAEMON),
         (paths.daemon_account(), "0700", DAEMON, DAEMON),
-        // The relay reads what berthd writes, through the group that new files inherit.
+        // The relay reads what roostd writes, through the group that new files inherit.
         (paths.relay(), "2750", DAEMON, RELAY),
         (paths.runtimes(), "0755", "root", "root"),
         (paths.vms(), "0755", "root", "root"),
         (paths.pools(), "0755", "root", "root"),
-        // berthd puts its own socket here. With the sticky bit it cannot replace what root made.
+        // roostd puts its own socket here. With the sticky bit it cannot replace what root made.
         (paths.runtime().to_owned(), "1775", "root", DAEMON),
         (paths.vm_runtimes(), "0755", "root", "root"),
         (paths.gc_roots().to_owned(), "0755", "root", "root"),
@@ -158,7 +158,7 @@ pub fn render_tmpfiles(paths: &Paths) -> Result<String, HostError> {
     Ok(text)
 }
 
-const WRITTEN_BY: &str = "# Written by berth from the current generation.\n[Service]\n";
+const WRITTEN_BY: &str = "# Written by roost from the current generation.\n[Service]\n";
 
 /// What differs from VM to VM. Template units cannot express it. That of the VMM is the first.
 pub(crate) fn drop_ins(launch: &RenderedLaunch) -> [(UnitKind, String); 3] {
@@ -232,11 +232,11 @@ impl Render<'_> {
             (UnitKind::Net.template(self.paths), self.net()?),
             (
                 UnitKind::Backup.template(self.paths),
-                self.archive("backup", "Read the disks of berth VM %i for a backup")?,
+                self.archive("backup", "Read the disks of roost VM %i for a backup")?,
             ),
             (
                 UnitKind::Restore.template(self.paths),
-                self.archive("restore", "Write the disks of berth VM %i from a backup")?,
+                self.archive("restore", "Write the disks of roost VM %i from a backup")?,
             ),
             (relay_unit(self.paths), self.relay()?),
             (daemon_unit(self.paths), self.daemon()?),
@@ -258,7 +258,7 @@ impl Render<'_> {
     }
 
     fn slice_text(&self) -> String {
-        "[Unit]\nDescription=Virtual machines of berth\nBefore=slices.target\n".to_owned()
+        "[Unit]\nDescription=Virtual machines of roost\nBefore=slices.target\n".to_owned()
     }
 
     fn vmm(&self) -> Result<String, HostError> {
@@ -266,7 +266,7 @@ impl Render<'_> {
         let net = self.name("net@%i.service");
         let mut text = format!(
             "[Unit]\n\
-             Description=berth VM %i\n\
+             Description=roost VM %i\n\
              Wants={proxy} {net}\n\
              # At power-off systemd stops the VM first, so the proxy can still ask it to shut down.\n\
              After={proxy} {net}\n\
@@ -279,17 +279,17 @@ impl Render<'_> {
              ExecStop={}\n\
              ExecStopPost={}\n\
              KillMode=mixed\n\
-             # Whether to start again depends on the run strategy, which berthd knows.\n\
+             # Whether to start again depends on the run strategy, which roostd knows.\n\
              Restart=no\n",
             if self.system {
                 self.after_kvm()
             } else {
                 String::new()
             },
-            self.exec("berth-launch", "--role vmm %i")?,
-            self.exec("berth-vmctl", "bringup %i")?,
-            self.exec("berth-vmctl", "stop %i")?,
-            self.exec("berth-vmctl", "cleanup %i")?,
+            self.exec("roost-launch", "--role vmm %i")?,
+            self.exec("roost-vmctl", "bringup %i")?,
+            self.exec("roost-vmctl", "stop %i")?,
+            self.exec("roost-vmctl", "cleanup %i")?,
         );
         text += &self.vm_common("AF_UNIX")?;
         if self.system {
@@ -317,7 +317,7 @@ impl Render<'_> {
     fn proxy(&self) -> Result<String, HostError> {
         let mut text = format!(
             "[Unit]\n\
-             Description=berth control proxy of VM %i\n\
+             Description=roost control proxy of VM %i\n\
              StopWhenUnneeded=yes\n\
              StartLimitIntervalSec=0\n\
              \n\
@@ -327,7 +327,7 @@ impl Render<'_> {
              Restart=always\n\
              {LAUNCH_REFUSED}\
              RestartSec=1\n",
-            self.exec("berth-launch", "--role proxy %i")?,
+            self.exec("roost-launch", "--role proxy %i")?,
         );
         text += &self.vm_common("AF_UNIX")?;
         text += "MemoryMax=256M\nTasksMax=64\n";
@@ -351,7 +351,7 @@ impl Render<'_> {
     fn net(&self) -> Result<String, HostError> {
         let mut text = format!(
             "[Unit]\n\
-             Description=berth user-mode network of VM %i\n\
+             Description=roost user-mode network of VM %i\n\
              StopWhenUnneeded=yes\n\
              StartLimitIntervalSec=0\n\
              {}\
@@ -369,7 +369,7 @@ impl Render<'_> {
             } else {
                 ""
             },
-            self.exec("berth-launch", "--role net %i")?,
+            self.exec("roost-launch", "--role net %i")?,
         );
         text += &self.vm_common("AF_UNIX AF_INET AF_INET6 AF_NETLINK")?;
         text += "MemoryMax=512M\nTasksMax=16\n";
@@ -404,7 +404,7 @@ impl Render<'_> {
              # The VMs that run come first.\n\
              CPUWeight=20\n\
              IOWeight=20\n",
-            self.exec("berth-launch", &format!("--role {role} %i"))?,
+            self.exec("roost-launch", &format!("--role {role} %i"))?,
         );
         text += &self.vm_common("AF_UNIX")?;
         text += "MemoryMax=1G\nTasksMax=64\n";
@@ -446,7 +446,7 @@ impl Render<'_> {
                 "{SYSTEM_HARDENING}\
                  # An upgrade of the host never touches a running VM.\n\
                  X-RestartIfChanged=false\n\
-                 # Of berth and of the running system, a VM sees its own directories.\n\
+                 # Of roost and of the running system, a VM sees its own directories.\n\
                  RuntimeDirectory={directory}/%i\n\
                  RuntimeDirectoryPreserve=yes\n\
                  # PrivateDevices leaves the /dev/shm of the host in place, where files stay.\n\
@@ -468,7 +468,7 @@ impl Render<'_> {
         let config = self.paths.relay().join("config.toml");
         let mut text = format!(
             "[Unit]\n\
-             Description=berth relay\n\
+             Description=roost relay\n\
              After=network.target\n\
              \n\
              [Service]\n\
@@ -479,7 +479,7 @@ impl Render<'_> {
              MemoryMax=512M\n\
              TasksMax=64\n\
              {}",
-            exec_word(self.programs.path("berth-relay").to_str())?,
+            exec_word(self.programs.path("roost-relay").to_str())?,
             exec_word(config.to_str())?,
             hardening("AF_UNIX AF_INET AF_INET6 AF_NETLINK"),
         );
@@ -502,7 +502,7 @@ impl Render<'_> {
     }
 
     fn daemon(&self) -> Result<String, HostError> {
-        let bundle = ("BERTH_BUNDLE", self.bundle.source().to_str());
+        let bundle = ("ROOST_BUNDLE", self.bundle.source().to_str());
         let mode = if self.system { "system" } else { "user" };
         let mut args = format!("run --mode {mode}");
         if let Some(instance) = self.paths.instance() {
@@ -511,7 +511,7 @@ impl Render<'_> {
         let mut text = format!(
             "[Unit]\n\
              # Nothing ties a VM to this unit: VMs outlive it.\n\
-             Description=berth daemon\n\
+             Description=roost daemon\n\
              After=network.target\n\
              # A node may wait for its address longer than systemd tries by default, and nobody can\n\
              # reach a node that has given up.\n\
@@ -528,7 +528,7 @@ impl Render<'_> {
             } else {
                 String::new()
             },
-            self.exec("berthd", &args)?,
+            self.exec("roostd", &args)?,
             self.environment(&[bundle])?,
             hardening("AF_UNIX AF_INET AF_INET6 AF_NETLINK"),
         );
@@ -544,7 +544,7 @@ impl Render<'_> {
                 "User={DAEMON}\n\
                  {SYSTEM_HARDENING}\
                  {UNPRIVILEGED}\
-                 # The directories below belong to root, except those where berthd has to write.\n\
+                 # The directories below belong to root, except those where roostd has to write.\n\
                  ReadWritePaths={writable}\n\
                  InaccessiblePaths=-/nix/var/nix/daemon-socket\n"
             );
@@ -605,10 +605,10 @@ impl Render<'_> {
         ])?;
         Ok(format!(
             "[Unit]\n\
-             Description=Start berth VMs with the host\n\
-             # Not after berthd, which a VM does not need. Networks of VMs wait for the target.\n\
+             Description=Start roost VMs with the host\n\
+             # Not after roostd, which a VM does not need. Networks of VMs wait for the target.\n\
              After=local-fs.target\n\
-             # berthd starts what is still down, and all of it at once.\n\
+             # roostd starts what is still down, and all of it at once.\n\
              Before={}\n\
              Wants=network-online.target\n\
              \n\
@@ -627,8 +627,8 @@ impl Render<'_> {
              WantedBy=multi-user.target\n",
             daemon_unit(self.paths),
             seconds(AUTOSTART_PATIENCE),
-            self.exec("berth-vmctl", "autostart")?,
-            self.environment(&[("BERTH_BUNDLE", self.bundle.source().to_str())])?,
+            self.exec("roost-vmctl", "autostart")?,
+            self.environment(&[("ROOST_BUNDLE", self.bundle.source().to_str())])?,
             hardening("AF_UNIX"),
         ))
     }
@@ -639,7 +639,7 @@ impl Render<'_> {
         let writable = self.words(&[self.paths.vm_runtimes()])?;
         Ok(format!(
             "[Unit]\n\
-             Description=Limit how long berth VMs hold up a shutdown of the host\n\
+             Description=Limit how long roost VMs hold up a shutdown of the host\n\
              # To stop it means that the host goes down. An upgrade or a person does not mean that.\n\
              RefuseManualStop=yes\n\
              X-StopOnRemoval=false\n\
@@ -655,7 +655,7 @@ impl Render<'_> {
              \n\
              [Install]\n\
              WantedBy=multi-user.target\n",
-            self.exec("berth-vmctl", "limit-stops")?,
+            self.exec("roost-vmctl", "limit-stops")?,
             self.environment(&[])?,
             hardening("AF_UNIX"),
         ))
@@ -694,7 +694,7 @@ impl Render<'_> {
             "",
             &format!(
                 "CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER\n\
-                 # Or a crash could leave a directory above a pool that berthd may not enter.\n\
+                 # Or a crash could leave a directory above a pool that roostd may not enter.\n\
                  UMask=0022\n\
                  ReadWritePaths={pools}\n"
             ),
@@ -711,11 +711,11 @@ impl Render<'_> {
         own: &str,
     ) -> Result<[(String, String); 2], HostError> {
         let name = self.name(&format!("privd-{half}"));
-        let bundle = ("BERTH_BUNDLE", self.bundle.source().to_str());
+        let bundle = ("ROOST_BUNDLE", self.bundle.source().to_str());
         let listen = value(socket.to_str())?;
         let socket = format!(
             "[Unit]\n\
-             Description=berth privileged helper for {about}\n\
+             Description=roost privileged helper for {about}\n\
              \n\
              [Socket]\n\
              ListenStream={listen}\n\
@@ -728,17 +728,17 @@ impl Render<'_> {
         );
         let service = format!(
             "[Unit]\n\
-             Description=berth privileged helper for {about}\n\
+             Description=roost privileged helper for {about}\n\
              StartLimitIntervalSec=0\n\
              {order}\
              \n\
              [Service]\n\
              Type=notify\n\
              ExecStart={}\n\
-             # berthd asks for the state of its VMs all the time. What changes something is logged.\n\
+             # roostd asks for the state of its VMs all the time. What changes something is logged.\n\
              LogLevelMax=info\n\
              {}{}{SYSTEM_HARDENING}{ROOT_HELPER}{own}",
-            self.exec("berth-privd", &format!("--instance {half}"))?,
+            self.exec("roost-privd", &format!("--instance {half}"))?,
             self.environment(&[bundle])?,
             hardening("AF_UNIX"),
         );
@@ -802,7 +802,7 @@ KeyringMode=private\n\
 SystemCallArchitectures=native\n\
 SystemCallErrorNumber=EPERM\n";
 
-/// How berth-launch ends when what it was given is wrong, so another try cannot help.
+/// How roost-launch ends when what it was given is wrong, so another try cannot help.
 const LAUNCH_REFUSED: &str = "RestartPreventExitStatus=78\n";
 
 /// For services that run as an account of their own and need nothing from the hardware.
@@ -866,10 +866,10 @@ mod tests {
 
     #[test]
     fn programs_are_found_in_one_directory() {
-        let programs = Programs::new("/opt/berth/bin".into());
+        let programs = Programs::new("/opt/roost/bin".into());
         assert_eq!(
-            programs.path("berth-launch"),
-            Path::new("/opt/berth/bin/berth-launch")
+            programs.path("roost-launch"),
+            Path::new("/opt/roost/bin/roost-launch")
         );
         assert!(Programs::beside_current().unwrap().path("x").is_absolute());
     }

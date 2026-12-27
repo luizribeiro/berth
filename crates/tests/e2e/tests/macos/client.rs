@@ -97,7 +97,7 @@ pub(super) fn run_with_timeout(
 impl Lab {
     pub(super) fn output(&self, args: &[&str], input: Option<&str>) -> Output {
         run(
-            self.command(bin("berth"))
+            self.command(bin("roost"))
                 .args(["--timeout", "60s", "-o", "json"])
                 .args(args),
             input,
@@ -120,7 +120,7 @@ impl Lab {
     }
 
     pub(super) fn up(&self, backends: &str) {
-        let mut cmd = self.command(bin("berthd"));
+        let mut cmd = self.command(bin("roostd"));
         cmd.args(["user", "up"]);
         if !backends.is_empty() {
             cmd.args(["--backend", backends]);
@@ -130,7 +130,7 @@ impl Lab {
 
     pub(super) fn down(&self) {
         ok(run(
-            self.command(bin("berthd")).args(["user", "down"]),
+            self.command(bin("roostd")).args(["user", "down"]),
             None,
         ));
     }
@@ -158,7 +158,7 @@ impl Lab {
 
     pub(super) fn replay(&self, name: &str, bytes: u32) -> Console {
         let child = self
-            .command(bin("berth"))
+            .command(bin("roost"))
             .args(["vm", "console", name, "--replay", &bytes.to_string()])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

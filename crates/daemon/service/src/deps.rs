@@ -3,13 +3,13 @@ use std::{
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
-use berth_api::{Problem, ProblemCode};
-use berth_auth::Signer;
-pub use berth_host::Backend;
-use berth_host::HostEffects;
-use berth_store::Store;
-use berth_transport::Dialer;
-use berth_types::{Millis, Name, NodeId, UnixMillis};
+use roost_api::{Problem, ProblemCode};
+use roost_auth::Signer;
+pub use roost_host::Backend;
+use roost_host::HostEffects;
+use roost_store::Store;
+use roost_transport::Dialer;
+use roost_types::{Millis, Name, NodeId, UnixMillis};
 use tokio::sync::watch;
 
 use crate::{
@@ -106,7 +106,7 @@ macro_rules! late {
         }
 
         impl Late {
-            /// berthd was told to end, as it is when the host goes down.
+            /// roostd was told to end, as it is when the host goes down.
             pub fn leave(&self) {
                 self.0.leaving.send_replace(true);
             }
@@ -115,7 +115,7 @@ macro_rules! late {
                 *self.0.leaving.borrow()
             }
 
-            /// Resolves once berthd was told to end.
+            /// Resolves once roostd was told to end.
             pub async fn left(&self) {
                 // This is the sender, so the channel is open.
                 let _ = self.0.leaving.subscribe().wait_for(|leaving| *leaving).await;
@@ -129,7 +129,7 @@ macro_rules! late {
             $(
                 pub fn $field(&self) -> Result<Arc<$service>, Problem> {
                     self.0.$field.get().cloned().ok_or_else(|| {
-                        Problem::new(ProblemCode::Unavailable, "berthd is still starting")
+                        Problem::new(ProblemCode::Unavailable, "roostd is still starting")
                     })
                 }
             )*

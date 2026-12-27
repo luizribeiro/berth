@@ -8,12 +8,12 @@ use std::{
 };
 
 use anyhow::Context;
-use berth_api::RelayServerSpec;
-use berth_fleet_core::{ChainStore, Roster, follow};
-use berth_transport::{
+use roost_api::RelayServerSpec;
+use roost_fleet_core::{ChainStore, Roster, follow};
+use roost_transport::{
     PeerAdmission, RelayConfig, RelayFilesError, RosterAdmission, RosterSnapshot, refusals_log,
 };
-use berth_types::UnixMillis;
+use roost_types::UnixMillis;
 use tokio::{
     task::spawn_blocking,
     time::{Instant, MissedTickBehavior, interval},
@@ -92,7 +92,7 @@ impl Watched {
     }
 }
 
-/// The fleet as berthd last described it. Every description is verified from the pinned id on.
+/// The fleet as roostd last described it. Every description is verified from the pinned id on.
 struct Members(RwLock<(Arc<ChainStore>, Arc<Roster>)>);
 
 impl Members {
@@ -266,7 +266,7 @@ pub async fn run(
 
 #[cfg(test)]
 mod tests {
-    use berth_fleet_core::{Removed, RosterOp};
+    use roost_fleet_core::{Removed, RosterOp};
 
     use super::*;
     use crate::fleet::{Fleet, device};

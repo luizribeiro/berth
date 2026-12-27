@@ -1,8 +1,8 @@
 //! An immutable raw image needs no format parser. A bitmap lets us write
 //! a sparse standalone v3 image sequentially, including its reference counts.
 
-use berth_api::{Problem, ProblemCode};
-use berth_types::Sha256;
+use roost_api::{Problem, ProblemCode};
+use roost_types::Sha256;
 use sha2::Digest;
 use tokio::{
     fs::File,
@@ -10,7 +10,7 @@ use tokio::{
 };
 
 use crate::{internal, staging::Staged};
-use berth_image_codec::{MAGIC, MAX_VIRTUAL_SIZE, SECTOR, VERSION};
+use roost_image_codec::{MAGIC, MAX_VIRTUAL_SIZE, SECTOR, VERSION};
 
 const BITS: u32 = 18;
 const CLUSTER: u64 = 1 << BITS;

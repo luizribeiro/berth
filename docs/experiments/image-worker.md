@@ -99,21 +99,21 @@ embedded the same 48,499-byte Wasm module.
 Native Linux checks require `close_range` and seccomp.
 
 ```sh
-cargo test --locked -p berth-sandbox --test worker
-cargo test --locked -p berthd --test image_worker
+cargo test --locked -p roost-sandbox --test worker
+cargo test --locked -p roostd --test image_worker
 ```
 
 Build the guest and check the package. Use an unprivileged login on Darwin.
 
 ```sh
 CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release \
-  -p berth-image-codec-guest --target wasm32-unknown-unknown --target-dir target
-export BERTH_IMAGE_WORKER_GUEST="$PWD/target/wasm32-unknown-unknown/release/berth_image_codec_guest.wasm"
-cargo test --locked -p berth-image-worker --features wasmi-image-worker
+  -p roost-image-codec-guest --target wasm32-unknown-unknown --target-dir target
+export ROOST_IMAGE_WORKER_GUEST="$PWD/target/wasm32-unknown-unknown/release/roost_image_codec_guest.wasm"
+cargo test --locked -p roost-image-worker --features wasmi-image-worker
 node=$(nix build --option builders '' --option post-build-hook '' \
   --no-link --print-out-paths .#roost-node-wasmi-images)
-BERTH_WASMI_PACKAGED_DAEMON="$node/bin/roostd" cargo test --locked \
-  -p berth-storage --features wasmi-image-worker --lib \
+ROOST_WASMI_PACKAGED_DAEMON="$node/bin/roostd" cargo test --locked \
+  -p roost-storage --features wasmi-image-worker --lib \
   the_packaged_interpreter_passes_the_startup_probe -- --ignored
 ```
 
@@ -122,7 +122,7 @@ Run `roost image convert debian --format raw --as raw`, then
 `roost image export raw debian.raw`. Check the digest against the test's `RAW_SHA`.
 
 For Mac tests, follow the [lab setup](macos-lab.md#run-the-end-to-end-tests).
-Link the packaged `berth` and `berthd` into `BERTH_BIN_DIR` to preserve helper
+Link the packaged `roost` and `roostd` into `ROOST_BIN_DIR` to preserve helper
 discovery. [HVF](macos-lab.md#test-both-efi-backends) needs signed QEMU, matching
 EFI firmware, and a login-owned, single-link `debian-arm64.qcow2` fixture.
 

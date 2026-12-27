@@ -3,8 +3,8 @@ use std::{
     io::ErrorKind,
 };
 
-use berth_privd_proto::HostRefusal;
-use berth_types::{OperationId, VmId};
+use roost_privd_proto::HostRefusal;
+use roost_types::{OperationId, VmId};
 
 use crate::{Executor, HostError, Paths, UnitKind, UnitManager, accounts, error::Context, files};
 

@@ -32,7 +32,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use berth_e2e::{assert_vm_identity, bin, confirmation, fixture};
+use roost_e2e::{assert_vm_identity, bin, confirmation, fixture};
 use serde_json::{Value, json};
 
 use alpine::{alpine_boot, alpine_boot_via};

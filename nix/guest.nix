@@ -1,34 +1,33 @@
 { self, ... }:
 {
-  flake.nixosModules = rec {
+  flake.nixosModules = {
     roost-guest =
       { lib, pkgs, ... }:
       let
         packages = self.packages.${pkgs.stdenv.hostPlatform.system};
       in
       {
-        key = "berth#nixosModules.berth-guest";
+        key = "roost#nixosModules.roost-guest";
         imports = [ ./guest ];
         services.roost-guest = {
           package = lib.mkDefault packages.roost-agent;
           clientPackage = lib.mkDefault packages.roost;
         };
       };
-    berth-guest = roost-guest;
   };
 
   perSystem =
     {
       lib,
       pkgs,
-      berthBuild,
+      roostBuild,
       ...
     }:
     {
       packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux rec {
         # Static, so that it can be copied into a guest of any distribution.
-        roost-agent = berthBuild {
-          crates = [ "berth-agent" ];
+        roost-agent = roostBuild {
+          crates = [ "roost-agent" ];
           env = {
             CARGO_BUILD_TARGET = pkgs.pkgsStatic.stdenv.hostPlatform.rust.rustcTarget;
             CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "1";
@@ -38,8 +37,7 @@
             CARGO_PROFILE_RELEASE_STRIP = "true";
           };
           postInstall = ''
-            agent=$out/bin/berth-agent
-            ln -s berth-agent "$out/bin/roost-agent"
+            agent=$out/bin/roost-agent
             size=$(stat --format %s "$agent")
             if ((size > 4 * 1024 * 1024)); then
               echo "the agent has grown to $size bytes" >&2
@@ -53,7 +51,6 @@
           meta.mainProgram = "roost-agent";
         };
 
-        berth-agent = roost-agent;
         roost-guest-image = self.lib.mkGuestImage { inherit (pkgs.stdenv.hostPlatform) system; };
         guest-image = roost-guest-image;
       };

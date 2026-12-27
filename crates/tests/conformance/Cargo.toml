@@ -1,5 +1,5 @@
 [package]
-name = "berth-conformance"
+name = "roost-conformance"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,16 +9,16 @@ description = "One case catalogue that every VMM backend must pass"
 
 [dependencies]
 anyhow.workspace = true
-berth-backend-fake.workspace = true
-berth-backend-qemu = { workspace = true, features = ["endpoint"] }
-berth-caps.workspace = true
-berth-hostfx.workspace = true
-berth-lower = { workspace = true, features = ["props"] }
-berth-privd-proto.workspace = true
-berth-spec = { workspace = true, features = ["testing"] }
-berth-translate.workspace = true
-berth-types.workspace = true
-berth-vmm-proto.workspace = true
+roost-backend-fake.workspace = true
+roost-backend-qemu = { workspace = true, features = ["endpoint"] }
+roost-caps.workspace = true
+roost-hostfx.workspace = true
+roost-lower = { workspace = true, features = ["props"] }
+roost-privd-proto.workspace = true
+roost-spec = { workspace = true, features = ["testing"] }
+roost-translate.workspace = true
+roost-types.workspace = true
+roost-vmm-proto.workspace = true
 clap.workspace = true
 libtest-mimic.workspace = true
 rustix = { workspace = true, features = ["event", "process"] }

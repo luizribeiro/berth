@@ -39,7 +39,7 @@ pub struct CapMeta {
 macro_rules! caps {
     ($($variant:ident => $key:literal [$($requires:ident),*], $doc:literal,
         lacks $lacks:literal, instead $instead:expr;)*) => {
-        berth_types::keyed_enum!(
+        roost_types::keyed_enum!(
             #[non_exhaustive]
             Cap {
                 $(#[doc = $doc] $variant => $key,)*
@@ -155,7 +155,7 @@ caps! {
         instead Some("forward a port to port 22 of the guest and use ssh");
     ReadoptAfterControllerCrash => "lifecycle.readopt" [],
         "A new controller can take over a running VMM.",
-        lacks "loses its VMs when berth restarts", instead None;
+        lacks "loses its VMs when roost restarts", instead None;
     GuestShutdownEvent => "stop.cause.guest" [], "A shutdown by the guest is reported as such.",
         lacks "cannot tell whether a guest shut itself down",
         instead Some("choose another runStrategy than rerunOnFailure");

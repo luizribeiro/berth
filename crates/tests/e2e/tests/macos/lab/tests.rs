@@ -37,7 +37,7 @@ impl Jobs {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let label = self.lab.label(path);
         let mut xml = format!(
-            "<plist version=\"1.0\"><dict><key>Label</key><string>{label}</string><key>EnvironmentVariables</key><dict><key>BERTH_MODE</key><string>user</string>"
+            "<plist version=\"1.0\"><dict><key>Label</key><string>{label}</string><key>EnvironmentVariables</key><dict><key>ROOST_MODE</key><string>user</string>"
         );
         for key in KEYS {
             xml.push_str(&format!(
@@ -105,8 +105,8 @@ fn refuse_foreign_or_ambiguous_live_jobs() {
         ("\tpath = ", "\tpath = /other\n\tpath = "),
         ("XDG_RUNTIME_DIR => ", "XDG_RUNTIME_DIR => /other"),
         (
-            "BERTH_INSTANCE => test",
-            "BERTH_INSTANCE => test\n\t\tBERTH_INSTANCE => test",
+            "ROOST_INSTANCE => test",
+            "ROOST_INSTANCE => test\n\t\tROOST_INSTANCE => test",
         ),
         ("user/", "gui/"),
     ] {
@@ -127,7 +127,7 @@ fn refuse_foreign_plist_environment_or_label() {
         xml.replace(">user<", ">system<"),
         xml.replace(
             &jobs.lab.label(&jobs.node),
-            &format!("org.berth.vz.{}", "b".repeat(64)),
+            &format!("org.roost.vz.{}", "b".repeat(64)),
         ),
     ] {
         fs::write(&jobs.node, bad).unwrap();
@@ -158,7 +158,7 @@ fn check_all_workers_before_stopping_node() {
     let label = jobs.lab.label(&jobs.node);
     for bad in [
         xml.replace("01234567-", "12345678-"),
-        xml.replace(&label, &format!("org.berth.vz.{}", "a".repeat(64))),
+        xml.replace(&label, &format!("org.roost.vz.{}", "a".repeat(64))),
     ] {
         fs::write(&path, bad).unwrap();
         jobs.deny();

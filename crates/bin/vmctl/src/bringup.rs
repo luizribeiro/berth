@@ -1,11 +1,11 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, ensure};
-use berth_host::ctl::blocking::{CtlClient, Happening};
-use berth_hostfx::{Paths, current_launch};
-use berth_privd_proto::{LaunchResource, LaunchResourceKind, VolumeFormat};
-use berth_types::{DeviceSlot, GiB, Millis, VmId};
-use berth_vmm_proto::{Ack, BackendError, ClientRole, ErrorKind, VmmCommand};
+use roost_host::ctl::blocking::{CtlClient, Happening};
+use roost_hostfx::{Paths, current_launch};
+use roost_privd_proto::{LaunchResource, LaunchResourceKind, VolumeFormat};
+use roost_types::{DeviceSlot, GiB, Millis, VmId};
+use roost_vmm_proto::{Ack, BackendError, ClientRole, ErrorKind, VmmCommand};
 
 use crate::{
     account,
@@ -80,7 +80,7 @@ fn grown_by_vmm(resources: &[LaunchResource]) -> impl Iterator<Item = (DeviceSlo
 
 #[cfg(test)]
 mod tests {
-    use berth_types::{Sha256, UnixMillis, VolumeId};
+    use roost_types::{Sha256, UnixMillis, VolumeId};
 
     use super::*;
 

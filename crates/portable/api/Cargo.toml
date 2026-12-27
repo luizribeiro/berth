@@ -1,5 +1,5 @@
 [package]
-name = "berth-api"
+name = "roost-api"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,19 +12,19 @@ default = ["schema"]
 schema = []
 
 [dependencies]
-berth-auth.workspace = true
-berth-backup-core.workspace = true
-berth-caps = { workspace = true, features = ["schema"] }
-berth-fleet-core.workspace = true
-berth-spec.workspace = true
-berth-types = { workspace = true, features = ["schema"] }
+roost-auth.workspace = true
+roost-backup-core.workspace = true
+roost-caps = { workspace = true, features = ["schema"] }
+roost-fleet-core.workspace = true
+roost-spec.workspace = true
+roost-types = { workspace = true, features = ["schema"] }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-berth-forms.workspace = true
+roost-forms.workspace = true
 proptest.workspace = true
 jsonschema.workspace = true
 

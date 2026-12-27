@@ -1,6 +1,6 @@
 //! What this version makes of a policy that a newer one wrote.
 
-use berth_types::{Labels, Name};
+use roost_types::{Labels, Name};
 use serde_json::{Value, json};
 
 use crate::{
@@ -308,7 +308,7 @@ fn a_default_that_nobody_knows_is_ignored_and_a_limit_is_not() {
     assert_eq!(refused.code, DenyCode::NeedsUpdate);
     assert_eq!(
         refused.detail,
-        "this node cannot enforce quota of the project lab; update berth on it"
+        "this node cannot enforce quota of the project lab; update roost on it"
     );
     // Another project has nothing to do with it, unless something of this one is used.
     let elsewhere = Target::new_vm(name("default"), node(1));
@@ -426,7 +426,7 @@ fn an_unknown_limit_of_the_fleet_stops_only_what_it_may_be_about() {
     assert_eq!(
         refused.detail,
         "this node cannot enforce projectLimits.lab.vm.gpus of the settings of the fleet; update \
-         berth on it"
+         roost on it"
     );
     let target = Target::new_vm(name("default"), node(1));
     authorize(&world.cx(), &request(&target)).unwrap();

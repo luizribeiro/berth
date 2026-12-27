@@ -5,16 +5,16 @@ use std::{
     process::Stdio,
 };
 
-use berth_backend_qemu::{QemuFacts, QemuHvfLower};
-use berth_caps::PlatformFacts;
-use berth_hostfx::{
+use roost_backend_qemu::{QemuFacts, QemuHvfLower};
+use roost_caps::PlatformFacts;
+use roost_hostfx::{
     Bundle, Executor, MemoryUnits, prepare_user, read_exit, read_start, read_stop_request,
 };
-use berth_privd_proto::{
+use roost_privd_proto::{
     CoreRequest, PoolId, RenderedLaunch, StopStep, StorageRequest, UnitVerb, VolumeOp,
 };
-use berth_types::{GiB, ImageFormat, MiB, Name, RuntimeId, VolumeId};
-use berth_vmm_proto::{PauseReason, StreamKind, VmmCommand};
+use roost_types::{GiB, ImageFormat, MiB, Name, RuntimeId, VolumeId};
+use roost_vmm_proto::{PauseReason, StreamKind, VmmCommand};
 use rustix::process::{Resource, getrlimit};
 use tokio::process::Command;
 
@@ -181,10 +181,10 @@ fn request_stop(executor: &Executor<MemoryUnits>, vm: VmId, graceful: Millis) {
 }
 
 #[tokio::test]
-#[ignore = "requires an entitled HVF QEMU in BERTH_BUNDLE and BERTH_EFI_DISK from scripts/macos/fixtures/efi-disk"]
+#[ignore = "requires an entitled HVF QEMU in ROOST_BUNDLE and ROOST_EFI_DISK from scripts/macos/fixtures/efi-disk"]
 async fn hvf_runs_a_networkless_efi_guest_with_qmp_and_persistent_storage() {
     let root = tempfile::tempdir_in("/tmp").unwrap();
-    let bundle = Bundle::load(Path::new(&std::env::var_os("BERTH_BUNDLE").unwrap())).unwrap();
+    let bundle = Bundle::load(Path::new(&std::env::var_os("ROOST_BUNDLE").unwrap())).unwrap();
     let probe = QemuHvfLower::PROBE.unwrap();
     let mut qemu = Command::new(bundle.program(probe.program).unwrap())
         .args(probe.args)
@@ -209,7 +209,7 @@ async fn hvf_runs_a_networkless_efi_guest_with_qmp_and_persistent_storage() {
     let host = Arc::new(Host(paths.clone()));
     let vm = launch.vm;
     {
-        let mut src = File::open(std::env::var_os("BERTH_EFI_DISK").unwrap()).unwrap();
+        let mut src = File::open(std::env::var_os("ROOST_EFI_DISK").unwrap()).unwrap();
         let mut dst = File::options()
             .write(true)
             .open(paths.volume(&pool, &esp))
@@ -238,7 +238,7 @@ async fn hvf_runs_a_networkless_efi_guest_with_qmp_and_persistent_storage() {
                     .await
                     .unwrap()
                     .expect("console ended before boot");
-                if line.contains("BERTH READY arch=aarch64 serial=ONE") {
+                if line.contains("ROOST READY arch=aarch64 serial=ONE") {
                     break;
                 }
             }
@@ -264,7 +264,7 @@ async fn hvf_runs_a_networkless_efi_guest_with_qmp_and_persistent_storage() {
                     b"test -d /sys/firmware/efi && \
                 test $(cat /sys/block/vda/ro) = 1 && \
                 test $(cat /sys/block/vdb/serial) = TWO && \
-                test $(cat /sys/block/vdc/serial) = berth-seed && \
+                test $(cat /sys/block/vdc/serial) = roost-seed && \
                 test $(cat /sys/block/vdc/ro) = 1 && \
                 test $(dd if=/dev/vdc bs=9 count=1 2>/dev/null) = hvf-seed && \
                 dd if=/dev/vdb bs=10 count=1 2>/dev/null\n",
@@ -316,7 +316,7 @@ async fn hvf_runs_a_networkless_efi_guest_with_qmp_and_persistent_storage() {
 }
 
 fn machine() -> PlatformFacts<QemuFacts> {
-    use berth_backend_qemu::QemuMachine;
+    use roost_backend_qemu::QemuMachine;
 
     props::facts::<QemuHvfLower>(
         Arch::Aarch64,
@@ -337,7 +337,7 @@ fn machine() -> PlatformFacts<QemuFacts> {
 #[tokio::test]
 async fn failed_bringup_and_forced_stop_keep_their_own_exit_records() {
     use crate::darwin;
-    use berth_privd_proto::BundleProgram;
+    use roost_privd_proto::BundleProgram;
     use rustix::process::Signal;
     use std::{os::unix::process::ExitStatusExt, process::ExitStatus};
 
@@ -415,7 +415,7 @@ async fn failed_bringup_and_forced_stop_keep_their_own_exit_records() {
 
 #[test]
 fn hvf_rejects_changed_disk_and_socket_bindings() {
-    use berth_lower::{Arg, LaunchResourceKind, slot_name};
+    use roost_lower::{Arg, LaunchResourceKind, slot_name};
 
     let facts = machine();
     let (original, _) = launch(&facts, RuntimeId::of(b"test"));
@@ -474,8 +474,8 @@ fn hvf_rejects_changed_disk_and_socket_bindings() {
 async fn a_forced_stop_interrupts_an_unanswered_acpi_command() {
     use std::os::unix::process::ExitStatusExt;
 
-    use berth_host::ctl::{LinkError, split};
-    use berth_vmm_proto::{EndpointHello, FromBackend, Hosting, PROTO, StopMode, ToBackend};
+    use roost_host::ctl::{LinkError, split};
+    use roost_vmm_proto::{EndpointHello, FromBackend, Hosting, PROTO, StopMode, ToBackend};
 
     let mut rig = Rig::new();
     rig.launch();
@@ -502,7 +502,7 @@ async fn a_forced_stop_interrupts_an_unanswered_acpi_command() {
                 vm,
                 generation: Generation(1),
                 incarnation: rig.incarnation(),
-                caps: [berth_caps::Cap::AcpiShutdown].into(),
+                caps: [roost_caps::Cap::AcpiShutdown].into(),
             });
             writer.write(&reply).await.unwrap();
             let command = reader.read().await.unwrap().message().unwrap();

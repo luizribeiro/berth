@@ -9,9 +9,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use berth_api::{AgentState, Vm};
-use berth_e2e::{Instance, fixture};
-use berth_types::{Mac, VmId};
+use roost_api::{AgentState, Vm};
+use roost_e2e::{Instance, fixture};
+use roost_types::{Mac, VmId};
 use tokio::time::sleep;
 
 use common::{fails, leaves_nothing, ok, read, start};
@@ -59,7 +59,7 @@ async fn gets_the_agent(image: &str, network: &str) {
     assert_eq!(ok(&node, &id).await, "root\n");
     let missing = fails(&node, &["vm", "exec", "web", "no-such-program"], 127).await;
     assert!(missing.contains("cannot run no-such-program"), "{missing}");
-    berth_e2e::check_guest_copy("web", async |args| node.berth(args).await)
+    roost_e2e::check_guest_copy("web", async |args| node.roost(args).await)
         .await
         .unwrap();
     copies_files(&node).await;
@@ -201,7 +201,7 @@ async fn guest_fedora_runs_nothing_before_its_rules_are_there() {
     let node = with_image("fedora").await;
     let data = node.state_dir().join("rules.yaml");
     let rules = "#cloud-config\nwrite_files:\n\
-        - {path: /etc/berth/agent.toml, content: \"[exec]\\nenable = false\\n\"}\n";
+        - {path: /etc/roost/agent.toml, content: \"[exec]\\nenable = false\\n\"}\n";
     std::fs::write(&data, rules).unwrap();
     let create = [
         "vm",
@@ -220,10 +220,10 @@ async fn guest_fedora_runs_nothing_before_its_rules_are_there() {
     let deadline = Instant::now() + Duration::from_secs(300);
     loop {
         let run = ["vm", "exec", "web", "--no-wait", "id"];
-        let output = node.berth(&run).await.unwrap();
+        let output = node.roost(&run).await.unwrap();
         assert!(!output.status.success(), "it ran: {output:?}");
         let stderr = String::from_utf8(output.stderr).unwrap();
-        if stderr.contains("/etc/berth/agent.toml") {
+        if stderr.contains("/etc/roost/agent.toml") {
             break;
         }
         assert!(stderr.contains("still starting"), "{stderr}");

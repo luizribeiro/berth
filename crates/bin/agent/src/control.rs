@@ -1,6 +1,6 @@
 use std::{io, rc::Rc};
 
-use berth_agent_proto::{AgentErrorCode, ApiKey, FromAgent, ToAgent};
+use roost_agent_proto::{AgentErrorCode, ApiKey, FromAgent, ToAgent};
 use tokio::{net::UnixStream, select, sync::watch};
 
 use crate::{
@@ -92,8 +92,8 @@ async fn answer<E: std::fmt::Display>(
 
 #[cfg(test)]
 mod tests {
-    use berth_agent_proto::{FrameKind, GuestMetadata, encode, encode_message};
-    use berth_types::{Incarnation, UnixMillis, VmId};
+    use roost_agent_proto::{FrameKind, GuestMetadata, encode, encode_message};
+    use roost_types::{Incarnation, UnixMillis, VmId};
     use tokio::{
         io::AsyncWriteExt,
         net::unix::OwnedWriteHalf,
@@ -168,7 +168,7 @@ mod tests {
                 let FromAgent::Hello(hello) = host.next().await else {
                     panic!("the agent speaks first");
                 };
-                assert_eq!(hello.proto, berth_agent_proto::PROTO);
+                assert_eq!(hello.proto, roost_agent_proto::PROTO);
                 assert_eq!(hello.boot_id.len(), 36);
 
                 // The guest has booted, but the host has not said hello.

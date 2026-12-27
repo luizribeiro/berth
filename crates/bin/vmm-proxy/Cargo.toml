@@ -1,25 +1,25 @@
 [package]
-name = "berth-vmm-proxy"
+name = "roost-vmm-proxy"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Speaks to one VMM as its VM's account and hands berthd typed frames"
+description = "Speaks to one VMM as its VM's account and hands roostd typed frames"
 
 [dependencies]
 anyhow.workspace = true
-berth-agent-proto.workspace = true
-berth-api.workspace = true
-berth-backend-qemu = { workspace = true, features = ["endpoint"] }
-berth-caps.workspace = true
-berth-host.workspace = true
-berth-hostfx.workspace = true
-berth-lower.workspace = true
-berth-privd-proto.workspace = true
-berth-translate.workspace = true
-berth-types.workspace = true
-berth-vmm-proto.workspace = true
+roost-agent-proto.workspace = true
+roost-api.workspace = true
+roost-backend-qemu = { workspace = true, features = ["endpoint"] }
+roost-caps.workspace = true
+roost-host.workspace = true
+roost-hostfx.workspace = true
+roost-lower.workspace = true
+roost-privd-proto.workspace = true
+roost-translate.workspace = true
+roost-types.workspace = true
+roost-vmm-proto.workspace = true
 httparse.workspace = true
 rand.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "process"] }
@@ -40,14 +40,14 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-berth-backend-vz.workspace = true
+roost-backend-vz.workspace = true
 tokio = { workspace = true, features = ["process"] }
 
 [dev-dependencies]
 async-trait.workspace = true
-berth-backend-fake.workspace = true
-berth-lower = { workspace = true, features = ["props"] }
-berth-transport.workspace = true
+roost-backend-fake.workspace = true
+roost-lower = { workspace = true, features = ["props"] }
+roost-transport.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 proptest.workspace = true

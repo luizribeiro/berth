@@ -1,5 +1,5 @@
 [package]
-name = "berth-image-worker"
+name = "roost-image-worker"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,28 +8,28 @@ publish.workspace = true
 description = "Cooperating worker for interpreted RAW and QCOW2 inspection and expansion"
 
 [[bin]]
-name = "berth-image-worker"
+name = "roost-image-worker"
 path = "src/main.rs"
 required-features = ["wasmi-image-worker"]
 
 [features]
 wasmi-image-worker = [
   "dep:anyhow",
-  "dep:berth-image-codec",
-  "dep:berth-sandbox",
-  "dep:berth-types",
+  "dep:roost-image-codec",
+  "dep:roost-sandbox",
+  "dep:roost-types",
   "dep:clap",
   "dep:serde_json",
   "dep:sha2",
   "dep:wasmi",
-  "berth-sandbox/wasmi-image-worker",
+  "roost-sandbox/wasmi-image-worker",
 ]
 
 [dependencies]
 anyhow = { workspace = true, optional = true }
-berth-image-codec = { workspace = true, optional = true }
-berth-sandbox = { workspace = true, optional = true }
-berth-types = { workspace = true, optional = true }
+roost-image-codec = { workspace = true, optional = true }
+roost-sandbox = { workspace = true, optional = true }
+roost-types = { workspace = true, optional = true }
 clap = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }

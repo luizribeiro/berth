@@ -47,7 +47,7 @@ done
 last="$directory/$piece"
 manifest="$backup/manifest.json"
 sign() {
-    { printf 'berth/backup/v1\0'; cat "$manifest"; } |
+    { printf 'roost/backup/v1\0'; cat "$manifest"; } |
         openssl dgst -sha256 -sign signing > "$backup/manifest.sig"
 }
 jq -cn --arg fleet "$fleet" --arg node "$node" --arg signer "$signer" --arg vm "$vm" \
@@ -63,7 +63,7 @@ recover() {
     "$shell" "$helper" "$work/recovery" "$signer" "$backup" root "$out" 2>log
 }
 clean() {
-    for stage in 'private output'/.berth-recovery.*; do
+    for stage in 'private output'/.roost-recovery.*; do
         [ ! -e "$stage" ] || fail "left a temporary directory"
     done
 }

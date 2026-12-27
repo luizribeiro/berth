@@ -1,4 +1,4 @@
-//! The user service manager owns running VMs even when berthd exits.
+//! The user service manager owns running VMs even when roostd exits.
 
 use std::{
     fmt::Write as _,
@@ -9,18 +9,18 @@ use std::{
 };
 
 use anyhow::{Context, bail, ensure};
-use berth_hostfx::{
+use roost_hostfx::{
     Executor, Paths, ProcessEnv, Programs, UnitManager, daemon_unit, read_stop_request, relay_unit,
     remove_units, stop_of_run,
 };
-use berth_privd_proto::{ActiveState, CoreRequest, HostMode, HostReply, UnitState, UnitVerb};
-use berth_types::InstanceName;
+use roost_privd_proto::{ActiveState, CoreRequest, HostMode, HostReply, UnitState, UnitVerb};
+use roost_types::InstanceName;
 
 use crate::user::install;
 
-/// berthd has little to finish. A VM is given what its own limits say.
+/// roostd has little to finish. A VM is given what its own limits say.
 const PATIENCE: Duration = Duration::from_secs(60);
-/// berthd answers within milliseconds unless it hangs.
+/// roostd answers within milliseconds unless it hangs.
 const ANSWER: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(100);
 
@@ -34,7 +34,7 @@ pub struct UserArgs {
 pub enum UserCommand {
     /// Start roostd as a user unit.
     Up {
-        #[arg(long, env = berth_hostfx::instance_variable(), default_value = "default")]
+        #[arg(long, env = roost_hostfx::INSTANCE_VAR, default_value = "default")]
         instance: InstanceName,
         #[cfg(target_os = "macos")]
         #[command(flatten)]
@@ -42,7 +42,7 @@ pub enum UserCommand {
     },
     /// Stop roostd. VMs keep running unless asked otherwise.
     Down {
-        #[arg(long, env = berth_hostfx::instance_variable(), default_value = "default")]
+        #[arg(long, env = roost_hostfx::INSTANCE_VAR, default_value = "default")]
         instance: InstanceName,
         #[arg(long)]
         stop_vms: bool,
@@ -52,7 +52,7 @@ pub enum UserCommand {
         purge: bool,
     },
     Status {
-        #[arg(long, env = berth_hostfx::instance_variable(), default_value = "default")]
+        #[arg(long, env = roost_hostfx::INSTANCE_VAR, default_value = "default")]
         instance: InstanceName,
     },
 }
@@ -88,7 +88,7 @@ pub fn main(args: UserArgs) -> anyhow::Result<()> {
 
 #[cfg(target_os = "macos")]
 fn darwin(paths: Paths, command: UserCommand) -> anyhow::Result<()> {
-    use berth_hostfx::{BackendSelection, Bundle, Launchd, prepare_user};
+    use roost_hostfx::{BackendSelection, Bundle, Launchd, prepare_user};
     enum Action {
         Up(BackendSelection),
         Down { stop_vms: bool },
@@ -190,7 +190,7 @@ fn darwin(paths: Paths, command: UserCommand) -> anyhow::Result<()> {
 fn ask(mut stream: UnixStream, patience: Duration) -> std::io::Result<()> {
     stream.set_write_timeout(Some(patience))?;
     stream.set_read_timeout(Some(patience))?;
-    stream.write_all(b"GET /v1/version HTTP/1.1\r\nhost: berth\r\n\r\n")?;
+    stream.write_all(b"GET /v1/version HTTP/1.1\r\nhost: roost\r\n\r\n")?;
     stream.read_exact(&mut [0])
 }
 
@@ -217,7 +217,7 @@ impl<U: UnitManager> Session<U> {
 
     fn up(&self, programs: &Programs) -> anyhow::Result<String> {
         let paths = self.paths();
-        for program in ["berthd", "berth-launch", "berth-vmctl"] {
+        for program in ["roostd", "roost-launch", "roost-vmctl"] {
             let program = programs.path(program);
             ensure!(program.exists(), "{} is missing", program.display());
         }
@@ -246,9 +246,9 @@ impl<U: UnitManager> Session<U> {
         ))
     }
 
-    /// berthd reads its file once, and then makes its socket.
+    /// roostd reads its file once, and then makes its socket.
     ///
-    /// The file can be a link to one that is older than berthd, and copies keep the time of the
+    /// The file can be a link to one that is older than roostd, and copies keep the time of the
     /// original. The time of the last change of an inode is what nobody sets.
     fn has_new_config(&self) -> bool {
         let changed = |file: Metadata| (file.ctime(), file.ctime_nsec());
@@ -359,7 +359,7 @@ impl<U: UnitManager> Session<U> {
         Ok(format!("removed {}\n", paths.state().display()))
     }
 
-    /// The unit also runs if berthd hangs, or if its socket was removed.
+    /// The unit also runs if roostd hangs, or if its socket was removed.
     fn check_answer(&self, patience: Duration) -> anyhow::Result<()> {
         let socket = self.paths().api_socket();
         match UnixStream::connect(&socket).and_then(|stream| ask(stream, patience)) {
@@ -391,7 +391,7 @@ impl<U: UnitManager> Session<U> {
     }
 }
 
-/// `berth vm ssh` keeps those of a VM until the VM is deleted, beside the state of all instances.
+/// `roost vm ssh` keeps those of a VM until the VM is deleted, beside the state of all instances.
 fn forget_host_keys(paths: &Paths) -> anyhow::Result<()> {
     let Some(kept) = paths.state().parent().map(|all| all.join("known_hosts")) else {
         return Ok(());
@@ -443,8 +443,8 @@ mod tests {
         thread::sleep,
     };
 
-    use berth_hostfx::{Bundle, MemoryUnits, UnitKind};
-    use berth_types::{Millis, UnixMillis, VmId};
+    use roost_hostfx::{Bundle, MemoryUnits, UnitKind};
+    use roost_types::{Millis, UnixMillis, VmId};
 
     use super::*;
 
@@ -464,7 +464,7 @@ mod tests {
     }
 
     fn programs(root: &Path) -> Programs {
-        for name in ["berthd", "berth-launch", "berth-vmctl"] {
+        for name in ["roostd", "roost-launch", "roost-vmctl"] {
             std::fs::write(root.join(name), "").unwrap();
         }
         Programs::new(root.to_owned())
@@ -484,7 +484,7 @@ mod tests {
         UnixListener::bind(session.paths().api_socket()).unwrap()
     }
 
-    /// Answers as berthd does, until the test ends.
+    /// Answers as roostd does, until the test ends.
     fn answer(session: &Session<MemoryUnits>) {
         let listener = listen(session);
         std::thread::spawn(move || {
@@ -526,8 +526,8 @@ mod tests {
         let programs = programs(root.path());
         let said = session.up(&programs).unwrap();
         assert!(said.contains("roost --instance one vm list"), "{said}");
-        let start = "start berthd-one.service";
-        let stop = "stop berthd-one.service";
+        let start = "start roostd-one.service";
+        let stop = "stop roostd-one.service";
         assert_eq!(session.units().calls(), ["reload", stop, start]);
         session.up(&programs).unwrap();
         assert_eq!(session.units().calls(), ["reload", stop, start, start]);
@@ -557,7 +557,7 @@ mod tests {
         assert_eq!(session.units().calls()[7..], [stop, start]);
     }
 
-    /// Without a name, `berth` would talk to the daemon of the whole system.
+    /// Without a name, `roost` would talk to the daemon of the whole system.
     #[test]
     fn up_names_the_instance_also_when_nobody_chose_one() {
         let root = tempfile::tempdir().unwrap();
@@ -573,7 +573,7 @@ mod tests {
         session.up(&programs(root.path())).unwrap();
         session.check_answer(ANSWER).unwrap_err();
         let said = session.status().unwrap();
-        let hint = "berthd-one.service: running, but it does not answer: asking on ";
+        let hint = "roostd-one.service: running, but it does not answer: asking on ";
         assert!(said.starts_with(hint), "{said}");
 
         // One that hangs still takes connections.
@@ -586,14 +586,14 @@ mod tests {
         std::fs::remove_file(session.paths().api_socket()).unwrap();
         answer(&session);
         session.check_answer(ANSWER).unwrap();
-        assert_eq!(session.status().unwrap(), "berthd-one.service: running\n");
+        assert_eq!(session.status().unwrap(), "roostd-one.service: running\n");
     }
 
     #[test]
     fn a_reader_that_has_seen_enough_is_no_failure() {
         let (reader, mut writer) = std::io::pipe().unwrap();
         drop(reader);
-        say(&mut writer, "berthd is up\n").unwrap();
+        say(&mut writer, "roostd is up\n").unwrap();
     }
 
     #[test]
@@ -601,14 +601,14 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let session = session(root.path(), "one");
         let programs = programs(root.path());
-        // As berthd does it when nobody asked for a unit of its own.
+        // As roostd does it when nobody asked for a unit of its own.
         let daemon = daemon_unit(session.paths());
         let installed = || {
             install(&session.executor, &programs, |unit| unit != daemon).unwrap();
             unit_files(root.path())
         };
         let units = installed();
-        assert!(units.contains(&"berth-one-vm@.service".to_owned()));
+        assert!(units.contains(&"roost-one-vm@.service".to_owned()));
         assert!(!units.contains(&daemon));
 
         let vm = start_a_vm(&session);
@@ -671,14 +671,14 @@ mod tests {
 
         assert_eq!(
             one.status().unwrap(),
-            format!("berthd-one.service: running\nVM {vm}: running\n")
+            format!("roostd-one.service: running\nVM {vm}: running\n")
         );
         one.down(false, true).unwrap_err();
         let said = one.down(false, false).unwrap();
         assert!(said.contains("1 VMs keep running"), "{said}");
         assert_eq!(
             one.status().unwrap(),
-            format!("berthd-one.service: stopped\nVM {vm}: running\n")
+            format!("roostd-one.service: stopped\nVM {vm}: running\n")
         );
 
         let keys = one.paths().state().parent().unwrap().join("known_hosts");
@@ -688,7 +688,7 @@ mod tests {
         }
         one.down(true, true).unwrap();
         assert!(!keys.join(vm.to_string()).exists() && keys.join("of-another").exists());
-        assert_eq!(one.status().unwrap(), "berthd-one.service: stopped\n");
+        assert_eq!(one.status().unwrap(), "roostd-one.service: stopped\n");
         assert_eq!(unit_files(root.path()), others);
         assert!(!one.paths().state().exists() && !one.paths().runtime().exists());
         assert!(other.paths().state().exists() && other.paths().runtime().exists());

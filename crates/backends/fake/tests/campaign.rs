@@ -4,16 +4,16 @@
 
 mod common;
 
-use berth_backend_fake::Mood;
-use berth_caps::Relaxation;
-use berth_translate::campaign::{Act, Campaign};
-use berth_types::{ExecRequest, GiB, GuestMetadata, Millis, UnixMillis, VmId};
-use berth_vmm_proto::{
+use proptest::{collection::vec, prelude::*, sample::select};
+use roost_backend_fake::Mood;
+use roost_caps::Relaxation;
+use roost_translate::campaign::{Act, Campaign};
+use roost_types::{ExecRequest, GiB, GuestMetadata, Millis, UnixMillis, VmId};
+use roost_vmm_proto::{
     AgentCommand, CmdId, RunClass, StopCause, StopCauseKind, StopMode, StreamId, StreamKind,
     VmmCommand, VmmEvent,
     model::{FaultClass, GuestAction},
 };
-use proptest::{collection::vec, prelude::*, sample::select};
 
 fn commands() -> impl Strategy<Value = VmmCommand> {
     let open = |kind| VmmCommand::OpenStream {

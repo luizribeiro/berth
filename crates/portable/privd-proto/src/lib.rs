@@ -1,4 +1,4 @@
-//! The contract with the privileged side. Small on purpose: berth-privd parses nothing else.
+//! The contract with the privileged side. Small on purpose: roost-privd parses nothing else.
 
 mod check;
 mod frame;
@@ -23,7 +23,7 @@ pub use request::{
 };
 
 /// Of the requests and the answers. Nothing in them says what it is, so any change needs a new
-/// number, and berthd and berth-privd work together only if they have the same one. The hello, its
+/// number, and roostd and roost-privd work together only if they have the same one. The hello, its
 /// answer and a refusal keep their form for ever: two versions could not even say what is wrong
 /// without them.
 pub const PROTO: u16 = 7;

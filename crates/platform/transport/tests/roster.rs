@@ -8,14 +8,14 @@ use std::{
     os::unix::fs::{MetadataExt, PermissionsExt},
 };
 
-use berth_api::{RelayLimits, RelayServerSpec, RelayTls};
-use berth_fleet_core::{Admitted, HelloAudience, Removed};
-use berth_transport::{
+use fleet::{Fleet, HOUR, device, node, now};
+use roost_api::{RelayLimits, RelayServerSpec, RelayTls};
+use roost_fleet_core::{Admitted, HelloAudience, Removed};
+use roost_transport::{
     HelloSource as _, PeerAdmission as _, RelayConfig, RelayFilesError, RosterSnapshot, Visit,
     refusals_log, write_relay_files,
 };
-use berth_types::Millis;
-use fleet::{Fleet, HOUR, device, node, now};
+use roost_types::Millis;
 
 const HOME: u8 = 1;
 const LAPTOP: u8 = 20;
@@ -104,7 +104,7 @@ fn an_invited_peer_leaves_when_its_invite_ends_or_soon_after_it_came() {
 }
 
 #[test]
-fn the_relay_reads_what_berthd_wrote() {
+fn the_relay_reads_what_roostd_wrote() {
     let fleet = fleet();
     fleet.bury(Removed::Key(device(LAPTOP)));
     let directory = tempfile::tempdir().unwrap();
@@ -123,7 +123,7 @@ fn the_relay_reads_what_berthd_wrote() {
     assert_eq!(mode(config.roster.clone()), 0o640);
     assert_eq!(mode(refusals_log(directory.path())), 0o660);
 
-    // berthd describes the fleet again and again, and the relay looks only at new files.
+    // roostd describes the fleet again and again, and the relay looks only at new files.
     let file = || fs::metadata(&config.roster).unwrap().ino();
     let before = file();
     write_relay_files(directory.path(), &server(), &fleet.chain()).unwrap();

@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use berth_auth::lenient;
-use berth_caps::Granted;
-use berth_spec::{GuestIdentity, VmSpec};
-use berth_types::{DeviceSlot, Labels, Mac, Name, Origins};
+use roost_auth::lenient;
+use roost_caps::Granted;
+use roost_spec::{GuestIdentity, VmSpec};
+use roost_types::{DeviceSlot, Labels, Mac, Name, Origins};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -23,13 +23,13 @@ pub struct BackedUpVm {
     /// What it had of its backend.
     pub has: Granted,
     pub identity: SavedIdentity,
-    /// What a newer version of berth wrote and this one does not know.
+    /// What a newer version of roost wrote and this one does not know.
     #[serde(skip)]
     pub unknown: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("this version of berth cannot read what the VM was: {0}")]
+#[error("this version of roost cannot read what the VM was: {0}")]
 pub struct DefinitionError(String);
 
 #[derive(Deserialize)]

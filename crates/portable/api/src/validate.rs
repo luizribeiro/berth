@@ -6,16 +6,16 @@ use std::{
     net::{Ipv4Addr, Ipv6Addr},
 };
 
-use berth_auth::{
+use roost_auth::{
     AclSpec, DeviceSpec, FleetSettings, GUEST_GRANTABLE, GrantSpec, GroupSpec, ProjectSpec,
     RoleSpec, TokenSpec, UserSpec,
 };
-use berth_fleet_core::is_recipient;
-use berth_spec::{
+use roost_fleet_core::is_recipient;
+use roost_spec::{
     DiskSource, FieldError, Issues, PlacementTarget, VmSpec, code, validate_defaults,
     validate_limits,
 };
-use berth_types::{
+use roost_types::{
     AgentDefaults, GiB, Labels, MAX_GRACEFUL_SECONDS, MAX_SHUTDOWN_SECONDS, MiB, Name, OnExpire,
     Overcommit, StopDefaults, VmDefaults,
 };
@@ -33,7 +33,7 @@ const IMAGE: &[&str] = &["https"];
 const RELAY: &[&str] = &["https", "http"];
 const MAX_LABELS: usize = 64;
 const MAX_VOLUME: GiB = GiB(64 << 10);
-/// With less, berth itself has no room beside its VMs.
+/// With less, roost itself has no room beside its VMs.
 const LEAST_HOST_RESERVE: MiB = MiB(128);
 
 pub trait Validate {
@@ -387,7 +387,7 @@ validate! {
 
 impl Validate for VmSpec {
     fn validate(&self) -> Result<(), Vec<FieldError>> {
-        berth_spec::validate(self)
+        roost_spec::validate(self)
     }
 }
 
@@ -504,7 +504,7 @@ mod tests {
             );
         }
         assert_eq!(
-            problems::<StoragePoolSpec>(json!({ "path": "/srv/berth" })),
+            problems::<StoragePoolSpec>(json!({ "path": "/srv/roost" })),
             NONE
         );
         assert_eq!(problems::<StoragePoolSpec>(json!({})), NONE);

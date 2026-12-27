@@ -5,10 +5,10 @@
 
 mod common;
 
-use berth_api::{List, Vm, WhoAmI};
-use berth_auth::Principal;
-use berth_e2e::{Instance, fixture};
 use common::{agent, listening, ok, read, unused};
+use roost_api::{List, Vm, WhoAmI};
+use roost_auth::Principal;
+use roost_e2e::{Instance, fixture};
 use serde_json::Value;
 
 /// Runs a script as root in the VM `parent`.
@@ -68,14 +68,14 @@ async fn a_guest_runs_a_vm_on_another_node() {
     let grant = ["grant", "create", "agents", "--bind", "parent"];
     ok(&home, &[&grant[..], &limits].concat()).await;
 
-    let me: WhoAmI = serde_json::from_str(&inside(&home, "berth -o json whoami").await).unwrap();
+    let me: WhoAmI = serde_json::from_str(&inside(&home, "roost -o json whoami").await).unwrap();
     let Principal::Workload(who) = me.principal else {
         panic!("{:?}", me.principal);
     };
     assert_eq!(who.vm.to_string(), parent.metadata.id);
     assert_eq!(Some(who.incarnation), parent.status.incarnation);
 
-    let create = "berth -o json vm create child --somewhere --delete-after 10m \
+    let create = "roost -o json vm create child --somewhere --delete-after 10m \
                   --image guest --cpus 1 --memory 1G --disk 6G";
     let child: Vm = serde_json::from_str(&inside(&home, create).await).unwrap();
     assert_eq!(child.status.node.name.as_str(), "attic");
@@ -85,23 +85,23 @@ async fn a_guest_runs_a_vm_on_another_node() {
 
     // A pipe would keep the script waiting for the console after the line has come.
     let console = "{ grep --text --max-count 1 login: \
-                   < <(timeout 180 berth vm console child --replay 65536 < <(sleep 180)); } 2>/dev/null";
+                   < <(timeout 180 roost vm console child --replay 65536 < <(sleep 180)); } 2>/dev/null";
     inside(&home, console).await;
     agent(&home, "child").await;
     let boot_id = "cat /proc/sys/kernel/random/boot_id";
-    let of_child = format!("berth vm exec child --no-stdin -- {boot_id}");
+    let of_child = format!("roost vm exec child --no-stdin -- {boot_id}");
     let of_child = inside(&home, &of_child).await;
     assert_ne!(of_child, inside(&home, boot_id).await);
     assert_eq!(of_child.trim().len(), 36);
 
     // What the child held is free again, or the only place would stay taken.
     for _ in 0..2 {
-        inside(&home, "berth vm delete child --force").await;
+        inside(&home, "roost vm delete child --force").await;
         assert_eq!(names_on(&home, "attic").await, Vec::<String>::new());
         unused(&home, "agents").await;
         inside(&home, create).await;
     }
-    inside(&home, "berth vm delete child --force").await;
+    inside(&home, "roost vm delete child --force").await;
 
     has_no_secret(&home, token).await;
 }
@@ -138,9 +138,9 @@ async fn has_no_secret(home: &Instance, token: &str) {
     }
     let files = inside(
         home,
-        "find /run/berth-guest /etc/berth /root -type f 2>/dev/null || true",
+        "find /run/roost-guest /etc/roost /root -type f 2>/dev/null || true",
     )
     .await;
-    let known = |file: &&str| !file.starts_with("/run/berth-guest/ssh/");
+    let known = |file: &&str| !file.starts_with("/run/roost-guest/ssh/");
     assert_eq!(files.lines().find(known), None);
 }

@@ -1,4 +1,4 @@
-//! Backups that outlive their VM, their node, and a berthd that is killed while it makes them.
+//! Backups that outlive their VM, their node, and a roostd that is killed while it makes them.
 //!
 //! The tests named `guest_*` boot real guests.
 //! fixtures: guest-image
@@ -13,10 +13,10 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{Backup, List, OpState, Operation, Vm, Volume};
-use berth_e2e::{Instance, InstanceOptions, fixture};
-use berth_spec::VmPhase;
 use rand::Rng as _;
+use roost_api::{Backup, List, OpState, Operation, Vm, Volume};
+use roost_e2e::{Instance, InstanceOptions, fixture};
+use roost_spec::VmPhase;
 use serde_json::json;
 use tokio::{
     process::Command,
@@ -29,7 +29,7 @@ const PATIENCE: Duration = Duration::from_secs(120);
 const MIB: usize = 1 << 20;
 /// How much of the disk anybody has written to.
 const CONTENT: usize = 6 * MIB;
-/// The tests keep the backups on the disk that the VMs are on, which berth wants to hear.
+/// The tests keep the backups on the disk that the VMs are on, which roost wants to hear.
 const BACK_UP: [&str; 5] = ["vm", "backup", "web", "--stop", "--same-disk"];
 
 async fn start(fake: bool, name: &str) -> Instance {
@@ -68,7 +68,7 @@ async fn die_at(node: &mut Instance, point: &str, args: &[&str]) {
     settled(node, "web", phase).await;
     // The answer may come before the end or not at all.
     let args = [args, &["--no-wait"]].concat();
-    let answer = node.berth(&args).await.unwrap();
+    let answer = node.roost(&args).await.unwrap();
     let revived = node.revive().await;
     assert!(revived.is_ok(), "{point}: {answer:?}");
 }
@@ -81,8 +81,8 @@ async fn make_key(node: &Instance) -> String {
     let nobody = fails(node, &init, 1).await;
     assert!(nobody.contains("nobody confirmed"), "{nobody}");
     let text = fs::read_to_string(&sheet).unwrap();
-    let end = berth_e2e::confirmation(&text);
-    let made = node.berth_answered(&init, end).await.unwrap();
+    let end = roost_e2e::confirmation(&text);
+    let made = node.roost_answered(&init, end).await.unwrap();
     let stderr = String::from_utf8(made.stderr).unwrap();
     assert!(made.status.success(), "{stderr}");
     // The key is for the file alone.
@@ -122,8 +122,8 @@ async fn make_web(node: &Instance) -> Vec<u8> {
     content
 }
 
-/// The disk as somebody gets it who has the directory, the key and no berth.
-async fn without_berth(node: &Instance, store: &Path, backup: &Backup, sheet: &str) -> Vec<u8> {
+/// The disk as somebody gets it who has the directory, the key and no roost.
+async fn without_roost(node: &Instance, store: &Path, backup: &Backup, sheet: &str) -> Vec<u8> {
     let id = backup.id.to_string();
     let open = [
         "backup",
@@ -133,15 +133,15 @@ async fn without_berth(node: &Instance, store: &Path, backup: &Backup, sheet: &s
         "--key",
         sheet,
     ];
-    let shown = node.berth(&open).await.unwrap().stderr;
+    let shown = node.roost(&open).await.unwrap().stderr;
     let shown = String::from_utf8(shown).unwrap();
     let command = shown.lines().find(|line| line.ends_with(" root root.raw"));
     let command = command.unwrap_or_else(|| panic!("{shown}"));
     let here = tempfile::Builder::new()
-        .prefix("berth-test-")
+        .prefix("roost-test-")
         .tempdir()
         .unwrap();
-    let helper = node.berth(&["backup", "helper"]).await.unwrap();
+    let helper = node.roost(&["backup", "helper"]).await.unwrap();
     assert!(helper.status.success());
     fs::write(here.path().join("restore.sh"), helper.stdout).unwrap();
     let arguments = command
@@ -205,7 +205,7 @@ async fn leaves_nothing(node: Instance) {
 
 #[tokio::test]
 #[ignore = "e2e"]
-async fn a_disk_comes_back_with_berth_and_without_it() {
+async fn a_disk_comes_back_with_roost_and_without_it() {
     let mut node = start(true, "attic").await;
     let store = store_of(&node);
     keep_backups_in(&mut node, &store).await;
@@ -217,7 +217,7 @@ async fn a_disk_comes_back_with_berth_and_without_it() {
     assert!(refused.contains("--same-disk"), "{refused}");
     let first: Backup = read(&node, &BACK_UP).await;
     settled(&node, "web", VmPhase::Running).await;
-    let disk = without_berth(&node, &store, &first, &sheet).await;
+    let disk = without_roost(&node, &store, &first, &sheet).await;
     assert!(is_content(&disk, &content));
     let too_early = fails(&node, &["backup", "delete", &first.id.to_string()], 1).await;
     assert!(too_early.contains("another 14 days"), "{too_early}");
@@ -226,7 +226,7 @@ async fn a_disk_comes_back_with_berth_and_without_it() {
     let copy: Vm = read(&node, &restore).await;
     assert_eq!(copy.status.phase, VmPhase::Stopped);
     let back_up: Backup = read(&node, &["vm", "backup", "copy", "--same-disk"]).await;
-    let disk = without_berth(&node, &store, &back_up, &sheet).await;
+    let disk = without_roost(&node, &store, &back_up, &sheet).await;
     assert!(is_content(&disk, &content));
 
     // Whoever changes a byte is noticed, whichever of the ways he takes.
@@ -259,7 +259,7 @@ fn files_below(directory: &Path, found: &mut Vec<PathBuf>) {
 
 #[tokio::test]
 #[ignore = "e2e"]
-async fn a_backup_and_its_vm_survive_berthd_at_every_step() {
+async fn a_backup_and_its_vm_survive_roostd_at_every_step() {
     let mut node = start(true, "attic").await;
     let store = store_of(&node);
     keep_backups_in(&mut node, &store).await;
@@ -353,7 +353,7 @@ async fn inside(node: &Instance, vm: &str, script: &str) -> String {
     let deadline = Instant::now() + PATIENCE;
     let exec = ["vm", "exec", vm, "--", "sh", "-ec", script];
     loop {
-        let output = node.berth(&exec).await.unwrap();
+        let output = node.roost(&exec).await.unwrap();
         if output.status.success() {
             return String::from_utf8(output.stdout).unwrap();
         }
@@ -384,7 +384,7 @@ async fn guest_comes_back_as_it_was() {
     assert_ne!(inside(&node, "web", boot_id).await, first_boot);
     inside(&node, "web", "echo second > /root/note; sync").await;
 
-    // berthd ends while the disks are read.
+    // roostd ends while the disks are read.
     ok(&node, &[&BACK_UP[..], &["--no-wait"]].concat()).await;
     let deadline = Instant::now() + PATIENCE;
     loop {

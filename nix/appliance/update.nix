@@ -1,10 +1,10 @@
-# An image of the appliance as `berth node update` takes it: berth_fleet_core::SystemBuild, and the
+# An image of the appliance as `roost node update` takes it: roost_fleet_core::SystemBuild, and the
 # parts that it describes in one file.
 { pkgs, image }:
 let
   inherit (image.config.system.boot.loader) ukiFile;
 in
-pkgs.runCommand "berth-appliance-update-${image.config.system.image.version}"
+pkgs.runCommand "roost-appliance-update-${image.config.system.image.version}"
   {
     nativeBuildInputs = [
       pkgs.cryptsetup
@@ -23,7 +23,7 @@ pkgs.runCommand "berth-appliance-update-${image.config.system.image.version}"
     offset() {
       jq ".[] | select(.label == \"$1\") | .offset" ${image}/repart-output.json
     }
-    mcopy -i ${image.file}@@$(offset berth-esp) ::/EFI/Linux/${ukiFile} kernel
+    mcopy -i ${image.file}@@$(offset roost-esp) ::/EFI/Linux/${ukiFile} kernel
     root_hash=$(jq --raw-output '.[] | select(.label == "store") | .roothash' \
       ${image}/repart-output.json)
     python3 ${./update.py} ${image.file} ${image}/repart-output.json kernel "$root_hash" $out

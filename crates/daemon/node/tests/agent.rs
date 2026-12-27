@@ -3,17 +3,17 @@
 
 mod common;
 
-use berth_api::{AgentState, ProblemCode, Vm};
-use berth_auth::{PolicySpec, ProjectSpec};
-use berth_caps::Cap;
-use berth_privd_proto::{HostRequest, StorageRequest, VolumeOp};
-use berth_service::{PowerVerb, WriteOptions};
-use berth_spec::VmPhase;
-use berth_types::{AgentInstall, LoginName, Millis, VmId};
+use roost_api::{AgentState, ProblemCode, Vm};
+use roost_auth::{PolicySpec, ProjectSpec};
+use roost_caps::Cap;
+use roost_privd_proto::{HostRequest, StorageRequest, VolumeOp};
+use roost_service::{PowerVerb, WriteOptions};
+use roost_spec::VmPhase;
+use roost_types::{AgentInstall, LoginName, Millis, VmId};
 use serde_json::{Value, json};
 
-use berth_vmm_proto::{AgentEvent, VmmEvent};
-use common::{Node, Proxy, World, berthd, create, id, name};
+use common::{Node, Proxy, World, create, id, name, roostd};
+use roost_vmm_proto::{AgentEvent, VmmEvent};
 
 /// What the seeds of the VM say, in the order in which they were written.
 fn seeds(world: &World, of: VmId) -> Vec<Value> {
@@ -37,14 +37,14 @@ fn system(world: &World) -> Value {
 
 async fn with_system(world: &World, node: &Node, called: &str, spec: Value) -> Vm {
     let mut whole = json!({ "disks": system(world) });
-    berth_spec::merge(&mut whole, spec);
+    roost_spec::merge(&mut whole, spec);
     node.create(called, whole).await
 }
 
 /// A VM that boots from a volume that is there already.
 async fn with_volume(node: &Node, called: &str, spec: Value) -> Vm {
     let mut whole = json!({ "disks": { "root": { "source": { "volume": called } } } });
-    berth_spec::merge(&mut whole, spec);
+    roost_spec::merge(&mut whole, spec);
     node.add_volume(called, 1).await;
     node.create(called, whole).await
 }
@@ -172,14 +172,14 @@ async fn an_agent_that_answered_once_is_expected_again() {
 #[test]
 fn a_host_that_goes_down_does_not_take_along_what_an_agent_said() {
     let world = World::new();
-    let vm = berthd(async {
+    let vm = roostd(async {
         let node = world.boot().await;
         let (vm, _proxy) = with_own_agent(&world, &node).await;
         world.host.looked().await;
         vm
     });
     world.host.reboot(&[vm]);
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let vm = node.settled(vm, VmPhase::Running).await;
         assert_eq!(why(&vm), (AgentState::Starting, ""));
@@ -226,7 +226,7 @@ async fn an_old_system_is_set_up_anew_only_if_somebody_says_so() {
     assert!(seeds(&world, id(&vm)).is_empty());
     let (state, reason) = why(&vm);
     assert_eq!(state, AgentState::Starting, "its system may have one");
-    assert!(reason.contains("berth installs none"), "{reason}");
+    assert!(reason.contains("roost installs none"), "{reason}");
     world.clock.pass(TOO_LONG);
     let vm = node.vm(id(&vm)).await;
     let (state, reason) = why(&vm);

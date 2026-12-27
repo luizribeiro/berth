@@ -26,7 +26,7 @@ def checksum(data):
     return struct.pack("!H", ~total & 0xFFFF)
 
 
-def send(protocol, to, port, own_port, body=b"berth-test"):
+def send(protocol, to, port, own_port, body=b"roost-test"):
     if protocol == socket.IPPROTO_TCP:
         segment = struct.pack("!HHIIBBHHH", own_port, port, 1, 0, 5 << 4, 2, 65535, 0, 0)
         at = 16
@@ -70,6 +70,6 @@ question = struct.pack("!HHHHHH", 1, 0x0100, 1, 0, 0, 0) + name + struct.pack("!
 send(socket.IPPROTO_UDP, RESOLVER, 53, 40053, question)
 alive = answered(40053)
 with open("/dev/ttyS0", "w") as console:
-    console.write("berth-test-sent\n")
+    console.write("roost-test-sent\n")
     if alive:
-        console.write("berth-test-still-connected\n")
+        console.write("roost-test-still-connected\n")

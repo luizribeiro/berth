@@ -3,9 +3,9 @@ use std::{
     net::{IpAddr, SocketAddr},
 };
 
-use berth_auth::{FleetSettings, PublicKey, Signed};
-use berth_fleet_core::{Assurance, Change, Genesis, InviteAccept, InviteGrant, Tombstone};
-use berth_types::{Blake3, Epoch, FleetId, InviteId, Labels, Name, NodeId, UnixMillis};
+use roost_auth::{FleetSettings, PublicKey, Signed};
+use roost_fleet_core::{Assurance, Change, Genesis, InviteAccept, InviteGrant, Tombstone};
+use roost_types::{Blake3, Epoch, FleetId, InviteId, Labels, Name, NodeId, UnixMillis};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -160,7 +160,7 @@ pub enum InviteSummary {
 
 open_enum!(InviteSummary);
 
-berth_types::keyed_enum!(InviteState {
+roost_types::keyed_enum!(InviteState {
     Open => "open",
     Used => "used",
     Revoked => "revoked",

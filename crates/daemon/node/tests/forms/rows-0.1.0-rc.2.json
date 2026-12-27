@@ -1400,6 +1400,15 @@
             "machine": "fake-1",
             "platformRev": 1
           },
+          "defaultPool": 1,
+          "disks": {
+            "data": {
+              "base": null,
+              "made": "forTheVm",
+              "size": 1,
+              "volume": "01a2b0b7-36c9-78c9-8f67-50a7d5bfeb4c"
+            }
+          },
           "identity": {
             "disk_serials": {
               "disk-data": "DIHWLWE5QJNRY5YW"
@@ -1415,23 +1424,14 @@
             "vmgenid": "c09166de-fe87-40c5-a054-333e7be2f63f"
           },
           "info": {
+            "backend": "fake",
+            "createdAt": 1798261126859,
+            "how": "stopped",
             "name": "release",
             "ready": true,
-            "createdAt": 1798261126859,
-            "size": 1,
-            "how": "stopped",
-            "backend": "fake"
+            "size": 1
           },
-          "defaultPool": 1,
-          "nvram": "01a2b0b7-36ca-7f85-a634-7a18cf53b302",
-          "disks": {
-            "data": {
-              "base": null,
-              "made": "forTheVm",
-              "size": 1,
-              "volume": "01a2b0b7-36c9-78c9-8f67-50a7d5bfeb4c"
-            }
-          }
+          "nvram": "01a2b0b7-36ca-7f85-a634-7a18cf53b302"
         }
       },
       "unused": []
@@ -2145,7 +2145,7 @@
       "evidence": {
         "headers": [
           [
-            "berth-manager",
+            "roost-manager",
             "nix"
           ]
         ],
@@ -2546,7 +2546,7 @@
               "requestId": "",
               "status": 500,
               "title": "Internal error",
-              "type": "urn:berth:problem:internal"
+              "type": "urn:roost:problem:internal"
             }
           },
           "step": "stop"
@@ -2567,7 +2567,7 @@
           "requestId": "",
           "status": 500,
           "title": "Internal error",
-          "type": "urn:berth:problem:internal"
+          "type": "urn:roost:problem:internal"
         },
         "finishedAt": 1798264741475,
         "id": "01a2b0ee-5e59-748e-b165-fb5ed0c1af90",
@@ -2830,7 +2830,7 @@
               "requestId": "",
               "status": 422,
               "title": "The object is not valid",
-              "type": "urn:berth:problem:unprocessable"
+              "type": "urn:roost:problem:unprocessable"
             }
           },
           "step": "image"
@@ -2875,7 +2875,7 @@
           "requestId": "",
           "status": 422,
           "title": "The object is not valid",
-          "type": "urn:berth:problem:unprocessable"
+          "type": "urn:roost:problem:unprocessable"
         },
         "finishedAt": 1798261085179,
         "id": "01a2b0b6-93ba-7fc6-97a7-acc32bc74692",
@@ -3107,7 +3107,7 @@
               "requestId": "",
               "status": 409,
               "title": "Conflicts with the current state",
-              "type": "urn:berth:problem:conflict"
+              "type": "urn:roost:problem:conflict"
             }
           },
           "step": "bringup"
@@ -3133,7 +3133,7 @@
           "requestId": "",
           "status": 409,
           "title": "Conflicts with the current state",
-          "type": "urn:berth:problem:conflict"
+          "type": "urn:roost:problem:conflict"
         },
         "finishedAt": 1798264130357,
         "id": "01a2b0b7-1317-734d-8818-9bf091fd9bab",

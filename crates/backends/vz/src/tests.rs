@@ -1,6 +1,6 @@
-use berth_lower::props;
-use berth_spec::{FirmwareKind, ResolvedVmSpec};
-use berth_types::{ImageFormat, Reach};
+use roost_lower::props;
+use roost_spec::{FirmwareKind, ResolvedVmSpec};
+use roost_types::{ImageFormat, Reach};
 
 use super::*;
 
@@ -91,7 +91,7 @@ fn nesting_requires_both_an_explicit_request_and_a_positive_probe() {
         let mut downgraded = plan.native;
         downgraded.nested = false;
         launch.vmm = downgraded.process();
-        assert!(berth_lower::native_plan::<VzLower>(&launch).is_err());
+        assert!(roost_lower::native_plan::<VzLower>(&launch).is_err());
     }
 }
 

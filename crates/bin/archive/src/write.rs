@@ -5,8 +5,8 @@ use std::{
 };
 
 use anyhow::{Context, bail, ensure};
-use berth_age::Key;
-use berth_backup_core::wire::{Content, ToArchive};
+use roost_age::Key;
+use roost_backup_core::wire::{Content, ToArchive};
 
 use crate::{
     Site,
@@ -39,7 +39,7 @@ pub fn run(site: &Site, stream: &UnixStream) -> anyhow::Result<()> {
         disks,
     } = command
     else {
-        bail!("berthd did not say what to write");
+        bail!("roostd did not say what to write");
     };
     let series = Key::parse(&door.0)?.open(&series);
     let series = series.context("opening the key of the backup")?;
@@ -118,7 +118,7 @@ fn receive(stream: &UnixStream, sender: &mpsc::SyncSender<Piece>) -> anyhow::Res
                 }
             }
             (ToArchive::End, _) => return Ok(()),
-            _ => bail!("berthd sent something else than a piece"),
+            _ => bail!("roostd sent something else than a piece"),
         }
     }
 }

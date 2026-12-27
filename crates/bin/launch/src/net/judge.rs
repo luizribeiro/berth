@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use berth_types::Reach;
+use roost_types::Reach;
 
 use super::{
     RESOLVERS, ROUTERS,
@@ -595,7 +595,7 @@ mod tests {
         assert_eq!(bench.send("192.168.7.1", UDP, &datagram(68, 67)), "refuse");
     }
 
-    /// Whom passt would call for this frame, read as passt reads it, which overlooks more than berth
+    /// Whom passt would call for this frame, read as passt reads it, which overlooks more than roost
     /// does: the address, the port, and the address and port of the guest.
     fn passt_calls(frame: &[u8]) -> Option<(IpAddr, u16, SocketAddr)> {
         let word = |bytes: &[u8], at: usize| {

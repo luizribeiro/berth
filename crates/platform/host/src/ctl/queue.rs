@@ -119,7 +119,7 @@ impl Drop for CtlEvents {
 
 #[cfg(test)]
 mod tests {
-    use berth_vmm_proto::{RunState, VmmEvent};
+    use roost_vmm_proto::{RunState, VmmEvent};
 
     use super::*;
 

@@ -1,5 +1,5 @@
-//! It runs as the account of the VM and gets its files from berth-launch, so it can do no more than
-//! the VM's own VMM. berthd also starts it to make keys and to encrypt.
+//! It runs as the account of the VM and gets its files from roost-launch, so it can do no more than
+//! the VM's own VMM. roostd also starts it to make keys and to encrypt.
 
 #[cfg(target_os = "macos")]
 mod darwin;
@@ -16,16 +16,16 @@ use std::{
 };
 
 use anyhow::{Context, anyhow, bail};
-use berth_archive::{DiskFiles, KeyTask, Site, Work, serve};
+use roost_archive::{DiskFiles, KeyTask, Site, Work, serve};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use sd_notify::NotifyState;
 
 const USAGE: &str = "usage: roost-archive read|write <directory> <qemu> <disk>...
        roost-archive new-key | new-series <recipient>... | seal <recipient>";
 
-/// The socket on which berthd connects.
+/// The socket on which roostd connects.
 const LISTENER: RawFd = 3;
-/// How long to wait for berthd, which starts this program and connects at once.
+/// How long to wait for roostd, which starts this program and connects at once.
 const PATIENCE: Duration = Duration::from_secs(60);
 
 #[derive(Debug, PartialEq, Eq)]
@@ -97,25 +97,25 @@ fn run(args: &[OsString]) -> anyhow::Result<()> {
     }
 }
 
-/// Works for the one who connects. The end of that is also the end of this program, so a berthd that
+/// Works for the one who connects. The end of that is also the end of this program, so a roostd that
 /// is killed leaves nothing behind.
 fn wait_and_serve(work: Work, site: &Site) -> anyhow::Result<()> {
-    // SAFETY: berth-launch puts the listener there, and nothing else in this program uses the number.
+    // SAFETY: roost-launch puts the listener there, and nothing else in this program uses the number.
     #[allow(unsafe_code)]
     let listener = UnixListener::from(unsafe { OwnedFd::from_raw_fd(LISTENER) });
     sd_notify::notify(&[NotifyState::Ready]).context("telling systemd that this is ready")?;
     let patience = Timespec::try_from(PATIENCE)?;
     let mut polled = [PollFd::new(&listener, PollFlags::IN)];
-    if poll(&mut polled, Some(&patience)).context("waiting for berthd")? == 0 {
+    if poll(&mut polled, Some(&patience)).context("waiting for roostd")? == 0 {
         bail!("nobody connected");
     }
-    let (stream, _) = listener.accept().context("waiting for berthd")?;
+    let (stream, _) = listener.accept().context("waiting for roostd")?;
     serve(work, site, &stream)
 }
 
 #[cfg(test)]
 mod tests {
-    use berth_archive::Format;
+    use roost_archive::Format;
 
     use super::*;
 

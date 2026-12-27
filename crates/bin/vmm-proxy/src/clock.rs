@@ -1,4 +1,4 @@
-use berth_types::Millis;
+use roost_types::Millis;
 use tokio::time::Instant;
 
 /// Counts from the start of the proxy.

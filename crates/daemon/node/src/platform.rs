@@ -6,27 +6,27 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{CapacityOverride, Problem};
-use berth_backend_fake::FakeLower;
+use roost_api::{CapacityOverride, Problem};
+use roost_backend_fake::FakeLower;
 #[cfg(target_os = "macos")]
-use berth_backend_qemu::QemuHvfLower as QemuLower;
+use roost_backend_qemu::QemuHvfLower as QemuLower;
 #[cfg(not(target_os = "macos"))]
-use berth_backend_qemu::QemuLower;
-use berth_backend_vz::VzLower;
-use berth_caps::{
+use roost_backend_qemu::QemuLower;
+use roost_backend_vz::VzLower;
+use roost_caps::{
     BackendId, Cap, CpuFacts, CpuLabel, HostFacts, Need, Needs, Offer, PlatformFacts, Rejections,
     best_offer,
 };
-use berth_fleet_core::{Capacity, Machine};
-use berth_lower::{LaunchContext, Lower, LowerInput, Probe};
-use berth_ops::host_problem;
-use berth_privd_proto::{
+use roost_fleet_core::{Capacity, Machine};
+use roost_lower::{LaunchContext, Lower, LowerInput, Probe};
+use roost_ops::host_problem;
+use roost_privd_proto::{
     BundleProgram, CoreRequest, HostReply, HostRequest, PoolId, RenderedLaunch, StorageRequest,
     UnitState, VolumeOp, VolumeReply,
 };
-use berth_service::{Backend, Deps};
-use berth_spec::{AbiPin, ResolvedVmSpec};
-use berth_types::{
+use roost_service::{Backend, Deps};
+use roost_spec::{AbiPin, ResolvedVmSpec};
+use roost_types::{
     Arch, Generation, GiB, MiB, Millis, Name, Overcommit, RuntimeId, UnixMillis, VmId,
 };
 use tokio::{
@@ -200,7 +200,7 @@ impl Engine {
     }
 }
 
-/// A probe ends by itself. A program that hangs must not keep berthd from starting for good.
+/// A probe ends by itself. A program that hangs must not keep roostd from starting for good.
 const PROBE_TIME: Duration = Duration::from_secs(60);
 
 async fn ask_program(
@@ -247,7 +247,7 @@ const PASST: Probe = Probe {
 };
 
 /// Before 2026_12_04, passt gives guests the services on the host's 127.0.0.1 under the address
-/// `::ffff:127.0.0.1`, unless it was patched as in berth's own bundle. Distributions write the date in
+/// `::ffff:127.0.0.1`, unless it was patched as in roost's own bundle. Distributions write the date in
 /// different ways.
 fn keeps_loopback_closed(version: &str) -> bool {
     let version = version.replace('_', "");
@@ -268,7 +268,7 @@ async fn check_passt(programs: &BTreeMap<BundleProgram, String>) {
         tracing::warn!(
             version,
             "guests may reach services on this host's 127.0.0.1 through this passt; \
-             use 2026_12_04 or newer, or the one of berth's own bundle"
+             use 2026_12_04 or newer, or the one of roost's own bundle"
         );
     }
 }
@@ -353,7 +353,7 @@ impl Platform {
                 engine.offer.caps.remove(&Cap::DiskMaterialize);
                 for key in [
                     Cap::DiskMaterialize.key(),
-                    berth_fleet_core::AdvertFacts::IMAGE_ISOLATION_LACK,
+                    roost_fleet_core::AdvertFacts::IMAGE_ISOLATION_LACK,
                 ] {
                     engine
                         .offer
@@ -577,9 +577,9 @@ pub fn is_up(unit: &UnitState) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use berth_lower::props;
-    use berth_spec::FirmwareKind;
-    use berth_types::{ImageFormat, Reach};
+    use roost_lower::props;
+    use roost_spec::FirmwareKind;
+    use roost_types::{ImageFormat, Reach};
     use serde_json::json;
 
     use super::*;
@@ -672,7 +672,7 @@ mod tests {
 
     #[tokio::test]
     async fn hvf_still_works_when_the_machine_cannot_expose_el2() {
-        use berth_backend_qemu::QemuHvfLower;
+        use roost_backend_qemu::QemuHvfLower;
         use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
         let qemu = temp.path().join("qemu");
@@ -697,8 +697,8 @@ esac
 
     #[test]
     fn both_apple_silicon_engines_render_a_portable_efi_guest() {
-        use berth_backend_qemu::QemuHvfLower;
-        use berth_spec::CompleteSpec;
+        use roost_backend_qemu::QemuHvfLower;
+        use roost_spec::CompleteSpec;
 
         let host = props::host(Arch::Aarch64);
         let vz =

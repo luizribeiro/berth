@@ -67,8 +67,8 @@ macro_rules! json_payload {
 pub(crate) use json_payload;
 
 mod fleet_core {
-    use berth_auth::Signed;
-    use berth_fleet_core::{
+    use roost_auth::Signed;
+    use roost_fleet_core::{
         CommitReply, OutcomeReply, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, VmRecord,
     };
 

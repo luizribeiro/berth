@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use berth_api::Operation;
-use berth_types::UnixMillis;
+use roost_api::Operation;
+use roost_types::UnixMillis;
 
 use crate::clock;
 
@@ -24,7 +24,7 @@ fn left_for_guest(operation: &Operation, now: UnixMillis) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use berth_types::{Blake3, NodeId, OperationId};
+    use roost_types::{Blake3, NodeId, OperationId};
     use serde_json::json;
 
     use super::*;

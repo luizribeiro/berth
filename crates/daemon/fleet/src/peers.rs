@@ -7,17 +7,6 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{
-    AuthKind, Op, PROOF_HEADER, PathParams, Payload, PayloadKind, Problem, ProblemCode, RosterHead,
-};
-use berth_auth::{
-    BodyDigest, ChannelPrincipal, Permit, Principal, RequestProof, RequestTarget, Signed,
-};
-use berth_client::{ProofScope, RequestSigner};
-use berth_fleet_core::{AdvertFacts, Lost, NodeAddr, NodeAdvert, NodeRecord, Roster, Unreadable};
-use berth_service::Deps;
-use berth_transport::{BoxIo, Connection, PathInfo, send};
-use berth_types::{NodeId, UnixMillis};
 use bytes::Bytes;
 use futures_util::future::{Either, select};
 use http::{
@@ -26,6 +15,17 @@ use http::{
 };
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
+use roost_api::{
+    AuthKind, Op, PROOF_HEADER, PathParams, Payload, PayloadKind, Problem, ProblemCode, RosterHead,
+};
+use roost_auth::{
+    BodyDigest, ChannelPrincipal, Permit, Principal, RequestProof, RequestTarget, Signed,
+};
+use roost_client::{ProofScope, RequestSigner};
+use roost_fleet_core::{AdvertFacts, Lost, NodeAddr, NodeAdvert, NodeRecord, Roster, Unreadable};
+use roost_service::Deps;
+use roost_transport::{BoxIo, Connection, PathInfo, send};
+use roost_types::{NodeId, UnixMillis};
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::time::{Instant, sleep, timeout_at};
 
@@ -446,7 +446,7 @@ pub fn refusal(status: u16, body: &[u8]) -> Problem {
 }
 
 pub fn request(
-    method: berth_api::Method,
+    method: roost_api::Method,
     path_and_query: &str,
     body: Bytes,
 ) -> Result<Request<Full<Bytes>>, Problem> {
@@ -455,7 +455,7 @@ pub fn request(
     *request.method_mut() = method.key().parse().map_err(|error| invalid(&error))?;
     *request.uri_mut() = path_and_query.parse().map_err(|error| invalid(&error))?;
     let headers = request.headers_mut();
-    headers.insert(HOST, HeaderValue::from_static("berth"));
+    headers.insert(HOST, HeaderValue::from_static("roost"));
     if !body.is_empty() {
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     }

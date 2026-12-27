@@ -1,11 +1,11 @@
-# The programs and firmware that Roost runs. Read by berth_hostfx::Bundle.
+# The programs and firmware that Roost runs. Read by roost_hostfx::Bundle.
 {
   perSystem =
     {
       lib,
       pkgs,
       config,
-      berthBuild,
+      roostBuild,
       ...
     }:
     let
@@ -21,7 +21,7 @@
               # a network.
               ./patches/passt-fixed-address.patch
             ];
-            # berthd looks for this, because the date alone says that the patch is missing.
+            # roostd looks for this, because the date alone says that the patch is missing.
             makeFlags = old.makeFlags ++ [ "VERSION=${old.version}+drops-v4-mapped" ];
           });
       vhost-device-vsock = pkgs.vhost-device-vsock.overrideAttrs (old: {
@@ -53,17 +53,11 @@
     {
       packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux rec {
         roost-qemu = only "roost-qemu" qemu [ qemu.meta.mainProgram ];
-        berth-qemu = roost-qemu;
         roost-qemu-tcg = only "roost-qemu-tcg" emulator [ emulator.meta.mainProgram ];
-        berth-qemu-tcg = roost-qemu-tcg;
 
-        roost-vmm-proxy =
-          (pkgs.callPackage ./bundle/only.nix {
-            aliases.roost-vmm-proxy = "berth-vmm-proxy";
-          })
-            "vmm-proxy"
-            (berthBuild { crates = [ "berth-vmm-proxy" ]; })
-            [ "berth-vmm-proxy" ];
+        roost-vmm-proxy = only "vmm-proxy" (roostBuild { crates = [ "roost-vmm-proxy" ]; }) [
+          "roost-vmm-proxy"
+        ];
 
         roost-bundle = (pkgs.formats.toml { }).generate "bundle.toml" {
           qemu = lib.getExe roost-qemu;
@@ -75,7 +69,7 @@
             only "passt" passt ([ "passt" ] ++ lib.optional pkgs.stdenv.hostPlatform.isx86_64 "passt.avx2")
           );
           # A running VM keeps the proxy it was started with, independently of the node package.
-          vmm-proxy = lib.getExe' roost-vmm-proxy "berth-vmm-proxy";
+          vmm-proxy = lib.getExe roost-vmm-proxy;
           # The unit that waits for KVM expects udevadm beside it.
           systemctl = lib.getExe (
             only "systemctl" pkgs.systemd [
@@ -87,7 +81,6 @@
           ovmf-vars = firmware "vars" pkgs.OVMF.variables;
           guest-agent = config.packages.roost-guest-agent-setup;
         };
-        berth-bundle = roost-bundle;
       };
     };
 }

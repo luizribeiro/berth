@@ -6,23 +6,23 @@ mod common;
 
 use std::collections::VecDeque;
 
-use berth_backend_qemu::{
+use common::{QCOW2, bare, facts, lower, with_disk};
+use proptest::{collection::vec, prelude::*, sample::select};
+use roost_backend_qemu::{
     QemuEndpoint, QemuLower, QemuRpc, QemuTranslate, QmpCodec, QmpIn, QmpOut,
 };
-use berth_lower::{Lower, RuntimeView};
-use berth_translate::{
+use roost_lower::{Lower, RuntimeView};
+use roost_translate::{
     ChannelId, Codec, CodecError, Completion, EndpointInfo, FdToken, Happening, InProcess, Rpc,
     StreamRecipe, Vmm,
     campaign::{Act, Campaign, Simulation},
     transcript::Replay,
 };
-use berth_types::{Epoch, Generation, GiB, Incarnation, Millis, UnixMillis, VmId};
-use berth_vmm_proto::{
+use roost_types::{Epoch, Generation, GiB, Incarnation, Millis, UnixMillis, VmId};
+use roost_vmm_proto::{
     Ack, BackendError, CloseReason, ErrorKind, ExitInfo, Hosting, StopMode, VmmCommand,
     model::{FaultClass, GuestAction},
 };
-use common::{QCOW2, bare, facts, lower, with_disk};
-use proptest::{collection::vec, prelude::*, sample::select};
 use serde_json::{Map, Value, json};
 
 fn runtime() -> RuntimeView {
@@ -48,7 +48,7 @@ fn campaign<V: Simulation<QemuTranslate>>(vmm: V) -> Campaign<QemuTranslate, V> 
 
 type Recorded = Campaign<QemuTranslate, Replay<QemuTranslate>>;
 
-/// Plays a transcript that `berth-conformance --record` wrote.
+/// Plays a transcript that `roost-conformance --record` wrote.
 fn recorded(transcript: &str) -> Recorded {
     campaign(Replay::parse(transcript).unwrap())
 }

@@ -1,15 +1,15 @@
 use std::{collections::VecDeque, time::Instant};
 
 use anyhow::Context;
-use berth_host::ctl::{
+use roost_host::ctl::{
     CtlEvent,
     blocking::{CtlClient, Happening},
 };
-use berth_hostfx::{Paths, StopNote, read_stop_request, stop_of_run};
-use berth_ops::{Effect, Saga, SagaIn, StopLadder, StopRung};
-use berth_privd_proto::{LaunchStop, StopStep};
-use berth_types::{Millis, VmId};
-use berth_vmm_proto::{ClientRole, VmmCommand};
+use roost_hostfx::{Paths, StopNote, read_stop_request, stop_of_run};
+use roost_ops::{Effect, Saga, SagaIn, StopLadder, StopRung};
+use roost_privd_proto::{LaunchStop, StopStep};
+use roost_types::{Millis, VmId};
+use roost_vmm_proto::{ClientRole, VmmCommand};
 
 use crate::{
     account,
@@ -181,9 +181,9 @@ fn climb(mut ladder: StopLadder, vmm: &mut dyn Vmm) {
 mod tests {
     use std::{cell::Cell, collections::BTreeMap, time::Duration};
 
-    use berth_privd_proto::HostMode;
-    use berth_types::UnixMillis;
-    use berth_vmm_proto::{Ack, AgentCommand, StopMode};
+    use roost_privd_proto::HostMode;
+    use roost_types::UnixMillis;
+    use roost_vmm_proto::{Ack, AgentCommand, StopMode};
 
     use super::*;
 

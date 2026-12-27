@@ -1,6 +1,6 @@
 use super::*;
-use berth_api::Vm;
-use berth_spec::{RunStrategy, VmPhase};
+use roost_api::Vm;
+use roost_spec::{RunStrategy, VmPhase};
 use std::{fs::File, os::unix::fs::MetadataExt, thread};
 
 enum FirstSwitch {
@@ -51,7 +51,7 @@ fn recover(lab: &Lab, directory: &Path, args: &[&str], pending: bool) {
     // Publication waits for this lock after recording the operation in the journal.
     let guard = owned_file(&directory.join("lock"), false);
     guard.try_lock().unwrap();
-    let mut cmd = lab.command(bin("berth"));
+    let mut cmd = lab.command(bin("roost"));
     cmd.args(["-o", "json", "--timeout", "50s"]).args(args);
     thread::scope(|scope| {
         let mut client = Some(scope.spawn(move || run(&mut cmd, None)));

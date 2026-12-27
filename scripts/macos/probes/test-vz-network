@@ -59,7 +59,7 @@ def test(args, root):
     initrd = root / "initrd"
     subprocess.run(
         [FIXTURES / "initrd", args.busybox, initrd],
-        env=dict(os.environ, ROOST_GUEST_AGENT="", BERTH_GUEST_AGENT=""), check=True,
+        env=dict(os.environ, ROOST_GUEST_AGENT=""), check=True,
     )
     machine = root / "machine"
     command = [
@@ -87,7 +87,7 @@ def test(args, root):
         with network(worker, link, port) as router, guest(command, (nic.fileno(),)) as pair:
             console, child = pair
             nic.close()
-            expect(console, f"BERTH READY arch=aarch64 serial=none mac={mac} ip=".encode()
+            expect(console, f"ROOST READY arch=aarch64 serial=none mac={mac} ip=".encode()
                    + rb"10\.0\.2\.15\r?\n")
             token = secrets.token_hex(16)
             console.sendall(
@@ -103,7 +103,7 @@ def test(args, root):
                     if data.readline(64) != (token + "\n").encode():
                         raise RuntimeError("wrong guest reply")
             child.send_signal(signal.SIGUSR1)
-            expect(console, b"BERTH POWER BUTTON")
+            expect(console, b"ROOST POWER BUTTON")
     print(f"PASS isolated DHCP, configured MAC, TCP 127.0.0.1:{port} to guest 10.0.2.15:30000")
 
 

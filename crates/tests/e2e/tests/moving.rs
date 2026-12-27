@@ -6,10 +6,10 @@ mod common;
 
 use std::time::Duration;
 
-use berth_api::{AuditRecord, List, MoveReply, PeerKind, Vm};
-use berth_auth::Principal;
-use berth_e2e::{Instance, InstanceOptions, fixture};
-use berth_spec::VmPhase;
+use roost_api::{AuditRecord, List, MoveReply, PeerKind, Vm};
+use roost_auth::Principal;
+use roost_e2e::{Instance, InstanceOptions, fixture};
+use roost_spec::VmPhase;
 use serde_json::json;
 use tokio::time::{Instant, sleep};
 
@@ -73,7 +73,7 @@ async fn fleet(fake: bool) -> (Instance, Instance, Vm) {
 async fn at(home: &Instance, original: &Vm, node: &str) {
     let web = settled(home, "web", VmPhase::Stopped).await;
     assert_eq!(web.status.node.name.as_str(), node);
-    berth_e2e::assert_vm_identity(original, &web);
+    roost_e2e::assert_vm_identity(original, &web);
     let list: List<Vm> = read(home, &["vm", "list"]).await;
     assert!(list.unreachable.is_empty(), "{list:?}");
     assert_eq!(list.items.len(), 1, "{list:?}");
@@ -132,8 +132,8 @@ async fn portable_moves_check_the_signed_transition_and_return_the_same_vm() {
     home.add_node(&attic).await.unwrap();
     ok(&home, &["vm", "stop", "web", "--force"]).await;
     at(&home, &web, "home").await;
-    let node: berth_api::Node = read(&home, &["node", "show", "attic"]).await;
-    assert_eq!(node.status.arch, berth_types::Arch::Aarch64);
+    let node: roost_api::Node = read(&home, &["node", "show", "attic"]).await;
+    assert_eq!(node.status.arch, roost_types::Arch::Aarch64);
     let report: serde_json::Value = read(&home, &["vm", "compatibility", "web"]).await;
     assert!(
         report["checks"]
@@ -169,7 +169,7 @@ async fn portable_moves_check_the_signed_transition_and_return_the_same_vm() {
 async fn a_stopped_vm_can_move_twice_and_return_without_a_second_copy() {
     let (home, attic, web) = fleet(true).await;
     let blocked = home
-        .berth(&[&["-o", "json"][..], &CHECK].concat())
+        .roost(&[&["-o", "json"][..], &CHECK].concat())
         .await
         .unwrap();
     assert_eq!(blocked.status.code(), Some(1), "{blocked:?}");
@@ -233,7 +233,7 @@ async fn resume(home: &Instance, to: &str, cancel: bool) {
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
         let output = home
-            .berth(&[&["-o", "json", "--timeout", "15s"][..], &args].concat())
+            .roost(&[&["-o", "json", "--timeout", "15s"][..], &args].concat())
             .await
             .unwrap();
         if output.status.success() {
@@ -263,7 +263,7 @@ async fn a_move_survives_either_daemon_and_can_only_be_cancelled_before_surrende
         let plan: MoveReply = read(&home, &CHECK).await;
         crash(if source { &mut home } else { &mut attic }, point).await;
         let args = [&["--timeout", "20s"][..], &MOVE].concat();
-        let output = home.berth(&args).await.unwrap();
+        let output = home.roost(&args).await.unwrap();
         let dead = if source { &mut home } else { &mut attic };
         let revived = dead.revive().await;
         assert!(revived.is_ok(), "{point}: {revived:?} {output:?}");
@@ -283,7 +283,7 @@ async fn a_move_survives_either_daemon_and_can_only_be_cancelled_before_surrende
         }
         if matches!(point, "after_surrender" | "after_activate") {
             let args = [&MOVE[..], &["--cancel"]].concat();
-            let reply = home.berth(&args).await.unwrap();
+            let reply = home.roost(&args).await.unwrap();
             assert!(!reply.status.success(), "{point}: {reply:?}");
         }
         at(&home, &web, if cancel { "home" } else { "attic" }).await;
@@ -302,10 +302,10 @@ async fn a_move_survives_either_daemon_and_can_only_be_cancelled_before_surrende
 async fn guest_debian_keeps_its_data_and_identity_on_both_trips() {
     let (home, mut attic, web) = fleet(false).await;
     // A new set of UEFI variables could boot the same disk and report the same UUID.
-    let variable = "/sys/firmware/efi/efivars/BerthMoveTest-a109e13a-7c7c-42ac-b128-c488179a9eb4";
+    let variable = "/sys/firmware/efi/efivars/RoostMoveTest-a109e13a-7c7c-42ac-b128-c488179a9eb4";
     let write = format!(
         r"set -e
-        printf '\x07\x00\x00\x00berth' > {variable}
+        printf '\x07\x00\x00\x00roost' > {variable}
         head -c 20000000 /dev/urandom > /root/data
         sha256sum /root/data {variable} > /root/sum
         sync"
@@ -316,7 +316,7 @@ async fn guest_debian_keeps_its_data_and_identity_on_both_trips() {
     ok(&home, &["vm", "stop", "web"]).await;
     crash(&mut attic, "after_piece").await;
     let interrupted = home
-        .berth(&[&["--timeout", "45s"][..], &MOVE].concat())
+        .roost(&[&["--timeout", "45s"][..], &MOVE].concat())
         .await
         .unwrap();
     assert!(!interrupted.status.success());
@@ -364,7 +364,7 @@ async fn cancellation_stops_an_active_transfer_before_releasing_the_source() {
         let reply: MoveReply = read(&home, &args).await;
         assert!(!reply.complete && reply.blockers.is_empty());
     };
-    let (output, ()) = tokio::join!(home.berth(&MOVE), cancel);
+    let (output, ()) = tokio::join!(home.roost(&MOVE), cancel);
     assert!(!output.unwrap().status.success());
     at(&home, &web, "home").await;
     ok(&home, &["vm", "start", "web"]).await;
@@ -379,11 +379,11 @@ async fn guest_laptop_moves_a_vm_and_finds_it_on_its_new_node() {
     let marker = "cat /etc/machine-id";
     let identity = inside(&home, "web", marker).await;
     for args in [&["vm", "stop", "web"][..], &CHECK, &MOVE] {
-        let output = laptop.berth(args).await.unwrap();
+        let output = laptop.roost(args).await.unwrap();
         assert!(output.status.success(), "{args:?}: {output:?}");
     }
     at(&home, &web, "attic").await;
-    let output = laptop.berth(&["vm", "start", "web"]).await.unwrap();
+    let output = laptop.roost(&["vm", "start", "web"]).await.unwrap();
     assert!(output.status.success(), "{output:?}");
     assert_eq!(inside(&home, "web", marker).await, identity);
     ok(&home, &["vm", "delete", "web", "--force"]).await;
@@ -396,7 +396,7 @@ async fn both_nodes_audit_the_same_authorized_move_request() {
     ok(&home, &["vm", "stop", "web", "--force"]).await;
     let laptop = home.invite_client("alice", "admin").await.unwrap();
     let args = [&["-o", "json", "--via", "home"][..], &CHECK].concat();
-    let output = laptop.berth(&args).await.unwrap();
+    let output = laptop.roost(&args).await.unwrap();
     assert!(output.status.success(), "{output:?}");
     let reply: MoveReply = serde_json::from_slice(&output.stdout).unwrap();
     assert!(reply.blockers.is_empty(), "{reply:?}");
@@ -435,7 +435,7 @@ async fn revoking_move_rights_interrupts_a_blocked_copy_before_surrender() {
         .await;
     };
     // The source must notice the change even when no bytes are flowing.
-    let moving = async { tokio::join!(laptop.berth(&MOVE), revoke) };
+    let moving = async { tokio::join!(laptop.roost(&MOVE), revoke) };
     let (output, ()) = tokio::time::timeout(Duration::from_secs(45), moving)
         .await
         .unwrap();
@@ -446,7 +446,7 @@ async fn revoking_move_rights_interrupts_a_blocked_copy_before_surrender() {
     still_locked(&home, &web.metadata.id).await;
     for node in ["home", "attic"] {
         let args = [&["--via", node][..], &MOVE].concat();
-        let denied = laptop.berth(&args).await.unwrap();
+        let denied = laptop.roost(&args).await.unwrap();
         assert_eq!(denied.status.code(), Some(3), "{node}: {denied:?}");
     }
     resume(&home, "attic", true).await;

@@ -1,4 +1,4 @@
-use berth_types::{CutBy, Manager, Name, SettingOrigin};
+use roost_types::{CutBy, Manager, Name, SettingOrigin};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

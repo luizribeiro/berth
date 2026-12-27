@@ -1,22 +1,22 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
-use berth_api::{
+use roost_api::{
     Applied, BackupAccess, BackupVm, CloneVm, DesiredPower, Event, EventQuery, LocateReply,
     LocateRequest, Operation, PatchVm, Problem, ProblemCode, PutVm, RestoreBackup, Vm, VmCreated,
     VmLog,
 };
-use berth_auth::{Permit, Principal, Signed, Target};
-use berth_caps::Cap;
-use berth_fleet_core::VmRecord;
-use berth_ops::{Define, VmOp};
-use berth_service::{
+use roost_auth::{Permit, Principal, Signed, Target};
+use roost_caps::Cap;
+use roost_fleet_core::VmRecord;
+use roost_ops::{Define, VmOp};
+use roost_service::{
     About, DeleteOptions, Growth, PowerOptions, PowerVerb, StreamRequest, VmService, VmStream,
     WriteOptions, projects::ProjectsAfterJoin, settings,
 };
-use berth_spec::{RunStrategy, SpecChange};
-use berth_store::{Expect, StoreError, Tx, Version, Versioned};
-use berth_types::{Millis, Name, OperationId, UnixMillis, VmId, VmRef};
+use roost_spec::{RunStrategy, SpecChange};
+use roost_store::{Expect, StoreError, Tx, Version, Versioned};
+use roost_types::{Millis, Name, OperationId, UnixMillis, VmId, VmRef};
 use tokio::sync::mpsc;
 
 use crate::{
@@ -307,11 +307,11 @@ fn plan_power(
 
 #[async_trait]
 impl VmService for Handle {
-    fn destination(&self) -> Result<&dyn berth_service::moving::Destination, Problem> {
+    fn destination(&self) -> Result<&dyn roost_service::moving::Destination, Problem> {
         Ok(self)
     }
 
-    async fn incoming_in(&self, project: &berth_types::UniqueName) -> Result<u64, Problem> {
+    async fn incoming_in(&self, project: &roost_types::UniqueName) -> Result<u64, Problem> {
         let project = project.clone();
         let count = self
             .deps
@@ -346,20 +346,20 @@ impl VmService for Handle {
         Ok(())
     }
 
-    async fn snapshots(&self, permit: &Permit) -> Result<berth_api::VmSnapshots, Problem> {
+    async fn snapshots(&self, permit: &Permit) -> Result<roost_api::VmSnapshots, Problem> {
         self.0.snapshots(permit).await
     }
 
     async fn snapshot(
         &self,
         permit: &Permit,
-        request: berth_api::SnapshotVm,
+        request: roost_api::SnapshotVm,
         seen: &str,
-    ) -> Result<berth_api::Operation, Problem> {
+    ) -> Result<roost_api::Operation, Problem> {
         self.0.snapshot(permit, request.name, seen).await
     }
 
-    fn source(&self) -> Result<&dyn berth_service::moving::depart::Source, Problem> {
+    fn source(&self) -> Result<&dyn roost_service::moving::depart::Source, Problem> {
         Ok(self)
     }
 
@@ -495,7 +495,7 @@ impl VmService for Handle {
         self.open(permit.vm_id()?, request).await
     }
 
-    async fn processes(&self, permit: &Permit) -> Result<berth_api::VmProcesses, Problem> {
+    async fn processes(&self, permit: &Permit) -> Result<roost_api::VmProcesses, Problem> {
         permit.require("vm.processes")?;
         let run = permit
             .target()

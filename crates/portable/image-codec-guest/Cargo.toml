@@ -1,5 +1,5 @@
 [package]
-name = "berth-image-codec-guest"
+name = "roost-image-codec-guest"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,7 +11,7 @@ description = "Bundled wasm32 adapter for the checked RAW and QCOW2 codec"
 crate-type = ["cdylib"]
 
 [dependencies]
-berth-image-codec.workspace = true
+roost-image-codec.workspace = true
 
 [lints]
 workspace = true

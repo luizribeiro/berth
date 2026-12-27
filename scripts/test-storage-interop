@@ -28,22 +28,22 @@ def node(directory):
         "HOME": str(directory),
         "XDG_STATE_HOME": str(directory / "state"),
         "XDG_RUNTIME_DIR": str(runtime),
-        "BERTH_INSTANCE": "interop",
+        "ROOST_INSTANCE": "interop",
         "PATH": os.environ["PATH"],
     }
-    daemon = subprocess.Popen([BIN / "berthd", "--backend", "fake"], env=env)
+    daemon = subprocess.Popen([BIN / "roostd", "--backend", "fake"], env=env)
     try:
         for _ in range(300):
             if daemon.poll() is not None:
                 raise RuntimeError("the isolated test node did not start")
-            if (runtime / "berth/interop/api.sock").is_socket():
+            if (runtime / "roost/interop/api.sock").is_socket():
                 break
             time.sleep(0.05)
         else:
             raise TimeoutError("the isolated test socket did not appear")
 
         def image(*args):
-            return json.loads(run(BIN / "berth", "-o", "json", "image", *args, env=env))
+            return json.loads(run(BIN / "roost", "-o", "json", "image", *args, env=env))
 
         yield image
     finally:
@@ -91,6 +91,6 @@ def exercise(directory, image):
 
 if __name__ == "__main__":
     print(run("qemu-img", "--version").splitlines()[0])
-    with tempfile.TemporaryDirectory(prefix="berth-interop-") as temp:
+    with tempfile.TemporaryDirectory(prefix="roost-interop-") as temp:
         with node(Path(temp)) as image:
             exercise(Path(temp), image)

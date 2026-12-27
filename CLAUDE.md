@@ -1,4 +1,4 @@
-# berth
+# roost
 
 Rust workspace for a Proxmox-inspired virtualization platform. See README.md
 for the overview and layout.

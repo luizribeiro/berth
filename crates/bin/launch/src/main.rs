@@ -1,4 +1,4 @@
-//! The only program of berth that changes its account. It reads what berth applied for a VM, opens
+//! The only program of roost that changes its account. It reads what roost applied for a VM, opens
 //! what the VM may use, gives up every privilege, and becomes the VMM, the network, the proxy, or
 //! the program that reads and writes the disks for backups.
 
@@ -18,11 +18,11 @@ use std::{
 };
 
 use anyhow::{Context, anyhow, bail};
-use berth_hostfx::{
+use roost_hostfx::{
     Bundle, HostError, Paths, ProcessEnv, current_launch, lock_for_start, prepare_runtime, runtime,
 };
-use berth_privd_proto::{ArchiveKind, BundleProgram, LaunchError, RenderedLaunch};
-use berth_types::VmId;
+use roost_privd_proto::{ArchiveKind, BundleProgram, LaunchError, RenderedLaunch};
+use roost_types::VmId;
 
 const USAGE: &str = "usage: roost-launch --role vmm|net|proxy|backup|restore <vm>";
 
@@ -30,7 +30,7 @@ const USAGE: &str = "usage: roost-launch --role vmm|net|proxy|backup|restore <vm
 const REFUSED: u8 = 78;
 const FAILED: u8 = 1;
 
-/// Something here is not what berth wrote, so nothing may run with it.
+/// Something here is not what roost wrote, so nothing may run with it.
 #[derive(Debug)]
 struct Refused(String);
 

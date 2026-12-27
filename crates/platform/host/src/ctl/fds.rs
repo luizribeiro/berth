@@ -3,7 +3,7 @@
 //! kernel does this in the thread that closes the descriptor, that reads past it without taking it, or
 //! that closes a socket with it still inside. None of these may be a thread of the runtime.
 //!
-//! berthd therefore makes every socket that it reads from itself. With a duplicate of one, a proxy could
+//! roostd therefore makes every socket that it reads from itself. With a duplicate of one, a proxy could
 //! change its options, and so which descriptors a read takes.
 
 use std::{
@@ -15,7 +15,7 @@ use std::{
     thread,
 };
 
-use berth_types::VmId;
+use roost_types::VmId;
 use rustix::{
     cmsg_space,
     net::{

@@ -1,4 +1,4 @@
-use berth_privd_proto::HostMode;
+use roost_privd_proto::HostMode;
 
 use crate::HostError;
 

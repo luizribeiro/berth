@@ -1,6 +1,5 @@
 use std::{fmt, str::FromStr};
 
-use berth_types::{Blake3, ParseError};
 use data_encoding::BASE64URL_NOPAD;
 use p256::{
     ecdsa::{
@@ -11,6 +10,7 @@ use p256::{
     pkcs8::{DecodePrivateKey as _, EncodePrivateKey as _, LineEnding},
 };
 use rand_core::CryptoRng;
+use roost_types::{Blake3, ParseError};
 use zeroize::Zeroizing;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -52,7 +52,7 @@ macro_rules! fixed_bytes {
             }
         }
 
-        berth_types::bytes_serde!($name, $schema, $pattern, $name::from_slice);
+        roost_types::bytes_serde!($name, $schema, $pattern, $name::from_slice);
     };
 }
 
@@ -175,7 +175,7 @@ mod tests {
     use super::*;
     use crate::testing::key;
 
-    const DOMAIN: &str = "berth/test/v1";
+    const DOMAIN: &str = "roost/test/v1";
 
     #[test]
     fn a_signature_holds_for_its_message_domain_and_key_only() {
@@ -186,7 +186,7 @@ mod tests {
         assert!(
             !signer
                 .public()
-                .verify("berth/test/v2", b"message", &signature)
+                .verify("roost/test/v2", b"message", &signature)
         );
         assert!(!key(2).public().verify(DOMAIN, b"message", &signature));
     }

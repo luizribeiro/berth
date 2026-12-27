@@ -23,7 +23,7 @@
         };
 
       commonArgs = {
-        pname = "berth";
+        pname = "roost";
         inherit (craneLib.crateNameFromCargoToml { cargoToml = ../Cargo.toml; }) version;
         src = sourceWith [ ];
         strictDeps = true;
@@ -34,7 +34,7 @@
 
       # The binaries of `crates`, the first of which names the package. `override` changes these
       # arguments, for example the cargo profile.
-      berthBuild = lib.makeOverridable (
+      roostBuild = lib.makeOverridable (
         {
           crates,
           features ? [ ],
@@ -64,7 +64,7 @@
       );
     in
     {
-      _module.args = { inherit rustToolchain berthBuild; };
+      _module.args = { inherit rustToolchain roostBuild; };
 
       checks = {
         # Keep the flags in sync with `just lint`.

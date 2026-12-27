@@ -1,6 +1,6 @@
 //! One node that is killed at the worst moments, and VMs that outlive it.
 //!
-//! The tests named `guest_*` boot real guests. The others run without any, so they show what berthd
+//! The tests named `guest_*` boot real guests. The others run without any, so they show what roostd
 //! does with its records and its host, and not that a VMM works.
 //! fixtures: debian-cloud-image guest-image
 #![allow(clippy::unwrap_used)]
@@ -14,14 +14,14 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use berth_api::{
+use roost_api::{
     CreateVm, DeleteVmQuery, DesiredPower, List, NoBody, NoPath, NoQuery, OpState, Operation,
     PatchVm, PowerQuery, ProblemCode, PutQuery, Vm, VmCreated, VmPath, ops,
 };
-use berth_client::ClientError;
-use berth_e2e::{Instance, fixture};
-use berth_spec::VmPhase;
-use berth_types::{Labels, Name, UnixMillis, VmId, VmRef};
+use roost_client::ClientError;
+use roost_e2e::{Instance, fixture};
+use roost_spec::VmPhase;
+use roost_types::{Labels, Name, UnixMillis, VmId, VmRef};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 
@@ -160,7 +160,7 @@ async fn a_stop_goes_on_after_a_kill_and_holds() {
 
     restart_with(&mut node, "stop.after_shutdown=abort").await;
     settled(&node, "web", VmPhase::Running).await;
-    // The daemon ends before the operation does, and `berth vm stop` would wait for the next one.
+    // The daemon ends before the operation does, and `roost vm stop` would wait for the next one.
     let client = node.client().await.unwrap();
     let query = PowerQuery::default();
     let _ = client
@@ -260,7 +260,7 @@ async fn a_restart_brings_what_was_changed_before() {
 
 /// It has no agent that could be asked for the boot id.
 const TELL_BOOT_ID: &str = "#cloud-config\nbootcmd:\n\
-     - echo berth-test-boot-id=$(cat /proc/sys/kernel/random/boot_id) > /dev/ttyS0\n";
+     - echo roost-test-boot-id=$(cat /proc/sys/kernel/random/boot_id) > /dev/ttyS0\n";
 
 /// Boots a guest and returns the id of its VM.
 async fn boot(node: &Instance, image: &str, extra: Value) -> VmId {
@@ -286,7 +286,7 @@ async fn boot(node: &Instance, image: &str, extra: Value) -> VmId {
     vm.metadata.id.parse().unwrap()
 }
 
-async fn boots_stops_and_outlives_berthd(image: &str, extra: Value) {
+async fn boots_stops_and_outlives_roostd(image: &str, extra: Value) {
     let mut node = start(false).await;
     let vm = boot(&node, image, extra).await;
     node.wait_console(&vm, "login:").await.unwrap();
@@ -308,26 +308,26 @@ async fn boots_stops_and_outlives_berthd(image: &str, extra: Value) {
 
 #[tokio::test]
 #[ignore = "e2e"]
-async fn guest_debian_boots_stops_and_outlives_berthd() {
+async fn guest_debian_boots_stops_and_outlives_roostd() {
     let extra = json!({ "cloudInit": { "hostname": "web", "userData": TELL_BOOT_ID } });
-    boots_stops_and_outlives_berthd("debian-cloud-image", extra).await;
+    boots_stops_and_outlives_roostd("debian-cloud-image", extra).await;
 }
 
 #[tokio::test]
 #[ignore = "e2e"]
-async fn guest_with_an_agent_boots_stops_and_outlives_berthd() {
-    boots_stops_and_outlives_berthd("guest-image", json!({})).await;
+async fn guest_with_an_agent_boots_stops_and_outlives_roostd() {
+    boots_stops_and_outlives_roostd("guest-image", json!({})).await;
 }
 
 #[tokio::test]
 #[ignore = "e2e"]
 async fn guest_with_an_agent_lets_the_keys_of_its_spec_in() {
     let node = start(false).await;
-    let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBerthTestKeyThatNobodyHasTheOtherHalfOf";
+    let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIRoostTestKeyThatNobodyHasTheOtherHalfOf";
     let extra = json!({ "cloudInit": { "sshAuthorizedKeys": [key] } });
     let vm = boot(&node, "guest-image", extra).await;
     node.wait_console(&vm, "login:").await.unwrap();
-    let look = "until test -e /run/berth-guest/ssh/root; do sleep 0.1; done; cat /run/berth-guest/ssh/root";
+    let look = "until test -e /run/roost-guest/ssh/root; do sleep 0.1; done; cat /run/roost-guest/ssh/root";
     let look = ["vm", "exec", "web", "--", "timeout", "30", "sh", "-c", look];
     assert_eq!(ok(&node, &look).await.trim(), key);
 
@@ -335,7 +335,7 @@ async fn guest_with_an_agent_lets_the_keys_of_its_spec_in() {
     let boot_id = node.boot_id(&vm).await.unwrap();
     let restart = ["vm", "exec", "web", "--", "systemctl", "reboot"];
     // The guest may be gone before it says how that went.
-    node.berth(&restart).await.unwrap();
+    node.roost(&restart).await.unwrap();
     let is_back = async {
         while !matches!(node.boot_id(&vm).await, Ok(now) if now != boot_id) {
             sleep(Duration::from_millis(200)).await;
@@ -425,7 +425,7 @@ fn loopback_services() -> (u16, Vec<TcpListener>, Vec<UdpSocket>) {
     (port, connections, datagrams)
 }
 
-/// `berth-conformance` tries more addresses, without a guest and away from the host's own network.
+/// `roost-conformance` tries more addresses, without a guest and away from the host's own network.
 #[tokio::test]
 #[ignore = "e2e"]
 async fn guest_cannot_reach_the_loopback_of_its_host() {
@@ -434,7 +434,7 @@ async fn guest_cannot_reach_the_loopback_of_its_host() {
     let script = include_str!("guest/loopback.py").replace("PORT", &port.to_string());
     let extra = json!({ "cloudInit": { "hostname": "web", "userData": script } });
     let vm = boot(&node, "debian-cloud-image", extra).await;
-    node.wait_console(&vm, "berth-test-sent").await.unwrap();
+    node.wait_console(&vm, "roost-test-sent").await.unwrap();
     for listener in connections {
         let heard = listener.accept().map(|(_, from)| from);
         assert!(heard.is_err(), "a connection to {listener:?}: {heard:?}");
@@ -443,9 +443,9 @@ async fn guest_cannot_reach_the_loopback_of_its_host() {
         let heard = socket.recv_from(&mut [0; 64]);
         assert!(heard.is_err(), "a datagram to {socket:?}: {heard:?}");
     }
-    let connected = "berth-test-still-connected";
+    let connected = "roost-test-still-connected";
     node.wait_console(&vm, connected).await.unwrap();
-    // berthd warns about a passt that it does not trust with this.
+    // roostd warns about a passt that it does not trust with this.
     assert!(!node.log().contains("passt"), "{}", node.log());
     ok(&node, &["vm", "delete", "web", "--force"]).await;
     leaves_nothing(node).await;

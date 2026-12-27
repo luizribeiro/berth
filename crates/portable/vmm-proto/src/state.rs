@@ -1,6 +1,6 @@
 use std::{collections::BTreeSet, fmt};
 
-use berth_types::DeviceSlot;
+use roost_types::DeviceSlot;
 use serde::{Deserialize, Serialize};
 
 use crate::{Hint, StopMode, StreamKind, VmmCommand, wire};
@@ -356,7 +356,7 @@ impl ExitInfo {
 
 #[cfg(test)]
 mod tests {
-    use berth_types::GiB;
+    use roost_types::GiB;
 
     use super::*;
     use crate::{AgentCommand, CmdId, StreamId};
@@ -404,8 +404,8 @@ mod tests {
 
     #[test]
     fn fault_and_user_pauses_cannot_clear_each_other() {
-        let incarnation = berth_types::Incarnation::new(berth_types::UnixMillis(1), [2; 10]);
-        let disk = "disk-root".parse::<berth_types::DeviceSlot>().unwrap();
+        let incarnation = roost_types::Incarnation::new(roost_types::UnixMillis(1), [2; 10]);
+        let disk = "disk-root".parse::<roost_types::DeviceSlot>().unwrap();
         let fault = RunState::Paused {
             reason: PauseReason::IoError(disk.clone()),
         };
@@ -428,7 +428,7 @@ mod tests {
 
     #[test]
     fn the_table_of_legal_commands() {
-        let incarnation = berth_types::Incarnation::new(berth_types::UnixMillis(1), [2; 10]);
+        let incarnation = roost_types::Incarnation::new(roost_types::UnixMillis(1), [2; 10]);
         let stream = StreamId(1);
         let serial = StreamKind::Serial { port: 0, replay: 0 };
         // Created, Running, Paused: User, NeedsReset, GuestSuspended, Stopping: Acpi, Quit, Exited,

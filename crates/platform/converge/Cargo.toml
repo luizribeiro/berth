@@ -1,5 +1,5 @@
 [package]
-name = "berth-converge"
+name = "roost-converge"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,11 +12,11 @@ description = "Makes a node or fleet match a manifest, through the API only"
 failpoints = []
 
 [dependencies]
-berth-api.workspace = true
-berth-auth.workspace = true
-berth-client.workspace = true
-berth-spec.workspace = true
-berth-types.workspace = true
+roost-api.workspace = true
+roost-auth.workspace = true
+roost-client.workspace = true
+roost-spec.workspace = true
+roost-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
@@ -24,9 +24,9 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "time"] }
 
 [dev-dependencies]
-berth-fleet-core.workspace = true
-berth-forms.workspace = true
-berth-transport.workspace = true
+roost-fleet-core.workspace = true
+roost-forms.workspace = true
+roost-transport.workspace = true
 bytes.workspace = true
 http.workspace = true
 http-body-util.workspace = true

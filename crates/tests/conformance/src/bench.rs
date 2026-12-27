@@ -8,21 +8,21 @@ use std::{
 };
 
 use anyhow::{Context, anyhow, bail};
-use berth_caps::{Cap, CapReport, CapSet, Offer, PlatformFacts, Rejections};
-use berth_lower::{Lower, props};
-use berth_spec::{
+use roost_caps::{Cap, CapReport, CapSet, Offer, PlatformFacts, Rejections};
+use roost_lower::{Lower, props};
+use roost_spec::{
     CpuModel, FirmwareKind, GuestAbi, GuestIdentity, ResolvedDisk, ResolvedForward, ResolvedNic,
     ResolvedVmSpec,
 };
-use berth_translate::{
+use roost_translate::{
     CodecIn, EndpointIn, FdToken, Translate,
     campaign::{Act, Campaign, Simulation},
 };
-use berth_types::{
+use roost_types::{
     Arch, DeviceSlot, Generation, GiB, ImageFormat, Mac, MiB, Millis, Name, PciAddr, Reach, Sha256,
     UnixMillis, VmId, VolumeId,
 };
-use berth_vmm_proto::{
+use roost_vmm_proto::{
     Ack, BackendError, RunClass, RunState, StopCause, StreamId, StreamKind, VmmCommand, VmmEvent,
     model::{FaultClass, GuestAction},
 };

@@ -3,13 +3,13 @@ use std::{
     process::{Output, Stdio},
 };
 
-use berth_fleet_core::InviteToken;
+use roost_fleet_core::InviteToken;
 use tempfile::TempDir;
 use tokio::{io::AsyncWriteExt as _, process::Command};
 
 use crate::bin;
 
-/// A machine that has only the CLI: its own home, no berthd and no hypervisor.
+/// A machine that has only the CLI: its own home, no roostd and no hypervisor.
 pub struct ClientEnv {
     home: TempDir,
 }
@@ -17,7 +17,7 @@ pub struct ClientEnv {
 impl ClientEnv {
     pub fn new() -> anyhow::Result<Self> {
         Ok(Self {
-            home: TempDir::with_prefix("berth-test-")?,
+            home: TempDir::with_prefix("roost-test-")?,
         })
     }
 
@@ -26,19 +26,19 @@ impl ClientEnv {
     }
 
     /// Runs the CLI with this home and none of the caller's environment.
-    pub async fn berth(&self, args: &[&str]) -> anyhow::Result<Output> {
-        Ok(berth(self.home(), &[], args, None).await?)
+    pub async fn roost(&self, args: &[&str]) -> anyhow::Result<Output> {
+        Ok(roost(self.home(), &[], args, None).await?)
     }
 }
 
 /// Runs the CLI with an environment of its own, so nothing of the developer's gets into a test.
-pub(crate) async fn berth(
+pub(crate) async fn roost(
     home: &Path,
     env: &[(&str, &std::ffi::OsStr)],
     args: &[&str],
     answer: Option<&str>,
 ) -> std::io::Result<Output> {
-    let mut command = Command::new(bin("berth"));
+    let mut command = Command::new(bin("roost"));
     command
         .env_clear()
         .env("HOME", home)
@@ -50,7 +50,7 @@ pub(crate) async fn berth(
     }
 }
 
-/// Runs `berth` with these arguments. It takes an invite only on its standard input, so one among
+/// Runs `roost` with these arguments. It takes an invite only on its standard input, so one among
 /// them goes there.
 pub async fn run(command: Command, args: &[&str]) -> std::io::Result<Output> {
     let is_invite = |arg: &&str| arg.starts_with(InviteToken::PREFIX);

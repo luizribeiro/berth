@@ -6,8 +6,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use berth_privd_proto::{ActiveState, ArchiveKind, BundleProgram, HostMode};
-use berth_types::{Blake3, MiB, VmId};
+use roost_privd_proto::{ActiveState, ArchiveKind, BundleProgram, HostMode};
+use roost_types::{Blake3, MiB, VmId};
 
 use crate::{
     HostError, Paths, RawUnit, UnitKind, UnitManager, current_launch, darwin::helper_alive,
@@ -63,7 +63,7 @@ impl Launchd {
             .canonicalize()
             .context("finding", paths.state().display())?;
         let id = Blake3::of(state.as_os_str().as_encoded_bytes());
-        let prefix = format!("org.berth.vz.{id}");
+        let prefix = format!("org.roost.vz.{id}");
         let domain = format!("user/{}", rustix::process::geteuid().as_raw());
         Ok(Self {
             paths,
@@ -125,7 +125,7 @@ impl Launchd {
             .collect();
         if let Some(bundle) = bundle {
             env.push_str(&format!(
-                "<key>BERTH_BUNDLE</key><string>{}</string>",
+                "<key>ROOST_BUNDLE</key><string>{}</string>",
                 text(bundle)?
             ));
         }
@@ -211,7 +211,7 @@ impl Launchd {
         }
         check(output)?;
         Err(HostError::Busy(
-            "berthd is still registered with launchd".into(),
+            "roostd is still registered with launchd".into(),
         ))
     }
 
@@ -462,7 +462,7 @@ mod tests {
         let programs = paths.program_roots();
         std::fs::create_dir_all(&programs).unwrap();
         std::fs::create_dir_all(paths.runtimes()).unwrap();
-        let id = berth_types::RuntimeId(Blake3::of(b"vm runtime"));
+        let id = roost_types::RuntimeId(Blake3::of(b"vm runtime"));
         let vm_root = paths.gc_root(&id);
         let roots = [programs.join("bundle"), programs.join("programs")];
         for root in roots.iter().chain([&vm_root]) {
@@ -519,20 +519,20 @@ mod tests {
         let paths = Paths::new(HostMode::User, None, &env).unwrap();
         std::fs::create_dir_all(paths.state()).unwrap();
         let units = Launchd::new(paths).unwrap();
-        let vm = VmId::new(berth_types::UnixMillis(1), [3; 10]);
+        let vm = VmId::new(roost_types::UnixMillis(1), [3; 10]);
         let program = Path::new("/test/a&b");
         for order in ["vz", "qemu", "vz,qemu", "qemu,vz"] {
             let (_, job) = units.plist(None, program, Some(program), order).unwrap();
             assert!(job.contains(&format!(
                 "<string>--backend</string><string>{order}</string>"
             )));
-            assert!(job.contains("BERTH_BUNDLE") && job.contains("a&amp;b"));
+            assert!(job.contains("ROOST_BUNDLE") && job.contains("a&amp;b"));
         }
         let (_, job) = units
             .plist(Some(Job::Runner(vm)), program, None, "hvf")
             .unwrap();
         assert!(job.contains(&format!("<string>hvf</string><string>{vm}</string>")));
-        assert!(!job.contains("BERTH_BUNDLE"));
+        assert!(!job.contains("ROOST_BUNDLE"));
     }
 
     #[test]

@@ -1,10 +1,10 @@
 use std::{collections::BTreeMap, net::SocketAddr, sync::Arc};
 
-use berth_api::RosterPage;
-use berth_auth::RequestTarget;
-use berth_fleet_core::{ChainStore, NodeAddr, NodeRecord, Roster, RosterError};
-use berth_transport::Connection;
-use berth_types::{Epoch, FleetId, NodeId, VmId};
+use roost_api::RosterPage;
+use roost_auth::RequestTarget;
+use roost_fleet_core::{ChainStore, NodeAddr, NodeRecord, Roster, RosterError};
+use roost_transport::Connection;
+use roost_types::{Epoch, FleetId, NodeId, VmId};
 
 use crate::{ClientError, Context, RequestSigner, draft::Hosted};
 
@@ -160,7 +160,7 @@ pub(crate) fn rolled_back((epoch, seq): (Epoch, u64)) -> ClientError {
 
 #[cfg(test)]
 mod tests {
-    use berth_types::{OperationId, UnixMillis};
+    use roost_types::{OperationId, UnixMillis};
 
     use super::*;
 

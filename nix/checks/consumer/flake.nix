@@ -1,12 +1,12 @@
-# A flake that uses berth. The check `module-eval` evaluates it against this repository.
+# A flake that uses roost. The check `module-eval` evaluates it against this repository.
 {
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    berth.url = "github:luizribeiro/berth";
+    roost.url = "github:luizribeiro/roost";
   };
 
   outputs =
-    { nixpkgs, berth, ... }:
+    { nixpkgs, roost, ... }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
@@ -27,13 +27,13 @@
     {
       nixosConfigurations.attic = nixpkgs.lib.nixosSystem {
         modules = [
-          berth.nixosModules.berth
+          roost.nixosModules.roost
           {
             nixpkgs.hostPlatform = system;
             system.stateVersion = "26.11";
             boot.isContainer = true;
 
-            services.berth = {
+            services.roost = {
               enable = true;
               revokedKeys = [ "d_m4c4r4tgc3t6h5cvmyipbg2sga" ];
 
@@ -60,13 +60,13 @@
       };
 
       packages.${system} = {
-        image = berth.lib.mkGuestImage {
+        image = roost.lib.mkGuestImage {
           inherit system;
           modules = [ { services.nginx.enable = true; } ];
         };
-        vm = pkgs.writeText "web.json" (berth.lib.mkVm web);
+        vm = pkgs.writeText "web.json" (roost.lib.mkVm web);
         manifest = pkgs.writeText "manifest.json" (
-          berth.lib.mkManifest {
+          roost.lib.mkManifest {
             projects.lab.spec = { };
             vms.web = {
               project = "lab";

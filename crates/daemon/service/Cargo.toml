@@ -1,26 +1,26 @@
 [package]
-name = "berth-service"
+name = "roost-service"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "The traits berthd's services implement, and what they are built from"
+description = "The traits roostd's services implement, and what they are built from"
 
 [dependencies]
 async-trait.workspace = true
-berth-api.workspace = true
-berth-auth.workspace = true
-berth-backup-core.workspace = true
-berth-caps.workspace = true
-berth-fleet-core.workspace = true
-berth-host.workspace = true
-berth-privd-proto.workspace = true
-berth-spec.workspace = true
-berth-store.workspace = true
-berth-transport.workspace = true
-berth-types.workspace = true
-berth-vmm-proto.workspace = true
+roost-api.workspace = true
+roost-auth.workspace = true
+roost-backup-core.workspace = true
+roost-caps.workspace = true
+roost-fleet-core.workspace = true
+roost-host.workspace = true
+roost-privd-proto.workspace = true
+roost-spec.workspace = true
+roost-store.workspace = true
+roost-transport.workspace = true
+roost-types.workspace = true
+roost-vmm-proto.workspace = true
 bytes.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -29,16 +29,16 @@ tokio = { workspace = true, features = ["io-util", "net", "sync"] }
 toml.workspace = true
 
 [dev-dependencies]
-berth-archive = { workspace = true, features = ["testing"] }
-berth-forms.workspace = true
-berth-hostfx.workspace = true
-berth-spec = { workspace = true, features = ["testing"] }
+roost-archive = { workspace = true, features = ["testing"] }
+roost-forms.workspace = true
+roost-hostfx.workspace = true
+roost-spec = { workspace = true, features = ["testing"] }
 proptest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "time"] }
 
 [features]
-# Lets tests stop berthd at a named step. No release has it.
+# Lets tests stop roostd at a named step. No release has it.
 failpoints = ["tokio/time"]
 # A fleet whose policy a test can write.
 testing = []

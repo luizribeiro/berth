@@ -12,15 +12,12 @@ import { dirname, join, resolve } from 'node:path'
 
 const website = resolve(import.meta.dirname, '..')
 const output = join(website, '.generated/docs/reference')
-const source = resolve(process.env.ROOST_SOURCE || process.env.BERTH_SOURCE || join(website, '..'))
-const api = existsSync(join(source, 'crates/portable/api'))
-    ? join(source, 'crates/portable/api')
-    : join(source, 'crates/berth-api')
-const binary = process.env.ROOST_BIN || process.env.BERTH_BIN || join(source, 'target/debug/berth')
-// Older CLIs print local context and instance values in help when they inherit the shell environment.
+const source = resolve(process.env.ROOST_SOURCE || join(website, '..'))
+const api = join(source, 'crates/portable/api')
+const binary = process.env.ROOST_BIN || join(source, 'target/debug/roost')
+// Generated help must not depend on the user's shell destination settings.
 const helpFor = (args) => execFileSync(binary, [...args, '--help'], { encoding: 'utf8', env: {} })
 const rootHelp = helpFor([])
-// Cargo's target name can differ from the command advertised by the installed CLI.
 const program = rootHelp.match(/^Usage: (\S+)/m)?.[1]
 if (!program) throw new Error('Missing command name in CLI help')
 const pages = new Map()

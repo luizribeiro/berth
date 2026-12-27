@@ -1,8 +1,8 @@
 //! Recovery keys in the roster, that is, their public halves. A node that cannot read one makes no
 //! backups for it, and nobody can do more because of that.
 
-use berth_auth::{PolicyEntry, PolicyError, PolicyKind};
-use berth_types::{Labels, Manager, Name, UniqueName};
+use roost_auth::{PolicyEntry, PolicyError, PolicyKind};
+use roost_types::{Labels, Manager, Name, UniqueName};
 use serde::{Deserialize, Serialize};
 
 use crate::{PassiveObject, Roster, RosterError, RosterOp, passive::PassiveEntry};
@@ -132,8 +132,8 @@ fn read(entry: &PassiveEntry) -> Option<PolicyEntry<BackupKey>> {
 
 #[cfg(test)]
 mod tests {
-    use berth_auth::{PolicySpec, ProjectSpec};
-    use berth_types::ObjectId;
+    use roost_auth::{PolicySpec, ProjectSpec};
+    use roost_types::ObjectId;
 
     use super::*;
     use crate::{

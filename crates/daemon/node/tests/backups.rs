@@ -12,21 +12,21 @@ use std::{
     time::Duration,
 };
 
-use berth_age::{Key, Recipients};
-use berth_api::{
+use roost_age::{Key, Recipients};
+use roost_api::{
     Backup, BackupAccess, BackupKeySpec, BackupVm, DesiredPower, OpKind, OpState, Operation,
     Problem, ProblemCode, PutRequest, RestoreBackup, Vm, VmCreated,
 };
-use berth_auth::{Permit, Privilege, Target};
-use berth_backup_core::BackedUpVm;
-use berth_host::HostEffects as _;
-use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, PoolId, RefusalKind, UnitVerb};
-use berth_service::{PowerOptions, PowerVerb, WriteOptions};
-use berth_spec::{DiskSource, VmPhase};
-use berth_types::{BackupId, BackupRoot, Bytes64, GiB, HowTaken, Labels, Name, VmId, VolumeId};
+use roost_auth::{Permit, Privilege, Target};
+use roost_backup_core::BackedUpVm;
+use roost_host::HostEffects as _;
+use roost_privd_proto::{CoreRequest, HostRefusal, HostRequest, PoolId, RefusalKind, UnitVerb};
+use roost_service::{PowerOptions, PowerVerb, WriteOptions};
+use roost_spec::{DiskSource, VmPhase};
+use roost_types::{BackupId, BackupRoot, Bytes64, GiB, HowTaken, Labels, Name, VmId, VolumeId};
 use serde_json::{Value, json};
 
-use common::{Node, World, berthd, id, killed_everywhere, name};
+use common::{Node, World, id, killed_everywhere, name, roostd};
 
 static OWNER: LazyLock<Key> = LazyLock::new(Key::generate);
 
@@ -241,7 +241,7 @@ async fn kept(node: &Node) -> Vec<(String, VolumeId)> {
 #[test]
 fn a_vm_that_runs_is_backed_up_while_it_is_down() {
     let world = world();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let vm = a_vm(&world, &node).await;
         let before = node.vm(vm).await;
@@ -271,7 +271,7 @@ fn a_vm_that_runs_is_backed_up_while_it_is_down() {
 #[test]
 fn a_vm_that_is_down_stays_down_when_it_is_backed_up() {
     let world = world();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let vm = a_vm(&world, &node).await;
         node.power(vm, PowerVerb::Stop).await;
@@ -288,7 +288,7 @@ fn a_vm_that_is_down_stays_down_when_it_is_backed_up() {
 #[test]
 fn a_backup_says_that_the_guest_did_not_shut_down() {
     let world = world();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let vm = a_vm(&world, &node).await;
         cut_power(&node, vm).await;
@@ -302,7 +302,7 @@ fn a_backup_says_that_the_guest_did_not_shut_down() {
 #[test]
 fn a_backup_of_what_was_restored_says_how_that_was_taken() {
     let world = world();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let vm = a_vm(&world, &node).await;
         let clean = back_up(&node, vm).await;
@@ -347,7 +347,7 @@ async fn cut_power(node: &Node, vm: VmId) {
 #[test]
 fn whoever_stops_a_vm_by_force_does_not_wait_for_its_backup() {
     let world = world();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let vm = a_vm(&world, &node).await;
         world.host.deaf.store(true, Ordering::SeqCst);
@@ -366,7 +366,7 @@ fn whoever_stops_a_vm_by_force_does_not_wait_for_its_backup() {
 #[test]
 fn a_restore_beside_makes_another_vm_with_the_same_disks() {
     let world = world();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let vm = a_vm(&world, &node).await;
         let backup = back_up(&node, vm).await;
@@ -400,11 +400,11 @@ fn a_restore_beside_makes_another_vm_with_the_same_disks() {
     });
 }
 
-/// The answer to the first request may be lost, together with everything that berthd remembers.
+/// The answer to the first request may be lost, together with everything that roostd remembers.
 #[test]
 fn a_restore_that_is_asked_for_twice_makes_one_vm() {
     let world = world();
-    let (backup, asked, copy) = berthd(async {
+    let (backup, asked, copy) = roostd(async {
         let node = world.boot().await;
         let vm = a_vm(&world, &node).await;
         let backup = back_up(&node, vm).await;
@@ -412,7 +412,7 @@ fn a_restore_that_is_asked_for_twice_makes_one_vm() {
         let created = send(&node, backup, asked.clone()).await.unwrap();
         (backup, asked, id(&restored(&node, created).await))
     });
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let mut larger = asked.clone();
         larger.spec.disks.get_mut(&name("root")).unwrap().size = Some(GiB(2));
@@ -424,13 +424,13 @@ fn a_restore_that_is_asked_for_twice_makes_one_vm() {
     });
 }
 
-/// A guest from an image looks for its settings, such as those of the network, on the disk that berth
+/// A guest from an image looks for its settings, such as those of the network, on the disk that roost
 /// makes for cloud-init. An old system without one would be set up anew if it had one.
 #[test]
 fn a_restored_guest_has_a_disk_for_cloud_init_if_it_had_one() {
     let world = world();
     world.host.has_guest_agent();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         add_key(&node).await;
         let image = format!("sha256:{}", world.storage.add_image("system", 1));
@@ -453,12 +453,12 @@ fn a_restored_guest_has_a_disk_for_cloud_init_if_it_had_one() {
 #[test]
 fn restoring_beside_checks_placement_before_using_the_key() {
     let world = world();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let vm = a_vm(&world, &node).await;
         let backup = back_up(&node, vm).await;
         let original = request(&node, backup, "copy", |request| {
-            request.spec.arch = Some(berth_types::Arch::X86_64);
+            request.spec.arch = Some(roost_types::Arch::X86_64);
         })
         .await;
         let here = &node.deps.node.name;
@@ -488,10 +488,10 @@ fn restoring_beside_checks_placement_before_using_the_key() {
         let copy = send(&node, backup, original).await.unwrap();
         let copy = restored(&node, copy).await;
         assert_eq!(copy.status.phase, VmPhase::Stopped);
-        assert_eq!(copy.spec.arch, Some(berth_types::Arch::X86_64));
+        assert_eq!(copy.spec.arch, Some(roost_types::Arch::X86_64));
         assert_eq!(
             copy.spec.placement.target,
-            berth_spec::PlacementTarget::Auto
+            roost_spec::PlacementTarget::Auto
         );
     });
 }
@@ -499,7 +499,7 @@ fn restoring_beside_checks_placement_before_using_the_key() {
 #[test]
 fn a_restore_beside_refuses_the_original_vm_id() {
     let world = world();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let vm = a_vm(&world, &node).await;
         let backup = back_up(&node, vm).await;
@@ -514,9 +514,9 @@ fn a_restore_beside_refuses_the_original_vm_id() {
 
 #[test]
 fn neither_restore_path_can_discard_the_signed_firmware() {
-    use berth_backup_core::{EfiStore, MANIFEST, Manifest, NVRAM, SIGNATURE, list_file};
+    use roost_backup_core::{EfiStore, MANIFEST, Manifest, NVRAM, SIGNATURE, list_file};
     let world = world();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let vm = a_vm(&world, &node).await;
         let backup = back_up(&node, vm).await;
@@ -556,7 +556,7 @@ fn neither_restore_path_can_discard_the_signed_firmware() {
 #[test]
 fn a_restore_that_is_refused_leaves_the_backups_as_they_are() {
     let world = world();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let vm = a_vm(&world, &node).await;
         let backup = back_up(&node, vm).await;
@@ -587,11 +587,11 @@ fn a_restore_that_is_refused_leaves_the_backups_as_they_are() {
     });
 }
 
-/// The host has started the VM by itself, and berthd looks only after the restore has begun.
+/// The host has started the VM by itself, and roostd looks only after the restore has begun.
 #[test]
 fn a_run_that_nobody_saw_says_nothing_about_restored_disks() {
     let world = world();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let vm = a_vm(&world, &node).await;
         cut_power(&node, vm).await;
@@ -614,7 +614,7 @@ fn a_run_that_nobody_saw_says_nothing_about_restored_disks() {
 #[test]
 fn a_restore_over_a_vm_keeps_what_was_there() {
     let world = world();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let vm = a_vm(&world, &node).await;
         let backup = back_up(&node, vm).await;
@@ -660,7 +660,7 @@ fn a_restore_over_a_vm_keeps_what_was_there() {
 #[test]
 fn restoring_over_a_vm_rolls_back_only_before_publication() {
     let world = world();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let vm = a_vm(&world, &node).await;
         node.power(vm, PowerVerb::Stop).await;
@@ -709,7 +709,7 @@ fn restoring_over_a_vm_rolls_back_only_before_publication() {
 #[test]
 fn a_restore_keeps_the_full_grown_disk_and_clears_the_tail_of_its_replacement() {
     let world = world();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let vm = a_vm(&world, &node).await;
         let backup = back_up(&node, vm).await;
@@ -747,7 +747,7 @@ fn a_restore_keeps_the_full_grown_disk_and_clears_the_tail_of_its_replacement() 
 #[test]
 fn a_restore_never_mixes_disks_from_different_dates() {
     let world = world();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let vm = a_vm(&world, &node).await;
         let backup = back_up(&node, vm).await;
@@ -772,7 +772,7 @@ fn a_restore_never_mixes_disks_from_different_dates() {
 #[test]
 fn a_backup_takes_the_place_of_no_other_vm() {
     let world = world();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let vm = a_vm(&world, &node).await;
         let other = json!({ "disks": { "root": { "source": "blank", "size": 1 } } });
@@ -797,7 +797,7 @@ fn a_backup_takes_the_place_of_no_other_vm() {
 #[test]
 fn a_vm_runs_again_after_a_backup_that_failed() {
     let world = world();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let vm = a_vm(&world, &node).await;
         let archive = |request: &HostRequest| {
@@ -825,7 +825,7 @@ fn a_vm_runs_again_after_a_backup_that_failed() {
 #[test]
 fn a_vm_runs_until_the_disks_of_another_one_are_read() {
     let world = world();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let first = a_vm(&world, &node).await;
         let second = id(&node.create("db", spec()).await);
@@ -860,7 +860,7 @@ fn a_vm_does_not_stop_for_a_backup_without_room() {
     let mut world = world();
     let root = world.config.backup_roots.get_mut(&name("vault")).unwrap();
     root.size_gib = Some(GiB(0));
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let vm = a_vm(&world, &node).await;
         let refused = begin(&node, vm, stop()).await.unwrap_err();

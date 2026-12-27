@@ -1,5 +1,5 @@
 //! A runtime is a bundle that some generation was rendered for. It stays, with a GC root for its
-//! programs, until no generation needs it, so an upgrade of berth never changes a VM.
+//! programs, until no generation needs it, so an upgrade of roost never changes a VM.
 
 use std::{
     collections::BTreeSet,
@@ -8,8 +8,8 @@ use std::{
     process::Command,
 };
 
-use berth_privd_proto::{HostMode, LaunchStop, RenderedLaunch};
-use berth_types::{Generation, Millis, RuntimeId, VmId};
+use roost_privd_proto::{HostMode, LaunchStop, RenderedLaunch};
+use roost_types::{Generation, Millis, RuntimeId, VmId};
 
 use crate::{Bundle, HostError, Paths, error::Context, files, read_start};
 
@@ -23,7 +23,7 @@ const USUAL_STOP: LaunchStop = LaunchStop {
     quit_grace: Millis(5_000),
 };
 
-/// The bundle that `launch` runs with, whichever berth is installed now.
+/// The bundle that `launch` runs with, whichever roost is installed now.
 pub fn runtime(paths: &Paths, launch: &RenderedLaunch) -> Result<Bundle, HostError> {
     pinned(paths, &launch.runtime)
 }
@@ -198,7 +198,7 @@ pub(crate) fn unpin_unused(paths: &Paths) -> Result<(), HostError> {
         for generation in generations(paths, &vm)? {
             match read_launch(paths, &vm, generation) {
                 Ok(launch) => used.extend(launch.map(|launch| launch.runtime)),
-                // Written by a newer berth, so nobody here can tell what it needs.
+                // Written by a newer roost, so nobody here can tell what it needs.
                 Err(_) => return Ok(()),
             }
         }
@@ -230,11 +230,11 @@ mod tests {
         let output = Path::new("/nix/store/aaaaaaaa-node");
         assert_eq!(store_package(output), Some(output.to_owned()));
         assert_eq!(
-            store_package(&output.join("libexec/berth/bundle.toml")),
+            store_package(&output.join("libexec/roost/bundle.toml")),
             Some(output.to_owned())
         );
         assert_eq!(store_package(Path::new("/nix/store")), None);
-        assert_eq!(store_package(Path::new("/opt/berth/bundle.toml")), None);
+        assert_eq!(store_package(Path::new("/opt/roost/bundle.toml")), None);
     }
 
     #[test]

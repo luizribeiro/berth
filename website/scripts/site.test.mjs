@@ -7,8 +7,7 @@ import { parse } from 'parse5'
 
 const guides = new URL('../../docs/guide/', import.meta.url)
 const output = new URL('../dist/', import.meta.url)
-const source =
-    process.env.ROOST_SOURCE || process.env.BERTH_SOURCE || resolve(import.meta.dirname, '../..')
+const source = process.env.ROOST_SOURCE || resolve(import.meta.dirname, '../..')
 
 if (process.env.ROOST_DOCS_RELEASE === '1') {
     test('Mac instructions pin the Debian download tested on both backends', () => {
@@ -37,10 +36,7 @@ test('docs include the current reference, search index, and exact OpenAPI docume
         'pagefind/pagefind-entry.json',
     ])
         assert.ok(existsSync(new URL(item, output)), item)
-    const schema = ['crates/portable/api', 'crates/berth-api']
-        .map((dir) => resolve(source, dir, 'openapi.json'))
-        .find(existsSync)
-    assert.ok(schema, 'OpenAPI document in the selected source tree')
+    const schema = resolve(source, 'crates/portable/api/openapi.json')
     const api = readFileSync(schema)
     assert.ok(
         readFileSync(new URL('openapi.json', output)).equals(api),
@@ -209,17 +205,13 @@ test('shell and JSON examples in the guides parse', () => {
     }
 })
 
-test('guides select the intended destination even with legacy shell settings', () => {
+test('guide examples clear destination settings before selecting an instance', () => {
     for (const path of globSync('**/*.md', { cwd: guides })) {
         const source = readFileSync(new URL(path, guides), 'utf8')
         for (const [, example] of source.matchAll(/^```sh\n([\s\S]*?)^```$/gm)) {
             const cleared = new Set(
                 [...example.matchAll(/^unset (.+)$/gm)].flatMap(([, vars]) => vars.split(/\s+/)),
             )
-            for (const name of cleared) {
-                if (name.startsWith('ROOST_'))
-                    assert.ok(cleared.has(name.replace(/^ROOST_/, 'BERTH_')), path + ': ' + name)
-            }
             if (/^export ROOST_INSTANCE=/m.test(example))
                 assert.ok(cleared.has('ROOST_CONTEXT'), path)
         }

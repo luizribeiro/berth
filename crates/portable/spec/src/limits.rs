@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use berth_types::{
+use roost_types::{
     AgentInstall, AgentLimits, CutBy, GiB, MiB, Name, Origins, PerNodeLimits, SettingLimits,
     SettingOrigin, VmLimits, time_text,
 };

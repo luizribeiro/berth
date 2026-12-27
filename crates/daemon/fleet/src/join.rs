@@ -11,17 +11,17 @@ use std::{
 };
 
 use async_trait::async_trait;
-use berth_api::{
+use http::Uri;
+use roost_api::{
     AcceptInvite, NoPath, NoQuery, Problem, ProblemCode, RosterPage, ops::INVITE_ACCEPT,
 };
-use berth_auth::{Signed, Signer as _, SoftwareKey};
-use berth_client::{Client, ClientError, ConnectOptions};
-use berth_fleet_core::{ChainStore, InviteAccept, InviteKind, InviteToken, RelayRecord, Roster};
-use berth_service::projects::ProjectsAfterJoin;
-use berth_store::Expect;
-use berth_transport::{DialError, is_not_a_member};
-use berth_types::Name;
-use http::Uri;
+use roost_auth::{Signed, Signer as _, SoftwareKey};
+use roost_client::{Client, ClientError, ConnectOptions};
+use roost_fleet_core::{ChainStore, InviteAccept, InviteKind, InviteToken, RelayRecord, Roster};
+use roost_service::projects::ProjectsAfterJoin;
+use roost_store::Expect;
+use roost_transport::{DialError, is_not_a_member};
+use roost_types::Name;
 use tokio::time::sleep;
 use zeroize::Zeroizing;
 
@@ -103,7 +103,7 @@ fn unusable(what: impl Into<String>) -> Problem {
 
 pub fn parse_token(text: &str) -> Result<InviteToken, Problem> {
     text.parse()
-        .map_err(|error: berth_types::ParseError| unusable(error.to_string()))
+        .map_err(|error: roost_types::ParseError| unusable(error.to_string()))
 }
 
 impl FleetNode {

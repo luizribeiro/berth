@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-IMAGE = os.environ["BERTH_APPLIANCE_IMAGE"]
+IMAGE = os.environ["ROOST_APPLIANCE_IMAGE"]
 # Where QEMU's user networking puts the host.
 HOST_FROM_GUEST = "10.0.2.2"
 IROH_PORT = 7845
@@ -55,17 +55,17 @@ def run(*command: str | Path, env: dict[str, str] | None = None, input: bytes = 
 
 
 def environment(**changes: str) -> dict[str, str]:
-    """The environment without what the user's shell selects for berth."""
-    inherited = {k: v for k, v in os.environ.items() if not k.startswith("BERTH_")}
+    """The environment without what the user's shell selects for roost."""
+    inherited = {k: v for k, v in os.environ.items() if not k.startswith("ROOST_")}
     return inherited | changes
 
 
-class Berth:
-    """The `berth` command with a configuration of its own, away from that of the user."""
+class Roost:
+    """The `roost` command with a configuration of its own, away from that of the user."""
 
     def __init__(self, config: Path, *options: str):
         self.env = environment(XDG_CONFIG_HOME=str(config))
-        self.command = ["berth", *options]
+        self.command = ["roost", *options]
 
     def __call__(self, *args: str | Path, input: bytes = b"") -> Any:
         output = run(*self.command, "--output", "json", *args, env=self.env, input=input)
@@ -79,16 +79,16 @@ class Berth:
 
 
 def path_line() -> str:
-    """What to type in another terminal, which need not have a `berth`, or has another version."""
-    berth = shutil.which("berth")
-    assert berth
-    return f"export PATH={shlex.quote(str(Path(berth).parent))}:$PATH"
+    """What to type in another terminal, which need not have a `roost`, or has another version."""
+    roost = shutil.which("roost")
+    assert roost
+    return f"export PATH={shlex.quote(str(Path(roost).parent))}:$PATH"
 
 
 def state_directory() -> Path:
     state = os.environ.get("XDG_STATE_HOME", "")
     base = Path(state) if state.startswith("/") else Path.home() / ".local/state"
-    directory = base / "berth"
+    directory = base / "roost"
     directory.mkdir(parents=True, exist_ok=True)
     return directory
 
@@ -114,7 +114,7 @@ def lock(directory: Path, *, wait: bool = False) -> int | None:
 def temporary(prefix: str, clean: Callable[[Path], None] = lambda _: None) -> Iterator[Path]:
     """A directory for one run. `clean` ends what outlives this program, and must also work when
     only a part of it is there. If it fails, the next run with the same prefix tries again."""
-    # Disks go here, and /tmp is often in memory. No instance of berthd can have this name.
+    # Disks go here, and /tmp is often in memory. No instance of roostd can have this name.
     parent = state_directory() / ".demo"
     parent.mkdir(exist_ok=True)
 
@@ -191,7 +191,7 @@ class Appliance:
             run("qemu-img", "resize", "-q", new, size)
         else:
             run("qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b", IMAGE, new, size)
-        shutil.copyfile(os.environ["BERTH_OVMF_VARS"], self.firmware)
+        shutil.copyfile(os.environ["ROOST_OVMF_VARS"], self.firmware)
         self.firmware.chmod(0o600)
         new.rename(self.disk)
 
@@ -211,13 +211,13 @@ class Appliance:
             -object monitor-qmp,id=qmp,chardev=monitor
             -netdev {network} -device virtio-net-pci,netdev=net
         """.split()
-        code = Path(os.environ["BERTH_OVMF_CODE"])
+        code = Path(os.environ["ROOST_OVMF_CODE"])
         command += ["-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={quoted(code)}"]
         command += ["-drive", f"if=pflash,format=raw,unit=1,file={quoted(self.firmware)}"]
         command += ["-drive", f"if=virtio,format=qcow2,discard=unmap,file={quoted(self.disk)}"]
         command += ["-serial", f"file:{self.log}"]
         if self.seed:
-            name = "opt/io.systemd.credentials/berth.seed"
+            name = "opt/io.systemd.credentials/roost.seed"
             command += ["-fw_cfg", f"name={name},file={quoted(self.seed)}"]
         self.log.unlink(missing_ok=True)
         self.process = subprocess.Popen(

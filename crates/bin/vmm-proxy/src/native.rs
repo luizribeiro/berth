@@ -2,9 +2,9 @@
 
 use std::{io, path::PathBuf, time::Duration};
 
-use berth_translate::{ChannelId, Codec, CodecError};
-use berth_types::Millis;
-use berth_vmm_proto::{BudgetMeter, CloseReason, GuestBudget};
+use roost_translate::{ChannelId, Codec, CodecError};
+use roost_types::Millis;
+use roost_vmm_proto::{BudgetMeter, CloseReason, GuestBudget};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::UnixStream,
@@ -24,7 +24,7 @@ const WRITE_TIME: Duration = Duration::from_secs(30);
 const CONSOLE_TIME: Duration = Duration::from_secs(1);
 const PIECE: usize = 16 << 10;
 /// More than a VMM has to say. What is beyond that waits in its own buffers, so a VMM that was taken
-/// over cannot keep berthd busy.
+/// over cannot keep roostd busy.
 const MESSAGES: GuestBudget = GuestBudget {
     requests_per_second: 100,
     burst: 500,
@@ -165,7 +165,7 @@ fn lost(error: &io::Error) -> CloseReason {
 
 #[cfg(test)]
 mod tests {
-    use berth_backend_fake::{FakeCodec, FakeIn, FakeOut, FakeRequest};
+    use roost_backend_fake::{FakeCodec, FakeIn, FakeOut, FakeRequest};
     use tokio::net::UnixListener;
 
     use super::*;

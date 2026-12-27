@@ -10,13 +10,13 @@ The CLI sends HTTP requests to `roostd` under `/v1`. You can make the same reque
 On the Linux host running the [default user instance](/docs/installation/#run-as-your-own-user), connect over its Unix socket. The hostname `roost` in the URL needs no DNS entry.
 
 ```sh
-curl --unix-socket "$XDG_RUNTIME_DIR/berth/default/api.sock" \
+curl --unix-socket "$XDG_RUNTIME_DIR/roost/default/api.sock" \
   'http://roost/v1/vms?project=default'
 ```
 
 Read `items` for the VMs you can see. Check `unreachable` for nodes that didn't answer. An empty list with missing nodes can't tell you whether a particular VM is gone.
 
-The system service uses `/run/berth/api.sock`. Local requests identify you through your operating system account. On a remote fleet connection, the CLI signs requests with a device or token key. Inside a VM, the [guest API](/docs/grants/) exposes a restricted set of requests through `/run/berth-guest/api.sock`.
+The system service uses `/run/roost/api.sock`. Local requests identify you through your operating system account. On a remote fleet connection, the CLI signs requests with a device or token key. Inside a VM, the [guest API](/docs/grants/) exposes a restricted set of requests through `/run/roost-guest/api.sock`.
 
 ## Read usage and guest processes
 
@@ -26,7 +26,7 @@ The system service uses `/run/berth/api.sock`. Local requests identify you throu
 
 ## Requests from inside a guest
 
-A guest's own requests go through the [guest agent's socket](/docs/grants/#inspect-what-the-guest-can-do). Run these calls inside the guest as root or a member of `berth-guest`, with the guest API enabled on the node. They concern the calling VM. Creating child VMs needs a separate grant.
+A guest's own requests go through the [guest agent's socket](/docs/grants/#inspect-what-the-guest-can-do). Run these calls inside the guest as root or a member of `roost-guest`, with the guest API enabled on the node. They concern the calling VM. Creating child VMs needs a separate grant.
 
 | Request | Result |
 | --- | --- |
@@ -45,7 +45,7 @@ roost --context home --via attic events --project default
 In a second terminal on the laptop, [open a CLI shell](/docs/installation/#manage-an-existing-fleet), then [open a shell in the runner](/docs/grants/#ask-for-a-worker-from-inside-the-runner). If the guest has `curl`, run this inside it.
 
 ```sh
-curl --unix-socket /run/berth-guest/api.sock -X POST http://roost/v1/self/ready
+curl --unix-socket /run/roost-guest/api.sock -X POST http://roost/v1/self/ready
 ```
 
 Expect an empty response on success (HTTP 204). Look for `the guest is ready` with the runner's name in the first terminal. Repeating the request during the same run won't produce another event. Use `--since 0` to include earlier events and **Ctrl+C** to stop watching.
@@ -56,11 +56,11 @@ Find `GET /v1/vms` in the [HTTP reference](/docs/reference/api/). The [OpenAPI 3
 
 | Entry | What to check |
 | --- | --- |
-| `x-berth-auth` | Who can call it. Some requests are public. Others require an authenticated identity, an invite, a fleet authority, a local administrator or another node. |
-| `x-berth-target` and `x-berth-privilege` | Which object and [permission](/docs/access/) the node checks. |
-| `x-berth-uses` | Additional permissions the inputs can require, such as `image.use` when creating a VM. |
-| `x-berth-guest` | Whether a guest can call it about itself (`self`), within a grant (`granted`), or never. |
-| `x-berth-runs-on` | Any node, the home node, the VM's host, the node chosen by placement, or all nodes with results combined. |
+| `x-roost-auth` | Who can call it. Some requests are public. Others require an authenticated identity, an invite, a fleet authority, a local administrator or another node. |
+| `x-roost-target` and `x-roost-privilege` | Which object and [permission](/docs/access/) the node checks. |
+| `x-roost-uses` | Additional permissions the inputs can require, such as `image.use` when creating a VM. |
+| `x-roost-guest` | Whether a guest can call it about itself (`self`), within a grant (`granted`), or never. |
+| `x-roost-runs-on` | Any node, the home node, the VM's host, the node chosen by placement, or all nodes with results combined. |
 
 ## Make a change
 

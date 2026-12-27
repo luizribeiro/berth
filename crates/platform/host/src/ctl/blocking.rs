@@ -1,11 +1,11 @@
-//! [`super::CtlClient`] for programs without a runtime. For berth-vmctl, which has become the VM's
+//! [`super::CtlClient`] for programs without a runtime. For roost-vmctl, which has become the VM's
 //! account and cannot reach the host's effects.
 
 use std::{collections::VecDeque, time::Duration};
 
-use berth_hostfx::Paths;
-use berth_types::{Millis, VmId};
-use berth_vmm_proto::{Ack, BackendError, ClientRole, EndpointHello, VmmCommand};
+use roost_hostfx::Paths;
+use roost_types::{Millis, VmId};
+use roost_vmm_proto::{Ack, BackendError, ClientRole, EndpointHello, VmmCommand};
 use tokio::{
     runtime::{Builder, Runtime},
     task::JoinHandle,

@@ -7,22 +7,22 @@ use std::{
 };
 
 use async_trait::async_trait;
-use berth_api::{Applied, Problem, ProjectContents};
-use berth_auth::{
+use roost_api::{Applied, Problem, ProjectContents};
+use roost_auth::{
     AccessRequest, AclSpec, GuestExposure, Permit, PolicyKind, PolicySpec, Principal, Privilege,
     Signer as _, Subject, Target, UserSpec, UserVia, authorize,
 };
-use berth_fleet_core::Roster;
-use berth_host::FakeEffects;
-use berth_hostfx::Paths;
-use berth_privd_proto::HostMode;
-use berth_service::{
+use roost_fleet_core::Roster;
+use roost_host::FakeEffects;
+use roost_hostfx::Paths;
+use roost_privd_proto::HostMode;
+use roost_service::{
     AccessService as _, Backend, Clock, Deps, FleetService as _, Late, NamedPolicy, NodeConfig,
     NodeIdentity, PolicyVerb, SomeServices, SystemClock, WriteOptions, policy_op,
     testing::{TestFleet, key},
 };
-use berth_store::Store;
-use berth_types::{DeviceId, Labels, Millis, Name, NodeId, UniqueName, UnixMillis};
+use roost_store::Store;
+use roost_types::{DeviceId, Labels, Millis, Name, NodeId, UniqueName, UnixMillis};
 use tempfile::TempDir;
 
 use crate::{Access, accounts::Accounts, projects::Holdings};
@@ -111,7 +111,7 @@ pub fn on_device(of: &str, n: u8) -> Principal {
 
 pub async fn setup() -> Setup {
     let root = tempfile::Builder::new()
-        .prefix("berth-test-")
+        .prefix("roost-test-")
         .tempdir_in("/tmp")
         .unwrap();
     let home = root.path().to_str().unwrap().to_owned();

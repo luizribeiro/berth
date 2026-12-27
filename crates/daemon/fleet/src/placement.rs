@@ -11,7 +11,12 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{
+use futures_util::{
+    StreamExt as _,
+    future::{join_all, try_join_all},
+    stream::FuturesUnordered,
+};
+use roost_api::{
     CommitRequest, CreateVm, NoBody, NoPath, OutcomeRequest, PlanReply, PlanRequest, Problem,
     ProblemCode, ReleaseRequest, VmCreated,
     ops::{
@@ -19,23 +24,18 @@ use berth_api::{
         NODERPC_RELEASE, NODERPC_RESERVE,
     },
 };
-use berth_auth::{Permit, Principal, RequestTarget, Signed, Target};
-use berth_fleet_core::{
+use roost_auth::{Permit, Principal, RequestTarget, Signed, Target};
+use roost_fleet_core::{
     AdvertFacts, CallerEvidence, Candidate, CommitReply, Coordinator, CoordinatorIn,
     CoordinatorOut, ImageFacts, Lost, NodeRecord, OutcomeReply, PlacementAsk, PlacementOutcome,
     QuoteReply, QuoteRequest, REPLY_DEADLINE, RESERVATION_TTL, Refusal, RefusalClass, Requirements,
     Reservation, ReserveReply, ReserveRequest, VmRecord, decide, requirements, unsuitable,
 };
-use berth_service::{failpoint, settings};
-use berth_spec::{Completed, ImageRef, PlacementSpec, VmSpec};
-use berth_store::Expect;
-use berth_types::{
+use roost_service::{failpoint, settings};
+use roost_spec::{Completed, ImageRef, PlacementSpec, VmSpec};
+use roost_store::Expect;
+use roost_types::{
     Blake3, Bytes64, Manager, Millis, Name, NodeId, ReservationId, UnixMillis, VmId, VmRef,
-};
-use futures_util::{
-    StreamExt as _,
-    future::{join_all, try_join_all},
-    stream::FuturesUnordered,
 };
 use tokio::{
     sync::Mutex,
@@ -737,7 +737,7 @@ impl FleetNode {
         let ask = &placing.reserve;
         let refused = |problem: Problem| {
             let class = match (problem.code, problem.status) {
-                // Another node may have another backend, or a later version of berth.
+                // Another node may have another backend, or a later version of roost.
                 (ProblemCode::Unsupported, _) => RefusalClass::Unsupported,
                 // Whatever is wrong with the request is wrong for every node.
                 (_, 400 | 422) => RefusalClass::Invalid,
@@ -932,7 +932,7 @@ impl FleetNode {
     }
 }
 
-/// Finishes what placements left behind, also those of an earlier run of berthd.
+/// Finishes what placements left behind, also those of an earlier run of roostd.
 pub async fn run(node: Weak<FleetNode>) {
     let Some(soon) = node.upgrade().map(|node| node.sweep_soon.clone()) else {
         return;

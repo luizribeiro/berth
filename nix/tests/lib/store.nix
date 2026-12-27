@@ -1,4 +1,4 @@
-# A store that belongs to root, as on a real machine. On some hosts one user owns it, and berthd
+# A store that belongs to root, as on a real machine. On some hosts one user owns it, and roostd
 # trusts no manifest that anybody but root could change.
 {
   virtualisation = {

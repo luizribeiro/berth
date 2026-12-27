@@ -4,8 +4,8 @@
 
 mod common;
 
-use berth_api::Vm;
-use berth_e2e::fixture;
+use roost_api::Vm;
+use roost_e2e::fixture;
 use serde_json::json;
 
 use common::{fails, leaves_nothing, ok, read, spec_file, start};
@@ -22,7 +22,7 @@ const LOOK: &str = "#cloud-config\nbootcmd:\n- |\n  \
 const NO: &str = "virtualization: cpus=0 modules=there device=none.";
 const YES: &str = "virtualization: cpus=2 modules=there device=kvm.";
 
-/// Asked without berth, or a mistake of berth about it would make the test skip what shows it.
+/// Asked without roost, or a mistake of roost about it would make the test skip what shows it.
 fn host_allows_it() -> bool {
     let modules = ["kvm_amd", "kvm_intel"].into_iter();
     let files = modules.map(|module| format!("/sys/module/{module}/parameters/nested"));
@@ -31,7 +31,7 @@ fn host_allows_it() -> bool {
 }
 
 /// What `vm show` says about it.
-async fn shown(node: &berth_e2e::Instance) -> String {
+async fn shown(node: &roost_e2e::Instance) -> String {
     let text = ok(node, &["vm", "show", "web"]).await;
     let line = text
         .lines()

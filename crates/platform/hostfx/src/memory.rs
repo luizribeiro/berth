@@ -1,15 +1,15 @@
-//! The most memory that all VMs together may use. It holds without berthd, also once the host has
+//! The most memory that all VMs together may use. It holds without roostd, also once the host has
 //! booted again.
 
 use std::path::PathBuf;
 
-use berth_types::MiB;
+use roost_types::MiB;
 
 use crate::{HostError, Paths, files, render::vms_slice};
 
 fn drop_in(paths: &Paths) -> PathBuf {
     let directory = paths.units().join(format!("{}.d", vms_slice(paths)));
-    directory.join("berth.conf")
+    directory.join("roost.conf")
 }
 
 pub(crate) fn set_limit(
@@ -19,7 +19,7 @@ pub(crate) fn set_limit(
 ) -> Result<(), HostError> {
     let kept = paths.memory_limit();
     if let Some(limit) = limit {
-        let text = format!("# Written by berth.\n[Slice]\nMemoryMax={limit}M\n");
+        let text = format!("# Written by roost.\n[Slice]\nMemoryMax={limit}M\n");
         files::write_if_changed(&kept, text.as_bytes(), 0o644)?;
         install(paths)?;
         return reload();

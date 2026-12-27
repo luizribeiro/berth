@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
-use berth_api::{Applied, DesiredPower, Problem, ProblemCode, SwitchBackend, Vm};
-use berth_auth::{Permit, Privilege};
-use berth_caps::BackendId;
-use berth_ops::OwnVolume;
-use berth_service::{About, WriteOptions, settings};
-use berth_spec::{FirmwareKind, code};
-use berth_store::{StoreError, Versioned};
-use berth_types::Generation;
+use roost_api::{Applied, DesiredPower, Problem, ProblemCode, SwitchBackend, Vm};
+use roost_auth::{Permit, Privilege};
+use roost_caps::BackendId;
+use roost_ops::OwnVolume;
+use roost_service::{About, WriteOptions, settings};
+use roost_spec::{FirmwareKind, code};
+use roost_store::{StoreError, Versioned};
+use roost_types::Generation;
 
 use crate::{
     Node,
@@ -20,7 +20,7 @@ fn conflict(detail: &str) -> Problem {
     Problem::new(ProblemCode::Conflict, detail)
 }
 
-pub fn portable_efi(spec: &berth_spec::CompleteSpec) -> Result<(), Problem> {
+pub fn portable_efi(spec: &roost_spec::CompleteSpec) -> Result<(), Problem> {
     if !spec.portable_arm64() || spec.firmware.kind != FirmwareKind::Uefi {
         return Err(unprocessable(
             "placement.profile",

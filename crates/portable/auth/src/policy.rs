@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use berth_types::{
+use roost_types::{
     DeviceId, Generation, Labels, Manager, Name, NodeId, ObjectId, SettingLimits, Sha256, TokenId,
     UniqueName, UnixMillis, VmDefaults, VmId, VmRef,
 };
@@ -181,7 +181,7 @@ pub struct GrantEntry {
     pub resolved: GrantResolved,
 }
 
-berth_types::keyed_enum!(PolicyKind {
+roost_types::keyed_enum!(PolicyKind {
     Project => "project",
     User => "user",
     Group => "group",

@@ -1,6 +1,6 @@
 use std::{fmt, str::FromStr};
 
-use berth_types::{
+use roost_types::{
     Blake3, DeviceId, FleetId, Millis, Name, NodeId, ParseError, Sha256, TokenId, UnixMillis,
 };
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,7 @@ pub const CLOCK_SKEW: Millis = Millis(30_000);
 
 /// Headers that change what a request means. Sorted, so the digest over them is canonical.
 pub const COVERED_HEADERS: &[&str] = &[
-    "berth-manager",
+    "roost-manager",
     "content-type",
     "if-match",
     "if-none-match",
@@ -58,7 +58,7 @@ impl FromStr for SignerId {
     }
 }
 
-berth_types::text_serde!(SignerId, "SignerId", "^[dtn]_[a-z2-7]{26}$");
+roost_types::text_serde!(SignerId, "SignerId", "^[dtn]_[a-z2-7]{26}$");
 
 /// Who spoke on one of the signing node's own channels. It has no node, because that is the signer,
 /// and no services, because those are never forwarded.
@@ -121,7 +121,7 @@ pub struct RequestProof {
 }
 
 impl SignedPayload for RequestProof {
-    const DOMAIN: &'static str = "berth/request/v3";
+    const DOMAIN: &'static str = "roost/request/v3";
     const MAX_LEN: usize = 16 << 10;
 }
 
@@ -508,7 +508,7 @@ mod tests {
     #[test]
     fn a_proof_covers_the_whole_request() {
         let world = World::new();
-        let headers: &[(&str, &[u8])] = &[("Berth-Manager", b"nix"), ("x-trace", b"1")];
+        let headers: &[(&str, &[u8])] = &[("Roost-Manager", b"nix"), ("x-trace", b"1")];
         let mut proof = proof(bob(), to_me());
         proof.headers = headers_digest(headers);
         let signed = sign(&proof);
@@ -526,7 +526,7 @@ mod tests {
         };
         verify_as(&world, &signed, &untraced).unwrap();
 
-        let twice: &[(&str, &[u8])] = &[("berth-manager", b"nix"), ("berth-manager", b"me")];
+        let twice: &[(&str, &[u8])] = &[("roost-manager", b"nix"), ("roost-manager", b"me")];
         for (request, field) in [
             (
                 RequestView {
@@ -558,7 +558,7 @@ mod tests {
             ),
             (
                 RequestView {
-                    headers: &[("berth-manager", b"me")],
+                    headers: &[("roost-manager", b"me")],
                     ..request
                 },
                 "headers",
@@ -649,7 +649,7 @@ mod tests {
         assert_eq!(at(-31_000, -30_000), Err(VerifyError::Expired));
         assert_eq!(at(0, 0), Err(VerifyError::Expired));
         assert_eq!(at(0, -1), Err(VerifyError::Expired));
-        let elsewhere = berth_types::FleetId::new([9; 16]);
+        let elsewhere = roost_types::FleetId::new([9; 16]);
         assert_eq!(
             changed(&|proof| proof.fleet = elsewhere),
             Err(VerifyError::WrongFleet)

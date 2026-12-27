@@ -80,7 +80,7 @@ key_id!(InviteId, "InviteId", "i_", "^i_[a-z2-7]{26}$");
 key_id!(ObjectId, "ObjectId", "o_", "^o_[a-z2-7]{26}$");
 
 impl ObjectId {
-    /// Of what comes with berth and nobody can delete, such as the built-in roles.
+    /// Of what comes with roost and nobody can delete, such as the built-in roles.
     pub const BUILTIN: Self = Self::new([0; 16]);
     /// Of an object while somebody tries out what the change that makes it would do.
     pub const DRAFT: Self = Self::new([0xff; 16]);

@@ -18,7 +18,7 @@ uses 0.1.0-rc.2 for compatibility testing.
 
 ## Rust guest suite
 
-On ferrum the first integrated `berth-e2e` run at `6fb2fdbee` passed
+On ferrum the first integrated end-to-end run at `6fb2fdbee` passed
 41 of 42 cases. The Alpine clone booted in both backend orders. VZ and
 HVF each restored encrypted backups and disk plus EFI snapshots. Offline cloud-init, pause and resume,
 nested KVM and all four shutdown escalation cases passed. The signed
@@ -47,7 +47,7 @@ on that backend or explain why it cannot run. A launchd job runs the node.
 A separate job runs each proxy, which owns the VMM and its control sockets.
 
 * VZ supports a node-provided ARM64 kernel and initramfs. EFI needs a distinct
-  machine ABI and persistent variables. Use a Berth NVRAM volume for the latter
+  machine ABI and persistent variables. Use a Roost NVRAM volume for the latter
   so that provisioning, ownership and deletion follow the VM. Retain the VZ
   machine ID in the VM state directory. Losing either must fail a restart.
 * HVF needs an ARM QEMU binary, matching 64 MiB EDK2 code and variable
@@ -68,7 +68,7 @@ A separate job runs each proxy, which owns the VMM and its control sockets.
 | Revision or experiment | Result |
 | --- | --- |
 | `294fdb0` | The ad hoc signed helper booted ARM64 Linux 6.12.49. The user node passed serial, guest TCP, stop/start, restart, disk and identity persistence, launchd readoption and signed loopback fleet tests. |
-| Standalone EFI | One boot disk alternated QEMU/HVF, VZ, QEMU/HVF and read-only VZ. Raw and qcow2 both passed. Eight Linux boots reported EFI, serial `BERTH-EFI-ARM64` and new kernel boot IDs. The guests exchanged a file on the EFI partition. The root was a BusyBox initramfs. |
+| Standalone EFI | One boot disk alternated QEMU/HVF, VZ, QEMU/HVF and read-only VZ. Raw and qcow2 both passed. Eight Linux boots reported EFI, serial `ROOST-EFI-ARM64` and new kernel boot IDs. The guests exchanged a file on the EFI partition. The root was a BusyBox initramfs. |
 | Standalone NBD | A private Unix socket served qcow2 to VZ, including a backing chain and forced read-only attachment. Use explicit write-through. No explicit FLUSH was observed, and power-loss durability is unproven. |
 | Standalone devices | A virtio socket round trip, read-only virtiofs, balloon adjustment, in-memory pause and resume worked. Saving machine state failed with VZ error 11. |
 | Standalone HVF descriptors | QEMU 11.1.2 on `virt-11.1` with `-cpu host` booted raw and qcow2 EFI guests via three `-add-fd` sets. Inherited Unix listeners negotiated two QMP sessions, reported RESUME after cont, and delivered an interactive hvc0 through virtio-serial-pci and virtconsole. |
@@ -81,7 +81,7 @@ A separate job runs each proxy, which owns the VMM and its control sockets.
 | `7be5c2b` | Architecture review and HVF descriptor experiment above. |
 | `13f125e` | Ad hoc signed VZ helper and reproducible EFI fixture. Direct and EFI modes both booted twice. The EFI guest recovered a random value from efivarfs and a second disk with a 20-byte serial. Damaged headers, missing stores and hard links were refused. |
 | `1309ade` | The pinned backend selects `CreateVzNvram`. Private protocol 6 appends opcode 10 and retains the v5 fixture. Linux and system mode refuse the operation. The 19 protocol and 96 host-effects tests passed. Node admission passed 27 of 28 tests. Its privileged-port test assumes Linux procfs. Cross-checked Linux targets locally with Cargo and Zig. |
-| `3dc420c` | VZ lowering passed 4 tests. Proxy passed 78 tests plus two real Linux guest tests. Berth created a 128 KiB variable store, booted the read-only EFI disk twice, persisted guest variables and data and refused missing or corrupt stores. The signed fleet placed direct Linux on VZ and explicit boot order on the fake node. Both rejected x86_64 and incompatible moves. |
+| `3dc420c` | VZ lowering passed 4 tests. Proxy passed 78 tests plus two real Linux guest tests. Roost created a 128 KiB variable store, booted the read-only EFI disk twice, persisted guest variables and data and refused missing or corrupt stores. The signed fleet placed direct Linux on VZ and explicit boot order on the fake node. Both rejected x86_64 and incompatible moves. |
 | `9b54625` | Merged the reviewed Linux selection, ARM and storage work through `1a8f6b3e9`. Darwin built the node, client and proxy. The 61 QEMU backend tests, 27 node capability tests and private two-node fleet passed. |
 | `a01be01` | APFS cloned private volumes and kept the source independent. The sparse fallback and 97 host effects tests passed. |
 | `eda3253` | Bundle checks distinguish EFI alone from direct boot and validate the optional HVF program and two 64 MiB flash images. |
@@ -111,9 +111,9 @@ A separate job runs each proxy, which owns the VMM and its control sockets.
 | `02ebafe` | Shared Darwin stop-policy and exit handling passed 90 proxy tests and six real guests. HVF honored a changed grace period and an explicit stop override. |
 | `2bf2dea` | The [NoCloud fixture](macos-cloud-init.md) ran cloud-init 26.2.1 twice without a NIC. The read-only seed supplied the instance ID, hostname and user data. The second boot recovered the previous marker. |
 | `62157e5`, `739fbb8`, `4f4a218` | Merged scoped convergence, HVF EL2, backend selection and firmware constants through `cc39b2ec2`. VZ 9, QEMU 63, host 39, host effects 114 and proxy 90 tests passed. Both backend orders passed real launchd tests. |
-| `fc39bfd`, `272b7e2`, `c929d14` | Ten isolated helper tests passed. Two-CPU VZ and HVF guests retained RAM across pause and daemon reconnection. Guest reboot and Berth restart had distinct outcomes below. |
+| `fc39bfd`, `272b7e2`, `c929d14` | Ten isolated helper tests passed. Two-CPU VZ and HVF guests retained RAM across pause and daemon reconnection. Guest reboot and Roost restart had distinct outcomes below. |
 | `b6d7fb2` | Stopped APFS snapshot rollback on each backend restored the exact SHA-256 of the 1 GiB disk and the EFI store, including guest data and variables. The VM identity and serial survived. Running snapshot and restore requests were refused. |
-| `c016877` | [Nested KVM](macos-nested.md) passed through Berth on direct VZ, EFI VZ and EFI HVF with the generated inputs. The signed fleet placed or refused the request according to the helper's actual offer. |
+| `c016877` | [Nested KVM](macos-nested.md) passed through Roost on direct VZ, EFI VZ and EFI HVF with the generated inputs. The signed fleet placed or refused the request according to the helper's actual offer. |
 | `ac554d8`, `acddb81` | Local memory save probes distinguish a VZ save failure from a working non-nested HVF file restore. Neither is a managed save command. |
 | `bd13e21` | Networkless VZ with the Linux agent passed three independent TCP echoes over vsock through `vm connect`. The guest's port restriction subsequently refused the port with exit 126. |
 | `6719ab0`, `3199ea4` | Merged `fd8f85479`. The unmodified Nix client and node distribution builds passed the Mac signature and version checks. A subsequent Nix helper build enabled nesting on SDK 27 and retained a macOS 13 deployment target. |
@@ -152,10 +152,10 @@ time stayed unchanged across each switch. A fresh VZ EFI store was 128 KiB
 and an HVF store 64 MiB.
 
 The [trusted guest installer](macos-lab.md#install-a-persistent-alpine-guest) used
-`berth volume set` and an isolated direct-boot VZ installer to verify a
+`roost volume set` and an isolated direct-boot VZ installer to verify a
 zero-filled 1 GiB block device and write the 256 MiB Alpine fixture. The
 guest checked the same SHA-256 before and after the write. The host used
-Berth to attach the disk to a portable EFI VM, clone the VM and delete the
+Roost to attach the disk to a portable EFI VM, clone the VM and delete the
 source VM and volume. The clone retained serial `YMPQKESXU3GPQNVX`
 for VZ → HVF → VZ and `LUO4C7BIPMVMSQ2W` for the other order.
 Each of the six Alpine boots read the expected prior value. This route
@@ -206,7 +206,7 @@ The current signed layout results follow below.
 
 Both [launchd tests](macos-lab.md#test-both-efi-backends) matched the full
 SHA-256 of the 1 GiB disk and EFI store before starting the copy. The
-new VM had independent volumes, a fresh Berth ID and disk serial, and
+new VM had independent volumes, a fresh Roost ID and disk serial, and
 a new VZ platform identifier on VZ. Linux read the saved disk marker and
 EFI variable. The original remained unchanged. Guest files can still
 contain the original system identity and credentials. Keep the restored
@@ -255,7 +255,7 @@ backup service (40), CLI backups (22) and node library and backups (42).
 ## Guest lifecycle and memory
 
 [The supervised check](macos-lab.md#test-both-efi-backends) uses public
-`berth vm pause` and `berth vm resume` on protocol 2.1. Direct VZ,
+`roost vm pause` and `roost vm resume` on protocol 2.1. Direct VZ,
 EFI VZ and EFI HVF returned successful operations followed by a fresh
 `vm show` reporting `paused` and then `running`. Desired power stayed
 `running`. The paused condition told the user how to resume. Repeated
@@ -271,7 +271,7 @@ persisted data. On the 2.0 proxy, two rejected commands directed the user
 to stop and start the guest with the new proxy. The old guest remained
 responsive with unchanged identity and RAM.
 
-On direct VZ, EFI VZ and EFI HVF, a Berth restart produced a new incarnation.
+On direct VZ, EFI VZ and EFI HVF, a Roost restart produced a new incarnation.
 A reboot requested inside the guest changed Linux's boot ID, erased a
 RAM-only marker and kept the VMM incarnation, ABI and persisted data.
 Two CPUs were online. Host boot autostart is refused in this user mode.
@@ -367,7 +367,7 @@ All four jobs were removed. There was no activation or GUI login test.
 
 The first offline-only distribution plan lacked 18 locked crate archives
 and Swift 6.4.2. With public dependency inputs, local builds of
-`.#berth-node-dist` and `.#berth-dist` at `6719ab0` passed
+the node and client distribution packages at `6719ab0` passed
 `scripts/check-macos-dist` for 0.1.0-rc.2. All five signatures were valid
 and only the helper requested virtualization. That revision reported
 nesting off. Swift 6.4.2 propagates an SDK newer than the default stdenv
@@ -389,14 +389,14 @@ completed the return trip. The Darwin module fixture evaluated at
 
 ## Private distribution on ferrum
 
-Keep each agreed full commit under `$HOME/berth-rc2/packages/<full-commit-id>`.
+Keep each agreed full commit under `$HOME/roost-rc2/packages/<full-commit-id>`.
 The owner-only directory holds the `client`, `node`, `scan` and
 `module-check` Nix output links, the selected revision, build logs and
 signature evidence. Build from the pinned local Git revision with no
 remote builders, upload hooks or activation. The
 [package procedure](macos-lab.md#check-the-private-packages-on-ferrum)
 verifies the scan paths, code signatures, versions and runtime probe.
-The package links cover Berth. Guest disks, guest keys, ARM firmware
+The package links cover Roost. Guest disks, guest keys, ARM firmware
 and QEMU are separate inputs. The test evidence is specific to ferrum
 and does not establish macOS 13 runtime behavior or GUI session startup.
 
@@ -445,7 +445,7 @@ See the [worker limits](image-worker.md) for format and budget restrictions.
   networking and vsock disabled. Verify automatic guest agent installation
   and access from the standard Mac packages.
 * The Linux branch owns the shared API, placement and conversion logic.
-  A reset discards firmware state. The volume serial and Berth VM ID survive.
+  A reset discards firmware state. The volume serial and Roost VM ID survive.
   No result here establishes live migration or cross-architecture execution.
 * Keep exact VZ moves and restore-over blocked. The key helper must be
   available beside the running daemon and the disk helper beside the

@@ -1,13 +1,13 @@
 use std::{collections::BTreeMap, fmt::Display, str::FromStr};
 
-use berth_caps::{Cap, CapReport, CapSet, HostFacts, PlatformFacts, Rejections, Unavailability};
-use berth_lower::{
+use roost_caps::{Cap, CapReport, CapSet, HostFacts, PlatformFacts, Rejections, Unavailability};
+use roost_lower::{
     Arg, BundleProgram, ControlPlan, HostForward, LaunchPlan, LaunchProcess, Lower, LowerInput,
     NativePlan, NetProcess, ProcessRole, ReadError, SocketFile, StopHints, VmmLimits, check,
     resources,
 };
-use berth_spec::{CpuModel, FirmwareAbi, GuestAbi, PciDevice};
-use berth_types::{DeviceSlot, GiB, Mac, MiB, Millis, PciAddr, SemVer};
+use roost_spec::{CpuModel, FirmwareAbi, GuestAbi, PciDevice};
+use roost_types::{DeviceSlot, GiB, Mac, MiB, Millis, PciAddr, SemVer};
 use serde::{Deserialize, Serialize};
 
 pub struct FakeLower;
@@ -23,7 +23,7 @@ pub enum Mood {
     Adversarial { seed: u64 },
 }
 
-/// What the pretended host lacks, so that tests can see what berth does without it.
+/// What the pretended host lacks, so that tests can see what roost does without it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FakeFacts {
     pub without: CapSet,
@@ -41,7 +41,7 @@ pub struct FakePlan {
 }
 
 /// No program accepts it, so a plan of the fake can never start a VM.
-const MARKER: &str = "--berth-fake";
+const MARKER: &str = "--roost-fake";
 const MACHINE: &str = "fake-1";
 const NESTED: &str = "nested=on";
 pub(crate) const VERSION: SemVer = SemVer::new(1, 0, 0);
@@ -170,7 +170,7 @@ impl Lower for FakeLower {
             backend: Self::ID.parse().map_err(|_| ReadError(Self::ID.into()))?,
             vmm_version: VERSION,
             host: host.clone(),
-            limits: berth_caps::Limits {
+            limits: roost_caps::Limits {
                 max_vcpus: host.cpu.threads,
                 max_memory: host.memory,
                 max_disks: 16,
@@ -334,7 +334,7 @@ const FIRMWARE: FirmwareAbi = FirmwareAbi {
     vars_size: 512 << 10,
 };
 
-pub(crate) fn machine() -> berth_types::MachineType {
+pub(crate) fn machine() -> roost_types::MachineType {
     MACHINE
         .parse()
         .unwrap_or_else(|_| panic!("{MACHINE} is not a machine type"))

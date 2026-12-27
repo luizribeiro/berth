@@ -6,22 +6,22 @@ use std::{
     time::{Duration, Instant},
 };
 
-use berth_api::{
+use roost_api::{
     CreateVm, Method, NodeSpec, PlanRequest, Problem, ProblemCode, PutRequest, VmCreated,
 };
-use berth_auth::{
+use roost_auth::{
     AccessRequest, AclSpec, CONVERGER, Ceilings, ChannelPrincipal, GrantResolved, GrantSpec,
     GuestExposure, Lease, NodeCeiling, NodeRef, OwnerChain, PolicyKind, PolicyObject, PolicySpec,
     Principal, Privilege, RequestTarget, RoleSpec, ScopePath, Signed, Subject, Target, Use,
     UserSpec, UserVia, WorkloadId, authorize,
 };
-use berth_fleet_core::{
+use roost_fleet_core::{
     CallerEvidence, ImageFacts, QUOTE_DEADLINE, REPLY_DEADLINE, RESERVATION_TTL, RejectedNode,
     RosterOp,
 };
-use berth_service::{Ask, Clock as _, Needs, SystemClock, WriteOptions, settings};
-use berth_spec::PlacementTarget;
-use berth_types::{
+use roost_service::{Ask, Clock as _, Needs, SystemClock, WriteOptions, settings};
+use roost_spec::PlacementTarget;
+use roost_types::{
     GiB, ImageFormat, Incarnation, Labels, LeaseId, Manager, MiB, Millis, Name, NodeId,
     ReservationId, Sha256, UnixMillis, VmId, VmRef,
 };
@@ -88,7 +88,7 @@ async fn shape(world: &World, at: usize, role: &str, pool: Option<&str>, explici
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_vm_goes_where_the_most_is_free() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     with_memory(&world, &[1100, 1100, 65536]);
     let created = world.create(0, &vm("web", 1024)).await.unwrap();
     assert_eq!(place_of(&created), world.nodes[2].id());
@@ -100,7 +100,7 @@ async fn a_vm_goes_where_the_most_is_free() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn constraints_come_before_free_memory() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     with_memory(&world, &[1100, 32768, 65536]);
     shape(&world, 1, "build", Some("lab"), false).await;
     shape(&world, 2, "build", None, true).await;
@@ -121,18 +121,18 @@ async fn constraints_come_before_free_memory() {
     assert_eq!(place_of(&world.create(2, &create).await.unwrap()), middle);
 
     create = vm("not-there", 1024);
-    create.spec.placement.require.not_on = [name("berth-2")].into();
+    create.spec.placement.require.not_on = [name("roost-2")].into();
     assert_eq!(place_of(&world.create(0, &create).await.unwrap()), small);
 
     create = vm("named", 1024);
-    create.spec.placement.target = PlacementTarget::Node(name("berth-3"));
+    create.spec.placement.target = PlacementTarget::Node(name("roost-3"));
     assert_eq!(place_of(&world.create(0, &create).await.unwrap()), large);
 
     create = vm("nowhere", 1024);
     create.spec.placement.target = PlacementTarget::Pool(name("other"));
     let refused = world.create(0, &create).await.unwrap_err();
     assert_eq!(refused.code, ProblemCode::NoCapacity);
-    assert!(refused.detail.contains("berth-2"), "{refused:?}");
+    assert!(refused.detail.contains("roost-2"), "{refused:?}");
 }
 
 fn has_image(node: &TestNode, called: &str, content: &[u8]) -> Sha256 {
@@ -159,7 +159,7 @@ fn from_image(image: &str) -> CreateVm {
 /// Whoever is asked, an image is where it was pulled to.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_vm_goes_to_a_node_that_knows_the_name_of_its_image() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     with_memory(&world, &[65536, 4096, 65536]);
     let [first, second, third] = [0, 1, 2].map(|at| &world.nodes[at]);
     let debian = has_image(second, "debian", b"trixie");
@@ -182,17 +182,17 @@ async fn a_vm_goes_to_a_node_that_knows_the_name_of_its_image() {
     assert_eq!(world.plan(1, &from_image("debian")).await.unwrap().len(), 3);
 
     let mut elsewhere = from_image("debian");
-    elsewhere.spec.placement.target = PlacementTarget::Node(name("berth-3"));
+    elsewhere.spec.placement.target = PlacementTarget::Node(name("roost-3"));
     let refused = world.plan(0, &elsewhere).await.unwrap_err();
     assert_eq!(refused.code, ProblemCode::NotFound);
     let hint = refused.hint.unwrap();
-    assert!(hint.contains("--via berth-2"), "{hint}");
+    assert!(hint.contains("--via roost-2"), "{hint}");
     // Nobody trusts that node with what runs on others.
     shape(&world, 1, "lab", None, true).await;
     world.agree().await;
     let refused = world.plan(0, &elsewhere).await.unwrap_err();
     let hint = refused.hint.unwrap();
-    assert!(!hint.contains("berth-2"), "{hint}");
+    assert!(!hint.contains("roost-2"), "{hint}");
     shape(&world, 1, "lab", None, false).await;
     world.agree().await;
 
@@ -207,14 +207,14 @@ async fn a_vm_goes_to_a_node_that_knows_the_name_of_its_image() {
 /// Otherwise one node of the fleet could choose what runs on all others.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_a_node_calls_an_image_counts_on_that_node_alone() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     let [_, good, hostile] = [0, 1, 2].map(|at| &world.nodes[at]);
     has_image(hostile, "debian", b"evil");
     assert_eq!(world.plan(0, &from_image("debian")).await.unwrap(), [2]);
     has_image(good, "debian", b"trixie");
     let refused = world.plan(0, &from_image("debian")).await.unwrap_err();
     assert_eq!(refused.code, ProblemCode::Conflict);
-    for node in ["berth-2", "berth-3"] {
+    for node in ["roost-2", "roost-3"] {
         assert!(refused.detail.contains(node), "{refused:?}");
     }
 
@@ -228,8 +228,8 @@ async fn what_a_node_calls_an_image_counts_on_that_node_alone() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_node_with_a_later_berth_still_takes_what_others_understand() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+async fn a_node_with_a_later_roost_still_takes_what_others_understand() {
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     with_memory(&world, &[256, 65536]);
     world.nodes[1].fake.state().speaks = Some(|facts| {
         facts["version"] = json!("9.0.0");
@@ -253,7 +253,7 @@ async fn a_node_with_a_later_berth_still_takes_what_others_understand() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_that_nobody_understands_gets_no_vm_and_stays_in_the_fleet() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     with_memory(&world, &[256, 65536]);
     let far = &world.nodes[1];
     let fleet = &world.nodes[0].fleet.fleet;
@@ -276,7 +276,7 @@ async fn a_node_that_nobody_understands_gets_no_vm_and_stays_in_the_fleet() {
     });
     let refused = world.create(0, &vm("two", 1024)).await.unwrap_err();
     assert_eq!(refused.code, ProblemCode::NoCapacity);
-    let why = "berth-2: runs berth 9.0.0, and this release of berth cannot read";
+    let why = "roost-2: runs roost 9.0.0, and this release of roost cannot read";
     assert!(refused.detail.contains(why), "{refused:?}");
     let heard = heard().await;
     assert!(heard.online, "{heard:?}");
@@ -285,7 +285,7 @@ async fn a_node_that_nobody_understands_gets_no_vm_and_stays_in_the_fleet() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_repeated_create_finds_the_vm_of_the_first() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     with_memory(&world, &[1024, 8192]);
     let create = vm("web", 1024);
     let first = world.create(0, &create).await.unwrap();
@@ -312,7 +312,7 @@ async fn a_repeated_create_finds_the_vm_of_the_first() {
 /// The answer may have been lost, and then only the same request can say what became of it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_repeated_create_finds_its_vm_also_if_a_limit_came_since() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     with_memory(&world, &[256, 8192, 256]);
     let mut create = vm("web", 1024);
     let first = world.create(0, &create).await.unwrap();
@@ -351,12 +351,12 @@ async fn a_repeated_create_finds_its_vm_also_if_a_limit_came_since() {
     world.nodes[1].power_off();
     let refused = world.create(0, &create).await.unwrap_err();
     assert_eq!(refused.code, ProblemCode::Unprocessable, "{refused:?}");
-    assert!(refused.hint.unwrap().contains("berth-2"));
+    assert!(refused.hint.unwrap().contains("roost-2"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_repeated_create_goes_only_where_the_vm_is() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     with_memory(&world, &[256, 2048, 256]);
     let create = vm("web", 1500);
     assert_eq!(world.plan(0, &create).await.unwrap(), [1]);
@@ -375,10 +375,10 @@ async fn a_repeated_create_goes_only_where_the_vm_is() {
     let elsewhere = world.create_on(2, &create, &[0, 2]).await.unwrap_err();
     assert_eq!(elsewhere.code, ProblemCode::AlreadyExists);
     let mut other = create.clone();
-    other.spec.placement.require.not_on = [name("berth-2")].into();
+    other.spec.placement.require.not_on = [name("roost-2")].into();
     let refused = world.plan(0, &other).await.unwrap_err();
     assert_eq!(refused.code, ProblemCode::AlreadyExists);
-    assert!(refused.detail.contains("berth-2"), "{refused:?}");
+    assert!(refused.detail.contains("roost-2"), "{refused:?}");
     assert_eq!(holders(&world, create.id.unwrap()), [place_of(&first)]);
 
     // Nobody can say whether the VM is there, also if this node has not reached that one for long:
@@ -392,7 +392,7 @@ async fn a_repeated_create_goes_only_where_the_vm_is() {
         create.id = Some(id);
         let unknown = world.plan(2, &create).await.unwrap_err();
         assert_eq!(unknown.code, ProblemCode::OutcomeUnknown);
-        assert!(unknown.detail.contains("berth-2"), "{unknown:?}");
+        assert!(unknown.detail.contains("roost-2"), "{unknown:?}");
     }
     let mut new = vm("db", 1500);
     let id = new.id.take();
@@ -405,7 +405,7 @@ async fn a_repeated_create_goes_only_where_the_vm_is() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_deleted_vm_does_not_come_back_with_a_repeated_create() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     with_memory(&world, &[256, 8192]);
     let create = vm("web", 1024);
     world.create(0, &create).await.unwrap();
@@ -444,14 +444,14 @@ async fn a_deleted_vm_does_not_come_back_with_a_repeated_create() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_name_is_taken_on_all_nodes() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     with_memory(&world, &[8192, 8192, 8192]);
     world.create_on(0, &vm("web", 1024), &[1]).await.unwrap();
     for (at, on) in [(0, 0), (1, 2), (2, 2)] {
         let second = world.create_on(at, &vm("web", 1024), &[on]).await;
         let second = second.unwrap_err();
         assert_eq!(second.code, ProblemCode::AlreadyExists);
-        assert!(second.detail.contains("berth-2"), "{second:?}");
+        assert!(second.detail.contains("roost-2"), "{second:?}");
     }
     make_project(&world, "other").await;
     let mut elsewhere = vm("web", 1024);
@@ -465,7 +465,7 @@ async fn a_name_is_taken_on_all_nodes() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_that_dies_after_it_reserved_is_replaced() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     with_memory(&world, &[256, 1100, 65536]);
     world.nodes[2].die_at("/v1/node/reserve", Dies::After);
     let create = vm("web", 1024);
@@ -478,7 +478,7 @@ async fn a_node_that_dies_after_it_reserved_is_replaced() {
 /// Whoever was killed says goodbye to nobody, so its old connections look alive.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_that_comes_back_is_asked_again_what_it_did_not_hear() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     with_memory(&world, &[256, 1100, 65536]);
     let killed = &world.nodes[2];
     let comes_back = async || {
@@ -493,7 +493,7 @@ async fn a_node_that_comes_back_is_asked_again_what_it_did_not_hear() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_whose_clock_is_ahead_is_waited_for_after_its_start() {
-    let mut world = World::fleet(&["berth-1", "berth-2"]).await;
+    let mut world = World::fleet(&["roost-1", "roost-2"]).await;
     with_memory(&world, &[256, 65536]);
     let ahead = SystemClock::default().now().after(Millis(1_000));
     *world.nodes[1].started.lock().unwrap() = ahead;
@@ -524,7 +524,7 @@ async fn a_node_whose_clock_is_ahead_is_waited_for_after_its_start() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_lost_commit_never_makes_two_vms() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     with_memory(&world, &[256, 1100, 65536]);
     for (called, dies) in [("before", Dies::Before), ("after", Dies::After)] {
         world.nodes[2].die_at("/v1/node/commit", dies);
@@ -532,7 +532,7 @@ async fn a_lost_commit_never_makes_two_vms() {
         let id = create.id.unwrap();
         let unknown = world.create(0, &create).await.unwrap_err();
         assert_eq!(unknown.code, ProblemCode::OutcomeUnknown);
-        assert!(unknown.hint.unwrap().ends_with("the same node, berth-1"));
+        assert!(unknown.hint.unwrap().ends_with("the same node, roost-1"));
         // The node is still away, and nobody else may be asked instead.
         let unknown = world.create(0, &create).await.unwrap_err();
         assert_eq!(unknown.code, ProblemCode::OutcomeUnknown);
@@ -559,7 +559,7 @@ async fn a_lost_commit_never_makes_two_vms() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_that_dies_of_a_commit_and_comes_back_leaves_no_riddle() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     with_memory(&world, &[256, 1100, 65536]);
     let dying = &world.nodes[2];
     for (called, dies, on) in [("before", Dies::Before, 1), ("after", Dies::After, 2)] {
@@ -598,7 +598,7 @@ async fn a_node_that_dies_of_a_commit_and_comes_back_leaves_no_riddle() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_create_that_failed_says_why_although_its_vm_is_gone() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     with_memory(&world, &[256, 8192]);
     let node = &world.nodes[1];
     // With the last two, a node also refuses to talk of a VM at all.
@@ -637,7 +637,7 @@ async fn a_create_that_failed_says_why_although_its_vm_is_gone() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn whoever_is_not_told_why_a_create_failed_hears_how_to_find_out() {
-    let mut world = World::fleet(&["berth-1", "berth-2"]).await;
+    let mut world = World::fleet(&["roost-1", "roost-2"]).await;
     with_memory(&world, &[256, 8192]);
     let create = vm("web", 1024);
     world.create(0, &create).await.unwrap();
@@ -661,7 +661,7 @@ async fn whoever_is_not_told_why_a_create_failed_hears_how_to_find_out() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn whoever_may_only_create_hears_why_that_failed() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     let bob = maker(&world).await;
     let (home, other) = (&world.nodes[0], &world.nodes[1]);
     let why = || Problem::new(ProblemCode::Conflict, "the image does not fit");
@@ -707,7 +707,7 @@ async fn whoever_may_only_create_hears_why_that_failed() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_slow_look_at_an_old_commit_does_not_undo_a_new_one() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     with_memory(&world, &[256, 1100, 65536]);
     world.nodes[2].die_at("/v1/node/commit", Dies::Before);
     let create = vm("web", 1024);
@@ -735,7 +735,7 @@ async fn a_slow_look_at_an_old_commit_does_not_undo_a_new_one() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_silent_node_holds_up_a_create_only_until_the_deadline() {
-    let mut world = World::fleet(&["berth-1", "berth-2"]).await;
+    let mut world = World::fleet(&["roost-1", "roost-2"]).await;
     world.quote_deadline = QUOTE_DEADLINE;
     world.restart(0).await.unwrap();
     with_memory(&world, &[1100, 65536]);
@@ -753,7 +753,7 @@ async fn a_silent_node_holds_up_a_create_only_until_the_deadline() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_that_is_far_away_gets_the_vm_that_only_it_can_take() {
-    let mut world = World::fleet(&["berth-1", "berth-2"]).await;
+    let mut world = World::fleet(&["roost-1", "roost-2"]).await;
     world.quote_deadline = Millis(50);
     world.restart(0).await.unwrap();
     with_memory(&world, &[100, 65536]);
@@ -777,7 +777,7 @@ async fn a_node_that_is_far_away_gets_the_vm_that_only_it_can_take() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_that_is_slow_to_look_at_itself_still_hears_the_others() {
-    let mut world = World::fleet(&["berth-1", "berth-2"]).await;
+    let mut world = World::fleet(&["roost-1", "roost-2"]).await;
     world.quote_deadline = Millis(400);
     world.restart(0).await.unwrap();
     with_memory(&world, &[65536, 65536]);
@@ -789,7 +789,7 @@ async fn a_node_that_is_slow_to_look_at_itself_still_hears_the_others() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reservation_that_cannot_go_back_ends_no_create() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     with_memory(&world, &[65536, 1100]);
     let [own, other] = [0, 1].map(|at| world.nodes[at].fake.clone());
     let late = Duration::from_millis(REPLY_DEADLINE.0 + 500);
@@ -804,7 +804,7 @@ async fn a_reservation_that_cannot_go_back_ends_no_create() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_with_the_wrong_backend_is_passed_over() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     with_memory(&world, &[65536, 1100]);
     world.nodes[0].fake.state().broken = Some(("reserve", ProblemCode::Unsupported));
     let created = world.create(1, &vm("web", 1024)).await.unwrap();
@@ -813,7 +813,7 @@ async fn a_node_with_the_wrong_backend_is_passed_over() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn two_nodes_that_want_the_last_slot_do_not_both_get_it() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     with_memory(&world, &[256, 256, 1024]);
     let (one, other) = (vm("one", 1024), vm("other", 1024));
     let both = tokio::join!(world.create(0, &one), world.create(1, &other));
@@ -829,7 +829,7 @@ async fn two_nodes_that_want_the_last_slot_do_not_both_get_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_manager_gets_its_vm_again_and_nobody_elses() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     with_memory(&world, &[1024, 65536]);
     let first = world
         .create_managed(0, &vm("web", 1024), Some("tofu"))
@@ -863,7 +863,7 @@ async fn a_manager_gets_its_vm_again_and_nobody_elses() {
 /// Both have a service that is called nix.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_name_that_two_nodes_declare_belongs_to_the_first() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     let nix = |at: usize| Manager::on(name(CONVERGER), world.nodes[at].id());
     let create = async |by: &Manager| {
         let manager = by.to_string();
@@ -880,7 +880,7 @@ async fn a_name_that_two_nodes_declare_belongs_to_the_first() {
 /// A VM can outlive its project on a node that was removed for a while.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_manager_gets_a_new_vm_in_the_next_project_of_that_name() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     let declared = || CreateVm {
         project: name("lab"),
         ..vm("web", 1024)
@@ -904,7 +904,7 @@ async fn a_manager_gets_a_new_vm_in_the_next_project_of_that_name() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_managed_vm_is_not_made_twice_when_its_node_is_away() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     with_memory(&world, &[1100, 65536]);
     let first = world
         .create_managed(0, &vm("web", 1024), Some("tofu"))
@@ -924,17 +924,17 @@ async fn a_managed_vm_is_not_made_twice_when_its_node_is_away() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reservation_goes_back_after_a_restart() {
-    let mut world = World::fleet(&["berth-1", "berth-2"]).await;
+    let mut world = World::fleet(&["roost-1", "roost-2"]).await;
     let reservation = ReservationId::new(UnixMillis(5), [5; 10]);
     let abort = AbortRecord {
         reservation,
         vm: VmId::new(UnixMillis(5), [5; 10]),
         node: world.nodes[1].id(),
-        lapses_at: berth_service::Clock::now(&*world.clock).after(RESERVATION_TTL),
+        lapses_at: roost_service::Clock::now(&*world.clock).after(RESERVATION_TTL),
     };
     let store = world.nodes[0].deps.store.clone();
     store
-        .write(move |tx| tx.put(&abort, berth_store::Expect::Any))
+        .write(move |tx| tx.put(&abort, roost_store::Expect::Any))
         .await
         .unwrap();
     world.restart(0).await.unwrap();
@@ -951,7 +951,7 @@ async fn a_reservation_goes_back_after_a_restart() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plan_says_why_a_node_was_not_chosen() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     with_memory(&world, &[256, 8192, 8192]);
     world.nodes[2].power_off();
     let node = &world.nodes[0];
@@ -972,7 +972,7 @@ async fn a_plan_says_why_a_node_was_not_chosen() {
         .iter()
         .map(|RejectedNode { name, .. }| name.as_str())
         .collect();
-    assert_eq!(rejected, ["berth-1", "berth-3"].into());
+    assert_eq!(rejected, ["roost-1", "roost-3"].into());
 }
 
 /// Bob, who may create VMs and look at none, at the first node.
@@ -983,7 +983,7 @@ async fn maker(world: &World) -> Principal {
         submit(home, RosterOp::PutPolicy(Box::new(object)))
     };
     let bob = UserSpec {
-        local_uids: [(name("berth-1"), 1000)].into(),
+        local_uids: [(name("roost-1"), 1000)].into(),
         ..UserSpec::default()
     };
     put("bob", PolicySpec::User(bob)).await.unwrap();
@@ -1011,7 +1011,7 @@ async fn maker(world: &World) -> Principal {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_vm_is_near_another_only_for_whoever_may_see_that() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     with_memory(&world, &[8192, 8192]);
     let home = &world.nodes[0];
     world.nodes[1].fake.run(&vm("db", 1), &World::alice());
@@ -1181,7 +1181,7 @@ async fn create_with(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_guest_uses_up_its_lease_or_gives_it_back() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     with_memory(&world, &[256, 65536]);
     let who = parent(&world).await;
     let create = vm("child", 1024);
@@ -1208,7 +1208,7 @@ async fn a_guest_uses_up_its_lease_or_gives_it_back() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_home_node_hears_of_a_child_whose_answer_was_lost() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     with_memory(&world, &[256, 65536]);
     let who = parent(&world).await;
     let mut children = Vec::new();

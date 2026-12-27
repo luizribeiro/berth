@@ -6,7 +6,7 @@ use std::{
     ops::{ControlFlow, Deref},
 };
 
-use berth_types::{
+use roost_types::{
     AgentDefaults, AgentInstall, AgentLimits, Autostart, CutBy, FieldOrigin, GiB, MiB, Name,
     OnExpire, Origins, PerNodeLimits, Reach, SettingLimits, SettingOrigin, StopDefaults,
     USUAL_CPU_WEIGHT, VmDefaults, VmLimits,
@@ -24,7 +24,7 @@ use crate::{
 pub mod built_in {
     use std::collections::BTreeMap;
 
-    use berth_types::{AgentInstall, MiB, Name, OnExpire, Reach};
+    use roost_types::{AgentInstall, MiB, Name, OnExpire, Reach};
 
     use super::Asker;
     use crate::{CpuModel, NicSpec, RunStrategy};
@@ -107,7 +107,7 @@ impl<'de> Deserialize<'de> for CompleteSpec {
 }
 
 impl CompleteSpec {
-    /// Fills in only what berth itself would, and checks nothing. Whoever decides about a VM needs
+    /// Fills in only what roost itself would, and checks nothing. Whoever decides about a VM needs
     /// the settings of its fleet as well, so there is none of this outside of tests.
     #[cfg(any(test, feature = "testing"))]
     pub fn built_in(spec: VmSpec) -> Self {
@@ -190,7 +190,7 @@ impl CompleteSpec {
         self.0.nics.as_ref().unwrap_or(NONE)
     }
 
-    /// Whether berth puts its agent into the guest, if the guest can take it.
+    /// Whether roost puts its agent into the guest, if the guest can take it.
     pub fn installs_agent(&self) -> bool {
         self.0.agent.install.unwrap_or(built_in::AGENT_INSTALL) == AgentInstall::On
     }
@@ -570,7 +570,7 @@ pub(crate) fn each_field<E: EachField>(each: &mut E) -> ControlFlow<E::Break> {
 }
 
 pub mod path {
-    use berth_types::Name;
+    use roost_types::Name;
 
     pub fn reach(nic: &Name) -> String {
         format!("nics.{nic}.reach")
@@ -831,7 +831,7 @@ pub(crate) fn fill(
 ) -> Completed {
     let portable = spec.portable_arm64();
     if portable {
-        spec.arch.get_or_insert(berth_types::Arch::Aarch64);
+        spec.arch.get_or_insert(roost_types::Arch::Aarch64);
     }
     let VmSpec {
         cpu:

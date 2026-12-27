@@ -5,22 +5,22 @@ use std::{
     sync::Arc,
 };
 
-use berth_api::{
+use roost_api::{
     BackupAccess, BackupVm, DesiredPower, Operation, Problem, ProblemCode, RestoreBackup,
     StopReason, VmCreated,
 };
-use berth_auth::{OwnerChain, Permit, Privilege, ScopePath};
-use berth_backup_core::{BackedUpVm, EfiStore, stamp};
-use berth_fleet_core::unsuitable;
-use berth_ops::{Define, Errand, OwnVolume, Pause, VmOp};
-use berth_service::{
+use roost_auth::{OwnerChain, Permit, Privilege, ScopePath};
+use roost_backup_core::{BackedUpVm, EfiStore, stamp};
+use roost_fleet_core::unsuitable;
+use roost_ops::{Define, Errand, OwnVolume, Pause, VmOp};
+use roost_service::{
     About, Backend, DiskToTake, FillVolumes, KeptVolume, TakeBackup, WantedBackup,
     projects::{hear_of_project, project_named},
     settings,
 };
-use berth_spec::{Asker, DiskSource, FirmwareKind, GuestIdentity, PlacementTarget, mint_copy};
-use berth_store::{Expect, StoreError};
-use berth_types::{Arch, BackupId, Blake3, GiB, HowTaken, Millis, Name, StorageCapability, VmId};
+use roost_spec::{Asker, DiskSource, FirmwareKind, GuestIdentity, PlacementTarget, mint_copy};
+use roost_store::{Expect, StoreError};
+use roost_types::{Arch, BackupId, Blake3, GiB, HowTaken, Millis, Name, StorageCapability, VmId};
 
 use crate::{
     Node,
@@ -52,7 +52,7 @@ fn mac_archive(backends: &[Backend], helpers: bool) -> Result<bool, Problem> {
     {
         return Err(Problem::new(
             ProblemCode::NotImplemented,
-            "macOS backup requires both archive helpers beside berthd and the pinned VMM proxy",
+            "macOS backup requires both archive helpers beside roostd and the pinned VMM proxy",
         ));
     }
     Ok(true)
@@ -757,12 +757,12 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use berth_types::{ARM_VIRT_FLASH_BANK_BYTES, VZ_EFI_VARIABLE_STORE_BYTES};
+    use roost_types::{ARM_VIRT_FLASH_BANK_BYTES, VZ_EFI_VARIABLE_STORE_BYTES};
 
     #[test]
     fn mac_backup_needs_an_independent_disk_even_when_the_spec_names_an_image() {
-        use berth_spec::ImageRef;
-        use berth_types::{Sha256, UnixMillis, VolumeId};
+        use roost_spec::ImageRef;
+        use roost_types::{Sha256, UnixMillis, VolumeId};
 
         use crate::records::Base;
 

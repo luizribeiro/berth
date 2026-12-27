@@ -4,7 +4,7 @@
 { nixpkgs, guestModule }:
 {
   system,
-  name ? "berth-guest",
+  name ? "roost-guest",
   modules ? [ ],
 }:
 let

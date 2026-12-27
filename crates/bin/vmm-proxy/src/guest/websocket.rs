@@ -1,7 +1,7 @@
 //! The frames that a guest sends after an upgrade. Their headers are checked here, and their payload
 //! is passed on.
 
-use berth_api::MAX_MESSAGE;
+use roost_api::MAX_MESSAGE;
 
 /// RFC 6455, section 5.5.
 const MAX_CONTROL: u64 = 125;

@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 //! The launcher as systemd would start it, with a script in the place of every program. It runs as
-//! the user: `berth-conformance` starts it as root, to see it change its account.
+//! the user: `roost-conformance` starts it as root, to see it change its account.
 
 use std::{
     collections::BTreeMap,
@@ -13,17 +13,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use berth_hostfx::{
+use roost_hostfx::{
     Bundle, Executor, MemoryUnits, Paths, StartRecord, find_volume, hold_down, lock_vm,
     prepare_user, read_start,
 };
-use berth_privd_proto::{
+use roost_privd_proto::{
     ArchiveJob, ArchiveKind, Arg, BundleProgram, CoreRequest, HostForward, HostMode, HostRequest,
     LAUNCH_VERSION, LaunchLimits, LaunchProcess, LaunchResource, LaunchResourceKind, LaunchStop,
     NetProcess, PoolId, ProcessRole, RenderedLaunch, SidecarRole, SlotName, SocketFile,
     StorageRequest, VolumeFormat, VolumeOp,
 };
-use berth_types::{
+use roost_types::{
     Blake3, Generation, GiB, Mac, MiB, Millis, Name, OperationId, Protocol, Reach, UnixMillis,
     VmId, VolumeId,
 };
@@ -84,7 +84,7 @@ fn lit(text: &str) -> Arg {
 impl Host {
     fn new() -> Self {
         let dir = tempfile::Builder::new()
-            .prefix("berth-test-")
+            .prefix("roost-test-")
             .tempdir()
             .unwrap();
         let env: BTreeMap<String, String> = [("XDG_STATE_HOME", "s"), ("XDG_RUNTIME_DIR", "r")]
@@ -210,7 +210,7 @@ impl Host {
     }
 
     fn launcher(&self, role: &str) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_berth-launch"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_roost-launch"));
         command
             .args(["--role", role, &VM.to_string()])
             .env_clear()
@@ -364,13 +364,13 @@ fn the_disk_of_another_vm_is_refused() {
     host.ask(CoreRequest::AllocateUid { vm: stranger });
     host.create_disk(other, stranger);
     host.apply();
-    // A launch file that berth would not have written.
+    // A launch file that roost would not have written.
     host.launch.resources[2].kind = disk(other);
     host.overwrite();
     host.fails("vmm", REFUSED, "does not belong to this VM");
 }
 
-/// Somebody may start the unit by hand just when berth has seen that the VM is down.
+/// Somebody may start the unit by hand just when roost has seen that the VM is down.
 #[test]
 fn a_disk_that_changes_hands_during_the_start_is_not_opened() {
     let host = Host::new();
@@ -511,7 +511,7 @@ fn the_network_serves_the_forwards_of_the_launch_file() {
 }
 
 #[test]
-fn the_proxy_learns_the_vm_and_where_berth_is() {
+fn the_proxy_learns_the_vm_and_where_roost_is() {
     let host = Host::new();
     host.apply();
     host.succeeds("proxy");
@@ -530,10 +530,10 @@ fn the_proxy_learns_the_vm_and_where_berth_is() {
 
 /// Runs in a directory of its own, because the launcher takes the program that is beside it.
 fn archive(host: &Host, role: &str) -> Output {
-    let launcher = host.dir.path().join("berth-launch");
+    let launcher = host.dir.path().join("roost-launch");
     if !launcher.exists() {
-        fs::copy(env!("CARGO_BIN_EXE_berth-launch"), &launcher).unwrap();
-        stub(&host.dir.path().join("berth-archive"));
+        fs::copy(env!("CARGO_BIN_EXE_roost-launch"), &launcher).unwrap();
+        stub(&host.dir.path().join("roost-archive"));
     }
     let mut command = Command::new(launcher);
     command
@@ -561,7 +561,7 @@ fn a_backup_gets_the_disks_and_nothing_else() {
     host.ask(job(ArchiveKind::Read, &[*DISK, *NVRAM]));
     let output = archive(&host, "backup");
     assert!(output.status.success(), "{output:?}");
-    let seen = host.seen("berth-archive");
+    let seen = host.seen("roost-archive");
     let private = host.paths().vm_private(&VM).display().to_string();
     let qemu = host.dir.path().join("qemu").display().to_string();
     assert_eq!(seen.all("arg "), ["read", &private, &qemu, "raw", "raw"]);
@@ -582,7 +582,7 @@ fn a_backup_gets_the_disks_and_nothing_else() {
     assert_eq!(output.status.code(), REFUSED, "{output:?}");
 }
 
-/// A disk may have changed hands since berthd asked, and the launcher runs as root.
+/// A disk may have changed hands since roostd asked, and the launcher runs as root.
 #[test]
 fn a_backup_never_reads_the_disk_of_another_vm() {
     let host = Host::new();
@@ -594,7 +594,7 @@ fn a_backup_never_reads_the_disk_of_another_vm() {
     fs::write(&record, text.replace(&VM.to_string(), &stranger)).unwrap();
     let output = archive(&host, "backup");
     assert_eq!(output.status.code(), REFUSED, "{output:?}");
-    assert!(!host.seen_file("berth-archive").exists());
+    assert!(!host.seen_file("roost-archive").exists());
 }
 
 #[test]

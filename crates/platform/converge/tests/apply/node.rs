@@ -10,26 +10,26 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{
-    AgentStatus, BackupKeySpec, ImageSpec, ImportQuery, NodeSettings, NodeSpec, Problem,
-    ProblemCode, PutQuery, RelaySpec, StoragePoolSpec, VolumeSpec,
-};
-use berth_auth::{
-    AclSpec, Creator, DeviceSpec, FleetSettings, GrantResolved, GrantSpec, GroupSpec, NodeFacts,
-    Policy, PolicyKind, PolicyObject, PolicySpec, Principal, ProjectSpec, RoleSpec, SignerId,
-    SoftwareKey, TokenSpec, UserSpec, manager_meant,
-};
-use berth_client::{Client, ConnectOptions, Context, KeyKind, KeyRef, RequestSigner};
-use berth_fleet_core::NodeAddr;
-use berth_spec::VmSpec;
-use berth_transport::{MemoryTransport, ServerLimits, serve};
-use berth_types::{
-    FleetId, Labels, Manager, Name, NodeId, ObjectId, Sha256, UnixMillis, VmId, VolumeId,
-};
 use bytes::Bytes;
 use http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use hyper::{body::Incoming, service::service_fn};
+use roost_api::{
+    AgentStatus, BackupKeySpec, ImageSpec, ImportQuery, NodeSettings, NodeSpec, Problem,
+    ProblemCode, PutQuery, RelaySpec, StoragePoolSpec, VolumeSpec,
+};
+use roost_auth::{
+    AclSpec, Creator, DeviceSpec, FleetSettings, GrantResolved, GrantSpec, GroupSpec, NodeFacts,
+    Policy, PolicyKind, PolicyObject, PolicySpec, Principal, ProjectSpec, RoleSpec, SignerId,
+    SoftwareKey, TokenSpec, UserSpec, manager_meant,
+};
+use roost_client::{Client, ConnectOptions, Context, KeyKind, KeyRef, RequestSigner};
+use roost_fleet_core::NodeAddr;
+use roost_spec::VmSpec;
+use roost_transport::{MemoryTransport, ServerLimits, serve};
+use roost_types::{
+    FleetId, Labels, Manager, Name, NodeId, ObjectId, Sha256, UnixMillis, VmId, VolumeId,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tokio::time::Instant;
@@ -247,7 +247,7 @@ async fn handle(
     let call = Call {
         path: head.uri.path().to_owned(),
         query: head.uri.query().unwrap_or_default().to_owned(),
-        manager: header("berth-manager").map(|manager| meant(&manager, head.uri.path())),
+        manager: header("roost-manager").map(|manager| meant(&manager, head.uri.path())),
         if_match: header("if-match"),
         body: body.collect().await.unwrap().to_bytes(),
         method: head.method,
@@ -382,7 +382,7 @@ impl State {
     }
 
     fn head(&self) -> Value {
-        json!({ "epoch": 1, "seq": 1, "head": berth_types::Blake3::of(b"") })
+        json!({ "epoch": 1, "seq": 1, "head": roost_types::Blake3::of(b"") })
     }
 
     fn fleet(&self) -> Value {
@@ -402,7 +402,7 @@ impl State {
         let runs = begun.is_some() || self.ends.is_some_and(|ends| Instant::now() < ends);
         let failed = !runs && self.failing_operations;
         json!({
-            "id": berth_types::OperationId::new(UnixMillis(0), [1; 10]),
+            "id": roost_types::OperationId::new(UnixMillis(0), [1; 10]),
             "node": id(1),
             "vm": null,
             "kind": begun.unwrap_or("create"),
@@ -772,7 +772,7 @@ fn status(kind: &str, spec: &Value) -> Value {
             "importedAt": 0, "usedBy": [],
         }),
         "volume" => json!({
-            "id": berth_types::VolumeId::new(UnixMillis(0), [1; 10]),
+            "id": roost_types::VolumeId::new(UnixMillis(0), [1; 10]),
             "node": id(1), "attachedTo": null, "allocated": 0,
         }),
         "storagePool" => json!({ "node": id(1), "total": 0, "used": 0, "free": 0 }),

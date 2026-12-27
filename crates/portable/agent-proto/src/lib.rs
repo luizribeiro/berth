@@ -5,7 +5,7 @@ mod frame;
 mod key;
 mod message;
 
-pub use berth_types::{
+pub use roost_types::{
     AgentHello, ExecRequest, GuestMetadata, GuestReport, NicReport, PtySize, StreamControl,
 };
 
@@ -26,5 +26,5 @@ pub const AGENT_STREAM_PORT: u32 = 1001;
 /// [`ApiKey`].
 pub const GUEST_API_PORT: u32 = 1083;
 
-/// The socket inside the guest that `berth` talks to.
-pub const GUEST_API_SOCKET: &str = "/run/berth-guest/api.sock";
+/// The socket inside the guest that `roost` talks to.
+pub const GUEST_API_SOCKET: &str = "/run/roost-guest/api.sock";

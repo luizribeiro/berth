@@ -1,4 +1,4 @@
-//! What berthd and berth-archive send each other, on a thread that may wait.
+//! What roostd and roost-archive send each other, on a thread that may wait.
 
 use std::{
     collections::BTreeMap,
@@ -9,11 +9,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use berth_backup_core::{
+use roost_backup_core::{
     PieceList, SeriesDir,
     wire::{self, Content, FromArchive, KNOWN_AT_ONCE, Secret, ToArchive},
 };
-use berth_types::{Blake3, SeriesId, Sha256};
+use roost_types::{Blake3, SeriesId, Sha256};
 use serde::{Deserialize, Serialize};
 
 use crate::keeper::{Keeper, KeeperError, Leaving};
@@ -126,7 +126,7 @@ impl Drop for Archive<'_> {
 }
 
 /// What the last backup had, by a digest that only this node can make. It saves reading the store,
-/// and berthd could not read that anyway. Losing it costs a whole backup and nothing else.
+/// and roostd could not read that anyway. Losing it costs a whole backup and nothing else.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Memory {
     pub series: SeriesId,
@@ -166,7 +166,7 @@ pub struct Taken {
 }
 
 fn unasked() -> TransferError {
-    TransferError::Archive("berth-archive sent something that nobody asked for".into())
+    TransferError::Archive("roost-archive sent something that nobody asked for".into())
 }
 
 impl Reading<'_> {
@@ -205,7 +205,7 @@ impl Reading<'_> {
                     if let Some(expected) = *expected
                         && size != expected
                     {
-                        if berth_backup_core::EfiStore::from_disk(name).is_some() {
+                        if roost_backup_core::EfiStore::from_disk(name).is_some() {
                             return Err(TransferError::Archive(format!(
                                 "the EFI variable store has {size} bytes, expected {expected} for the pinned firmware"
                             )));
@@ -262,7 +262,7 @@ pub struct Filling<'a> {
     pub keeper: &'a Keeper,
     pub copies: &'a [Arc<Keeper>],
     pub series: &'a SeriesDir,
-    /// In the order in which berth-archive has the disks, and whether each has to have just this size.
+    /// In the order in which roost-archive has the disks, and whether each has to have just this size.
     pub disks: Vec<(PieceList, bool)>,
     pub door: Secret,
     /// The key of the pieces, which `door` opens.

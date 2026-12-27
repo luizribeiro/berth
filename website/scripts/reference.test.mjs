@@ -24,8 +24,8 @@ test('nested commands, subheadings, defaults and multiline usage survive clap he
     const cli = read('cli')
     assert.match(cli, /## Global options/)
     const program = cli.match(/^([a-z]+) \[OPTIONS\] <COMMAND>$/m)?.[1]
-    assert.ok(['roost', 'berth'].includes(program))
-    assert.match(cli, /\*\*Environment\*\* `(?:ROOST|BERTH)_INSTANCE`/)
+    assert.equal(program, 'roost')
+    assert.match(cli, /\*\*Environment\*\* `ROOST_INSTANCE`/)
     assert.doesNotMatch(cli, /\[env:/)
     assert.match(cli, /\| 5 \| no answer in time or outcome unknown \|/)
     assert.ok(
@@ -50,9 +50,9 @@ test('schema fields and choices, nullable collections and NixOS defaults', () =>
     const types = read('manifest/types')
     assert.match(types, /\| `install` \| Unique list of \[AgentInstall\].* or null/)
     assert.match(types, /## OnRemove[^#]*"keepData"/)
-    assert.match(read('nixos/node'), /services\.(?:roost|berth)\.node\.listen\.iroh/)
-    assert.match(read('nixos/vms'), /services\.(?:roost|berth)\.vms\.<name>\.spec\.cpu\.vcpus/)
-    assert.match(read('nixos'), /services\.(?:roost|berth)\.prune[^#]*\*\*Default\*\* `true`/)
+    assert.match(read('nixos/node'), /services\.roost\.node\.listen\.iroh/)
+    assert.match(read('nixos/vms'), /services\.roost\.vms\.<name>\.spec\.cpu\.vcpus/)
+    assert.match(read('nixos'), /services\.roost\.prune[^#]*\*\*Default\*\* `true`/)
 })
 
 test('reference pages link to existing pages and headings', () => {

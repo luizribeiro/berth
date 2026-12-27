@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use berth_auth::{
+use roost_auth::{
     CLOCK_SKEW, DeviceSpec, EVERYTHING, Nodes, Policy, PolicyError, PolicyKind, PolicyObject,
     PolicySpec, ProjectSpec, PublicKey, Signed, SignerId, TokenSpec, VerifyError, lenient::Read,
 };
-use berth_spec::drop_unusable;
-use berth_types::{
+use roost_spec::drop_unusable;
+use roost_types::{
     Blake3, Epoch, FleetId, Generation, InviteId, Labels, Name, NodeId, ObjectId, UniqueName,
     UnixMillis,
 };
@@ -82,7 +82,7 @@ fn unknown(what: &impl ToString) -> RosterError {
     RosterError::Unknown(what.to_string())
 }
 
-/// A signature that holds over something unreadable comes from a newer version of berth.
+/// A signature that holds over something unreadable comes from a newer version of roost.
 pub(crate) fn outdated(error: VerifyError) -> RosterError {
     match error {
         VerifyError::Undecodable => RosterError::Outdated,
@@ -876,8 +876,8 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use berth_auth::{AclSpec, Privilege, RoleSpec, Subject, TokenRole, UserSpec};
-    use berth_types::{Arch, DeviceId, TokenId};
+    use roost_auth::{AclSpec, Privilege, RoleSpec, Subject, TokenRole, UserSpec};
+    use roost_types::{Arch, DeviceId, TokenId};
 
     use super::*;
     use crate::{
@@ -1584,7 +1584,7 @@ mod tests {
         let name = name("reader");
         lab.push(HOME, RosterOp::DeletePolicy { kind, name });
         let wide = RoleSpec {
-            privileges: [berth_auth::Privilege::AccessModify].into(),
+            privileges: [roost_auth::Privilege::AccessModify].into(),
             ..RoleSpec::default()
         };
         lab.push(HOME, put("reader", &PolicySpec::Role(wide)));
@@ -2168,9 +2168,9 @@ mod tests {
             op: (u32, String, Name, Labels, Option<Name>, Vec<u8>, Vec<u8>),
             origin: Origin,
         }
-        impl berth_auth::SignedPayload for Newer {
-            const DOMAIN: &'static str = <Change as berth_auth::SignedPayload>::DOMAIN;
-            const MAX_LEN: usize = <Change as berth_auth::SignedPayload>::MAX_LEN;
+        impl roost_auth::SignedPayload for Newer {
+            const DOMAIN: &'static str = <Change as roost_auth::SignedPayload>::DOMAIN;
+            const MAX_LEN: usize = <Change as roost_auth::SignedPayload>::MAX_LEN;
         }
         let lab = Lab::new();
         let now = lab.change(raw(PolicyKind::Settings, "fleet", "{}"));

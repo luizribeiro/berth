@@ -2,18 +2,18 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use berth_api::{Applied, Problem, ProblemCode, RevokeQuery, RevokedKey};
-use berth_auth::{
+use roost_api::{Applied, Problem, ProblemCode, RevokeQuery, RevokedKey};
+use roost_auth::{
     Approval, AuthContext, BuiltinRole, Creator, DenyCode, DeviceSpec, FleetSettings,
     GrantResolved, GrantSpec, Permit, Policy, PolicyChange, PolicyEntry, PolicyKind, PolicyObject,
     PolicySpec, Principal, Privilege, RoleSpec, Signed, SignerId, Target, TokenSpec, UserVia,
     check_policy_change, effective_on,
 };
-use berth_fleet_core::{
+use roost_fleet_core::{
     Assurance, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, Origin, Roster, RosterOp,
 };
-use berth_service::{About as _, NamedPolicy, PolicyVerb, WriteOptions, policy_op};
-use berth_types::{Generation, Labels, Manager, Name, ObjectId, UnixMillis, VmId};
+use roost_service::{About as _, NamedPolicy, PolicyVerb, WriteOptions, policy_op};
+use roost_types::{Generation, Labels, Manager, Name, ObjectId, UnixMillis, VmId};
 use tokio::sync::MutexGuard;
 
 use crate::{Access, grants::Meaning, internal, invalid, projects::Cleared};
@@ -46,7 +46,7 @@ fn named<S: Clone>(
 fn builtin(role: BuiltinRole) -> Option<NamedPolicy> {
     let entry = PolicyEntry {
         spec: RoleSpec {
-            description: "Comes with berth.".to_owned(),
+            description: "Comes with roost.".to_owned(),
             privileges: role.privileges(),
         },
         labels: Labels::default(),
@@ -498,7 +498,7 @@ impl Access {
         let op = RosterOp::AddKey { key, evidence };
         let checked = roster.check(&op, self.deps.clock.now());
         checked.map_err(|error| match error {
-            berth_fleet_core::RosterError::Exists(_) => {
+            roost_fleet_core::RosterError::Exists(_) => {
                 Problem::new(ProblemCode::AlreadyExists, error.to_string())
             }
             _ => invalid(error.to_string()),
@@ -654,11 +654,11 @@ fn after(policy: &Policy, kind: PolicyKind, name: &Name) -> Result<Applied<Named
 
 #[cfg(test)]
 mod tests {
-    use berth_auth::{
+    use roost_auth::{
         GroupSpec, ProjectSpec, ScopePath, Signer as _, Subject, TokenRole, UserSpec,
     };
-    use berth_service::{AccessService as _, testing::key};
-    use berth_types::{Millis, TokenId};
+    use roost_service::{AccessService as _, testing::key};
+    use roost_types::{Millis, TokenId};
 
     use super::*;
     use crate::testing::{Setup, acl, name, on_device, setup, user, user_with_account};

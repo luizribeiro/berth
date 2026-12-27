@@ -2,18 +2,18 @@
 
 use std::{collections::BTreeSet, sync::Arc};
 
-use berth_api::{
+use roost_api::{
     Applied, Isolation, Kind, Metadata, NoStatus, Node, NodeSettings, NodeSettingsObject, NodeSpec,
     NodeStatus, Problem, ProblemCode, PutRequest, Relay, RelaySpec, Resource,
 };
-use berth_auth::{NodeRef, Permit, check_node_change};
-use berth_caps::{Cap, Offer};
-use berth_fleet_core::{AdvertFacts, NodeRecord, RelayRecord, Roster, RosterOp};
-use berth_privd_proto::HostMode;
-use berth_service::{About, WriteOptions};
-use berth_store::Expect;
-use berth_transport::PathInfo;
-use berth_types::{Generation, Labels, Manager, Name, NodeId, Reach};
+use roost_auth::{NodeRef, Permit, check_node_change};
+use roost_caps::{Cap, Offer};
+use roost_fleet_core::{AdvertFacts, NodeRecord, RelayRecord, Roster, RosterOp};
+use roost_privd_proto::HostMode;
+use roost_service::{About, WriteOptions};
+use roost_store::Expect;
+use roost_transport::PathInfo;
+use roost_types::{Generation, Labels, Manager, Name, NodeId, Reach};
 
 use crate::{
     FleetNode,

@@ -6,9 +6,9 @@ use std::{
     time::Duration,
 };
 
-use berth_hostfx::{HostError, Paths, StartRecord, read_start};
-use berth_types::{Epoch, Incarnation, Millis, VmId};
-use berth_vmm_proto::{
+use roost_hostfx::{HostError, Paths, StartRecord, read_start};
+use roost_types::{Epoch, Incarnation, Millis, VmId};
+use roost_vmm_proto::{
     Ack, AgentCommand, BackendError, BudgetMeter, ClientRole, CloseReason, CmdId, CmdIds, Decoded,
     EndpointHello, Fetch, FromBackend, GuestBudget, GuestPolicy, GuestRefused, MAX_PENDING, PROTO,
     StreamId, StreamKind, ToBackend, VmmCommand, VmmEvent, encode,

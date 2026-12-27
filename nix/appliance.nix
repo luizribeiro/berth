@@ -1,7 +1,7 @@
 # The appliance as disk images, and programs that run it in QEMU.
 { inputs, self, ... }:
 {
-  flake.nixosModules = rec {
+  flake.nixosModules = {
     roost-appliance =
       { lib, pkgs, ... }:
       {
@@ -9,17 +9,16 @@
           self.nixosModules.roost
           ./appliance
         ];
-        berth.appliance = {
+        roost.appliance = {
           package = lib.mkDefault (
             self.packages.${pkgs.stdenv.hostPlatform.system}.roost-os.override { profile = "dist"; }
           );
           sources = {
-            berth = lib.mkDefault self.lastModified;
+            roost = lib.mkDefault self.lastModified;
             nixpkgs = lib.mkDefault inputs.nixpkgs.lastModified;
           };
         };
       };
-    berth-appliance = roost-appliance;
   };
 
   perSystem =
@@ -49,7 +48,7 @@
             passthru = {
               inherit config;
               file = "${image}/${config.image.filePath}";
-              # What `berth node update` takes.
+              # What `roost node update` takes.
               update = import ./appliance/update.nix {
                 inherit pkgs;
                 image = built;
@@ -64,21 +63,21 @@
         imports = [
           (import ./tests/lib/programs.nix {
             inherit pkgs;
-            berth = config;
+            roost = config;
           })
         ];
-        berth.appliance = {
-          package = config.packages.berth-os;
+        roost.appliance = {
+          package = config.packages.roost-os;
           # The same for every commit, so that only what changes an image builds it again.
           sources = {
-            berth = 2;
+            roost = 2;
             nixpkgs = 2;
           };
         };
       };
 
       programs =
-        pkgs.runCommand "berth-demo"
+        pkgs.runCommand "roost-demo"
           {
             nativeBuildInputs = [
               pkgs.mypy
@@ -92,7 +91,7 @@
             ruff check --no-cache --line-length 100 --select E,F,I,B,UP .
             ruff format --no-cache --line-length 100 --check --diff .
             mypy --strict --cache-dir /dev/null .
-            HOME=$TMPDIR BERTH_APPLIANCE_IMAGE= PYTHONDONTWRITEBYTECODE=1 python3 -m unittest
+            HOME=$TMPDIR ROOST_APPLIANCE_IMAGE= PYTHONDONTWRITEBYTECODE=1 python3 -m unittest
           '';
       program =
         name: runtimeInputs: env:
@@ -101,12 +100,12 @@
           runtimeInputs = [
             pkgs.python3
             pkgs.qemu_kvm
-            config.packages.berth
+            config.packages.roost
           ]
           ++ runtimeInputs;
           runtimeEnv = {
-            BERTH_OVMF_CODE = pkgs.OVMF.firmware;
-            BERTH_OVMF_VARS = pkgs.OVMF.variables;
+            ROOST_OVMF_CODE = pkgs.OVMF.firmware;
+            ROOST_OVMF_VARS = pkgs.OVMF.variables;
           }
           // env;
           text = ''
@@ -119,7 +118,7 @@
       checks = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         appliance-seed = import ./appliance/seed-check.nix {
           inherit pkgs;
-          inherit (config.packages) berth berth-os;
+          inherit (config.packages) roost roost-os;
         };
         appliance-own-disk = import ./appliance/own-disk-check.nix { inherit pkgs; };
       };
@@ -133,11 +132,11 @@
         ];
         appliance-update = config.packages.appliance-image.update;
         appliance-vm = program "appliance-vm" [ pkgs.openssl ] {
-          BERTH_APPLIANCE_IMAGE = config.packages.appliance-image.file;
+          ROOST_APPLIANCE_IMAGE = config.packages.appliance-image.file;
         };
-        fleet-demo = program "fleet-demo" [ config.packages.berth-node ] {
-          BERTH_APPLIANCE_IMAGE = config.packages.appliance-image.file;
-          BERTH_DEBIAN_IMAGE = config.packages.debian-cloud-image;
+        fleet-demo = program "fleet-demo" [ config.packages.roost-node ] {
+          ROOST_APPLIANCE_IMAGE = config.packages.appliance-image.file;
+          ROOST_DEBIAN_IMAGE = config.packages.debian-cloud-image;
         };
       };
     };

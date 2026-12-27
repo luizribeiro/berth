@@ -1,5 +1,5 @@
 [package]
-name = "berth-workload"
+name = "roost-workload"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,15 +9,15 @@ description = "Guests as callers: identity, grants, leases and sandboxes"
 
 [dependencies]
 async-trait.workspace = true
-berth-api.workspace = true
-berth-auth.workspace = true
-berth-client.workspace = true
-berth-fleet-core.workspace = true
-berth-service.workspace = true
-berth-store.workspace = true
-berth-transport.workspace = true
-berth-types.workspace = true
-berth-vmm-proto.workspace = true
+roost-api.workspace = true
+roost-auth.workspace = true
+roost-client.workspace = true
+roost-fleet-core.workspace = true
+roost-service.workspace = true
+roost-store.workspace = true
+roost-transport.workspace = true
+roost-types.workspace = true
+roost-vmm-proto.workspace = true
 bytes.workspace = true
 http.workspace = true
 http-body-util.workspace = true
@@ -35,8 +35,8 @@ tokio-util.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-berth-forms.workspace = true
-berth-spec.workspace = true
+roost-forms.workspace = true
+roost-spec.workspace = true
 hyper.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
 

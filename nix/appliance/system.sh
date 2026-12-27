@@ -1,8 +1,8 @@
-# Usage: berth-system change | settle | well | finish | late
+# Usage: roost-system change | settle | well | finish | late
 # The system that runs is in one of two slots, and an update goes into the other one. systemd-boot
 # starts a new system twice at most. If it does not get well until then, the one before runs again.
 #
-# berthd asks for a change with files in $REQUEST. Nothing in them is believed: the release has to be
+# roostd asks for a change with files in $REQUEST. Nothing in them is believed: the release has to be
 # signed by a key that this node trusts, and the bytes are checked after they were written.
 kernels=/boot/EFI/Linux
 newest=$STATE/newest
@@ -17,9 +17,9 @@ say() {
     && mv "$STATE/last-change.new" "$STATE/last-change"
 }
 
-# What berthd knows. A look that goes on already may have missed the news.
+# What roostd knows. A look that goes on already may have missed the news.
 show() {
-  systemctl restart berth-os-status.service || true
+  systemctl restart roost-os-status.service || true
 }
 
 # Empty as long as nobody has said how the change ends.
@@ -96,7 +96,7 @@ identify() {
 update() {
   local fields name value file store tree used_store used_tree tree_at store_at
   local version='' kernel_sha256='' kernel_size=0 tree_size=0 store_size=0 root_hash='' signed_at=0
-  fields=$(berth-os release "$KEYS" "$newest" "$SOURCES" "$NODE" < "$REQUEST/release" 2>&1) \
+  fields=$(roost-os release "$KEYS" "$newest" "$SOURCES" "$NODE" < "$REQUEST/release" 2>&1) \
     || refuse "$fields"
   while IFS='=' read -r name value; do
     case $name in
@@ -123,7 +123,7 @@ update() {
     || refuse "the image is not complete"
   fits "$tree_size" "$tree"
   fits "$store_size" "$store"
-  # berthd can still change the file, so all of this is checked again where it ends up. What is wrong
+  # roostd can still change the file, so all of this is checked again where it ends up. What is wrong
   # by accident is found here, while there is another system to go back to.
   [[ $(head --bytes="$kernel_size" "$REQUEST/image" | sha256sum) == "$kernel_sha256  -" ]] \
     || refuse "the image is not the system that was signed"
@@ -147,7 +147,7 @@ update() {
   identify "$store" "${root_hash:0:32}"
   identify "$tree" "${root_hash:32}"
 
-  name=berth-${root_hash:0:16}
+  name=roost-${root_hash:0:16}
   # The boot loader takes only names that end in `.efi`.
   dd if="$REQUEST/image" of="$kernels/$name.new" bs=4M iflag=count_bytes count="$kernel_size" \
     conv=fsync status=none
@@ -185,7 +185,7 @@ start() {
   echo "$1" > "$wanted"
   prefer "$2"
   say null "starting $1"
-  # From now on berthd refuses another change. The next start would drop it.
+  # From now on roostd refuses another change. The next start would drop it.
   touch "$STATUS/trial"
   show
   forget
@@ -201,13 +201,13 @@ start() {
 
 forgotten=''
 forget() {
-  # The request goes last, because berthd writes the files of the next one as soon as it is gone.
+  # The request goes last, because roostd writes the files of the next one as soon as it is gone.
   rm --force "${REQUEST:?}/image" "${REQUEST:?}/release" "${REQUEST:?}/request"
   forgotten=yes
 }
 
-# Whatever happens, the same request must not start this again. It stays until berthd can see what
-# became of it, because berthd accepts the next one as soon as it is gone.
+# Whatever happens, the same request must not start this again. It stays until roostd can see what
+# became of it, because roostd accepts the next one as soon as it is gone.
 end() {
   local code=$?
   if ((${#loops[@]} > 0)); then
@@ -226,7 +226,7 @@ end() {
 change() {
   local action
   trap end EXIT
-  # berthd looks too, but a request can be older than this start. The other system is the only one that
+  # roostd looks too, but a request can be older than this start. The other system is the only one that
   # is known to work. What the node says is about the change that is on trial.
   if [[ -e $STATUS/trial ]]; then
     echo "refused: $RUNNING is still on trial"
@@ -239,7 +239,7 @@ change() {
   case $action in
     update) update ;;
     rollback) rollback ;;
-    *) refuse "berthd asks for something that this system does not know" ;;
+    *) refuse "roostd asks for something that this system does not know" ;;
   esac
 }
 
@@ -265,7 +265,7 @@ has_address() {
 # Succeeds when the node does what it is for. That includes the network if there was one before:
 # without it nobody could even give the node a better system.
 well() {
-  until berth fleet status > /dev/null && berth vm list > /dev/null; do
+  until roost fleet status > /dev/null && roost vm list > /dev/null; do
     sleep 5
   done
   until [[ ! -e $reachable ]] || has_address; do

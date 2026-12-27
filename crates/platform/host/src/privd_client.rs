@@ -1,12 +1,12 @@
 use std::{io, path::PathBuf};
 
 use async_trait::async_trait;
-use berth_hostfx::Paths;
-use berth_privd_proto::{
+use roost_hostfx::Paths;
+use roost_privd_proto::{
     CoreRequest, FrameBuffer, HostRefusal, HostReply, HostRequest, HostResult, PROTO, RefusalKind,
     StorageRequest, encode,
 };
-use berth_types::VmId;
+use roost_types::VmId;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::UnixStream,
@@ -17,7 +17,7 @@ use crate::{HostEffects, looks::Looks, peer};
 
 const ROOT: u32 = 0;
 
-/// System mode: sends the same requests to berth-privd, which checks them again.
+/// System mode: sends the same requests to roost-privd, which checks them again.
 pub struct PrivdClient {
     paths: Paths,
     core: Half,
@@ -26,7 +26,7 @@ pub struct PrivdClient {
 }
 
 impl PrivdClient {
-    /// Connects on first use, and again after berth-privd restarts.
+    /// Connects on first use, and again after roost-privd restarts.
     pub fn new(paths: Paths) -> Self {
         Self::served_by(paths, ROOT)
     }
@@ -81,7 +81,7 @@ impl HostEffects for PrivdClient {
     }
 }
 
-/// One of the two instances of berth-privd.
+/// One of the two instances of roost-privd.
 struct Half {
     socket: PathBuf,
     server: u32,
@@ -103,7 +103,7 @@ impl Half {
             *connection = Some(stream);
             return result;
         }
-        // berth-privd leaves when it is idle. A request that it did see may be repeated.
+        // roost-privd leaves when it is idle. A request that it did see may be repeated.
         let stream = self.connect().await?;
         let (stream, result) = exchange(stream, &frame)
             .await
@@ -123,12 +123,12 @@ impl Half {
         match result {
             Ok(HostReply::Hello { proto: PROTO, .. }) => Ok(stream),
             Ok(HostReply::Hello { proto, version, .. }) => Err(another_version(&format!(
-                "berth-privd {version} speaks protocol {proto}, and berthd {PROTO}"
+                "roost-privd {version} speaks protocol {proto}, and roostd {PROTO}"
             ))),
             Err(refusal) if refusal.kind == RefusalKind::Unsupported => {
                 Err(another_version(&refusal.message))
             }
-            Ok(_) => Err(another_version("berth-privd did not answer the hello")),
+            Ok(_) => Err(another_version("roost-privd did not answer the hello")),
             Err(refusal) => Err(refusal),
         }
     }
@@ -136,17 +136,17 @@ impl Half {
     fn lost(&self, error: &io::Error) -> HostRefusal {
         HostRefusal::new(
             RefusalKind::Io,
-            format!("berth-privd at {}: {error}", self.socket.display()),
+            format!("roost-privd at {}: {error}", self.socket.display()),
         )
     }
 }
 
 /// After an update, until both run the version that is installed. So it is as temporary as a
-/// berth-privd that cannot be reached, and no request may fail for good because of it.
+/// roost-privd that cannot be reached, and no request may fail for good because of it.
 fn another_version(difference: &str) -> HostRefusal {
     let message = format!(
         "{difference}. An update has not reached both of them: run `systemctl restart \
-         berth-privd-core berth-privd-storage berthd`, which leaves the VMs running"
+         roost-privd-core roost-privd-storage roostd`, which leaves the VMs running"
     );
     HostRefusal::new(RefusalKind::Io, message)
 }
@@ -181,7 +181,7 @@ mod tests {
         },
     };
 
-    use berth_privd_proto::{HostMode, VolumeOp};
+    use roost_privd_proto::{HostMode, VolumeOp};
     use tokio::net::UnixListener;
 
     use super::*;
@@ -251,7 +251,7 @@ mod tests {
             let reply = client.call(CoreRequest::UnitStates.into()).await;
             assert_eq!(reply, Ok(HostReply::Units(Vec::new())));
             let remove = VolumeOp::Remove {
-                id: berth_types::VolumeId::new(berth_types::UnixMillis(1), [1; 10]),
+                id: roost_types::VolumeId::new(roost_types::UnixMillis(1), [1; 10]),
             };
             let refusal = client.call(remove.into()).await.unwrap_err();
             assert_eq!(refusal.kind, RefusalKind::Missing);
@@ -279,7 +279,7 @@ mod tests {
             mode: HostMode::System,
             version: "9.0.0".into(),
         };
-        let refusal = HostRefusal::new(RefusalKind::Unsupported, "berth-privd 9.0.0 speaks 2");
+        let refusal = HostRefusal::new(RefusalKind::Unsupported, "roost-privd 9.0.0 speaks 2");
         for answer in [Ok(hello), Err(refusal)] {
             let root = tempfile::tempdir().unwrap();
             let paths = paths(root.path());
@@ -294,7 +294,7 @@ mod tests {
             let asked = client.call(CoreRequest::UnitStates.into()).await;
             let refusal = asked.unwrap_err();
             assert_eq!(refusal.kind, RefusalKind::Io);
-            for part in ["9.0.0", "systemctl restart berth-privd-core"] {
+            for part in ["9.0.0", "systemctl restart roost-privd-core"] {
                 assert!(refusal.message.contains(part), "{refusal}");
             }
         }

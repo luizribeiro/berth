@@ -13,14 +13,14 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{NoBody, NoPath, NoQuery, Vm, ops::WHOAMI_GET};
-use berth_client::{Client, ConnectOptions, ContextStore, RequestSigner};
-use berth_e2e::{ClientEnv, Instance, InstanceOptions, bin, fixture, run};
-use berth_fleet_core::NodeAddr;
-use berth_spec::VmPhase;
-use berth_transport::{BoxIo, Connection, DialError, Dialer, PathInfo, PeerIdentity};
-use berth_transport_iroh::{IrohConfig, IrohTransport, PathPolicy};
 use futures_util::future::BoxFuture;
+use roost_api::{NoBody, NoPath, NoQuery, Vm, ops::WHOAMI_GET};
+use roost_client::{Client, ConnectOptions, ContextStore, RequestSigner};
+use roost_e2e::{ClientEnv, Instance, InstanceOptions, bin, fixture, run};
+use roost_fleet_core::NodeAddr;
+use roost_spec::VmPhase;
+use roost_transport::{BoxIo, Connection, DialError, Dialer, PathInfo, PeerIdentity};
+use roost_transport_iroh::{IrohConfig, IrohTransport, PathPolicy};
 use serde::de::DeserializeOwned;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
@@ -36,13 +36,13 @@ struct Laptop(ClientEnv);
 
 impl Laptop {
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(bin("berth"));
+        let mut command = Command::new(bin("roost"));
         command
             .args(["--relay-only"])
             .args(args)
             .env_clear()
             .env("HOME", self.0.home())
-            // `berth vm ssh` runs the ssh of the machine.
+            // `roost vm ssh` runs the ssh of the machine.
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .kill_on_drop(true);
         command
@@ -256,7 +256,7 @@ async fn a_lost_device_is_refused_by_every_node() {
     }
 }
 
-/// From the first command of a new fleet on, with what `berth fleet init` leaves on the device.
+/// From the first command of a new fleet on, with what `roost fleet init` leaves on the device.
 #[tokio::test]
 #[ignore = "e2e"]
 async fn every_node_hears_who_decides_for_the_fleet() {
@@ -269,7 +269,7 @@ async fn every_node_hears_who_decides_for_the_fleet() {
     };
     let home = Instance::start(options("home")).await.unwrap();
     let mut attic = Instance::start(options("attic")).await.unwrap();
-    let ok = async |at: &Instance, args: &[&str]| success(args, at.berth(args).await.unwrap());
+    let ok = async |at: &Instance, args: &[&str]| success(args, at.roost(args).await.unwrap());
     let init = ["fleet", "init", "--user", "alice", "--device", "desk"];
     ok(&home, &init).await;
     let desk = async |args: &[&str]| {
@@ -309,7 +309,7 @@ async fn a_request_for_one_node_is_worth_nothing_at_another() {
     let _attic = attic(&home).await;
 
     // The admin's own keys, in a client whose streams this test can read.
-    let contexts = ContextStore::new(admin.0.home().join(".config/berth"));
+    let contexts = ContextStore::new(admin.0.home().join(".config/roost"));
     let current = contexts.current().unwrap().unwrap();
     let mut context = contexts.get(&current).unwrap();
     let signer: RequestSigner = context.signer().unwrap();
@@ -359,7 +359,7 @@ async fn a_request_for_one_node_is_worth_nothing_at_another() {
 fn client(
     dialer: Arc<dyn Dialer>,
     signer: &RequestSigner,
-    context: &berth_client::Context,
+    context: &roost_client::Context,
     node: Option<&NodeAddr>,
 ) -> Client {
     let options = ConnectOptions {
@@ -457,7 +457,7 @@ async fn a_wrong_clock_is_named_and_not_guessed_at() {
     for offset in ["-300000", "300000"] {
         let output = admin
             .command(&["vm", "list"])
-            .env("BERTH_CLOCK_OFFSET_MS", offset)
+            .env("ROOST_CLOCK_OFFSET_MS", offset)
             .output();
         let output = timeout(Duration::from_secs(60), output)
             .await

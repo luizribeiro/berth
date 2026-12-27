@@ -1,7 +1,7 @@
 //! Lets a client read the replies of a newer server. What a caller sends stays strict, because
 //! there a field that nobody knows is a mistake.
 
-use berth_auth::lenient;
+use roost_auth::lenient;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::Value;
@@ -43,7 +43,7 @@ pub(crate) use open_enum;
 
 #[cfg(test)]
 mod tests {
-    use berth_spec::{DiskSource, VmSpec};
+    use roost_spec::{DiskSource, VmSpec};
     use serde::Serialize;
     use serde_json::json;
 

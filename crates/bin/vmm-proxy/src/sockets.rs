@@ -18,7 +18,7 @@ const HANDSHAKE: Duration = Duration::from_secs(3);
 /// `OK ` and a port.
 const MAX_ANSWER: usize = 32;
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
-/// Longer than berthd tries to connect.
+/// Longer than roostd tries to connect.
 const FETCH_TIME: Duration = Duration::from_secs(10);
 /// For the guest to take what a client sent just before it left.
 const LAST_INPUT: Duration = Duration::from_secs(5);

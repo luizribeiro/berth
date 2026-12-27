@@ -18,8 +18,8 @@ use std::{
 };
 
 use anyhow::Context;
-use berth_privd_proto::{BundleProgram, NetProcess, SocketFile};
-use berth_types::Protocol;
+use roost_privd_proto::{BundleProgram, NetProcess, SocketFile};
+use roost_types::Protocol;
 use rustix::io::{FdFlags, fcntl_setfd};
 
 use self::{
@@ -37,7 +37,7 @@ use crate::{
 const GUEST: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
 const NETMASK: Ipv4Addr = Ipv4Addr::new(255, 255, 255, 0);
 const GATEWAY: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
-/// An older passt than the one of berth's bundle does not use it on a host that has no IPv4 address when
+/// An older passt than the one of roost's bundle does not use it on a host that has no IPv4 address when
 /// the network starts. The guest is 169.254.2.1 then, and its router the second of these.
 const ROUTERS: [IpAddr; 2] = [
     IpAddr::V4(GATEWAY),
@@ -162,8 +162,8 @@ fn arguments(net: &NetProcess, resolvers: &[Resolver]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use berth_privd_proto::HostForward;
-    use berth_types::{Mac, Reach};
+    use roost_privd_proto::HostForward;
+    use roost_types::{Mac, Reach};
 
     use super::*;
 

@@ -1,7 +1,7 @@
 use std::{io, path::Path};
 
-use berth_hostfx::{Paths, vm_uid};
-use berth_types::VmId;
+use roost_hostfx::{Paths, vm_uid};
+use roost_types::VmId;
 use tokio::net::UnixStream;
 
 /// Another account may be able to bind a socket where the expected one is missing.

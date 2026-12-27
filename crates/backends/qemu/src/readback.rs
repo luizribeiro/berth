@@ -8,9 +8,9 @@ use std::{
     str::FromStr,
 };
 
-use berth_lower::{Arg, ReadError};
-use berth_spec::{FirmwareAbi, GuestAbi, PciDevice};
-use berth_types::{Arch, DeviceSlot, Mac, MachineType, MiB, PciAddr};
+use roost_lower::{Arg, ReadError};
+use roost_spec::{FirmwareAbi, GuestAbi, PciDevice};
+use roost_types::{Arch, DeviceSlot, Mac, MachineType, MiB, PciAddr};
 use serde_json::Value;
 use uuid::Uuid;
 

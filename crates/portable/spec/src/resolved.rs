@@ -1,12 +1,12 @@
 use std::{collections::BTreeMap, net::SocketAddrV4};
 
-use berth_caps::{Cap, CapSet};
-use berth_types::{
+use data_encoding::BASE32_NOPAD;
+use rand_core::CryptoRng;
+use roost_caps::{Cap, CapSet};
+use roost_types::{
     Arch, DeviceSlot, Generation, GiB, ImageFormat, Mac, MiB, Name, Protocol, Reach, Sha256, VmId,
     VolumeId,
 };
-use data_encoding::BASE32_NOPAD;
-use rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -14,7 +14,7 @@ use crate::{CompleteSpec, CpuModel, DiskSource, DiskSpec, FirmwareKind, VmSpec};
 
 /// The serial number of the seed, and of no other disk. A guest runs programs from the seed as root.
 /// It cannot find it by the label, which anybody who can write to a disk may put on that one.
-pub const SEED_SERIAL: &str = "berth-seed";
+pub const SEED_SERIAL: &str = "roost-seed";
 
 /// A spec with every choice made: the only input of lowering besides platform facts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

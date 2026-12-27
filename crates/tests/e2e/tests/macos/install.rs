@@ -34,7 +34,7 @@ poweroff -f
 "#;
 
 pub(super) fn replace_bundle(lab: &mut Lab, key: &str, value: &Path) {
-    let original = fs::read_to_string(&lab.env["BERTH_BUNDLE"]).unwrap();
+    let original = fs::read_to_string(&lab.env["ROOST_BUNDLE"]).unwrap();
     let mut file = fs::File::create_new(lab.home.join(format!("{key}.toml"))).unwrap();
     let mut changed = 0;
     for line in original.lines() {
@@ -50,7 +50,7 @@ pub(super) fn replace_bundle(lab: &mut Lab, key: &str, value: &Path) {
     }
     assert_eq!(changed, 1, "expected exactly one bundle entry for {key}");
     lab.env.insert(
-        "BERTH_BUNDLE".into(),
+        "ROOST_BUNDLE".into(),
         lab.home
             .join(format!("{key}.toml"))
             .to_str()

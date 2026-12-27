@@ -1,9 +1,9 @@
-# Which partitions berth-own-disk takes for those of the node, on machines that are only files.
+# Which partitions roost-own-disk takes for those of the node, on machines that are only files.
 { pkgs }:
 let
   inherit (pkgs) lib;
   ownDisk = pkgs.writeShellApplication {
-    name = "berth-own-disk";
+    name = "roost-own-disk";
     runtimeInputs = [ udevadm ];
     text = builtins.readFile ./own-disk.sh;
   };
@@ -12,7 +12,7 @@ let
     cat "''${!#}/''${BASH_REMATCH[1]}"
   '';
 in
-pkgs.runCommand "berth-own-disk-check" { } ''
+pkgs.runCommand "roost-own-disk-check" { } ''
   # <partition> <label> <id>
   part() {
     local at=$SYS/devices/''${1%%[0-9]*}/$1
@@ -25,10 +25,10 @@ pkgs.runCommand "berth-own-disk-check" { } ''
 
   # <disk> <version>: an image that was written to a disk, and started once
   appliance() {
-    part "$1"1 berth-esp e
+    part "$1"1 roost-esp e
     part "$1"2 store-verity "tree-$2"
     part "$1"3 store "data-$2"
-    part "$1"6 berth-var "random-$1"
+    part "$1"6 roost-var "random-$1"
   }
 
   # <partition with the hashes> <partition with the data>: where the running system comes from
@@ -48,8 +48,8 @@ pkgs.runCommand "berth-own-disk-check" { } ''
   # <partition for /var> <partition for /boot>
   takes() {
     ${lib.getExe ownDisk} > rules
-    diff rules - <<< 'SUBSYSTEM=="block", KERNEL=="'"$1"'", SYMLINK+="disk/by-berth/var"
-  SUBSYSTEM=="block", KERNEL=="'"$2"'", SYMLINK+="disk/by-berth/esp"'
+    diff rules - <<< 'SUBSYSTEM=="block", KERNEL=="'"$1"'", SYMLINK+="disk/by-roost/var"
+  SUBSYSTEM=="block", KERNEL=="'"$2"'", SYMLINK+="disk/by-roost/esp"'
   }
 
   refuses() {
@@ -62,8 +62,8 @@ pkgs.runCommand "berth-own-disk-check" { } ''
 
   machine strangers
   appliance sda old
-  part sdb1 berth-var stick
-  part sdb2 berth-esp stick
+  part sdb1 roost-var stick
+  part sdb2 roost-esp stick
   appliance vda new
   runs_from vda2 vda3
   takes vda6 vda1
@@ -81,15 +81,15 @@ pkgs.runCommand "berth-own-disk-check" { } ''
   machine two-in-one
   appliance vda new
   runs_from vda2 vda3
-  part vda7 berth-var more
-  refuses "two partitions with the label berth-var"
+  part vda7 roost-var more
+  refuses "two partitions with the label roost-var"
 
   machine without-any
-  part vda1 berth-esp e
+  part vda1 roost-esp e
   part vda2 store-verity tree
   part vda3 store data
   runs_from vda2 vda3
-  refuses "no partition with the label berth-var"
+  refuses "no partition with the label roost-var"
 
   touch $out
 ''

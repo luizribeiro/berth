@@ -24,9 +24,9 @@ fn probe_uses_only_the_bundle_and_requires_a_complete_kernel_pair() {
             format!("vz={helper:?}\nvmm-proxy={helper:?}\n{extra}"),
         )
         .unwrap();
-        Command::new(env!("CARGO_BIN_EXE_berth-vmm-proxy"))
+        Command::new(env!("CARGO_BIN_EXE_roost-vmm-proxy"))
             .arg("probe-vz")
-            .env("BERTH_BUNDLE", &file)
+            .env("ROOST_BUNDLE", &file)
             .output()
             .unwrap()
     };

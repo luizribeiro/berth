@@ -1,4 +1,4 @@
-//! QEMU as berth starts it: state written by `berth_hostfx`, processes started by `berth-launch`.
+//! QEMU as roost starts it: state written by `roost_hostfx`, processes started by `roost-launch`.
 
 mod cases;
 mod host;
@@ -16,19 +16,19 @@ use std::{
 };
 
 use anyhow::{Context, anyhow, bail};
-use berth_backend_qemu::{QemuArgv, QemuEndpoint, QemuFacts, QemuLower, QemuTranslate};
-use berth_caps::{Cap, PlatformFacts};
-use berth_hostfx::{find_volume, read_start};
-use berth_lower::{LaunchPlan, Lower, LowerInput, RuntimeView, SocketFile, native_plan, props};
-use berth_privd_proto::{
+use roost_backend_qemu::{QemuArgv, QemuEndpoint, QemuFacts, QemuLower, QemuTranslate};
+use roost_caps::{Cap, PlatformFacts};
+use roost_hostfx::{find_volume, read_start};
+use roost_lower::{LaunchPlan, Lower, LowerInput, RuntimeView, SocketFile, native_plan, props};
+use roost_privd_proto::{
     BundleProgram, CoreRequest, LaunchResourceKind, PoolId, StorageRequest, VolumeFormat,
 };
-use berth_spec::{GuestAbi, ResolvedVmSpec};
-use berth_translate::{EndpointInfo, InProcess, campaign::Campaign};
-use berth_types::{
+use roost_spec::{GuestAbi, ResolvedVmSpec};
+use roost_translate::{EndpointInfo, InProcess, campaign::Campaign};
+use roost_types::{
     Epoch, ImageFormat, Incarnation, Millis, Name, PciAddr, Sha256, UnixMillis, VmId,
 };
-use berth_vmm_proto::Hosting;
+use roost_vmm_proto::Hosting;
 
 pub use self::{cases::catalogue, process::Running};
 use self::{host::Host, process::Process};
@@ -237,7 +237,7 @@ impl Bench for QemuBench {
         let (host, vm) = (&self.host, self.vm);
         let paths = host.paths();
         // The proxy knows the VM only from this file.
-        let launch = berth_hostfx::current_launch(paths, &vm)?.context("nothing was applied")?;
+        let launch = roost_hostfx::current_launch(paths, &vm)?.context("nothing was applied")?;
         let plan = native_plan::<QemuLower>(&launch)?;
         let net = match &launch.net {
             Some(_) => {

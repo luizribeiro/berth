@@ -1,6 +1,6 @@
 Survive a host that connects before the guest listens.
 
-berth asks the guest's agent for an answer from the start of the VM on. A connection that arrives
+roost asks the guest's agent for an answer from the start of the VM on. A connection that arrives
 while the driver of the guest has not set up its queues yet, as after each restart of the guest,
 ended the worker of the device, and nothing reached the guest until the VM was stopped and started.
 The same happened when the host gave up waiting before the guest answered.

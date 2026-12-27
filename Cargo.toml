@@ -19,45 +19,45 @@ unimplemented = "warn"
 unwrap_used = "warn"
 
 [workspace.dependencies]
-berth-access = { path = "crates/daemon/access" }
-berth-age = { path = "crates/platform/age" }
-berth-agent-proto = { path = "crates/portable/agent-proto" }
-berth-api = { path = "crates/portable/api" }
-berth-archive = { path = "crates/bin/archive" }
-berth-auth = { path = "crates/portable/auth" }
-berth-backend-ch = { path = "crates/backends/ch" }
-berth-backend-fake = { path = "crates/backends/fake" }
-berth-backend-qemu = { path = "crates/backends/qemu" }
-berth-backend-vz = { path = "crates/backends/vz" }
-berth-backup = { path = "crates/daemon/backup" }
-berth-backup-core = { path = "crates/portable/backup-core" }
-berth-caps = { path = "crates/portable/caps" }
-berth-client = { path = "crates/platform/client" }
-berth-converge = { path = "crates/platform/converge" }
-berth-darwin-runtime = { path = "crates/platform/darwin-runtime" }
-berth-fleet = { path = "crates/daemon/fleet" }
-berth-fleet-core = { path = "crates/portable/fleet-core" }
-berth-forms = { path = "crates/portable/forms" }
-berth-host = { path = "crates/platform/host" }
-berth-hostfx = { path = "crates/platform/hostfx" }
-berth-image-codec = { path = "crates/portable/image-codec" }
-berth-lower = { path = "crates/portable/lower" }
-berth-node = { path = "crates/daemon/node" }
-berth-node-core = { path = "crates/portable/node-core" }
-berth-ops = { path = "crates/portable/ops" }
-berth-privd-proto = { path = "crates/portable/privd-proto" }
-berth-relay = { path = "crates/bin/relay" }
-berth-sandbox = { path = "crates/platform/sandbox" }
-berth-service = { path = "crates/daemon/service" }
-berth-spec = { path = "crates/portable/spec" }
-berth-storage = { path = "crates/daemon/storage" }
-berth-store = { path = "crates/platform/store" }
-berth-translate = { path = "crates/portable/translate" }
-berth-transport = { path = "crates/platform/transport" }
-berth-transport-iroh = { path = "crates/platform/transport-iroh" }
-berth-types = { path = "crates/portable/types" }
-berth-vmm-proto = { path = "crates/portable/vmm-proto" }
-berth-workload = { path = "crates/daemon/workload" }
+roost-access = { path = "crates/daemon/access" }
+roost-age = { path = "crates/platform/age" }
+roost-agent-proto = { path = "crates/portable/agent-proto" }
+roost-api = { path = "crates/portable/api" }
+roost-archive = { path = "crates/bin/archive" }
+roost-auth = { path = "crates/portable/auth" }
+roost-backend-ch = { path = "crates/backends/ch" }
+roost-backend-fake = { path = "crates/backends/fake" }
+roost-backend-qemu = { path = "crates/backends/qemu" }
+roost-backend-vz = { path = "crates/backends/vz" }
+roost-backup = { path = "crates/daemon/backup" }
+roost-backup-core = { path = "crates/portable/backup-core" }
+roost-caps = { path = "crates/portable/caps" }
+roost-client = { path = "crates/platform/client" }
+roost-converge = { path = "crates/platform/converge" }
+roost-darwin-runtime = { path = "crates/platform/darwin-runtime" }
+roost-fleet = { path = "crates/daemon/fleet" }
+roost-fleet-core = { path = "crates/portable/fleet-core" }
+roost-forms = { path = "crates/portable/forms" }
+roost-host = { path = "crates/platform/host" }
+roost-hostfx = { path = "crates/platform/hostfx" }
+roost-image-codec = { path = "crates/portable/image-codec" }
+roost-lower = { path = "crates/portable/lower" }
+roost-node = { path = "crates/daemon/node" }
+roost-node-core = { path = "crates/portable/node-core" }
+roost-ops = { path = "crates/portable/ops" }
+roost-privd-proto = { path = "crates/portable/privd-proto" }
+roost-relay = { path = "crates/bin/relay" }
+roost-sandbox = { path = "crates/platform/sandbox" }
+roost-service = { path = "crates/daemon/service" }
+roost-spec = { path = "crates/portable/spec" }
+roost-storage = { path = "crates/daemon/storage" }
+roost-store = { path = "crates/platform/store" }
+roost-translate = { path = "crates/portable/translate" }
+roost-transport = { path = "crates/platform/transport" }
+roost-transport-iroh = { path = "crates/platform/transport-iroh" }
+roost-types = { path = "crates/portable/types" }
+roost-vmm-proto = { path = "crates/portable/vmm-proto" }
+roost-workload = { path = "crates/daemon/workload" }
 
 age = { version = "0.13.0", default-features = false }
 anyhow = "1.0.105"
@@ -162,7 +162,7 @@ zstd = { version = "0.14.6", default-features = false }
 debug = "line-tables-only"
 
 # For the programs that people install. iroh's builder can also choose the public relays of its
-# authors. Only across all crates can the linker see that berth never does, and leave their
+# authors. Only across all crates can the linker see that roost never does, and leave their
 # addresses out. It takes too long for every build.
 [profile.dist]
 inherits = "release"

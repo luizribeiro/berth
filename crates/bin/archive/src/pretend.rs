@@ -1,4 +1,4 @@
-//! berth-archive on a host whose VMs are pretended.
+//! roost-archive on a host whose VMs are pretended.
 
 use std::{
     fs::File,
@@ -6,10 +6,10 @@ use std::{
     os::{fd::IntoRawFd, unix::net::UnixStream},
 };
 
-use berth_host::{Archiver, Zeroizing};
-use berth_hostfx::{ArchiveDisk, Paths, read_archive};
-use berth_privd_proto::{ArchiveKind, VolumeFormat};
-use berth_types::VmId;
+use roost_host::{Archiver, Zeroizing};
+use roost_hostfx::{ArchiveDisk, Paths, read_archive};
+use roost_privd_proto::{ArchiveKind, VolumeFormat};
+use roost_types::VmId;
 
 use crate::{DiskFiles, KeyTask, Site, Work, serve};
 

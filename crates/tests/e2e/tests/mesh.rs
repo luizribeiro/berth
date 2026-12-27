@@ -12,18 +12,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use berth_api::{RelayLimits, RelayServerSpec, RelayTls};
-use berth_auth::Signer as _;
-use berth_e2e::bin;
-use berth_fleet_core::{
+use futures_util::future::join_all;
+use roost_api::{RelayLimits, RelayServerSpec, RelayTls};
+use roost_auth::Signer as _;
+use roost_e2e::bin;
+use roost_fleet_core::{
     HelloAudience, HelloSigner, InviteGrant, InviteKind, NodeAddr, RelayRecord, Removed,
 };
-use berth_transport::{
+use roost_transport::{
     BoxIo, Connection, DialError, HelloSource, Incoming, NoHello, PathInfo, refusals_log,
     write_relay_files,
 };
-use berth_transport_iroh::{IrohConfig, IrohTransport, PathPolicy, endpoint_key};
-use futures_util::future::join_all;
+use roost_transport_iroh::{IrohConfig, IrohTransport, PathPolicy, endpoint_key};
 use tempfile::TempDir;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -63,7 +63,7 @@ impl Relay {
             limits: RelayLimits::default(),
         };
         let directory = tempfile::Builder::new()
-            .prefix("berth-test-relay-")
+            .prefix("roost-test-relay-")
             .tempdir()
             .unwrap();
         write_relay_files(directory.path(), &spec, &fleet.chain()).unwrap();
@@ -76,7 +76,7 @@ impl Relay {
     }
 
     async fn spawn(directory: &Path, bind: SocketAddr) -> Child {
-        let mut process = Command::new(bin("berth-relay"))
+        let mut process = Command::new(bin("roost-relay"))
             .arg("--config")
             .arg(directory.join("config.toml"))
             .stdin(Stdio::null())

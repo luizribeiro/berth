@@ -23,10 +23,10 @@ for name in ["vsock", "vmw_vsock_virtio_transport_common", "vmw_vsock_virtio_tra
     (root / (name + ".ko")).write_bytes(lzma.decompress(source.read_bytes()))
 PY
 fi
-agent=${4:-${ROOST_GUEST_AGENT-${BERTH_GUEST_AGENT:-}}}
+agent=${4:-${ROOST_GUEST_AGENT:-}}
 if [ -n "$agent" ]; then
-    cp "$agent" "$root"/bin/berth-agent
-    chmod +x "$root"/bin/berth-agent
+    cp "$agent" "$root"/bin/roost-agent
+    chmod +x "$root"/bin/roost-agent
 fi
 cat >"$root"/init <<'GUEST'
 #!/bin/sh
@@ -38,7 +38,7 @@ mount -t devtmpfs dev /dev
 exec </dev/hvc0 >/dev/hvc0 2>&1
 stty -echo
 
-if tr ' ' '\n' </proc/cmdline | grep -Fxq 'berth.ignore_power=1'; then
+if tr ' ' '\n' </proc/cmdline | grep -Fxq 'roost.ignore_power=1'; then
     test -d /sys/firmware/efi && test "$(ls /sys/class/net)" = lo || exit 1
     cat /proc/sys/kernel/random/boot_id >/tmp/boot
     for device in /dev/input/event*; do
@@ -60,15 +60,15 @@ fi
 
 if [ -f /vsock.ko ]; then
     insmod /vsock.ko && insmod /vmw_vsock_virtio_transport_common.ko &&
-        insmod /vmw_vsock_virtio_transport.ko || echo "BERTH VSOCK FAILED"
+        insmod /vmw_vsock_virtio_transport.ko || echo "ROOST VSOCK FAILED"
 fi
-if [ -x /bin/berth-agent ]; then
+if [ -x /bin/roost-agent ]; then
     mkdir -p /run /etc /root /dev/pts
     mount -t devpts devpts /dev/pts
     echo 'root:x:0:0:root:/root:/bin/sh' >/etc/passwd
     echo 'root:x:0:' >/etc/group
     ip link set lo up
-    /bin/berth-agent </dev/null &
+    /bin/roost-agent </dev/null &
 fi
 
 # This guest has only one input device, VZ's power button.
@@ -76,7 +76,7 @@ for device in /dev/input/event*; do
     if [ -c "$device" ]; then
         (
             dd if="$device" of=/dev/null bs=24 count=1 2>/dev/null &&
-                echo "BERTH POWER BUTTON" && sync && poweroff -f
+                echo "ROOST POWER BUTTON" && sync && poweroff -f
         ) &
     fi
 done
@@ -94,7 +94,7 @@ if [ -e /sys/class/net/eth0 ]; then
         ip=$(cat /tmp/address)
     fi
 fi
-echo "BERTH READY arch=$(uname -m) serial=$serial mac=$mac ip=$ip"
+echo "ROOST READY arch=$(uname -m) serial=$serial mac=$mac ip=$ip"
 exec sh -i
 GUEST
 cat >"$root"/lease <<'GUEST'

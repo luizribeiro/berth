@@ -1,15 +1,15 @@
 use std::{collections::BTreeMap, net::SocketAddrV4};
 
 use async_trait::async_trait;
-use berth_api::{
+use bytes::Bytes;
+use roost_api::{
     Applied, BackupAccess, BackupVm, CloneVm, Event, EventQuery, LocateReply, LocateRequest,
     Operation, PatchVm, Problem, PutVm, RestoreBackup, StreamChannel, Vm, VmCreated, VmLog,
 };
-use berth_auth::{Permit, Principal, Signed, Target};
-use berth_fleet_core::VmRecord;
-use berth_store::{StoreError, Tx};
-use berth_types::{ExecRequest, GiB, Millis, Name, OperationId, UniqueName, VmId, VmRef, VolumeId};
-use bytes::Bytes;
+use roost_auth::{Permit, Principal, Signed, Target};
+use roost_fleet_core::VmRecord;
+use roost_store::{StoreError, Tx};
+use roost_types::{ExecRequest, GiB, Millis, Name, OperationId, UniqueName, VmId, VmRef, VolumeId};
 use tokio::sync::mpsc;
 
 use crate::{WriteOptions, projects::ProjectsAfterJoin};
@@ -90,20 +90,20 @@ pub struct Growth {
 /// The VMs of this node.
 #[async_trait]
 pub trait VmService: Send + Sync {
-    async fn snapshots(&self, _permit: &Permit) -> Result<berth_api::VmSnapshots, Problem> {
+    async fn snapshots(&self, _permit: &Permit) -> Result<roost_api::VmSnapshots, Problem> {
         Err(Problem::not_implemented("listing disk snapshots"))
     }
     async fn snapshot(
         &self,
         _permit: &Permit,
-        _request: berth_api::SnapshotVm,
+        _request: roost_api::SnapshotVm,
         _seen: &str,
-    ) -> Result<berth_api::Operation, Problem> {
+    ) -> Result<roost_api::Operation, Problem> {
         Err(Problem::not_implemented("changing disk snapshots"))
     }
     fn source(&self) -> Result<&dyn crate::moving::depart::Source, Problem> {
         Err(Problem::new(
-            berth_api::ProblemCode::Unavailable,
+            roost_api::ProblemCode::Unavailable,
             "this node cannot move VMs",
         ))
     }
@@ -184,7 +184,7 @@ pub trait VmService: Send + Sync {
     /// What the serial console has shown, also of a VM that is stopped.
     async fn log(&self, permit: &Permit, previous: bool) -> Result<VmLog, Problem>;
 
-    async fn processes(&self, permit: &Permit) -> Result<berth_api::VmProcesses, Problem>;
+    async fn processes(&self, permit: &Permit) -> Result<roost_api::VmProcesses, Problem>;
     /// Lets the VM that uses the volume have it in its new size. Without one, this only says whether
     /// the VMs of this node could ever. The caller has authorized the growth.
     async fn grow_volume(&self, growth: Growth, dry_run: bool) -> Result<(), Problem>;
@@ -210,7 +210,7 @@ pub trait VmService: Send + Sync {
 
 #[cfg(test)]
 mod tests {
-    use berth_api::OPS;
+    use roost_api::OPS;
 
     use super::*;
 

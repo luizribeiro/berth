@@ -1,6 +1,6 @@
 use std::io;
 
-use berth_image_codec::abi_v1::MAX_TRANSFER;
+use roost_image_codec::abi_v1::MAX_TRANSFER;
 
 pub(super) fn read_chunks(
     input_len: u64,

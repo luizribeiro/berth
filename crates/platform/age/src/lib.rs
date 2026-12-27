@@ -1,7 +1,7 @@
 //! The keys that backups are encrypted with. All of them also hold against a quantum computer:
 //! whoever copies a store today can wait for years.
 //!
-//! berthd must not depend on this, so that it can neither open a backup nor keep a key that does.
+//! roostd must not depend on this, so that it can neither open a backup nor keep a key that does.
 
 use std::io::{Read as _, Write as _};
 

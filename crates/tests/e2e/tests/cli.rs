@@ -1,6 +1,6 @@
-//! The command line against a real berthd that runs no guests.
+//! The command line against a real roostd that runs no guests.
 //!
-//! `crates/bin/berth/tests/cli` has every command with every kind of reply, and a person at a terminal.
+//! `crates/bin/roost/tests/cli` has every command with every kind of reply, and a person at a terminal.
 //! This is about the two programs agreeing.
 //! fixtures: none
 #![allow(clippy::unwrap_used)]
@@ -14,7 +14,7 @@ use std::{
     process::Output,
 };
 
-use berth_e2e::{Instance, InstanceOptions, bin};
+use roost_e2e::{Instance, InstanceOptions, bin};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -39,11 +39,11 @@ fn parse(args: &[&str], output: &Output) -> Value {
 
 async fn json(node: &Instance, args: &[&str]) -> Value {
     let args = [&["--output", "json"], args].concat();
-    parse(&args, &node.berth(&args).await.unwrap())
+    parse(&args, &node.roost(&args).await.unwrap())
 }
 
 async fn fails(node: &Instance, args: &[&str], code: i32) -> String {
-    let output = node.berth(args).await.unwrap();
+    let output = node.roost(args).await.unwrap();
     let stderr = text(&output.stderr);
     assert_eq!(output.status.code(), Some(code), "{args:?}: {stderr}");
     assert!(output.stdout.is_empty(), "{args:?}");
@@ -131,7 +131,7 @@ async fn exit_codes_tell_failures_apart() {
     fails(&node, &["vm", "list"], 1).await;
 }
 
-/// Passes requests on to berthd and changes the replies as a newer release might.
+/// Passes requests on to roostd and changes the replies as a newer release might.
 struct NewerNode {
     runtime: TempDir,
     name: String,
@@ -141,30 +141,30 @@ impl NewerNode {
     fn start(node: &Instance, change: fn(&mut Value) -> bool) -> Self {
         // Socket paths are limited, so the directory cannot be wherever TMPDIR points.
         let runtime = tempfile::Builder::new()
-            .prefix("berth-test-")
+            .prefix("roost-test-")
             .tempdir_in("/tmp")
             .unwrap();
         let name = node.name().to_string();
-        let socket: PathBuf = [runtime.path(), "berth".as_ref(), name.as_ref()]
+        let socket: PathBuf = [runtime.path(), "roost".as_ref(), name.as_ref()]
             .iter()
             .collect();
         fs::create_dir_all(&socket).unwrap();
         let listener = UnixListener::bind(socket.join("api.sock")).unwrap();
-        let berthd = node.api_socket();
+        let roostd = node.api_socket();
         std::thread::spawn(move || {
             for client in listener.incoming().map_while(Result::ok) {
-                pass_on(client, &berthd, change);
+                pass_on(client, &roostd, change);
             }
         });
         Self { runtime, name }
     }
 
-    async fn berth(&self, args: &[&str]) -> Output {
+    async fn roost(&self, args: &[&str]) -> Output {
         let env = [
-            ("BERTH_INSTANCE", OsStr::new(&self.name)),
+            ("ROOST_INSTANCE", OsStr::new(&self.name)),
             ("XDG_RUNTIME_DIR", self.runtime.path().as_os_str()),
         ];
-        tokio::process::Command::new(bin("berth"))
+        tokio::process::Command::new(bin("roost"))
             .args(args)
             .env_clear()
             .env("HOME", self.runtime.path())
@@ -202,9 +202,9 @@ fn read_message(stream: &mut UnixStream) -> Option<(String, Vec<u8>)> {
 }
 
 /// `None` when the client sent nothing more or the reply is to be lost.
-fn pass_on(mut client: UnixStream, berthd: &Path, change: fn(&mut Value) -> bool) -> Option<()> {
+fn pass_on(mut client: UnixStream, roostd: &Path, change: fn(&mut Value) -> bool) -> Option<()> {
     let (head, body) = read_message(&mut client)?;
-    let mut server = UnixStream::connect(berthd).unwrap();
+    let mut server = UnixStream::connect(roostd).unwrap();
     write!(server, "{head}\r\n\r\n").unwrap();
     server.write_all(&body).unwrap();
     let (head, body) = read_message(&mut server)?;
@@ -238,10 +238,10 @@ async fn a_newer_node_is_understood() {
         true
     });
     let args = ["--output", "json", "vm", "show", "web"];
-    let shown = parse(&args, &newer.berth(&args).await);
+    let shown = parse(&args, &newer.roost(&args).await);
     assert_eq!(shown["status"]["phase"], "unknown");
     assert_eq!(shown["metadata"]["id"], vm["metadata"]["id"]);
-    let table = newer.berth(&["vm", "show", "web"]).await;
+    let table = newer.roost(&["vm", "show", "web"]).await;
     assert!(table.status.success(), "{}", text(&table.stderr));
     assert!(text(&table.stdout).contains("unknown"));
 }
@@ -252,11 +252,11 @@ async fn a_lost_reply_leaves_the_outcome_open() {
     let node = node().await;
     json(&node, &["vm", "create", "web", "--memory", "256M"]).await;
     let forgetful = NewerNode::start(&node, |_| false);
-    let output = forgetful.berth(&["vm", "stop", "web"]).await;
+    let output = forgetful.roost(&["vm", "stop", "web"]).await;
     let stderr = text(&output.stderr);
     assert_eq!(output.status.code(), Some(5), "{stderr}");
     assert!(stderr.contains("it may have worked"), "{stderr}");
-    // And it had: berthd got the request.
+    // And it had: roostd got the request.
     let operations = json(&node, &["op", "list"]).await;
     let operations = operations["items"].as_array().unwrap();
     let stop = operations

@@ -127,7 +127,7 @@ impl Disks {
         let Ok(mapped) = name.strip_prefix("mapper") else {
             return devices.join(name);
         };
-        // berthd has a /dev of its own without the links there.
+        // roostd has a /dev of its own without the links there.
         let all = fs::read_dir(&devices).into_iter().flatten().flatten();
         let mut all = all.map(|device| device.path());
         let is_mapped = |device: &PathBuf| {
@@ -215,9 +215,9 @@ mod tests {
         let disks = Disks::pretend(MOUNTS, &sys.path().join("dev/block"));
         for (path, expected) in [
             ("/home", "nvme0n1"),
-            ("/var/lib/berth", "nvme0n1"),
+            ("/var/lib/roost", "nvme0n1"),
             ("/srv/vault", "nvme0n1"),
-            ("/mnt/usb disk/berth", "sda"),
+            ("/mnt/usb disk/roost", "sda"),
             ("/mnt/nas", "nfs4 nas:"),
             ("/tank/vms/a", "zfs tank"),
             ("/tank/backups", "zfs tank"),

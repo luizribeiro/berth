@@ -1,13 +1,13 @@
-//! What berth-fleet stores.
+//! What roost-fleet stores.
 
 use std::collections::BTreeSet;
 
-use berth_api::NodeSettings;
-use berth_auth::{Principal, Signed};
-use berth_fleet_core::{ChainStore, Change, Genesis, InviteGrant, Tombstone};
-use berth_service::ManagedBinding;
-use berth_store::{Expect, Record, StoreError, Tx};
-use berth_types::{
+use roost_api::NodeSettings;
+use roost_auth::{Principal, Signed};
+use roost_fleet_core::{ChainStore, Change, Genesis, InviteGrant, Tombstone};
+use roost_service::ManagedBinding;
+use roost_store::{Expect, Record, StoreError, Tx};
+use roost_types::{
     Blake3, Epoch, FleetId, Generation, InviteId, Manager, NodeId, ReservationId, UnixMillis, VmId,
 };
 use serde::{Deserialize, Serialize};
@@ -194,7 +194,7 @@ pub enum CommitState {
 
 record!(CommitRecord, "commit", |record| record.vm.to_string());
 
-/// Proofs from before this moment may have been used here. See [`berth_auth::ReplayFloor`].
+/// Proofs from before this moment may have been used here. See [`roost_auth::ReplayFloor`].
 #[derive(Serialize, Deserialize)]
 pub struct FloorRecord {
     pub floor: UnixMillis,
@@ -305,13 +305,13 @@ pub fn replace_chain(
 
 #[cfg(test)]
 mod tests {
-    use berth_forms::{Sample, again, forms};
+    use roost_forms::{Sample, again, forms};
 
     use super::*;
 
     #[test]
     fn rows_of_every_version_can_be_read() {
-        berth_forms::check_rows!(
+        roost_forms::check_rows!(
             GenesisRecord,
             ChangeRecord,
             TombstoneRecord,

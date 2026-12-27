@@ -10,18 +10,18 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{AgentState, AgentStatus, Condition, Problem, StopReason};
-use berth_caps::Cap;
-use berth_host::ctl::{CtlClient, CtlError, CtlEvent, CtlEvents};
-use berth_privd_proto::{ExitRecord, StopStep, UnitState};
-use berth_service::{Backend, GuestRefusals};
-use berth_spec::FieldError;
-use berth_store::{Expect, Versioned};
-use berth_types::{
+use roost_api::{AgentState, AgentStatus, Condition, Problem, StopReason};
+use roost_caps::Cap;
+use roost_host::ctl::{CtlClient, CtlError, CtlEvent, CtlEvents};
+use roost_privd_proto::{ExitRecord, StopStep, UnitState};
+use roost_service::{Backend, GuestRefusals};
+use roost_spec::FieldError;
+use roost_store::{Expect, Versioned};
+use roost_types::{
     DeviceSlot, Generation, GiB, GuestMetadata, Incarnation, Millis, Name, NicReport, UnixMillis,
     VmId,
 };
-use berth_vmm_proto::{
+use roost_vmm_proto::{
     Ack, AgentCommand, AgentEvent, BackendError, ClientRole, EndpointHello, ErrorKind, ExitInfo,
     GuestBudget, GuestPolicy, Hint, PauseReason, RunState, StopCause, StopMode, VmmCommand,
     VmmEvent,
@@ -62,7 +62,7 @@ pub struct Link {
     greeted: Arc<AtomicBool>,
     /// The proxy was there and is gone.
     lost: bool,
-    /// The VM was started by a version of berth whose proxy this one cannot talk to.
+    /// The VM was started by a version of roost whose proxy this one cannot talk to.
     is_foreign: bool,
     may_ask: bool,
     agent: AgentStatus,
@@ -345,7 +345,7 @@ impl Node {
     pub fn process_client(&self, vm: VmId, run: Incarnation) -> Result<CtlClient, Problem> {
         let unavailable = || {
             Problem::new(
-                berth_api::ProblemCode::Unavailable,
+                roost_api::ProblemCode::Unavailable,
                 "the guest agent is not ready",
             )
         };
@@ -353,7 +353,7 @@ impl Node {
         let link = state.links.get(&vm).ok_or_else(unavailable)?;
         if let Some((reason, _)) = &link.pause {
             return Err(Problem::new(
-                berth_api::ProblemCode::Conflict,
+                roost_api::ProblemCode::Conflict,
                 pause::explain_pause(reason),
             ));
         }
@@ -368,7 +368,7 @@ impl Node {
             || hello.generation != link.launch
         {
             return Err(Problem::new(
-                berth_api::ProblemCode::Conflict,
+                roost_api::ProblemCode::Conflict,
                 "the VM has restarted",
             ));
         }
@@ -434,7 +434,7 @@ impl Node {
                 link.lost || link.waiting_for_observation
             }) {
                 return Err(Problem::new(
-                    berth_api::ProblemCode::Unavailable,
+                    roost_api::ProblemCode::Unavailable,
                     "cannot confirm whether the guest can shut down gracefully, wait for control to return or explicitly force a stop",
                 ));
             }
@@ -443,7 +443,7 @@ impl Node {
                 // The stop ladder cuts power when the shutdown deadline expires.
                 let why = pause::explain_pause(reason);
                 return Err(Problem::new(
-                    berth_api::ProblemCode::Conflict,
+                    roost_api::ProblemCode::Conflict,
                     format!("{why}. A paused guest cannot shut down gracefully"),
                 )
                 .with_hint("Use `roost vm stop --force` only if a power cut is acceptable"));
@@ -476,7 +476,7 @@ impl Node {
             ok: false,
             message: match link.is_foreign {
                 true => {
-                    "the VM was started by another version of berth, which this one cannot \
+                    "the VM was started by another version of roost, which this one cannot \
                          talk to; the VM itself may run well. Shut it down from inside and start \
                          it again"
                 }
@@ -596,7 +596,7 @@ impl Node {
         }
     }
 
-    /// The way to the proxy of a run that berthd hears, if that is as asked for.
+    /// The way to the proxy of a run that roostd hears, if that is as asked for.
     fn client_if(
         &self,
         unit: &UnitState,
@@ -891,7 +891,7 @@ fn explain(cause: &StopCause, step: Option<StopStep>, requested: bool) -> (StopR
         }
         StopCause::Indistinguishable(_) if requested && step.is_none() => (
             StopReason::Requested,
-            "it stopped after it was asked to; berth cannot tell whether the guest finished".into(),
+            "it stopped after it was asked to; roost cannot tell whether the guest finished".into(),
         ),
         StopCause::GuestPoweroff | StopCause::Indistinguishable(_) if requested => (
             StopReason::Requested,

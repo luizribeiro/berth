@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
-use berth_caps::{HostFacts, Limits, PlatformFacts};
-use berth_lower::{BundleProgram, Lower, Probe, ReadError};
-use berth_types::{MachineType, SemVer};
+use roost_caps::{HostFacts, Limits, PlatformFacts};
+use roost_lower::{BundleProgram, Lower, Probe, ReadError};
+use roost_types::{MachineType, SemVer};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -62,7 +62,7 @@ pub const EL2_PROBE: Probe = Probe {
     ..HVF_PROBE
 };
 
-/// berthd may not open `/dev/kvm` nor make memory executable, as TCG would. qtest runs no guests at all
+/// roostd may not open `/dev/kvm` nor make memory executable, as TCG would. qtest runs no guests at all
 /// and still answers everything but the question about CPU models.
 const ARGS: [&str; 12] = [
     "-machine",
@@ -283,8 +283,8 @@ fn answer<T: DeserializeOwned>(answers: &[Value], id: &str) -> Result<T, ReadErr
 
 #[cfg(test)]
 mod tests {
-    use berth_lower::props;
-    use berth_types::Arch;
+    use roost_lower::props;
+    use roost_types::Arch;
 
     use super::*;
 

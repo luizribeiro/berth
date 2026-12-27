@@ -12,38 +12,38 @@ use std::{
 };
 
 use async_trait::async_trait;
-use berth_api::{
+use bytes::Bytes;
+use http::{HeaderValue, Method, Request, Response, header::UPGRADE};
+use http_body_util::{BodyExt as _, Full};
+use hyper::{body::Incoming, service::service_fn};
+use roost_api::{
     AcceptInvite, ClaimFleet, CreateInvite, CreateVm, Fleet, IMAGE_FACTS_HEADER, JoinFleet, NewKey,
     PROOF_HEADER, Payload, PlanReply, PlanRequest, Problem, ProblemCode, RosterPage, VmCreated,
     find,
 };
-use berth_auth::{
+use roost_auth::{
     AccessRequest, BodyDigest, ChannelPrincipal, Creator, NodeRef, ObservedBody, Permit,
     PolicyKind, Principal, ReplayCache, RequestProof, RequestTarget, RequestView, Signed,
     Signer as _, SoftwareKey, Target, UserVia, VerifyContext, authorize, covered_headers,
     verify_request,
 };
-use berth_client::{ProofScope, RequestSigner};
-use berth_fleet_core::{
+use roost_client::{ProofScope, RequestSigner};
+use roost_fleet_core::{
     Admitted, Assurance, CallerEvidence, Change, InviteGrant, InviteKind, InviteToken, NodeAddr,
     QUOTE_DEADLINE, SecretBytes,
 };
-use berth_host::FakeEffects;
-use berth_hostfx::Paths;
-use berth_privd_proto::HostMode;
-use berth_service::{
+use roost_host::FakeEffects;
+use roost_hostfx::Paths;
+use roost_privd_proto::HostMode;
+use roost_service::{
     Backend, Clock, Deps, Late, NodeConfig, NodeIdentity, SomeServices, SystemClock,
 };
-use berth_store::Store;
-use berth_transport::{
+use roost_store::Store;
+use roost_transport::{
     BoxIo, Connection, DialError, Dialer, MemoryTransport, PathInfo, PeerIdentity, ServerLimits,
     accept_upgrade, send, serve,
 };
-use berth_types::{DeviceId, Labels, MiB, Millis, Name, NodeId, UniqueName, UnixMillis, VmId};
-use bytes::Bytes;
-use http::{HeaderValue, Method, Request, Response, header::UPGRADE};
-use http_body_util::{BodyExt as _, Full};
-use hyper::{body::Incoming, service::service_fn};
+use roost_types::{DeviceId, Labels, MiB, Millis, Name, NodeId, UniqueName, UnixMillis, VmId};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -211,7 +211,7 @@ impl Door for TestDoor {
             (dialer.dial(&invite.home).await).map_err(|e| unreachable(e.to_string()))?;
         let io = (connection.open().await).map_err(|e| unreachable(e.to_string()))?;
         let body = serde_json::to_vec(&accept).unwrap().into();
-        let request = request(berth_api::Method::Post, "/v1/fleet/accept", body)?;
+        let request = request(roost_api::Method::Post, "/v1/fleet/accept", body)?;
         let reply = (send(io, request).await).map_err(|e| unreachable(e.to_string()))?;
         let status = reply.status().as_u16();
         let body = reply.into_body().collect().await.unwrap().to_bytes();
@@ -235,7 +235,7 @@ impl TestNode {
         found.unwrap()
     }
 
-    pub fn roster(&self) -> Arc<berth_fleet_core::Roster> {
+    pub fn roster(&self) -> Arc<roost_fleet_core::Roster> {
         self.fleet.fleet.roster()
     }
 
@@ -380,7 +380,7 @@ impl TestNode {
         Response::from_parts(parts, Full::new(body))
     }
 
-    /// What berthd does with a request of another node.
+    /// What roostd does with a request of another node.
     async fn answer(
         &self,
         mut request: Request<Incoming>,
@@ -477,31 +477,31 @@ impl TestNode {
             }
             "/v1/node/commit" => {
                 permit("noderpc.commit")?;
-                let request: berth_api::CommitRequest = read(&body)?;
-                json(berth_service::Admission::commit(&**fake, request.reservation).await?)
+                let request: roost_api::CommitRequest = read(&body)?;
+                json(roost_service::Admission::commit(&**fake, request.reservation).await?)
             }
             "/v1/node/release" => {
                 permit("noderpc.release")?;
-                let ask: berth_api::ReleaseRequest = read(&body)?;
-                json(berth_service::Admission::release(&**fake, ask.reservation, ask.vm).await?)
+                let ask: roost_api::ReleaseRequest = read(&body)?;
+                json(roost_service::Admission::release(&**fake, ask.reservation, ask.vm).await?)
             }
             "/v1/node/outcome" => {
                 permit("noderpc.outcome")?;
-                let ask: berth_api::OutcomeRequest = read(&body)?;
-                json(berth_service::Admission::outcome(&**fake, ask.vm).await?)
+                let ask: roost_api::OutcomeRequest = read(&body)?;
+                json(roost_service::Admission::outcome(&**fake, ask.vm).await?)
             }
             "/v1/node/advert" => {
                 permit("noderpc.advert")?;
-                let advert = berth_service::Admission::advert(&**fake).await?;
-                json(berth_api::AdvertReply { advert })
+                let advert = roost_service::Admission::advert(&**fake).await?;
+                json(roost_api::AdvertReply { advert })
             }
             "/v1/node/locate" => {
                 let permit = permit("noderpc.locate")?;
-                json(berth_service::VmService::held(&**fake, &permit, read(&body)?).await?)
+                json(roost_service::VmService::held(&**fake, &permit, read(&body)?).await?)
             }
             "/v1/node/project" => {
                 let permit = permit("noderpc.project")?;
-                let access: &dyn berth_service::AccessService = &**fake;
+                let access: &dyn roost_service::AccessService = &**fake;
                 json(access.answer_project(&permit, read(&body)?).await?)
             }
             path if path.starts_with("/v1/images/by-digest/") => {
@@ -512,7 +512,7 @@ impl TestNode {
                     .query()
                     .and_then(|query| query.strip_prefix("image="));
                 let image = image.map(name);
-                let storage: &dyn berth_service::StorageService = &**fake;
+                let storage: &dyn roost_service::StorageService = &**fake;
                 let content = storage
                     .open_content(&permit, &digest, image.as_ref())
                     .await?;
@@ -786,7 +786,7 @@ impl World {
         self.invite(kind, Millis(3_600_000))
     }
 
-    pub async fn announce(&self, grant: Signed<InviteGrant>) -> Result<berth_api::Invite, Problem> {
+    pub async fn announce(&self, grant: Signed<InviteGrant>) -> Result<roost_api::Invite, Problem> {
         let home = &self.nodes[0];
         let permit = home.as_root("invite.create", &Target::fleet());
         let invite = CreateInvite { invite: grant };
@@ -899,10 +899,10 @@ impl World {
         manager: Option<&str>,
     ) -> (Vec<u8>, CallerEvidence) {
         let body = serde_json::to_vec(create).unwrap();
-        let mut request = request(berth_api::Method::Post, "/v1/vms", body.clone().into()).unwrap();
+        let mut request = request(roost_api::Method::Post, "/v1/vms", body.clone().into()).unwrap();
         if let Some(manager) = manager {
             let value = HeaderValue::from_str(manager).unwrap();
-            request.headers_mut().insert("berth-manager", value);
+            request.headers_mut().insert("roost-manager", value);
         }
         let target = RequestTarget::Place {
             via: self.nodes[at].id(),
@@ -984,7 +984,7 @@ pub fn as_node(node: &TestNode) -> PeerIdentity {
 
 /// Repeats a proof with any request.
 pub fn with_proof(
-    method: berth_api::Method,
+    method: roost_api::Method,
     path: &str,
     body: Vec<u8>,
     proof: &Signed<RequestProof>,

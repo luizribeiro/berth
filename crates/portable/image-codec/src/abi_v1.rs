@@ -1,6 +1,6 @@
 //! The only capabilities imported by the bundled image codec on wasm32.
 
-use berth_types::ImageFormat;
+use roost_types::ImageFormat;
 
 use crate::{CodecError, MAX_VIRTUAL_SIZE, SECTOR};
 

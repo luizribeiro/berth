@@ -11,10 +11,10 @@
   remove,
   installed,
 }:
-{ pkgs, berth }:
+{ pkgs, roost }:
 let
   inherit (pkgs) lib;
-  packages = berth.packages.guest-agent-packages;
+  packages = roost.packages.guest-agent-packages;
   keys = import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs;
 in
 {
@@ -30,15 +30,15 @@ in
           remove
           installed
           ;
-        bundle = berth.packages.berth-bundle;
-        setup = berth.packages.guest-agent-setup;
-        release = berth.packages.guest-agent-release;
+        bundle = roost.packages.roost-bundle;
+        setup = roost.packages.guest-agent-setup;
+        release = roost.packages.guest-agent-release;
         # Another program, or nobody could see that it runs.
         newer = packages.override {
           version = "99.0.0";
-          agent = pkgs.runCommand "newer-berth-agent" { inherit (packages.agent) meta; } ''
-            install -D ${lib.getExe packages.agent} $out/bin/berth-agent
-            echo newer >>$out/bin/berth-agent
+          agent = pkgs.runCommand "newer-roost-agent" { inherit (packages.agent) meta; } ''
+            install -D ${lib.getExe packages.agent} $out/bin/roost-agent
+            echo newer >>$out/bin/roost-agent
           '';
         };
         # The one in the bundle has no network of its own.

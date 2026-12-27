@@ -1,7 +1,7 @@
 //! A guest of 900 bytes that speaks over its serial port. A real system would take longer to boot
 //! than most cases take, and would hide what the machine itself does.
 //!
-//! It counts its boots in an NVRAM variable, says `berth guest, boot N`, and then obeys single
+//! It counts its boots in an NVRAM variable, says `roost guest, boot N`, and then obeys single
 //! letters: `?` says it again, `p` powers off, `r` resets, `c` reports a crash, `h` stops reacting to
 //! anything, and `W` writes a sector of its disk and says `W` when it is written. `D` writes to the end
 //! of every disk, and answers with `D`, a `+` for each that took it and a `-` for each other one, and
@@ -11,9 +11,9 @@
 //!
 //! The machine code is written out, so that the runner needs no assembler.
 
-use berth_types::PciAddr;
+use roost_types::PciAddr;
 
-pub const GREETING: &str = "berth guest, boot ";
+pub const GREETING: &str = "roost guest, boot ";
 /// Any other letter is echoed.
 pub const HELLO: u8 = b'?';
 pub const POWER_OFF: u8 = b'p';
@@ -26,8 +26,8 @@ pub const VIRTUALIZATION: u8 = b'V';
 pub const YES: char = '+';
 pub const NO: char = '-';
 
-const VARIABLE: &str = "BerthBoots";
-const VENDOR: [u8; 16] = *b"berth-conformanc";
+const VARIABLE: &str = "RoostBoots";
+const VENDOR: [u8; 16] = *b"roost-conformanc";
 
 /// `EFI_BLOCK_IO_PROTOCOL_GUID`
 const BLOCK_IO: [u8; 16] = [
@@ -521,7 +521,7 @@ const DATA: usize = ROOT + ROOT_ENTRIES * 32 / SECTOR;
 fn disk(file: &[u8]) -> Vec<u8> {
     let mut image = vec![0; SECTORS * SECTOR];
     put(&mut image, 0, &[0xeb, 0x3c, 0x90]);
-    put(&mut image, 3, b"BERTH   ");
+    put(&mut image, 3, b"ROOST   ");
     put(&mut image, 11, &(SECTOR as u16).to_le_bytes());
     put(&mut image, 13, &[1]); // sectors per cluster
     put(&mut image, 14, &1u16.to_le_bytes()); // reserved sectors
@@ -531,7 +531,7 @@ fn disk(file: &[u8]) -> Vec<u8> {
     put(&mut image, 21, &[0xf8]); // fixed disk
     put(&mut image, 22, &(FAT_SECTORS as u16).to_le_bytes());
     put(&mut image, 38, &[0x29]); // the next three fields exist
-    put(&mut image, 43, b"BERTH TEST ");
+    put(&mut image, 43, b"ROOST TEST ");
     put(&mut image, 54, b"FAT16   ");
     put(&mut image, 510, &[0x55, 0xaa]);
 

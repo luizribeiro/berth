@@ -10,18 +10,18 @@ use std::{
 };
 
 use async_trait::async_trait;
-use berth_api::{Problem, ProblemCode};
-use berth_image_codec::{
+use roost_api::{Problem, ProblemCode};
+use roost_image_codec::{
     MAX_HEADER, inspect_prefix,
     worker_v1::{LINUX_DATA_BYTES, REFUSED, RESOURCE, Report},
 };
-use berth_sandbox::{
+use roost_sandbox::{
     ManagedWorker, MemoryLimit, RunError, Sandbox, WorkerLimits, WorkerMode, WorkerRun,
     enter_worker,
 };
 #[cfg(not(feature = "wasmi-image-worker"))]
-use berth_sandbox::{Requirements, WorkerCommand};
-use berth_types::{ImageFormat, Sha256};
+use roost_sandbox::{Requirements, WorkerCommand};
+use roost_types::{ImageFormat, Sha256};
 use tokio::time::timeout;
 
 use crate::{internal, qcow2, service::COPIES, staging::Staged};
@@ -150,7 +150,7 @@ impl ImageInspector {
         }
         let prepare = async {
             let program =
-                program.map_err(|error| internal(format!("the path of berthd: {error}")))?;
+                program.map_err(|error| internal(format!("the path of roostd: {error}")))?;
             #[cfg(feature = "wasmi-image-worker")]
             let program = tokio::task::spawn_blocking(move || packaged_helper(&program))
                 .await
@@ -337,7 +337,7 @@ impl ChildInspector {
 
 #[cfg(any(feature = "wasmi-image-worker", test))]
 fn packaged_helper(program: &std::path::Path) -> io::Result<PathBuf> {
-    let helper = program.canonicalize()?.with_file_name("berth-image-worker");
+    let helper = program.canonicalize()?.with_file_name("roost-image-worker");
     if helper.canonicalize()? != helper || !helper.metadata()?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -523,8 +523,8 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires the private daemon and image worker installed together"]
     async fn the_packaged_interpreter_passes_the_startup_probe() {
-        let daemon = std::env::var_os("BERTH_WASMI_PACKAGED_DAEMON")
-            .expect("set BERTH_WASMI_PACKAGED_DAEMON to the opt-in berthd executable");
+        let daemon = std::env::var_os("ROOST_WASMI_PACKAGED_DAEMON")
+            .expect("set ROOST_WASMI_PACKAGED_DAEMON to the opt-in roostd executable");
         let inspector = ImageInspector::probe(Ok(daemon.into())).await;
         assert!(inspector.available(), "{:?}", inspector.check_available());
     }
@@ -532,7 +532,7 @@ mod tests {
     #[cfg(feature = "wasmi-image-worker")]
     #[test]
     fn expansion_keeps_resource_and_codec_failures_distinct() {
-        use berth_image_codec::worker_v1::FAILED;
+        use roost_image_codec::worker_v1::FAILED;
         use std::os::unix::process::ExitStatusExt;
 
         for (exit, code) in [
@@ -559,16 +559,16 @@ mod tests {
         let location = tempfile::tempdir().unwrap();
         let package = location.path().join("package");
         fs::create_dir(&package).unwrap();
-        let daemon = package.join("berthd");
+        let daemon = package.join("roostd");
         fs::write(&daemon, []).unwrap();
-        let alias = location.path().join("berthd");
+        let alias = location.path().join("roostd");
         symlink(&daemon, &alias).unwrap();
 
         assert_eq!(
             packaged_helper(&alias).unwrap_err().kind(),
             io::ErrorKind::NotFound
         );
-        let helper = package.join("berth-image-worker");
+        let helper = package.join("roost-image-worker");
         fs::write(&helper, []).unwrap();
         assert_eq!(
             packaged_helper(&alias).unwrap(),

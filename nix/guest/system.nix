@@ -50,7 +50,7 @@ in
 
   image.repart = {
     enable = true;
-    name = "berth-guest";
+    name = "roost-guest";
     # Virtio disks have sectors of this size.
     sectorSize = 512;
     partitions = {

@@ -19,7 +19,7 @@ commands assume the dependencies are cached locally. They leave services alone.
 nix build --offline --option builders '' --option post-build-hook '' \
   --no-write-lock-file --dry-run .#roost-dist .#roost-node-dist
 nix build --offline --option builders '' --option post-build-hook '' \
-  --no-write-lock-file --no-link .#checks.aarch64-darwin.berth-darwin-module
+  --no-write-lock-file --no-link .#checks.aarch64-darwin.roost-darwin-module
 NIXFLAGS='--offline --option builders "" --option post-build-hook ""' just dist-check
 ```
 
@@ -59,7 +59,7 @@ Evaluate the generated plist in that configuration's flake, replacing
 ```sh
 nix eval --offline --option builders '' --option post-build-hook '' \
   --no-write-lock-file --raw \
-  '.#darwinConfigurations.example.config.environment.userLaunchAgents."org.berth.nix.lab.plist".text'
+  '.#darwinConfigurations.example.config.environment.userLaunchAgents."org.roost.nix.lab.plist".text'
 ```
 
 The module defines two LaunchAgents in the primary user’s session. The first runs
@@ -68,7 +68,7 @@ The module defines two LaunchAgents in the primary user’s session. The first r
 To address this agent from the client once it is running, use
 
 ```sh
-unset ROOST_CONTEXT ROOST_RELAY_ONLY BERTH_CONTEXT BERTH_RELAY_ONLY XDG_RUNTIME_DIR
+unset ROOST_CONTEXT ROOST_RELAY_ONLY XDG_RUNTIME_DIR
 export ROOST_INSTANCE=lab
 roost node list
 ```
@@ -122,9 +122,9 @@ EFI guest for HVF.
 ```nix
 services.roost = {
   backends = [ "vz" "qemu" ];
-  qemu = "/opt/berth/bin/qemu-system-aarch64";
-  ovmfCode = "/opt/berth/firmware/code.fd";
-  ovmfVars = "/opt/berth/firmware/vars.fd";
+  qemu = "/opt/roost/bin/qemu-system-aarch64";
+  ovmfCode = "/opt/roost/firmware/code.fd";
+  ovmfVars = "/opt/roost/firmware/vars.fd";
 };
 ```
 

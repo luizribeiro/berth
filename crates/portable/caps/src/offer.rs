@@ -3,7 +3,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-use berth_types::Arch;
+use roost_types::Arch;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -147,9 +147,9 @@ impl Offer {
         }
         for (key, path) in unknown {
             let hint = if path.is_empty() {
-                format!("the VM has {key}, which only a newer release of berth knows")
+                format!("the VM has {key}, which only a newer release of roost knows")
             } else {
-                format!("this release of berth knows no capability {key}")
+                format!("this release of roost knows no capability {key}")
             };
             rejections.push(path, Need::UnknownCap(key.clone()), hint);
         }
@@ -244,7 +244,7 @@ fn no_vm(why: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use berth_types::{MiB, SemVer};
+    use roost_types::{MiB, SemVer};
 
     use super::*;
     use crate::{CapReport, CpuFacts, Granted, HostFacts, PlatformFacts, Unavailability};
@@ -364,7 +364,7 @@ mod tests {
                     r.unavailable.insert(Cap::CpuModels, why);
                 },
                 "cpu.model",
-                "on this host: berth could not find out, because KVM does not answer",
+                "on this host: roost could not find out, because KVM does not answer",
             ),
             (
                 |r, _| r.conflicts.push((Cap::BootUefi, Cap::CpuModels)),

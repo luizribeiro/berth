@@ -1,8 +1,8 @@
-context@{ berth, ... }:
+context@{ roost, ... }:
 import ../guest/package/test.nix {
-  image = berth.packages.alpine-cloud-image;
+  image = roost.packages.alpine-cloud-image;
   package = "apk";
   update = "apk add --allow-untrusted";
-  remove = "apk del berth-agent";
-  installed = "apk info --installed berth-agent";
+  remove = "apk del roost-agent";
+  installed = "apk info --installed roost-agent";
 } context

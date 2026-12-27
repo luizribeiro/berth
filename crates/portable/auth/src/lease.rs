@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use berth_types::{
+use roost_types::{
     FleetId, GiB, LeaseId, MiB, Millis, Name, NodeId, ParseError, Reach, UniqueName, UnixMillis,
     VmId,
 };
@@ -41,7 +41,7 @@ pub struct Lease {
 }
 
 impl SignedPayload for Lease {
-    const DOMAIN: &'static str = "berth/lease/v3";
+    const DOMAIN: &'static str = "roost/lease/v3";
     const MAX_LEN: usize = 64 << 10;
 }
 

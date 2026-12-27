@@ -2,9 +2,9 @@
 file=$RUNTIME_DIRECTORY/node.json
 while :; do
   pause=5
-  if fleet=$(berth --output json fleet status) \
-    && address=$(berth fleet address) \
-    && node=$(berth --output json node show "$(jq --raw-output .node <<< "$fleet")"); then
+  if fleet=$(roost --output json fleet status) \
+    && address=$(roost fleet address) \
+    && node=$(roost --output json node show "$(jq --raw-output .node <<< "$fleet")"); then
     jq --null-input --argjson fleet "$fleet" --argjson node "$node" --arg address "$address" \
       '{ $fleet, $node, $address }' > "$file.new"
     mv "$file.new" "$file"

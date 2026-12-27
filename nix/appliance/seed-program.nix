@@ -1,6 +1,6 @@
 {
-  berth,
-  berth-os,
+  roost,
+  roost-os,
   coreutils,
   gnugrep,
   jq,
@@ -9,17 +9,17 @@
   writeShellApplication,
 }:
 writeShellApplication {
-  name = "berth-seed";
+  name = "roost-seed";
   runtimeInputs = [
-    berth
-    berth-os
+    roost
+    roost-os
     coreutils
     gnugrep
     jq
     systemd
     util-linux
   ];
-  # As berth_service::config::MAX_LEN.
+  # As roost_service::config::MAX_LEN.
   runtimeEnv.SEED_MAX = toString (64 * 1024);
   text = builtins.readFile ./seed.sh;
 }

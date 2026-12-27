@@ -6,14 +6,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use berth_auth::Signer as _;
-use berth_fleet_core::{Admitted, HelloAudience, InviteGrant, NodeAddr, Removed};
-use berth_transport::{
+use futures_util::FutureExt as _;
+use iroh::{Endpoint, EndpointAddr, RelayMode, TransportAddr, endpoint::presets};
+use roost_auth::Signer as _;
+use roost_fleet_core::{Admitted, HelloAudience, InviteGrant, NodeAddr, Removed};
+use roost_transport::{
     ALPN, Connection, DialError, HelloSource, Incoming, NoHello, PathInfo, PeerIdentity,
     is_not_a_member,
 };
-use futures_util::FutureExt as _;
-use iroh::{Endpoint, EndpointAddr, RelayMode, TransportAddr, endpoint::presets};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     time::{sleep, timeout},
@@ -458,7 +458,7 @@ async fn an_invite_reaches_only_the_home_node() {
 async fn an_invited_peer_leaves_when_its_invite_ends() {
     let fleet = new_fleet();
     let home = start(&fleet, HOME).await;
-    let guest = client(fleet.invited(51, berth_types::Millis(2_000))).await;
+    let guest = client(fleet.invited(51, roost_types::Millis(2_000))).await;
     let connection = dial(&guest, &home.addr).await.unwrap();
     echo(&*connection).await.unwrap();
     ends(&*connection).await;
@@ -509,7 +509,7 @@ async fn a_node_with_another_protocol_is_not_taken_for_another_node() {
     let foreign = Endpoint::builder(presets::Minimal)
         .secret_key([ATTIC; 32].into())
         .relay_mode(RelayMode::Disabled)
-        .alpns(vec![b"berth/2".to_vec()])
+        .alpns(vec![b"roost/2".to_vec()])
         .clear_ip_transports()
         .bind_addr("127.0.0.1:0")
         .unwrap()

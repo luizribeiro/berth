@@ -17,13 +17,13 @@ mod native {
         time::Duration,
     };
 
+    use libtest_mimic::Trial;
     #[cfg(feature = "wasmi-image-worker")]
-    use berth_sandbox::{InterpretedLimits, InterpretedRequirements, enter_interpreted};
-    use berth_sandbox::{
+    use roost_sandbox::{InterpretedLimits, InterpretedRequirements, enter_interpreted};
+    use roost_sandbox::{
         MemoryLimit, Requirements, RunError, Sandbox, SetupError, WorkerCommand, WorkerLimits,
         WorkerMode, WorkerRun, enter_worker,
     };
-    use libtest_mimic::Trial;
 
     const SHORT: Duration = Duration::from_millis(350);
     const BACKPRESSURE: Duration = Duration::from_secs(2);
@@ -481,7 +481,7 @@ mod native {
     }
 
     pub fn tests() -> Vec<libtest_mimic::Trial> {
-        use berth_sandbox::{
+        use roost_sandbox::{
             MemoryLimit, Requirements, RunError, Sandbox, SetupError, WorkerCommand, WorkerLimits,
         };
         use std::{num::NonZeroUsize, time::Duration};

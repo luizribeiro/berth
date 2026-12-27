@@ -122,7 +122,7 @@
           "nics": [],
           "node": {
             "id": "n_xvkthvh2atzntqhpivyucglovy",
-            "name": "berth-2"
+            "name": "roost-2"
           },
           "observedGeneration": 1,
           "pendingRestart": [],
@@ -229,7 +229,7 @@
           "nics": [],
           "node": {
             "id": "n_xvkthvh2atzntqhpivyucglovy",
-            "name": "berth-2"
+            "name": "roost-2"
           },
           "observedGeneration": 1,
           "pendingRestart": [],
@@ -338,7 +338,7 @@
           "nics": [],
           "node": {
             "id": "n_xvkthvh2atzntqhpivyucglovy",
-            "name": "berth-2"
+            "name": "roost-2"
           },
           "observedGeneration": 1,
           "pendingRestart": [],
@@ -447,7 +447,7 @@
           "nics": [],
           "node": {
             "id": "n_xvkthvh2atzntqhpivyucglovy",
-            "name": "berth-2"
+            "name": "roost-2"
           },
           "observedGeneration": 1,
           "pendingRestart": [],
@@ -469,7 +469,7 @@
             "application/json"
           ],
           [
-            "berth-manager",
+            "roost-manager",
             "tofu"
           ]
         ],
@@ -759,7 +759,7 @@
             "application/json"
           ],
           [
-            "berth-manager",
+            "roost-manager",
             "tofu"
           ]
         ],
@@ -832,7 +832,7 @@
             "application/json"
           ],
           [
-            "berth-manager",
+            "roost-manager",
             "tofu"
           ]
         ],

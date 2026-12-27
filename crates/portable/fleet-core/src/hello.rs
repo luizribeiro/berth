@@ -1,5 +1,5 @@
-use berth_auth::{Signed, SignedPayload, SignerId};
-use berth_types::{FleetId, Millis, NodeId, UnixMillis};
+use roost_auth::{Signed, SignedPayload, SignerId};
+use roost_types::{FleetId, Millis, NodeId, UnixMillis};
 use serde::{Deserialize, Serialize};
 
 use crate::InviteGrant;
@@ -19,7 +19,7 @@ pub struct PeerHello {
 }
 
 impl SignedPayload for PeerHello {
-    const DOMAIN: &'static str = "berth/peer-hello/v1";
+    const DOMAIN: &'static str = "roost/peer-hello/v1";
     const MAX_LEN: usize = 12 << 10;
 }
 

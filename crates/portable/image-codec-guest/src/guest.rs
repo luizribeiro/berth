@@ -1,6 +1,6 @@
 use std::io::{self, Write};
 
-use berth_image_codec::{
+use roost_image_codec::{
     CodecError, ReadAt,
     abi_v1::{self, INVALID_ARGUMENT},
     expand_qcow2, inspect,
@@ -9,7 +9,7 @@ use berth_image_codec::{
 use super::transfer::{emit_chunk, read_chunks};
 
 // SAFETY: these imports use the reserved ABI v1 signatures and borrow guest buffers synchronously.
-#[link(wasm_import_module = "berth_image_v1")]
+#[link(wasm_import_module = "roost_image_v1")]
 #[allow(unsafe_code)]
 unsafe extern "C" {
     #[link_name = "read_at"]

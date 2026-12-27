@@ -14,12 +14,12 @@ Mount a separate drive on the node. Check that it's mounted **before** creating 
 If you already have backups, reuse the directory in `backupRoots.usb.path`. Skip `mkdir` and substitute your existing path for `/mnt/usb/roost` throughout, including during [offline recovery](#recover-a-disk-without-a-fleet).
 
 ```sh
-unset ROOST_CONTEXT BERTH_CONTEXT BERTH_INSTANCE
+unset ROOST_CONTEXT
 export ROOST_INSTANCE=default
 mkdir -m 700 /mnt/usb/roost
 ```
 
-Register the directory as `usb` at the top of `~/.local/state/berth/default/node.toml`, before any table headings. Create the file if needed. If you set `XDG_STATE_HOME`, use that directory in place of `~/.local/state`.
+Register the directory as `usb` at the top of `~/.local/state/roost/default/node.toml`, before any table headings. Create the file if needed. If you set `XDG_STATE_HOME`, use that directory in place of `~/.local/state`.
 
 ```toml
 backupRoots.usb.path = "/mnt/usb/roost"
@@ -132,7 +132,7 @@ Use a VM that boots from EFI. The [Mac walkthrough](/docs/macos/) boots directly
 - Check `roost storage capabilities` for raw storage in the default pool and every pool the VM uses.
 - Use independent raw disks owned by the VM. A blank disk provisioned by the guest qualifies. An image-backed disk on the `arm64-linux-v1` profile needs a full copy with no backing file. Attached volumes and overlays are ineligible.
 
-The daemon and the VM's original proxy each need their own packaged archive helper. Keep both runtime packages available after an upgrade, even if the running VM still uses `berth-vmm-proxy`. The current package ships `roost-archive` alongside `roostd` and `roost-vmm-proxy`.
+The daemon and the VM's original proxy each need their own packaged archive helper. Keep both runtime packages available while the VM is running. The distribution includes `roost-archive` alongside `roostd` and `roost-vmm-proxy`.
 
 Use a private APFS backup directory on a separate physical drive. Set the backup root in your Mac instance's `node.toml` and restart the node with its original backend selection. Check your helper with `shasum -a 256`. The Mac can't determine whether two directories share a disk. Verify the physical drive yourself before accepting that risk with `--same-disk`.
 
@@ -159,7 +159,7 @@ Run `sha256sum /trusted/restore.sh` again. Stop unless the entire digest matches
 sh /trusted/restore.sh /trusted/sheet.txt "$NODE_KEY" "$BACKUP" root root.raw
 ```
 
-Check the VM ID and UTC date printed by the helper before using the image. Keep the decrypted image private. The helper won't overwrite an existing file. After an interruption, check for decrypted data in a leftover `.berth-recovery.*` directory and remove it once the helper has stopped.
+Check the VM ID and UTC date printed by the helper before using the image. Keep the decrypted image private. The helper won't overwrite an existing file. After an interruption, check for decrypted data in a leftover `.roost-recovery.*` directory and remove it once the helper has stopped.
 
 ## Delete a backup
 

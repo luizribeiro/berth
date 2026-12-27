@@ -34,11 +34,11 @@ in
     ./system.nix
   ];
 
-  options.berth.appliance = {
+  options.roost.appliance = {
     package = lib.mkOption {
       type = lib.types.package;
       internal = true;
-      description = "The package with `berth-os`, which the scripts of the system use.";
+      description = "The package with `roost-os`, which the scripts of the system use.";
     };
     patience = lib.mkOption {
       type = lib.types.str;
@@ -52,33 +52,33 @@ in
       description = ''
         What the system is made of, and when each of that last changed, in seconds since 1970. A node
         takes no update in which one of them is older or missing, unless you ask for that. The flake
-        fills in `berth` and `nixpkgs`. Add your own flake if you build the image in it.
+        fills in `roost` and `nixpkgs`. Add your own flake if you build the image in it.
       '';
     };
     stateDirectory = lib.mkOption {
       type = lib.types.path;
-      default = "/var/lib/berth-os";
+      default = "/var/lib/roost-os";
       internal = true;
       readOnly = true;
-      description = "What the system itself keeps, apart from berthd's own state.";
+      description = "What the system itself keeps, apart from roostd's own state.";
     };
   };
 
   config = {
     services.roost.enable = true;
-    systemd.services.berth-converge.enable = false;
+    systemd.services.roost-converge.enable = false;
     assertions = [
       {
         assertion = ignored == [ ];
         message = ''
-          An appliance takes its settings from berth.seed and its objects through the API, so ${
+          An appliance takes its settings from roost.seed and its objects through the API, so ${
             lib.concatMapStringsSep ", " (option: lib.showOption option.loc) ignored
           } would have no effect.
         '';
       }
     ];
 
-    system.image.id = "berth-appliance";
+    system.image.id = "roost-appliance";
     system.stateVersion = config.system.nixos.release;
 
     # Every way to log in. Also a check: a build of an image that has one fails.
@@ -116,7 +116,7 @@ in
     networking = {
       hostName = lib.mkDefault "appliance";
       useDHCP = false;
-      # Only berth listens, on ports that the seed and the API choose.
+      # Only roost listens, on ports that the seed and the API choose.
       firewall.enable = false;
     };
     systemd.network = {

@@ -1,0 +1,83 @@
+[package]
+name = "roostd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The Roost daemon: one API for VMs, storage, access and the fleet"
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+roost-access.workspace = true
+roost-api.workspace = true
+roost-archive = { workspace = true, features = ["testing"], optional = true }
+roost-auth.workspace = true
+roost-backup.workspace = true
+roost-fleet.workspace = true
+roost-fleet-core.workspace = true
+roost-host.workspace = true
+roost-hostfx.workspace = true
+roost-node.workspace = true
+roost-privd-proto.workspace = true
+roost-service.workspace = true
+roost-spec.workspace = true
+roost-storage.workspace = true
+roost-store.workspace = true
+roost-transport.workspace = true
+roost-transport-iroh.workspace = true
+roost-types.workspace = true
+roost-workload.workspace = true
+bytes.workspace = true
+clap.workspace = true
+futures-util.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util = { workspace = true, features = ["server"] }
+iroh.workspace = true
+rand.workspace = true
+rustix = { workspace = true, features = ["process", "system"] }
+sd-notify.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_urlencoded.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = [
+  "fs",
+  "io-util",
+  "macros",
+  "net",
+  "process",
+  "rt-multi-thread",
+  "signal",
+  "sync",
+  "time",
+] }
+tokio-tungstenite.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nix = { workspace = true, features = ["socket"] }
+
+[features]
+wasmi-image-worker = ["roost-storage/wasmi-image-worker"]
+failpoints = ["roost-service/failpoints", "dep:roost-archive"]
+
+[dev-dependencies]
+roost-access = { workspace = true, features = ["testing"] }
+roost-age.workspace = true
+roost-client.workspace = true
+roost-forms.workspace = true
+roost-sandbox.workspace = true
+roost-service = { workspace = true, features = ["testing"] }
+roost-store = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

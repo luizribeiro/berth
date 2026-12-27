@@ -9,14 +9,14 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use berth_privd_proto::{
+use roost_privd_proto::{
     ActiveState, AdmitImage, ArchiveJob, ArchiveKind, Arg, BundleProgram, ConsoleLog, CoreRequest,
     ExitRecord, HostMode, HostReply, HostRequest, HostResult, LAUNCH_VERSION, LaunchLimits,
     LaunchProcess, LaunchResource, LaunchResourceKind, LaunchStop, PROTO, PoolId, ProcessRole,
     RefusalKind, RenderedLaunch, StorageRequest, UnitState, UnitVerb, VolumeFormat, VolumeOp,
     VolumeReply,
 };
-use berth_types::{
+use roost_types::{
     Autostart, Blake3, DeviceSlot, Generation, GiB, ImageFormat, Incarnation, MiB, Millis, Name,
     OperationId, RuntimeId, Sha256, UnixMillis, VmId, VolumeId,
 };
@@ -162,7 +162,7 @@ impl Host {
         self.call(request).unwrap_err().kind
     }
 
-    /// Holds the lock of a VM like the other half of berth-privd, and does `meanwhile` once the
+    /// Holds the lock of a VM like the other half of roost-privd, and does `meanwhile` once the
     /// request waits for it.
     fn call_while_locked(
         &self,
@@ -716,7 +716,7 @@ fn a_copy_of_a_volume_that_was_used_meanwhile_is_not_kept() {
     }
 }
 
-/// The account of a VM can write anything into its volumes, so berth must neither believe nor
+/// The account of a VM can write anything into its volumes, so roost must neither believe nor
 /// follow what is in there.
 #[test]
 fn a_hostile_volume_header_changes_nothing() {
@@ -1553,9 +1553,9 @@ fn pools_stay_inside_the_storage_roots() {
 }
 
 /// A pool may go into a directory that exists, such as the top of a disk. What is in there already
-/// is not berth's.
+/// is not roost's.
 #[test]
-fn a_pool_takes_only_directories_that_berth_made() {
+fn a_pool_takes_only_directories_that_roost_made() {
     let host = Host::new(HostMode::System);
     let mode_of = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o7777;
     let set_mode = |path: &Path, mode| {
@@ -1779,9 +1779,9 @@ fn a_directory_is_only_one_pool() {
     assert_eq!(host.refused(two.clone()), RefusalKind::Invalid);
     let inside = put("two", other.join("vms/inside"));
     assert_eq!(host.refused(inside), RefusalKind::Invalid);
-    // The same through a mount, which has no other path that berth could compare.
+    // The same through a mount, which has no other path that roost could compare.
     let id = |name: &str| host.paths().pool_id(&PoolId(name.parse().unwrap()));
-    let marker = srv.join("again/.berth-pool");
+    let marker = srv.join("again/.roost-pool");
     std::fs::create_dir(srv.join("again")).unwrap();
     std::fs::set_permissions(srv.join("again"), std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::copy(id("one"), marker).unwrap();
@@ -1795,7 +1795,7 @@ fn a_directory_is_only_one_pool() {
 
 /// Whatever is removed with a VM or by a reboot would take the pool with it.
 #[test]
-fn a_pool_is_not_among_what_berth_has_itself() {
+fn a_pool_is_not_among_what_roost_has_itself() {
     let mut host = Host::new(HostMode::System);
     host.define(1);
     let (state, runtime) = (host.paths().state(), host.paths().runtime());
@@ -1910,7 +1910,7 @@ fn an_account_is_taken_as_long_as_a_volume_carries_it() {
     assert_eq!(host.ok(allocate), HostReply::Uid(900_000));
 }
 
-/// The two halves of berth-privd do not wait for each other here.
+/// The two halves of roost-privd do not wait for each other here.
 #[test]
 fn volumes_may_go_while_an_account_is_chosen() {
     let host = Host::new(HostMode::System);
@@ -1937,7 +1937,7 @@ fn volumes_may_go_while_an_account_is_chosen() {
 }
 
 #[test]
-fn berthd_must_get_to_what_it_stages() {
+fn roostd_must_get_to_what_it_stages() {
     let root = Owner { uid: 0, gid: 0 };
     let daemon = Owner { uid: 9, gid: 9 };
     let shared = Owner { uid: 0, gid: 9 };
@@ -2241,7 +2241,7 @@ fn autostart_needs_units_that_survive_a_reboot() {
     user.ok(set(1, None));
 
     let limits = host.paths().units().join(format!(
-        "{}.d/berth.conf",
+        "{}.d/roost.conf",
         UnitKind::Vmm.name(host.paths(), &vm(1))
     ));
     let before = std::fs::read_to_string(&limits).unwrap();
@@ -2310,7 +2310,7 @@ fn disks_are_read_only_while_nothing_else_uses_them() {
     host.ok(host.unit(1, UnitVerb::Start));
     assert_eq!(host.refused(read.clone()), RefusalKind::Busy);
     host.ok(host.unit(1, UnitVerb::Kill));
-    // Twice, as if berthd had ended in the middle.
+    // Twice, as if roostd had ended in the middle.
     host.ok(read.clone());
     assert_eq!(host.refused(write.clone()), RefusalKind::Busy);
     let start = host.unit(1, UnitVerb::Start);
@@ -2357,7 +2357,7 @@ fn a_new_generation_takes_nothing_from_the_vm_that_runs() {
     let is_limited = |memory: &str, stop: &str, weight: &str| {
         let has = |kind: UnitKind, line: String| {
             let unit = kind.name(host.paths(), &vm(1));
-            let limits = host.paths().units().join(format!("{unit}.d/berth.conf"));
+            let limits = host.paths().units().join(format!("{unit}.d/roost.conf"));
             let text = std::fs::read_to_string(limits).unwrap();
             text.lines().any(|found| found == line)
         };
@@ -2395,7 +2395,7 @@ fn limits_that_systemd_did_not_read_before_a_crash_are_read_later() {
 /// How long systemd waits for a stop of the VM, in seconds.
 fn stop_limit(host: &Host, n: u8) -> u64 {
     let unit = UnitKind::Vmm.name(host.paths(), &vm(n));
-    let file = host.paths().units().join(format!("{unit}.d/berth.conf"));
+    let file = host.paths().units().join(format!("{unit}.d/roost.conf"));
     let text = std::fs::read_to_string(file).unwrap();
     let limit = text
         .lines()
@@ -2504,7 +2504,7 @@ fn all_vms_together_use_no_more_memory_than_somebody_says() {
     };
     let units = host.executor.units();
     let told = || {
-        let path = host.paths().units().join("berth-vms.slice.d/berth.conf");
+        let path = host.paths().units().join("roost-vms.slice.d/roost.conf");
         let text = std::fs::read_to_string(path).unwrap_or_default();
         let line = text.lines().find(|line| line.starts_with("MemoryMax="));
         line.map(str::to_owned)
@@ -2521,7 +2521,7 @@ fn all_vms_together_use_no_more_memory_than_somebody_says() {
     assert_eq!(told().as_deref(), Some("MemoryMax=4096M"));
     host.ok(set(Some(3000)));
 
-    // The VMs that start with the host are there before berthd.
+    // The VMs that start with the host are there before roostd.
     std::fs::remove_dir_all(host.paths().units()).unwrap();
     host.executor.autostart(|_, _| {}).unwrap();
     assert_eq!(told().as_deref(), Some("MemoryMax=3000M"));
@@ -2567,7 +2567,7 @@ fn the_vms_of_an_instance_have_a_limit_of_their_own() {
     set(&all[1], None);
     let limited = std::fs::read_dir(all[0].units()).unwrap();
     let limited = limited.map(|slice| slice.unwrap().path());
-    let limited = limited.filter(|slice| slice.join("berth.conf").exists());
+    let limited = limited.filter(|slice| slice.join("roost.conf").exists());
     let limited = limited.map(|slice| {
         let slice = slice.file_name().unwrap().to_str().unwrap();
         slice.strip_suffix(".slice.d").unwrap().to_owned()
@@ -2577,10 +2577,10 @@ fn the_vms_of_an_instance_have_a_limit_of_their_own() {
     assert_eq!(
         limited,
         [
-            "berth-vms",
-            "berth_a__b-vms",
-            "berth_a_b-vms",
-            "berth_vms-vms"
+            "roost-vms",
+            "roost_a__b-vms",
+            "roost_a_b-vms",
+            "roost_vms-vms"
         ]
     );
     for (slice, other) in limited.iter().zip(limited.iter().skip(1)) {
@@ -2631,7 +2631,7 @@ fn a_failed_unit_can_be_reset_and_the_relay_has_a_unit() {
     host.ok(CoreRequest::Relay { run: true });
     host.ok(CoreRequest::Relay { run: false });
     let calls = host.executor.units().calls();
-    assert_eq!(calls.last().unwrap(), "stop berth-default-relay.service");
+    assert_eq!(calls.last().unwrap(), "stop roost-default-relay.service");
 }
 
 #[test]
@@ -2660,12 +2660,12 @@ fn unit_files_are_as_reviewed() {
     let directory = tempfile::tempdir().unwrap();
     let bundle = Bundle::placeholder(&directory.path().canonicalize().unwrap()).unwrap();
     let real = bundle.source().parent().unwrap().display().to_string();
-    let programs = Programs::new("/opt/berth/bin".into());
+    let programs = Programs::new("/opt/roost/bin".into());
     for mode in [HostMode::User, HostMode::System] {
         let units = render_units(&paths(mode, Path::new("/")), &bundle, &programs).unwrap();
         for (name, text) in &units {
             if name.contains('@') {
-                assert!(text.contains("ExecStart=/opt/berth/bin/berth-launch --role"));
+                assert!(text.contains("ExecStart=/opt/roost/bin/roost-launch --role"));
             }
         }
         let all: String = units
@@ -2676,7 +2676,7 @@ fn unit_files_are_as_reviewed() {
             HostMode::User => all,
             HostMode::System => {
                 let tmpfiles = render_tmpfiles(&paths(mode, Path::new("/"))).unwrap();
-                format!("{all}### tmpfiles.d/berth.conf\n{tmpfiles}")
+                format!("{all}### tmpfiles.d/roost.conf\n{tmpfiles}")
             }
         };
         let name = format!("units_{mode:?}").to_lowercase();
@@ -2695,8 +2695,8 @@ fn storage_roots_come_from_the_configuration_of_the_node() {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, text).unwrap();
     };
-    write("name = \"home\"\nstorageRoots = [\"/srv/berth\"]\n[listen]\niroh = \"0.0.0.0:1\"\n");
-    assert_eq!(storage_roots(&paths).unwrap(), [Path::new("/srv/berth")]);
+    write("name = \"home\"\nstorageRoots = [\"/srv/roost\"]\n[listen]\niroh = \"0.0.0.0:1\"\n");
+    assert_eq!(storage_roots(&paths).unwrap(), [Path::new("/srv/roost")]);
     for text in [
         "storageRoots = [\"srv\"]",
         "storageRoots = [\"/srv/../etc\"]",

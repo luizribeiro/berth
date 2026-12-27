@@ -1,13 +1,13 @@
 use std::{collections::BTreeMap, sync::Arc};
 
-use berth_api::{DesiredPower, Operation, Problem, ProblemCode, VmSnapshot, VmSnapshots};
-use berth_auth::{Permit, Privilege, Target};
-use berth_ops::{Define, OwnVolume, SnapshotCopy, VmOp};
-use berth_privd_proto::PoolId;
-use berth_service::{About, settings};
-use berth_spec::{AbiPin, FirmwareKind, GuestIdentity};
-use berth_store::StoreError;
-use berth_types::{GiB, Name, StorageCapability, VolumeId};
+use roost_api::{DesiredPower, Operation, Problem, ProblemCode, VmSnapshot, VmSnapshots};
+use roost_auth::{Permit, Privilege, Target};
+use roost_ops::{Define, OwnVolume, SnapshotCopy, VmOp};
+use roost_privd_proto::PoolId;
+use roost_service::{About, settings};
+use roost_spec::{AbiPin, FirmwareKind, GuestIdentity};
+use roost_store::StoreError;
+use roost_types::{GiB, Name, StorageCapability, VolumeId};
 use serde::{Deserialize, Serialize};
 
 use crate::{

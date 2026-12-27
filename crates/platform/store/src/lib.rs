@@ -10,8 +10,8 @@ mod worker;
 
 use std::{path::Path, sync::Arc};
 
-use berth_api::{Event, EventAction, Kind};
-use berth_types::{Name, UniqueName, UnixMillis};
+use roost_api::{Event, EventAction, Kind};
+use roost_types::{Name, UniqueName, UnixMillis};
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::broadcast;
 
@@ -27,7 +27,7 @@ const WATCH_BACKLOG: usize = 1024;
 
 pub trait Record: Serialize + DeserializeOwned + Send + 'static {
     const KIND: &'static str;
-    /// Raised by every change that an older berthd would misread.
+    /// Raised by every change that an older roostd would misread.
     const SCHEMA: u16;
 
     fn key(&self) -> String;

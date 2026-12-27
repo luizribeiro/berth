@@ -20,8 +20,7 @@ nix shell .#roost .#roost-node-wasmi-images
 Use an unused instance named `mac-debian`. Stay in this shell for the rest of the guide. The digest below identifies the exact ARM64 download used for both backends.
 
 ```sh
-unset ROOST_CONTEXT ROOST_BUNDLE ROOST_NODE_CONFIG ROOST_RELAY_ONLY
-unset BERTH_CONTEXT BERTH_BUNDLE BERTH_NODE_CONFIG BERTH_RELAY_ONLY BERTH_INSTANCE
+unset ROOST_CONTEXT ROOST_BUNDLE ROOST_NODE_CONFIG ROOST_RELAY_ONLY ROOST_INSTANCE
 export ROOST_INSTANCE=mac-debian
 url=https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-arm64-20261217-2695.qcow2
 sha=8027754de5a5838fbc511e142a4f9727e9477e77e61c531e52e29d6276c34ea9

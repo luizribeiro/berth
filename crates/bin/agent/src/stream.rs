@@ -1,6 +1,6 @@
 use std::{io, rc::Rc, time::Duration};
 
-use berth_agent_proto::{AgentError, AgentErrorCode, ExecRequest, StreamAnswer, StreamOpen};
+use roost_agent_proto::{AgentError, AgentErrorCode, ExecRequest, StreamAnswer, StreamOpen};
 use tokio::{
     net::{TcpStream, UnixStream},
     time::timeout,
@@ -71,7 +71,7 @@ async fn close(frames: &mut Frames) -> io::Result<()> {
 mod tests {
     use std::{collections::BTreeMap, net::Ipv4Addr};
 
-    use berth_agent_proto::{ExecRequest, Frame, FrameKind, PtySize, StreamControl, encode};
+    use roost_agent_proto::{ExecRequest, Frame, FrameKind, PtySize, StreamControl, encode};
     use rustix::process::{Pid, Signal, kill_process};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},

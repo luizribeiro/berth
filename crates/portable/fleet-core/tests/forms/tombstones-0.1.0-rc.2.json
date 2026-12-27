@@ -1,23 +1,23 @@
 [
   {
-    "title": "berth/tombstone/v1",
+    "title": "roost/tombstone/v1",
     "value": {
-      "digest": "8638914e281a450f2b55bbab238dd8db31dc0d9519b34e4419a298a9247abddb",
-      "signed": "JhAHBwcHBwcHBwcHBwcHBwcHABC9VTPU-gTy2cDvRXFBGW6uwIQ9IQOdNGqr4UZttQBnSa5SUfdZEqIza1AiVA8p8dvcmOoyNkAWo0V_6OfPF5UmV0WoVsX6gIvn_6eRUTn3tsfLNVDQSwmsqnlHhczksrX8ujrMl2iC1po1dYIe7WgLFq5iwsqc"
+      "digest": "1358167e6ffa0355ff9e562f10dfe3786d7c031b1499c42a83f8424e1fb8cc82",
+      "signed": "JhAHBwcHBwcHBwcHBwcHBwcHABC9VTPU-gTy2cDvRXFBGW6uwIQ9IQOdNGqr4UZttQBnSa5SUfdZEqIza1AiVA8p8dvcmOoyNkCdxEY_NM0Q3qaYwgUQgT1j6Hw3-4UUEmIoHj5J6o994z1vK5AfbxztMglqhcAIGmg5C1Sdf8Iwm4Fug8MBGLB3"
     }
   },
   {
-    "title": "berth/tombstone/v1",
+    "title": "roost/tombstone/v1",
     "value": {
-      "digest": "31e656aa4c621e1a5128dd7b055cd939a7cd80f9ad7d22a2c0aecf413a14dcf4",
-      "signed": "MhAHBwcHBwcHBwcHBwcHBwcHARx0X2h4NnllbGRzM3Ezcm40c2RhNmxvdWZuZWlpwIQ9IQOdNGqr4UZttQBnSa5SUfdZEqIza1AiVA8p8dvcmOoyNkCZNErsWNf3H4C4nfw08-UCS5TGpLwOsFR1OSv_eiatRyGXQog5-iN7Kj4yJ8_Q88km1H2snDmEthXpA_oWVROw"
+      "digest": "771dc924ae7ca86105f059e88da6c8f84e5d0f3958cfb149211cac8c9c2f7769",
+      "signed": "MhAHBwcHBwcHBwcHBwcHBwcHARx0X2h4NnllbGRzM3Ezcm40c2RhNmxvdWZuZWlpwIQ9IQOdNGqr4UZttQBnSa5SUfdZEqIza1AiVA8p8dvcmOoyNkDehwJKOcGN5xJw9KtHzPER5hPE_ayOJIf8vJgMMpn_SyGBfqHZ1AtKMJFoQIanD11Nc-r2aBHWxGd2IxnP7ULp"
     }
   },
   {
-    "title": "berth/tombstone/v1",
+    "title": "roost/tombstone/v1",
     "value": {
-      "digest": "345caee87702e7ba47b8b4f649ba6bfa8a1b9335280c47dc1ee34ea32f1f344e",
-      "signed": "JhAHBwcHBwcHBwcHBwcHBwcHAhAEBAQEBAQEBAQEBAQEBAQEwIQ9IQOdNGqr4UZttQBnSa5SUfdZEqIza1AiVA8p8dvcmOoyNkBBOxbRzZSeEJJpyfJCaxHt5hIwIzTmxeCsn7ox6XYuGAbxzL5rqfA4mmTFx0NjbsUDYsrbXw7spFBs9Rktue27"
+      "digest": "5595c4fc940ff9828bfd5c079239f507f691011976610ac339327f54d83823b3",
+      "signed": "JhAHBwcHBwcHBwcHBwcHBwcHAhAEBAQEBAQEBAQEBAQEBAQEwIQ9IQOdNGqr4UZttQBnSa5SUfdZEqIza1AiVA8p8dvcmOoyNkAI1deJ1ZV9gkdsJYjOTt_nevhLHWndqxzCmvA4H3oixyJvjuRL9sDfrCNoxW1jGsC8FxNohmYD-G7txda5vrpb"
     }
   }
 ]

@@ -7,8 +7,8 @@ use std::{
     path::PathBuf,
 };
 
-use berth_privd_proto::{ArchiveJob, ArchiveKind, VolumeFormat};
-use berth_types::{ImageFormat, RuntimeId, VmId, VolumeId};
+use roost_privd_proto::{ArchiveJob, ArchiveKind, VolumeFormat};
+use roost_types::{ImageFormat, RuntimeId, VmId, VolumeId};
 use serde::{Deserialize, Serialize};
 
 use crate::{

@@ -1,12 +1,13 @@
 #![allow(clippy::unwrap_used)]
 
-use berth_caps::Cap;
-use berth_forms::{Sample, again, forms};
-use berth_types::{
+use proptest::{collection::vec, prelude::*};
+use roost_caps::Cap;
+use roost_forms::{Sample, again, forms};
+use roost_types::{
     AgentHello, Arch, Epoch, ExecRequest, Generation, GiB, GuestReport, Incarnation, Mac, MiB,
     Millis, NicReport, PtySize, SemVer, UnixMillis, VmId,
 };
-use berth_vmm_proto::{
+use roost_vmm_proto::{
     Ack, AgentCommand, AgentEvent, AgentRefusal, BackendError, ClientRole, CloseReason, CmdId,
     CmdIds, Decoded, EndpointHello, ErrorKind, Fetch, FrameDecoder, FrameError, FrameKind,
     FromBackend, GuestBudget, GuestPolicy, GuestRefusal, GuestRefused, HEADER_LEN, Hint, Hosting,
@@ -14,7 +15,6 @@ use berth_vmm_proto::{
     PROTO, PauseReason, Phase, Retry, RunState, StopCause, StopCauseKind, StopMode, StreamId,
     StreamKind, ToBackend, VmStats, VmmCommand, VmmEvent, encode,
 };
-use proptest::{collection::vec, prelude::*};
 use serde_json::{Value, json};
 
 fn vm() -> VmId {
@@ -176,7 +176,7 @@ fn from_backend() -> Vec<FromBackend> {
     vec![
         FromBackend::Hello(EndpointHello {
             proto: PROTO,
-            endpoint: "berth-vmm-proxy 0.1.0".into(),
+            endpoint: "roost-vmm-proxy 0.1.0".into(),
             backend: "qemu".parse().unwrap(),
             hosting: Hosting::PerVmProxy,
             vm: vm(),
@@ -187,11 +187,11 @@ fn from_backend() -> Vec<FromBackend> {
         ack(Ok(Ack::Done)),
         ack(Ok(Ack::Stream(StreamId(4)))),
         ack(Ok(Ack::Stats(VmStats::default()))),
-        ack(Ok(Ack::Processes(berth_types::ProcessSnapshot {
+        ack(Ok(Ack::Processes(roost_types::ProcessSnapshot {
             boot_id: "boot".into(),
             uptime_ms: 5200,
             truncated: false,
-            processes: vec![berth_types::GuestProcess {
+            processes: vec![roost_types::GuestProcess {
                 pid: 2,
                 ppid: 1,
                 uid: 0,
@@ -256,7 +256,7 @@ fn every_message_survives_its_frame() {
     survives(from_backend());
 }
 
-/// The proxy of a VM is as old as its last start, and berthd may have been updated since. What
+/// The proxy of a VM is as old as its last start, and roostd may have been updated since. What
 /// either says has to keep every part that the other knew, in the same place.
 #[test]
 fn messages_only_gain() {
@@ -277,7 +277,7 @@ fn messages_only_gain() {
 
 #[test]
 fn process_samples_are_bounded_even_from_an_untrusted_proxy() {
-    use berth_types::{GuestProcess, ProcessSnapshot};
+    use roost_types::{GuestProcess, ProcessSnapshot};
     let process = GuestProcess {
         pid: u32::MAX,
         ppid: u32::MAX,
@@ -492,7 +492,7 @@ fn text_from_a_hostile_proxy_is_cut_and_cleaned() {
     assert!(matches!(hint, Hint::VmmFault { detail: Some(text) } if text.len() == MAX_TEXT));
 }
 
-/// The proxy hangs up on berthd when it has a frame that it cannot send.
+/// The proxy hangs up on roostd when it has a frame that it cannot send.
 #[test]
 fn the_longest_report_of_a_guest_fits_into_a_frame() {
     // It takes two bytes in JSON.

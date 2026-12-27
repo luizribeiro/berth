@@ -113,10 +113,10 @@ impl Foreground {
         let mut lab = Lab::new(name);
         lab.loopback(name);
         if backend == "fake" {
-            lab.env.remove("BERTH_BUNDLE");
+            lab.env.remove("ROOST_BUNDLE");
         }
         let child = lab
-            .command(bin("berthd"))
+            .command(bin("roostd"))
             .args(["--backend", backend])
             .spawn()
             .unwrap();
@@ -189,7 +189,7 @@ fn signed_lifecycle(fleet: &Fleet<'_>, node_id: &Value) {
         .take();
     assert_eq!(&running["node"]["id"], node_id);
     let serial = running["disks"][0]["serial"].as_str().unwrap();
-    let marker = format!("BERTH READY arch=aarch64 serial={serial} mac=none ip=none");
+    let marker = format!("ROOST READY arch=aarch64 serial={serial} mac=none ip=none");
     wait_for(|| {
         let log = fleet.output(&["vm", "log", "direct"], None);
         if log.status.code() == Some(1) {
@@ -228,7 +228,7 @@ fn signed_lifecycle(fleet: &Fleet<'_>, node_id: &Value) {
         fleet.cli(&["vm", "log", "direct"])["text"]
             .as_str()
             .unwrap()
-            .contains("BERTH POWER BUTTON")
+            .contains("ROOST POWER BUTTON")
     );
 }
 

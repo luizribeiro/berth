@@ -12,11 +12,11 @@ use std::{
 };
 
 use anyhow::Context;
-use berth_agent_proto::{AGENT_CONTROL_PORT, AGENT_STREAM_PORT, GUEST_API_SOCKET};
 use nix::{
     sys::socket::{AddressFamily, Backlog, SockFlag, SockType, VsockAddr, bind, listen, socket},
     unistd::Group,
 };
+use roost_agent_proto::{AGENT_CONTROL_PORT, AGENT_STREAM_PORT, GUEST_API_SOCKET};
 use tokio::net::UnixListener;
 
 use crate::vsock::VsockListener;
@@ -24,9 +24,9 @@ use crate::vsock::VsockListener;
 /// `VMADDR_CID_ANY`
 const ANY_CID: u32 = u32::MAX;
 
-/// Who may talk to the host's API. The guest may run berth itself, whose daemon is in the group
-/// `berth` and must not get the rights that the guest has at its host.
-const GROUP: &str = "berth-guest";
+/// Who may talk to the host's API. The guest may run roost itself, whose daemon is in the group
+/// `roost` and must not get the rights that the guest has at its host.
+const GROUP: &str = "roost-guest";
 
 pub struct Sockets {
     pub control: VsockListener,
@@ -95,7 +95,7 @@ mod tests {
     #[test]
     fn the_guest_api_socket_replaces_a_stale_one_and_is_private() {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("berth-guest/api.sock");
+        let path = directory.path().join("roost-guest/api.sock");
         drop(listen_guest_api(&path).unwrap());
         // As if an earlier agent had been killed on the way.
         fs::create_dir(path.with_extension("new")).unwrap();

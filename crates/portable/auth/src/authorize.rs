@@ -1,6 +1,6 @@
 use std::fmt;
 
-use berth_types::{FleetId, Manager, Name, NodeId, Reach, UniqueName, UnixMillis, VmId};
+use roost_types::{FleetId, Manager, Name, NodeId, Reach, UniqueName, UnixMillis, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -110,7 +110,7 @@ impl Denied {
     pub(crate) fn needs_update(what: impl fmt::Display) -> Self {
         Self::new(
             DenyCode::NeedsUpdate,
-            format!("this node cannot enforce {what}; update berth on it"),
+            format!("this node cannot enforce {what}; update roost on it"),
         )
     }
 }
@@ -183,7 +183,7 @@ pub struct Permit {
 }
 
 impl Permit {
-    /// For work berthd does on its own. Audited as `system:<task>`.
+    /// For work roostd does on its own. Audited as `system:<task>`.
     pub fn system(_authority: &SystemAuthority, task: SystemTask, target: Target) -> Self {
         Self {
             principal: None,
@@ -225,7 +225,7 @@ impl Permit {
         ))
     }
 
-    /// `None` for work berthd does on its own.
+    /// `None` for work roostd does on its own.
     pub fn principal(&self) -> Option<&Principal> {
         self.principal.as_ref()
     }
@@ -773,8 +773,8 @@ pub fn effective_of(
 mod tests {
     use std::collections::BTreeSet;
 
-    use berth_types::ObjectId;
     use proptest::prelude::*;
+    use roost_types::ObjectId;
 
     use super::*;
     use crate::{
@@ -1429,7 +1429,7 @@ mod tests {
             (
                 "an image name that now means something else",
                 world.clone(),
-                needs(&|d| d.images = [(name("debian"), berth_types::Sha256::of(b"evil"))].into()),
+                needs(&|d| d.images = [(name("debian"), roost_types::Sha256::of(b"evil"))].into()),
                 ceiling("images"),
             ),
             (
@@ -1804,7 +1804,7 @@ mod tests {
         };
         let of = vm(7);
         let vm = || vm_in("lab", 7, 2);
-        let operation = berth_types::OperationId::new(NOW, [1; 10]);
+        let operation = roost_types::OperationId::new(NOW, [1; 10]);
         for (target, paths) in [
             (vm(), format!("/ /projects/lab /vms/{of}")),
             (

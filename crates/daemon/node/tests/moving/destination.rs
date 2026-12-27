@@ -1,15 +1,15 @@
 use std::{path::Path, sync::Arc};
 
-use berth_auth::{Creator, OwnerChain, PolicyKind, Signer, SystemAuthority};
-use berth_host::FakeEffects;
-use berth_hostfx::Paths;
-use berth_privd_proto::HostMode;
-use berth_service::{
+use roost_auth::{Creator, OwnerChain, PolicyKind, Signer, SystemAuthority};
+use roost_host::FakeEffects;
+use roost_hostfx::Paths;
+use roost_privd_proto::HostMode;
+use roost_service::{
     Backend, Clock, Deps, FleetService, Late, NodeConfig, NodeIdentity, SomeServices, VmService,
     testing::{TestFleet, key},
 };
-use berth_store::Store;
-use berth_types::{Arch, Epoch, Millis, NodeId, VmId};
+use roost_store::Store;
+use roost_types::{Arch, Epoch, Millis, NodeId, VmId};
 
 use super::*;
 
@@ -43,7 +43,7 @@ struct Site {
 }
 
 async fn boot(dir: &Path) -> Site {
-    with_source(dir, berth_types::Arch::X86_64).await
+    with_source(dir, roost_types::Arch::X86_64).await
 }
 
 async fn with_source(dir: &Path, arch: Arch) -> Site {
@@ -326,7 +326,7 @@ async fn a_staged_vm_survives_restarts_and_only_the_exact_handoff_publishes_it()
     );
     assert!(!site.host.requests().iter().any(|request| matches!(
         request,
-        berth_privd_proto::HostRequest::Core(CoreRequest::ReleaseMove { .. })
+        roost_privd_proto::HostRequest::Core(CoreRequest::ReleaseMove { .. })
     )));
 }
 
@@ -362,7 +362,7 @@ async fn checking_placement_finds_independent_blockers_without_making_a_reservat
     assert!(d.reserve(plan.clone(), blocked).await.is_err());
     assert!(!site.host.requests().iter().any(|request| matches!(
         request,
-        berth_privd_proto::HostRequest::Core(CoreRequest::AllocateUid { .. })
+        roost_privd_proto::HostRequest::Core(CoreRequest::AllocateUid { .. })
     )));
     let op = plan.operation;
     assert!(
@@ -377,7 +377,7 @@ async fn checking_placement_finds_independent_blockers_without_making_a_reservat
 
 #[tokio::test]
 async fn cancellation_can_finish_after_a_crash_without_touching_a_later_attempt() {
-    use berth_privd_proto::{HostRefusal, HostRequest, StorageRequest};
+    use roost_privd_proto::{HostRefusal, HostRequest, StorageRequest};
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let site = boot(dir.path()).await;
     let (plan, row) = site.plan();
@@ -443,7 +443,7 @@ async fn cancellation_can_finish_after_a_crash_without_touching_a_later_attempt(
 #[tokio::test]
 async fn an_implicit_cpu_and_the_backend_pin_block_incompatible_moves() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
-    let site = with_source(dir.path(), berth_types::Arch::Aarch64).await;
+    let site = with_source(dir.path(), roost_types::Arch::Aarch64).await;
     let (plan, row) = site.plan();
     assert!(row.spec().arch.is_none());
     let mut value = portable(&row).unwrap();
@@ -464,7 +464,7 @@ async fn an_implicit_cpu_and_the_backend_pin_block_incompatible_moves() {
     assert!(destination.reserve(plan, value).await.is_err());
     assert!(!site.host.requests().iter().any(|request| matches!(
         request,
-        berth_privd_proto::HostRequest::Core(CoreRequest::AllocateUid { .. })
+        roost_privd_proto::HostRequest::Core(CoreRequest::AllocateUid { .. })
     )));
 }
 
@@ -474,7 +474,7 @@ async fn portable_arrival_requires_the_exact_target_and_keeps_its_efi_store_on_r
     let site = sites(dir.path(), Arch::Aarch64, Arch::Aarch64).await;
     let (mut plan, mut row) = site.plan();
     let to = "fake".parse().unwrap();
-    plan.switch_backend = Some(berth_api::SwitchBackend {
+    plan.switch_backend = Some(roost_api::SwitchBackend {
         to,
         reset_efi: false,
     });

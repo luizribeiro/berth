@@ -1,5 +1,5 @@
 [package]
-name = "berth-node-core"
+name = "roost-node-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,10 +8,10 @@ publish.workspace = true
 description = "Admission ledger and reconcile planning for one node, without I/O"
 
 [dependencies]
-berth-fleet-core.workspace = true
-berth-privd-proto.workspace = true
-berth-spec.workspace = true
-berth-types.workspace = true
+roost-fleet-core.workspace = true
+roost-privd-proto.workspace = true
+roost-spec.workspace = true
+roost-types.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

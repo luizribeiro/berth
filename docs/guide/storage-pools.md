@@ -25,13 +25,13 @@ Choose an unused name such as `fast`. The path is fixed at creation. To try this
 
 Mount the drive on the node and choose a directory where Roost may create pools. For a user instance, use an existing, private directory you own and can write to, such as `/srv/vms`.
 
-Edit `~/.local/state/berth/default/node.toml` on the host, creating it if needed. Add this top-level setting before any section headers. If the list already exists, add the path to it.
+Edit `~/.local/state/roost/default/node.toml` on the host, creating it if needed. Add this top-level setting before any section headers. If the list already exists, add the path to it.
 
 ```toml
 storageRoots = ["/srv/vms"]
 ```
 
-Run `roostd user up` again to load the change. For a [NixOS system service](/docs/nixos/), add the directory to `services.roost.node.storageRoots` in the system configuration and switch to it. Only root may own or write to the storage root and its ancestors. The `berth` service account needs permission to traverse every directory along that path.
+Run `roostd user up` again to load the change. For a [NixOS system service](/docs/nixos/), add the directory to `services.roost.node.storageRoots` in the system configuration and switch to it. Only root may own or write to the storage root and its ancestors. The `roost` service account needs permission to traverse every directory along that path.
 
 Create the pool in a fresh subdirectory of the storage root.
 

@@ -11,11 +11,9 @@
       dist = package: package.override { profile = "dist"; };
     in
     {
-      packages = rec {
+      packages = {
         roost-dist = dist config.packages.roost;
         roost-node-dist = dist config.packages.roost-node;
-        berth-dist = roost-dist;
-        berth-node-dist = roost-node-dist;
       };
 
       # The programs contain no address of the public infrastructure of iroh's authors, so no

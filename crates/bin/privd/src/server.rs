@@ -8,8 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use berth_hostfx::{Executor, UnitManager};
-use berth_privd_proto::{
+use roost_hostfx::{Executor, UnitManager};
+use roost_privd_proto::{
     CoreRequest, FrameBuffer, HostRefusal, HostRequest, HostResult, RefusalKind, StorageRequest,
     encode,
 };
@@ -42,7 +42,7 @@ pub struct Limits {
     /// After this long without a request a connection is closed, and after this long without a
     /// connection the process ends. systemd keeps the socket and starts it again.
     pub idle: Duration,
-    /// berthd uses one. A second one appears when berthd was restarted.
+    /// roostd uses one. A second one appears when roostd was restarted.
     pub connections: usize,
     /// How soon after its start the process may make room for the version that is installed. systemd
     /// gives a socket up whose service starts too often.
@@ -72,13 +72,13 @@ struct Shared<U: UnitManager> {
     limits: Limits,
     connections: AtomicUsize,
     requests: AtomicU64,
-    /// berthd speaks another protocol, so one of the two was updated and still runs the old version.
+    /// roostd speaks another protocol, so one of the two was updated and still runs the old version.
     is_outdated: AtomicBool,
     log: Box<dyn Log>,
 }
 
 impl<U: UnitManager + 'static> Server<U> {
-    /// Serves only `client`, the account of berthd.
+    /// Serves only `client`, the account of roostd.
     pub fn new(executor: Executor<U>, half: Half, client: u32, limits: Limits) -> Self {
         Self::logging_to(executor, half, client, limits, Box::new(Journal))
     }
@@ -105,7 +105,7 @@ impl<U: UnitManager + 'static> Server<U> {
         }
     }
 
-    /// Returns when nobody has needed it for a while, or when berthd needs another version. systemd
+    /// Returns when nobody has needed it for a while, or when roostd needs another version. systemd
     /// then starts the one that is installed for whoever connects next.
     pub fn serve(&self, listener: &UnixListener) -> io::Result<()> {
         let shared = &self.shared;
@@ -160,7 +160,7 @@ impl<U: UnitManager + 'static> Shared<U> {
         if uid != self.client {
             self.log.line(
                 Level::Warning,
-                &format!("turned away pid={pid} uid={uid}: only berthd is served"),
+                &format!("turned away pid={pid} uid={uid}: only roostd is served"),
             );
             return Ok(());
         }

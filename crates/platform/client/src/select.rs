@@ -1,36 +1,14 @@
 use std::path::{Path, PathBuf};
 
-use berth_types::{InstanceName, Name};
+use roost_types::{InstanceName, Name};
 
 use crate::{ClientError, ContextStore};
 
 /// Exists only inside a guest. Its directory is not the one of [`SYSTEM_SOCKET`], where the daemon
-/// of a berth that runs inside the guest may write.
-pub const GUEST_SOCKET: &str = "/run/berth-guest/api.sock";
+/// of a roost that runs inside the guest may write.
+pub const GUEST_SOCKET: &str = "/run/roost-guest/api.sock";
 /// The daemon that runs as a system service.
-pub const SYSTEM_SOCKET: &str = "/run/berth/api.sock";
-
-/// A stale context can redirect an instance to another fleet, so both selectors
-/// must come from the same generation of variables.
-pub fn place_variables(present: impl Fn(&str) -> bool) -> [&'static str; 2] {
-    let current = ["ROOST_CONTEXT", "ROOST_INSTANCE"];
-    let legacy = ["BERTH_CONTEXT", "BERTH_INSTANCE"];
-    if current.into_iter().any(&present) || !legacy.into_iter().any(present) {
-        current
-    } else {
-        legacy
-    }
-}
-
-pub fn relay_variable() -> &'static str {
-    if std::env::var_os("ROOST_RELAY_ONLY").is_none()
-        && std::env::var_os("BERTH_RELAY_ONLY").is_some()
-    {
-        "BERTH_RELAY_ONLY"
-    } else {
-        "ROOST_RELAY_ONLY"
-    }
-}
+pub const SYSTEM_SOCKET: &str = "/run/roost/api.sock";
 
 /// Everything the choice depends on, so it can be tested without an environment.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -91,9 +69,9 @@ pub fn select(input: &SelectionInput) -> Result<Selection, ClientError> {
     }
     #[cfg(target_os = "macos")]
     {
-        berth_darwin_runtime::api_socket(input.runtime_dir.as_deref(), input.instance.as_ref())
+        roost_darwin_runtime::api_socket(input.runtime_dir.as_deref(), input.instance.as_ref())
             .map(Selection::Socket)
-            .map_err(|error| berth_transport::DialError::Config(error.to_string()).into())
+            .map_err(|error| roost_transport::DialError::Config(error.to_string()).into())
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -105,7 +83,7 @@ pub fn select(input: &SelectionInput) -> Result<Selection, ClientError> {
                 "XDG_RUNTIME_DIR is not set, so the socket of instance {instance} is unknown"
             ))
         })?;
-        let runtime = runtime_dir.join("berth").join(instance.as_str());
+        let runtime = runtime_dir.join("roost").join(instance.as_str());
         Ok(Selection::Socket(runtime.join("api.sock")))
     }
 }
@@ -127,7 +105,7 @@ mod tests {
         let context = |name: &str| Selection::Context(name.parse().unwrap());
         assert_eq!(select(&input).unwrap(), context("named"));
         input.context = None;
-        let dev = Selection::Socket("/run/user/1000/berth/dev/api.sock".into());
+        let dev = Selection::Socket("/run/user/1000/roost/dev/api.sock".into());
         assert_eq!(select(&input).unwrap(), dev);
         input.is_instance_typed = false;
         assert_eq!(select(&input).unwrap(), Selection::Guest);
@@ -137,7 +115,7 @@ mod tests {
         assert_eq!(select(&input).unwrap(), context("current"));
         input.current_context = None;
         #[cfg(target_os = "macos")]
-        let expected = "/run/user/1000/berth/default/api.sock";
+        let expected = "/run/user/1000/roost/default/api.sock";
         #[cfg(not(target_os = "macos"))]
         let expected = SYSTEM_SOCKET;
         assert_eq!(select(&input).unwrap(), Selection::Socket(expected.into()));
@@ -165,7 +143,7 @@ mod tests {
         let mut input = SelectionInput::default();
         for instance in [None, Some("dev".parse().unwrap())] {
             input.instance = instance;
-            let expected = berth_darwin_runtime::api_socket(None, input.instance.as_ref());
+            let expected = roost_darwin_runtime::api_socket(None, input.instance.as_ref());
             assert_eq!(
                 select(&input).unwrap(),
                 Selection::Socket(expected.unwrap())

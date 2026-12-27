@@ -1,6 +1,6 @@
 use std::{io, sync::Arc, time::Duration};
 
-use berth_agent_proto::{ApiKey, GUEST_API_PORT, GUEST_HTTP_LIMITS};
+use roost_agent_proto::{ApiKey, GUEST_API_PORT, GUEST_HTTP_LIMITS};
 use tokio::{
     io::{AsyncWriteExt, copy_bidirectional_with_sizes},
     net::{UnixListener, UnixStream},

@@ -6,11 +6,11 @@ mod destination;
 
 pub use destination::{Destination, Stage};
 
-use berth_api::{Problem, ProblemCode};
-use berth_auth::{Signed, SignedPayload};
-use berth_fleet_core::{HandOver, MoveReservation, Roster, VmRecord};
-use berth_store::{Expect, Record, StoreError, Tx};
-use berth_types::{Blake3, Epoch, NodeId, OperationId, ReservationId, UnixMillis, VmId};
+use roost_api::{Problem, ProblemCode};
+use roost_auth::{Signed, SignedPayload};
+use roost_fleet_core::{HandOver, MoveReservation, Roster, VmRecord};
+use roost_store::{Expect, Record, StoreError, Tx};
+use roost_types::{Blake3, Epoch, NodeId, OperationId, ReservationId, UnixMillis, VmId};
 use serde::{Deserialize, Serialize};
 
 use crate::{NodeIdentity, own_record};
@@ -22,7 +22,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Move {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub switch_backend: Option<berth_api::SwitchBackend>,
+    pub switch_backend: Option<roost_api::SwitchBackend>,
     pub operation: OperationId,
     pub vm: VmId,
     pub from: NodeId,
@@ -41,7 +41,7 @@ pub struct Ready {
 }
 
 impl SignedPayload for Ready {
-    const DOMAIN: &'static str = "berth/move-ready/v1";
+    const DOMAIN: &'static str = "roost/move-ready/v1";
     const MAX_LEN: usize = 512;
 }
 
@@ -53,7 +53,7 @@ pub struct Cancellation {
 }
 
 impl SignedPayload for Cancellation {
-    const DOMAIN: &'static str = "berth/move-cancel/v1";
+    const DOMAIN: &'static str = "roost/move-cancel/v1";
     const MAX_LEN: usize = 512;
 }
 

@@ -1,9 +1,9 @@
 # The appliance takes a new version of itself, goes back to the one before, and does so on its own
 # when a new one does not work.
-{ pkgs, berth }:
+{ pkgs, roost }:
 let
   inherit (pkgs) lib;
-  image = berth.packages.appliance-image-test;
+  image = roost.packages.appliance-image-test;
   version =
     version: modules: (image.variant ([ { system.image.version = version; } ] ++ modules)).update;
   stuckBefore = target: sleep: {
@@ -20,7 +20,7 @@ let
   # ready, because it had no file yet. The search for the disk is what would then be cut short.
   slowReload.boot.initrd.systemd = {
     services = {
-      berth-own-disk = {
+      roost-own-disk = {
         preStart = "sleep 5";
         postStart = "test ! -e /dev/disk/updates-was-retriggered";
       };
@@ -45,7 +45,7 @@ let
   };
   # The update medium has no partitions. A change here means we also retriggered whole disks.
   slowReload.boot.initrd.services.udev.rules = ''
-    ACTION=="change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ATTRS{serial}=="updates", TEST=="/run/udev/rules.d/90-berth-own-disk.rules", SYMLINK+="disk/updates-was-retriggered"
+    ACTION=="change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ATTRS{serial}=="updates", TEST=="/run/udev/rules.d/90-roost-own-disk.rules", SYMLINK+="disk/updates-was-retriggered"
   '';
   updates =
     pkgs.runCommand "updates.img"
@@ -62,8 +62,8 @@ let
           version "0.3.0" [
             {
               systemd.services = {
-                berthd.serviceConfig.ExecStart = lib.mkForce (lib.getExe' pkgs.coreutils "false");
-                berth-system-well.serviceConfig.TimeoutStartSec = lib.mkForce "30s";
+                roostd.serviceConfig.ExecStart = lib.mkForce (lib.getExe' pkgs.coreutils "false");
+                roost-system-well.serviceConfig.TimeoutStartSec = lib.mkForce "30s";
               };
             }
           ]
@@ -73,14 +73,14 @@ let
             {
               # As if it had no driver for the network card.
               systemd.network.networks."50-ethernet".matchConfig.Type = lib.mkForce "wlan";
-              systemd.services.berth-system-well.serviceConfig.TimeoutStartSec = lib.mkForce "30s";
+              systemd.services.roost-system-well.serviceConfig.TimeoutStartSec = lib.mkForce "30s";
             }
           ]
         } updates/deaf
         ln -s ${
           version "0.5.0" [
             {
-              berth.appliance.patience = "45s";
+              roost.appliance.patience = "45s";
               systemd.services.stuck = stuckBefore "sysinit.target" (lib.getExe' pkgs.coreutils "sleep");
             }
           ]
@@ -88,7 +88,7 @@ let
         ln -s ${
           version "0.6.0" [
             {
-              berth.appliance.patience = "45s";
+              roost.appliance.patience = "45s";
               boot.initrd.systemd.services.stuck = stuckBefore "initrd-fs.target" "/bin/sleep";
             }
           ]
@@ -100,7 +100,7 @@ let
         printf x | dd of=copied/changed/system.raw bs=1 seek=200M count=1 conv=notrunc status=none
         mkdir copied/older
         ln -s ../good/system.raw copied/older
-        jq '.sources.berth = 1000' copied/good/system.json > copied/older/system.json
+        jq '.sources.roost = 1000' copied/good/system.json > copied/older/system.json
         mkfs.erofs $out copied
       '';
 
@@ -128,7 +128,7 @@ let
   '';
 in
 {
-  name = "berth-appliance-update";
+  name = "roost-appliance-update";
 
   nodes.machine = ../appliance/test-machine.nix;
 
@@ -150,7 +150,7 @@ in
         # Where only a test has it: a person keeps it, and updates the node from another machine.
         key = shlex.quote(Path("${authority}").read_text())
         machine.succeed(f"umask 077; printf %s {key} > /run/authority.pem")
-        return f"berth node update attic /run/updates/{name} --authority-key /run/authority.pem"
+        return f"roost node update attic /run/updates/{name} --authority-key /run/authority.pem"
 
 
     def update(name):
@@ -161,13 +161,13 @@ in
         """Waits until the machine has gone down and come up again."""
         machine.wait_for_console_text(RESTARTS, timeout=timedelta(minutes=5))
         machine.connected = False
-        machine.wait_for_unit("berth-system-settle.service", timeout=timedelta(minutes=5))
+        machine.wait_for_unit("roost-system-settle.service", timeout=timedelta(minutes=5))
 
 
     def expect(running, other, succeeded):
         """Waits until the last change has ended, and returns what the node says about it."""
         def has_ended(_):
-            _, answer = machine.execute("berth --output json node show attic")
+            _, answer = machine.execute("roost --output json node show attic")
             try:
                 now = json.loads(answer)["status"]["os"]
             except json.JSONDecodeError:
@@ -176,7 +176,7 @@ in
             return not now["trial"] and last["succeeded"] is not None
 
         retry(has_ended, timeout=timedelta(minutes=5))
-        now = berth(machine, "node", "show", "attic")["status"]["os"]
+        now = roost(machine, "node", "show", "attic")["status"]["os"]
         t.assertEqual(
             (running, other, succeeded),
             (now["imageVersion"], now["otherVersion"], now["lastChange"]["succeeded"]),
@@ -191,12 +191,12 @@ in
         updates += " -device virtio-blk-pci,drive=updates,serial=updates"
         credential = seed_credential("attic", ${builtins.toJSON seed})
         boot(machine, new_disk("attic"), f"{updates} {credential}", allow_reboot=True)
-        machine.wait_for_file("/var/lib/berth-os/claimed", timeout=timedelta(minutes=5))
-        before = berth(machine, "node", "show", "attic")["status"]
+        machine.wait_for_file("/var/lib/roost-os/claimed", timeout=timedelta(minutes=5))
+        before = roost(machine, "node", "show", "attic")["status"]
         t.assertEqual(first, before["os"]["imageVersion"])
         t.assertIsNone(before["os"]["otherVersion"])
         t.assertIsNone(before["os"]["lastChange"])
-        machine.fail("berth node rollback attic --no-wait")
+        machine.fail("roost node rollback attic --no-wait")
 
     with subtest("an update runs, and the node is the same"):
         update("good")
@@ -205,7 +205,7 @@ in
         tried = "/sys/firmware/efi/efivars/LoaderBootCountPath-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f"
         t.assertIn("+1-1.efi", machine.succeed(f"tr --delete '\\0' < {tried}"))
         expect("0.2.0", first, True)
-        after = berth(machine, "node", "show", "attic")["status"]
+        after = roost(machine, "node", "show", "attic")["status"]
         t.assertEqual(before["id"], after["id"])
         t.assertNotEqual(before["os"]["bootId"], after["os"]["bootId"])
         t.assertEqual("", machine.succeed("systemctl list-units --failed --plain --quiet"))
@@ -213,11 +213,11 @@ in
     with subtest("bytes that nobody signed change nothing"):
         loops = machine.succeed("ls -d /sys/block/loop*/loop || true")
         update("changed")
-        # From the moment that berthd takes another request, it knows what became of this one.
-        request = "/var/lib/berth/daemon/system/request"
+        # From the moment that roostd takes another request, it knows what became of this one.
+        request = "/var/lib/roost/daemon/system/request"
         machine.succeed(
             f"until [ -e {request} ]; do sleep 0.01; done; while [ -e {request} ]; do :; done; "
-            "grep -q 'is not the system that was signed' /run/berth-os/status.json",
+            "grep -q 'is not the system that was signed' /run/roost-os/status.json",
             timeout=120,
         )
         code, said = machine.execute(f"{update_command('changed')} 2>&1", timeout=600)
@@ -231,20 +231,20 @@ in
         # The pipe opens when the change begins to read it, and says nothing until the change is stopped.
         machine.succeed(
             f"mkfifo {request}",
-            f"timeout 60 sh -c 'exec 3> {request}; systemctl stop berth-system-change'",
+            f"timeout 60 sh -c 'exec 3> {request}; systemctl stop roost-system-change'",
             f"test ! -e {request}",
         )
         t.assertIn("the journal of the node says why", expect("0.2.0", first, False))
         # As if the disk was full.
         machine.succeed(
-            "mkdir /var/lib/berth-os/last-change.new",
+            "mkdir /var/lib/roost-os/last-change.new",
             f"echo nonsense > {request}",
             f"timeout 60 sh -c 'while [ -e {request} ]; do sleep 0.1; done'",
-            "rmdir /var/lib/berth-os/last-change.new",
+            "rmdir /var/lib/roost-os/last-change.new",
         )
 
     with subtest("back to the version before"):
-        machine.succeed("berth node rollback attic --no-wait")
+        machine.succeed("roost node rollback attic --no-wait")
         restarted()
         expect(first, "0.2.0", True)
 
@@ -254,7 +254,7 @@ in
         for _ in range(3):
             restarted()
         t.assertIn("0.3.0 did not get well", expect(first, "0.3.0", False))
-        code, said = machine.execute("berth node rollback attic 2>&1", timeout=300)
+        code, said = machine.execute("roost node rollback attic 2>&1", timeout=300)
         t.assertNotEqual(0, code)
         t.assertIn("0.3.0 did not work here", said)
         expect(first, "0.3.0", False)
@@ -263,12 +263,12 @@ in
         update("deaf")
         restarted()
         # As if it had come in just before the restart. It must not touch the version that works.
-        machine.succeed("echo rollback > /var/lib/berth/daemon/system/request")
+        machine.succeed("echo rollback > /var/lib/roost/daemon/system/request")
         for _ in range(2):
             restarted()
         t.assertIn("0.4.0 did not get well", expect(first, "0.4.0", False))
         machine.succeed(
-            "journalctl --unit berth-system-change.service | grep '0.4.0 is still on trial'"
+            "journalctl --unit roost-system-change.service | grep '0.4.0 is still on trial'"
         )
 
     for name, version in [("stuck", "0.5.0"), ("stuck-early", "0.6.0")]:
@@ -302,7 +302,7 @@ in
         older = update_command("older")
         code, said = machine.execute(f"{older} 2>&1", timeout=600)
         t.assertNotEqual(0, code)
-        t.assertIn("an older berth than the one that runs", said)
+        t.assertIn("an older roost than the one that runs", said)
         code, said = machine.execute(f"{older} --older 2>&1", timeout=600)
         t.assertNotEqual(0, code)
         t.assertIn("0.2.0 is what runs already", said)

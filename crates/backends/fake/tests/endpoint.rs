@@ -6,10 +6,10 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use berth_backend_fake::{FakeEndpoint, FakeIn, FakeMachine, FakeOut, Mood};
-use berth_translate::{EndpointIn, EndpointOut, FdToken, SessionId};
-use berth_types::{GuestReport, Incarnation, Millis, UnixMillis, VmId};
-use berth_vmm_proto::{
+use roost_backend_fake::{FakeEndpoint, FakeIn, FakeMachine, FakeOut, Mood};
+use roost_translate::{EndpointIn, EndpointOut, FdToken, SessionId};
+use roost_types::{GuestReport, Incarnation, Millis, UnixMillis, VmId};
+use roost_vmm_proto::{
     Ack, AgentCommand, AgentEvent, BackendError, ClientRole, CloseReason, CmdId, ErrorKind,
     ExitInfo, FromBackend, GuestBudget, GuestPolicy, GuestRefusal, GuestRefused, Hint, MAX_PENDING,
     PROTO, Phase, ProtoVersion, Retry, RunClass, StopCause, StopCauseKind, StopMode, StreamId,
@@ -20,7 +20,7 @@ use serde_json::json;
 
 type Output = EndpointOut<FakeOut>;
 
-const BERTHD: SessionId = SessionId(1);
+const ROOSTD: SessionId = SessionId(1);
 const VMCTL: SessionId = SessionId(2);
 
 /// Either a VMM that answers at once, or none that can be reached.
@@ -100,15 +100,15 @@ impl Rig {
         self.put(EndpointIn::Frame(session, &message))
     }
 
-    /// From berthd, with a new id.
+    /// From roostd, with a new id.
     fn command(&mut self, cmd: VmmCommand) -> Vec<Output> {
         self.ids += 1;
-        self.command_as(BERTHD, self.ids, cmd)
+        self.command_as(ROOSTD, self.ids, cmd)
     }
 
     fn running() -> Self {
         let mut rig = Self::alive();
-        rig.attach(BERTHD, ClientRole::Controller);
+        rig.attach(ROOSTD, ClientRole::Controller);
         let booted = rig.command(VmmCommand::Bringup);
         assert_eq!(replies(&booted), [Ok(Ack::BroughtUp)]);
         rig
@@ -177,7 +177,7 @@ fn policy() -> GuestPolicy {
 #[test]
 fn a_client_is_greeted_and_then_told_the_state() {
     let mut rig = Rig::alive();
-    let out = rig.attach(BERTHD, ClientRole::Controller);
+    let out = rig.attach(ROOSTD, ClientRole::Controller);
     let mut frames = frames(&out);
     let Some(FromBackend::Hello(hello)) = frames.next() else {
         panic!("no hello");
@@ -209,13 +209,13 @@ fn strangers_are_turned_away() {
     ] {
         let mut rig = Rig::alive();
         rig.put(EndpointIn::Attached {
-            session: BERTHD,
+            session: ROOSTD,
             roles: [ClientRole::Controller].into(),
         });
-        let out = rig.put(EndpointIn::Frame(BERTHD, &message));
-        assert!(turned_away(&out, BERTHD), "{message:?}");
+        let out = rig.put(EndpointIn::Frame(ROOSTD, &message));
+        assert!(turned_away(&out, ROOSTD), "{message:?}");
         let ignored = hello(PROTO, ClientRole::Controller);
-        assert_eq!(rig.put(EndpointIn::Frame(BERTHD, &ignored)), []);
+        assert_eq!(rig.put(EndpointIn::Frame(ROOSTD, &ignored)), []);
     }
 }
 
@@ -223,11 +223,11 @@ fn strangers_are_turned_away() {
 fn a_client_that_says_nothing_loses_its_place() {
     let mut rig = Rig::alive();
     rig.put(EndpointIn::Attached {
-        session: BERTHD,
+        session: ROOSTD,
         roles: [ClientRole::Controller].into(),
     });
-    assert!(!turned_away(&rig.wait(4_999), BERTHD));
-    assert!(turned_away(&rig.wait(1), BERTHD));
+    assert!(!turned_away(&rig.wait(4_999), ROOSTD));
+    assert!(turned_away(&rig.wait(1), ROOSTD));
 }
 
 #[test]
@@ -239,7 +239,7 @@ fn only_one_controller_is_served() {
         intruder
     ));
     assert_eq!(replies(&rig.command(VmmCommand::Pause)), [Ok(Ack::Done)]);
-    rig.put(EndpointIn::Detached(BERTHD));
+    rig.put(EndpointIn::Detached(ROOSTD));
     let out = rig.attach(SessionId(10), ClientRole::Controller);
     assert_eq!(observed(&out), Some(RunClass::Paused));
 }
@@ -268,7 +268,7 @@ fn guarded_pause_requires_the_same_vm_run() {
 #[test]
 fn the_latest_disk_failure_must_still_be_out_of_space() {
     let mut rig = Rig::running();
-    let disk = "disk-root".parse::<berth_types::DeviceSlot>().unwrap();
+    let disk = "disk-root".parse::<roost_types::DeviceSlot>().unwrap();
     let retry = || VmmCommand::RetryDisk {
         incarnation: common::runtime().incarnation,
         disk: disk.clone(),
@@ -307,7 +307,7 @@ fn commands_for_another_vm_are_refused() {
         timeout: None,
         cmd: VmmCommand::Stop(StopMode::Quit),
     };
-    assert!(refused(&rig.put(EndpointIn::Frame(BERTHD, &message))));
+    assert!(refused(&rig.put(EndpointIn::Frame(ROOSTD, &message))));
 }
 
 #[test]
@@ -315,17 +315,17 @@ fn a_repeated_command_runs_once() {
     let mut rig = Rig::running();
     let pause = || VmmCommand::Pause;
     assert_eq!(
-        replies(&rig.command_as(BERTHD, 50, pause())),
+        replies(&rig.command_as(ROOSTD, 50, pause())),
         [Ok(Ack::Done)]
     );
     rig.command(VmmCommand::Resume);
 
-    rig.put(EndpointIn::Detached(BERTHD));
-    rig.attach(BERTHD, ClientRole::Controller);
-    let again = rig.command_as(BERTHD, 50, pause());
+    rig.put(EndpointIn::Detached(ROOSTD));
+    rig.attach(ROOSTD, ClientRole::Controller);
+    let again = rig.command_as(ROOSTD, 50, pause());
     assert_eq!(replies(&again), [Ok(Ack::Done)]);
     assert_eq!(events(&again), []);
-    assert!(refused(&rig.command_as(BERTHD, 50, VmmCommand::Reset)));
+    assert!(refused(&rig.command_as(ROOSTD, 50, VmmCommand::Reset)));
 
     // Another client counts for itself.
     rig.attach(VMCTL, ClientRole::Vmctl);
@@ -336,7 +336,7 @@ fn a_repeated_command_runs_once() {
 #[test]
 fn commands_wait_for_the_first_observation_until_their_time_is_up() {
     let mut rig = Rig::mute();
-    let hello = rig.attach(BERTHD, ClientRole::Controller);
+    let hello = rig.attach(ROOSTD, ClientRole::Controller);
     assert_eq!(observed(&hello), None);
     let incarnation = common::runtime().incarnation;
     for command in [
@@ -368,7 +368,7 @@ fn commands_wait_for_the_first_observation_until_their_time_is_up() {
 #[test]
 fn too_many_waiting_commands_are_refused() {
     let mut rig = Rig::mute();
-    rig.attach(BERTHD, ClientRole::Controller);
+    rig.attach(ROOSTD, ClientRole::Controller);
     for _ in 0..MAX_PENDING {
         assert_eq!(replies(&rig.command(VmmCommand::Probe)), []);
     }
@@ -429,7 +429,7 @@ fn streams_are_handed_out_once_and_closed_with_their_owner() {
 
     // It can be fetched only once, so the reply cannot be repeated.
     let id = rig.ids;
-    assert!(refused(&rig.command_as(BERTHD, id, serial(1))));
+    assert!(refused(&rig.command_as(ROOSTD, id, serial(1))));
     assert!(refused(&rig.command(serial(1))));
 
     let lost = EndpointIn::ConsoleLost {
@@ -443,7 +443,7 @@ fn streams_are_handed_out_once_and_closed_with_their_owner() {
     };
     assert_eq!(seen.console_lost_bytes, [(StreamId(1), 12)].into());
 
-    let out = rig.put(EndpointIn::Detached(BERTHD));
+    let out = rig.put(EndpointIn::Detached(ROOSTD));
     assert_eq!(out, [EndpointOut::CloseStream(StreamId(1))]);
 }
 
@@ -513,7 +513,7 @@ fn the_agent_answers_through_the_shell() {
     let late = rig.attach(VMCTL, ClientRole::Vmctl);
     assert_eq!(events(&late).last(), Some(&VmmEvent::Agent(ready.clone())));
 
-    // Berthd would wait for the next report otherwise, and the guest gives one only now and then.
+    // Roostd would wait for the next report otherwise, and the guest gives one only now and then.
     let mut hears = |agent: AgentEvent| {
         rig.put(EndpointIn::Agent(agent));
         rig.put(EndpointIn::Detached(VMCTL));
@@ -545,15 +545,15 @@ fn guests_are_served_only_under_the_policy_of_this_incarnation() {
         ..policy()
     };
     assert_eq!(
-        rig.put(EndpointIn::Frame(BERTHD, &ToBackend::GuestPolicy(stale))),
+        rig.put(EndpointIn::Frame(ROOSTD, &ToBackend::GuestPolicy(stale))),
         []
     );
     assert!(!guest(&mut rig));
     let current = ToBackend::GuestPolicy(policy());
-    let out = rig.put(EndpointIn::Frame(BERTHD, &current));
+    let out = rig.put(EndpointIn::Frame(ROOSTD, &current));
     assert_eq!(out, [EndpointOut::GuestPolicy(Some(policy()))]);
     assert!(guest(&mut rig));
-    let out = rig.put(EndpointIn::Detached(BERTHD));
+    let out = rig.put(EndpointIn::Detached(ROOSTD));
     assert_eq!(out, [EndpointOut::GuestPolicy(None)]);
     assert!(!guest(&mut rig));
 }
@@ -611,17 +611,17 @@ fn an_exit_is_reported_once_and_remembered() {
     let probe = rig.command(VmmCommand::Probe);
     assert_eq!(observed(&probe), Some(RunClass::Exited));
 
-    rig.put(EndpointIn::Detached(BERTHD));
-    let out = rig.attach(BERTHD, ClientRole::Controller);
+    rig.put(EndpointIn::Detached(ROOSTD));
+    let out = rig.attach(ROOSTD, ClientRole::Controller);
     assert_eq!(observed(&out), Some(RunClass::Exited));
 }
 
 #[test]
 fn hints_of_an_earlier_endpoint_explain_the_exit() {
     let plan = common::plan(Mood::Nominal);
-    let info = berth_translate::EndpointInfo {
+    let info = roost_translate::EndpointInfo {
         name: "test".into(),
-        hosting: berth_vmm_proto::Hosting::InProcess,
+        hosting: roost_vmm_proto::Hosting::InProcess,
     };
     let panicked = Hint::GuestPanicked { info: None };
     let endpoint = FakeEndpoint::new(&plan, &common::runtime(), info, [panicked]);
@@ -631,11 +631,11 @@ fn hints_of_an_earlier_endpoint_explain_the_exit() {
         ..ExitInfo::default()
     };
     rig.put(EndpointIn::Exited(ended));
-    let out = rig.attach(BERTHD, ClientRole::Controller);
+    let out = rig.attach(ROOSTD, ClientRole::Controller);
     let Some(VmmEvent::Observed(seen)) = events(&out).first().cloned() else {
         panic!("no observation");
     };
-    let berth_vmm_proto::RunState::Exited { cause } = seen.run else {
+    let roost_vmm_proto::RunState::Exited { cause } = seen.run else {
         panic!("not exited");
     };
     assert_eq!(cause.kind(), StopCauseKind::GuestPanic);

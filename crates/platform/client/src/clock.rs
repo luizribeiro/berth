@@ -1,6 +1,6 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use berth_types::UnixMillis;
+use roost_types::UnixMillis;
 
 pub(crate) fn now() -> UnixMillis {
     let now = SystemTime::now()
@@ -8,7 +8,7 @@ pub(crate) fn now() -> UnixMillis {
         .unwrap_or_default();
     let now = u64::try_from(now.as_millis()).unwrap_or(u64::MAX);
     #[cfg(feature = "failpoints")]
-    let now = now.saturating_add_signed(offset(std::env::var("BERTH_CLOCK_OFFSET_MS").ok()));
+    let now = now.saturating_add_signed(offset(std::env::var("ROOST_CLOCK_OFFSET_MS").ok()));
     UnixMillis(now)
 }
 
@@ -17,7 +17,7 @@ pub(crate) fn now() -> UnixMillis {
 fn offset(value: Option<String>) -> i64 {
     value.map_or(0, |value| match value.parse() {
         Ok(offset) => offset,
-        Err(error) => panic!("BERTH_CLOCK_OFFSET_MS={value}: {error}"),
+        Err(error) => panic!("ROOST_CLOCK_OFFSET_MS={value}: {error}"),
     })
 }
 
@@ -33,7 +33,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "BERTH_CLOCK_OFFSET_MS=soon")]
+    #[should_panic(expected = "ROOST_CLOCK_OFFSET_MS=soon")]
     fn an_offset_that_is_not_a_number_is_fatal() {
         offset(Some("soon".into()));
     }

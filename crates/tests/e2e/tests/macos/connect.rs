@@ -24,8 +24,8 @@ fn guest() -> Lab {
     for (name, path) in [
         ("kernel", fixture("kernel")),
         ("initrd", initrd),
-        ("vz", bin("berth-vz")),
-        ("vmm-proxy", bin("berth-vmm-proxy")),
+        ("vz", bin("roost-vz")),
+        ("vmm-proxy", bin("roost-vmm-proxy")),
     ] {
         let path = path.canonicalize().unwrap();
         bundle.push_str(&format!("{name} = {}\n", json!(path)));
@@ -33,7 +33,7 @@ fn guest() -> Lab {
     let path = lab.home.join("bundle.toml");
     fs::write(&path, bundle).unwrap();
     lab.env
-        .insert("BERTH_BUNDLE".into(), path.to_str().unwrap().into());
+        .insert("ROOST_BUNDLE".into(), path.to_str().unwrap().into());
     lab
 }
 
@@ -48,7 +48,7 @@ impl Drop for Forwarder {
 
 fn exchange(lab: &Lab) {
     let mut listener = Forwarder(
-        lab.command(bin("berth"))
+        lab.command(bin("roost"))
             .args(["-o", "json", "vm", "connect", "arm", "30000"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -133,13 +133,13 @@ async fn tcp_over_vsock_respects_guest_policy_without_a_nic() {
         );
         exchange(&lab);
         console.send(
-            "mkdir -p /etc/berth && printf '[connect]\\nports=[30001]\\n' >/etc/berth/agent.toml \
+            "mkdir -p /etc/roost && printf '[connect]\\nports=[30001]\\n' >/etc/roost/agent.toml \
              && printf 'POLICY-%s\\n' SET",
             "POLICY-SET",
         );
     }
     let denied = run(
-        lab.command(bin("berth")).args([
+        lab.command(bin("roost")).args([
             "--timeout",
             "5s",
             "vm",
@@ -153,10 +153,10 @@ async fn tcp_over_vsock_respects_guest_policy_without_a_nic() {
     let error = String::from_utf8(denied.stderr).unwrap();
     assert_eq!(denied.status.code(), Some(126), "{error}");
     assert!(error.contains("reach port 30000"), "{error}");
-    assert!(error.contains("/etc/berth/agent.toml"), "{error}");
+    assert!(error.contains("/etc/roost/agent.toml"), "{error}");
     println!("{}", error.trim());
-    berth_e2e::check_guest_copy("arm", async |args| {
-        Ok(run(lab.command(bin("berth")).args(args), None))
+    roost_e2e::check_guest_copy("arm", async |args| {
+        Ok(run(lab.command(bin("roost")).args(args), None))
     })
     .await
     .unwrap();

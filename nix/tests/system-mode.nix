@@ -1,5 +1,5 @@
 # A node in system mode with guests of its own: its privileges, and what VMs live through.
-{ pkgs, berth }:
+{ pkgs, roost }:
 let
   inherit (pkgs) lib;
   keys = import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs;
@@ -7,33 +7,33 @@ let
   guest = import ./lib/guest.nix { inherit pkgs; };
 
   # Stands for the next release: the same programs under other paths.
-  nextNode = pkgs.runCommand "berth-node-next" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
-    cp --recursive ${berth.packages.berth-node} $out
+  nextNode = pkgs.runCommand "roost-node-next" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
+    cp --recursive ${roost.packages.roost-node} $out
     chmod --recursive u+w $out
-    rm $out/bin/berthd
-    makeWrapper $out/bin/.berthd-wrapped $out/bin/berthd
+    rm $out/bin/roostd
+    makeWrapper $out/bin/.roostd-wrapped $out/bin/roostd
   '';
-  nextPrograms = pkgs.runCommand "berth-programs-next" { } ''
-    cp --recursive ${berth.packages.berth-qemu-tcg} $out
+  nextPrograms = pkgs.runCommand "roost-programs-next" { } ''
+    cp --recursive ${roost.packages.roost-qemu-tcg} $out
   '';
 
-  bundle = import ./lib/bundle.nix { inherit pkgs berth; };
+  bundle = import ./lib/bundle.nix { inherit pkgs roost; };
 in
 {
-  name = "berth-system-mode";
+  name = "roost-system-mode";
   globalTimeout = 7200;
 
   nodes.host = {
     imports = [
-      berth.nixosModules.berth
+      roost.nixosModules.roost
       ./lib/emulator.nix
     ];
 
-    services.berth = {
+    services.roost = {
       enable = true;
       # The ones for people to install take much longer to build.
-      package = berth.packages.berth-node;
-      clientPackage = berth.packages.berth;
+      package = roost.packages.roost-node;
+      clientPackage = roost.packages.roost;
       inherit bundle;
       node = {
         name = "attic";
@@ -41,11 +41,11 @@ in
         storageRoots = [ "/srv/disks" ];
       };
     };
-    specialisation.next.configuration.services.berth = {
+    specialisation.next.configuration.services.roost = {
       package = lib.mkForce nextNode;
       bundle = lib.mkForce (
         import ./lib/bundle.nix {
-          inherit pkgs berth;
+          inherit pkgs roost;
           emulator = nextPrograms;
         }
       );
@@ -95,16 +95,16 @@ in
     SECRET = "root's own"
     # systemd-analyze security. Lower is better, so raise one only with a reason.
     EXPOSURE = {
-        "berthd.service": 1.5,
-        "berth-privd-core.service": 1.5,
-        "berth-privd-storage.service": 1.7,
-        "berth-autostart.service": 1.3,
-        "berth-shutdown.service": 1.3,
-        "berth-kvm.service": 2.0,
-        "berth-relay.service": 1.5,
-        "berth-vm@{}.service": 2.0,
-        "berth-vmm-proxy@{}.service": 2.0,
-        "berth-net@{}.service": 3.5,
+        "roostd.service": 1.5,
+        "roost-privd-core.service": 1.5,
+        "roost-privd-storage.service": 1.7,
+        "roost-autostart.service": 1.3,
+        "roost-shutdown.service": 1.3,
+        "roost-kvm.service": 2.0,
+        "roost-relay.service": 1.5,
+        "roost-vm@{}.service": 2.0,
+        "roost-vmm-proxy@{}.service": 2.0,
+        "roost-net@{}.service": 3.5,
     }
 
 
@@ -112,12 +112,12 @@ in
         return f"runuser -u {user} -- {command}"
 
 
-    def berth(*args, user="alice"):
-        return as_user(user, shlex.join(["berth", *args]))
+    def roost(*args, user="alice"):
+        return as_user(user, shlex.join(["roost", *args]))
 
 
     def show(name):
-        return json.loads(host.succeed(berth("--output", "json", "vm", "show", name)))
+        return json.loads(host.succeed(roost("--output", "json", "vm", "show", name)))
 
 
     def spec(port, order=None, cpus=1, strategy="always"):
@@ -146,12 +146,12 @@ in
             self.name, self.port = name, port
             file = f"/tmp/{name}.json"
             host.succeed(f"echo {shlex.quote(json.dumps(spec(port, **options)))} > {file}")
-            host.succeed(berth("vm", "create", name, "--file", file), timeout=300)
+            host.succeed(roost("vm", "create", name, "--file", file), timeout=300)
             self.id = show(name)["metadata"]["id"]
-            self.uid = int(host.succeed(f"cat /var/lib/berth/vm/{self.id}/uid"))
-            self.unit = f"berth-vm@{self.id}.service"
+            self.uid = int(host.succeed(f"cat /var/lib/roost/vm/{self.id}/uid"))
+            self.unit = f"roost-vm@{self.id}.service"
             self.units = [self.unit] + [
-                f"berth-{kind}@{self.id}.service" for kind in ["vmm-proxy", "net"]
+                f"roost-{kind}@{self.id}.service" for kind in ["vmm-proxy", "net"]
             ]
 
         def ssh(self, command):
@@ -200,18 +200,18 @@ in
 
 
     host.start()
-    host.wait_for_unit("berthd.service")
+    host.wait_for_unit("roostd.service")
     host.wait_for_unit("multi-user.target")
 
-    with subtest("berthd finds nothing wrong with its programs"):
-        host.fail("journalctl -u berthd.service | grep -i 'passt'")
+    with subtest("roostd finds nothing wrong with its programs"):
+        host.fail("journalctl -u roostd.service | grep -i 'passt'")
 
     with subtest("a listed user runs a VM"):
-        host.succeed(berth("image", "import", "guest", "/etc/guest.qcow2"), timeout=300)
+        host.succeed(roost("image", "import", "guest", "/etc/guest.qcow2"), timeout=300)
         one = Vm("one", 2201, order=2)
         first = one.run()
         # A console goes on for as long as its VM, so this always ends with the time limit.
-        console = as_user("alice", "timeout 10 berth vm console --replay 65536 one")
+        console = as_user("alice", "timeout 10 roost vm console --replay 65536 one")
         seen = f"({console} < /dev/null || test $? = 124) | grep 'the guest is up'"
         host.wait_until_succeeds(seen, timeout=300)
 
@@ -225,26 +225,26 @@ in
         host.succeed(f"mkdir --parents {own} && printf '{strict}' > {own}/strict.conf")
         host.succeed("systemctl daemon-reload")
         assert prop(real.unit, "MemoryDenyWriteExecute") == "yes"
-        host.succeed(berth("vm", "start", "real"), timeout=300)
+        host.succeed(roost("vm", "start", "real"), timeout=300)
         opened = host.succeed(f"ls -l /proc/{prop(real.unit, 'MainPID')}/fd")
         assert "anon_inode:kvm-vcpu:1" in opened, opened
-        host.succeed(berth("vm", "set", "real", "--protected", "off"), timeout=300)
-        host.succeed(berth("vm", "delete", "real", "--force"), timeout=300)
+        host.succeed(roost("vm", "set", "real", "--protected", "off"), timeout=300)
+        host.succeed(roost("vm", "delete", "real", "--force"), timeout=300)
 
     with subtest("everybody else gets nothing"):
-        host.fail(berth("vm", "list", user="mallory"))
-        host.fail(berth("vm", "stop", "one", user="mallory"))
+        host.fail(roost("vm", "list", user="mallory"))
+        host.fail(roost("vm", "stop", "one", user="mallory"))
         for user in ["alice", "mallory"]:
             for half in ["core", "storage"]:
-                socket = f"/run/berth/privd-{half}.sock"
+                socket = f"/run/roost/privd-{half}.sock"
                 host.fail(as_user(user, connect(socket)))
-                host.succeed(as_user("berth", connect(socket)))
-                # Nor can berthd put a socket of its own there.
-                host.fail(as_user("berth", f"rm -f {socket}"))
-            host.fail(as_user(user, "ls /var/lib/berth"))
+                host.succeed(as_user("roost", connect(socket)))
+                # Nor can roostd put a socket of its own there.
+                host.fail(as_user("roost", f"rm -f {socket}"))
+            host.fail(as_user(user, "ls /var/lib/roost"))
         # Also not a user who got hold of a descriptor, or root by mistake.
-        host.succeed(connect("/run/berth/privd-core.sock"))
-        host.wait_until_succeeds("journalctl -u berth-privd-core.service | grep 'uid=0:'")
+        host.succeed(connect("/run/roost/privd-core.sock"))
+        host.wait_until_succeeds("journalctl -u roost-privd-core.service | grep 'uid=0:'")
 
     with subtest("no process of a VM has a privilege"):
         names = []
@@ -262,7 +262,7 @@ in
                     assert int(fields[kind], 16) == 0, status
                 assert fields["NoNewPrivs"] == "1", status
                 assert fields["Seccomp"] == "2", status
-        for program in ["qemu-system", "vhost-device", "berth-vmm-proxy", "passt"]:
+        for program in ["qemu-system", "vhost-device", "roost-vmm-proxy", "passt"]:
             assert any(program in name for name in names), f"no {program} in {names}"
 
     with subtest("units are as closed as they were"):
@@ -276,13 +276,13 @@ in
 
     two = Vm("two", 2202, order=1)
 
-    with subtest("VMs are closed to each other and to berthd"):
+    with subtest("VMs are closed to each other and to roostd"):
         assert one.uid != two.uid
         two.boot_id()
-        private = host.succeed(f"find /run/berth/vm/{two.id} -name '*.sock'").split()
+        private = host.succeed(f"find /run/roost/vm/{two.id} -name '*.sock'").split()
         qmp = [path for path in private if path.endswith("/qmp.sock")]
         assert qmp and len(private) > 2, private
-        volumes = "/var/lib/berth/pools/default/volumes"
+        volumes = "/var/lib/roost/pools/default/volumes"
         disks = host.succeed(f"find {volumes} -type f -uid {two.uid}").split()
         assert len(disks) >= 2, disks
         host.succeed(as_uid(one.uid, "cat /etc/os-release"))
@@ -292,70 +292,70 @@ in
             host.succeed(read_opened(two.uid, disk))
             host.fail(read_opened(one.uid, disk))
         host.succeed(as_uid(one.uid, "ls /var/lib"))
-        host.fail(as_uid(one.uid, "ls /var/lib/berth"))
+        host.fail(as_uid(one.uid, "ls /var/lib/roost"))
         for socket in private:
             host.succeed(as_uid(two.uid, f"test -w {socket}"))
             host.fail(as_uid(one.uid, f"test -w {socket}"))
             host.fail(as_uid(one.uid, connect(socket)))
-        host.fail(as_user("berth", connect(qmp[0])))
+        host.fail(as_user("roost", connect(qmp[0])))
         # The same from where the VMM lives.
         # By full path, because the usual one is hidden there.
         inside = f"nsenter --target {prop(one.unit, 'MainPID')} --mount ${pkgs.coreutils}/bin/"
-        seen = host.succeed(f"{inside}ls /run/berth/vm /var/lib/berth/vm")
+        seen = host.succeed(f"{inside}ls /run/roost/vm /var/lib/roost/vm")
         assert one.id in seen and two.id not in seen, seen
         host.fail(f"{inside}touch /dev/shm/seen")
         nix_daemon = "test -e /nix/var/nix/daemon-socket/socket"
         host.succeed(nix_daemon)
         host.fail(f"{inside}{nix_daemon}")
-        assert host.succeed(f"{inside}ls --almost-all /var/lib/berth/daemon") == ""
+        assert host.succeed(f"{inside}ls --almost-all /var/lib/roost/daemon") == ""
 
     with subtest("a pool stays where only root can move it"):
         pool = "/srv/disks/fast/vms"
-        host.succeed(berth("storage", "set", "fast", "--path", pool))
-        host.succeed(berth("volume", "set", "scratch", "--size", "1G", "--storage", "fast"))
+        host.succeed(roost("storage", "set", "fast", "--path", pool))
+        host.succeed(roost("volume", "set", "scratch", "--size", "1G", "--storage", "fast"))
         assert host.succeed(f"find {pool}/volumes -type f -size 1G").strip()
         host.succeed("mkdir --mode=0777 /srv/disks/open")
-        host.fail(berth("storage", "set", "open", "--path", "/srv/disks/open/vms"))
+        host.fail(roost("storage", "set", "open", "--path", "/srv/disks/open/vms"))
         host.succeed("chmod 0755 /srv/disks/open")
-        host.succeed(berth("storage", "set", "open", "--path", "/srv/disks/open/vms"))
+        host.succeed(roost("storage", "set", "open", "--path", "/srv/disks/open/vms"))
 
-    with subtest("VMs outlive every process of berth"):
+    with subtest("VMs outlive every process of roost"):
         before = one.run()
         assert before == first
-        host.succeed("systemctl restart berthd.service")
+        host.succeed("systemctl restart roostd.service")
         assert one.run() == before
-        units = ["berthd", "berth-privd-core", "berth-privd-storage", f"berth-vmm-proxy@{one.id}"]
+        units = ["roostd", "roost-privd-core", "roost-privd-storage", f"roost-vmm-proxy@{one.id}"]
         for unit in units:
             host.succeed(f"systemctl start {unit}.service")
             host.succeed(f"systemctl kill --signal=KILL {unit}.service")
-        host.wait_for_unit("berthd.service")
-        host.wait_until_succeeds(berth("vm", "list"))
+        host.wait_for_unit("roostd.service")
+        host.wait_until_succeeds(roost("vm", "list"))
         assert one.run() == before
         assert show("one")["status"]["phase"] == "running"
 
-    with subtest("a VM stops and starts while berthd is down"):
-        host.succeed("systemctl stop berthd.service")
+    with subtest("a VM stops and starts while roostd is down"):
+        host.succeed("systemctl stop roostd.service")
         before = two.run()
         host.succeed(f"systemctl stop {two.unit}", timeout=300)
         assert prop(two.unit, "Result") == "success"
         host.succeed(f"systemctl start {two.unit}")
         after = two.run()
         assert before[0] != after[0] and before[1] != after[1]
-        host.succeed("systemctl start berthd.service")
-        host.wait_until_succeeds(berth("vm", "list"))
+        host.succeed("systemctl start roostd.service")
+        host.wait_until_succeeds(roost("vm", "list"))
         assert show("two")["status"]["phase"] == "running"
         assert two.run() == after
 
     with subtest("a long image copy holds up no VM"):
-        host.succeed(berth("vm", "stop", "two"), timeout=300)
+        host.succeed(roost("vm", "stop", "two"), timeout=300)
         host.succeed("head --bytes=256M /dev/urandom > /tmp/other.raw")
-        slow = "systemctl set-property --runtime berth-privd-storage.service"
+        slow = "systemctl set-property --runtime roost-privd-storage.service"
         host.succeed(f"{slow} CPUQuota=1%")
-        copy = berth("--timeout", "30m", "image", "import", "other", "/tmp/other.raw")
+        copy = roost("--timeout", "30m", "image", "import", "other", "/tmp/other.raw")
         host.succeed(f"systemd-run --unit=copy --property=Type=exec --setenv=PATH=$PATH {copy}")
-        admitted = "journalctl -u berth-privd-storage.service | grep -c 'admit-image'"
+        admitted = "journalctl -u roost-privd-storage.service | grep -c 'admit-image'"
         host.wait_until_succeeds(f"test $({admitted}) -ge 2", timeout=600)
-        host.succeed(berth("vm", "start", "two"), timeout=120)
+        host.succeed(roost("vm", "start", "two"), timeout=120)
         host.succeed("systemctl is-active copy.service")
         host.succeed(f"{slow} CPUQuota=")
         host.wait_until_succeeds("! systemctl is-active copy.service", timeout=900)
@@ -365,7 +365,7 @@ in
     with subtest("a disk that points at a file of root is refused"):
         three = Vm("three", 2203)
         three.boot_id()
-        host.succeed(berth("vm", "stop", "three", "--force"), timeout=300)
+        host.succeed(roost("vm", "stop", "three", "--force"), timeout=300)
         disk = f"find {volumes} -type f -uid {three.uid} -exec sh -c 'head -c 3 {{}} | grep -q QFI' \\; -print"
         disk = host.succeed(disk).strip()
         # A VMM may write whatever it likes into its own disk.
@@ -373,7 +373,7 @@ in
         host.succeed(f"{create} /tmp/evil.qcow2 1M", f"echo {shlex.quote(SECRET)} > /root/secret")
         host.succeed(f"cat /tmp/evil.qcow2 > {disk}")
         asked = time.monotonic()
-        host.fail(berth("vm", "start", "three"), timeout=300)
+        host.fail(roost("vm", "start", "three"), timeout=300)
         # Long before anybody would give up on a VMM that is only slow.
         assert time.monotonic() - asked < 40
         host.fail(f"systemctl is-active {three.unit}")
@@ -381,24 +381,24 @@ in
         assert host.succeed("cat /root/secret").strip() == SECRET
 
     with subtest("a deleted VM leaves nothing"):
-        # It cannot start, so berth tries that again and again, and locks the VM each time.
-        settle = berth("vm", "set", "three", "--protected", "off", "--run-strategy", "manual")
+        # It cannot start, so roost tries that again and again, and locks the VM each time.
+        settle = roost("vm", "set", "three", "--protected", "off", "--run-strategy", "manual")
         host.wait_until_succeeds(settle, timeout=300)
-        host.succeed(berth("vm", "delete", "three"), timeout=300)
-        host.fail(f"test -e /var/lib/berth/vm/{three.id}")
-        host.fail(f"test -e /run/berth/vm/{three.id}")
-        assert host.succeed(f"find /var/lib/berth -uid {three.uid}") == ""
+        host.succeed(roost("vm", "delete", "three"), timeout=300)
+        host.fail(f"test -e /var/lib/roost/vm/{three.id}")
+        host.fail(f"test -e /run/roost/vm/{three.id}")
+        assert host.succeed(f"find /var/lib/roost -uid {three.uid}") == ""
         assert host.succeed(f"systemctl list-units --all --plain --no-legend '*{three.id}*'") == ""
 
     with subtest("VMs shut down and come back with their host, in order"):
         four = Vm("four", 2204, order=0)
-        host.succeed(berth("vm", "stop", "four", "--force"), timeout=300)
+        host.succeed(roost("vm", "stop", "four", "--force"), timeout=300)
         for vm in [one, two]:
             host.succeed(vm.ssh("rm -f /state/shut-down && sync"))
         before = {vm.name: vm.boot_id() for vm in [one, two]}
         host.shutdown()
         host.start()
-        host.wait_for_unit("berth-autostart.service")
+        host.wait_for_unit("roost-autostart.service")
         for vm in [one, two]:
             assert vm.boot_id() != before[vm.name]
             host.succeed(vm.ssh("test -e /state/shut-down"))
@@ -409,7 +409,7 @@ in
 
     with subtest("a weight counts for a VM that runs"):
         before = one.run()
-        host.succeed(berth("vm", "set", "one", "--cpu-weight", "200"), timeout=300)
+        host.succeed(roost("vm", "set", "one", "--cpu-weight", "200"), timeout=300)
         assert [prop(unit, "CPUWeight") for unit in one.units] == ["200"] * 3
         kinds = [condition["kind"] for condition in show("one")["status"]["conditions"]]
         assert "cpuWeight" not in kinds, kinds
@@ -419,59 +419,59 @@ in
         # The first can have all that there is for both.
         most = 1024
         for vm, memory in [(one, most), (two, 768)]:
-            host.succeed(berth("vm", "set", vm.name, "--memory", f"{memory}M"), timeout=300)
-            host.succeed(berth("vm", "restart", vm.name), timeout=300)
+            host.succeed(roost("vm", "set", vm.name, "--memory", f"{memory}M"), timeout=300)
+            host.succeed(roost("vm", "restart", vm.name), timeout=300)
             vm.boot_id()
-        [node] = json.loads(host.succeed(berth("--output", "json", "node", "list")))["items"]
+        [node] = json.loads(host.succeed(roost("--output", "json", "node", "list")))["items"]
         name, all_memory = node["metadata"]["name"], node["status"]["machine"]["memory"]
         settings = ["node", "settings", name, "--memory-overcommit"]
-        host.succeed(berth(*settings, "2", "--host-reserve", f"{all_memory - most}M"))
-        limit, alone = "systemctl show --property=MemoryMax --value berth-vms.slice", prop(one.unit, "MemoryMax")
+        host.succeed(roost(*settings, "2", "--host-reserve", f"{all_memory - most}M"))
+        limit, alone = "systemctl show --property=MemoryMax --value roost-vms.slice", prop(one.unit, "MemoryMax")
         assert int(alone) > most << 20
         host.wait_until_succeeds(f"test $({limit}) = {alone}")
-        daemon = prop("berthd.service", "InvocationID")
+        daemon = prop("roostd.service", "InvocationID")
 
         def use(vm, memory):
             return vm.ssh(f"dd if=/dev/zero of=/dev/null bs={memory}M count=1")
 
         # Alone it can use all of that. Its VMM needs some memory as well.
-        host.succeed(berth("vm", "stop", "two"), timeout=300)
+        host.succeed(roost("vm", "stop", "two"), timeout=300)
         before = one.run()
         host.succeed(use(one, 800), timeout=300)
         assert one.run() == before
-        host.succeed(berth("vm", "start", "two"), timeout=300)
+        host.succeed(roost("vm", "start", "two"), timeout=300)
         two.boot_id()
         # Nobody can wait for the guest: at the limit it stands still, or the kernel ends one of them.
         host.execute(f"timeout 30 {use(two, 550)}")
-        group = f"/sys/fs/cgroup{prop('berth-vms.slice', 'ControlGroup')}"
+        group = f"/sys/fs/cgroup{prop('roost-vms.slice', 'ControlGroup')}"
         host.wait_until_succeeds(f"grep '^max [1-9]' {group}/memory.events", timeout=300)
         # As the README says. The other guest goes on although the limit is still there.
-        host.wait_until_succeeds(berth("vm", "stop", "one", "--force"), timeout=300)
+        host.wait_until_succeeds(roost("vm", "stop", "one", "--force"), timeout=300)
         two.boot_id()
-        assert prop("berth-vms.slice", "MemoryMax") == alone
+        assert prop("roost-vms.slice", "MemoryMax") == alone
         _, killed = host.execute("journalctl --dmesg --output=cat --grep='oom-kill:'")
         for line in killed.splitlines():
-            assert "/berth-vm@" in line.split("task_memcg=")[1], line
-        assert prop("berthd.service", "InvocationID") == daemon
-        host.succeed(berth(*settings, "none", "--host-reserve", "none"))
+            assert "/roost-vm@" in line.split("task_memcg=")[1], line
+        assert prop("roostd.service", "InvocationID") == daemon
+        host.succeed(roost(*settings, "none", "--host-reserve", "none"))
         host.wait_until_succeeds(f"test $({limit}) = infinity")
-        host.succeed(berth("vm", "start", "one"), timeout=300)
+        host.succeed(roost("vm", "start", "one"), timeout=300)
         one.boot_id()
 
     with subtest("an upgrade leaves VMs and their programs alone"):
         before, old = one.run(), one.program()
-        old_daemon = prop("berthd.service", "ExecStart")
-        sockets = ["berth-privd-core.socket", "berth-privd-storage.socket"]
+        old_daemon = prop("roostd.service", "ExecStart")
+        sockets = ["roost-privd-core.socket", "roost-privd-storage.socket"]
         listening = [prop(socket, "InvocationID") for socket in sockets]
         switch = "/run/current-system/specialisation/next/bin/switch-to-configuration test"
         host.succeed(switch, timeout=300)
-        host.wait_for_unit("berthd.service")
-        assert "berth-node-next" in prop("berthd.service", "ExecStart") != old_daemon
+        host.wait_for_unit("roostd.service")
+        assert "roost-node-next" in prop("roostd.service", "ExecStart") != old_daemon
         assert listening == [prop(socket, "InvocationID") for socket in sockets]
         assert all(prop(socket, "ActiveState") == "active" for socket in sockets)
         assert one.run() == before
         # The old programs stay in the store for as long as a VM needs them.
-        roots = host.succeed("readlink --canonicalize /nix/var/nix/gcroots/berth/*").split()
+        roots = host.succeed("readlink --canonicalize /nix/var/nix/gcroots/roost/*").split()
         assert "${bundle}" in roots, roots
         host.succeed(f"systemctl restart {one.unit}", timeout=300)
         after = one.run()

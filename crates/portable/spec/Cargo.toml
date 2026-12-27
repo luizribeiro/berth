@@ -1,5 +1,5 @@
 [package]
-name = "berth-spec"
+name = "roost-spec"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,9 +14,9 @@ schema = []
 testing = []
 
 [dependencies]
-berth-auth.workspace = true
-berth-caps = { workspace = true, features = ["schema"] }
-berth-types = { workspace = true, features = ["schema"] }
+roost-auth.workspace = true
+roost-caps = { workspace = true, features = ["schema"] }
+roost-types = { workspace = true, features = ["schema"] }
 data-encoding.workspace = true
 rand_core.workspace = true
 schemars.workspace = true

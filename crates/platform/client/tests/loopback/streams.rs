@@ -1,10 +1,10 @@
 //! Replies that go on.
 
-use berth_api::{
+use roost_api::{
     ConsoleQuery, EventQuery, NoPath, ProblemCode, StreamChannel,
     ops::{EVENT_WATCH, VM_CONSOLE},
 };
-use berth_client::ClientError;
+use roost_client::ClientError;
 
 use crate::{
     fleet::{Answer, Fleet, misdirected, node, ok, problem},

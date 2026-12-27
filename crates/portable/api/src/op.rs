@@ -1,11 +1,11 @@
 use std::{fmt, marker::PhantomData};
 
-use berth_auth::{GuestExposure, Privilege, TargetKind, guards_manager};
+use roost_auth::{GuestExposure, Privilege, TargetKind, guards_manager};
 use schemars::{Schema, SchemaGenerator};
 
 use crate::{Payload, PayloadKind, params::PathParams};
 
-berth_types::keyed_enum!(Method {
+roost_types::keyed_enum!(Method {
     Get => "GET",
     Post => "POST",
     Put => "PUT",

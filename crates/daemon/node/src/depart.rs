@@ -1,10 +1,10 @@
 use async_trait::async_trait;
-use berth_api::{DesiredPower, EventAction, LockInfo, Problem, ProblemCode};
-use berth_auth::{Permit, Privilege, Signed};
-use berth_fleet_core::{Roster, VmRecord};
-use berth_ops::host_problem;
-use berth_privd_proto::{CoreRequest, RefusalKind, VolumeOp};
-use berth_service::{
+use roost_api::{DesiredPower, EventAction, LockInfo, Problem, ProblemCode};
+use roost_auth::{Permit, Privilege, Signed};
+use roost_fleet_core::{Roster, VmRecord};
+use roost_ops::host_problem;
+use roost_privd_proto::{CoreRequest, RefusalKind, VolumeOp};
+use roost_service::{
     About,
     moving::{
         self, Move, Moves, Phase, Ready,
@@ -12,8 +12,8 @@ use berth_service::{
     },
     transfer::Volumes,
 };
-use berth_store::{Expect, StoreError, Tx};
-use berth_types::{Blake3, Millis, NodeId, OperationId, VmId};
+use roost_store::{Expect, StoreError, Tx};
+use roost_types::{Blake3, Millis, NodeId, OperationId, VmId};
 
 use crate::{
     Handle, Node,
@@ -64,7 +64,7 @@ fn restrictions(
         "a VM with delegated rights cannot move",
     );
     reject(
-        row.spec().firmware.kind == berth_spec::FirmwareKind::Linux,
+        row.spec().firmware.kind == roost_spec::FirmwareKind::Linux,
         "moves cannot transfer the node's Linux boot files and VZ machine identifier",
     );
     if let Some(reason) = super::platform::transfer_blocker(
@@ -171,7 +171,7 @@ impl Source for Handle {
         permit: &Permit,
         to: NodeId,
         seen: &str,
-        switch_backend: Option<berth_api::SwitchBackend>,
+        switch_backend: Option<roost_api::SwitchBackend>,
     ) -> Result<Outgoing, Problem> {
         permit.require("vm.move")?;
         permit.require_also(Privilege::VmPower)?;

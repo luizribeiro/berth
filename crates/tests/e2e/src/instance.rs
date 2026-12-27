@@ -11,9 +11,9 @@ use std::{
 };
 
 use anyhow::{Context, bail, ensure};
-use berth_auth::SoftwareKey;
-use berth_client::Client;
-use berth_types::InstanceName;
+use roost_auth::SoftwareKey;
+use roost_client::Client;
+use roost_types::InstanceName;
 use rustix::{
     io::Errno,
     process::{Pid, Resource, Rlimit, Signal, getrlimit, kill_process, setrlimit},
@@ -24,7 +24,7 @@ use tokio::{
     time::{Instant, sleep},
 };
 
-use crate::{bin, bundle, client_env::berth};
+use crate::{bin, bundle, client_env::roost};
 
 /// Many times what it takes on a machine that has nothing else to do.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(60);
@@ -44,7 +44,7 @@ pub struct InstanceOptions {
     pub node_name: Option<String>,
 }
 
-/// One berthd with its own state, runtime directory, units and ports. Dropping it removes all of
+/// One roostd with its own state, runtime directory, units and ports. Dropping it removes all of
 /// them, also when the test panics.
 pub struct Instance {
     name: InstanceName,
@@ -67,7 +67,7 @@ fn new_root() -> anyhow::Result<(InstanceName, TempDir)> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     loop {
         let next = NEXT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("berth-test-{:x}{next:02x}", std::process::id());
+        let name = format!("roost-test-{:x}{next:02x}", std::process::id());
         // Socket paths are limited, so the directory cannot be wherever TMPDIR points.
         let root = tempfile::Builder::new()
             .prefix(&name)
@@ -114,7 +114,7 @@ impl Instance {
         if !options.listen {
             return Self::start_once(options, config, None).await;
         }
-        // The initial signed roster uses this port. If another socket takes it before berthd can
+        // The initial signed roster uses this port. If another socket takes it before roostd can
         // listen, the next attempt needs a fresh state directory.
         for _ in 1..LISTEN_ATTEMPTS {
             let attempt = Self::start_once(options.clone(), config, Some(free_port()?)).await;
@@ -134,7 +134,7 @@ impl Instance {
         let (name, root) = new_root()?;
         let mut private = DirBuilder::new();
         private.recursive(true).mode(0o700);
-        let state = root.path().join("state/berth").join(name.as_str());
+        let state = root.path().join("state/roost").join(name.as_str());
         private.create(&state)?;
         let owner = root.path().join("state/owner.pid");
         fs::write(owner, std::process::id().to_string())?;
@@ -156,7 +156,7 @@ impl Instance {
                 .into()
         };
         let mut instance = Self {
-            runtime: runtime_home.join("berth").join(name.as_str()),
+            runtime: runtime_home.join("roost").join(name.as_str()),
             runtime_home,
             name,
             root,
@@ -174,7 +174,7 @@ impl Instance {
         Ok(instance)
     }
 
-    /// Unique, and always begins with `berth-test-`.
+    /// Unique, and always begins with `roost-test-`.
     pub fn name(&self) -> &InstanceName {
         &self.name
     }
@@ -196,12 +196,12 @@ impl Instance {
     }
 
     /// Runs the CLI against this instance.
-    pub async fn berth(&self, args: &[&str]) -> anyhow::Result<Output> {
+    pub async fn roost(&self, args: &[&str]) -> anyhow::Result<Output> {
         self.run(args, None).await
     }
 
     /// Runs the CLI, and answers what it asks.
-    pub async fn berth_answered(&self, args: &[&str], answer: &str) -> anyhow::Result<Output> {
+    pub async fn roost_answered(&self, args: &[&str], answer: &str) -> anyhow::Result<Output> {
         self.run(args, Some(answer)).await
     }
 
@@ -209,19 +209,19 @@ impl Instance {
         // `vm ssh` runs the ssh that it finds there.
         let path = std::env::var_os("PATH").unwrap_or_default();
         let env = [
-            ("BERTH_INSTANCE", OsStr::new(self.name.as_str())),
+            ("ROOST_INSTANCE", OsStr::new(self.name.as_str())),
             ("XDG_RUNTIME_DIR", self.runtime_home.as_os_str()),
             ("PATH", path.as_os_str()),
         ];
-        Ok(berth(self.root.path(), &env, args, answer).await?)
+        Ok(roost(self.root.path(), &env, args, answer).await?)
     }
 
     fn daemon(&mut self) -> anyhow::Result<&mut Child> {
-        self.daemon.as_mut().context("berthd is not running")
+        self.daemon.as_mut().context("roostd is not running")
     }
 
     pub fn daemon_pid(&self) -> anyhow::Result<u32> {
-        let daemon = self.daemon.as_ref().context("berthd is not running")?;
+        let daemon = self.daemon.as_ref().context("roostd is not running")?;
         Ok(daemon.id())
     }
 
@@ -232,14 +232,14 @@ impl Instance {
         Ok(())
     }
 
-    /// Asks berthd to stop, as systemd does.
+    /// Asks roostd to stop, as systemd does.
     pub async fn stop_daemon(&mut self) -> anyhow::Result<()> {
         let pid = Pid::from_child(self.daemon()?);
         kill_process(pid, Signal::TERM)?;
         let status = self.wait_for_exit().await?;
         ensure!(
             status.success(),
-            "berthd ended with {status}\n{}",
+            "roostd ended with {status}\n{}",
             self.log()
         );
         Ok(())
@@ -261,7 +261,7 @@ impl Instance {
             }
             ensure!(
                 Instant::now() < deadline,
-                "berthd does not end\n{}",
+                "roostd does not end\n{}",
                 self.log()
             );
             sleep(Duration::from_millis(10)).await;
@@ -274,7 +274,7 @@ impl Instance {
     }
 
     pub async fn start_daemon(&mut self) -> anyhow::Result<()> {
-        ensure!(self.daemon.is_none(), "berthd is running already");
+        ensure!(self.daemon.is_none(), "roostd is running already");
         let log = File::options()
             .create(true)
             .append(true)
@@ -290,7 +290,7 @@ impl Instance {
         setrlimit(Resource::Core, Rlimit { current, maximum })?;
         let backend = if self.options.fake { "fake" } else { "qemu" };
         let guests: Option<OsString> = (!self.options.fake).then(|| bundle().into());
-        let daemon = Command::new(bin("berthd"))
+        let daemon = Command::new(bin("roostd"))
             .args(["--instance", self.name.as_str(), "--backend", backend])
             .env_clear()
             .env("HOME", self.root.path())
@@ -298,16 +298,16 @@ impl Instance {
             .env("XDG_RUNTIME_DIR", &self.runtime_home)
             .env("NOTIFY_SOCKET", &notify_path)
             .envs(nix_directory().map(|directory| ("PATH", directory)))
-            .env("BERTH_FAILPOINTS", &self.failpoints)
+            .env("ROOST_FAILPOINTS", &self.failpoints)
             .envs(
-                (self.options.fake && self.options.fake_arm64).then_some(("BERTH_TEST_ARM64", "1")),
+                (self.options.fake && self.options.fake_arm64).then_some(("ROOST_TEST_ARM64", "1")),
             )
-            .envs(guests.map(|bundle| ("BERTH_BUNDLE", bundle)))
+            .envs(guests.map(|bundle| ("ROOST_BUNDLE", bundle)))
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log)
             .spawn()
-            .context("starting berthd")?;
+            .context("starting roostd")?;
         self.daemon = Some(daemon);
         let deadline = Instant::now() + PATIENCE;
         let occupied = format!("ERRNO={}", Errno::ADDRINUSE.raw_os_error());
@@ -332,7 +332,7 @@ impl Instance {
             }
             if let Some(status) = status {
                 self.daemon = None;
-                let message = format!("berthd ended with {status}\n{}", self.log());
+                let message = format!("roostd ended with {status}\n{}", self.log());
                 if collision {
                     return Err(Errno::ADDRINUSE).context(message);
                 }
@@ -340,7 +340,7 @@ impl Instance {
             }
             ensure!(
                 Instant::now() < deadline,
-                "berthd is not ready\n{}",
+                "roostd is not ready\n{}",
                 self.log()
             );
             sleep(Duration::from_millis(20)).await;
@@ -348,10 +348,10 @@ impl Instance {
     }
 
     fn log_file(&self) -> PathBuf {
-        self.root.path().join("berthd.log")
+        self.root.path().join("roostd.log")
     }
 
-    /// What berthd wrote so far.
+    /// What roostd wrote so far.
     pub fn log(&self) -> String {
         fs::read_to_string(self.log_file()).unwrap_or_default()
     }
@@ -366,7 +366,7 @@ impl Instance {
         while !config.exists() {
             ensure!(
                 Instant::now() < deadline,
-                "berthd does not describe the relay\n{}",
+                "roostd does not describe the relay\n{}",
                 self.log()
             );
             sleep(Duration::from_millis(20)).await;
@@ -376,7 +376,7 @@ impl Instance {
                 .create(true)
                 .append(true)
                 .open(self.log_file())?;
-            let relay = Command::new(bin("berth-relay"))
+            let relay = Command::new(bin("roost-relay"))
                 .arg("--config")
                 .arg(&config)
                 .env_clear()
@@ -384,7 +384,7 @@ impl Instance {
                 .stdout(log.try_clone()?)
                 .stderr(log)
                 .spawn()
-                .context("starting berth-relay")?;
+                .context("starting roost-relay")?;
             self.relay = Some(relay);
         }
         while tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
@@ -410,7 +410,7 @@ impl Instance {
         if socket.try_exists()? {
             found.push(socket.display().to_string());
         }
-        let prefix = format!("berth-{}-", self.name);
+        let prefix = format!("roost-{}-", self.name);
         for directory in [
             self.runtime_home.join("systemd/user"),
             self.runtime.join("vm"),
@@ -443,18 +443,18 @@ impl Instance {
         Ok(found)
     }
 
-    /// VMs do not end with berthd, so a test that fails leaves them running.
+    /// VMs do not end with roostd, so a test that fails leaves them running.
     fn remove_guests(&self) -> anyhow::Result<()> {
         if self.options.fake {
             return Ok(());
         }
-        let units = format!("berth-{}-*", self.name);
+        let units = format!("roost-{}-*", self.name);
         let systemctl = |args: &[&str]| Command::new("systemctl").arg("--user").args(args).output();
         systemctl(&["kill", "--signal=KILL", &units])?;
         systemctl(&["stop", &units])?;
         systemctl(&["reset-failed", &units])?;
         let directory = self.runtime_home.join("systemd/user");
-        let prefix = format!("berth-{}-", self.name);
+        let prefix = format!("roost-{}-", self.name);
         for entry in fs::read_dir(&directory).into_iter().flatten() {
             let path = entry?.path();
             let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -493,7 +493,7 @@ impl Drop for Instance {
     }
 }
 
-/// All that berthd may find by name: it protects the guests' programs from garbage collection.
+/// All that roostd may find by name: it protects the guests' programs from garbage collection.
 fn nix_directory() -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?)
         .find(|directory| directory.join("nix-store").is_file())

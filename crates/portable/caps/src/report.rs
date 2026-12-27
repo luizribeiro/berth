@@ -52,7 +52,7 @@ impl CapReport {
             backend: facts.backend.clone(),
             arch: facts.host.arch,
             accelerator: None,
-            vmm_version: (facts.vmm_version != berth_types::SemVer::new(0, 0, 0))
+            vmm_version: (facts.vmm_version != roost_types::SemVer::new(0, 0, 0))
                 .then(|| facts.vmm_version.to_string()),
             lacking: lacking.collect(),
             caps,
@@ -133,7 +133,7 @@ impl fmt::Display for Unavailability {
             Self::MissingProgram(program) => write!(f, "the program {program} is missing"),
             Self::WrongHost(why) => f.write_str(why),
             Self::VmmLacks(what) => write!(f, "the VMM has no {what}"),
-            Self::NotKnown(why) => write!(f, "berth could not find out, because {why}"),
+            Self::NotKnown(why) => write!(f, "roost could not find out, because {why}"),
         }
     }
 }
@@ -150,7 +150,7 @@ pub enum Relaxation {
 
 #[cfg(test)]
 mod tests {
-    use berth_types::MiB;
+    use roost_types::MiB;
 
     use super::*;
 

@@ -1,11 +1,11 @@
-//! What is signed must never change, or nodes and clients with different versions of berth stop
+//! What is signed must never change, or nodes and clients with different versions of roost stop
 //! understanding each other. Every payload is here twice: with everything in it, and with as little
 //! as possible.
 
 use std::fmt::Debug;
 
-use berth_forms::{Sample, forms};
-use berth_types::{
+use roost_forms::{Sample, forms};
+use roost_types::{
     Blake3, Labels, LeaseId, Millis, ObjectId, SettingLimits, Sha256, UniqueName, VmDefaults,
 };
 use schemars::JsonSchema;
@@ -33,7 +33,7 @@ fn form<T: SignedPayload>(signed: &Signed<T>) -> Value {
     json!({ "signed": signed.to_token(), "digest": signed.digest() })
 }
 
-/// Reads what any version of berth signed.
+/// Reads what any version of roost signed.
 fn again(sample: &Sample) -> Result<Value, String> {
     match sample.kind() {
         RequestProof::DOMAIN => verified::<RequestProof>(sample),
@@ -305,5 +305,5 @@ fn principals() {
         ("node", Principal::Node { node: node(1) }),
     ];
     let samples = all.map(|(title, who)| Sample::new(title, serde_json::to_value(who).unwrap()));
-    forms!("principals").check(&samples, berth_forms::again::<Principal>);
+    forms!("principals").check(&samples, roost_forms::again::<Principal>);
 }

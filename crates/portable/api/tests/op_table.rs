@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
-use berth_api::{
+use roost_api::{
     AuthKind, ImagePath, Method, OPS, OpScope, OpSpec, PayloadKind, VmPath, find, ops,
 };
-use berth_auth::{GuestExposure, Privilege, TargetKind};
+use roost_auth::{GuestExposure, Privilege, TargetKind};
 use schemars::SchemaGenerator;
 use serde_json::Value;
 

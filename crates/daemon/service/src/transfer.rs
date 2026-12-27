@@ -6,11 +6,11 @@ use std::{
     io::{self, Error, ErrorKind},
 };
 
-use berth_api::{Problem, ProblemCode};
-use berth_backup_core::wire::{self, FromArchive, SparseDisk, ToArchive};
-use berth_host::HostEffects;
-use berth_privd_proto::{ArchiveJob, ArchiveKind, CoreRequest, HostReply};
-use berth_types::{Blake3, GiB, Name, VmId, VolumeId};
+use roost_api::{Problem, ProblemCode};
+use roost_backup_core::wire::{self, FromArchive, SparseDisk, ToArchive};
+use roost_host::HostEffects;
+use roost_privd_proto::{ArchiveJob, ArchiveKind, CoreRequest, HostReply};
+use roost_types::{Blake3, GiB, Name, VmId, VolumeId};
 use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
@@ -32,7 +32,7 @@ pub struct Volumes {
     pub nvram: VolumeId,
     /// Only a caller-approved firmware reset omits the source EFI volume.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fresh_efi_for: Option<berth_caps::BackendId>,
+    pub fresh_efi_for: Option<roost_caps::BackendId>,
 }
 
 fn invalid(reason: impl Into<String>) -> io::Error {
@@ -61,8 +61,8 @@ impl Volumes {
             Some(_) if self.disks.is_empty() => {
                 return Err(invalid("a fresh EFI store needs a boot disk"));
             }
-            Some(target) => format!("berth/move/2/{}/fresh-efi/{target}/", self.vm),
-            None => format!("berth/move/1/{}/", self.vm),
+            Some(target) => format!("roost/move/2/{}/fresh-efi/{target}/", self.vm),
+            None => format!("roost/move/1/{}/", self.vm),
         }
         .into_bytes();
         for (name, (id, size)) in &self.disks {

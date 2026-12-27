@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use berth_api::{EventAction, Problem, ProblemCode};
-use berth_auth::Permit;
-use berth_service::About;
-use berth_store::{StoreError, Tx, Versioned};
-use berth_types::{Name, VmId};
+use roost_api::{EventAction, Problem, ProblemCode};
+use roost_auth::Permit;
+use roost_service::About;
+use roost_store::{StoreError, Tx, Versioned};
+use roost_types::{Name, VmId};
 
 use crate::{
     Node,
@@ -13,7 +13,7 @@ use crate::{
 };
 
 impl Node {
-    /// Everything of berth knows a VM by its id, except for people and managers.
+    /// Everything of roost knows a VM by its id, except for people and managers.
     pub async fn rename(
         self: &Arc<Self>,
         permit: &Permit,

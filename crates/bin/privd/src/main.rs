@@ -1,5 +1,5 @@
-//! The part of berth that changes the host as root. It believes nothing that berthd says about a
-//! VM, a path or an account, because berthd talks to the network.
+//! The part of roost that changes the host as root. It believes nothing that roostd says about a
+//! VM, a path or an account, because roostd talks to the network.
 
 mod log;
 mod server;
@@ -13,8 +13,8 @@ use std::{
 };
 
 use anyhow::{bail, ensure};
-use berth_hostfx::{Executor, Paths, ProcessEnv, daemon_uid, storage_roots};
-use berth_privd_proto::HostMode;
+use roost_hostfx::{Executor, Paths, ProcessEnv, daemon_uid, storage_roots};
+use roost_privd_proto::HostMode;
 use sd_notify::NotifyState;
 
 use crate::server::{Half, Limits, Server};
@@ -34,7 +34,7 @@ fn run() -> anyhow::Result<()> {
     let paths = Paths::from_env(&ProcessEnv)?;
     ensure!(
         paths.mode() == HostMode::System,
-        "in user mode berthd changes the host itself"
+        "in user mode roostd changes the host itself"
     );
     let roots = storage_roots(&paths)?;
     let client = daemon_uid(&paths)?;

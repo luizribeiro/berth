@@ -1,22 +1,22 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use berth_api::{
+use bytes::Bytes;
+use roost_api::{
     AcceptInvite, AppendChange, Applied, AskProject, ClaimFleet, CreateInvite, Fleet, Invite,
     JoinFleet, Method, Node, NodeSettings, NodeSettingsObject, NodeSpec, Problem, ProblemCode,
     ProjectContents, PutRequest, Relay, RelaySpec, RosterHead, RosterPage, RosterQuery, RosterSync,
     SystemAction, VmCreated,
 };
-use berth_auth::{
+use roost_auth::{
     ChannelPrincipal, KeyDirectory, NodeRef, Nodes, Permit, Principal, RequestProof, Signed,
     SignerId, Target, Verified,
 };
-use berth_fleet_core::{
+use roost_fleet_core::{
     Origin, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, Roster, RosterOp, VmRecord,
 };
-use berth_transport::BoxIo;
-use berth_types::{InviteId, Manager, Name, NodeId, Sha256, VmId, VmRef};
-use bytes::Bytes;
+use roost_transport::BoxIo;
+use roost_types::{InviteId, Manager, Name, NodeId, Sha256, VmId, VmRef};
 use tokio::sync::watch;
 
 use crate::{ImageContent, WriteOptions};
@@ -68,7 +68,7 @@ pub trait FleetService: Send + Sync {
     fn roster(&self) -> Arc<Roster>;
     /// Whatever stays open has to be checked again when this changes.
     fn roster_changes(&self) -> watch::Receiver<Arc<Roster>>;
-    /// What the roster says about every node, for [`berth_auth::Target`].
+    /// What the roster says about every node, for [`roost_auth::Target`].
     fn node_facts(&self) -> Arc<Nodes>;
     async fn info(&self, permit: &Permit) -> Result<Fleet, Problem>;
     async fn roster_page(&self, permit: &Permit, query: RosterQuery)
@@ -185,7 +185,7 @@ pub trait FleetService: Send + Sync {
     }
     /// Fetches what the home node has added to the roster until now. Fails unless the roster of this
     /// node has all of it afterwards, also if this node cannot read some of it. Takes well below
-    /// [`berth_fleet_core::REPLY_DEADLINE`], which is for the reserve that waits for it.
+    /// [`roost_fleet_core::REPLY_DEADLINE`], which is for the reserve that waits for it.
     async fn catch_up(&self) -> Result<(), Problem> {
         if self.roster().nodes().count() == 1 {
             return Ok(());

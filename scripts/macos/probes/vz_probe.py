@@ -10,7 +10,7 @@ import time
 PROBES = Path(__file__).resolve().parent
 FIXTURES = PROBES.parent / "fixtures"
 ROOT = PROBES.parents[2]
-HELPER = ROOT / "target/debug/berth-vz"
+HELPER = ROOT / "target/debug/roost-vz"
 
 
 def expect(console, pattern):

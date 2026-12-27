@@ -17,7 +17,7 @@ const FILE: Mode = Mode::from_raw_mode(0o600);
 const DIRECTORY: Mode = Mode::from_raw_mode(0o700);
 
 /// Nothing in a store is longer: that is the list of a disk with 50 TiB. Whatever is has not come from
-/// berth, and would fill the memory.
+/// roost, and would fill the memory.
 const LONGEST: u64 = 1 << 30;
 
 /// The files below a directory. Somebody else may have written to the disk before, so no link is
@@ -46,7 +46,7 @@ impl Tree {
         Ok(Self(root))
     }
 
-    /// Goes through one directory after the other, because `RestrictSUIDSGID` in the unit of berthd
+    /// Goes through one directory after the other, because `RestrictSUIDSGID` in the unit of roostd
     /// forbids openat2, which could refuse links by itself.
     fn at(&self, path: &str, flags: OFlags) -> io::Result<OwnedFd> {
         // A FIFO would block an ordinary open for ever.

@@ -15,7 +15,7 @@ use rustix::{
 
 use crate::{HostError, error::Context};
 
-/// Small files that berth wrote itself.
+/// Small files that roost wrote itself.
 const MAX_RECORD: u64 = 1 << 20;
 
 /// Creates the directory if needed and gives it exactly these permissions, whatever the umask.

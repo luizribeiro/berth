@@ -10,31 +10,31 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{
+use roost_api::{
     Applied, CloneVm, DesiredPower, DiskStatus, EventAction, EventQuery, LocateRequest,
     NodeSettings, OpKind, OpState, Operation, PatchVm, Problem, ProblemCode, PutVm, StopReason, Vm,
     VmLog,
 };
-use berth_auth::{Permit, Principal, Privilege, Target, WorkloadId};
-use berth_fleet_core::ReserveReply;
-use berth_host::HostEffects as _;
-use berth_hostfx::{Ring, UnitKind, UnitManager as _, find_volume};
-use berth_privd_proto::{
+use roost_auth::{Permit, Principal, Privilege, Target, WorkloadId};
+use roost_fleet_core::ReserveReply;
+use roost_host::HostEffects as _;
+use roost_hostfx::{Ring, UnitKind, UnitManager as _, find_volume};
+use roost_privd_proto::{
     ActiveState, CoreRequest, HostRefusal, HostRequest, LaunchResourceKind, RefusalKind,
     RenderedLaunch, StorageRequest, UnitVerb, VolumeFormat, VolumeOp,
 };
-use berth_service::{
+use roost_service::{
     Clock as _, DeleteOptions, Growth, PowerOptions, PowerVerb, StorageService as _, StreamRequest,
     WriteOptions,
 };
-use berth_spec::{CompleteSpec, VmPhase, VmSpec, merge, spec_hash};
-use berth_types::{
+use roost_spec::{CompleteSpec, VmPhase, VmSpec, merge, spec_hash};
+use roost_types::{
     Blake3, DeviceSlot, GiB, Incarnation, Labels, Manager, MiB, Millis, NodeId, UnixMillis, VmId,
     VmRef, VolumeId,
 };
 use serde_json::{Value, json};
 
-use common::{Node, World, berthd, create, id, is_look, name};
+use common::{Node, World, create, id, is_look, name, roostd};
 
 impl Node {
     async fn delete(&self, vm: VmId) {
@@ -202,7 +202,7 @@ async fn a_vm_reaches_its_host_only_from_a_permit_that_includes_it() {
     assert_eq!(open(&[], "all").await, Err(ProblemCode::Forbidden));
 }
 
-/// Whoever may only change a VM could otherwise have berth stop or delete it.
+/// Whoever may only change a VM could otherwise have roost stop or delete it.
 #[tokio::test]
 async fn an_earlier_end_needs_the_right_to_end_the_vm_now() {
     let world = World::new();
@@ -306,7 +306,7 @@ async fn to_remove_the_entry_of_a_vm_is_the_decision_unless_the_entry_protects_i
         manager: Some(Manager::on(name("nix"), of)),
         ..WriteOptions::default()
     };
-    // The converger writes the whole entry, and berth would have protected the VM anyway.
+    // The converger writes the whole entry, and roost would have protected the VM anyway.
     let entry_of = async |of, spec| {
         let entry = PutVm {
             labels: Labels::default(),
@@ -435,7 +435,7 @@ async fn what_the_guest_cannot_see_changes_at_once() {
     assert_eq!(applies(&world), before);
 }
 
-/// The host must know it too, because it also stops VMs without berthd.
+/// The host must know it too, because it also stops VMs without roostd.
 #[tokio::test]
 async fn a_changed_stop_time_reaches_the_host_without_a_restart() {
     let world = World::new();
@@ -1249,7 +1249,7 @@ async fn the_host_knows_how_long_it_may_wait_for_its_vms() {
     assert_eq!(told()[3..], [600_000]);
 
     // This can be over sooner.
-    let gone = HostRefusal::new(RefusalKind::Io, "berth-privd is not there");
+    let gone = HostRefusal::new(RefusalKind::Io, "roost-privd is not there");
     world.host.fake.refuse_next(is_limit, gone);
     fleet.set_settings(NodeSettings {
         shutdown_timeout_seconds: Some(120),
@@ -1353,7 +1353,7 @@ async fn a_vm_that_was_stopped_by_force_is_stopped_and_not_failed() {
 }
 
 #[tokio::test]
-async fn a_vm_that_somebody_stops_without_berth_says_so() {
+async fn a_vm_that_somebody_stops_without_roost_says_so() {
     let world = World::new();
     let node = world.boot().await;
     let vm = id(&node.create("web", json!({ "runStrategy": "manual" })).await);
@@ -1367,7 +1367,7 @@ async fn a_vm_that_somebody_stops_without_berth_says_so() {
     let stop = CoreRequest::Unit { vm, verb };
     world.host.fake.call(stop.into()).await.unwrap();
     let outside = said(node.settled(vm, VmPhase::Stopped).await);
-    let blamed = format!("{asked}; berthd did not ask for that, somebody else stopped its unit");
+    let blamed = format!("{asked}; roostd did not ask for that, somebody else stopped its unit");
     assert_eq!(outside, blamed);
 
     node.power(vm, PowerVerb::Start).await;
@@ -1402,9 +1402,9 @@ async fn nobody_else_is_blamed_when_a_guest_stops_just_as_one_operation_overtake
     }
 }
 
-/// As `berthd user down --stop-vms` does, and a host that goes down.
+/// As `roostd user down --stop-vms` does, and a host that goes down.
 #[test]
-fn nobody_is_blamed_for_a_stop_that_berthd_could_not_know_of() {
+fn nobody_is_blamed_for_a_stop_that_roostd_could_not_know_of() {
     let world = World::new();
     let stop = async |vm| {
         let graceful = Millis(1_000);
@@ -1417,7 +1417,7 @@ fn nobody_is_blamed_for_a_stop_that_berthd_could_not_know_of() {
         vm.status.last_stop.unwrap().detail
     };
     let asked = "the VM was asked to stop, and did";
-    let vm = berthd(async {
+    let vm = roostd(async {
         let node = world.boot().await;
         let spec = json!({ "runStrategy": "manual" });
         let vm = id(&node.create("web", spec).await);
@@ -1427,11 +1427,11 @@ fn nobody_is_blamed_for_a_stop_that_berthd_could_not_know_of() {
         assert_eq!(said(&node, vm).await, asked);
         vm
     });
-    berthd(async {
+    roostd(async {
         world.boot().await.power(vm, PowerVerb::Start).await;
     });
-    berthd(stop(vm));
-    berthd(async { assert_eq!(said(&world.boot().await, vm).await, asked) });
+    roostd(stop(vm));
+    roostd(async { assert_eq!(said(&world.boot().await, vm).await, asked) });
 }
 
 #[tokio::test]
@@ -1528,7 +1528,7 @@ async fn nic_status_reports_the_card_that_the_running_vm_has() {
 
         let look = world.host.hold_a_look().await;
         if called == "old" {
-            // An earlier berthd did not record the last run separately.
+            // An earlier roostd did not record the last run separately.
             node.rewrite(vm, |row| row["ran"] = json!(null)).await;
         }
         assert_eq!(node.vm(vm).await.status.nics[0].mac.to_string(), before);
@@ -2519,7 +2519,7 @@ async fn a_system_does_not_answer_for_the_network_card_of_another_one() {
 }
 
 #[tokio::test]
-async fn a_system_keeps_the_network_card_of_a_run_that_an_earlier_berthd_did_not_note() {
+async fn a_system_keeps_the_network_card_of_a_run_that_an_earlier_roostd_did_not_note() {
     let world = World::new();
     let node = world.boot().await;
     let blank = json!({ "source": "blank", "size": 1 });
@@ -2539,13 +2539,13 @@ async fn a_system_keeps_the_network_card_of_a_run_that_an_earlier_berthd_did_not
     assert_eq!(card(&world, next), known);
 }
 
-/// The host can start a VM while there is no berthd, and an earlier berthd noted less.
+/// The host can start a VM while there is no roostd, and an earlier roostd noted less.
 #[test]
 fn a_system_finds_the_network_card_of_a_run_that_nobody_saw() {
     let world = World::new();
     let blank = json!({ "source": "blank", "size": 1 });
     let spec = json!({ "disks": { "root": blank } });
-    let (running, down, noted_less, first_run) = berthd(async {
+    let (running, down, noted_less, first_run) = roostd(async {
         let node = world.boot().await;
         let running = id(&node.create("web", spec.clone()).await);
         let known = card(&world, running);
@@ -2573,7 +2573,7 @@ fn a_system_finds_the_network_card_of_a_run_that_nobody_saw() {
         ((running, known), down, (noted_less, of_mail), first_run)
     });
 
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         node.eventually("the node has looked at both", async || {
             let seen = record(&node, down).await["lastRun"] != first_run;
@@ -3254,7 +3254,7 @@ async fn the_console_of_a_vm_that_is_down_can_be_read() {
 }
 
 #[tokio::test]
-async fn an_update_of_berth_reaches_a_vm_at_its_next_restart() {
+async fn an_update_of_roost_reaches_a_vm_at_its_next_restart() {
     let world = World::new();
     let old = world.boot().await;
     let before = old.create("web", json!({})).await;
@@ -3300,7 +3300,7 @@ async fn an_update_that_would_change_the_hardware_of_a_guest_is_refused() {
     assert_eq!(after.incarnation, before.status.incarnation);
 }
 
-/// The launch file of before still starts it, and berthd cannot.
+/// The launch file of before still starts it, and roostd cannot.
 #[tokio::test]
 async fn a_new_stop_time_leaves_a_vm_that_only_its_host_can_start_to_that() {
     let world = World::new();

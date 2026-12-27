@@ -1,7 +1,7 @@
 use super::markers::{Guest, marker, refused};
 use super::*;
-use berth_api::{VmSnapshot, VmSnapshots};
-use berth_types::{GiB, Incarnation};
+use roost_api::{VmSnapshot, VmSnapshots};
+use roost_types::{GiB, Incarnation};
 
 fn require_apfs(lab: &Lab) {
     let usage = ok(run(lab.command("/bin/df").arg("-P").arg(&lab.home), None));

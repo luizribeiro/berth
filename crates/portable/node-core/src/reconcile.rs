@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
-use berth_privd_proto::{ActiveState, UnitState};
-use berth_spec::RunStrategy;
-use berth_types::{Millis, OnExpire, UnixMillis, VmId};
+use roost_privd_proto::{ActiveState, UnitState};
+use roost_spec::RunStrategy;
+use roost_types::{Millis, OnExpire, UnixMillis, VmId};
 
 /// What the node's record of a VM says about its unit. Times are on the monotonic clock.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,7 +17,7 @@ pub struct DesiredVm {
     pub restart_at: Millis,
     /// The end of its time to live, and what happens then. See [`rearm`].
     pub ends: Option<(Millis, OnExpire)>,
-    /// berthd holds the control connection of the running VM.
+    /// roostd holds the control connection of the running VM.
     pub adopted: bool,
     /// An operation is in flight, and it alone decides.
     pub busy: bool,
@@ -121,8 +121,8 @@ pub fn rearm(expires_at: UnixMillis, ttl: Millis, wall: UnixMillis, now: Millis)
 
 #[cfg(test)]
 mod tests {
-    use berth_types::Generation;
     use proptest::prelude::*;
+    use roost_types::Generation;
 
     use super::*;
 

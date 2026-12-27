@@ -7,13 +7,13 @@ pub mod props;
 
 use std::fmt::{self, Debug};
 
-use berth_caps::{CapReport, HostFacts, PlatformFacts, Rejections};
-pub use berth_privd_proto::{
+use roost_caps::{CapReport, HostFacts, PlatformFacts, Rejections};
+pub use roost_privd_proto::{
     Arg, BundleProgram, HostForward, LaunchProcess, LaunchResource, LaunchResourceKind, NetProcess,
     ProcessRole, RenderedLaunch, SidecarRole, SlotName, SocketFile,
 };
-use berth_spec::{GuestAbi, ResolvedVmSpec};
-use berth_types::MiB;
+use roost_spec::{GuestAbi, ResolvedVmSpec};
+use roost_types::MiB;
 use serde::{Serialize, de::DeserializeOwned};
 
 pub use check::{check, resources, slot_name};

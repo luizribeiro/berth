@@ -5,18 +5,18 @@ mod common;
 
 use std::sync::Arc;
 
-use berth_api::{PatchVm, Problem, ProblemCode, Vm};
-use berth_auth::{FleetSettings, PolicySpec, ProjectSpec};
-use berth_fleet_core::{Refusal, RefusalClass, ReserveReply};
-use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, RefusalKind};
-use berth_service::{
+use roost_api::{PatchVm, Problem, ProblemCode, Vm};
+use roost_auth::{FleetSettings, PolicySpec, ProjectSpec};
+use roost_fleet_core::{Refusal, RefusalClass, ReserveReply};
+use roost_privd_proto::{CoreRequest, HostRefusal, HostRequest, RefusalKind};
+use roost_service::{
     DeleteOptions, Growth, NodeConfig, PowerOptions, PowerVerb, WriteOptions, testing::TestFleet,
 };
-use berth_spec::VmPhase;
-use berth_types::{GiB, Millis, SettingOrigin, Sha256, VmId};
+use roost_spec::VmPhase;
+use roost_types::{GiB, Millis, SettingOrigin, Sha256, VmId};
 use serde_json::{Value, json};
 
-use common::{Cut, Gate, Node, World, berthd, create, id, name};
+use common::{Cut, Gate, Node, World, create, id, name, roostd};
 
 fn settings(fleet: &TestFleet, settings: Value) {
     let settings: FleetSettings = serde_json::from_value(settings).unwrap();
@@ -472,7 +472,7 @@ async fn a_disk_counts_before_the_host_has_made_it() {
 fn nor_does_anybody_get_it_after_a_crash() {
     let world = World::new();
     let four = json!({ "limits": { "perNode": { "vcpus": 4 } } });
-    let vm = berthd(async {
+    let vm = roostd(async {
         let (node, fleet) = world.boot_in_fleet().await;
         settings(&fleet, four.clone());
         let vm = node.made(create("one", vcpus(4))).await;
@@ -491,7 +491,7 @@ fn nor_does_anybody_get_it_after_a_crash() {
     world.host.cut(None);
     let gate = world.host.hold_next(is_apply);
     world.host.fake.refuse_next(is_apply, full_disk());
-    berthd(async {
+    roostd(async {
         let (node, fleet) = world.boot_in_fleet().await;
         settings(&fleet, four);
         gate.reached.notified().await;

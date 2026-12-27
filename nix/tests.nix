@@ -1,11 +1,11 @@
 # Files in nix/tests/ and nix/checks/ need no registration. Each is a function of `pkgs` and
-# `berth`, this flake's own outputs for the system.
+# `roost`, this flake's own outputs for the system.
 { self, ... }:
 {
   perSystem =
     { lib, pkgs, ... }:
     let
-      berth = {
+      roost = {
         packages = self.packages.${pkgs.stdenv.hostPlatform.system};
         inherit (self) lib nixosModules;
       };
@@ -22,9 +22,9 @@
       legacyPackages.vmTests = discover ./tests (
         test:
         pkgs.testers.runNixOSTest (test {
-          inherit pkgs berth;
+          inherit pkgs roost;
         })
       );
-      checks = discover ./checks (check: check { inherit pkgs berth; });
+      checks = discover ./checks (check: check { inherit pkgs roost; });
     };
 }

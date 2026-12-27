@@ -9,16 +9,16 @@ use std::{
     time::Duration,
 };
 
-use berth_agent_proto::{AGENT_CONTROL_PORT, AGENT_STREAM_PORT};
-use berth_host::ctl::read_first;
-use berth_hostfx::{Paths, Ring, StartRecord, daemon_uid, read_exit, read_start};
-use berth_lower::{ControlPlan, NativePlan, RuntimeView};
-use berth_translate::{
+use roost_agent_proto::{AGENT_CONTROL_PORT, AGENT_STREAM_PORT};
+use roost_host::ctl::read_first;
+use roost_hostfx::{Paths, Ring, StartRecord, daemon_uid, read_exit, read_start};
+use roost_lower::{ControlPlan, NativePlan, RuntimeView};
+use roost_translate::{
     ChannelId, CodecIn, CodecOut, Endpoint, EndpointIn, EndpointInfo, EndpointOut, FdToken,
     NativeIn, NativePlanOf, SessionId, StreamRecipe, Translate,
 };
-use berth_types::{Millis, VmId};
-use berth_vmm_proto::{
+use roost_types::{Millis, VmId};
+use roost_vmm_proto::{
     Ack, AgentEvent, BackendError, ClientRole, CloseReason, ExitInfo, Fetch, GuestPolicy,
     GuestRefused, Hint, Hosting, StreamId, StreamKind, ToBackend, encode,
 };
@@ -68,7 +68,7 @@ pub enum Notice {
     /// With the serial number of the [`Opening`].
     Opened(StreamId, u64, Result<Offer, BackendError>),
     StreamEnded(StreamId, u64, Ended),
-    AgentReply(berth_translate::AgentCall, Result<Ack, BackendError>),
+    AgentReply(roost_translate::AgentCall, Result<Ack, BackendError>),
     Agent(AgentEvent),
     GuestConnection(Offer),
     GuestRefused(GuestRefused),
@@ -104,7 +104,7 @@ enum Input<N> {
     Native(ChannelId, NativeEvent<N>),
     Opened(StreamId, Result<Offer, BackendError>),
     StreamEnded(StreamId, Ended),
-    AgentReply(berth_translate::AgentCall, Result<Ack, BackendError>),
+    AgentReply(roost_translate::AgentCall, Result<Ack, BackendError>),
     Agent(AgentEvent),
     GuestConnection(Offer),
     GuestRefused(GuestRefused),
@@ -147,7 +147,7 @@ pub struct Hub<'a, T: Translate> {
     agent: Agent,
     // The control channel serializes requests. Polling a slow agent must not build up
     // a backlog ahead of shutdown or metadata updates, even if callers time out.
-    process_sample: Option<berth_translate::AgentCall>,
+    process_sample: Option<roost_translate::AgentCall>,
     next_sample: Millis,
     /// The agent's client starts with the VMM, whose sidecar is up by then.
     agent_requests: Option<mpsc::Receiver<agent::Request>>,
@@ -195,7 +195,7 @@ where
         let directory = site.paths.vm_private(&site.vm);
         let hints = HintLog::open(directory.join("hints.json"), start.incarnation);
         let info = EndpointInfo {
-            name: concat!("berth-vmm-proxy ", env!("CARGO_PKG_VERSION")).to_owned(),
+            name: concat!("roost-vmm-proxy ", env!("CARGO_PKG_VERSION")).to_owned(),
             hosting: Hosting::PerVmProxy,
         };
         let endpoint = Endpoint::<T>::new(plan, &runtime, info, hints.hints());
@@ -234,7 +234,7 @@ where
             hub.console = Some(direct.console);
             hub.dispatch = Some(direct.dispatch);
             hub.feed(Input::Native(ChannelId::Control, NativeEvent::Connected));
-            if plan.caps().contains(&berth_caps::Cap::VsockChannel) {
+            if plan.caps().contains(&roost_caps::Cap::VsockChannel) {
                 hub.start_agent();
             }
         } else {
@@ -411,7 +411,7 @@ where
 
     fn open_console(&mut self, plan: &NativePlanOf<T>) {
         let port = StreamKind::Serial { port: 0, replay: 0 };
-        if !plan.caps().contains(&berth_caps::Cap::SerialConsole) {
+        if !plan.caps().contains(&roost_caps::Cap::SerialConsole) {
             return;
         }
         let Ok(StreamRecipe::Connect { socket }) = self.endpoint.translator().stream(&port) else {
@@ -473,7 +473,7 @@ where
         match daemon_uid(&self.site.paths) {
             Ok(daemon) if daemon == uid => drop(roles.insert(ClientRole::Controller)),
             Ok(_) => {}
-            Err(error) => tracing::error!(%error, "cannot tell which account berthd has"),
+            Err(error) => tracing::error!(%error, "cannot tell which account roostd has"),
         }
         if geteuid().as_raw() == uid {
             roles.insert(ClientRole::Vmctl);
@@ -727,7 +727,7 @@ where
             EndpointOut::Dial { stream, kind, .. } => return Some(self.attach(stream, &kind)),
             EndpointOut::AgentStream { stream, kind } => self.open_stream(stream, kind),
             EndpointOut::AgentCommand(call, command) => {
-                let processes = command == berth_vmm_proto::AgentCommand::Processes;
+                let processes = command == roost_vmm_proto::AgentCommand::Processes;
                 if processes
                     && (self.process_sample.is_some() || self.site.clock.now() < self.next_sample)
                 {

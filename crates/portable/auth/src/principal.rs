@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use berth_types::{
+use roost_types::{
     DeviceId, Incarnation, Manager, Name, NodeId, ParseError, TokenId, UniqueName, VmId,
 };
 use schemars::JsonSchema;

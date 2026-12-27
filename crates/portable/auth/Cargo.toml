@@ -1,5 +1,5 @@
 [package]
-name = "berth-auth"
+name = "roost-auth"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,7 +12,7 @@ default = ["schema"]
 schema = []
 
 [dependencies]
-berth-types = { workspace = true, features = ["schema"] }
+roost-types = { workspace = true, features = ["schema"] }
 blake3.workspace = true
 data-encoding.workspace = true
 p256.workspace = true
@@ -25,7 +25,7 @@ thiserror.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-berth-forms.workspace = true
+roost-forms.workspace = true
 proptest.workspace = true
 rand.workspace = true
 

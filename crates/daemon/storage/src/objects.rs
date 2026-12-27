@@ -1,9 +1,9 @@
 //! The rules that writes of images, volumes and storage pools share.
 
-use berth_api::{Applied, EventAction, Kind, Metadata, Problem, ProblemCode, Resource};
-use berth_service::WriteOptions;
-use berth_store::{Expect, NewEvent, Record, Store, StoreError, Tx, Version, Versioned};
-use berth_types::{Generation, Labels, Manager, Name, UniqueName, UnixMillis};
+use roost_api::{Applied, EventAction, Kind, Metadata, Problem, ProblemCode, Resource};
+use roost_service::WriteOptions;
+use roost_store::{Expect, NewEvent, Record, Store, StoreError, Tx, Version, Versioned};
+use roost_types::{Generation, Labels, Manager, Name, UniqueName, UnixMillis};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

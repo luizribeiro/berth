@@ -10,12 +10,12 @@ use std::{
     path::PathBuf,
 };
 
-use berth_agent_proto::{AgentError, AgentErrorCode};
+use roost_agent_proto::{AgentError, AgentErrorCode};
 use serde::Deserialize;
 
 use crate::wire::agent_error;
 
-const PATH: &str = "/etc/berth/agent.toml";
+const PATH: &str = "/etc/roost/agent.toml";
 const MAX_SIZE: u64 = 64 << 10;
 /// `S_IWGRP | S_IWOTH`
 const WRITABLE_BY_OTHERS: u32 = 0o022;
@@ -122,7 +122,7 @@ impl Rules {
         // A removal takes the file away as well, and the agent goes on for as long as the host has
         // something open.
         if !self.program.exists() {
-            return Err(nothing("berth-agent was removed".to_owned()));
+            return Err(nothing("roost-agent was removed".to_owned()));
         }
         let file = self.path.display();
         // A link that leads nowhere is a file that somebody expects to be there.
@@ -134,7 +134,7 @@ impl Rules {
             return match self.is_limited.get() {
                 false => Ok(Text::default()),
                 true => Err(nothing(format!(
-                    "{file} is gone; without it everything is allowed once berth-agent has \
+                    "{file} is gone; without it everything is allowed once roost-agent has \
                      reloaded"
                 ))),
             };
@@ -240,7 +240,7 @@ pub mod tests {
     #[test]
     fn a_removed_agent_does_nothing_more() {
         let (directory, rules) = rules("# nothing");
-        let program = directory.path().join("berth-agent");
+        let program = directory.path().join("roost-agent");
         fs::write(&program, "").unwrap();
         let rules = Rules { program, ..rules };
         rules.exec("root").unwrap();

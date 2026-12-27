@@ -1,15 +1,15 @@
 use std::{sync::atomic::Ordering, time::Duration};
 
-use berth_api::{LeaseRequest, PeerKind, ProblemCode, SettleRequest, Verdict};
-use berth_auth::{
+use roost_api::{LeaseRequest, PeerKind, ProblemCode, SettleRequest, Verdict};
+use roost_auth::{
     Ceilings, DelegateSpec, Demand, DenyCode, GUEST_GRANTABLE, LEASE_LIFETIME, Lease, PolicySpec,
     Principal, Privilege, Signed, Signer as _, Usage, WorkloadId,
 };
-use berth_fleet_core::RosterOp;
-use berth_service::{Clock as _, GuestRefusals, WorkloadService as _};
-use berth_transport::PeerIdentity;
-use berth_types::{Bytes64, FleetId, GiB, MiB, Millis, Sha256, VmId};
-use berth_vmm_proto::GuestRefusal;
+use roost_fleet_core::RosterOp;
+use roost_service::{Clock as _, GuestRefusals, WorkloadService as _};
+use roost_transport::PeerIdentity;
+use roost_types::{Bytes64, FleetId, GiB, MiB, Millis, Sha256, VmId};
+use roost_vmm_proto::GuestRefusal;
 use tokio::{
     io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _, DuplexStream, duplex},
     task::JoinSet,
@@ -30,14 +30,14 @@ const MINUTE: Millis = Millis(60_000);
 
 #[test]
 fn rows_of_every_version_can_be_read() {
-    berth_forms::check_rows!(LeaseRow, Tenure, Homes, Child, Gone, Ready);
+    roost_forms::check_rows!(LeaseRow, Tenure, Homes, Child, Gone, Ready);
 }
 
 /// Longer than an open connection may take to notice anything.
 const SOON: Duration = Duration::from_secs(5);
 
-/// The guest's end of a connection and berthd's.
-async fn connect(node: &Node, of: VmId) -> (DuplexStream, berth_transport::Incoming) {
+/// The guest's end of a connection and roostd's.
+async fn connect(node: &Node, of: VmId) -> (DuplexStream, roost_transport::Incoming) {
     let (guest, proxy) = duplex(1024);
     let workload = node.workload.clone();
     tokio::spawn(async move {
@@ -435,7 +435,7 @@ mod leases {
             let (leases, refusals): (Vec<_>, Vec<_>) =
                 asks.join_all().await.into_iter().partition(Result::is_ok);
             assert_eq!((leases.len(), refusals.len()), (4, 16));
-            let forbidden = |refused: Result<_, berth_api::Problem>| {
+            let forbidden = |refused: Result<_, roost_api::Problem>| {
                 refused.unwrap_err().code == ProblemCode::Forbidden
             };
             assert!(refusals.into_iter().all(forbidden));
@@ -573,7 +573,7 @@ mod leases {
         let refused = lab.attic.workload.settle(sign(CELLAR, &record)).await;
         assert_eq!(refused.unwrap_err().code, ProblemCode::Invalid);
         // Without the VM's parent, it would be free of its grant.
-        record.chain = berth_auth::OwnerChain::new(who.chain.root.clone(), record.vm, record.node);
+        record.chain = roost_auth::OwnerChain::new(who.chain.root.clone(), record.vm, record.node);
         let refused = lab.attic.workload.settle(sign(CELLAR, &record)).await;
         assert_eq!(refused.unwrap_err().code, ProblemCode::Conflict);
         // Signed by somebody else than its node.

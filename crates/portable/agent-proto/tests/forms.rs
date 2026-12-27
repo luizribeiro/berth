@@ -2,11 +2,11 @@
 //! has to keep every part that the other knew, in the same place.
 #![allow(clippy::unwrap_used)]
 
-use berth_agent_proto::{
+use roost_agent_proto::{
     AgentError, AgentErrorCode, ApiKey, FromAgent, PROTO, StreamAnswer, StreamOpen, ToAgent,
 };
-use berth_forms::{Sample, again, forms};
-use berth_types::{
+use roost_forms::{Sample, again, forms};
+use roost_types::{
     AgentHello, Arch, ExecRequest, GuestMetadata, GuestReport, Incarnation, Mac, MiB, NicReport,
     PtySize, StreamControl, UnixMillis, VmId,
 };
@@ -90,11 +90,11 @@ fn what_the_agent_answers() {
         FromAgent::Ready,
         FromAgent::Done,
         FromAgent::Report(Box::new(report)),
-        FromAgent::Processes(berth_types::ProcessSnapshot {
+        FromAgent::Processes(roost_types::ProcessSnapshot {
             boot_id: "boot".into(),
             uptime_ms: 5200,
             truncated: false,
-            processes: vec![berth_types::GuestProcess {
+            processes: vec![roost_types::GuestProcess {
                 pid: 2,
                 ppid: 1,
                 uid: 0,

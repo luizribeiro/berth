@@ -9,9 +9,9 @@ use std::{
     time::Duration,
 };
 
-use berth_auth::{PublicKey, SignerId, SoftwareKey};
-use berth_fleet_core::{NodeAddr, NodeRecord, RelayRecord, Removed, Roster};
-use berth_types::{Epoch, FleetId, Name, NodeId};
+use roost_auth::{PublicKey, SignerId, SoftwareKey};
+use roost_fleet_core::{NodeAddr, NodeRecord, RelayRecord, Removed, Roster};
+use roost_types::{Epoch, FleetId, Name, NodeId};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use zeroize::Zeroizing;
@@ -334,9 +334,9 @@ impl ContextStore {
 
 #[cfg(test)]
 mod tests {
-    use berth_auth::{Signer, SignerId};
-    use berth_forms::{Sample, forms};
-    use berth_types::{Arch, InviteId, Labels, UnixMillis};
+    use roost_auth::{Signer, SignerId};
+    use roost_forms::{Sample, forms};
+    use roost_types::{Arch, InviteId, Labels, UnixMillis};
     use tempfile::TempDir;
 
     use super::*;
@@ -385,7 +385,7 @@ mod tests {
 
     fn store() -> (TempDir, ContextStore) {
         let dir = tempfile::tempdir().unwrap();
-        let store = ContextStore::new(dir.path().join("berth"));
+        let store = ContextStore::new(dir.path().join("roost"));
         (dir, store)
     }
 

@@ -1,9 +1,9 @@
 use std::collections::VecDeque;
 
-use berth_api::OpKind;
-use berth_privd_proto::{CoreRequest, LaunchStop, UnitVerb};
-use berth_types::{Millis, VmId};
-use berth_vmm_proto::{
+use roost_api::OpKind;
+use roost_privd_proto::{CoreRequest, LaunchStop, UnitVerb};
+use roost_types::{Millis, VmId};
+use roost_vmm_proto::{
     AgentCommand, AgentEvent, ErrorKind, RunState, StopMode, VmmCommand, VmmEvent,
 };
 
@@ -30,8 +30,8 @@ pub enum StopRung {
     Kill,
 }
 
-/// Runs in `berth-vmctl stop`, inside the unit it stops, so it works without berthd.
-/// [`UnitVerb::Kill`] is the last effect: berth-vmctl may simply leave, and systemd kills the rest.
+/// Runs in `roost-vmctl stop`, inside the unit it stops, so it works without roostd.
+/// [`UnitVerb::Kill`] is the last effect: roost-vmctl may simply leave, and systemd kills the rest.
 #[derive(Clone, Debug)]
 pub struct StopLadder {
     vm: VmId,
@@ -234,9 +234,9 @@ impl Saga for StopLadder {
 
 #[cfg(test)]
 mod tests {
-    use berth_types::UnixMillis;
-    use berth_vmm_proto::{Ack, BackendError, Retry, StopCause};
     use proptest::prelude::*;
+    use roost_types::UnixMillis;
+    use roost_vmm_proto::{Ack, BackendError, Retry, StopCause};
 
     use super::*;
 
@@ -306,7 +306,7 @@ mod tests {
                         return (said, now);
                     }
                     Effect::Host(_) => {
-                        inputs.push(SagaIn::Host(Ok(berth_privd_proto::HostReply::Done)));
+                        inputs.push(SagaIn::Host(Ok(roost_privd_proto::HostReply::Done)));
                         said.push((now, "kill"));
                         continue;
                     }

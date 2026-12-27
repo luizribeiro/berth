@@ -1,12 +1,12 @@
 //! Recovery keys give nobody a right. What they open is a file, which whoever can read the disk has.
 
-use berth_api::{
+use roost_api::{
     Applied, BackupKeySpec, Kind, Metadata, NoStatus, Problem, ProblemCode, PutRequest,
 };
-use berth_auth::{Permit, PolicyEntry};
-use berth_fleet_core::{BackupKey, Roster, is_recipient};
-use berth_service::{WriteOptions, projects::project_named};
-use berth_types::{Generation, Name};
+use roost_auth::{Permit, PolicyEntry};
+use roost_fleet_core::{BackupKey, Roster, is_recipient};
+use roost_service::{WriteOptions, projects::project_named};
+use roost_types::{Generation, Name};
 
 use crate::{Access, internal, invalid};
 
@@ -21,8 +21,8 @@ fn version(entry: &Entry) -> String {
     format!("{}-{}", entry.generation.0, entry.updated_at.0)
 }
 
-fn show(name: &Name, entry: Entry) -> berth_api::BackupKey {
-    berth_api::BackupKey {
+fn show(name: &Name, entry: Entry) -> roost_api::BackupKey {
+    roost_api::BackupKey {
         kind: Kind::BackupKey,
         metadata: Metadata {
             id: name.to_string(),
@@ -51,7 +51,7 @@ fn find(roster: &Roster, name: &Name) -> Option<Entry> {
 }
 
 impl Access {
-    pub fn all_backup_keys(&self) -> Result<Vec<berth_api::BackupKey>, Problem> {
+    pub fn all_backup_keys(&self) -> Result<Vec<roost_api::BackupKey>, Problem> {
         let roster = self.roster()?;
         let keys = roster.backup_keys().map(|(name, entry)| show(name, entry));
         Ok(keys.collect())
@@ -63,7 +63,7 @@ impl Access {
         name: Name,
         key: PutRequest<BackupKeySpec>,
         options: WriteOptions,
-    ) -> Result<Applied<berth_api::BackupKey>, Problem> {
+    ) -> Result<Applied<roost_api::BackupKey>, Problem> {
         permit.require("backup.key.put")?;
         let _changing = self.changing.lock().await;
         let roster = self.roster()?;

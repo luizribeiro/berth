@@ -64,7 +64,7 @@ impl Database {
             TryLockError::WouldBlock => StoreError::InUse,
             TryLockError::Error(error) => error.into(),
         })?;
-        // berthd writes some small files when it starts, and may have to start on a full disk.
+        // roostd writes some small files when it starts, and may have to start on a full disk.
         let reserve = Reserve::beside(path);
         reserve.give();
         // SQLite gives its other files the permissions of this one.

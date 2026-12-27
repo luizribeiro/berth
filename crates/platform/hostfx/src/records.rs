@@ -1,5 +1,5 @@
 //! `rec/`: what is known about the current run of a VM. Only the launcher, before it gives up its
-//! privileges, `berth-vmctl cleanup` and the executor write here, so root may read it.
+//! privileges, `roost-vmctl cleanup` and the executor write here, so root may read it.
 
 use std::{
     fs::File,
@@ -7,8 +7,8 @@ use std::{
     os::unix::fs::OpenOptionsExt,
 };
 
-use berth_privd_proto::{ExitRecord, HostRefusal, RefusalKind, StopStep};
-use berth_types::{Generation, Incarnation, Millis, UnixMillis, VmId};
+use roost_privd_proto::{ExitRecord, HostRefusal, RefusalKind, StopStep};
+use roost_types::{Generation, Incarnation, Millis, UnixMillis, VmId};
 
 use crate::{HostError, Paths, error::Context, files};
 
@@ -78,7 +78,7 @@ pub fn read_exit(paths: &Paths, vm: &VmId) -> Result<Option<ExitRecord>, HostErr
 }
 
 /// How long the guest may take, if whoever stops the VM said that.
-/// `berth-vmctl stop` reads it, because systemd passes no arguments to a stop.
+/// `roost-vmctl stop` reads it, because systemd passes no arguments to a stop.
 pub fn read_stop_request(paths: &Paths, vm: &VmId) -> Result<Option<Millis>, HostError> {
     let text = files::read_text(&paths.vm_record(vm).join("stop"))?;
     Ok(text.and_then(|text| text.trim_end().parse().ok().map(Millis)))
@@ -98,7 +98,7 @@ pub(crate) fn write_stop_request(
     }
 }
 
-/// Where `berth-vmctl stop` writes how far it had to go. It is opened as root, before the process
+/// Where `roost-vmctl stop` writes how far it had to go. It is opened as root, before the process
 /// becomes the account of the VM.
 pub struct StopNote(File);
 

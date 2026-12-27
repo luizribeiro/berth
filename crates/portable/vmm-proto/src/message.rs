@@ -1,5 +1,5 @@
-use berth_caps::{BackendId, CapSet, known};
-use berth_types::{Epoch, Generation, Incarnation, Millis, VmId};
+use roost_caps::{BackendId, CapSet, known};
+use roost_types::{Epoch, Generation, Incarnation, Millis, VmId};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -84,9 +84,9 @@ pub enum Fetch {
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ClientRole {
-    /// berthd.
+    /// roostd.
     Controller,
-    /// berth-vmctl, which starts and stops the VM's units also when berthd is down.
+    /// roost-vmctl, which starts and stops the VM's units also when roostd is down.
     Vmctl,
     #[serde(other)]
     Unknown,

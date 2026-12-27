@@ -1,6 +1,6 @@
 # Everything that a manifest can say is an option of the module, and no option written by hand says
 # it a second time. `cargo xtask schema` checks the same between the API and the manifest.
-{ pkgs, berth }:
+{ pkgs, roost }:
 let
   inherit (pkgs) lib;
   schema = lib.importJSON ../../crates/portable/api/schema/manifest.json;
@@ -9,7 +9,7 @@ let
     (import (pkgs.path + "/nixos/lib/eval-config.nix") {
       system = null;
       modules = [
-        berth.nixosModules.roost
+        roost.nixosModules.roost
         { nixpkgs.hostPlatform = pkgs.stdenv.hostPlatform.system; }
       ];
     })

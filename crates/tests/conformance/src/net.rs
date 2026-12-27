@@ -1,4 +1,4 @@
-//! What a guest reaches through the network of berth, and what it learns from it.
+//! What a guest reaches through the network of roost, and what it learns from it.
 
 mod guest;
 mod host;
@@ -11,10 +11,10 @@ use std::{
 };
 
 use anyhow::{Context, ensure};
-use berth_lower::SocketFile;
-use berth_privd_proto::BundleProgram;
-use berth_spec::ResolvedForward;
-use berth_types::Reach;
+use roost_lower::SocketFile;
+use roost_privd_proto::BundleProgram;
+use roost_spec::ResolvedForward;
+use roost_types::Reach;
 
 pub use self::host::serve;
 use self::{
@@ -28,7 +28,7 @@ use crate::{
 
 const DNS: u16 = 53;
 const GATEWAY: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
-/// Where berth lets the guest find the resolvers of its host.
+/// Where roost lets the guest find the resolvers of its host.
 const RESOLVER: (Ipv4Addr, Ipv6Addr) = (
     Ipv4Addr::new(169, 254, 1, 1),
     Ipv6Addr::new(0xfd62, 0x6572, 0x7468, 0, 0, 0, 0, 0x53),
@@ -465,8 +465,8 @@ pub fn guest_answers_whoever_calls_it() -> anyhow::Result<()> {
     const PORTS: [(Protocol, u16, u16); 2] = [(Protocol::Tcp, 2222, 22), (Protocol::Udp, 5353, 53)];
     let forward = |(protocol, host, guest_port)| ResolvedForward {
         protocol: match protocol {
-            Protocol::Udp => berth_types::Protocol::Udp,
-            _ => berth_types::Protocol::Tcp,
+            Protocol::Udp => roost_types::Protocol::Udp,
+            _ => roost_types::Protocol::Tcp,
         },
         host: SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, host),
         guest_port,

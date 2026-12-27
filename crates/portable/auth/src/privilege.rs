@@ -1,10 +1,10 @@
 use std::collections::BTreeSet;
 
-use berth_types::Name;
+use roost_types::Name;
 
 pub type PrivilegeSet = BTreeSet<Privilege>;
 
-berth_types::keyed_enum!(Privilege {
+roost_types::keyed_enum!(Privilege {
     VmRead => "vm.read",
     VmCreate => "vm.create",
     VmConfigure => "vm.configure",
@@ -64,7 +64,7 @@ berth_types::keyed_enum!(Privilege {
     NodeRpc => "node.rpc",
 });
 
-berth_types::keyed_enum!(
+roost_types::keyed_enum!(
     /// Roles that exist in every fleet and cannot be edited, deleted or shadowed.
     BuiltinRole {
         Admin => "admin",

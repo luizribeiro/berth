@@ -1,4 +1,4 @@
-//! Reads what a newer release of berth wrote. What a caller sends stays strict, because there a
+//! Reads what a newer release of roost wrote. What a caller sends stays strict, because there a
 //! field that nobody knows is a mistake.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -286,7 +286,7 @@ mod tests {
         flag: bool,
         shape: Option<Shape>,
         next: Option<Box<Leaf>>,
-        named: std::collections::BTreeMap<berth_types::Name, Leaf>,
+        named: std::collections::BTreeMap<roost_types::Name, Leaf>,
     }
 
     impl Default for Leaf {

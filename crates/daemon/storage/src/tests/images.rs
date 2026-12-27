@@ -1,9 +1,9 @@
-use berth_api::{Image, ImageSpec, ImageState};
-use berth_auth::{Creator, OwnerChain};
-use berth_privd_proto::{CoreRequest, VolumeOp};
-use berth_service::{ImageSource, ImportImage, KeptVolume, VolumeBase};
-use berth_spec::ImageRef;
-use berth_types::{GiB, ImageFormat, VolumeId};
+use roost_api::{Image, ImageSpec, ImageState};
+use roost_auth::{Creator, OwnerChain};
+use roost_privd_proto::{CoreRequest, VolumeOp};
+use roost_service::{ImageSource, ImportImage, KeptVolume, VolumeBase};
+use roost_spec::ImageRef;
+use roost_types::{GiB, ImageFormat, VolumeId};
 use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
 
 use super::*;
@@ -21,7 +21,7 @@ impl crate::inspect::Inspector for FixedInspector {
 }
 
 impl Fixture {
-    /// What is left of berthd after a crash.
+    /// What is left of roostd after a crash.
     fn restart(&mut self) {
         let Self {
             host,
@@ -405,7 +405,7 @@ async fn export_requires_a_permit_for_the_name_and_its_current_digest() {
         .image_target(&ImageRef::Name(image.clone()))
         .await
         .unwrap();
-    let uses = [berth_auth::Use {
+    let uses = [roost_auth::Use {
         privilege: Privilege::ImageUse,
         target: &target,
     }];
@@ -925,7 +925,7 @@ async fn a_worker_timeout_leaves_a_pull_eligible_for_startup_recovery() {
     previous.failure = Some("a previous download failed".to_owned());
     let version = saved.version;
     node.store
-        .write(move |tx| tx.put(&previous, berth_store::Expect::Version(version)))
+        .write(move |tx| tx.put(&previous, roost_store::Expect::Version(version)))
         .await
         .unwrap();
     assert_eq!(
@@ -949,7 +949,7 @@ async fn a_worker_timeout_leaves_a_pull_eligible_for_startup_recovery() {
         .write(move |tx| {
             tx.put(
                 &saved.record,
-                berth_store::Expect::Version(unchanged.version),
+                roost_store::Expect::Version(unchanged.version),
             )
         })
         .await
@@ -1352,19 +1352,19 @@ fn conversion_permit(source: &Name, destination: &str, skip: Option<usize>) -> P
     let origin = Target::image(source.clone(), ME);
     let pool = Target::storage(Name::default_storage(), ME, &nodes());
     let mut uses = vec![
-        berth_auth::Use {
+        roost_auth::Use {
             privilege: Privilege::ImageRead,
             target: &target,
         },
-        berth_auth::Use {
+        roost_auth::Use {
             privilege: Privilege::ImageRead,
             target: &origin,
         },
-        berth_auth::Use {
+        roost_auth::Use {
             privilege: Privilege::ImageUse,
             target: &origin,
         },
-        berth_auth::Use {
+        roost_auth::Use {
             privilege: Privilege::StorageUse,
             target: &pool,
         },
@@ -1386,8 +1386,8 @@ fn conversion_permit(source: &Name, destination: &str, skip: Option<usize>) -> P
     with_policy(|context| authorize(context, &request)).unwrap()
 }
 
-fn conversion(image: &Image, format: ImageFormat) -> berth_api::ConvertImage {
-    berth_api::ConvertImage {
+fn conversion(image: &Image, format: ImageFormat) -> roost_api::ConvertImage {
+    roost_api::ConvertImage {
         source: image.metadata.name.clone(),
         sha256: image.spec.sha256,
         format,
@@ -1433,7 +1433,7 @@ async fn image_conversion_preserves_bytes_and_architecture_without_replacing_any
     raw[4 << 20..].fill(7);
     let upload = ImportImage {
         format: ImageFormat::Raw,
-        arch: Some(berth_types::Arch::Aarch64),
+        arch: Some(roost_types::Arch::Aarch64),
         ..upload(&raw)
     };
     let original = node.import_as(0, "linux", &raw, upload).await.unwrap();
@@ -1479,7 +1479,7 @@ async fn conversion_checks_the_exact_source_and_pool_and_rejects_stale_requests(
     qcow2::put(&mut bytes, 24, &512u64.to_be_bytes());
     let original = node.import("linux", &bytes).await.unwrap();
     let request = conversion(&original, ImageFormat::Raw);
-    let convert = |permit: Permit, request: berth_api::ConvertImage| {
+    let convert = |permit: Permit, request: roost_api::ConvertImage| {
         let service = &node.service;
         async move {
             service

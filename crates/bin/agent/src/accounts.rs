@@ -1,5 +1,5 @@
-use berth_agent_proto::{AgentError, AgentErrorCode};
 use nix::unistd::User;
+use roost_agent_proto::{AgentError, AgentErrorCode};
 
 use crate::wire::agent_error;
 

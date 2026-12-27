@@ -14,7 +14,7 @@ private func disk(_ url: URL, readOnly: Bool) throws -> VZVirtioBlockDeviceConfi
     let attachment = try VZDiskImageStorageDeviceAttachment(
         url: url, readOnly: readOnly, cachingMode: .automatic, synchronizationMode: .full)
     let disk = VZVirtioBlockDeviceConfiguration(attachment: attachment)
-    disk.blockDeviceIdentifier = readOnly ? "BERTH-SEED" : "BERTH-DISK"
+    disk.blockDeviceIdentifier = readOnly ? "ROOST-SEED" : "ROOST-DISK"
     return disk
 }
 

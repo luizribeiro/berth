@@ -17,7 +17,7 @@ let
 in
 {
   inherit generated kinds;
-  manifestFile = pkgs.writers.writeJSON "berth-manifest.json" manifest;
+  manifestFile = pkgs.writers.writeJSON "roost-manifest.json" manifest;
   nodeConfig = (pkgs.formats.toml { }).generate "node.toml" (
     lib.filterAttrsRecursive (_: value: value != null) cfg.node
   );

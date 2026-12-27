@@ -3,15 +3,15 @@
 
 use std::collections::VecDeque;
 
-use berth_api::{Problem, ProblemCode};
-use berth_fleet_core::ImageFacts;
-use berth_privd_proto::{
+use roost_api::{Problem, ProblemCode};
+use roost_fleet_core::ImageFacts;
+use roost_privd_proto::{
     ActiveState, CoreRequest, HostRefusal, HostReply, HostRequest, HostResult, RefusalKind,
     StorageRequest, UnitState, UnitVerb, VolumeOp,
 };
-use berth_spec::ImageRef;
-use berth_types::{Incarnation, Millis, VmId};
-use berth_vmm_proto::VmmCommand;
+use roost_spec::ImageRef;
+use roost_types::{Incarnation, Millis, VmId};
+use roost_vmm_proto::VmmCommand;
 
 use crate::{Effect, Errand, QUIT_GRACE, Rendered, SagaIn, host_problem, vmm_problem};
 
@@ -194,7 +194,7 @@ const fn starts(request: &HostRequest) -> bool {
     )
 }
 
-/// `None` when berth-privd could not be asked, which passes when it restarts.
+/// `None` when roost-privd could not be asked, which passes when it restarts.
 fn state_of(vm: &VmId, result: HostResult) -> Option<Option<UnitState>> {
     match result {
         Ok(HostReply::Units(units)) => Some(units.into_iter().find(|unit| unit.vm == *vm)),
@@ -443,7 +443,7 @@ impl Down {
 
     fn start(&mut self, now: Millis) -> Progress {
         self.asked_at = now;
-        // berth-vmctl walks the ladder inside the unit, so this only has to outlast it.
+        // roost-vmctl walks the ladder inside the unit, so this only has to outlast it.
         self.until = now
             .saturating_add(self.graceful)
             .saturating_add(QUIT_GRACE)
@@ -489,7 +489,7 @@ impl Down {
 
 #[cfg(test)]
 mod tests {
-    use berth_types::{Generation, UnixMillis};
+    use roost_types::{Generation, UnixMillis};
 
     use super::*;
 

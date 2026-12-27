@@ -1,25 +1,25 @@
 #!/usr/bin/env bash
 # Removes the units, sockets and directories of test instances whose test process is gone.
-# An instance is a directory /tmp/berth-test-<random> with the pid of its test in state/owner.pid.
+# An instance is a directory /tmp/roost-test-<random> with the pid of its test in state/owner.pid.
 set -euo pipefail
-root=${BERTH_TEST_ROOT:-/tmp}
+root=${ROOST_TEST_ROOT:-/tmp}
 runtime=${XDG_RUNTIME_DIR:-/run/user/$UID}
 shopt -s nullglob
 
-for dir in "$root"/berth-test-*/; do
+for dir in "$root"/roost-test-*/; do
   dir=${dir%/} name=${dir##*/}
   # The name ends up in unit globs and in rm.
-  [[ $name =~ ^berth-test-[a-z0-9]+$ && -O $dir && ! -L $dir ]] || continue
+  [[ $name =~ ^roost-test-[a-z0-9]+$ && -O $dir && ! -L $dir ]] || continue
   pid=$(cat "$dir/state/owner.pid" 2>/dev/null) || continue
   [[ $pid =~ ^[0-9]+$ ]] || continue
   [[ -d /proc/$pid ]] && continue
   echo "removing $name (its test, process $pid, is gone)"
-  # `berthd user up` makes the first one.
-  mine=("berthd-$name.service" "berth-$name-*")
+  # `roostd user up` makes the first one.
+  mine=("roostd-$name.service" "roost-$name-*")
   systemctl --user kill --signal=KILL "${mine[@]}" 2>/dev/null || true
   systemctl --user stop "${mine[@]}" 2>/dev/null || true
-  rm -rf -- "$runtime/systemd/user/berthd-$name.service" "$runtime/systemd/user/berth-$name-"*
+  rm -rf -- "$runtime/systemd/user/roostd-$name.service" "$runtime/systemd/user/roost-$name-"*
   systemctl --user daemon-reload
   systemctl --user reset-failed "${mine[@]}" 2>/dev/null || true
-  rm -rf -- "$runtime/berth/$name" "$dir"
+  rm -rf -- "$runtime/roost/$name" "$dir"
 done

@@ -11,34 +11,34 @@ use std::{
 };
 
 use async_trait::async_trait;
-use berth_api::{
+use bytes::Bytes;
+use http::{Request, Response, StatusCode};
+use http_body_util::{BodyExt as _, Full};
+use hyper::{body::Incoming as Body, service::service_fn};
+use roost_api::{
     AuditRecord, EventAction, Kind, LocateReply, LocateRequest, Operation, PROOF_HEADER, Problem,
     ProblemCode, Vm, ops,
 };
-use berth_auth::{
+use roost_auth::{
     AccessRequest, AclSpec, Ceilings, Creator, Demand, GUEST_GRANTABLE, GrantResolved, GrantSpec,
     GuestExposure, Lease, NodeCeiling, ObservedBody, OwnerChain, Permit, PolicyKind, PolicyObject,
     PolicySpec, Principal, Privilege, ReplayCache, RequestProof, RequestView, Signed,
     SignedPayload, Signer as _, SoftwareKey, Subject, Target, TargetKind, UserSpec, VerifyContext,
     WorkloadId, authorize, verify_request,
 };
-use berth_fleet_core::{
+use roost_fleet_core::{
     Assurance, ChainStore, Genesis, InviteAccept, InviteGrant, InviteKind, KeyEvidence, NodeRecord,
     Origin, Roster, RosterOp, VmRecord,
 };
-use berth_service::{Clock, NodeIdentity, SystemClock, WorkloadService as _};
-use berth_store::{NewEvent, Store};
-use berth_transport::{
+use roost_service::{Clock, NodeIdentity, SystemClock, WorkloadService as _};
+use roost_store::{NewEvent, Store};
+use roost_transport::{
     Dialer, Incoming, Listener, MemoryTransport, PeerIdentity, ServerLimits, serve,
 };
-use berth_types::{
+use roost_types::{
     Arch, Blake3, Epoch, GiB, Incarnation, Labels, MiB, Millis, Name, NodeId, Reach, ReservationId,
     Sha256, UniqueName, UnixMillis, VmId, VmRef,
 };
-use bytes::Bytes;
-use http::{Request, Response, StatusCode};
-use http_body_util::{BodyExt as _, Full};
-use hyper::{body::Incoming as Body, service::service_fn};
 use serde::Serialize;
 use serde_json::json;
 use tokio::sync::watch;
@@ -146,7 +146,7 @@ impl Around for Services {
     fn dialer(&self) -> Result<Arc<dyn Dialer>, Problem> {
         let peer = PeerIdentity::Endpoint {
             key: [0; 32],
-            admitted: berth_fleet_core::Admitted::Node(self.node),
+            admitted: roost_fleet_core::Admitted::Node(self.node),
         };
         Ok(self.transport.dialer(peer))
     }
@@ -254,7 +254,7 @@ impl Node {
         self.services.transport.disconnect(&self.services.node);
     }
 
-    /// berthd as far as these tests need it: checks the proof and hands out a permit.
+    /// roostd as far as these tests need it: checks the proof and hands out a permit.
     async fn answer(&self, request: Request<Body>) -> io::Result<Response<Full<Bytes>>> {
         let (parts, body) = request.into_parts();
         let body = body.collect().await.map_err(io::Error::other)?.to_bytes();
@@ -429,7 +429,7 @@ impl Node {
         self.record(lease.child).unwrap()
     }
 
-    /// Changes which run of a VM is the current one, and says so like berth-node.
+    /// Changes which run of a VM is the current one, and says so like roost-node.
     pub async fn run(&self, vm: VmId, incarnation: Option<Incarnation>) {
         self.run_quietly(vm, incarnation);
         let event = NewEvent {
@@ -518,7 +518,7 @@ impl Lab {
         self.clock.skipped.fetch_add(time.0, Ordering::SeqCst);
     }
 
-    fn append(&self, by: u8, change: &berth_fleet_core::Change) {
+    fn append(&self, by: u8, change: &roost_fleet_core::Change) {
         let mut chain = lock(&self.chain);
         chain.append(sign(by, change)).unwrap();
         self.roster.send_replace(Arc::new(chain.roster().clone()));
@@ -575,7 +575,7 @@ impl Lab {
         self.skip(Millis(longest + 4 * 60_000));
     }
 
-    /// The same node after berthd restarted: the store and the VMs stay.
+    /// The same node after roostd restarted: the store and the VMs stay.
     pub fn restarted(&self, node: &Arc<Node>) -> Arc<Node> {
         Node::start(
             node.n,

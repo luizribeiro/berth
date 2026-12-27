@@ -7,9 +7,6 @@ use std::{
 };
 
 use async_trait::async_trait;
-use berth_fleet_core::{Admitted, HelloAudience, NodeAddr};
-use berth_transport::{ALPN, BoxIo, Connection, DialError, Dialer, PathInfo, PeerIdentity};
-use berth_types::NodeId;
 use futures_util::{FutureExt as _, future::Shared};
 use iroh::{
     EndpointAddr, PublicKey, RelayUrl, TransportAddr,
@@ -18,6 +15,9 @@ use iroh::{
         VarInt,
     },
 };
+use roost_fleet_core::{Admitted, HelloAudience, NodeAddr};
+use roost_transport::{ALPN, BoxIo, Connection, DialError, Dialer, PathInfo, PeerIdentity};
+use roost_types::NodeId;
 use tokio::{
     sync::oneshot,
     task::JoinSet,
@@ -58,7 +58,7 @@ pub(crate) fn closed(error: &ConnectionError) -> DialError {
         ConnectionError::ConnectionClosed(close)
             if u64::from(close.error_code) == NO_COMMON_PROTOCOL =>
         {
-            DialError::Unreachable("it runs another version of berth".into())
+            DialError::Unreachable("it runs another version of roost".into())
         }
         ConnectionError::TransportError(error) if TLS_ALERTS.contains(&error.code.into()) => {
             DialError::WrongPeer

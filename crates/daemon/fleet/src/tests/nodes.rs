@@ -2,15 +2,15 @@
 
 use std::{net::SocketAddr, time::Duration};
 
-use berth_api::{
+use roost_api::{
     CapacityOverride, NodeSettings, NodeSpec, NodeStatus, ProblemCode, PutRequest, RelayServerSpec,
     RelaySpec, RelayTls,
 };
-use berth_auth::{NodeRef, Principal};
-use berth_privd_proto::{CoreRequest, HostRequest};
-use berth_service::WriteOptions;
-use berth_transport::RelayConfig;
-use berth_types::{Labels, MiB, Millis, Reach};
+use roost_auth::{NodeRef, Principal};
+use roost_privd_proto::{CoreRequest, HostRequest};
+use roost_service::WriteOptions;
+use roost_transport::RelayConfig;
+use roost_types::{Labels, MiB, Millis, Reach};
 use serde_json::json;
 
 use super::world::{TestNode, World, eventually, name};
@@ -34,7 +34,7 @@ async fn node_permit(
     op: &'static str,
     who: &Principal,
     called: &str,
-) -> Result<berth_auth::Permit, berth_api::Problem> {
+) -> Result<roost_auth::Permit, roost_api::Problem> {
     let node = NodeRef::Name(name(called));
     let target = at.fleet.fleet.node_target(&node).await?;
     at.permit(op, who, &target)
@@ -42,7 +42,7 @@ async fn node_permit(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn only_a_manager_of_the_fleet_moves_a_node() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     let home = &world.nodes[0];
     for who in [
         world.nodes[1].root(),
@@ -50,10 +50,10 @@ async fn only_a_manager_of_the_fleet_moves_a_node() {
             node: world.nodes[1].id(),
         },
     ] {
-        let refused = node_permit(home, "node.put", &who, "berth-2").await;
+        let refused = node_permit(home, "node.put", &who, "roost-2").await;
         assert_eq!(refused.unwrap_err().status, 403, "{who:?}");
     }
-    let permit = node_permit(home, "node.put", &World::alice(), "berth-2").await;
+    let permit = node_permit(home, "node.put", &World::alice(), "roost-2").await;
     let permit = permit.unwrap();
     let fleet = &home.fleet.fleet;
     let plan = WriteOptions {
@@ -88,7 +88,7 @@ async fn only_a_manager_of_the_fleet_moves_a_node() {
     assert_eq!(stale.unwrap_err().status, 412);
 
     let away = &world.nodes[1];
-    let permit = node_permit(away, "node.put", &World::alice(), "berth-2").await;
+    let permit = node_permit(away, "node.put", &World::alice(), "roost-2").await;
     let permit = permit.unwrap();
     let refused = (away.fleet.fleet).put_node(&permit, put("x", "y"), WriteOptions::default());
     assert_eq!(refused.await.unwrap_err().code, ProblemCode::Misdirected);
@@ -96,7 +96,7 @@ async fn only_a_manager_of_the_fleet_moves_a_node() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_says_what_it_knows_of_the_others() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     let fleet = &world.nodes[0].fleet.fleet;
     let nodes = fleet.nodes(&World::alice(), false).await.unwrap();
     assert_eq!(nodes.len(), 2);
@@ -118,7 +118,7 @@ async fn look(near: &TestNode, at: &str) -> NodeStatus {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_offline_only_backend_does_not_offer_unrestricted_networking() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     world.nodes[1].fake.state().speaks = Some(|facts| {
         facts["hostArch"] = json!("aarch64");
         let mut blocked = facts["offers"][0].clone();
@@ -126,14 +126,14 @@ async fn an_offline_only_backend_does_not_offer_unrestricted_networking() {
         facts["offers"][0]["limits"]["maxNics"] = json!(0);
         facts["offers"].as_array_mut().unwrap().push(blocked);
     });
-    let status = look(&world.nodes[0], "berth-2").await;
+    let status = look(&world.nodes[0], "roost-2").await;
     assert!(status.guest_reach.is_empty());
     assert!(status.problem.unwrap().contains("joined as x86_64"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_is_asked_what_it_can_do_when_somebody_looks_at_it() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     let [near, far] = [0, 1].map(|at| &world.nodes[at]);
     far.fake.state().speaks = Some(|facts| {
         facts["cpu"] = json!({ "name": "Cortex-A72", "commonTypes": [], "aes": false });
@@ -144,7 +144,7 @@ async fn a_node_is_asked_what_it_can_do_when_somebody_looks_at_it() {
         let offers = facts["offers"].as_array_mut().unwrap();
         offers.push(json!({ "backend": "later", "power": 11 }));
     });
-    let look = async || look(near, "berth-2").await;
+    let look = async || look(near, "roost-2").await;
     let status = look().await;
     assert!(status.online && status.problem.is_none(), "{status:?}");
     assert_eq!(status.cpu.as_ref().unwrap().name, "Cortex-A72");
@@ -166,12 +166,12 @@ async fn a_node_is_asked_what_it_can_do_when_somebody_looks_at_it() {
     far.fake.state().speaks = Some(|facts| *facts = json!({ "version": "9.0.0", "free": 1 }));
     let later = look().await;
     assert!(later.online && later.version == "9.0.0", "{later:?}");
-    let why = "runs berth 9.0.0, and this release of berth cannot read what the node can do";
+    let why = "runs roost 9.0.0, and this release of roost cannot read what the node can do";
     assert_eq!(later.problem.as_deref(), Some(why));
 
     far.fake.state().speaks = Some(|facts| facts["offers"] = json!([{ "backend": "later" }]));
     let stranger = look().await;
-    let why = "offers nothing that this release of berth can read";
+    let why = "offers nothing that this release of roost can read";
     assert!(stranger.online && stranger.offers.is_empty());
     assert_eq!(stranger.problem.as_deref(), Some(why));
 
@@ -184,25 +184,25 @@ async fn a_node_is_asked_what_it_can_do_when_somebody_looks_at_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_that_is_far_away_has_the_time_to_answer() {
-    let mut world = World::fleet(&["berth-1", "berth-2"]).await;
+    let mut world = World::fleet(&["roost-1", "roost-2"]).await;
     world.quote_deadline = Millis(50);
     world.restart(0).await.unwrap();
     let [near, far] = [0, 1].map(|at| &world.nodes[at]);
     let late = Duration::from_millis(500);
     far.fake.state().slow.insert("advert", late);
-    let status = look(near, "berth-2").await;
+    let status = look(near, "roost-2").await;
     assert!(status.online && status.problem.is_none(), "{status:?}");
     assert_eq!(status.offers.len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_whose_clock_was_set_back_is_shown_as_it_is() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     let [near, far] = [0, 1].map(|at| &world.nodes[at]);
-    assert_eq!(look(near, "berth-2").await.capacity.vcpus, 64);
+    assert_eq!(look(near, "roost-2").await.capacity.vcpus, 64);
     far.fake.state().set_back = Millis(60 * 60 * 1000);
     far.fake.state().capacity.vcpus = 32;
-    assert_eq!(look(near, "berth-2").await.capacity.vcpus, 32);
+    assert_eq!(look(near, "roost-2").await.capacity.vcpus, 32);
 }
 
 fn with_labels<S>(spec: S) -> PutRequest<S> {
@@ -237,7 +237,7 @@ fn relay_requests(node: &TestNode) -> Vec<bool> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_relay_starts_again_when_its_node_joins_another_fleet() {
-    let world = World::new(&["berth-1", "berth-2"]).await;
+    let world = World::new(&["roost-1", "roost-2"]).await;
     world.claim(0).await.unwrap();
     let node = &world.nodes[1];
     let settings = NodeSettings {
@@ -267,7 +267,7 @@ async fn a_relay_starts_again_when_its_node_joins_another_fleet() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_says_that_its_relay_does_not_work() {
-    let world = World::new(&["berth-1"]).await;
+    let world = World::new(&["roost-1"]).await;
     let node = &world.nodes[0];
     let fleet = &node.fleet.fleet;
     let set = async |relay| {
@@ -303,7 +303,7 @@ async fn a_node_says_that_its_relay_does_not_work() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_keeps_its_settings_itself() {
-    let mut world = World::fleet(&["berth-1", "berth-2"]).await;
+    let mut world = World::fleet(&["roost-1", "roost-2"]).await;
     let node = &world.nodes[1];
     let settings = NodeSettings {
         capacity: CapacityOverride {
@@ -317,7 +317,7 @@ async fn a_node_keeps_its_settings_itself() {
         if_match: Some("0".into()),
         ..WriteOptions::default()
     };
-    let permit = node_permit(node, "node.settings.put", &World::alice(), "berth-2").await;
+    let permit = node_permit(node, "node.settings.put", &World::alice(), "roost-2").await;
     let permit = permit.unwrap();
     let fleet = &node.fleet.fleet;
     let done = fleet.put_settings(&permit, with_labels(settings.clone()), new.clone());
@@ -338,13 +338,13 @@ async fn a_node_keeps_its_settings_itself() {
     assert!(directory.join("config.toml").exists());
 
     let elsewhere = &world.nodes[0];
-    let permit = node_permit(elsewhere, "node.settings.get", &World::alice(), "berth-2").await;
+    let permit = node_permit(elsewhere, "node.settings.get", &World::alice(), "roost-2").await;
     let elsewhere = elsewhere.fleet.fleet.settings(&permit.unwrap()).await;
     assert_eq!(elsewhere.unwrap_err().code, ProblemCode::Misdirected);
 
     world.restart(1).await.unwrap();
     let node = &world.nodes[1];
-    let permit = node_permit(node, "node.settings.get", &World::alice(), "berth-2").await;
+    let permit = node_permit(node, "node.settings.get", &World::alice(), "roost-2").await;
     let stored = node.fleet.fleet.settings(&permit.unwrap()).await.unwrap();
     assert_eq!(stored.spec, settings);
     assert_eq!(stored.metadata, done.object.metadata);
@@ -352,7 +352,7 @@ async fn a_node_keeps_its_settings_itself() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_relay_belongs_to_the_fleet_and_to_its_manager() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     let home = &world.nodes[0];
     let target = home.fleet.fleet.relay_target(&name("main")).await.unwrap();
     let permit = |op| home.permit(op, &World::alice(), &target).unwrap();
@@ -370,14 +370,14 @@ async fn a_relay_belongs_to_the_fleet_and_to_its_manager() {
     };
     let (put, fleet) = (permit("relay.put"), &home.fleet.fleet);
     let url = "https://relay.example.net";
-    let unknown = fleet.put_relay(&put, relay(url, "berth-9"), by(None)).await;
+    let unknown = fleet.put_relay(&put, relay(url, "roost-9"), by(None)).await;
     assert_eq!(unknown.unwrap_err().code, ProblemCode::NotFound);
     let done = fleet
-        .put_relay(&put, relay(url, "berth-2"), by(Some("nix")))
+        .put_relay(&put, relay(url, "roost-2"), by(Some("nix")))
         .await;
     let done = done.unwrap().object;
     assert_eq!(done.metadata.managed_by, Some(name("nix").into()));
-    assert_eq!(done.spec, relay(url, "berth-2").spec);
+    assert_eq!(done.spec, relay(url, "roost-2").spec);
     world.agree().await;
     let elsewhere = world.nodes[1]
         .fleet
@@ -387,7 +387,7 @@ async fn a_relay_belongs_to_the_fleet_and_to_its_manager() {
         .unwrap();
     assert_eq!(elsewhere[0].metadata.managed_by, Some(name("nix").into()));
 
-    let other = relay("https://other.example.net", "berth-2");
+    let other = relay("https://other.example.net", "roost-2");
     let refused = fleet.put_relay(&put, other.clone(), by(Some("tofu"))).await;
     assert_eq!(refused.unwrap_err().code, ProblemCode::ManagedByOther);
     let moved = fleet.put_relay(&put, other.clone(), by(Some("nix"))).await;
@@ -407,14 +407,14 @@ async fn a_relay_belongs_to_the_fleet_and_to_its_manager() {
 /// the next time.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_node_knows_who_manages_another_one() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     let [home, away] = [0, 1].map(|at| &world.nodes[at]);
     let by_nix = || WriteOptions {
         manager: Some(name("nix").into()),
         adopt: true,
         ..WriteOptions::default()
     };
-    let permit = node_permit(home, "node.put", &World::alice(), "berth-2").await;
+    let permit = node_permit(home, "node.put", &World::alice(), "roost-2").await;
     let permit = permit.unwrap();
     let write = async || {
         let written = home
@@ -427,7 +427,7 @@ async fn every_node_knows_who_manages_another_one() {
     assert!(!write().await);
     let manager = async || {
         world.agree().await;
-        let look = node_permit(away, "node.get", &World::alice(), "berth-2").await;
+        let look = node_permit(away, "node.get", &World::alice(), "roost-2").await;
         let node = away.fleet.fleet.node(&look.unwrap()).await.unwrap();
         node.metadata.managed_by
     };
@@ -437,7 +437,7 @@ async fn every_node_knows_who_manages_another_one() {
         release: true,
         ..by_nix()
     };
-    let target = NodeRef::Name(name("berth-2"));
+    let target = NodeRef::Name(name("roost-2"));
     let target = home.fleet.fleet.node_target(&target).await.unwrap();
     let permit = home.as_root("node.delete", &target);
     (home.fleet.fleet.remove_node(&permit, release))
@@ -450,14 +450,14 @@ async fn every_node_knows_who_manages_another_one() {
 /// the permit names, and against nobody who came later.
 #[tokio::test(flavor = "multi_thread")]
 async fn force_takes_an_object_from_the_manager_that_the_permit_names() {
-    let world = World::fleet(&["berth-1"]).await;
+    let world = World::fleet(&["roost-1"]).await;
     let home = &world.nodes[0];
     let fleet = &home.fleet.fleet;
-    let node = NodeRef::Name(name("berth-1"));
+    let node = NodeRef::Name(name("roost-1"));
     let node = fleet.node_target(&node).await.unwrap();
     let relay = fleet.relay_target(&name("main")).await.unwrap();
-    let permit = |op, target: &berth_auth::Target, manager: &str| {
-        let target = berth_auth::Target {
+    let permit = |op, target: &roost_auth::Target, manager: &str| {
+        let target = roost_auth::Target {
             managed_by: Some(name(manager).into()),
             ..target.clone()
         };
@@ -475,7 +475,7 @@ async fn force_takes_an_object_from_the_manager_that_the_permit_names() {
         node: None,
         disabled: false,
     });
-    let write = async |op, permit: berth_auth::Permit, options| match op {
+    let write = async |op, permit: roost_auth::Permit, options| match op {
         "node.put" => {
             let done = fleet.put_node(&permit, put("lab", "db"), options).await?;
             Ok(done.object.metadata.managed_by)
@@ -500,7 +500,7 @@ async fn force_takes_an_object_from_the_manager_that_the_permit_names() {
         let first = write(op, permit(op, target, "tofu"), by("tofu", false)).await;
         assert_eq!(first.unwrap(), Some(name("tofu").into()), "{op}");
         for (named, force) in [("tofu", false), ("nix", true)] {
-            let refused: Result<_, berth_api::Problem> =
+            let refused: Result<_, roost_api::Problem> =
                 write(op, permit(op, target, named), by("hand", force)).await;
             assert_eq!(
                 refused.unwrap_err().code,
@@ -524,10 +524,10 @@ async fn force_takes_an_object_from_the_manager_that_the_permit_names() {
     drop("hand", true).await.unwrap();
 }
 
-/// berthd can end while it copies a system, and nobody else would remove so large a file.
+/// roostd can end while it copies a system, and nobody else would remove so large a file.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_copy_of_a_system_that_root_never_saw_is_gone_after_a_restart() {
-    let mut world = World::new(&["berth-1"]).await;
+    let mut world = World::new(&["roost-1"]).await;
     let directory = world.nodes[0].deps.host.paths().daemon().join("system");
     std::fs::create_dir_all(&directory).unwrap();
     let write = |file: &str| std::fs::write(directory.join(file), "x").unwrap();

@@ -1,9 +1,9 @@
 use std::{sync::Arc, time::Duration};
 
-use berth_agent_proto::{AgentHello, FrameKind, FromAgent, PROTO, ToAgent};
-use berth_translate::AgentCall;
-use berth_types::Incarnation;
-use berth_vmm_proto::{
+use roost_agent_proto::{AgentHello, FrameKind, FromAgent, PROTO, ToAgent};
+use roost_translate::AgentCall;
+use roost_types::Incarnation;
+use roost_vmm_proto::{
     Ack, AgentCommand, AgentEvent, BackendError, BudgetMeter, GuestBudget, Hint, MAX_AGENT_TEXT,
     MAX_PENDING, clean,
 };
@@ -63,7 +63,7 @@ impl Agent {
     }
 }
 
-/// Keeps a connection to the agent for as long as the VM runs, whether berthd is there or not.
+/// Keeps a connection to the agent for as long as the VM runs, whether roostd is there or not.
 pub async fn run(
     port: VsockPort,
     incarnation: Incarnation,
@@ -371,10 +371,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Talk<R, W> {
 
 #[cfg(test)]
 mod tests {
-    use berth_agent_proto::{AgentError, AgentErrorCode, encode_message};
-    use berth_types::{Arch, GuestReport, Mac, MiB, NicReport, UnixMillis};
-    use berth_vmm_proto::MAX_AGENT_ITEMS;
     use proptest::{collection::vec, prelude::*, test_runner::TestRunner};
+    use roost_agent_proto::{AgentError, AgentErrorCode, encode_message};
+    use roost_types::{Arch, GuestReport, Mac, MiB, NicReport, UnixMillis};
+    use roost_vmm_proto::MAX_AGENT_ITEMS;
     use tokio::{
         io::{AsyncReadExt as _, AsyncWriteExt as _},
         net::{
@@ -520,7 +520,7 @@ mod tests {
         let socket = dir.path().join("vsock");
         let sidecar = UnixListener::bind(&socket).unwrap();
         let port = VsockPort { socket, port: 1 };
-        let kind = berth_vmm_proto::StreamKind::Connect { port: 22 };
+        let kind = roost_vmm_proto::StreamKind::Connect { port: 22 };
         let started = Instant::now();
         let (_offer, client) = crate::sockets::offer();
         let (opened, _guest) = tokio::join!(
@@ -528,8 +528,8 @@ mod tests {
             Guest::dialled(&sidecar)
         );
         let error = opened.err().unwrap();
-        assert_eq!(error.kind, berth_vmm_proto::ErrorKind::GuestUnresponsive);
-        // berthd gives up after 10 s, and then it cannot tell why.
+        assert_eq!(error.kind, roost_vmm_proto::ErrorKind::GuestUnresponsive);
+        // roostd gives up after 10 s, and then it cannot tell why.
         assert!(started.elapsed() < Duration::from_secs(7));
     }
 

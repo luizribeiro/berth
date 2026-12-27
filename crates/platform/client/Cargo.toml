@@ -1,24 +1,24 @@
 [package]
-name = "berth-client"
+name = "roost-client"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Typed client for the berth API, over any transport"
+description = "Typed client for the roost API, over any transport"
 
 [features]
 # Lets a test move this client's clock.
 failpoints = []
 
 [dependencies]
-berth-api.workspace = true
-berth-auth.workspace = true
-berth-fleet-core.workspace = true
-berth-spec.workspace = true
-berth-transport.workspace = true
-berth-transport-iroh.workspace = true
-berth-types.workspace = true
+roost-api.workspace = true
+roost-auth.workspace = true
+roost-fleet-core.workspace = true
+roost-spec.workspace = true
+roost-transport.workspace = true
+roost-transport-iroh.workspace = true
+roost-types.workspace = true
 bytes.workspace = true
 futures-util.workspace = true
 http.workspace = true
@@ -45,12 +45,12 @@ tracing.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-berth-darwin-runtime.workspace = true
+roost-darwin-runtime.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
-berth-forms.workspace = true
-berth-spec.workspace = true
+roost-forms.workspace = true
+roost-spec.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]

@@ -5,16 +5,16 @@ mod common;
 
 use std::{sync::Arc, time::Duration};
 
-use berth_api::{AgentState, Condition, OpState, Problem, ProblemCode, StopReason, StreamChannel};
-use berth_host::HostEffects;
-use berth_hostfx::{UnitKind, UnitManager as _};
-use berth_privd_proto::{
+use roost_api::{AgentState, Condition, OpState, Problem, ProblemCode, StopReason, StreamChannel};
+use roost_host::HostEffects;
+use roost_hostfx::{UnitKind, UnitManager as _};
+use roost_privd_proto::{
     ActiveState, CoreRequest, HostRefusal, HostRequest, RefusalKind, UnitVerb,
 };
-use berth_service::{Growth, PowerOptions, PowerVerb, StreamFrame, StreamRequest, WriteOptions};
-use berth_spec::VmPhase;
-use berth_types::{DeviceSlot, GiB, Incarnation, Millis, NicReport, VmId};
-use berth_vmm_proto::{
+use roost_service::{Growth, PowerOptions, PowerVerb, StreamFrame, StreamRequest, WriteOptions};
+use roost_spec::VmPhase;
+use roost_types::{DeviceSlot, GiB, Incarnation, Millis, NicReport, VmId};
+use roost_vmm_proto::{
     Ack, AgentCommand, AgentEvent, AgentRefusal, BackendError, CloseReason, ExecDecoder,
     FromBackend, GuestRefusal, GuestRefused, Hint, Observed, PROTO, PauseReason, RunState,
     StopCause, StopMode, StreamKind, ToBackend, VmmCommand, VmmEvent, encode_exec,
@@ -25,7 +25,7 @@ use tokio::{
     net::UnixStream,
 };
 
-use common::{Gate, Node, Proxy, World, berthd, id, name};
+use common::{Gate, Node, Proxy, World, id, name, roostd};
 
 /// Answers the next command to the VMM.
 async fn answer(proxy: &mut Proxy, result: Result<Ack, BackendError>) -> VmmCommand {
@@ -84,17 +84,17 @@ async fn process_samples_need_their_own_permit_and_identify_the_run() {
         VmmCommand::Agent(AgentCommand::SetMetadata(_))
     ));
     let mut old = permit.target().clone();
-    old.incarnation = Some(Incarnation::new(berth_types::UnixMillis(1), [1; 10]));
+    old.incarnation = Some(Incarnation::new(roost_types::UnixMillis(1), [1; 10]));
     let previous = node.permit("vm.processes", &old);
     assert_eq!(
         node.vms.processes(&previous).await.unwrap_err().code,
         ProblemCode::Conflict
     );
-    let reply = Ack::Processes(berth_types::ProcessSnapshot {
+    let reply = Ack::Processes(roost_types::ProcessSnapshot {
         boot_id: "boot".into(),
         uptime_ms: 1500,
         truncated: true,
-        processes: vec![berth_types::GuestProcess {
+        processes: vec![roost_types::GuestProcess {
             pid: 9,
             ppid: 1,
             uid: 1000,
@@ -141,7 +141,7 @@ async fn a_live_older_proxy_is_never_asked_for_processes() {
     start(&node, vm).await;
     let mut version = PROTO;
     version.minor = 1;
-    let caps = berth_caps::Cap::ALL.iter().copied().collect();
+    let caps = roost_caps::Cap::ALL.iter().copied().collect();
     let mut proxy = Proxy::with_version(&world, vm, caps, version).await;
     assert!(matches!(proxy.next().await, ToBackend::GuestPolicy(_)));
     proxy
@@ -238,7 +238,7 @@ async fn whoever_comes_before_the_proxy_comes_too_early() {
 }
 
 #[tokio::test]
-async fn an_agent_that_nobody_told_berth_of_may_still_come() {
+async fn an_agent_that_nobody_told_roost_of_may_still_come() {
     let world = World::new();
     let node = world.boot().await;
     let spec = json!({ "runStrategy": "manual", "agent": { "install": "off" } });
@@ -267,7 +267,7 @@ async fn whoever_wants_something_of_a_guest_without_an_agent_learns_why_it_fails
     world.clock.pass(Millis(6 * 60_000));
     let (code, detail, _) = refused(&mut proxy).await;
     assert_eq!(code, ProblemCode::AgentUnavailable);
-    let expected = "no guest agent has answered in web, so berth cannot run commands in it: the \
+    let expected = "no guest agent has answered in web, so roost cannot run commands in it: the \
                     guest has not taken it; it may have no cloud-init";
     assert!(detail.starts_with(expected), "{detail}");
 
@@ -381,7 +381,7 @@ async fn probe(proxy: &mut Proxy, run: Incarnation, state: RunState) {
         .await;
 }
 
-async fn request_pause(node: &Node, vm: VmId, paused: bool) -> berth_api::Operation {
+async fn request_pause(node: &Node, vm: VmId, paused: bool) -> roost_api::Operation {
     let permit = node
         .on(if paused { "vm.pause" } else { "vm.resume" }, vm)
         .await;
@@ -397,7 +397,7 @@ async fn request_pause(node: &Node, vm: VmId, paused: bool) -> berth_api::Operat
 #[test]
 fn user_pause_survives_reattachment_without_changing_desired_power() {
     let world = World::new();
-    let (vm, run, power) = berthd(async {
+    let (vm, run, power) = roostd(async {
         let node = world.boot().await;
         let (vm, mut proxy) = linked(&world, &node).await;
         let status = node.vm(vm).await.status;
@@ -409,7 +409,7 @@ fn user_pause_survives_reattachment_without_changing_desired_power() {
             ProblemCode::Forbidden
         );
         let operation = request_pause(&node, vm, true).await;
-        assert_eq!(operation.kind, berth_api::OpKind::Pause);
+        assert_eq!(operation.kind, roost_api::OpKind::Pause);
         probe(&mut proxy, run, RunState::Running).await;
         assert_eq!(
             answer(&mut proxy, Ok(Ack::Done)).await,
@@ -451,13 +451,13 @@ fn user_pause_survives_reattachment_without_changing_desired_power() {
         }
         (vm, run, status.desired_power)
     });
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         let mut proxy = connected(&world, vm).await;
         report_state(&mut proxy, run, user_paused()).await;
         node.settled(vm, VmPhase::Paused).await;
         let operation = request_pause(&node, vm, false).await;
-        assert_eq!(operation.kind, berth_api::OpKind::Resume);
+        assert_eq!(operation.kind, roost_api::OpKind::Resume);
         probe(&mut proxy, run, user_paused()).await;
         assert_eq!(
             answer(&mut proxy, Ok(Ack::Done)).await,
@@ -518,7 +518,7 @@ async fn a_user_cannot_turn_a_guest_suspend_or_fault_into_a_manual_pause() {
         let delete = node.on("vm.delete", vm).await;
         let problem = node
             .vms
-            .delete(&delete, berth_service::DeleteOptions::default())
+            .delete(&delete, roost_service::DeleteOptions::default())
             .await
             .unwrap_err();
         assert_eq!(problem.code, ProblemCode::Conflict);
@@ -572,7 +572,7 @@ async fn control_loss_invalidates_a_user_pause_until_the_same_run_is_observed() 
     proxy.tell(VmmEvent::State(user_paused())).await;
     report_state(
         &mut proxy,
-        Incarnation::new(berth_types::UnixMillis(0), [0; 10]),
+        Incarnation::new(roost_types::UnixMillis(0), [0; 10]),
         user_paused(),
     )
     .await;
@@ -645,10 +645,10 @@ async fn only_the_live_proxy_can_offer_a_guarded_pause() {
         );
         start(&node, vm).await;
         let mut version = PROTO;
-        let mut caps = berth_caps::CapSet::new();
+        let mut caps = roost_caps::CapSet::new();
         if legacy {
             version.minor = 0;
-            caps.insert(berth_caps::Cap::Pause);
+            caps.insert(roost_caps::Cap::Pause);
         }
         let mut proxy = Proxy::with_version(&world, vm, caps, version).await;
         assert!(matches!(proxy.next().await, ToBackend::GuestPolicy(_)));
@@ -688,7 +688,7 @@ async fn retry_full_disk(legacy: bool) {
     if legacy {
         version.minor = 0;
     }
-    let caps = berth_caps::Cap::ALL.iter().copied().collect();
+    let caps = roost_caps::Cap::ALL.iter().copied().collect();
     let mut proxy = Proxy::with_version(&world, vm, caps, version).await;
     assert!(matches!(proxy.next().await, ToBackend::GuestPolicy(_)));
     let slot: DeviceSlot = "disk-data".parse().unwrap();
@@ -1292,7 +1292,7 @@ async fn an_end_in_the_middle_of_a_start_keeps_its_reason() {
     assert_eq!(stop.reason, StopReason::GuestPanic);
 }
 
-/// berth-privd restarts, and the start waits for it anyway.
+/// roost-privd restarts, and the start waits for it anyway.
 #[tokio::test]
 async fn a_host_that_does_not_answer_at_once_does_not_cost_the_reason() {
     let world = World::new();
@@ -1322,9 +1322,9 @@ async fn reaches(node: &Node, step: &str) {
 
 /// It was not the restart that ended the run which it began.
 #[test]
-fn a_vm_that_ends_well_after_a_restart_stays_down_although_berthd_crashed() {
+fn a_vm_that_ends_well_after_a_restart_stays_down_although_roostd_crashed() {
     let world = World::new();
-    let (vm, held) = berthd(async {
+    let (vm, held) = roostd(async {
         let node = world.boot().await;
         let strategy = json!({ "runStrategy": "rerunOnFailure" });
         let vm = id(&node.create("web", strategy).await);
@@ -1345,7 +1345,7 @@ fn a_vm_that_ends_well_after_a_restart_stays_down_although_berthd_crashed() {
     held.iter().for_each(|question| question.open.notify_one());
     world.host.fake.exit(&vm, 0).unwrap();
     let starts = world.host.starts();
-    berthd(async {
+    roostd(async {
         let node = world.boot().await;
         // For the restart, which waits for the VM to come up, and for the next try.
         node.eventually("the restart gives up", async || {
@@ -1466,7 +1466,7 @@ async fn a_vm_that_is_down_never_shows_why_an_earlier_run_ended() {
     assert_ne!(seen.incarnation, first.incarnation);
 }
 
-/// Somebody started it past berth, and the node has not looked at the VM since.
+/// Somebody started it past roost, and the node has not looked at the VM since.
 #[tokio::test]
 async fn a_failed_run_that_the_node_never_saw_shows_why() {
     let world = World::new();
@@ -1695,7 +1695,7 @@ async fn streams_carry_what_the_guest_and_the_caller_say() {
     let answer = stream.output.recv().await.unwrap();
     assert_eq!(answer, frame(StreamChannel::Stdout, b"ok"));
 
-    let exec: berth_types::ExecRequest =
+    let exec: roost_types::ExecRequest =
         serde_json::from_value(json!({ "argv": ["true"] })).unwrap();
     let refused = node.vms.stream(&permit, StreamRequest::Exec(exec.clone()));
     assert_eq!(refused.await.err().unwrap().code, ProblemCode::Forbidden);
@@ -1744,7 +1744,7 @@ async fn a_vm_whose_proxy_speaks_another_version_says_what_to_do() {
     let says = node.eventually("the VM says that it is foreign", async || {
         world.clock.pass(Millis(10_000));
         let conditions = node.vm(vm).await.status.conditions;
-        let foreign = |found: &Condition| found.message.contains("another version of berth");
+        let foreign = |found: &Condition| found.message.contains("another version of roost");
         conditions.into_iter().find(foreign)
     });
     let refuses = Proxy::refuse(

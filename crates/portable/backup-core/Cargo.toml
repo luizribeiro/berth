@@ -1,17 +1,17 @@
 [package]
-name = "berth-backup-core"
+name = "roost-backup-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "The form of a backup: names, lists, the signed manifest and the script that needs no berth"
+description = "The form of a backup: names, lists, the signed manifest and the script that needs no roost"
 
 [dependencies]
-berth-auth.workspace = true
-berth-caps.workspace = true
-berth-spec.workspace = true
-berth-types = { workspace = true, features = ["schema"] }
+roost-auth.workspace = true
+roost-caps.workspace = true
+roost-spec.workspace = true
+roost-types = { workspace = true, features = ["schema"] }
 data-encoding.workspace = true
 p256.workspace = true
 postcard.workspace = true

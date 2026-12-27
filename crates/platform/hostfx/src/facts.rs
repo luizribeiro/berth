@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-use berth_privd_proto::{BundleProgram, HostFactsRaw};
-use berth_types::{Arch, MiB};
+use roost_privd_proto::{BundleProgram, HostFactsRaw};
+use roost_types::{Arch, MiB};
 use rustix::fs::Access;
 
 use crate::{Bundle, HostError, UnitManager, cpu::Cpu, error::Context};
@@ -12,7 +12,7 @@ pub(crate) fn gather(bundle: &Bundle, units: &impl UnitManager) -> Result<HostFa
     let arch = match &*machine {
         "x86_64" => Arch::X86_64,
         "aarch64" | "arm64" => Arch::Aarch64,
-        other => return Err(HostError::Invalid(format!("berth does not run on {other}"))),
+        other => return Err(HostError::Invalid(format!("roost does not run on {other}"))),
     };
     #[cfg(target_os = "macos")]
     let (cpu, memory, nesting) = darwin()?;

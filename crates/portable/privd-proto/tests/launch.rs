@@ -1,16 +1,16 @@
 #![allow(clippy::unwrap_used)]
 
-use berth_privd_proto::{
+use proptest::prelude::*;
+use roost_privd_proto::{
     Arg, BundleProgram, CoreRequest, FrameBuffer, HostForward, HostRequest, LAUNCH_VERSION,
     LaunchError, LaunchLimits, LaunchProcess, LaunchResource, LaunchResourceKind, LaunchStop,
     NetProcess, ProcessRole, RenderedLaunch, SidecarRole, SlotName, SocketFile, VolumeFormat,
     encode,
 };
-use berth_types::{
+use roost_types::{
     Blake3, Generation, GiB, ImageFormat, Mac, MiB, Millis, Protocol, Reach, RuntimeId, Sha256,
     UnixMillis, VmId, VolumeId,
 };
-use proptest::prelude::*;
 
 fn slot(name: &str) -> SlotName {
     name.parse().unwrap()
@@ -136,7 +136,7 @@ fn a_launch_file_reads_back_unchanged() {
     }
 }
 
-/// VMs start from files that an earlier berthd wrote. A new shape needs a new version, and from the
+/// VMs start from files that an earlier roostd wrote. A new shape needs a new version, and from the
 /// first release on the reader for the one before has to stay.
 #[test]
 fn version_3_stays_readable() {

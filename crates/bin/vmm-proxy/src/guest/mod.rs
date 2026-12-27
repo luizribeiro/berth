@@ -1,4 +1,4 @@
-//! The guest's way to the API. A connection carries one request, which berthd fetches over a connection
+//! The guest's way to the API. A connection carries one request, which roostd fetches over a connection
 //! of its own.
 
 mod http;
@@ -13,9 +13,9 @@ use std::{
     time::Duration,
 };
 
-use berth_agent_proto::{ApiKey, GUEST_HTTP_LIMITS, GuestRoute};
-use berth_api::ProblemCode;
-use berth_vmm_proto::{BudgetMeter, GuestPolicy, GuestRefusal};
+use roost_agent_proto::{ApiKey, GUEST_HTTP_LIMITS, GuestRoute};
+use roost_api::ProblemCode;
+use roost_vmm_proto::{BudgetMeter, GuestPolicy, GuestRefusal};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{UnixStream, unix::OwnedReadHalf},
@@ -45,10 +45,10 @@ const WRITE_TIME: Duration = Duration::from_secs(60);
 /// For the final answer when the guest is still sending.
 const FAREWELL: Duration = Duration::from_secs(2);
 const CHUNK: usize = 16 << 10;
-/// berthd's own limit is far below this.
+/// roostd's own limit is far below this.
 const MAX_ANSWER_HEAD: usize = 64 << 10;
 
-/// Closed until a policy comes, and again when berthd goes away. Only the guest's agent has the key,
+/// Closed until a policy comes, and again when roostd goes away. Only the guest's agent has the key,
 /// so who in the guest may ask is up to the guest.
 pub struct Door {
     key: Mutex<Option<ApiKey>>,
@@ -201,7 +201,7 @@ impl Door {
             return Err(End::Refused(Refused::before_reading(
                 ProblemCode::Forbidden,
                 GuestRefusal::WithoutKey,
-                "only the guest's agent can connect here; programs use /run/berth-guest/api.sock",
+                "only the guest's agent can connect here; programs use /run/roost-guest/api.sock",
             )));
         }
         let slot = Arc::clone(&self.slots).try_acquire_owned();
@@ -226,21 +226,21 @@ impl Door {
         let (offer, offered) = offer();
         let notice = Notice::GuestConnection(offer);
         self.notices.send(notice).await.map_err(|_| End::Gone)?;
-        let mut berthd = offered.fetched().await.ok_or(End::Gone)?;
-        // berthd may answer and hang up before it has read everything.
-        let _ = berthd.write_all(&request.head()).await;
+        let mut roostd = offered.fetched().await.ok_or(End::Gone)?;
+        // roostd may answer and hang up before it has read everything.
+        let _ = roostd.write_all(&request.head()).await;
         if request.waits && rest.len() < request.body {
             guest.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").await?;
         }
         let body = &rest[..rest.len().min(request.body)];
-        let _ = berthd.write_all(body).await;
-        let is_read = copy_body(guest, &mut berthd, request.body - body.len()).await?;
+        let _ = roostd.write_all(body).await;
+        let is_read = copy_body(guest, &mut roostd, request.body - body.len()).await?;
 
         if request.upgrade {
             let early = &rest[request.body.min(rest.len())..];
             let state = guest.as_fd().try_clone_to_owned()?;
             return tokio::select! {
-                result = splice(guest, berthd, early) => result,
+                result = splice(guest, roostd, early) => result,
                 () = abandoned(&state, pending()) => Err(End::Gone),
             };
         }
@@ -252,7 +252,7 @@ impl Door {
             hung_up(from_guest.as_ref()).await;
         };
         let passed = tokio::select! {
-            result = pass_on(&mut berthd, &mut to_guest) => result,
+            result = pass_on(&mut roostd, &mut to_guest) => result,
             () = gone => return Err(End::Gone),
         };
         if !is_read {
@@ -317,10 +317,10 @@ impl Door {
     }
 }
 
-/// `false` when berthd does not want the rest, because it has answered already.
+/// `false` when roostd does not want the rest, because it has answered already.
 async fn copy_body(
     guest: &mut UnixStream,
-    berthd: &mut UnixStream,
+    roostd: &mut UnixStream,
     mut left: usize,
 ) -> Result<bool, End> {
     let mut buffer = vec![0; CHUNK];
@@ -330,7 +330,7 @@ async fn copy_body(
         if count == 0 {
             return Err(End::Gone);
         }
-        if berthd.write_all(&buffer[..count]).await.is_err() {
+        if roostd.write_all(&buffer[..count]).await.is_err() {
             return Ok(false);
         }
         left -= count;
@@ -338,14 +338,14 @@ async fn copy_body(
     Ok(true)
 }
 
-/// berthd's answer needs no check. A guest that stops reading it loses the connection.
+/// roostd's answer needs no check. A guest that stops reading it loses the connection.
 async fn pass_on(
-    berthd: &mut (impl AsyncRead + Unpin),
+    roostd: &mut (impl AsyncRead + Unpin),
     guest: &mut (impl AsyncWrite + Unpin),
 ) -> Result<(), End> {
     let mut buffer = vec![0; CHUNK];
     loop {
-        let count = berthd.read(&mut buffer).await?;
+        let count = roostd.read(&mut buffer).await?;
         if count == 0 {
             guest.shutdown().await?;
             return Ok(());
@@ -354,14 +354,14 @@ async fn pass_on(
     }
 }
 
-/// Until berthd has agreed to the upgrade, nothing more goes to it: it would read what the guest
+/// Until roostd has agreed to the upgrade, nothing more goes to it: it would read what the guest
 /// sends as another request.
-async fn splice(guest: &mut UnixStream, berthd: UnixStream, early: &[u8]) -> Result<(), End> {
-    let (mut from_berthd, mut to_berthd) = berthd.into_split();
+async fn splice(guest: &mut UnixStream, roostd: UnixStream, early: &[u8]) -> Result<(), End> {
+    let (mut from_roostd, mut to_roostd) = roostd.into_split();
     let (mut from_guest, mut to_guest) = guest.split();
-    let answer = read_answer(&mut from_berthd).await?;
+    let answer = read_answer(&mut from_roostd).await?;
     timeout(WRITE_TIME, to_guest.write_all(&answer)).await??;
-    let mut output = std::pin::pin!(pass_on(&mut from_berthd, &mut to_guest));
+    let mut output = std::pin::pin!(pass_on(&mut from_roostd, &mut to_guest));
     if !is_upgrade(&answer) {
         return output.await;
     }
@@ -374,7 +374,7 @@ async fn splice(guest: &mut UnixStream, berthd: UnixStream, early: &[u8]) -> Res
             filter.filter(&bytes, &mut checked).map_err(|_| End::Gone)?;
             // A fast exec can leave its exit status and close frame queued while
             // the guest's stdin EOF already encounters a broken pipe.
-            if deadline.is_none() && to_berthd.write_all(&checked).await.is_err() {
+            if deadline.is_none() && to_roostd.write_all(&checked).await.is_err() {
                 deadline = Some(Instant::now() + FAREWELL);
             }
             checked.clear();
@@ -400,10 +400,10 @@ async fn splice(guest: &mut UnixStream, berthd: UnixStream, early: &[u8]) -> Res
     }
 }
 
-async fn read_answer(berthd: &mut OwnedReadHalf) -> Result<Vec<u8>, End> {
+async fn read_answer(roostd: &mut OwnedReadHalf) -> Result<Vec<u8>, End> {
     let mut answer = Vec::with_capacity(1024);
     loop {
-        if berthd.read_buf(&mut answer).await? == 0 || answer.len() > MAX_ANSWER_HEAD {
+        if roostd.read_buf(&mut answer).await? == 0 || answer.len() > MAX_ANSWER_HEAD {
             return Err(End::Gone);
         }
         if answer.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
@@ -419,17 +419,17 @@ fn is_upgrade(answer: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use berth_transport::ApiStream;
-    use berth_types::{StreamChannel, StreamControl};
+    use roost_transport::ApiStream;
+    use roost_types::{StreamChannel, StreamControl};
     use tokio::task::JoinHandle;
 
     async fn closed_input() -> (UnixStream, UnixStream, JoinHandle<bool>) {
         let (mut client, mut guest) = UnixStream::pair().unwrap();
-        let (mut berthd, mut server) = UnixStream::pair().unwrap();
-        // A fast command can finish before the first input frame reaches berthd.
+        let (mut roostd, mut server) = UnixStream::pair().unwrap();
+        // A fast command can finish before the first input frame reaches roostd.
         // Force the same broken pipe while keeping its answer under test control.
-        berthd.shutdown().await.unwrap();
-        let relay = tokio::spawn(async move { splice(&mut guest, berthd, &[]).await.is_ok() });
+        roostd.shutdown().await.unwrap();
+        let relay = tokio::spawn(async move { splice(&mut guest, roostd, &[]).await.is_ok() });
         let head = b"HTTP/1.1 101 Switching Protocols\r\n\r\n";
         server.write_all(head).await.unwrap();
         let mut reply = vec![0; head.len()];

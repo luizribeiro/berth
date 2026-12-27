@@ -1,11 +1,11 @@
-//! Splits `berth.seed` into the files that the node reads. No message quotes it, because an invite is
+//! Splits `roost.seed` into the files that the node reads. No message quotes it, because an invite is
 //! a secret until it is used.
 
 use std::{fs, io::Write as _, os::unix::fs::OpenOptionsExt as _, path::Path};
 
 use anyhow::{Context as _, anyhow, bail};
-use berth_fleet_core::InviteToken;
-use berth_service::Seed;
+use roost_fleet_core::InviteToken;
+use roost_service::Seed;
 use toml::{Table, Value};
 
 /// What `node.toml` calls the file with the invite.
@@ -61,7 +61,7 @@ fn write(path: &Path, text: &str) -> anyhow::Result<()> {
 }
 
 fn parts(seed: &Seed, text: &str, state: &str) -> anyhow::Result<Parts> {
-    // The settings as they were written, so that berthd reads the same ones that were checked.
+    // The settings as they were written, so that roostd reads the same ones that were checked.
     let mut table: Table = toml::from_str(text).map_err(|_| anyhow!("it is not TOML"))?;
     let mut node = match table.remove("node") {
         Some(Value::Table(node)) => node,
@@ -90,11 +90,11 @@ fn parts(seed: &Seed, text: &str, state: &str) -> anyhow::Result<Parts> {
 
 #[cfg(test)]
 mod tests {
-    use berth_auth::{Signed, Signer as _, SoftwareKey};
-    use berth_fleet_core::{InviteGrant, InviteKind, NodeAddr, SecretBytes};
-    use berth_service::NodeConfig;
-    use berth_types::{FleetId, NodeId, UnixMillis};
     use proptest::prelude::*;
+    use roost_auth::{Signed, Signer as _, SoftwareKey};
+    use roost_fleet_core::{InviteGrant, InviteKind, NodeAddr, SecretBytes};
+    use roost_service::NodeConfig;
+    use roost_types::{FleetId, NodeId, UnixMillis};
 
     use super::*;
 
@@ -155,7 +155,7 @@ mod tests {
         for (setting, value) in [
             ("node.storageRoots", "[\"/srv/vms\"]"),
             ("node.backupRoots", "{ usb.path = \"/mnt/usb\" }"),
-            ("node.manifest", "\"/etc/berth/manifest.json\""),
+            ("node.manifest", "\"/etc/roost/manifest.json\""),
             ("node.fleet.joinTokenFile", "\"/run/secrets/invite\""),
         ] {
             let message = refused(&format!("{setting} = {value}"));
@@ -177,7 +177,7 @@ mod tests {
     fn a_damaged_invite_is_found_before_it_is_used() {
         let token = invite();
         let cut = &token[..token.len() - 5];
-        for bad in ["", "berth-invite-", cut, &format!("{token} x")] {
+        for bad in ["", "roost-invite-", cut, &format!("{token} x")] {
             let refused = read(&format!("joinToken = \"{bad}\""))
                 .unwrap_err()
                 .to_string();
@@ -200,7 +200,7 @@ mod tests {
 
     proptest! {
         #[test]
-        fn whatever_is_accepted_means_the_same_to_berthd(
+        fn whatever_is_accepted_means_the_same_to_roostd(
             name in "[a-z][a-z0-9-]{0,10}[a-z0-9]",
             admins in prop::collection::btree_set(any::<u32>(), 0..4),
         ) {

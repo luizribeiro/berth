@@ -32,12 +32,12 @@ To override the hostname, set `services.roost.node.name` before first start. Lat
 
 For [fleet access](/docs/fleet/), set `services.roost.node.listen.iroh` to a stable UDP address. `services.roost.openFirewall` opens that port. A local administrator's numeric user ID applies on this host. Fleet users have their own [permissions](/docs/access/).
 
-To join, put the invite outside the Nix store in a file readable by the `berth` user. Set `services.roost.node.fleet.joinTokenFile` to that runtime path as a string. Use `node.fleet.hostHints` for relay addresses when public DNS isn't available. See [NixOS options](/docs/reference/nixos/) for the full list.
+To join, put the invite outside the Nix store in a file readable by the `roost` user. Set `services.roost.node.fleet.joinTokenFile` to that runtime path as a string. Use `node.fleet.hostHints` for relay addresses when public DNS isn't available. See [NixOS options](/docs/reference/nixos/) for the full list.
 
 Switch your NixOS configuration as usual. On the host, check which [connection](/docs/connections/#switch-destinations) the CLI will use.
 
 ```sh
-unset ROOST_INSTANCE ROOST_CONTEXT BERTH_INSTANCE BERTH_CONTEXT
+unset ROOST_INSTANCE ROOST_CONTEXT
 roost context list
 ```
 
@@ -63,10 +63,10 @@ vms.nix-builder.spec = {
 };
 ```
 
-A switch writes `/etc/berth/manifest.json`. The `berth-converge` service applies it and retries failed changes. Check the result after switching.
+A switch writes `/etc/roost/manifest.json`. The `roost-converge` service applies it and retries failed changes. Check the result after switching.
 
 ```sh
-journalctl -u berth-converge -b
+journalctl -u roost-converge -b
 roost vm show nix-builder
 ```
 

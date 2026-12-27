@@ -1,5 +1,5 @@
 # A host starts VMs before its daemon can tell it who owns them.
-{ pkgs, berth }:
+{ pkgs, roost }:
 let
   keys = import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs;
   node =
@@ -7,10 +7,10 @@ let
     { config, ... }:
     {
       imports = [
-        berth.nixosModules.berth
-        (import ./lib/programs.nix { inherit pkgs berth; })
+        roost.nixosModules.roost
+        (import ./lib/programs.nix { inherit pkgs roost; })
       ];
-      services.berth = {
+      services.roost = {
         enable = true;
         node = {
           inherit name;
@@ -31,7 +31,7 @@ let
     };
 in
 {
-  name = "berth-moving";
+  name = "roost-moving";
   globalTimeout = 3600;
 
   nodes = {
@@ -48,19 +48,19 @@ in
 
 
     def ready(host):
-        host.wait_for_unit("berth-autostart.service")
-        host.wait_for_unit("berthd.service")
-        host.wait_until_succeeds("berth whoami")
+        host.wait_for_unit("roost-autostart.service")
+        host.wait_for_unit("roostd.service")
+        host.wait_until_succeeds("roost whoami")
 
 
     def connected():
         home.wait_until_succeeds(
-            "berth --output json node show worker | grep '\"online\": *true'", timeout=180
+            "roost --output json node show worker | grep '\"online\": *true'", timeout=180
         )
 
 
     def read(command):
-        return json.loads(home.succeed(f"berth --output json {command}", timeout=600))
+        return json.loads(home.succeed(f"roost --output json {command}", timeout=600))
 
 
     def ssh(host, command):
@@ -92,8 +92,8 @@ in
     ready(worker)
 
     with subtest("a guest that starts with its host is explicitly stopped"):
-        home.succeed("berth fleet init --user alice --device console")
-        home.succeed("berth image import guest /etc/guest.qcow2", timeout=300)
+        home.succeed("roost fleet init --user alice --device console")
+        home.succeed("roost image import guest /etc/guest.qcow2", timeout=300)
         spec = {
             "cpu": {"vcpus": 1},
             "memory": {"mib": 256},
@@ -110,30 +110,30 @@ in
         }
         home.succeed(f"echo {shlex.quote(json.dumps(spec))} > /tmp/web.json")
         vm_id = read("vm create web --file /tmp/web.json")["metadata"]["id"]
-        home.succeed("berth vm start web", timeout=300)
-        unit = f"berth-vm@{vm_id}.service"
-        state = f"/var/lib/berth/vm/{vm_id}"
+        home.succeed("roost vm start web", timeout=300)
+        unit = f"roost-vm@{vm_id}.service"
+        state = f"/var/lib/roost/vm/{vm_id}"
         boot = "cat /proc/sys/kernel/random/boot_id"
         first = ssh(home, f"{boot} > /state/origin && sync && cat /state/origin")
         assert first
-        home.succeed("berth vm stop web", timeout=300)
+        home.succeed("roost vm stop web", timeout=300)
         home.succeed(f"test -s {state}/autostart", f"test -e {state}/stopped")
         token = read("fleet invite node")["token"]
-        worker.succeed(f"echo {token} | berth fleet join - --name worker")
+        worker.succeed(f"echo {token} | roost fleet join - --name worker")
         connected()
         owner("home", "stopped")
 
     with subtest("both hosts lose power after the target reserves the disks"):
         # The runtime override disappears on reboot. Waiting for the reader avoids
         # racing a fast transfer or needing a special build of the daemon.
-        reader = f"berth-backup@{vm_id}.service"
+        reader = f"roost-backup@{vm_id}.service"
         directory = f"/run/systemd/system/{reader}.d"
         move = f"vm move {vm_id} --to worker"
         home.succeed(
             f"mkdir -p {directory}",
             f"printf '[Service]\\nTimeoutStartSec=360\\nExecStartPre=${pkgs.coreutils}/bin/sleep 300\\n' > {directory}/pause.conf",
             "systemctl daemon-reload",
-            f"systemd-run --unit=move --property=Type=exec --setenv=PATH=$PATH --setenv=HOME=/root berth {move}",
+            f"systemd-run --unit=move --property=Type=exec --setenv=PATH=$PATH --setenv=HOME=/root roost {move}",
         )
         home.wait_until_succeeds(f"systemctl show -p SubState --value {reader} | grep -x start-pre", timeout=180)
         operation = home.succeed(f"cat {state}/move").strip()
@@ -148,7 +148,7 @@ in
         never_started(home)
         never_started(worker)
         assert home.succeed(f"cat {state}/move").strip() == operation
-        refused = home.fail(f"berth vm start {vm_id} 2>&1")
+        refused = home.fail(f"roost vm start {vm_id} 2>&1")
         assert operation in refused, refused
         owner("home", "stopped")
 
@@ -159,7 +159,7 @@ in
         home.succeed(f"test -s {state}/move", f"test ! -L {state}/current", f"test ! -e {state}/autostart")
         never_started(home)
         never_started(worker)
-        home.succeed(f"berth vm start {vm_id}", timeout=300)
+        home.succeed(f"roost vm start {vm_id}", timeout=300)
         assert ssh(worker, "cat /state/origin") == first
         second = ssh(worker, boot)
         assert first != second

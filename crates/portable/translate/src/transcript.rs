@@ -3,14 +3,14 @@
 
 use std::collections::VecDeque;
 
-use berth_types::Millis;
+use roost_types::Millis;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
     ChannelId, CodecIn, CodecOut, FdToken, Happening, StreamRecipe, Translate, Vmm,
     campaign::Simulation,
 };
-use berth_vmm_proto::{
+use roost_vmm_proto::{
     BackendError,
     model::{FaultClass, GuestAction},
 };

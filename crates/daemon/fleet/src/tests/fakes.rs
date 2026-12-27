@@ -7,22 +7,22 @@ use std::{
 };
 
 use async_trait::async_trait;
-use berth_api::*;
-use berth_auth::{
+use roost_api::*;
+use roost_auth::{
     Demand, KeyDirectory, Lease, OwnerChain, OwnerLink, Permit, Policy, PolicyKind, PolicySpec,
     Principal, Signed, SignerId, Target, WorkloadId,
 };
-use berth_caps::{Cap, Limits, Offer};
-use berth_fleet_core::{
+use roost_caps::{Cap, Limits, Offer};
+use roost_fleet_core::{
     AdvertFacts, Capacity, CommitReply, ImageFacts, KeyBinding, NodeAdvert, OutcomeReply,
     PoolFacts, QuoteReply, QuoteRequest, RESERVATION_TTL, Refusal, RefusalClass, Reservation,
     ReserveReply, ReserveRequest, Roster, VmRecord,
 };
-use berth_service::{projects::ProjectsAfterJoin, *};
-use berth_spec::{CompleteSpec, GuestIdentity, ImageRef, VmPhase, spec_hash};
-use berth_store::{StoreError, Tx};
-use berth_transport::BoxIo;
-use berth_types::{
+use roost_service::{projects::ProjectsAfterJoin, *};
+use roost_spec::{CompleteSpec, GuestIdentity, ImageRef, VmPhase, spec_hash};
+use roost_store::{StoreError, Tx};
+use roost_transport::BoxIo;
+use roost_types::{
     Blake3, Epoch, Generation, GiB, Incarnation, Labels, Manager, Millis, Name, OperationId,
     Origins, ReservationId, Sha256, UniqueName, VmId, VmRef, VolumeId, VolumeRef,
 };
@@ -61,13 +61,13 @@ fn offer() -> Offer {
         accelerator: None,
         vmm_version: None,
         backend: "fake".parse().unwrap(),
-        arch: berth_types::Arch::X86_64,
+        arch: roost_types::Arch::X86_64,
         caps: Cap::ALL.iter().copied().collect(),
         lacking: [].into(),
         conflicts: Vec::new(),
         limits: Limits {
             max_vcpus: 64,
-            max_memory: berth_types::MiB(1 << 20),
+            max_memory: roost_types::MiB(1 << 20),
             max_disks: 16,
             max_nics: 1,
         },
@@ -78,9 +78,9 @@ fn offer() -> Offer {
 }
 
 pub struct State {
-    /// Another release of berth says other things about its node.
+    /// Another release of roost says other things about its node.
     pub speaks: Option<fn(&mut serde_json::Value)>,
-    /// How far the clock of the node was set back before its berthd started.
+    /// How far the clock of the node was set back before its roostd started.
     pub set_back: Millis,
     pub capacity: Capacity,
     pub vms: BTreeMap<VmId, Guest>,
@@ -120,7 +120,7 @@ impl Fake {
                 set_back: Millis(0),
                 capacity: Capacity {
                     vcpus: 64,
-                    memory: berth_types::MiB(8 << 10),
+                    memory: roost_types::MiB(8 << 10),
                     disk: GiB(100),
                 },
                 vms: BTreeMap::new(),
@@ -191,11 +191,11 @@ impl Fake {
         state.deleted.insert(vm);
     }
 
-    fn sign<T: berth_auth::SignedPayload>(&self, payload: &T) -> Signed<T> {
+    fn sign<T: roost_auth::SignedPayload>(&self, payload: &T) -> Signed<T> {
         Signed::sign(payload, &*self.deps.node.signer).unwrap()
     }
 
-    fn fleet(&self) -> berth_types::FleetId {
+    fn fleet(&self) -> roost_types::FleetId {
         self.deps.late.fleet().unwrap().roster().fleet_id()
     }
 
@@ -577,7 +577,7 @@ impl VmService for Fake {
         unused()
     }
 
-    async fn processes(&self, _: &Permit) -> Result<berth_api::VmProcesses, Problem> {
+    async fn processes(&self, _: &Permit) -> Result<roost_api::VmProcesses, Problem> {
         unused()
     }
 
@@ -833,8 +833,8 @@ impl StorageService for Fake {
 
     async fn build_seed(
         &self,
-        _metadata: &berth_types::GuestMetadata,
-        _cloud_init: &berth_spec::CloudInitSpec,
+        _metadata: &roost_types::GuestMetadata,
+        _cloud_init: &roost_spec::CloudInitSpec,
         _agent: Option<&std::path::Path>,
     ) -> Result<Vec<u8>, Problem> {
         unused()

@@ -1,19 +1,19 @@
 [package]
-name = "berth-host"
+name = "roost-host"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Async access to host effects, in process or through berth-privd"
+description = "Async access to host effects, in process or through roost-privd"
 
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
-berth-hostfx.workspace = true
-berth-privd-proto.workspace = true
-berth-types.workspace = true
-berth-vmm-proto.workspace = true
+roost-hostfx.workspace = true
+roost-privd-proto.workspace = true
+roost-types.workspace = true
+roost-vmm-proto.workspace = true
 clap.workspace = true
 rustix = { workspace = true, features = ["net", "rand"] }
 thiserror.workspace = true
@@ -33,7 +33,7 @@ zeroize.workspace = true
 nix = { workspace = true, features = ["socket"] }
 
 [dev-dependencies]
-berth-caps.workspace = true
+roost-caps.workspace = true
 proptest.workspace = true
 rustix = { workspace = true, features = ["process"] }
 tempfile.workspace = true

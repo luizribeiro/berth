@@ -16,7 +16,7 @@ roost --context home fleet authority add backup --key-file /media/backup/authori
 roost --context home fleet status
 ```
 
-Record the new public key with the fleet ID. Store the private keys separately offline. [Removing an authority](/docs/reference/cli/fleet/authority/remove/) ends its signing power and leaves previous removals in force. Check `fleet status` after removal. You can't remove the last authority. [Appliances](/docs/appliance/#update-or-roll-back) keep separate trust records for updates.
+Record the new public key with the fleet ID. Store the private keys separately offline. [Removing an authority](/docs/reference/cli/fleet/authority/remove/) ends its signing power and leaves previous removals in force. Check `fleet status` after removal. You can't remove the last authority. [Appliances](/docs/appliance/#check-the-running-system) keep separate trust records for updates.
 
 ## Withdraw access
 

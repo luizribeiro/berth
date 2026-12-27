@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use anyhow::{Context as _, ensure};
-use berth_api::{Method, OpScope, OpSpec, ops::OPS};
+use roost_api::{Method, OpScope, OpSpec, ops::OPS};
 
 /// The calls behind each property of a manifest.
 const DECLARED: &[(&str, &[&str])] = &[
@@ -141,7 +141,7 @@ pub fn fleet_wide(properties: &BTreeSet<String>) -> anyhow::Result<Vec<&'static 
 
 #[cfg(test)]
 mod tests {
-    use berth_api::Manifest;
+    use roost_api::Manifest;
     use schemars::{SchemaGenerator, schema_for};
     use serde_json::Value;
 

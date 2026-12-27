@@ -113,12 +113,12 @@ jobs:
           store: true
           save-store: true
       # The last one is for the VM tests, which get it from the cache of this job.
-      - run: nix build $NIXFLAGS --no-link .#berth .#berth-node .#berth-bundle .#berth-qemu-tcg
+      - run: nix build $NIXFLAGS --no-link .#roost .#roost-node .#roost-bundle .#roost-qemu-tcg
       - run: nix flake check $NIXFLAGS
       # The job "packages" builds these only on main, where it is too late to learn that they do not evaluate.
       - run: |
-          nix build $NIXFLAGS --dry-run .#packages.aarch64-linux.{berth,berth-node,berth-bundle} \
-            .#checks.aarch64-linux.{node-closure,qemu-parts} .#packages.aarch64-darwin.berth
+          nix build $NIXFLAGS --dry-run .#packages.aarch64-linux.{roost,roost-node,roost-bundle} \
+            .#checks.aarch64-linux.{node-closure,qemu-parts} .#packages.aarch64-darwin.roost
 
   vm:
     needs: plan
@@ -146,9 +146,9 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cargo-cache: client
-      - run: cargo nextest run --package berth --package berthtop --package berth-client --package berth-converge
+      - run: cargo nextest run --package roost --package roostop --package roost-client --package roost-converge
       - run: >-
-          cargo nextest run --package berth-sandbox --package berth-storage
+          cargo nextest run --package roost-sandbox --package roost-storage
           -E 'test(=unimplemented_host_refuses) | test(=tests::images::unavailable_inspection_blocks_images_before_a_transfer_or_write)'
 
   # The packages for other systems. There is only room to cache QEMU, so they take long.
@@ -160,10 +160,10 @@ jobs:
         include:
           - os: ubuntu-26.04-arm
             packages: >-
-              .#berth .#berth-node .#berth-bundle
+              .#roost .#roost-node .#roost-bundle
               .#checks.aarch64-linux.node-closure .#checks.aarch64-linux.qemu-parts
           - os: macos-26
-            packages: .#berth
+            packages: .#roost
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -171,7 +171,7 @@ jobs:
       - uses: ./.github/actions/setup
       - if: runner.os == 'Linux'
         id: qemu
-        run: echo "path=$(nix eval --raw .#berth-qemu)" >> "$GITHUB_OUTPUT"
+        run: echo "path=$(nix eval --raw .#roost-qemu)" >> "$GITHUB_OUTPUT"
       - if: runner.os == 'Linux'
         id: cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -1,7 +1,7 @@
 use std::{fmt, str::FromStr};
 
-use berth_caps::CommonCpu;
-use berth_types::ParseError;
+use roost_caps::CommonCpu;
+use roost_types::ParseError;
 
 /// The CPU that a guest sees.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,7 +36,7 @@ impl FromStr for CpuModel {
     }
 }
 
-berth_types::text_serde!(CpuModel, "CpuModel", "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$");
+roost_types::text_serde!(CpuModel, "CpuModel", "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$");
 
 /// A model of the VMM such as `EPYC-v4`. It can hold nothing that a VMM would read as an option.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

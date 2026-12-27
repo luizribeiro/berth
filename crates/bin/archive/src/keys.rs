@@ -1,11 +1,11 @@
 use std::io::Read;
 
 use anyhow::{Context, ensure};
-use berth_age::{Key, Recipients};
-use berth_backup_core::KeyLabel;
+use roost_age::{Key, Recipients};
+use roost_backup_core::KeyLabel;
 use zeroize::Zeroizing;
 
-/// What berthd has done for it because it must not be able to do it itself.
+/// What roostd has done for it because it must not be able to do it itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyTask {
     /// A key for one restore: the secret half, and the public one on the next line.
@@ -58,7 +58,7 @@ impl KeyTask {
 
 fn new_series(label: &KeyLabel, recipients: &[String]) -> anyhow::Result<Vec<u8>> {
     // If this program cannot open what it encrypts, nobody ever can.
-    const PROBE: &[u8] = b"berth";
+    const PROBE: &[u8] = b"roost";
     let recipients = Recipients::parse(recipients.iter().map(String::as_str))?;
     let key = Key::generate();
     let recipient = key.recipient();

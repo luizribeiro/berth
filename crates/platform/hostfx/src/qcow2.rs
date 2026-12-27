@@ -1,6 +1,6 @@
 use std::os::unix::fs::FileExt;
 
-use berth_types::{GiB, ImageFormat, Sha256};
+use roost_types::{GiB, ImageFormat, Sha256};
 
 use crate::{HostError, error::Context};
 
@@ -46,7 +46,7 @@ pub(crate) fn overlay_length(size: GiB) -> Result<u64, HostError> {
 /// Writes an empty overlay into an empty file.
 ///
 /// `qemu-img` could do it, but then root would run a large C program for the sake of 200 bytes. The
-/// backing file name is the digest of the image: berth opens the image itself, and the launcher
+/// backing file name is the digest of the image: roost opens the image itself, and the launcher
 /// compares the name with the launch file.
 pub(crate) fn write_overlay(
     file: &std::fs::File,
@@ -109,7 +109,7 @@ fn header(base: &Sha256, base_format: ImageFormat, bytes: u64, l1_entries: u64) 
 
 #[cfg(test)]
 mod tests {
-    use berth_types::Blake3;
+    use roost_types::Blake3;
 
     use super::*;
 

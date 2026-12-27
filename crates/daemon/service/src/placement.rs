@@ -1,14 +1,14 @@
 use async_trait::async_trait;
-use berth_api::{CreateVm, PlanReply, PlanRequest, Problem, VmCreated};
-use berth_auth::{Permit, Principal, Signed};
-use berth_fleet_core::{
+use roost_api::{CreateVm, PlanReply, PlanRequest, Problem, VmCreated};
+use roost_auth::{Permit, Principal, Signed};
+use roost_fleet_core::{
     CallerEvidence, CommitReply, NodeAdvert, OutcomeReply, QuoteReply, QuoteRequest, Reservation,
     ReserveReply, ReserveRequest,
 };
-use berth_types::{Blake3, Manager, Name, NodeId, ReservationId, VmId};
+use roost_types::{Blake3, Manager, Name, NodeId, ReservationId, VmId};
 use serde::{Deserialize, Serialize};
 
-/// How a node takes VMs in. berth-node implements it for this node and berth-fleet for its peers,
+/// How a node takes VMs in. roost-node implements it for this node and roost-fleet for its peers,
 /// so one create path serves both. The API checks `node.rpc` before it passes a peer's call on.
 #[async_trait]
 pub trait Admission: Send + Sync {

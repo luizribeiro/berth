@@ -1,4 +1,4 @@
-# What berthd shows as `NodeStatus.os`. Only root may ask the kernel about dm-verity.
+# What roostd shows as `NodeStatus.os`. Only root may ask the kernel about dm-verity.
 {
   config,
   lib,
@@ -6,25 +6,25 @@
   ...
 }:
 let
-  state = config.berth.appliance.stateDirectory;
+  state = config.roost.appliance.stateDirectory;
 in
 {
-  systemd.services.berth-os-status = {
-    description = "Describe the running system to berthd";
-    before = [ "berthd.service" ];
+  systemd.services.roost-os-status = {
+    description = "Describe the running system to roostd";
+    before = [ "roostd.service" ];
     unitConfig = {
       RequiresMountsFor = state;
       # Whoever asks for a change waits for what this writes, however often that happens.
       StartLimitIntervalSec = 0;
     };
-    after = [ "berth-root-read-only.service" ];
+    after = [ "roost-root-read-only.service" ];
     wantedBy = [ "multi-user.target" ];
     serviceConfig = {
       Type = "oneshot";
       ExecStart =
         lib.getExe (
           pkgs.writeShellApplication {
-            name = "berth-os-status";
+            name = "roost-os-status";
             runtimeInputs = [
               pkgs.coreutils
               pkgs.gnugrep
@@ -69,7 +69,7 @@ in
           }
         )
         + " ${lib.escapeShellArg config.system.image.version}";
-      RuntimeDirectory = "berth-os";
+      RuntimeDirectory = "roost-os";
       RuntimeDirectoryPreserve = true;
       CapabilityBoundingSet = [ "CAP_SYS_ADMIN" ];
       NoNewPrivileges = true;
@@ -79,7 +79,7 @@ in
     };
   };
   # Corruption is found when a block is read, which can be long after the start.
-  systemd.timers.berth-os-status = {
+  systemd.timers.roost-os-status = {
     wantedBy = [ "timers.target" ];
     timerConfig = {
       OnActiveSec = "1min";

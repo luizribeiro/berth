@@ -3,12 +3,12 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-use berth_caps::{BackendId, Needs, Offer};
-use berth_spec::{
+use roost_caps::{BackendId, Needs, Offer};
+use roost_spec::{
     CompleteSpec, DiskSource, FieldError, ImageRef, Level, PlacementSpec, PlacementTarget,
     Strategy, VmSize, over_limit,
 };
-use berth_types::{
+use roost_types::{
     Arch, GiB, ImageFormat, MiB, Millis, Name, NodeId, Origins, SettingOrigin, Sha256, VmLimits,
 };
 use schemars::JsonSchema;
@@ -450,13 +450,13 @@ fn score(
 
 #[cfg(test)]
 mod tests {
-    use berth_caps::Cap;
-    use berth_spec::{Asker, VmSpec, code, resolve};
-    use berth_types::SettingLimits;
     use proptest::{
         prelude::{Just, any, prop, prop_assert, prop_assert_eq, prop_oneof, proptest},
         strategy::Strategy as Generator,
     };
+    use roost_caps::Cap;
+    use roost_spec::{Asker, VmSpec, code, resolve};
+    use roost_types::SettingLimits;
     use serde_json::json;
 
     use super::*;
@@ -712,7 +712,7 @@ mod tests {
             ),
             (
                 |a| a.offers.clear(),
-                "offers nothing that this release of berth can read",
+                "offers nothing that this release of roost can read",
             ),
         ];
         let lab = lab();

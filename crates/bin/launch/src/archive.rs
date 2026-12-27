@@ -9,9 +9,9 @@ use std::{
 };
 
 use anyhow::Context;
-use berth_hostfx::{ArchiveDisk, Paths, Programs, hold_down, prepare_runtime, read_archive};
-use berth_privd_proto::{ArchiveKind, BundleProgram, VolumeFormat};
-use berth_types::{ImageFormat, VmId};
+use roost_hostfx::{ArchiveDisk, Paths, Programs, hold_down, prepare_runtime, read_archive};
+use roost_privd_proto::{ArchiveKind, BundleProgram, VolumeFormat};
+use roost_types::{ImageFormat, VmId};
 
 use crate::{
     become_program, descriptors, files, privileges,
@@ -20,9 +20,9 @@ use crate::{
     vmm::{own_files_only, remove_socket},
 };
 
-/// Never pinned with the runtime of the VM: it lives only as long as berthd talks to it.
-const PROGRAM: &str = "berth-archive";
-/// The directory lets in nobody but the VM and berthd.
+/// Never pinned with the runtime of the VM: it lives only as long as roostd talks to it.
+const PROGRAM: &str = "roost-archive";
+/// The directory lets in nobody but the VM and roostd.
 const SOCKET_MODE: u32 = 0o660;
 
 pub fn run(paths: &Paths, vm: &VmId, kind: ArchiveKind) -> anyhow::Result<()> {

@@ -5,18 +5,18 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{
+use roost_api::{
     AuditRecord, CapacityOverride, DesiredPower, EventAction, OpKind, PeerKind, PortRange, Problem,
     ProblemCode, StopReason, Verdict,
 };
-use berth_auth::{Permit, SystemTask};
-use berth_node_core::{Backoff, DesiredVm, Ledger, ReconcileAction, plan_reconcile, rearm};
-use berth_ops::host_problem;
-use berth_privd_proto::{CoreRequest, HostReply, HostResult, RefusalKind, UnitState};
-use berth_service::{DeleteOptions, PowerOptions, PowerVerb, WriteOptions};
-use berth_spec::RunStrategy;
-use berth_store::{Expect, Tx, Version, Versioned};
-use berth_types::{
+use roost_auth::{Permit, SystemTask};
+use roost_node_core::{Backoff, DesiredVm, Ledger, ReconcileAction, plan_reconcile, rearm};
+use roost_ops::host_problem;
+use roost_privd_proto::{CoreRequest, HostReply, HostResult, RefusalKind, UnitState};
+use roost_service::{DeleteOptions, PowerOptions, PowerVerb, WriteOptions};
+use roost_spec::RunStrategy;
+use roost_store::{Expect, Tx, Version, Versioned};
+use roost_types::{
     Autostart, Incarnation, MiB, Millis, OnExpire, Overcommit, SHUTDOWN_SECONDS, UnixMillis, VmId,
 };
 
@@ -40,7 +40,7 @@ pub struct Watch {
     backoff: Backoff,
     up_since: Option<Millis>,
     restart_at: Millis,
-    /// The last run that berthd told the host to stop. It may end after the operation that did so.
+    /// The last run that roostd told the host to stop. It may end after the operation that did so.
     pub stopping: Option<Incarnation>,
     /// An end of life, and when that is on the monotonic clock. Worked out once, so that nobody
     /// moves it by setting the clock.
@@ -205,7 +205,7 @@ impl Node {
         }
     }
 
-    /// When VMs can want more memory than there is for them, one of them has to go, and not berth or
+    /// When VMs can want more memory than there is for them, one of them has to go, and not roost or
     /// whatever else runs on the host. If nothing was promised twice, no VM may lose what it was
     /// promised.
     fn memory_limit(&self, settings: &CapacityOverride) -> Option<MiB> {
@@ -247,7 +247,7 @@ impl Node {
         }
     }
 
-    /// The host keeps the limit, because it has to hold without berthd.
+    /// The host keeps the limit, because it has to hold without roostd.
     async fn limit_host(&self, what: &'static str, request: CoreRequest) -> bool {
         let told = self.state().told.get(what).cloned();
         let earlier = told.filter(|told| told.request == request);
@@ -268,7 +268,7 @@ impl Node {
             tracing::warn!(%refusal, "cannot limit {what}");
         }
         let wait = match kind(&answer) {
-            // A berth-privd of another version says the same, until the update is over.
+            // A roost-privd of another version says the same, until the update is over.
             Some(RefusalKind::Busy | RefusalKind::Unsupported) => ASK_BUSY_AGAIN,
             _ => ASK_AGAIN,
         };
@@ -343,7 +343,7 @@ impl Node {
         (desired, noted.and(told).err())
     }
 
-    /// When the host boots, it starts VMs without asking berthd. An operation may have told it
+    /// When the host boots, it starts VMs without asking roostd. An operation may have told it
     /// something else than what holds after it.
     async fn tell_autostart(&self, stored: &Versioned<VmRow>) -> Result<(), Problem> {
         let row = &stored.record;

@@ -1,5 +1,5 @@
 [package]
-name = "berth-e2e"
+name = "roost-e2e"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,12 +12,12 @@ wasmi-image-worker = []
 
 [dependencies]
 anyhow.workspace = true
-berth-api.workspace = true
-berth-auth.workspace = true
-berth-client.workspace = true
-berth-fleet-core.workspace = true
-berth-spec.workspace = true
-berth-types.workspace = true
+roost-api.workspace = true
+roost-auth.workspace = true
+roost-client.workspace = true
+roost-fleet-core.workspace = true
+roost-spec.workspace = true
+roost-types.workspace = true
 rand.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "process"] }
 serde.workspace = true
@@ -35,8 +35,8 @@ tokio = { workspace = true, features = [
 
 [dev-dependencies]
 assert_cmd.workspace = true
-berth-transport.workspace = true
-berth-transport-iroh.workspace = true
+roost-transport.workspace = true
+roost-transport-iroh.workspace = true
 futures-util.workspace = true
 plist.workspace = true
 sha2.workspace = true

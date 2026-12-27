@@ -1,7 +1,7 @@
 //! On the control connection the agent first says `Hello`, then answers every request with one
 //! `Done`, `Report`, `Processes` or `Error`, in order. After the host's `Hello`, `Ready` may come
 //! at any time. On a stream connection the host sends one [`StreamOpen`] and the agent one
-//! [`StreamAnswer`]; after that both send data frames, and [`berth_types::StreamControl`] as JSON
+//! [`StreamAnswer`]; after that both send data frames, and [`roost_types::StreamControl`] as JSON
 //! frames.
 //!
 //! - A command begins with `Started` and ends with `Exited`, which follows all of its output, but not
@@ -18,7 +18,7 @@
 //! The guest's image fixes the agent's version, so both sides must cope with messages that they do
 //! not know: the agent answers them with `Unsupported`, and the host ignores them.
 
-use berth_types::{AgentHello, ExecRequest, GuestMetadata, GuestReport, Incarnation};
+use roost_types::{AgentHello, ExecRequest, GuestMetadata, GuestReport, Incarnation};
 use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
 
 use crate::ApiKey;
@@ -50,7 +50,7 @@ pub enum FromAgent {
     Ready,
     Done,
     Report(Box<GuestReport>),
-    Processes(berth_types::ProcessSnapshot),
+    Processes(roost_types::ProcessSnapshot),
     Error(AgentError),
     #[serde(other, deserialize_with = "ignored")]
     Unknown,
@@ -110,7 +110,7 @@ fn ignored<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
 mod tests {
     use std::fmt::Debug;
 
-    use berth_types::{UnixMillis, VmId};
+    use roost_types::{UnixMillis, VmId};
     use serde::de::DeserializeOwned;
     use serde_json::json;
 

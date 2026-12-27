@@ -5,8 +5,8 @@ use std::{
     path::Path,
 };
 
-use berth_hostfx::{Paths, daemon_uid};
-use berth_types::Name;
+use roost_hostfx::{Paths, daemon_uid};
+use roost_types::Name;
 
 use rustix::{
     fs::{OFlags, fcntl_fullfsync, fstat},

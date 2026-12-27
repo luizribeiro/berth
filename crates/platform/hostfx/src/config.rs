@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 use crate::{HostError, Paths, files};
 
-/// berthd reads and checks the rest of the file.
+/// roostd reads and checks the rest of the file.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NodeConfig {
@@ -15,7 +15,7 @@ struct NodeConfig {
 }
 
 /// The directories that the administrator allows storage pools in. Read here again, because in
-/// system mode the executor does not believe berthd.
+/// system mode the executor does not believe roostd.
 pub fn storage_roots(paths: &Paths) -> Result<Vec<PathBuf>, HostError> {
     let path = paths.node_config();
     let text = match files::read_text(&path)? {

@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
-use berth_api::PROOF_HEADER;
-use berth_auth::{
+use http::{HeaderValue, Request};
+use roost_api::PROOF_HEADER;
+use roost_auth::{
     BodyDigest, ChannelPrincipal, MAX_PROOF_LIFETIME, RequestProof, RequestTarget, SignError,
     Signed, Signer, SignerId, SoftwareKey, headers_digest,
 };
-use berth_fleet_core::{HelloAudience, HelloSigner, InviteGrant, PeerHello};
-use berth_transport::HelloSource;
-use berth_types::{DeviceId, FleetId, NodeId, TokenId, UnixMillis};
-use http::{HeaderValue, Request};
+use roost_fleet_core::{HelloAudience, HelloSigner, InviteGrant, PeerHello};
+use roost_transport::HelloSource;
+use roost_types::{DeviceId, FleetId, NodeId, TokenId, UnixMillis};
 
 use crate::clock::now;
 
@@ -150,7 +150,7 @@ fn sign_hello(
 
 #[cfg(test)]
 mod tests {
-    use berth_types::Name;
+    use roost_types::Name;
 
     use super::*;
 
@@ -207,7 +207,7 @@ mod tests {
                 .proof(&request, scope, UnixMillis(0), [0; 16])
                 .headers
         };
-        for name in berth_auth::COVERED_HEADERS {
+        for name in roost_auth::COVERED_HEADERS {
             assert_ne!(headers(Some(name)), headers(None), "{name}");
         }
         assert_eq!(headers(Some("accept")), headers(None));

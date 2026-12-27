@@ -1,5 +1,5 @@
 [package]
-name = "berth-store"
+name = "roost-store"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,8 @@ publish.workspace = true
 description = "Durable state of one node: documents, events and the audit log"
 
 [dependencies]
-berth-api.workspace = true
-berth-types.workspace = true
+roost-api.workspace = true
+roost-types.workspace = true
 rusqlite.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 serde.workspace = true

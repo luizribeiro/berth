@@ -10,8 +10,8 @@ use std::{
     time::Duration,
 };
 
-use berth_hostfx::Ring;
-use berth_vmm_proto::CloseReason;
+use roost_hostfx::Ring;
+use roost_vmm_proto::CloseReason;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{
@@ -26,7 +26,7 @@ use crate::sockets::{Offered, abandoned, hung_up};
 
 const FIRST_RETRY: Duration = Duration::from_millis(20);
 const MAX_RETRY: Duration = Duration::from_secs(1);
-/// QEMU writes every byte on its own. Without a pause a busy guest would wake up berthd and all
+/// QEMU writes every byte on its own. Without a pause a busy guest would wake up roostd and all
 /// clients for each of them.
 const GATHER: Duration = Duration::from_millis(2);
 /// What people and scripts type while the guest does not read.

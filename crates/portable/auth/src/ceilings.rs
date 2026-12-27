@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use berth_types::{GiB, MiB, Name, NetworkName, Reach, USUAL_CPU_WEIGHT};
+use roost_types::{GiB, MiB, Name, NetworkName, Reach, USUAL_CPU_WEIGHT};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 

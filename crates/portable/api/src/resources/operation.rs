@@ -1,4 +1,4 @@
-use berth_types::{BackupId, Name, NodeId, ObjectId, OperationId, UnixMillis, VmId};
+use roost_types::{BackupId, Name, NodeId, ObjectId, OperationId, UnixMillis, VmId};
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
@@ -25,7 +25,7 @@ pub struct Operation {
 
 payload::json_payload!(Operation);
 
-berth_types::keyed_enum!(OpKind {
+roost_types::keyed_enum!(OpKind {
     Create => "create",
     Start => "start",
     Stop => "stop",
@@ -44,7 +44,7 @@ berth_types::keyed_enum!(OpKind {
     Unknown => "unknown",
 } else Unknown);
 
-berth_types::keyed_enum!(OpState {
+roost_types::keyed_enum!(OpState {
     Running => "running",
     Succeeded => "succeeded",
     Failed => "failed",
@@ -96,7 +96,7 @@ impl Payload for Event {
     }
 }
 
-berth_types::keyed_enum!(EventAction {
+roost_types::keyed_enum!(EventAction {
     Created => "created",
     Updated => "updated",
     Deleted => "deleted",

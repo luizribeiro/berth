@@ -25,14 +25,14 @@ let
     name: _: config.image.repart.partitions.${partitionIds.${name}}.repartConfig.Type
   ) slot;
 
-  state = config.berth.appliance.stateDirectory;
+  state = config.roost.appliance.stateDirectory;
 
   ownDisk = pkgs.writeShellApplication {
-    name = "berth-own-disk";
+    name = "roost-own-disk";
     text = builtins.readFile ./own-disk.sh;
   };
   # The rules stay for the system itself, which looks at all devices again.
-  rules = "/run/udev/rules.d/90-berth-own-disk.rules";
+  rules = "/run/udev/rules.d/90-roost-own-disk.rules";
 in
 {
   imports = [ "${modulesPath}/image/repart.nix" ];
@@ -54,7 +54,7 @@ in
         repartConfig = {
           Type = "esp";
           Format = "vfat";
-          Label = "berth-esp";
+          Label = "roost-esp";
         }
         // fixed "512M";
       };
@@ -96,7 +96,7 @@ in
     // fixed slot.store;
     "50-var" = {
       Type = "var";
-      Label = "berth-var";
+      Label = "roost-var";
       Format = "ext4";
       SizeMinBytes = "1G";
     };
@@ -112,7 +112,7 @@ in
       ];
     };
     "/var" = {
-      device = "/dev/disk/by-berth/var";
+      device = "/dev/disk/by-roost/var";
       fsType = "ext4";
       options = [
         "nodev"
@@ -120,7 +120,7 @@ in
       ];
       neededForBoot = true;
     };
-    # berth pins the programs of a VM with links in here.
+    # roost pins the programs of a VM with links in here.
     "/nix/var" = {
       device = "${state}/nix-var";
       fsType = "none";
@@ -143,7 +143,7 @@ in
 
   # Whoever can plug in a disk must not become the owner of the node with a /var of his own.
   boot.initrd.systemd.storePaths = [ ownDisk ];
-  boot.initrd.systemd.services.berth-own-disk = {
+  boot.initrd.systemd.services.roost-own-disk = {
     description = "Find the disk of this node";
     unitConfig = {
       DefaultDependencies = false;
@@ -168,11 +168,11 @@ in
       udevadm control --reload
       # The /etc metadata mount creates a loop device while the disk is being found.
       udevadm trigger --subsystem-match=block --attr-match=partition
-      udevadm wait --timeout=120 /dev/disk/by-berth/var /dev/disk/by-berth/esp
+      udevadm wait --timeout=120 /dev/disk/by-roost/var /dev/disk/by-roost/esp
     '';
   };
 
-  boot.initrd.systemd.services.berth-machine-id = {
+  boot.initrd.systemd.services.roost-machine-id = {
     description = "Keep the machine id in /var";
     unitConfig = {
       DefaultDependencies = false;
@@ -199,7 +199,7 @@ in
   };
 
   # Only the start of the system writes to the root directory, to create mount points and links.
-  systemd.services.berth-root-read-only = {
+  systemd.services.roost-root-read-only = {
     description = "Make the root directory read-only";
     unitConfig.DefaultDependencies = false;
     after = [

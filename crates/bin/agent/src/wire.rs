@@ -1,6 +1,6 @@
 use std::{io, time::Duration};
 
-use berth_agent_proto::{
+use roost_agent_proto::{
     AgentError, AgentErrorCode, Frame, FrameDecoder, FrameError, encode_message,
 };
 use rustix::event::{PollFd, PollFlags, Timespec, poll};

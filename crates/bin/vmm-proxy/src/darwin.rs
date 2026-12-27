@@ -5,12 +5,12 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use berth_hostfx::{
+use roost_hostfx::{
     Paths, StartRecord, darwin::startup, finish_run, read_stop_request, stop_of_run, write_start,
 };
-use berth_privd_proto::{BundleProgram, ExitRecord, LaunchStop, RenderedLaunch, StopStep};
-use berth_types::{Incarnation, Millis, UnixMillis, VmId};
-use berth_vmm_proto::StopMode;
+use roost_privd_proto::{BundleProgram, ExitRecord, LaunchStop, RenderedLaunch, StopStep};
+use roost_types::{Incarnation, Millis, UnixMillis, VmId};
+use roost_vmm_proto::StopMode;
 use tokio::{
     process::Child,
     time::{sleep, timeout},
@@ -150,7 +150,7 @@ pub(crate) async fn stop_child(
 mod tests {
     use std::{collections::BTreeMap, fs};
 
-    use berth_privd_proto::HostMode;
+    use roost_privd_proto::HostMode;
     use tokio::time::Instant;
 
     use super::*;

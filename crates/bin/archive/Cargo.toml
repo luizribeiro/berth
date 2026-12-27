@@ -1,5 +1,5 @@
 [package]
-name = "berth-archive"
+name = "roost-archive"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,20 +10,20 @@ description = "Reads the disks of a VM for a backup and writes them back, as the
 [features]
 # To play it for a pretended host.
 testing = [
-  "dep:berth-host",
-  "dep:berth-hostfx",
-  "dep:berth-privd-proto",
+  "dep:roost-host",
+  "dep:roost-hostfx",
+  "dep:roost-privd-proto",
   "dep:tempfile",
 ]
 
 [dependencies]
 anyhow.workspace = true
-berth-age.workspace = true
-berth-backup-core.workspace = true
-berth-host = { workspace = true, optional = true }
-berth-hostfx = { workspace = true, optional = true }
-berth-privd-proto = { workspace = true, optional = true }
-berth-types.workspace = true
+roost-age.workspace = true
+roost-backup-core.workspace = true
+roost-host = { workspace = true, optional = true }
+roost-hostfx = { workspace = true, optional = true }
+roost-privd-proto = { workspace = true, optional = true }
+roost-types.workspace = true
 rustix = { workspace = true, features = ["event", "fs"] }
 sd-notify.workspace = true
 serde_json.workspace = true
@@ -32,8 +32,8 @@ zeroize.workspace = true
 zstd.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-berth-hostfx.workspace = true
-berth-privd-proto.workspace = true
+roost-hostfx.workspace = true
+roost-privd-proto.workspace = true
 rustix = { workspace = true, features = ["process"] }
 
 [dev-dependencies]

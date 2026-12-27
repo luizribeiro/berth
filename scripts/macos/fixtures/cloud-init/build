@@ -40,11 +40,11 @@ sha256sum -c --quiet checksums
 for ko in drivers/cdrom/cdrom fs/nls/{nls_iso8859-1,nls_utf8} fs/isofs/isofs; do
     unsquashfs -cat inputs/modloop-virt "modules/7.3.9-0-virt/kernel/$ko.ko" >"root/${ko##*/}.ko"
 done
-cp "$here/guest-init" root/sbin/berth-test
-chmod 755 root/sbin/berth-test
+cp "$here/guest-init" root/sbin/roost-test
+chmod 755 root/sbin/roost-test
 tar --owner=0 --group=0 -cf root.tar -C root .
-# The shared fixture boots the ext4 partition at MiB 97 and invokes /sbin/berth-test.
+# The shared fixture boots the ext4 partition at MiB 97 and invokes /sbin/roost-test.
 truncate -s 128M root.ext4
-mkfs.ext4 -q -F -L BERTHROOT -d root.tar root.ext4
+mkfs.ext4 -q -F -L ROOSTROOT -d root.tar root.ext4
 dd if=root.ext4 of=alpine.raw bs=1048576 seek=97 conv=notrunc status=none
 ln -T -- alpine.raw "$output"

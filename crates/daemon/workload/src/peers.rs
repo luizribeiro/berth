@@ -1,14 +1,14 @@
 use std::{sync::Arc, time::Duration};
 
-use berth_api::{MAX_JSON_BODY, NoPath, NoQuery, Op, Payload, PayloadKind, Problem, ProblemCode};
-use berth_auth::{BodyDigest, ChannelPrincipal, RequestTarget, Signer, WorkloadId};
-use berth_client::{ProofScope, RequestSigner};
-use berth_fleet_core::{NodeAddr, NodeRecord, Roster};
-use berth_transport::{Dialer, send};
-use berth_types::NodeId;
 use bytes::Bytes;
 use http::{HeaderValue, Request, header};
 use http_body_util::{BodyExt as _, Full, Limited};
+use roost_api::{MAX_JSON_BODY, NoPath, NoQuery, Op, Payload, PayloadKind, Problem, ProblemCode};
+use roost_auth::{BodyDigest, ChannelPrincipal, RequestTarget, Signer, WorkloadId};
+use roost_client::{ProofScope, RequestSigner};
+use roost_fleet_core::{NodeAddr, NodeRecord, Roster};
+use roost_transport::{Dialer, send};
+use roost_types::NodeId;
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::time::timeout;
 
@@ -80,7 +80,7 @@ impl Peers {
         let mut head = Request::builder()
             .method(op.spec.method.key())
             .uri(op.path(&NoPath {}))
-            .header(header::HOST, HeaderValue::from_static("berth"))
+            .header(header::HOST, HeaderValue::from_static("roost"))
             .header(
                 header::CONTENT_TYPE,
                 HeaderValue::from_static("application/json"),

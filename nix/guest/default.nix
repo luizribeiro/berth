@@ -10,7 +10,6 @@ let
   toml = pkgs.formats.toml { };
 in
 {
-  imports = [ (lib.mkAliasOptionModule [ "services" "berth-guest" ] [ "services" "roost-guest" ]) ];
   options.services.roost-guest = {
     enable = lib.mkEnableOption "the Roost guest agent";
     package = lib.mkOption {
@@ -39,17 +38,16 @@ in
     environment = {
       systemPackages = [ cfg.clientPackage ];
       # The agent takes an empty file for one that somebody is still writing, and allows nothing.
-      etc."berth/agent.toml".source = pkgs.concatText "agent.toml" [
+      etc."roost/agent.toml".source = pkgs.concatText "agent.toml" [
         (pkgs.writeText "agent-head.toml" "# Made from services.roost-guest.accept.\n")
         (toml.generate "agent-rules.toml" cfg.accept)
       ];
     };
 
     # Members may use the host's API with the rights of this VM.
-    users.groups.berth-guest = { };
+    users.groups.roost-guest = { };
 
-    systemd.services.berth-agent = {
-      aliases = [ "roost-agent.service" ];
+    systemd.services.roost-agent = {
       description = "Roost guest agent";
       wantedBy = [ "multi-user.target" ];
       path = [ config.systemd.package ];
@@ -69,7 +67,7 @@ in
     services.openssh = {
       enable = lib.mkDefault true;
       # The agent writes the keys that the host has for this VM.
-      authorizedKeysFiles = [ "/run/berth-guest/ssh/%u" ];
+      authorizedKeysFiles = [ "/run/roost-guest/ssh/%u" ];
       settings = {
         PasswordAuthentication = lib.mkDefault false;
         KbdInteractiveAuthentication = lib.mkDefault false;

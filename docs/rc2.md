@@ -1,6 +1,6 @@
 # Roost 0.1.0-rc.2 engineering plan
 
-The goal is a private dogfood build. Keep the RC1 wire and storage fixtures readable. Keep an existing VM on the hardware it was promised until its owner explicitly requests a stopped conversion. A successful probe of a standalone hypervisor is evidence for developing a feature. Only a passing test through Roost qualifies it for a node offer.
+The goal is a private dogfood build. Keep an existing VM on the hardware it was promised until its owner explicitly requests a stopped conversion. A successful probe of a standalone hypervisor is evidence for developing a feature. Only a passing test through Roost qualifies it for a node offer.
 
 Use the [current backend comparison](rc2-parity.md) for feature coverage
 and the [guest setup guides](guide/index.md) for commands. The starting
@@ -16,9 +16,9 @@ matrices below record how the implementation was planned.
 | Mac lifecycle | Mac team | VZ EFI and direct boot, storage, console, agent, networking, lifecycle and recovery | Managed VZ direct boot and isolated fleet |
 | Storage | Linux storage and Mac filesystem | Pool facts, import/export, clone, growth, snapshots, conversion and verified restore | Linux file pools, overlays and reflinks |
 | Portability | Both teams | Same-node switch, recovery, then two-way fleet transfer with a single owner | Standalone disk interchange only |
-| Operations | Linux CLI and Mac packaging | CLI and API parity, NixOS, nix-darwin, upgrade and rollback | NixOS and a Mac plist probe |
+| Operations | Linux CLI and Mac packaging | CLI and API parity, NixOS, nix-darwin, deployment and recovery | NixOS and a Mac plist probe |
 | [Roostop](#roostop) | Linux dashboard team and ferrum collectors | Read-only mixed-fleet overview, measured usage and permission-gated process inspection in the installed client | Planned for RC2 |
-| Release | Linux integration and Mac tests | Independent reviews, RC1 compatibility, packages, negative tests, dogfood guide and lab checklist | Pending |
+| Release | Linux integration and Mac tests | Independent reviews, packages, negative tests, dogfood guide and lab checklist | Pending |
 
 Merge reviewed slices privately against the common Mac baseline. Record Mac test results in [the hardware log](experiments/macos-rc2.md). The Linux team maintains portable spec, schemas, placement, daemon dispatch, KVM and HVF lowering. The Mac team maintains the VZ backend, Darwin runtime, user supervision and Darwin packages. Cross-test each other's commits before including them in a candidate. Never publish or tag the candidate.
 
@@ -26,7 +26,7 @@ Merge reviewed slices privately against the common Mac baseline. Record Mac test
 
 | Host and backend | Guest | Boot | Control and networking | Remaining proof |
 | --- | --- | --- | --- | --- |
-| Linux QEMU/KVM x86_64 | x86_64 | q35 UEFI | QMP, serial, guest agent, filtered networking | Preserve RC1 behavior |
+| Linux QEMU/KVM x86_64 | x86_64 | q35 UEFI | QMP, serial, guest agent, filtered networking | Test the packaged runtime |
 | Linux QEMU/KVM ARM64 | ARM64 | virt EFI planned | PL011 planned | ARM KVM hardware |
 | macOS VZ | ARM64 Linux | Direct kernel, standalone EFI probe | hvc0, no NIC or explicit full NAT | EFI through Roost, vsock, reach policy and forwards |
 | macOS QEMU/HVF | ARM64 Linux | Standalone EFI probe | QMP planned | Descriptor transport, supervision and normal distro boot |
@@ -43,7 +43,7 @@ A node shares one reservation ledger and runtime bundle across ordered offers. A
 | EFI variables | Managed per VM | VZ EFI probe | Preserve on compatible moves, require an explicit plan and fallback boot for a fresh store |
 | VM identity | ABI pin and guest IDs | VZ machine ID plus guest IDs | Preserve VM ID, project, owner, disk serials, MAC and cloud-init identity |
 | CPU and devices | Host or named models | Native ARM64 | Refuse incompatible architectures, required models, identity devices or missing isolation |
-| Stopped migration | RC1 QEMU only | Blocked | Verify stage, fence, commit one owner, resume retries and allow cancellation before handover |
+| Stopped migration | QEMU only | Blocked | Verify stage, fence, commit one owner, resume retries and allow cancellation before handover |
 
 Test the portable ARM64 profile with EFI fallback, virtio block, stable disk identifiers, persistent root, console, no nesting, and no dependence on a specific PCI address. Start offline, then test identical guest tools, policy and forwarding. Repeat each direction across a restart and inject interruption, capacity failure, data corruption, denied permissions and loss of a peer. Never convert through restore-as or silently reset identity. A hardware test left open must be explicitly identified in the handoff.
 
@@ -53,8 +53,7 @@ Keep Rosetta, whole-system emulation, live migration, ASIF and additional import
 
 The shared base at `7e4e05c75` includes the Mac EFI and APFS work, the Linux backend registry,
 ARM and HVF lowering, the portable profile, node and storage inspection, image export and
-the stopped-switch request. The release version selects a separate set of RC2 compatibility
-samples. RC1 samples stay unchanged. The Linux workspace suite passed 2,357 tests at this
+the stopped-switch request. The RC2 test suite uses a separate set of samples. The Linux workspace suite passed 2,357 tests at this
 checkpoint, with 114 separate end-to-end tests excluded. This checkpoint is for integration testing.
 
 | Gate | Evidence | Next check |
@@ -65,7 +64,7 @@ checkpoint, with 114 separate end-to-end tests excluded. This checkpoint is for 
 | Mac | Managed VZ EFI boot and persistent variables passed on ferrum. The HVF descriptor probe saw a read-only seed. Darwin rejected the Linux QEMU core dump option. | Prove the corrected launcher, zero core dump limit, switches both ways and restart recovery. |
 | Switching | Tests cover denied requests, replaced EFI storage, interrupted writes, rollback and a failure after publication of the launch. | Repeat on the Mac with the same installed guest. |
 | Storage | Named image export compared byte-for-byte for raw and qcow2 on an isolated fake node. | Test independent materialization, quota, native cloning, conversion and restore on real filesystems. |
-| Move and release | RC1 stopped moves remain the baseline. | Finish cross-backend admission, authorization, identity and recovery tests. Repeat package, upgrade and rollback gates on final sources. |
+| Move and release | Stopped moves are under test. | Finish cross-backend admission, authorization, identity and recovery tests. Repeat package and recovery checks on final sources. |
 
 ### Testing a stopped switch
 
@@ -112,15 +111,15 @@ sleep experiment is `64219d5ce`. It is an integration build.
 | Portability | Both local switch directions and both transfer directions between isolated instances on ferrum, including interruption. Linux stopped moves use separate instances with real signed transport. | Check physical node failure and return. Preserve the explicit fresh EFI requirement. An x86_64 to ARM64 conversion is outside this profile. |
 | Storage | RAW and QCOW2 conversion and export, Linux stopped snapshot rollback with a real Debian disk and EFI marker, APFS snapshot rollback on both Mac backends. | Repeat package tests, check free-space failures and keep unsupported attachment formats gated. See [storage](storage-portability.md). |
 | Backups | Encrypted backup and restore as a new VM on both Mac backends with independent raw disks. Linux rejection tests cover mismatched firmware, placement and rollback at publication. | Repeat packaged tests with signed EFI layouts. Keep the [Mac limits](backups.md#back-up-a-mac-hosted-linux-guest) explicit. |
-| Power | See the [lifecycle evidence](vm-lifecycle.md). Public pause, daemon reattachment and resume kept the boot and RAM markers. Linux refused pause on a still-running RC1 proxy until a stop and start. | Repeat on the final packages and on ARM64 KVM. Keep durable checkpointing experimental. |
-| Deployment | Shared module settings, rendering and declared resources. Compared generated manifests. Tested a disposable user instance and evaluated Darwin jobs without activating them on the host. | An isolated Linux cold upgrade, restart and complete offline rollback passed on an interim build. Repeat with final packages. |
-| Compatibility | Retained the RC1 fixtures and introduced a separate RC2 set. Interim Linux builds passed 2,433 workspace tests and all 116 opt-in cases across reruns. | Rerun checks on the assembled tree. Verify package identity, install, guest operations, backup recovery and cleanup. |
+| Power | See the [lifecycle evidence](vm-lifecycle.md). Public pause, daemon reattachment and resume kept the boot and RAM markers. | Repeat on the final packages and on ARM64 KVM. Keep durable checkpointing experimental. |
+| Deployment | Shared module settings, rendering and declared resources. Compared generated manifests. Tested a disposable user instance and evaluated Darwin jobs without activating them on the host. | An isolated Linux cold start, restart and complete offline recovery passed on an interim build. Repeat with final packages. |
+| Test suites | Interim Linux builds passed 2,433 workspace tests and all 116 opt-in cases across reruns. | Rerun checks on the assembled tree. Verify package identity, install, guest operations, backup recovery and cleanup. |
 
 ### Roostop
 
 Ship the read-only `roostop` dashboard alongside `roost`. The dashboard team
 owns the iocraft UI, shared telemetry contract, Linux measurements,
-guest process support and client packaging on `rc2/berthtop`. The ferrum
+guest process support and client packaging on `rc2/roostop`. The ferrum
 team owns Darwin collectors and Apple Silicon validation against that
 contract. The integration team checks both packages and the combined
 fleet on the same revision.
@@ -142,8 +141,7 @@ fleet on the same revision.
   and a new guest boot ID within the same VM incarnation.
 * Validate small SSH terminals, wide displays, resizing and clean exit.
   Check the installed binary on Linux and macOS, including a mixed fleet
-  with a temporarily unreachable node. Keep older nodes usable when
-  telemetry is unavailable.
+  with a temporarily unreachable node. Handle missing telemetry explicitly.
 
 ### Release sequence
 
@@ -155,8 +153,7 @@ fleet on the same revision.
    stale state, storage exhaustion and daemon restart.
 3. Build from the checked revision. Check the client and node together on
    each host. Verify the isolated installer, distribution scans, version and
-   helper signatures. Test a backed-up RC1 deployment and a complete rollback
-   without allowing duplicate instances to run.
+   helper signatures.
 4. Give the tester the checksum, exact source revision, installation steps,
    recovery instructions and physical lab checklist. Keep the build private.
    Record any unsupported operations separately from tests awaiting hardware.

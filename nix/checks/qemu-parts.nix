@@ -1,10 +1,10 @@
 # What QEMU can do is what somebody has looked at: a new version or a change of its configuration
-# brings nothing along unseen. That berth finds all that it asks for is up to the conformance cases.
-{ pkgs, berth }:
+# brings nothing along unseen. That roost finds all that it asks for is up to the conformance cases.
+{ pkgs, roost }:
 let
   file = "${pkgs.stdenv.hostPlatform.parsed.cpu.name}.txt";
 in
-pkgs.runCommand "berth-qemu-parts" { qemu = pkgs.lib.getExe berth.packages.berth-qemu; } ''
+pkgs.runCommand "roost-qemu-parts" { qemu = pkgs.lib.getExe roost.packages.roost-qemu; } ''
   list() { $qemu -accel qtest $2 | sed --quiet --regexp-extended "s/$3/$1 \1/p"; }
   {
     list accel '-accel help' '^([a-z]+)$'

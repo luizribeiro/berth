@@ -1,7 +1,7 @@
 use super::*;
-use berth_api::{Vm, VmLog};
-use berth_spec::{RunStrategy, VmPhase};
-use berth_types::Incarnation;
+use roost_api::{Vm, VmLog};
+use roost_spec::{RunStrategy, VmPhase};
+use roost_types::Incarnation;
 
 pub(super) fn marker() -> String {
     format!("{:032x}", rand::random::<u128>())
@@ -14,7 +14,7 @@ pub(super) fn id(resource: &Value) -> &str {
 }
 
 pub(super) fn refused(lab: &Lab, args: &[&str], reason: &str) {
-    let mut command = lab.command(bin("berth"));
+    let mut command = lab.command(bin("roost"));
     let output = run(command.args(["--timeout", "30s"]).args(args), None);
     let error = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{args:?}: {error}");
@@ -35,16 +35,16 @@ fn ready_log(log: &VmLog, incarnation: Incarnation, ready: &str) -> bool {
 
 #[test]
 fn a_ready_message_from_a_previous_boot_is_stale() {
-    use berth_types::UnixMillis;
+    use roost_types::UnixMillis;
 
     let current = Incarnation::new(UnixMillis(2), [2; 10]);
     let mut log = VmLog {
         incarnation: Incarnation::new(UnixMillis(1), [1; 10]),
-        text: "BERTH READY".into(),
+        text: "ROOST READY".into(),
     };
-    assert!(!ready_log(&log, current, "BERTH READY"));
+    assert!(!ready_log(&log, current, "ROOST READY"));
     log.incarnation = current;
-    assert!(ready_log(&log, current, "BERTH READY"));
+    assert!(ready_log(&log, current, "ROOST READY"));
 }
 
 pub(super) struct Guest<'a> {
@@ -121,7 +121,7 @@ impl<'a> Guest<'a> {
             .incarnation
             .unwrap();
         let ready = format!(
-            "BERTH READY arch=aarch64 serial={} mac=none ip=none",
+            "ROOST READY arch=aarch64 serial={} mac=none ip=none",
             self.serial
         );
         wait_for(|| {
@@ -178,7 +178,7 @@ impl<'a> Guest<'a> {
         let mut commands = vec![
             "mount -t efivarfs efivarfs /sys/firmware/efi/efivars".to_owned(),
             "cd /sys/firmware/efi/efivars".into(),
-            "v=Berth-910a1156-49d4-42e7-b02b-75229bc19b13".into(),
+            "v=Roost-910a1156-49d4-42e7-b02b-75229bc19b13".into(),
             "later=Later-910a1156-49d4-42e7-b02b-75229bc19b13".into(),
             "disk() { dd if=/dev/vda bs=1M skip=128 count=1 2>/dev/null | head -c 32; }".into(),
             r#"efi() { dd if="$1" bs=1 skip=4 2>/dev/null; }"#.into(),

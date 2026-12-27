@@ -7,8 +7,8 @@ use std::{
 };
 
 use async_trait::async_trait;
-use berth_fleet_core::NodeAddr;
-use berth_types::NodeId;
+use roost_fleet_core::NodeAddr;
+use roost_types::NodeId;
 use tokio::{
     io::{AsyncRead, AsyncWrite, DuplexStream, ReadBuf, duplex},
     sync::{Mutex as AsyncMutex, mpsc},
@@ -256,7 +256,7 @@ mod tests {
         let listener = transport.listen(node(1));
         let peer = PeerIdentity::Endpoint {
             key: [7; 32],
-            admitted: berth_fleet_core::Admitted::Node(node(2)),
+            admitted: roost_fleet_core::Admitted::Node(node(2)),
         };
         let connection = transport.dialer(peer).dial(&addr(1)).await.unwrap();
         let _stream = connection.open().await.unwrap();
@@ -271,7 +271,7 @@ mod tests {
         let _here = transport.listen(node(2));
         let peer = PeerIdentity::Endpoint {
             key: [7; 32],
-            admitted: berth_fleet_core::Admitted::Node(node(2)),
+            admitted: roost_fleet_core::Admitted::Node(node(2)),
         };
         let connection = transport.dialer(peer).dial(&addr(1)).await.unwrap();
         let mut ours = connection.open().await.unwrap();

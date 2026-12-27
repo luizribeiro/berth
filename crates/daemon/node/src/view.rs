@@ -1,18 +1,18 @@
 use std::sync::Arc;
 
-use berth_api::{
+use roost_api::{
     AgentState, AgentStatus, Condition, DesiredPower, DiskStatus, EventAction, ForwardStatus, Kind,
     Metadata, MissingCapability, NicStatus, NodeSummary, OpKind, OwnerInfo, Problem, StopReason,
     StopRecord, Vm, VmStatus,
 };
-use berth_auth::PolicyKind;
-use berth_caps::Cap;
-use berth_node_core::starts_again;
-use berth_ops::host_problem;
-use berth_privd_proto::{ActiveState, CoreRequest, ExitRecord, HostReply, RefusalKind, UnitState};
-use berth_spec::{CpuModel, RunStrategy, VmPhase};
-use berth_store::{Expect, Versioned};
-use berth_types::{DeviceSlot, Incarnation, Name, NicReport, USUAL_CPU_WEIGHT, UnixMillis, VmId};
+use roost_auth::PolicyKind;
+use roost_caps::Cap;
+use roost_node_core::starts_again;
+use roost_ops::host_problem;
+use roost_privd_proto::{ActiveState, CoreRequest, ExitRecord, HostReply, RefusalKind, UnitState};
+use roost_spec::{CpuModel, RunStrategy, VmPhase};
+use roost_store::{Expect, Versioned};
+use roost_types::{DeviceSlot, Incarnation, Name, NicReport, USUAL_CPU_WEIGHT, UnixMillis, VmId};
 
 use crate::{
     Node,
@@ -427,7 +427,7 @@ impl Node {
             stop.reason = StopReason::Expired;
             stop.detail = "its time was up".into();
         } else if exit.stop.is_some() && !requested && is_settled && self.was_there(exit.at) {
-            stop.detail += "; berthd did not ask for that, somebody else stopped its unit";
+            stop.detail += "; roostd did not ask for that, somebody else stopped its unit";
         }
         Ok(Some(stop))
     }
@@ -509,8 +509,8 @@ impl Node {
         watch.is_some_and(|watch| watch.stopping == Some(run))
     }
 
-    /// Whether berthd would know of a request to stop a VM at that time. If it was down, that can
-    /// have been `berthd user down --stop-vms`. If it is told to end, the host may be going down.
+    /// Whether roostd would know of a request to stop a VM at that time. If it was down, that can
+    /// have been `roostd user down --stop-vms`. If it is told to end, the host may be going down.
     fn was_there(&self, at: UnixMillis) -> bool {
         self.since <= at && !self.deps.late.is_leaving()
     }

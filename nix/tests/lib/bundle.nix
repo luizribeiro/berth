@@ -3,8 +3,8 @@
 # the same, and the QEMU that is shipped. The other one differs only in that it can do without KVM.
 {
   pkgs,
-  berth,
-  emulator ? berth.packages.berth-qemu-tcg,
+  roost,
+  emulator ? roost.packages.roost-qemu-tcg,
 }:
 let
   inherit (pkgs) lib;
@@ -13,15 +13,15 @@ let
     for arg in "''${given[@]}"; do
       shift
       case $arg in
-        cpus=2,*) exec ${lib.getExe berth.packages.berth-qemu} "''${given[@]}" ;;
+        cpus=2,*) exec ${lib.getExe roost.packages.roost-qemu} "''${given[@]}" ;;
         host | host,*) arg=max''${arg#host} ;;
         kvm,device=*) arg=tcg,tb-size=64 ;;
       esac
       set -- "$@" "$arg"
     done
-    exec ${emulator}/bin/${berth.packages.berth-qemu-tcg.meta.mainProgram} "$@"
+    exec ${emulator}/bin/${roost.packages.roost-qemu-tcg.meta.mainProgram} "$@"
   '';
 in
 pkgs.runCommand "bundle.toml" { } ''
-  sed 's|^qemu = .*|qemu = "${qemu}"|' ${berth.packages.berth-bundle} > $out
+  sed 's|^qemu = .*|qemu = "${qemu}"|' ${roost.packages.roost-bundle} > $out
 ''

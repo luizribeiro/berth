@@ -15,8 +15,6 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{RelayServerSpec, RelayTls};
-use berth_transport::PeerAdmission;
 use iroh_base::RelayUrl;
 use iroh_relay::{
     http::ProtocolVersion,
@@ -26,6 +24,8 @@ use iroh_relay::{
     },
     tls::default_provider,
 };
+use roost_api::{RelayServerSpec, RelayTls};
+use roost_transport::PeerAdmission;
 
 use crate::{gate::Gate, refusals::Refusals};
 
@@ -111,7 +111,7 @@ pub(crate) async fn prepare(
         RelayTls::None => RelayConfig::new(spec.bind),
         RelayTls::Files { cert, key } => {
             // With TLS the library always answers captive portal probes on a second port.
-            // Berth's endpoints send none, so nobody else needs to reach it.
+            // Roost's endpoints send none, so nobody else needs to reach it.
             let mut relay = RelayConfig::new((Ipv4Addr::LOCALHOST, 0));
             relay.tls = Some(tls(spec.bind, cert, key).await?);
             relay

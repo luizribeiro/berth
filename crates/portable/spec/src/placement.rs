@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
-use berth_caps::{BackendId, CapKey, CapSet};
-use berth_types::{Arch, Labels, Name};
+use roost_caps::{BackendId, CapKey, CapSet};
+use roost_types::{Arch, Labels, Name};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -26,7 +26,7 @@ pub enum PlacementTarget {
     Pool(Name),
 }
 
-berth_types::keyed_enum!(VmProfile {
+roost_types::keyed_enum!(VmProfile {
     Arm64LinuxV1 => "arm64-linux-v1",
 });
 

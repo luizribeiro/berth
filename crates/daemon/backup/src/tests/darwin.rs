@@ -3,8 +3,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use berth_host::UserEffects;
-use berth_hostfx::{Bundle, Launchd, UnitKind, UnitManager, prepare_user};
+use roost_host::UserEffects;
+use roost_hostfx::{Bundle, Launchd, UnitKind, UnitManager, prepare_user};
 
 use super::*;
 
@@ -36,22 +36,22 @@ impl Drop for Jobs<'_> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "starts disposable launchd jobs, needs an APFS /tmp and BERTH_BUNDLE with ARM EFI firmware and a sibling berth-archive"]
+#[ignore = "starts disposable launchd jobs, needs an APFS /tmp and ROOST_BUNDLE with ARM EFI firmware and a sibling roost-archive"]
 async fn launchd_restores_encrypted_disks_and_efi_variables_from_apfs() {
-    let source = PathBuf::from(std::env::var_os("BERTH_BUNDLE").unwrap());
+    let source = PathBuf::from(std::env::var_os("ROOST_BUNDLE").unwrap());
     let bundle = Bundle::load(&source).unwrap();
     let root = tempfile::tempdir_in("/tmp").unwrap();
     // The daemon starts the key worker beside its executable. A Cargo test has no such sibling.
     let executable = std::env::current_exe().unwrap();
-    if !executable.ends_with("test-berthd") {
-        let binary = root.path().join("test-berthd");
+    if !executable.ends_with("test-roostd") {
+        let binary = root.path().join("test-roostd");
         let worker = bundle
             .vz()
             .unwrap()
             .vmm_proxy
-            .with_file_name("berth-archive");
+            .with_file_name("roost-archive");
         fs::copy(executable, &binary).unwrap();
-        std::os::unix::fs::symlink(worker, root.path().join("berth-archive")).unwrap();
+        std::os::unix::fs::symlink(worker, root.path().join("roost-archive")).unwrap();
         let child = std::process::Command::new(binary)
             .args([
                 "--ignored",
@@ -131,7 +131,7 @@ async fn launchd_restores_encrypted_disks_and_efi_variables_from_apfs() {
             .checked_mac_efi_bytes(&permit, &access)
             .await
             .unwrap(),
-        berth_types::ARM_VIRT_FLASH_BANK_BYTES
+        roost_types::ARM_VIRT_FLASH_BANK_BYTES
     );
     node.service.accept_key(&permit, access).await.unwrap();
     for expected_efi in [None, Some(EfiStore::Vz)] {
@@ -199,7 +199,7 @@ async fn mac_backup_roots_cannot_overlap_vm_files_even_through_aliases() {
             "{}",
             path.display()
         );
-        assert!(!path.join(berth_backup_core::FORMAT_FILE).exists());
+        assert!(!path.join(roost_backup_core::FORMAT_FILE).exists());
     };
     fs::set_permissions(&vault, fs::Permissions::from_mode(0o750)).unwrap();
     refuse(&vault);

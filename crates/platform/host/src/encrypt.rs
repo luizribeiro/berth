@@ -1,10 +1,10 @@
 use std::{io, process::Stdio};
 
-use berth_hostfx::Programs;
+use roost_hostfx::Programs;
 use tokio::{io::AsyncWriteExt, process::Command};
 use zeroize::Zeroizing;
 
-const PROGRAM: &str = "berth-archive";
+const PROGRAM: &str = "roost-archive";
 
 pub async fn run(args: &[&str], input: &[u8]) -> io::Result<Zeroizing<Vec<u8>>> {
     let programs = Programs::beside_current().map_err(io::Error::other)?;

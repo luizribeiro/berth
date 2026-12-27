@@ -3,12 +3,12 @@ use std::{
     process::ExitCode,
 };
 
-use berth_image_codec::worker_v1::{self, FAILED, REFUSED, RESOURCE, Report};
-use berth_sandbox::{
+use clap::{Parser, ValueEnum};
+use roost_image_codec::worker_v1::{self, FAILED, REFUSED, RESOURCE, Report};
+use roost_sandbox::{
     InterpretedLimits, ManagedInterpreted, MemoryLimit, SetupError, enter_interpreted,
 };
-use berth_types::Sha256;
-use clap::{Parser, ValueEnum};
+use roost_types::Sha256;
 
 use broker::{Format, Job, Prepared, Refusal, RunError, Success};
 
@@ -33,11 +33,11 @@ struct Args {
 }
 
 fn guest() -> Result<&'static [u8], SetupError> {
-    #[cfg(berth_image_worker_guest)]
+    #[cfg(roost_image_worker_guest)]
     {
-        Ok(include_bytes!(env!("BERTH_IMAGE_WORKER_GUEST")))
+        Ok(include_bytes!(env!("ROOST_IMAGE_WORKER_GUEST")))
     }
-    #[cfg(not(berth_image_worker_guest))]
+    #[cfg(not(roost_image_worker_guest))]
     {
         Err(SetupError::Unsupported)
     }

@@ -4,7 +4,7 @@ mod lower;
 mod rpc;
 mod vmm;
 
-use berth_translate::{Endpoint, InProcess, RpcTranslator};
+use roost_translate::{Endpoint, InProcess, RpcTranslator};
 
 pub use lower::{FakeFacts, FakeLower, FakePlan, Mood};
 pub use rpc::{FakeCodec, FakeEvent, FakeIn, FakeOut, FakeReply, FakeRequest, FakeRpc, FakeRun};

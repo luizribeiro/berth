@@ -36,7 +36,7 @@ Look for `arm64`, hardware support of `1` and a successful probe with CPU and me
 The Mac package includes a runtime bundle for Apple's Virtualization framework (VZ). In a fresh shell, select the instance that owns your volume. For an instance named `default` using the standard paths, run
 
 ```sh
-unset ROOST_CONTEXT BERTH_CONTEXT BERTH_INSTANCE
+unset ROOST_CONTEXT
 export ROOST_INSTANCE=default
 roostd user up
 roost volume list
@@ -51,7 +51,7 @@ Use an uncompressed ARM64 Linux `Image` with virtio block and console drivers. C
 If you have a static ARM64 Linux BusyBox binary, you can build the temporary root filesystem from the source checkout. Put the binary at `$HOME/guests/arm64/busybox` and use a fresh output path. The resulting console opens a root shell.
 
 ```sh
-unset ROOST_GUEST_AGENT BERTH_GUEST_AGENT
+unset ROOST_GUEST_AGENT
 scripts/macos/fixtures/initrd "$HOME/guests/arm64/busybox" "$HOME/guests/arm64/initrd"
 ```
 
@@ -59,11 +59,10 @@ Put your files at `$HOME/guests/arm64/Image` and `$HOME/guests/arm64/initrd` or 
 
 ```sh
 umask 077
-unset ROOST_CONTEXT ROOST_RELAY_ONLY ROOST_NODE_CONFIG XDG_RUNTIME_DIR
-unset BERTH_CONTEXT BERTH_RELAY_ONLY BERTH_NODE_CONFIG BERTH_INSTANCE
+unset ROOST_CONTEXT ROOST_RELAY_ONLY ROOST_NODE_CONFIG ROOST_INSTANCE XDG_RUNTIME_DIR
 export ROOST_INSTANCE=mac-lab
-mkdir -p "$HOME/.config/berth/mac-lab"
-export ROOST_BUNDLE="$HOME/.config/berth/mac-lab/bundle.toml"
+mkdir -p "$HOME/.config/roost/mac-lab"
+export ROOST_BUNDLE="$HOME/.config/roost/mac-lab/bundle.toml"
 bin=$(cd "$(dirname "$(command -v roostd)")" && pwd -P)
 ```
 
@@ -88,7 +87,7 @@ roostd user status
 roost node capabilities
 ```
 
-Check the VZ column for `aarch64` and `boot.direct-kernel`. If the backend is blocked, read the reason below the table and check `~/.local/state/berth/mac-lab/node.log` under the default state directory.
+Check the VZ column for `aarch64` and `boot.direct-kernel`. If the backend is blocked, read the reason below the table and check `~/.local/state/roost/mac-lab/node.log` under the default state directory.
 
 ## Boot Linux and open the console
 

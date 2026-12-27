@@ -2,7 +2,7 @@
 { lib, ... }:
 {
   # An emulator writes the code that it then runs, and the QEMU that is shipped is none.
-  systemd.services."berth-vm@" = {
+  systemd.services."roost-vm@" = {
     restartIfChanged = false;
     serviceConfig.MemoryDenyWriteExecute = lib.mkForce false;
   };

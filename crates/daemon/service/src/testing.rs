@@ -10,23 +10,23 @@ use std::{
 };
 
 use async_trait::async_trait;
-use berth_api::{
+use roost_api::{
     AcceptInvite, AppendChange, Applied, AskProject, ClaimFleet, CreateInvite, CreateVm, Fleet,
     Invite, JoinFleet, Kind, Metadata, NoStatus, Node, NodeSettings, NodeSettingsObject, NodeSpec,
     PlanReply, PlanRequest, Problem, ProblemCode, ProjectContents, PutRequest, Relay, RelaySpec,
     Resource, RosterHead, RosterPage, RosterQuery, RosterSync, VmCreated,
 };
-use berth_auth::{
+use roost_auth::{
     NodeRef, Nodes, Permit, PolicyKind, PolicyObject, PolicySpec, Principal, Signed, Signer,
     SoftwareKey, Target, VerifyContext,
 };
-use berth_fleet_core::{
+use roost_fleet_core::{
     Assurance, CallerEvidence, ChainStore, CommitReply, Decision, EvidenceUse, Genesis,
     InviteAccept, InviteGrant, InviteKind, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, NodeRecord,
     Origin, QuoteReply, QuoteRequest, RejectedNode, ReserveReply, ReserveRequest, Roster, RosterOp,
     ScoredNode, VmRecord, unsuitable, verify_evidence,
 };
-use berth_types::{
+use roost_types::{
     Arch, Blake3, Bytes64, Generation, InviteId, Labels, Manager, Name, NodeId, Sha256, UniqueName,
     UnixMillis, VmId, VmRef,
 };

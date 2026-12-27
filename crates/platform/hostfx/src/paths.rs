@@ -5,14 +5,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use berth_privd_proto::{HostMode, PoolId, SocketFile};
-use berth_types::{Generation, InstanceName, RuntimeId, Sha256, VmId, VolumeId};
+use roost_privd_proto::{HostMode, PoolId, SocketFile};
+use roost_types::{Generation, InstanceName, RuntimeId, Sha256, VmId, VolumeId};
 
 use crate::{HostError, error::Context as _};
 
-pub const MODE_VAR: &str = "BERTH_MODE";
-pub const INSTANCE_VAR: &str = "BERTH_INSTANCE";
-const CONFIG_VAR: &str = "BERTH_NODE_CONFIG";
+pub const MODE_VAR: &str = "ROOST_MODE";
+pub const INSTANCE_VAR: &str = "ROOST_INSTANCE";
+pub const BUNDLE_VAR: &str = "ROOST_BUNDLE";
+const CONFIG_VAR: &str = "ROOST_NODE_CONFIG";
 const STATE_VAR: &str = "XDG_STATE_HOME";
 const RUNTIME_VAR: &str = "XDG_RUNTIME_DIR";
 
@@ -24,24 +25,6 @@ const LONGEST_SOCKET: &str = "serial.sock";
 /// Environment variables as a parameter, so path rules can be tested.
 pub trait Env {
     fn var(&self, name: &str) -> Option<OsString>;
-}
-
-// The supervisor pins a particular instance, config and bundle for each job.
-// An inherited login environment must never redirect those jobs.
-fn input_variable(env: &dyn Env, current: &'static str, legacy: &'static str) -> &'static str {
-    if env.var(MODE_VAR).is_some() || (env.var(current).is_none() && env.var(legacy).is_some()) {
-        legacy
-    } else {
-        current
-    }
-}
-
-pub fn instance_variable() -> &'static str {
-    input_variable(&ProcessEnv, "ROOST_INSTANCE", INSTANCE_VAR)
-}
-
-pub fn bundle_variable(env: &dyn Env) -> &'static str {
-    input_variable(env, "ROOST_BUNDLE", "BERTH_BUNDLE")
 }
 
 pub struct ProcessEnv;
@@ -86,7 +69,7 @@ impl Paths {
         paths.checked()
     }
 
-    /// For the programs that berth's units start: undoes [`Paths::environment`].
+    /// For the programs that roost's units start: undoes [`Paths::environment`].
     pub fn from_env(env: &dyn Env) -> Result<Self, HostError> {
         let mode = match env.var(MODE_VAR).as_deref().and_then(|mode| mode.to_str()) {
             Some("user") => HostMode::User,
@@ -126,7 +109,7 @@ impl Paths {
             .ok_or_else(|| HostError::Invalid(format!("neither {STATE_VAR} nor HOME is set")))?;
         #[cfg(target_os = "macos")]
         let runtime_home =
-            berth_darwin_runtime::runtime_home(env.var(RUNTIME_VAR).as_deref().map(Path::new))
+            roost_darwin_runtime::runtime_home(env.var(RUNTIME_VAR).as_deref().map(Path::new))
                 .context("resolving", RUNTIME_VAR)?;
         #[cfg(not(target_os = "macos"))]
         let runtime_home = absolute(RUNTIME_VAR)
@@ -135,13 +118,12 @@ impl Paths {
             (MODE_VAR.to_owned(), "user".to_owned()),
             (INSTANCE_VAR.to_owned(), instance.to_string()),
         ];
-        let config_var = input_variable(env, "ROOST_NODE_CONFIG", CONFIG_VAR);
-        let explicit_config = env.var(config_var).map(PathBuf::from);
+        let explicit_config = env.var(CONFIG_VAR).map(PathBuf::from);
         if let Some(path) = &explicit_config
             && !crate::config::is_plain(path)
         {
             return Err(HostError::Invalid(format!(
-                "{config_var} must be an absolute path without .."
+                "{CONFIG_VAR} must be an absolute path without .."
             )));
         }
         for (name, path) in [(STATE_VAR, &state_home), (RUNTIME_VAR, &runtime_home)]
@@ -151,15 +133,10 @@ impl Paths {
             let text = path
                 .to_str()
                 .filter(|text| !text.contains(char::is_control))
-                .ok_or_else(|| {
-                    HostError::Invalid(format!(
-                        "{} is not plain text",
-                        if name == CONFIG_VAR { config_var } else { name }
-                    ))
-                })?;
+                .ok_or_else(|| HostError::Invalid(format!("{name} is not plain text")))?;
             environment.push((name.to_owned(), text.to_owned()));
         }
-        let state = state_home.join("berth").join(instance.as_str());
+        let state = state_home.join("roost").join(instance.as_str());
         Ok(Self {
             mode: HostMode::User,
             config: state.clone(),
@@ -167,9 +144,9 @@ impl Paths {
             gc_roots: state.join("runtimes"),
             state,
             #[cfg(target_os = "macos")]
-            runtime: berth_darwin_runtime::instance_runtime(&runtime_home, Some(&instance)),
+            runtime: roost_darwin_runtime::instance_runtime(&runtime_home, Some(&instance)),
             #[cfg(not(target_os = "macos"))]
-            runtime: runtime_home.join("berth").join(instance.as_str()),
+            runtime: runtime_home.join("roost").join(instance.as_str()),
             units: runtime_home.join("systemd/user"),
             instance: Some(instance),
             environment,
@@ -194,7 +171,7 @@ impl Paths {
     }
 
     fn checked(self) -> Result<Self, HostError> {
-        let any = VmId::new(berth_types::UnixMillis(0), [0; 10]);
+        let any = VmId::new(roost_types::UnixMillis(0), [0; 10]);
         let longest = self.vm_private(&any).join(LONGEST_SOCKET);
         let length = longest.as_os_str().len();
         #[cfg(target_os = "macos")]
@@ -299,13 +276,13 @@ impl Paths {
     }
 
     /// An empty directory that has the owner of [`Self::daemon`]. The units of a VM see it in that
-    /// place, so they learn berthd's account and nothing else.
+    /// place, so they learn roostd's account and nothing else.
     pub(crate) fn daemon_account(&self) -> PathBuf {
         self.state.join("account")
     }
 
     pub fn database(&self) -> PathBuf {
-        self.daemon().join("berth.db")
+        self.daemon().join("roost.db")
     }
 
     pub fn node_key(&self) -> PathBuf {
@@ -316,7 +293,7 @@ impl Paths {
         self.daemon().join("transport.key")
     }
 
-    /// Written by berthd and read by the relay, except for the log of whom the relay refused.
+    /// Written by roostd and read by the relay, except for the log of whom the relay refused.
     pub fn relay(&self) -> PathBuf {
         self.state.join("relay")
     }
@@ -464,7 +441,7 @@ impl Paths {
         self.images(pool).join(digest.to_string())
     }
 
-    /// Where berthd puts an image before it asks for its admission.
+    /// Where roostd puts an image before it asks for its admission.
     pub fn staging(&self, pool: &PoolId) -> PathBuf {
         self.pool(pool).join("staging")
     }
@@ -491,7 +468,7 @@ impl Paths {
         self.vm_private(vm).join(socket.file_name())
     }
 
-    /// berthd may enter this one.
+    /// roostd may enter this one.
     pub fn vm_shared(&self, vm: &VmId) -> PathBuf {
         self.vm_runtime(vm).join("io")
     }
@@ -508,14 +485,14 @@ impl Paths {
 
 fn prefix(instance: Option<&InstanceName>) -> String {
     match instance {
-        Some(instance) => format!("berth-{instance}"),
-        None => "berth".to_owned(),
+        Some(instance) => format!("roost-{instance}"),
+        None => "roost".to_owned(),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use berth_types::UnixMillis;
+    use roost_types::UnixMillis;
 
     use super::*;
 
@@ -527,24 +504,6 @@ mod tests {
 
     fn login() -> BTreeMap<String, String> {
         env(&[("HOME", "/home/me"), ("XDG_RUNTIME_DIR", "/run/user/1000")])
-    }
-
-    #[test]
-    fn current_login_settings_take_priority_but_cannot_redirect_a_job() {
-        let mut vars = login();
-        vars.insert(CONFIG_VAR.into(), "/old.toml".into());
-        vars.insert("ROOST_NODE_CONFIG".into(), "/current.toml".into());
-        vars.insert("BERTH_BUNDLE".into(), "/old".into());
-        vars.insert("ROOST_BUNDLE".into(), "/current".into());
-        let paths = Paths::new(HostMode::User, None, &vars).unwrap();
-        assert_eq!(paths.node_config(), Path::new("/current.toml"));
-        assert_eq!(bundle_variable(&vars), "ROOST_BUNDLE");
-        let mut job: BTreeMap<_, _> = paths.environment().iter().cloned().collect();
-        job.insert("ROOST_NODE_CONFIG".into(), "/inherited.toml".into());
-        job.insert("BERTH_BUNDLE".into(), "/pinned".into());
-        job.insert("ROOST_BUNDLE".into(), "/inherited".into());
-        assert_eq!(Paths::from_env(&job).unwrap(), paths);
-        assert_eq!(job[bundle_variable(&job)], "/pinned");
     }
 
     #[test]
@@ -571,7 +530,7 @@ mod tests {
         );
         let system = Paths::new(HostMode::System, None, &vars).unwrap();
         assert!(!system.requires_node_config());
-        assert_eq!(system.node_config(), Path::new("/etc/berth/node.toml"));
+        assert_eq!(system.node_config(), Path::new("/etc/roost/node.toml"));
         for invalid in ["", "node.toml", "/srv/../node.toml", "/srv/\n"] {
             vars.insert(CONFIG_VAR.into(), invalid.into());
             assert!(Paths::new(HostMode::User, None, &vars).is_err());
@@ -592,12 +551,12 @@ mod tests {
 
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        let state = root.join("state/berth/default");
+        let state = root.join("state/roost/default");
         std::fs::create_dir_all(&state).unwrap();
         std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o750)).unwrap();
         symlink("state", root.join("alias")).unwrap();
         std::fs::create_dir(root.join("runtime")).unwrap();
-        symlink("../state/berth", root.join("runtime/berth")).unwrap();
+        symlink("../state/roost", root.join("runtime/roost")).unwrap();
         for (a, b) in [
             ("/state", "/state"),
             ("/state", "/alias"),
@@ -628,37 +587,37 @@ mod tests {
     fn user_mode_lives_in_the_xdg_directories() {
         let vm = VmId::new(UnixMillis(1), [0; 10]);
         let paths = Paths::new(HostMode::User, None, &login()).unwrap();
-        assert_eq!(paths.state(), "/home/me/.local/state/berth/default");
+        assert_eq!(paths.state(), "/home/me/.local/state/roost/default");
         assert_eq!(
             paths.control_socket(&vm),
-            Path::new("/run/user/1000/berth/default/vm")
+            Path::new("/run/user/1000/roost/default/vm")
                 .join(vm.to_string())
                 .join("io/ctl.sock")
         );
-        assert_eq!(paths.unit_prefix(), "berth-default");
+        assert_eq!(paths.unit_prefix(), "roost-default");
         assert_eq!(
             paths.node_config(),
-            Path::new("/home/me/.local/state/berth/default/node.toml")
+            Path::new("/home/me/.local/state/roost/default/node.toml")
         );
 
         let mut moved = login();
         moved.insert("XDG_STATE_HOME".into(), "/data".into());
         let name = "test".parse().unwrap();
         let paths = Paths::new(HostMode::User, Some(&name), &moved).unwrap();
-        assert_eq!(paths.state(), "/data/berth/test");
+        assert_eq!(paths.state(), "/data/roost/test");
     }
 
     #[test]
     fn system_mode_ignores_the_environment() {
         let paths = Paths::new(HostMode::System, None, &login()).unwrap();
-        assert_eq!(paths.state(), "/var/lib/berth");
-        assert_eq!(paths.api_socket(), Path::new("/run/berth/api.sock"));
-        assert_eq!(paths.node_config(), Path::new("/etc/berth/node.toml"));
-        assert_eq!(paths.unit_prefix(), "berth");
-        let runtime = RuntimeId(berth_types::Blake3::of(b""));
+        assert_eq!(paths.state(), "/var/lib/roost");
+        assert_eq!(paths.api_socket(), Path::new("/run/roost/api.sock"));
+        assert_eq!(paths.node_config(), Path::new("/etc/roost/node.toml"));
+        assert_eq!(paths.unit_prefix(), "roost");
+        let runtime = RuntimeId(roost_types::Blake3::of(b""));
         assert_eq!(
             paths.gc_root(&runtime).parent(),
-            Some(Path::new("/nix/var/nix/gcroots/berth"))
+            Some(Path::new("/nix/var/nix/gcroots/roost"))
         );
     }
 
@@ -693,7 +652,7 @@ mod tests {
         assert!(paths.archive_socket(&guest).as_os_str().len() <= MAX_SOCKET_PATH);
         assert_eq!(
             paths.api_socket(),
-            berth_darwin_runtime::api_socket(None, Some(&name)).unwrap()
+            roost_darwin_runtime::api_socket(None, Some(&name)).unwrap()
         );
         let unit: BTreeMap<String, String> = paths.environment().iter().cloned().collect();
         assert_eq!(Paths::from_env(&unit).unwrap(), paths);

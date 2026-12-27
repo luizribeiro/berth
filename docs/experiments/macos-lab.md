@@ -21,8 +21,8 @@ The build signs it ad hoc, using no personal identity.
 sysctl kern.hv_support
 xcrun --show-sdk-version
 scripts/build-vz
-codesign -d --entitlements - target/debug/berth-vz
-target/debug/berth-vz probe
+codesign -d --entitlements - target/debug/roost-vz
+target/debug/roost-vz probe
 ```
 
 The sysctl should be 1. The probe checks its entitlement and VZ availability
@@ -75,33 +75,33 @@ development shell. Run the remaining commands there so that `just`,
 `cargo-nextest` and `flock` are available.
 
 ```sh
-unset ROOST_GUEST_AGENT BERTH_GUEST_AGENT
+unset ROOST_GUEST_AGENT
 export kernel busybox bootloader
 nix develop --option builders '' --option post-build-hook '' --no-write-lock-file
 export TMPDIR=/private/tmp CARGO_BUILD_JOBS=6 CARGO_INCREMENTAL=0
-cargo build --locked -p berthd -p berth -p berth-vmm-proxy -p berth-archive
-just test berth-backend-vz
-just test berth-node --lib
+cargo build --locked -p roostd -p roost -p roost-vmm-proxy -p roost-archive
+just test roost-backend-vz
+just test roost-node --lib
 just test-macos-helpers
 umask 077
 runtime=$(mktemp -d "$PWD/target/vz.XXXXXXXX")
-export BERTH_BIN_DIR="$runtime" BERTH_FIXTURES="$runtime/fixtures"
-mkdir "$BERTH_FIXTURES"
-cp target/debug/{berth,berthd,berth-vz,berth-vmm-proxy,berth-archive} "$BERTH_BIN_DIR/"
-ln -s berth "$BERTH_BIN_DIR/roost"
-ln -s berthd "$BERTH_BIN_DIR/roostd"
-cp -L "$busybox" "$BERTH_FIXTURES/busybox"
+export ROOST_BIN_DIR="$runtime" ROOST_FIXTURES="$runtime/fixtures"
+mkdir "$ROOST_FIXTURES"
+cp target/debug/{roost,roostd,roost-vz,roost-vmm-proxy,roost-archive} "$ROOST_BIN_DIR/"
+ln -s roost "$ROOST_BIN_DIR/roost"
+ln -s roostd "$ROOST_BIN_DIR/roostd"
+cp -L "$busybox" "$ROOST_FIXTURES/busybox"
 scripts/macos/fixtures/initrd "$busybox" "$runtime/initrd"
-export BERTH_BUNDLE="$runtime/bundle.toml"
-cat > "$BERTH_BUNDLE" <<EOF
-vz = "$runtime/berth-vz"
-vmm-proxy = "$runtime/berth-vmm-proxy"
+export ROOST_BUNDLE="$runtime/bundle.toml"
+cat > "$ROOST_BUNDLE" <<EOF
+vz = "$runtime/roost-vz"
+vmm-proxy = "$runtime/roost-vmm-proxy"
 kernel = "$kernel"
 initrd = "$runtime/initrd"
 EOF
 ```
 
-Berth pins the bundle text. Keep every referenced file at its absolute path
+Roost pins the bundle text. Keep every referenced file at its absolute path
 and unchanged while any VM uses it. Replacing the bytes at the same path
 does not change the runtime ID. Use a fresh directory for each build.
 
@@ -114,8 +114,8 @@ writes to the beginning of its disposable disk. The VZ node tests use
 NAT with host access. Use only trusted guest inputs.
 
 Keep all three environment variables set to trusted absolute paths.
-`BERTH_BIN_DIR` selects the binaries, `BERTH_BUNDLE` selects the runtime
-file and `BERTH_FIXTURES` holds the guest inputs. Use a private directory
+`ROOST_BIN_DIR` selects the binaries, `ROOST_BUNDLE` selects the runtime
+file and `ROOST_FIXTURES` holds the guest inputs. Use a private directory
 on APFS and regular files owned by your login with one hard link each.
 The archive worker must be beside both the daemon and the proxy.
 Each test uses the binaries from those paths. Rebuild them and make
@@ -135,8 +135,8 @@ just e2e macos pause::vz_direct
 
 For the full suite, prepare the inputs in the next sections, including
 the older proxy, the guest that ignores shutdown and the agent.
-Then build the [NoCloud image](macos-cloud-init.md) and [nested fixtures](macos-nested.md#run-through-berth-and-launchd).
-Run `just e2e macos` with `BERTH_BUNDLE="$BERTH_FIXTURES/nested.toml"`.
+Then build the [NoCloud image](macos-cloud-init.md) and [nested fixtures](macos-nested.md#run-through-roost-and-launchd).
+Run `just e2e macos` with `ROOST_BUNDLE="$ROOST_FIXTURES/nested.toml"`.
 The default suite expects nested virtualization on both backends.
 
 The direct node test verifies an interactive serial command, a random TCP
@@ -165,10 +165,10 @@ On ferrum the following ad hoc signed QEMU worked with the inputs above.
 qemu=/nix/store/jv46s9fmbhxxrnhw02qa8gz7icljnand-qemu-11.1.2
 codesign --verify --strict "$qemu/bin/qemu-system-aarch64"
 codesign -d --entitlements - "$qemu/bin/qemu-system-aarch64"
-scripts/macos/fixtures/efi-disk "$kernel" "$runtime/initrd" "$bootloader" "$BERTH_FIXTURES/guest.raw"
-export BERTH_BUNDLE="$runtime/efi.toml"
-cp "$runtime/bundle.toml" "$BERTH_BUNDLE"
-cat >>"$BERTH_BUNDLE" <<EOF
+scripts/macos/fixtures/efi-disk "$kernel" "$runtime/initrd" "$bootloader" "$ROOST_FIXTURES/guest.raw"
+export ROOST_BUNDLE="$runtime/efi.toml"
+cp "$runtime/bundle.toml" "$ROOST_BUNDLE"
+cat >>"$ROOST_BUNDLE" <<EOF
 qemu = "$qemu/bin/qemu-system-aarch64"
 ovmf-code = "$qemu/share/qemu/edk2-aarch64-code.fd"
 ovmf-vars = "$qemu/share/qemu/edk2-arm-vars.fd"
@@ -186,8 +186,8 @@ the same Linux boot ID and RAM after resume. It also checks a guest reboot.
 The snapshot test restores both disk and EFI data to the same VM.
 
 For a compatibility check, copy the EFI bundle to
-`$BERTH_FIXTURES/old.toml` and change only its `vmm-proxy` entry to
-the absolute path of a trusted protocol 2.0 proxy. Keep `BERTH_BUNDLE`
+`$ROOST_FIXTURES/old.toml` and change only its `vmm-proxy` entry to
+the absolute path of a trusted protocol 2.0 proxy. Keep `ROOST_BUNDLE`
 pointing to the current EFI bundle. Run `just e2e macos pause::old_proxy_`
 to check both commands are refused and the guest stays running on
 direct VZ, EFI VZ and EFI HVF.
@@ -202,7 +202,7 @@ revised deadline and the final stop reason. Use the same kernel,
 initramfs and bootloader as for the EFI tests above.
 
 ```sh
-scripts/macos/fixtures/efi-disk --ignore-power "$kernel" "$runtime/initrd" "$bootloader" "$BERTH_FIXTURES/ignore.raw"
+scripts/macos/fixtures/efi-disk --ignore-power "$kernel" "$runtime/initrd" "$bootloader" "$ROOST_FIXTURES/ignore.raw"
 just e2e macos stop::
 ```
 
@@ -234,14 +234,14 @@ For an externally supplied image, get the digest independently from
 the trusted producer.
 
 ```sh
-shasum -a 256 "$BERTH_FIXTURES/guest.raw" | cut -d' ' -f1 > "$BERTH_FIXTURES/guest.raw.sha256"
+shasum -a 256 "$ROOST_FIXTURES/guest.raw" | cut -d' ' -f1 > "$ROOST_FIXTURES/guest.raw.sha256"
 just e2e macos backup::
 ```
 
 ## Install a persistent Alpine guest
 
 For a persistent ext4 root, follow `scripts/make-arm-fixture --help` with
-`"$BERTH_FIXTURES/alpine.raw"` as the new output path. Disable remote
+`"$ROOST_FIXTURES/alpine.raw"` as the new output path. Disable remote
 builders and post-build hooks for local Nix commands, including when
 using cached inputs.
 The following tests deliberately reset EFI during a backend change.
@@ -249,7 +249,7 @@ They run the same Alpine disk in both directions and check a fresh guest
 write at every step. The move test uses two loopback nodes on this Mac.
 
 ```sh
-shasum -a 256 "$BERTH_FIXTURES/alpine.raw" | cut -d' ' -f1 > "$BERTH_FIXTURES/alpine.raw.sha256"
+shasum -a 256 "$ROOST_FIXTURES/alpine.raw" | cut -d' ' -f1 > "$ROOST_FIXTURES/alpine.raw.sha256"
 just e2e macos install::
 just e2e macos switch::
 just e2e macos moving::
@@ -263,16 +263,16 @@ a separate test.
 ## Test agent TCP access
 
 For VZ TCP access through the guest agent without a NIC, use matching
-`vmw_vsock` kernel modules and a static ARM64 Linux `berth-agent` binary.
+`vmw_vsock` kernel modules and a static ARM64 Linux `roost-agent` binary.
 The test embeds the agent into a separate initramfs, checks three TCP
 sessions and verifies a port denied by guest policy. Set `agent` to its
 absolute path before running these commands.
 
 ```sh
 modules=/nix/store/4fcmdg54s0fip2vz06x9wnlmkydx13hn-linux-6.12.49-modules/lib/modules/6.12.49/kernel/net/vmw_vsock
-cp -L "$kernel" "$BERTH_FIXTURES/kernel"
-cp -L "$agent" "$BERTH_FIXTURES/agent"
-cp -RL "$modules" "$BERTH_FIXTURES/modules"
+cp -L "$kernel" "$ROOST_FIXTURES/kernel"
+cp -L "$agent" "$ROOST_FIXTURES/agent"
+cp -RL "$modules" "$ROOST_FIXTURES/modules"
 just e2e macos connect::
 ```
 
@@ -280,7 +280,7 @@ just e2e macos connect::
 
 The [Nix setup guide](../nix-darwin.md) describes the two distribution builds
 and the nix-darwin module. The private package directory is
-`$HOME/berth-rc2/packages/<full-commit-id>`. Keep the Nix output links
+`$HOME/roost-rc2/packages/<full-commit-id>`. Keep the Nix output links
 at their original paths so the garbage collector retains their targets.
 Each directory has `client`, `node`, `scan` and `module-check` links.
 The scan records the exact two store paths and version it inspected.
@@ -292,7 +292,7 @@ from the matching checkout in Bash with `jq` on PATH.
 ```sh
 set -eu
 test "$(git rev-parse HEAD)" = "$sha"
-packages="$HOME/berth-rc2/packages/$sha"
+packages="$HOME/roost-rc2/packages/$sha"
 read -r client node version < "$packages/scan"
 test "$(readlink "$packages/client")" = "$client"
 test "$(readlink "$packages/node")" = "$node"
@@ -307,9 +307,9 @@ and the signed VZ probe. Nesting is expected on ferrum. Keep the guest
 inputs and the signed QEMU and firmware paths available separately.
 For packaged tests, use a fresh bundle with `vz` and `vmm-proxy` under
 `$node/bin`. The test harness looks for the compatibility names. In a
-fresh private directory, link `berth` from `$client/bin` and `berthd`,
-`berth-vmm-proxy`, `berth-archive` and `berth-vz` from `$node/bin`.
-Set `BERTH_BIN_DIR` to that directory's absolute path. The package
+fresh private directory, link `roost` from `$client/bin` and `roostd`,
+`roost-vmm-proxy`, `roost-archive` and `roost-vz` from `$node/bin`.
+Set `ROOST_BIN_DIR` to that directory's absolute path. The package
 checks do not boot guests or activate a service.
 
 ## Try a disposable instance by hand

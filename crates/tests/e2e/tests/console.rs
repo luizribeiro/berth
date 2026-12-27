@@ -4,15 +4,15 @@
 
 use std::{path::Path, process::Stdio, time::Duration};
 
-use berth_api::{
+use roost_api::{
     ConsoleQuery, CreateVm, ImagePath, ImportQuery, NoBody, NoPath, NoQuery, OpState, PlanRequest,
     ProjectQuery, StreamChannel, Vm, VmPath, ops,
 };
-use berth_client::{Client, Upload};
-use berth_e2e::{Instance, InstanceOptions, bin, fixture};
-use berth_spec::{VmPhase, VmSpec};
-use berth_transport::ApiStream;
-use berth_types::{ImageFormat, Labels, Name, VmId, VmRef};
+use roost_client::{Client, Upload};
+use roost_e2e::{Instance, InstanceOptions, bin, fixture};
+use roost_spec::{VmPhase, VmSpec};
+use roost_transport::ApiStream;
+use roost_types::{ImageFormat, Labels, Name, VmId, VmRef};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::json;
 use tokio::{
@@ -110,12 +110,12 @@ while True:
         # After the first restart both are the same file.
         with open(__file__) as this:
             program = this.read()
-        with open("/etc/berth-test.py", "w") as copy:
+        with open("/etc/roost-test.py", "w") as copy:
             copy.write(program)
-        with open("/etc/systemd/system/berth-test-again.service", "w") as unit:
-            unit.write("[Service]\nExecStart=python3 /etc/berth-test.py\n")
+        with open("/etc/systemd/system/roost-test-again.service", "w") as unit:
+            unit.write("[Service]\nExecStart=python3 /etc/roost-test.py\n")
             unit.write("[Install]\nWantedBy=multi-user.target\n")
-        subprocess.run(["systemctl", "enable", "berth-test-again"], check=True)
+        subprocess.run(["systemctl", "enable", "roost-test-again"], check=True)
         subprocess.run(["systemctl", "reboot"], check=True)
     elif word == "sent":
         say(f"sent {sent} bytes\n")
@@ -124,7 +124,7 @@ while True:
 "#;
 
 fn user_data() -> String {
-    let program = json!([{ "path": "/run/berth-test.py", "content": PROGRAM }]);
+    let program = json!([{ "path": "/run/roost-test.py", "content": PROGRAM }]);
     // The kernel, systemd, cloud-init and the login prompt write to the same port.
     let run = json!([
         ["dmesg", "--console-off"],
@@ -134,10 +134,10 @@ fn user_data() -> String {
         [
             "systemd-run",
             "--no-block",
-            "--unit=berth-test",
+            "--unit=roost-test",
             "--property=After=cloud-final.service",
             "python3",
-            "/run/berth-test.py"
+            "/run/roost-test.py"
         ],
     ]);
     format!("#cloud-config\nwrite_files: {program}\nruncmd: {run}\n")
@@ -271,8 +271,8 @@ impl Guest {
         self.node.client().await.unwrap()
     }
 
-    async fn berth(&self, args: &[&str]) -> String {
-        let output = self.node.berth(args).await.unwrap();
+    async fn roost(&self, args: &[&str]) -> String {
+        let output = self.node.roost(args).await.unwrap();
         assert!(output.status.success(), "{args:?}: {output:?}");
         String::from_utf8(output.stdout).unwrap()
     }
@@ -315,7 +315,7 @@ impl Guest {
                 let command = String::from_utf8_lossy(&command);
                 let mut args = command.split('\0');
                 let program = args.next().unwrap_or_default();
-                Path::new(program).ends_with("berth-vmm-proxy") && args.any(|arg| arg == vm)
+                Path::new(program).ends_with("roost-vmm-proxy") && args.any(|arg| arg == vm)
             })
             .and_then(Pid::from_raw)
     }
@@ -329,7 +329,7 @@ impl Guest {
 
     async fn clean_up(mut self) {
         let args = ["vm", "delete", "web", "--force"];
-        let deleted = self.node.berth(&args).await.unwrap();
+        let deleted = self.node.roost(&args).await.unwrap();
         assert!(deleted.status.success(), "{deleted:?}");
         self.node.stop_daemon().await.unwrap();
         assert_eq!(self.node.leftovers().unwrap(), Vec::<String>::new());
@@ -360,28 +360,28 @@ async fn a_console_is_shared_and_outlives_everything_but_the_vm() {
     assert_ne!(guest.proxy(), Some(proxy));
     guest.still_runs().await;
 
-    console.say("later when berthd was away").await;
-    console.until("later comes when berthd was away\n").await;
+    console.say("later when roostd was away").await;
+    console.until("later comes when roostd was away\n").await;
     guest.node.kill_daemon().await.unwrap();
     console.closed().await;
     sleep(Duration::from_secs(4)).await;
     guest.node.start_daemon().await.unwrap();
     let mut console = guest.console(EVERYTHING).await;
-    console.until("later came when berthd was away\n").await;
+    console.until("later came when roostd was away\n").await;
     guest.still_runs().await;
     console.say("three").await;
     console.until("got three\n").await;
 
     // Nobody had to look at the console in time to see how a run ended.
-    guest.berth(&["vm", "stop", "web", "--force"]).await;
-    let last = guest.berth(&["vm", "log", "web"]).await;
+    guest.roost(&["vm", "stop", "web", "--force"]).await;
+    let last = guest.roost(&["vm", "log", "web"]).await;
     assert!(last.contains("Linux version"), "{}", tail(&last));
     assert!(last.ends_with("got three\n"), "{}", tail(&last));
-    guest.berth(&["vm", "start", "web"]).await;
+    guest.roost(&["vm", "start", "web"]).await;
     let mut console = guest.console(EVERYTHING).await;
     console.until("Linux version").await;
-    assert_eq!(guest.berth(&["vm", "log", "web", "--previous"]).await, last);
-    let now = guest.berth(&["vm", "log", "web"]).await;
+    assert_eq!(guest.roost(&["vm", "log", "web", "--previous"]).await, last);
+    let now = guest.roost(&["vm", "log", "web"]).await;
     assert!(now.contains("Linux version"), "{}", tail(&now));
     assert!(!now.contains("got three"), "{}", tail(&now));
     guest.clean_up().await;
@@ -444,12 +444,12 @@ fn the_first_reply_after_cloud_init_keeps_every_key() {
 #[ignore = "e2e"]
 async fn the_escape_key_leaves_the_console_and_not_the_guest() {
     let (guest, mut console) = Guest::boot().await;
-    // The instance's own directory is `<home>/berth/<instance>`.
+    // The instance's own directory is `<home>/roost/<instance>`.
     let runtime = guest.node.runtime_dir().ancestors().nth(2).unwrap();
-    let command = format!("'{}' vm console web", bin("berth").display());
+    let command = format!("'{}' vm console web", bin("roost").display());
     let mut terminal = Command::new("script")
         .args(["--quiet", "--return", "--command", &command, "/dev/null"])
-        .env("BERTH_INSTANCE", guest.node.name().as_str())
+        .env("ROOST_INSTANCE", guest.node.name().as_str())
         .env("XDG_RUNTIME_DIR", runtime)
         .env("HOME", guest.node.state_dir())
         .stdin(Stdio::piped())
@@ -508,12 +508,12 @@ fn memory(pid: u32) -> u64 {
 
 #[tokio::test]
 #[ignore = "e2e"]
-async fn a_hostile_agent_costs_berthd_no_memory() {
+async fn a_hostile_agent_costs_roostd_no_memory() {
     const ATTACK: Duration = Duration::from_secs(20);
     const MAY_GROW: u64 = 8 << 10;
     let (guest, mut console) = Guest::boot().await;
-    let berthd = guest.node.daemon_pid().unwrap();
-    let before = memory(berthd);
+    let roostd = guest.node.daemon_pid().unwrap();
+    let before = memory(roostd);
     for attack in ["garbage", "oversized", "endless", "largest"] {
         console.say(&format!("attack {attack}")).await;
         console.until(&format!("attacking with {attack}\n")).await;
@@ -521,11 +521,11 @@ async fn a_hostile_agent_costs_berthd_no_memory() {
         while Instant::now() < end {
             // A command and a port are asked for while the agent lies.
             let exec = ["vm", "exec", "web", "--", "true"];
-            let exec = timeout(Duration::from_secs(30), guest.node.berth(&exec)).await;
-            let exec = exec.expect("berth vm exec hangs").unwrap();
+            let exec = timeout(Duration::from_secs(30), guest.node.roost(&exec)).await;
+            let exec = exec.expect("roost vm exec hangs").unwrap();
             assert!(!exec.status.success(), "{attack}: {exec:?}");
-            let grown = memory(berthd).saturating_sub(before);
-            assert!(grown < MAY_GROW, "{attack}: berthd grew by {grown} KiB");
+            let grown = memory(roostd).saturating_sub(before);
+            assert!(grown < MAY_GROW, "{attack}: roostd grew by {grown} KiB");
             sleep(Duration::from_millis(200)).await;
         }
         console.say("sent").await;

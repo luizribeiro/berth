@@ -28,7 +28,7 @@ use crate::{
 
 fn main() -> anyhow::Result<()> {
     if std::env::args().any(|argument| argument == "--version") {
-        println!("berth-agent {}", env!("CARGO_PKG_VERSION"));
+        println!("roost-agent {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     let runtime = tokio::runtime::Builder::new_current_thread()

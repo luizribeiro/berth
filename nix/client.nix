@@ -4,15 +4,15 @@
     {
       lib,
       pkgs,
-      berthBuild,
+      roostBuild,
       rustToolchain,
       ...
     }:
     let
       craneLib = (inputs.crane.mkLib pkgs).overrideToolchain rustToolchain;
       crates = [
-        "berth"
-        "berthtop"
+        "roost"
+        "roostop"
       ];
       cc = pkgs.pkgsStatic.stdenv.cc;
       target = pkgs.pkgsStatic.stdenv.hostPlatform.rust.rustcTarget;
@@ -25,10 +25,10 @@
         "CARGO_TARGET_${lib.toUpper variable}_RUSTFLAGS" = "-C target-feature=+crt-static";
       };
       # Only to know where the source is, without its dependencies for another target.
-      inherit (berthBuild { inherit crates; }) src version;
+      inherit (roostBuild { inherit crates; }) src version;
       build =
         { profile }:
-        berthBuild {
+        roostBuild {
           inherit crates profile;
           pname = "roost";
           env = static;
@@ -45,14 +45,10 @@
           stripAllList = lib.optionals pkgs.stdenv.hostPlatform.isLinux [ "bin" ];
           nativeBuildInputs = [ pkgs.installShellFiles ];
           postInstall = ''
-            ln -s berth "$out/bin/roost"
-            ln -s berthtop "$out/bin/roostop"
-            for cmd in roost berth; do
-              installShellCompletion --cmd "$cmd" \
-                --bash <("$out/bin/$cmd" completions bash) \
-                --fish <("$out/bin/$cmd" completions fish) \
-                --zsh <("$out/bin/$cmd" completions zsh)
-            done
+            installShellCompletion --cmd roost \
+              --bash <("$out/bin/roost" completions bash) \
+              --fish <("$out/bin/roost" completions fish) \
+              --zsh <("$out/bin/roost" completions zsh)
           '';
           meta.mainProgram = "roost";
         };
@@ -62,7 +58,6 @@
     {
       packages = {
         inherit roost;
-        berth = roost;
         default = roost;
       };
       apps.roostop = {
@@ -70,6 +65,6 @@
         meta.description = "Monitor Roost nodes and virtual machines in the terminal";
         program = lib.getExe' roost "roostop";
       };
-      checks.berth = roost;
+      checks.roost = roost;
     };
 }

@@ -1,9 +1,9 @@
 //! One request from the guest: read strictly, and written again from what was understood, so that
-//! berthd never sees a byte whose meaning is open to doubt.
+//! roostd never sees a byte whose meaning is open to doubt.
 
-use berth_agent_proto::{GUEST_HTTP_LIMITS, GuestRoute, is_refused_header};
-use berth_api::{Method, OPS, PayloadKind, Problem, ProblemCode};
-use berth_vmm_proto::{GuestRefusal, GuestRefused};
+use roost_agent_proto::{GUEST_HTTP_LIMITS, GuestRoute, is_refused_header};
+use roost_api::{Method, OPS, PayloadKind, Problem, ProblemCode};
+use roost_vmm_proto::{GuestRefusal, GuestRefused};
 
 /// Mean something between the guest and the proxy only.
 const HOP_BY_HOP: &[&str] = &[
@@ -184,7 +184,7 @@ impl Request {
 
     pub fn head(&self) -> Vec<u8> {
         let mut head = format!(
-            "{} {} HTTP/1.1\r\nhost: berth\r\n",
+            "{} {} HTTP/1.1\r\nhost: roost\r\n",
             self.method, self.target
         );
         let mut line = |name: &str, value: &str| {
@@ -331,12 +331,12 @@ mod tests {
         );
         assert_eq!(
             String::from_utf8(parsed.head()).unwrap(),
-            "POST /v1/vms?dryRun=true HTTP/1.1\r\nhost: berth\r\nconnection: close\r\n\
+            "POST /v1/vms?dryRun=true HTTP/1.1\r\nhost: roost\r\nconnection: close\r\n\
              content-length: 2\r\ncontent-type: application/json\r\nx-request: a\tb\r\n\r\n"
         );
     }
 
-    /// Whether the guest may do it is berthd's decision.
+    /// Whether the guest may do it is roostd's decision.
     #[test]
     fn operations_that_guests_do_not_have_go_through() {
         for request in [
@@ -344,7 +344,7 @@ mod tests {
             "GET /v1/audit",
             "PUT /not/of/this/api",
         ] {
-            let head = format!("{request} HTTP/1.1\r\nhost: berth\r\n\r\n");
+            let head = format!("{request} HTTP/1.1\r\nhost: roost\r\n\r\n");
             assert!(rewritten(&head).starts_with(request));
         }
     }
@@ -353,7 +353,7 @@ mod tests {
     fn only_streams_are_upgraded() {
         let request = |method: &str, path: &str| {
             format!(
-                "{method} {path} HTTP/1.1\r\nhost: berth\r\nconnection: Upgrade\r\n\
+                "{method} {path} HTTP/1.1\r\nhost: roost\r\nconnection: Upgrade\r\n\
                  upgrade: WebSocket\r\nsec-websocket-version: 13\r\nsec-websocket-key: k\r\n\r\n"
             )
         };
@@ -381,7 +381,7 @@ mod tests {
 
     #[test]
     fn what_can_be_read_in_two_ways_is_refused() {
-        let with = |header: &str| format!("GET / HTTP/1.1\r\nhost: berth\r\n{header}\r\n\r\n");
+        let with = |header: &str| format!("GET / HTTP/1.1\r\nhost: roost\r\n{header}\r\n\r\n");
         for request in [
             with("transfer-encoding: chunked"),
             with("content-length: 1\r\ntransfer-encoding: chunked"),
@@ -398,20 +398,20 @@ mod tests {
             with("connection: content-type"),
             with("expect: miracles"),
             with("x: a\ny: b"),
-            "GET / HTTP/1.1\nhost: berth\n\n".into(),
-            "\r\nGET / HTTP/1.1\r\nhost: berth\r\n\r\n".into(),
+            "GET / HTTP/1.1\nhost: roost\n\n".into(),
+            "\r\nGET / HTTP/1.1\r\nhost: roost\r\n\r\n".into(),
             "GET / HTTP/1.1\r\n\r\n".into(),
-            "GET / HTTP/1.0\r\nhost: berth\r\n\r\n".into(),
-            "GET  / HTTP/1.1\r\nhost: berth\r\n\r\n".into(),
-            "get / HTTP/1.1\r\nhost: berth\r\n\r\n".into(),
-            "CONNECT berth:80 HTTP/1.1\r\nhost: berth\r\n\r\n".into(),
-            "TRACE / HTTP/1.1\r\nhost: berth\r\n\r\n".into(),
-            "GET http://berth/ HTTP/1.1\r\nhost: berth\r\n\r\n".into(),
-            "GET //berth/v1 HTTP/1.1\r\nhost: berth\r\n\r\n".into(),
-            "GET /a#b HTTP/1.1\r\nhost: berth\r\n\r\n".into(),
-            "GET /%zz HTTP/1.1\r\nhost: berth\r\n\r\n".into(),
-            "GET /% HTTP/1.1\r\nhost: berth\r\n\r\n".into(),
-            "GET /\"x\" HTTP/1.1\r\nhost: berth\r\n\r\n".into(),
+            "GET / HTTP/1.0\r\nhost: roost\r\n\r\n".into(),
+            "GET  / HTTP/1.1\r\nhost: roost\r\n\r\n".into(),
+            "get / HTTP/1.1\r\nhost: roost\r\n\r\n".into(),
+            "CONNECT roost:80 HTTP/1.1\r\nhost: roost\r\n\r\n".into(),
+            "TRACE / HTTP/1.1\r\nhost: roost\r\n\r\n".into(),
+            "GET http://roost/ HTTP/1.1\r\nhost: roost\r\n\r\n".into(),
+            "GET //roost/v1 HTTP/1.1\r\nhost: roost\r\n\r\n".into(),
+            "GET /a#b HTTP/1.1\r\nhost: roost\r\n\r\n".into(),
+            "GET /%zz HTTP/1.1\r\nhost: roost\r\n\r\n".into(),
+            "GET /% HTTP/1.1\r\nhost: roost\r\n\r\n".into(),
+            "GET /\"x\" HTTP/1.1\r\nhost: roost\r\n\r\n".into(),
         ] {
             assert_eq!(reason(&request), GuestRefusal::Malformed, "{request:?}");
         }
@@ -419,7 +419,7 @@ mod tests {
 
     #[test]
     fn a_guest_cannot_claim_to_be_somebody() {
-        for name in berth_agent_proto::REFUSED_HEADERS {
+        for name in roost_agent_proto::REFUSED_HEADERS {
             let name = name.replace('*', "x").to_uppercase();
             let request = format!("GET /v1/vms HTTP/1.1\r\nhost: b\r\n{name}: x\r\n\r\n");
             let refused = read(&request).unwrap_err();
@@ -432,7 +432,7 @@ mod tests {
     #[test]
     fn everything_has_a_limit() {
         let limits = GUEST_HTTP_LIMITS;
-        let head = |rest: &str| format!("GET / HTTP/1.1\r\nhost: berth\r\n{rest}");
+        let head = |rest: &str| format!("GET / HTTP/1.1\r\nhost: roost\r\n{rest}");
         let body = |length| head(&format!("content-length: {length}\r\n\r\n"));
         assert_eq!(accept(&body(limits.max_body)).body, limits.max_body);
         assert_eq!(reason(&body(limits.max_body + 1)), GuestRefusal::TooLarge);

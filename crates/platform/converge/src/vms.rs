@@ -1,15 +1,15 @@
 use std::{collections::BTreeMap, time::Duration};
 
-use berth_api::{
+use roost_api::{
     CreateVm, DeleteVmQuery, DesiredPower, ListQuery, Manifest, Metadata, NoBody, NoPath, NoQuery,
     OnRemove, OpState, Operation, PowerQuery, Problem, ProblemCode, ProjectQuery, PutQuery, PutVm,
     RestartPolicy, Vm, VmEntry, VmPath, WhoAmI,
     ops::{VM_CREATE, VM_DELETE, VM_GET, VM_LIST, VM_PUT, VM_RESTART, WHOAMI_GET},
 };
-use berth_auth::Principal;
-use berth_client::{ClientError, patience};
-use berth_spec::{Asker, CompleteSpec, Completed, SpecChange, VmPhase, rewrite};
-use berth_types::{Name, VmRef};
+use roost_auth::Principal;
+use roost_client::{ClientError, patience};
+use roost_spec::{Asker, CompleteSpec, Completed, SpecChange, VmPhase, rewrite};
+use roost_types::{Name, VmRef};
 
 use crate::{
     Outcome, failpoint,
@@ -475,7 +475,7 @@ impl Run<'_> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use berth_spec::resolve;
+    use roost_spec::resolve;
     use serde_json::{Value, json};
 
     use super::*;
@@ -497,9 +497,9 @@ mod tests {
             "spec": completed.spec,
             "status": {
                 "phase": "running", "desiredPower": "running",
-                "node": { "id": berth_types::NodeId::new([1; 16]), "name": "attic" },
+                "node": { "id": roost_types::NodeId::new([1; 16]), "name": "attic" },
                 "observedGeneration": 1, "incarnation": null, "lastStop": null,
-                "agent": berth_api::AgentStatus::default(), "forwards": [], "pendingRestart": [],
+                "agent": roost_api::AgentStatus::default(), "forwards": [], "pendingRestart": [],
                 "expiresAt": null, "lock": null, "conditions": [], "missing": [],
                 "userDataDigest": null, "abi": null, "origins": completed.origins,
             },

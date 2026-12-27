@@ -1,21 +1,21 @@
 [package]
-name = "berth-privd"
+name = "roost-privd"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "The privileged half of berth: carries out checked host requests as root"
+description = "The privileged half of roost: carries out checked host requests as root"
 
 [dependencies]
 anyhow.workspace = true
-berth-hostfx.workspace = true
-berth-privd-proto.workspace = true
+roost-hostfx.workspace = true
+roost-privd-proto.workspace = true
 rustix = { workspace = true, features = ["event", "net", "process"] }
 sd-notify.workspace = true
 
 [dev-dependencies]
-berth-types.workspace = true
+roost-types.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
 

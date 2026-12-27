@@ -96,8 +96,7 @@ depends on the caller's rights and project. Process names require
 `vm.process.read` and a [supporting agent](guest-agent.md). Check the
 [lifecycle guide](vm-lifecycle.md) before relying on pause or nesting.
 Pause and resume require proxy protocol 2.1 or later. Process inspection
-requires 2.2 or later. After a node upgrade, stop and start a VM cleanly
-to replace an older running proxy. The portable profile excludes nesting. Saving RAM to disk and live migration
+requires 2.2 or later. The portable profile excludes nesting. Saving RAM to disk and live migration
 remain experimental. macOS guests are deferred.
 
 ## Check a particular VM
@@ -126,7 +125,7 @@ Changing backend order leaves existing VM pins intact. Compare the
 | Which resources does Nix manage? | NixOS and nix-darwin share schema options, manifest rendering and pruning. The user agent checks the instance and configured manifest. [Convergence tests](experiments/macos-rc2.md#user-configuration-and-convergence) include mismatched manifests and unmanaged mutations. |
 | What can move or be backed up? | Portable transfers require the worker and launch fencing. Mac backups require both the key and disk workers. Restore checks the [signed firmware layout](experiments/macos-rc2.md#signed-layout-verification) before accepting the key. A switch or portable move requires explicit EFI reset. Exact VZ moves remain unavailable. |
 | How are backends selected? | The ordered parser is shared by the daemon and user supervisor. Existing VM pins survive preference changes. Both orders were exercised on ferrum. |
-| Which firmware size is valid? | `berth-types` supplies the x86 OVMF, ARM pflash and VZ variable sizes. Launchers check actual descriptors and Swift validates its generated template. Older readers reject the reserved ARM firmware names. |
+| Which firmware size is valid? | `roost-types` supplies the x86 OVMF, ARM pflash and VZ variable sizes. Launchers check actual descriptors and Swift validates its generated template. Older readers reject the reserved ARM firmware names. |
 | Which disposable jobs can tests stop? | [Shared Mac helpers](../crates/tests/e2e/tests/macos/lab.rs) check the loaded path and instance before signaling. `just test-macos-helpers` exercises mismatches and cleanup. Local switches compare file identity and cross-node moves compare disk digests. |
 
 ## Remaining checks

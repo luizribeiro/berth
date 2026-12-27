@@ -4,13 +4,13 @@ mod common;
 
 use std::fmt::Write as _;
 
-use berth_backend_qemu::{QemuArgv, QemuFacts, QemuHvfLower, QemuLower};
-use berth_caps::{Cap, Need, PlatformFacts};
-use berth_lower::{Arg, LaunchPlan, Lower, LowerInput, NativePlan, SocketFile, props};
-use berth_spec::{ResolvedForward, ResolvedNic, ResolvedVmSpec};
-use berth_types::{Arch, DeviceSlot, ImageFormat, Mac, MiB, Protocol, Reach, UnixMillis, VmId};
 use common::{QCOW2, bare, facts, lower, name, next_port, volume, with_disk};
 use proptest::prelude::*;
+use roost_backend_qemu::{QemuArgv, QemuFacts, QemuHvfLower, QemuLower};
+use roost_caps::{Cap, Need, PlatformFacts};
+use roost_lower::{Arg, LaunchPlan, Lower, LowerInput, NativePlan, SocketFile, props};
+use roost_spec::{ResolvedForward, ResolvedNic, ResolvedVmSpec};
+use roost_types::{Arch, DeviceSlot, ImageFormat, Mac, MiB, Protocol, Reach, UnixMillis, VmId};
 use uuid::Uuid;
 
 fn arm() -> PlatformFacts<QemuFacts> {
@@ -198,7 +198,7 @@ fn what_the_host_lacks_is_named() {
     assert_eq!(refused(&spec, &facts), [kvm, machine]);
 }
 
-/// In system mode berthd has no access to KVM, and only the launcher does.
+/// In system mode roostd has no access to KVM, and only the launcher does.
 #[test]
 fn a_host_without_usable_cpu_models_only_loses_the_named_ones() {
     // The probe had no KVM, or KVM can provide none of the models in full.
@@ -274,7 +274,7 @@ fn nothing_from_a_spec_can_become_an_option() {
         "a,b",
         "a\"b",
         "123456789012345678901",
-        "berth-seed",
+        "roost-seed",
     ] {
         let serials = &mut spec.identity.disk_serials;
         serials.insert(slot.clone(), serial.into());
@@ -458,7 +458,7 @@ fn hvf_uses_only_inherited_files_and_a_virtio_console() {
     })
     .unwrap()
     .unwrap();
-    assert!(render(&seed).contains("berth-seed"));
+    assert!(render(&seed).contains("roost-seed"));
 }
 
 #[test]
@@ -740,7 +740,7 @@ proptest! {
     #[test]
     fn arm_plans_hold_what_they_claim(mut spec in props::spec(Arch::Aarch64)) {
         spec.nested = false;
-        spec.cpu_model = berth_spec::CpuModel::Host;
+        spec.cpu_model = roost_spec::CpuModel::Host;
         spec.has.remove(&Cap::VmGenId);
         spec.has.remove(&Cap::SmbiosIdentity);
         let facts = arm();

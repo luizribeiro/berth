@@ -36,7 +36,7 @@ case $(age --version) in
 esac
 
 # The final link must stay on one filesystem, even if /tmp is elsewhere.
-tmp=$(mktemp -d -- "${out%/*}/.berth-recovery.XXXXXXXXXX")
+tmp=$(mktemp -d -- "${out%/*}/.roost-recovery.XXXXXXXXXX")
 trap 'trap "" HUP INT TERM; rm -rf -- "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 series=$(dirname -- "$backup")
@@ -59,7 +59,7 @@ check() {
 } > "$tmp/node.der"
 copy "$backup/manifest.json" "$tmp/manifest" 16777216
 copy "$backup/manifest.sig" "$tmp/signature" 1024
-{ printf 'berth/backup/v1\0'; cat "$tmp/manifest"; } > "$tmp/signed"
+{ printf 'roost/backup/v1\0'; cat "$tmp/manifest"; } > "$tmp/signed"
 openssl dgst -sha256 -verify "$tmp/node.der" -keyform DER -signature "$tmp/signature" \
     "$tmp/signed" > "$tmp/verdict" 2>&1 || fail "the original node did not sign this manifest"
 

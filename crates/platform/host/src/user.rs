@@ -1,12 +1,12 @@
 use std::io;
 
 use async_trait::async_trait;
-use berth_hostfx::{
+use roost_hostfx::{
     Executor, HostError, Paths, Programs, Systemctl, UnitManager, daemon_unit, install_units,
     keep_programs, prepare_user, render_units, storage_roots,
 };
-use berth_privd_proto::{HostRefusal, HostRequest, HostResult};
-use berth_types::VmId;
+use roost_privd_proto::{HostRefusal, HostRequest, HostResult};
+use roost_types::VmId;
 use tokio::net::UnixStream;
 
 use crate::{HostEffects, local::Local, peer};
@@ -20,7 +20,7 @@ pub struct UserEffects<U: UnitManager = Systemctl> {
 
 impl UserEffects {
     pub fn new(executor: Executor<Systemctl>) -> Result<Self, HostError> {
-        // Whoever starts berthd in a terminal does not want systemd to start another.
+        // Whoever starts roostd in a terminal does not want systemd to start another.
         let daemon = daemon_unit(executor.paths());
         install(&executor, &Programs::beside_current()?, |unit| {
             unit != daemon
@@ -34,7 +34,7 @@ impl UserEffects {
     }
 }
 
-/// What the VMs of a user need to run without berthd: units, and programs that Nix does not delete.
+/// What the VMs of a user need to run without roostd: units, and programs that Nix does not delete.
 /// Says whether that changed a unit.
 pub(crate) fn install<U: UnitManager>(
     executor: &Executor<U>,
@@ -104,11 +104,11 @@ impl<U: UnitManager + 'static> HostEffects for UserEffects<U> {
 }
 
 #[cfg(target_os = "macos")]
-impl UserEffects<berth_hostfx::Launchd> {
-    pub fn vz(paths: Paths, bundle: berth_hostfx::Bundle) -> Result<Self, HostError> {
+impl UserEffects<roost_hostfx::Launchd> {
+    pub fn vz(paths: Paths, bundle: roost_hostfx::Bundle) -> Result<Self, HostError> {
         bundle.vz()?.check()?;
         let roots = storage_roots(&paths)?;
-        let units = berth_hostfx::Launchd::new(paths.clone())?;
+        let units = roost_hostfx::Launchd::new(paths.clone())?;
         let executor = Executor::new(paths, bundle, units).with_storage_roots(roots);
         Ok(Self {
             local: Local::new(executor),
@@ -120,8 +120,8 @@ impl UserEffects<berth_hostfx::Launchd> {
 #[cfg(all(test, target_os = "macos"))]
 #[test]
 fn portable_archive_tracks_the_pinned_worker_at_use_time() {
-    use berth_hostfx::Bundle;
-    use berth_privd_proto::HostMode;
+    use roost_hostfx::Bundle;
+    use roost_privd_proto::HostMode;
     use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt};
 
     let root = tempfile::tempdir_in("/tmp").unwrap();
@@ -138,8 +138,8 @@ fn portable_archive_tracks_the_pinned_worker_at_use_time() {
     ]);
     let paths = Paths::new(HostMode::User, None, &env).unwrap();
     prepare_user(&paths).unwrap();
-    let proxy = home.join("berth-vmm-proxy");
-    let worker = home.join("berth-archive");
+    let proxy = home.join("roost-vmm-proxy");
+    let worker = home.join("roost-archive");
     let source = home.join("bundle.toml");
     fs::write(&proxy, "").unwrap();
     fs::set_permissions(&proxy, fs::Permissions::from_mode(0o700)).unwrap();
@@ -162,7 +162,7 @@ fn portable_archive_tracks_the_pinned_worker_at_use_time() {
     let daemon = Programs::new(home.join("other"));
     assert!(!host.has_backup_helpers(&daemon));
     fs::create_dir(daemon.directory()).unwrap();
-    let key_helper = daemon.path("berth-archive");
+    let key_helper = daemon.path("roost-archive");
     fs::copy(&worker, &key_helper).unwrap();
     assert!(host.has_backup_helpers(&daemon));
     fs::set_permissions(&key_helper, fs::Permissions::from_mode(0o600)).unwrap();

@@ -1,9 +1,9 @@
 //! Which systems the appliance may start, whoever hands them over.
 
 use anyhow::{Context as _, bail};
-use berth_auth::{PublicKey, Signed, VerifyError};
-use berth_fleet_core::{Sources, SystemRelease};
-use berth_types::{NodeId, UnixMillis};
+use roost_auth::{PublicKey, Signed, VerifyError};
+use roost_fleet_core::{Sources, SystemRelease};
+use roost_types::{NodeId, UnixMillis};
 
 pub const MAX_LEN: u64 = 16 << 10;
 
@@ -102,10 +102,10 @@ pub fn for_shell(release: &SystemRelease) -> String {
 
 #[cfg(test)]
 mod tests {
-    use berth_auth::{Signer as _, SoftwareKey};
-    use berth_fleet_core::SystemBuild;
-    use berth_types::{Arch, Sha256};
     use proptest::prelude::*;
+    use roost_auth::{Signer as _, SoftwareKey};
+    use roost_fleet_core::SystemBuild;
+    use roost_types::{Arch, Sha256};
 
     use super::*;
 
@@ -125,7 +125,7 @@ mod tests {
                 tree_size: 4096,
                 store_size: 8192,
                 root_hash: Sha256::of(b"store"),
-                sources: [("berth".to_owned(), UnixMillis(4))].into(),
+                sources: [("roost".to_owned(), UnixMillis(4))].into(),
             },
             older_on: None,
             signed_at: UnixMillis(signed_at),
@@ -140,7 +140,7 @@ mod tests {
         Known {
             keys,
             newest,
-            sources: r#"{"berth":4}"#,
+            sources: r#"{"roost":4}"#,
             node: "",
             arch: "x86_64",
             now: UnixMillis(10),
@@ -188,10 +188,10 @@ mod tests {
             };
             verify(&sign(release, 1), known).map_err(|error| format!("{error:#}"))
         };
-        let newer = r#"{"berth":5}"#;
-        assert_eq!(take(&release(5), r#"{"berth":4}"#, ""), Ok(release(5)));
+        let newer = r#"{"roost":5}"#;
+        assert_eq!(take(&release(5), r#"{"roost":4}"#, ""), Ok(release(5)));
         let refused = take(&release(5), newer, "").unwrap_err();
-        assert!(refused.contains("an older berth"), "{refused}");
+        assert!(refused.contains("an older roost"), "{refused}");
         assert!(refused.contains("--older"), "{refused}");
         let refused = take(&release(5), r#"{"mine":1}"#, "").unwrap_err();
         assert!(
@@ -208,7 +208,7 @@ mod tests {
         assert_eq!(take(&asked, newer, &format!("{own}\n")), Ok(asked.clone()));
         // Otherwise it would do on every node that is installed later.
         let other = NodeId::new([2; 16]).to_string();
-        let refused = take(&asked, r#"{"berth":1}"#, &other).unwrap_err();
+        let refused = take(&asked, r#"{"roost":1}"#, &other).unwrap_err();
         assert!(refused.contains("only the node"), "{refused}");
         let refused = take(&asked, newer, "").unwrap_err();
         assert!(refused.contains("does not know its id"), "{refused}");

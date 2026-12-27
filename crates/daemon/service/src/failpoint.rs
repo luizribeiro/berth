@@ -1,4 +1,4 @@
-//! Named steps at which a test can stop or kill berthd. Without the feature `failpoints` they
+//! Named steps at which a test can stop or kill roostd. Without the feature `failpoints` they
 //! compile to nothing.
 
 /// Every step that [`crate::failpoint!`] may name.
@@ -41,7 +41,7 @@ pub const fn known(name: &'static str) -> &'static str {
         }
         i += 1;
     }
-    panic!("not in berth_service::failpoint::NAMES")
+    panic!("not in roost_service::failpoint::NAMES")
 }
 
 const fn same(a: &[u8], b: &[u8]) -> bool {
@@ -143,9 +143,9 @@ mod active {
         }
     }
 
-    /// Reads `BERTH_FAILPOINTS`. berthd calls this once, before it starts its services.
+    /// Reads `ROOST_FAILPOINTS`. roostd calls this once, before it starts its services.
     pub fn install(state: &Path) -> Result<(), String> {
-        let spec = std::env::var("BERTH_FAILPOINTS").unwrap_or_default();
+        let spec = std::env::var("ROOST_FAILPOINTS").unwrap_or_default();
         let failpoints = Failpoints::parse(&spec, state)?;
         INSTALLED
             .set(failpoints)
@@ -158,7 +158,7 @@ mod active {
             && let Err(error) = failpoints.reached(name).await
         {
             // A test that asked for a pause must not go on as if it had one.
-            eprintln!("berthd: fail point {name}: {error}");
+            eprintln!("roostd: fail point {name}: {error}");
             process::abort();
         }
     }

@@ -1,11 +1,11 @@
-use berth_agent_proto::{
+use roost_agent_proto::{
     AGENT_CONTROL_PORT, AGENT_STREAM_PORT, AgentError, AgentErrorCode, AgentHello, ApiKey, Frame,
     FrameDecoder, FrameKind, FromAgent, MAX_FRAME, StreamAnswer, StreamControl, StreamOpen,
     ToAgent, encode, encode_message,
 };
-use berth_host::ctl::CtlStream;
-use berth_types::{ExecRequest, GuestReport, MiB, PtySize};
-use berth_vmm_proto::{
+use roost_host::ctl::CtlStream;
+use roost_types::{ExecRequest, GuestReport, MiB, PtySize};
+use roost_vmm_proto::{
     Ack, AgentCommand, AgentEvent, AgentRefusal, BackendError, ErrorKind, ExecDecoder, ExecFrame,
     Hint, MAX_AGENT_TEXT, StreamKind, VmmCommand, encode_exec,
 };
@@ -189,11 +189,11 @@ async fn process_names_are_bounded_and_a_guest_can_decline_the_request() {
             let mut name = String::from("\u{1b}hello");
             name.push_str(&"x".repeat(300));
             guest
-                .say(&FromAgent::Processes(berth_types::ProcessSnapshot {
+                .say(&FromAgent::Processes(roost_types::ProcessSnapshot {
                     boot_id: "boot".into(),
                     uptime_ms: 5200,
                     truncated: false,
-                    processes: vec![berth_types::GuestProcess {
+                    processes: vec![roost_types::GuestProcess {
                         pid: 2,
                         ppid: 1,
                         uid: 0,
@@ -270,9 +270,9 @@ async fn the_agent_is_asked_and_its_answers_are_cleaned() {
     .await;
 }
 
-/// The stop ladder asks the agent also when berthd is down.
+/// The stop ladder asks the agent also when roostd is down.
 #[tokio::test]
-async fn berth_vmctl_reaches_the_agent_alone() {
+async fn roost_vmctl_reaches_the_agent_alone() {
     local(async {
         let mut scene = Scene::new().await;
         let mut guest = scene.agent().await;
@@ -502,7 +502,7 @@ async fn a_command_runs_in_the_guest() {
 }
 
 #[tokio::test]
-async fn berthd_hanging_up_ends_the_command() {
+async fn roostd_hanging_up_ends_the_command() {
     local(async {
         let mut scene = Scene::new().await;
         let (exec, mut guest) = open_exec(&mut scene).await;

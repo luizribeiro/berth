@@ -41,7 +41,7 @@ The CLI infers qcow2 from `.qcow2` and raw from `.raw` or `.iso`. For other file
 
 When you create a VM with `--image debian-13`, Roost records the digest behind that name. To pin a version yourself, use `--image sha256:DIGEST`, replacing `DIGEST` with all 64 characters from `spec.sha256`.
 
-For a trial upgrade, import or pull the new release under a separate name and check that it boots. To update a name you manage, repeat the import or pull with that name and the new file or URL and digest. Check that the new version is ready. Future VMs using the name get the new contents. Existing disks keep their old base.
+To test a changed image, import or pull it under a separate name and check that it boots. To change a name you manage, repeat the import or pull with that name and the new file or URL and digest. Check that the image is ready. Future VMs using the name get the new contents. Existing disks keep their old base.
 
 ## Convert and export an image
 

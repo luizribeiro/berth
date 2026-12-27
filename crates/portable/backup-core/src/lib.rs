@@ -1,6 +1,6 @@
 //! What lies in a backup store, and nothing that reads or writes files.
 //!
-//! Every later version of berth reads what this one wrote, and so does `restore.sh` without berth.
+//! Every later version of roost reads what this one wrote, and so does `restore.sh` without roost.
 //! Readers pass over fields that they do not know. Whatever a reader of today would misunderstand
 //! needs another [`FORMAT`].
 

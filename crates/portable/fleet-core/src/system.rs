@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-use berth_auth::SignedPayload;
-use berth_types::{Arch, NodeId, ParseError, Sha256, UnixMillis};
+use roost_auth::SignedPayload;
+use roost_types::{Arch, NodeId, ParseError, Sha256, UnixMillis};
 use serde::{Deserialize, Serialize};
 
 /// A system for the appliance, as its build describes it. Its file holds the kernel image, the hash
@@ -24,7 +24,7 @@ pub struct SystemBuild {
     pub sources: Sources,
 }
 
-/// Such as `berth` and `nixpkgs`.
+/// Such as `roost` and `nixpkgs`.
 pub type Sources = BTreeMap<String, UnixMillis>;
 
 const MAX_SOURCES: usize = 16;
@@ -85,7 +85,7 @@ pub struct SystemRelease {
 }
 
 impl SignedPayload for SystemRelease {
-    const DOMAIN: &'static str = "berth/system/v2";
+    const DOMAIN: &'static str = "roost/system/v2";
     const MAX_LEN: usize = 4 << 10;
 }
 
@@ -103,7 +103,7 @@ mod tests {
             tree_size: 4096,
             store_size: 8192,
             root_hash: digest,
-            sources: sources(&[("berth", 5), ("nixpkgs", 5)]),
+            sources: sources(&[("roost", 5), ("nixpkgs", 5)]),
         }
     }
 
@@ -116,12 +116,12 @@ mod tests {
     #[test]
     fn one_older_source_makes_a_system_older() {
         for (running, older) in [
-            (sources(&[("berth", 5), ("nixpkgs", 5)]), None),
-            (sources(&[("berth", 4)]), None),
+            (sources(&[("roost", 5), ("nixpkgs", 5)]), None),
+            (sources(&[("roost", 4)]), None),
             (sources(&[]), None),
-            (sources(&[("berth", 6), ("nixpkgs", 1)]), Some("berth")),
-            (sources(&[("berth", 1), ("nixpkgs", 6)]), Some("nixpkgs")),
-            (sources(&[("berth", 5), ("own", 1)]), Some("own")),
+            (sources(&[("roost", 6), ("nixpkgs", 1)]), Some("roost")),
+            (sources(&[("roost", 1), ("nixpkgs", 6)]), Some("nixpkgs")),
+            (sources(&[("roost", 5), ("own", 1)]), Some("own")),
         ] {
             assert_eq!(build("0.1.0").older_source(&running), older, "{running:?}");
         }

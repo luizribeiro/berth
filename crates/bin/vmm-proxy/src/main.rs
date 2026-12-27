@@ -4,14 +4,14 @@ use std::io::IsTerminal;
 mod probe;
 
 use anyhow::Context;
-use berth_hostfx::{Paths, ProcessEnv};
-use berth_types::VmId;
+use roost_hostfx::{Paths, ProcessEnv};
+use roost_types::VmId;
 use tokio::{
     signal::unix::{SignalKind, signal},
     sync::watch,
 };
 
-/// Usage: `berth-vmm-proxy <vm>`. The environment says where the VM's files are, as for berthd.
+/// Usage: `roost-vmm-proxy <vm>`. The environment says where the VM's files are, as for roostd.
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
@@ -34,7 +34,7 @@ fn main() -> anyhow::Result<()> {
     let paths = Paths::from_env(&ProcessEnv)?;
     #[cfg(target_os = "macos")]
     if backend.as_deref() == Some("hvf-exec") {
-        return berth_vmm_proxy::hvf::exec(&paths, vm, args);
+        return roost_vmm_proxy::hvf::exec(&paths, vm, args);
     }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -42,8 +42,8 @@ fn main() -> anyhow::Result<()> {
     runtime.block_on(async {
         #[cfg(target_os = "macos")]
         match backend.as_deref() {
-            Some("vz") => return berth_vmm_proxy::vz::run(paths, vm).await,
-            Some("hvf") => return berth_vmm_proxy::hvf::run(paths, vm).await,
+            Some("vz") => return roost_vmm_proxy::vz::run(paths, vm).await,
+            Some("hvf") => return roost_vmm_proxy::hvf::run(paths, vm).await,
             _ => {}
         }
         let (stop, stopped) = watch::channel(false);
@@ -52,7 +52,7 @@ fn main() -> anyhow::Result<()> {
             terminate.recv().await;
             stop.send_replace(true);
         });
-        berth_vmm_proxy::serve(paths, vm, stopped, || {
+        roost_vmm_proxy::serve(paths, vm, stopped, || {
             if let Err(error) = sd_notify::notify(&[sd_notify::NotifyState::Ready]) {
                 tracing::warn!(%error, "cannot tell systemd that the proxy is ready");
             }

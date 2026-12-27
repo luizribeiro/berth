@@ -1,7 +1,7 @@
-use berth_api::{Problem, ProblemCode};
-use berth_auth::SignError;
-use berth_transport::{DialError, StreamError, UpgradeError};
-use berth_types::{NodeId, VmId};
+use roost_api::{Problem, ProblemCode};
+use roost_auth::SignError;
+use roost_transport::{DialError, StreamError, UpgradeError};
+use roost_types::{NodeId, VmId};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {

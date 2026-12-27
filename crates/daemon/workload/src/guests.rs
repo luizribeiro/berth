@@ -9,13 +9,13 @@ use std::{
 };
 
 use async_trait::async_trait;
-use berth_auth::{
+use roost_auth::{
     AccessRequest, AuthContext, GrantEntry, GuestExposure, OwnerLink, PolicyKind, Principal,
     PrivilegeSet, Target, WorkloadId, authorize, grant_of,
 };
-use berth_transport::{BoxIo, Incoming, Listener};
-use berth_types::{Millis, NodeId, UniqueName, VmId};
-use berth_vmm_proto::{BudgetMeter, GuestBudget, GuestRefusal};
+use roost_transport::{BoxIo, Incoming, Listener};
+use roost_types::{Millis, NodeId, UniqueName, VmId};
+use roost_vmm_proto::{BudgetMeter, GuestBudget, GuestRefusal};
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     sync::{Mutex as AsyncMutex, mpsc},
@@ -38,7 +38,7 @@ const BUDGET: GuestBudget = GuestBudget {
     concurrent: u32::MAX,
 };
 
-/// Hands what guests opened to berthd, which serves it like any other listener.
+/// Hands what guests opened to roostd, which serves it like any other listener.
 pub struct GuestListener {
     incoming: AsyncMutex<mpsc::Receiver<Incoming>>,
 }
@@ -264,7 +264,7 @@ pub fn guest_of(target: Target, me: NodeId) -> Option<WorkloadId> {
 
 #[cfg(test)]
 mod tests {
-    use berth_types::UnixMillis;
+    use roost_types::UnixMillis;
     use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
 
     use super::*;

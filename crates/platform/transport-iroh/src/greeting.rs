@@ -4,10 +4,10 @@
 
 use std::{io, time::Duration};
 
-use berth_auth::{Signed, SignedPayload};
-use berth_fleet_core::{Admitted, HelloAudience, PeerHello};
-use berth_transport::{DialError, PeerAdmission, Visit};
 use iroh::endpoint::Connection;
+use roost_auth::{Signed, SignedPayload};
+use roost_fleet_core::{Admitted, HelloAudience, PeerHello};
+use roost_transport::{DialError, PeerAdmission, Visit};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     time::timeout,
@@ -42,7 +42,7 @@ pub(crate) async fn introduce(
     match exchange.await {
         Ok(WELCOME) => Ok(()),
         Ok(other) => Err(DialError::Unreachable(format!(
-            "it answered the greeting with {other}; does it run another version of berth?"
+            "it answered the greeting with {other}; does it run another version of roost?"
         ))),
         Err(error) => Err(match connection.close_reason() {
             Some(reason) => crate::dial::closed(&reason),
@@ -73,7 +73,7 @@ pub(crate) async fn receive(
                     .map_err(|e| e.to_string())?;
                 decide(&bytes, &key, me, admission)?
             }
-            _ => return Err("this is not a greeting of berth".into()),
+            _ => return Err("this is not a greeting of roost".into()),
         };
         send.write_u8(WELCOME).await.map_err(|e| e.to_string())?;
         Ok(visit)

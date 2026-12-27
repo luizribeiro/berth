@@ -1,16 +1,16 @@
 [
   {
-    "title": "berth/key-binding/v3 full",
+    "title": "roost/key-binding/v3 full",
     "value": {
-      "digest": "bcd9564672ecf77e22aa3b20a08f3abda743fbfc80ef9c27ac7150521fcadf5c",
-      "signed": "exAHBwcHBwcHBwcHBwcHBwcHDGFsaWNlLWxhcHRvcCEDpHcISAFK8kOEpIRHE4CI8zC-I-aiVAlTnFRSe6aqbOAABWFsaWNlEAgICAgICAgICAgICAgICAgBAQZ2aWV3ZXIQAAAAAAAAAAAAAAAAAAAAAAGAiXoAAYCJeiEDnTRqq-FGbbUAZ0muUlH3WRKiM2tQIlQPKfHb3JjqMjZAyoK0INdakgly4yddHNZIl0_JprknnpeLpuAOQhXu_40D66X87Y_g3DqqAqCHapmC_SkwFZzcWA9_axG_mAkrAw"
+      "digest": "02c7ba3eb5037fb1577989f601d5142aae9ccc1eca1c27086b40359007e38e2b",
+      "signed": "exAHBwcHBwcHBwcHBwcHBwcHDGFsaWNlLWxhcHRvcCEDpHcISAFK8kOEpIRHE4CI8zC-I-aiVAlTnFRSe6aqbOAABWFsaWNlEAgICAgICAgICAgICAgICAgBAQZ2aWV3ZXIQAAAAAAAAAAAAAAAAAAAAAAGAiXoAAYCJeiEDnTRqq-FGbbUAZ0muUlH3WRKiM2tQIlQPKfHb3JjqMjZAb2EzkjRjNYqIjaHPot3gk-JLYTGe8HDBd8BKC_nPACNasFPMmG3L-Csr58to1KTzP1Tro_85KovZtyw9nOoSgA"
     }
   },
   {
-    "title": "berth/key-binding/v3 empty",
+    "title": "roost/key-binding/v3 empty",
     "value": {
-      "digest": "dc854682234293a21593573e5168d55ff57b98ba8623b0b6ae14c01e8e297f8f",
-      "signed": "UxAHBwcHBwcHBwcHBwcHBwcHAmNpIQPykBKe6N4a5laWm0jB44PpPNRX8kaRztpHzUxngMQykgEFYWxpY2UQCAgICAgICAgICAgICAgICAAAAAAAIQOdNGqr4UZttQBnSa5SUfdZEqIza1AiVA8p8dvcmOoyNkCKMOlzQr7kVueHkzAe3zTJmXPYoBR64OL7vjMYMAykxW6NHxxY2zMiRtKbrWYVumH7aMmtTy9ImVYWN_Aintqj"
+      "digest": "0c9455748e9a4ae6a67b110684b6730c02406eb7cf03ce7e079d7aa8fa37fcf0",
+      "signed": "UxAHBwcHBwcHBwcHBwcHBwcHAmNpIQPykBKe6N4a5laWm0jB44PpPNRX8kaRztpHzUxngMQykgEFYWxpY2UQCAgICAgICAgICAgICAgICAAAAAAAIQOdNGqr4UZttQBnSa5SUfdZEqIza1AiVA8p8dvcmOoyNkBYfHm17Buo230jlRtXs2UAX3vtg_Zah_4hkiUBRXwlkwRT1E2dFYyAq4G8_uivAJq373g7HuotzPPT6d4TimRy"
     }
   }
 ]

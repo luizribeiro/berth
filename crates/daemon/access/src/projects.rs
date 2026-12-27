@@ -4,14 +4,14 @@
 use std::collections::BTreeSet;
 
 use async_trait::async_trait;
-use berth_api::{AskProject, Problem, ProblemCode, ProjectContents, ProjectStep, Volume};
-use berth_auth::{Permit, PolicyKind, Principal};
-use berth_fleet_core::Roster;
-use berth_service::{
+use roost_api::{AskProject, Problem, ProblemCode, ProjectContents, ProjectStep, Volume};
+use roost_auth::{Permit, PolicyKind, Principal};
+use roost_fleet_core::Roster;
+use roost_service::{
     Deps,
     projects::{CLOSED_FOR, close_project, project_named, unknown},
 };
-use berth_types::{Millis, Name, NodeId, UniqueName, UnixMillis};
+use roost_types::{Millis, Name, NodeId, UniqueName, UnixMillis};
 
 use crate::Access;
 
@@ -22,7 +22,7 @@ pub trait Holdings: Send + Sync {
     async fn volumes(&self, project: &UniqueName) -> Result<u64, Problem>;
 }
 
-/// The services of this berthd.
+/// The services of this roostd.
 pub struct Services(pub Deps);
 
 #[async_trait]
@@ -246,9 +246,9 @@ impl Access {
 
 #[cfg(test)]
 mod tests {
-    use berth_auth::{PolicyKind, PolicySpec, Privilege, ProjectSpec, Target};
-    use berth_fleet_core::RosterOp;
-    use berth_service::{
+    use roost_auth::{PolicyKind, PolicySpec, Privilege, ProjectSpec, Target};
+    use roost_fleet_core::RosterOp;
+    use roost_service::{
         AccessService as _, FleetService as _, PolicyVerb, WriteOptions, projects::check_project,
     };
 
@@ -270,7 +270,7 @@ mod tests {
         /// Why nothing new may come into `lab` on this node.
         async fn refuses(&self) -> Option<ProblemCode> {
             let (roster, now) = (self.roster(), self.access.deps.clock.now());
-            let check = move |tx: &berth_store::Tx<'_>| {
+            let check = move |tx: &roost_store::Tx<'_>| {
                 let lab = project_named(roster.policy(), &name("lab"))?;
                 check_project(tx, roster.policy(), &lab, now)
             };

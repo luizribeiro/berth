@@ -13,13 +13,13 @@ use std::{
 };
 
 use anyhow::{Context, bail, ensure};
-use berth_backend_qemu::{QemuTranslate, QmpCodec, QmpIn, QmpOut};
-use berth_lower::SocketFile;
-use berth_translate::{
+use roost_backend_qemu::{QemuTranslate, QmpCodec, QmpIn, QmpOut};
+use roost_lower::SocketFile;
+use roost_translate::{
     ChannelId, Codec, FdToken, Happening, StreamRecipe, Vmm, campaign::Simulation, transcript::Line,
 };
-use berth_types::{Millis, VmId};
-use berth_vmm_proto::{
+use roost_types::{Millis, VmId};
+use roost_vmm_proto::{
     BackendError, CloseReason, ExitInfo,
     model::{FaultClass, GuestAction},
 };

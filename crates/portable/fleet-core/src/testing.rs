@@ -2,12 +2,12 @@
 
 use std::{collections::BTreeMap, sync::OnceLock};
 
-use berth_auth::{
+use roost_auth::{
     Creator, DeviceSpec, OwnerChain, PolicyKind, PolicyObject, PolicySpec, PublicKey, Signed,
     SignedPayload, Signer as _, SoftwareKey, TokenSpec, UserSpec,
 };
-use berth_caps::{Cap, Limits, Offer};
-use berth_types::{
+use roost_caps::{Cap, Limits, Offer};
+use roost_types::{
     Arch, Blake3, Epoch, FleetId, GiB, Labels, MiB, Name, NodeId, ObjectId, ReservationId,
     UniqueName, UnixMillis, VmId,
 };

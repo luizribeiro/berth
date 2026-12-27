@@ -1,8 +1,8 @@
 use std::{path::PathBuf, sync::Arc};
 
-use berth_auth::{Creator, OwnerChain, Signer as _};
-use berth_store::Store;
-use berth_types::{ObjectId, UniqueName};
+use roost_auth::{Creator, OwnerChain, Signer as _};
+use roost_store::Store;
+use roost_types::{ObjectId, UniqueName};
 
 use super::*;
 use crate::{
@@ -211,7 +211,7 @@ async fn a_portable_move_cannot_resume_with_a_different_backend() {
     assert!(old.get("switch_backend").is_none());
     assert_eq!(serde_json::from_value::<Move>(old).unwrap(), strict);
     let mut plan = strict.clone();
-    plan.switch_backend = Some(berth_api::SwitchBackend {
+    plan.switch_backend = Some(roost_api::SwitchBackend {
         to: "vz".parse().unwrap(),
         reset_efi: false,
     });

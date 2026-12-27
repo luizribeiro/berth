@@ -57,17 +57,16 @@ packages use the [ferrum verification procedure](experiments/macos-lab.md#check-
 
 Use a disposable login account with no existing default node or saved
 fleet context. This package check starts no guest. It leaves the new
-node’s persistent state in `~/.local/state/berth/default`.
+node’s persistent state in `~/.local/state/roost/default`.
 
 ```sh
 (
   set -eu
   export PATH="$base/client/bin:$base/node/bin:$PATH"
   unset ROOST_CONTEXT ROOST_INSTANCE ROOST_BUNDLE ROOST_NODE_CONFIG ROOST_RELAY_ONLY
-  unset BERTH_CONTEXT BERTH_INSTANCE BERTH_BUNDLE BERTH_NODE_CONFIG BERTH_RELAY_ONLY
   unset XDG_RUNTIME_DIR XDG_STATE_HOME
   export XDG_CONFIG_HOME="$base/check-config"
-  state="$HOME/.local/state/berth/default"
+  state="$HOME/.local/state/roost/default"
   if [ -e "$state" ] || [ -L "$state" ]; then
     echo "Use a disposable login without an existing default instance" >&2
     exit 1
@@ -84,8 +83,7 @@ context, `roost --instance default node capabilities` and
 `roostop --instance default --once` select the local default instance.
 The daemon puts sockets in a private directory under `/tmp`.
 Explicit `XDG_RUNTIME_DIR`, `XDG_STATE_HOME` and `ROOST_BUNDLE` settings
-take precedence. Keep the original settings when upgrading an existing
-instance. Direct Linux boot and QEMU/HVF still require a custom bundle.
+take precedence. Direct Linux boot and QEMU/HVF still require a custom bundle.
 
 ## Boot a disposable guest
 
@@ -99,7 +97,6 @@ Only the attached blank data disk persists across boots.
 ```sh
 : "${kernel:?Set kernel to the ARM64 Image}" "${busybox:?Set busybox to static ARM64 BusyBox}"
 unset ROOST_CONTEXT ROOST_RELAY_ONLY ROOST_NODE_CONFIG ROOST_GUEST_AGENT
-unset BERTH_CONTEXT BERTH_RELAY_ONLY BERTH_NODE_CONFIG BERTH_GUEST_AGENT
 node=$(readlink "$base/node")
 export PATH="$base/client/bin:$node/bin:$PATH"
 scripts/macos/fixtures/initrd "$busybox" "$base/initrd"
@@ -121,12 +118,11 @@ in place could change what an existing VM boots.
 
 For a debug build from the [guest lab](experiments/macos-lab.md#build-a-user-node),
 keep that bundle, set `base=$(mktemp -d /tmp/br.XXXXXXXX)` and put
-`$BERTH_BIN_DIR` first on PATH. Otherwise continue with the installed
+`$ROOST_BIN_DIR` first on PATH. Otherwise continue with the installed
 packages above. Use this instance only for the disposable experiment.
 
 ```sh
 unset ROOST_CONTEXT ROOST_RELAY_ONLY ROOST_NODE_CONFIG
-unset BERTH_CONTEXT BERTH_RELAY_ONLY BERTH_NODE_CONFIG
 export ROOST_INSTANCE=lab XDG_STATE_HOME="$base/state"
 export XDG_RUNTIME_DIR="$base/run" XDG_CONFIG_HOME="$base/config"
 roostd user up --backend vz
@@ -182,7 +178,7 @@ roostd user status
 Use `roostd user down --stop-vms` to stop all VMs in this instance too.
 Mac user mode has no `--purge`. Check the printed status and keep the
 instance directory if troubleshooting. Under
-`$XDG_STATE_HOME/berth/$ROOST_INSTANCE`, look for `node.log` and
+`$XDG_STATE_HOME/roost/$ROOST_INSTANCE`, look for `node.log` and
 `vm/<id>/runner.log`. For foreground diagnostics with the daemon down,
 use `roostd --backend vz`.
 

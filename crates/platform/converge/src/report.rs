@@ -1,8 +1,8 @@
 use std::fmt;
 
-use berth_api::Problem;
-use berth_client::ClientError;
-use berth_types::{Labels, Name};
+use roost_api::Problem;
+use roost_client::ClientError;
+use roost_types::{Labels, Name};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -96,7 +96,7 @@ impl fmt::Display for Report {
 
 /// What went wrong with one object. The others may still work, so nothing here ends the run.
 pub(crate) fn problem(error: ClientError) -> Problem {
-    use berth_api::ProblemCode::{Internal, OutcomeUnknown, Timeout, Unavailable, Unreachable};
+    use roost_api::ProblemCode::{Internal, OutcomeUnknown, Timeout, Unavailable, Unreachable};
 
     let code = match error {
         ClientError::Api(problem) => return *problem,
@@ -145,7 +145,7 @@ pub(crate) fn differences(before: &Value, after: &Value) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use berth_api::ProblemCode;
+    use roost_api::ProblemCode;
 
     use super::*;
 

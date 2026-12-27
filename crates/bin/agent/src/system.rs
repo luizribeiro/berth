@@ -1,6 +1,6 @@
 use std::{io, os::unix::process::ExitStatusExt, path::Path, time::Duration};
 
-use berth_agent_proto::{AgentError, AgentErrorCode};
+use roost_agent_proto::{AgentError, AgentErrorCode};
 use rustix::process::Signal;
 use tokio::{
     process::Command,

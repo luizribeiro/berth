@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use berth_types::{
+use roost_types::{
     Arch, GiB, ImageFormat, Name, NodeId, Sha256, StorageCapability, UnixMillis, VmId, VolumeId,
 };
 use schemars::JsonSchema;
@@ -105,7 +105,7 @@ pub struct StoragePoolStatus {
     /// Pool operations known to be supported. Older nodes omit this field.
     #[serde(
         default,
-        deserialize_with = "berth_caps::known",
+        deserialize_with = "roost_caps::known",
         skip_serializing_if = "BTreeSet::is_empty"
     )]
     pub capabilities: BTreeSet<StorageCapability>,

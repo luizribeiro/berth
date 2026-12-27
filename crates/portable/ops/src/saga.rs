@@ -1,11 +1,11 @@
-use berth_api::{OpKind, Problem, ProblemCode};
-use berth_fleet_core::ImageFacts;
-use berth_privd_proto::{
+use roost_api::{OpKind, Problem, ProblemCode};
+use roost_fleet_core::ImageFacts;
+use roost_privd_proto::{
     HostRefusal, HostRequest, HostResult, RefusalKind, RenderedLaunch, VolumeOp,
 };
-use berth_spec::ImageRef;
-use berth_types::Millis;
-use berth_vmm_proto::{Ack, AgentRefusal, BackendError, ErrorKind, VmmCommand, VmmEvent};
+use roost_spec::ImageRef;
+use roost_types::Millis;
+use roost_vmm_proto::{Ack, AgentRefusal, BackendError, ErrorKind, VmmCommand, VmmEvent};
 use serde::{Deserialize, Serialize};
 
 /// What the caller must do. Each is answered by the [`SagaIn`] named with it.
@@ -88,7 +88,7 @@ pub trait Saga: Send {
     fn step(&mut self, now: Millis, input: SagaIn) -> Vec<Effect>;
 }
 
-/// What to tell a user when the host refuses something that berthd asked for.
+/// What to tell a user when the host refuses something that roostd asked for.
 pub fn host_problem(refusal: HostRefusal) -> Problem {
     let code = match refusal.kind {
         RefusalKind::Unsupported => ProblemCode::Unsupported,

@@ -11,7 +11,7 @@ const QUIET: &str = "iroh_relay=error";
 
 /// Forwards encrypted packets between the members of a fleet.
 ///
-/// berthd starts it and writes its files. It holds no key and never asks berthd anything.
+/// roostd starts it and writes its files. It holds no key and never asks roostd anything.
 #[derive(Parser)]
 #[command(name = "roost-relay", bin_name = "roost-relay", version)]
 struct Args {
@@ -69,5 +69,5 @@ async fn run(args: Args) -> anyhow::Result<()> {
             tracing::warn!(%error, "cannot tell systemd that the relay is ready");
         }
     };
-    berth_relay::run(&args.config, ready, shutdown).await
+    roost_relay::run(&args.config, ready, shutdown).await
 }

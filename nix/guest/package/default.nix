@@ -13,25 +13,25 @@
   version,
 }:
 let
-  maintainer = "berth <https://github.com/luizribeiro/berth>";
+  maintainer = "roost <https://github.com/luizribeiro/roost>";
 
   # Nix has no octal numbers.
   executable.mode = 493;
   readable.mode = 420;
 
   unit = {
-    src = ./berth-agent.service;
-    dst = "/usr/lib/systemd/system/berth-agent.service";
+    src = ./roost-agent.service;
+    dst = "/usr/lib/systemd/system/roost-agent.service";
     file_info = readable;
   };
   initScript = {
-    src = ./berth-agent.initd;
-    dst = "/etc/init.d/berth-agent";
+    src = ./roost-agent.initd;
+    dst = "/etc/init.d/roost-agent";
     file_info = executable;
   };
   needrestart = {
     src = ./needrestart.conf;
-    dst = "/etc/needrestart/conf.d/berth-agent.conf";
+    dst = "/etc/needrestart/conf.d/roost-agent.conf";
     type = "config";
     file_info = readable;
   };
@@ -81,13 +81,13 @@ let
       # apart.
       scripts = {
         preinstall = script ''
-          [ "$1" != install ] || : >/run/berth-agent.new
+          [ "$1" != install ] || : >/run/roost-agent.new
           add_group
         '';
         postinstall = script ''
           [ "$1" = configure ] || exit 0
-          if [ -z "$2" ] || [ -e /run/berth-agent.new ]; then installed; else updated; fi
-          rm -f /run/berth-agent.new
+          if [ -z "$2" ] || [ -e /run/roost-agent.new ]; then installed; else updated; fi
+          rm -f /run/roost-agent.new
         '';
         preremove = script ''[ "$1" != remove ] || removing'';
         postremove = script ''[ "$1" != remove ] || removed'';
@@ -122,7 +122,7 @@ let
   description =
     format:
     {
-      name = "berth-agent";
+      name = "roost-agent";
       platform = "linux";
       arch =
         {
@@ -132,19 +132,19 @@ let
         .${arch};
       inherit version;
       inherit maintainer;
-      homepage = "https://github.com/luizribeiro/berth";
+      homepage = "https://github.com/luizribeiro/roost";
       license = "MIT OR Apache-2.0";
       section = "admin";
       description = "Roost guest agent for shutdown, commands and ports";
       contents = [
         {
-          src = lib.getExe' agent "berth-agent";
-          dst = "/usr/bin/berth-agent";
+          src = lib.getExe' agent "roost-agent";
+          dst = "/usr/bin/roost-agent";
           file_info = executable;
         }
         {
           src = ../../../crates/bin/agent/agent.toml;
-          dst = "/etc/berth/agent.toml";
+          dst = "/etc/roost/agent.toml";
           type = "config|noreplace";
           file_info = readable;
         }
@@ -154,7 +154,7 @@ let
         map
           (name: {
             src = ../../.. + "/${name}";
-            dst = "/usr/share/licenses/berth-agent/${name}";
+            dst = "/usr/share/licenses/roost-agent/${name}";
             file_info = readable;
           })
           [
@@ -164,7 +164,7 @@ let
     }
     // removeAttrs format [ "files" ];
 in
-runCommand "berth-agent-packages-${arch}-${version}"
+runCommand "roost-agent-packages-${arch}-${version}"
   {
     nativeBuildInputs = [ nfpm ] ++ lib.optional (candidate != null) zstd;
     passthru = { inherit agent; };
@@ -175,13 +175,13 @@ runCommand "berth-agent-packages-${arch}-${version}"
       lib.mapAttrsToList (packager: format: ''
         nfpm package --packager ${packager} \
           --config ${writeText "${packager}.json" (builtins.toJSON (description format))} \
-          --target $out/berth-agent-${arch}.${extensions.${packager} or packager}
+          --target $out/roost-agent-${arch}.${extensions.${packager} or packager}
       '') formats
     )}
     ${lib.optionalString (candidate != null) ''
-      tar --zstd -xOf "$out/berth-agent-${arch}.pkg.tar.zst" .PKGINFO |
+      tar --zstd -xOf "$out/roost-agent-${arch}.pkg.tar.zst" .PKGINFO |
         grep -Fx 'pkgver = ${formats.archlinux.version}-1'
-      tar --warning=no-unknown-keyword -xzOf "$out/berth-agent-${arch}.apk" .PKGINFO |
+      tar --warning=no-unknown-keyword -xzOf "$out/roost-agent-${arch}.apk" .PKGINFO |
         grep -Fx 'pkgver = ${formats.apk.version}'
     ''}
   ''

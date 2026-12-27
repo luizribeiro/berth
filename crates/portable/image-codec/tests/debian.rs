@@ -7,8 +7,8 @@ use std::{
     os::unix::fs::FileExt,
 };
 
-use berth_image_codec::{ReadAt, expand_qcow2, inspect};
-use berth_types::{ImageFormat, Sha256};
+use roost_image_codec::{ReadAt, expand_qcow2, inspect};
+use roost_types::{ImageFormat, Sha256};
 use sha2::Digest;
 
 const SOURCE_BYTES: u64 = 339_214_336;
@@ -51,10 +51,10 @@ impl Hash {
 }
 
 #[test]
-#[ignore = "requires a local pinned Debian 13 ARM64 cloud image in BERTH_CODEC_DEBIAN_QCOW2"]
+#[ignore = "requires a local pinned Debian 13 ARM64 cloud image in ROOST_CODEC_DEBIAN_QCOW2"]
 fn pinned_debian_cloud_image() -> io::Result<()> {
-    let path = env::var_os("BERTH_CODEC_DEBIAN_QCOW2")
-        .ok_or_else(|| io::Error::other("set BERTH_CODEC_DEBIAN_QCOW2 to the pinned image"))?;
+    let path = env::var_os("ROOST_CODEC_DEBIAN_QCOW2")
+        .ok_or_else(|| io::Error::other("set ROOST_CODEC_DEBIAN_QCOW2 to the pinned image"))?;
     let mut file = File::open(path)?;
     let metadata = file.metadata()?;
     assert!(metadata.is_file());

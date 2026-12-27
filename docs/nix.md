@@ -84,15 +84,15 @@ file and name it in `node.fleet.joinTokenFile`.
 
 ## How a change is applied
 
-A switch writes `/etc/berth/manifest.json` and starts `berth-converge.service`,
+A switch writes `/etc/roost/manifest.json` and starts `roost-converge.service`,
 which runs `roost apply`. It compares each object with the API and changes only
 what is different. If something fails, the rest is still applied, the switch
 says so, and the service tries again until it works.
 
 ```console
-$ journalctl -u berth-converge     # what it did
-# roost apply diff --file /etc/berth/manifest.json --manager nix --prune \
-    --state-dir /var/lib/berth-converge     # what it would do now, as root
+$ journalctl -u roost-converge     # what it did
+# roost apply diff --file /etc/roost/manifest.json --manager nix --prune \
+    --state-dir /var/lib/roost-converge     # what it would do now, as root
 ```
 
 - **What you made in another way is left alone.** An object that Nix made says
@@ -146,7 +146,7 @@ removed every entry that is newer. Once you are back at the newer generation:
 - Tokens stay invalid, and so do the devices of users that were removed. Each
   needs a new key.
 
-What an entry of a VM or a volume said last is kept in `/var/lib/berth-converge`.
+What an entry of a VM or a volume said last is kept in `/var/lib/roost-converge`.
 If that directory is lost, volumes and VMs without an entry stay, because nobody
 knows any more what the entry said. The service names them at every run.
 This deletes such a VM:
@@ -200,7 +200,7 @@ $ roost fleet revoke laptop --print
 
 ## What the service may do
 
-`berth-converge` runs as a user of its own without any privilege. The daemon
+`roost-converge` runs as a user of its own without any privilege. The daemon
 reads the manifest too, and takes from that user only the changes that the file
 asks for. The file belongs to root, so whoever takes over the service gains
 nothing but the right to read. `roost audit` shows such a change as made by root,

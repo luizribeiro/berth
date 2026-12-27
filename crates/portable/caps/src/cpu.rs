@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::known;
 
-berth_types::keyed_enum!(
+roost_types::keyed_enum!(
     /// What the processors of several makers have in common, so that a VM can move between them. Each
     /// has all of the one before it.
     CommonCpu {

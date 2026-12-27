@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 
-use berth_types::{Arch, MiB};
+use roost_types::{Arch, MiB};
 
 use crate::{BackendId, Cap, CapKey, CapSet, Granted};
 
 /// What a VM needs of the backend and the host that run it. Each capability comes with the field of
 /// the spec that asks for it.
 ///
-/// Only `berth_spec` makes one, and only [`crate::Offer`] compares it with a backend.
+/// Only `roost_spec` makes one, and only [`crate::Offer`] compares it with a backend.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Needs {
     pub arch: Option<Arch>,

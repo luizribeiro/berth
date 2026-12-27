@@ -5,16 +5,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use berth_api::{AppendChange, Problem, ProblemCode, RosterHead, RosterQuery};
-use berth_auth::{
+use futures_util::future::join_all;
+use roost_api::{AppendChange, Problem, ProblemCode, RosterHead, RosterQuery};
+use roost_auth::{
     KeyDirectory as _, PolicyKind, PolicyObject, PolicySpec, Principal, Signed, SignedPayload,
     Signer as _, SignerId, Target, UserSpec,
 };
-use berth_fleet_core::{ChainStore, Change, Origin, REPLY_DEADLINE, Removed, RosterOp, Tombstone};
-use berth_service::NodeConfig;
-use berth_store::Record as _;
-use berth_types::{DeviceId, Labels};
-use futures_util::future::join_all;
+use roost_fleet_core::{ChainStore, Change, Origin, REPLY_DEADLINE, Removed, RosterOp, Tombstone};
+use roost_service::NodeConfig;
+use roost_store::Record as _;
+use roost_types::{DeviceId, Labels};
 use tokio::time::sleep;
 
 use super::world::{AUTHORITY, DEVICE, TestNode, World, eventually, key, name};
@@ -73,7 +73,7 @@ fn spare() -> RosterOp {
     RosterOp::AddAuthority {
         key: key(77).public(),
         name: name("spare"),
-        assurance: berth_fleet_core::Assurance::Hardware,
+        assurance: roost_fleet_core::Assurance::Hardware,
     }
 }
 
@@ -85,14 +85,14 @@ fn bury(world: &World, what: Removed, by: u8) -> AppendChange {
     let tombstone = Tombstone {
         fleet: world.nodes[0].roster().fleet_id(),
         what,
-        at: berth_service::Clock::now(&*world.clock),
+        at: roost_service::Clock::now(&*world.clock),
     };
     AppendChange::Tombstone(Signed::sign(&tombstone, &key(by)).unwrap())
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn whoever_claims_a_fleet_first_has_it() {
-    let world = World::new(&["berth-1"]).await;
+    let world = World::new(&["roost-1"]).await;
     let node = &world.nodes[0];
     let info = node.as_root("fleet.get", &Target::fleet());
     assert!(!node.fleet.fleet.info(&info).await.unwrap().claimed);
@@ -112,7 +112,7 @@ async fn whoever_claims_a_fleet_first_has_it() {
 async fn the_configuration_claims_a_fleet_once() {
     let mut world = World::new(&[]).await;
     let config = admins(&[("alice", AUTHORITY, DEVICE)]);
-    let node = world.add("berth-1", config).await;
+    let node = world.add("roost-1", config).await;
     let head = node.roster().head();
     assert!(node.roster().key(&laptop()).is_some());
     world.restart(0).await.unwrap();
@@ -134,7 +134,7 @@ async fn every_administrator_can_have_a_laptop() {
     let mut world = World::new(&[]).await;
     // Carol uses the authority of Alice.
     let config = admins(&[("alice", 200, 201), ("bob", 210, 211), ("carol", 200, 221)]);
-    world.add("berth-1", config).await;
+    world.add("roost-1", config).await;
     world.restart(0).await.unwrap();
     let roster = world.nodes[0].roster();
     assert_eq!(roster.authorities().len(), 2);
@@ -144,7 +144,7 @@ async fn every_administrator_can_have_a_laptop() {
     }
 
     let config = admins(&[("alice", 200, 201), ("bob", 210, 201)]);
-    let refused = world.try_add("berth-2", config).await.err().unwrap();
+    let refused = world.try_add("roost-2", config).await.err().unwrap();
     assert!(
         refused.detail.contains("alice") && refused.detail.contains("bob"),
         "{refused:?}"
@@ -153,7 +153,7 @@ async fn every_administrator_can_have_a_laptop() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_change_reaches_every_node() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     submit(&world.nodes[0], put_user("bob")).await.unwrap();
     world.agree().await;
     assert!(world.nodes.iter().all(|node| knows(node, "bob")));
@@ -165,7 +165,7 @@ async fn a_change_reaches_every_node() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_authority_can_use_any_node() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     let change = AppendChange::Change(next(&world.nodes[1], spare(), AUTHORITY));
     let head = world.nodes[1]
         .fleet
@@ -184,12 +184,12 @@ async fn an_authority_can_use_any_node() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn every_node_may_hear_of_the_same_change_at_once() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     for n in 0..8 {
         let add = RosterOp::AddAuthority {
             key: key(70 + n).public(),
             name: name(&format!("spare-{n}")),
-            assurance: berth_fleet_core::Assurance::Hardware,
+            assurance: roost_fleet_core::Assurance::Hardware,
         };
         let change = next(&world.nodes[0], add, AUTHORITY);
         let tell = |node: &Arc<TestNode>| {
@@ -204,7 +204,7 @@ async fn every_node_may_hear_of_the_same_change_at_once() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn no_node_takes_a_change_from_a_stranger() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     let head = world.nodes[0].roster().head();
     let remove = || RosterOp::RemoveNode {
         node: world.nodes[1].id(),
@@ -224,7 +224,7 @@ async fn no_node_takes_a_change_from_a_stranger() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_can_be_revoked_without_the_home_node() {
-    let mut world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let mut world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     world.nodes[0].power_off();
     let revoke = bury(&world, Removed::Key(laptop()), AUTHORITY);
     world.nodes[1]
@@ -254,7 +254,7 @@ async fn a_device_can_be_revoked_without_the_home_node() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_home_that_was_replaced_is_ignored() {
-    let mut world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let mut world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     let old = world.nodes[0].clone();
     let good = old.roster().head().1;
     old.power_off();
@@ -304,7 +304,7 @@ async fn move_home(world: &World, to: usize, tell: usize, good: u64) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_fleet_outlives_an_authority_that_went_with_the_old_home() {
-    let mut world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let mut world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     let good = world.nodes[0].roster().head().1;
     let add = AppendChange::Change(next(&world.nodes[0], spare(), AUTHORITY));
     (world.nodes[0].fleet.fleet.append(add, None))
@@ -312,7 +312,7 @@ async fn a_fleet_outlives_an_authority_that_went_with_the_old_home() {
         .unwrap();
     world.agree().await;
     world.nodes[2].power_off();
-    let token = SignerId::Token(berth_types::TokenId::from_digest(&key(9).public().digest()));
+    let token = SignerId::Token(roost_types::TokenId::from_digest(&key(9).public().digest()));
     for (what, by) in [(laptop(), 77), (laptop(), AUTHORITY), (token, 77)] {
         let revoke = bury(&world, Removed::Key(what), by);
         (world.nodes[1].fleet.fleet.append(revoke, None))
@@ -339,7 +339,7 @@ async fn a_fleet_outlives_an_authority_that_went_with_the_old_home() {
 /// Its key is good again then, and so is all that it ever signed.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_authority_that_comes_back_does_not_bring_its_removals() {
-    let mut world = World::fleet(&["berth-1"]).await;
+    let mut world = World::fleet(&["roost-1"]).await;
     let home = world.nodes[0].clone();
     let append = async |change| home.fleet.fleet.append(change, None).await.unwrap();
     let good = home.roster().head().1;
@@ -355,7 +355,7 @@ async fn an_authority_that_comes_back_does_not_bring_its_removals() {
     };
     assert!(!restarted(&mut world).await);
 
-    // The disk is full, and berthd cannot note yet that the removal does not count any more.
+    // The disk is full, and roostd cannot note yet that the removal does not count any more.
     move_home(&world, 0, 0, good).await;
     let home = world.nodes[0].clone();
     let append = async |change| home.fleet.fleet.append(change, None).await.unwrap();
@@ -368,11 +368,11 @@ async fn an_authority_that_comes_back_does_not_bring_its_removals() {
     append(AppendChange::Change(next(&home, spare(), AUTHORITY))).await;
     assert!(!restarted(&mut world).await);
 
-    // berthd stopped before it could forget the removal.
+    // roostd stopped before it could forget the removal.
     move_home(&world, 0, 0, good).await;
-    let put = move |tx: &mut berth_store::Tx<'_>| {
+    let put = move |tx: &mut roost_store::Tx<'_>| {
         let tombstone = removed.clone();
-        tx.put(&TombstoneRecord { tombstone }, berth_store::Expect::Absent)
+        tx.put(&TombstoneRecord { tombstone }, roost_store::Expect::Absent)
             .map(drop)
     };
     world.nodes[0].deps.store.write(put).await.unwrap();
@@ -386,7 +386,7 @@ async fn an_authority_that_comes_back_does_not_bring_its_removals() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_can_join_after_an_authority_went_with_the_old_home() {
-    let mut world = World::fleet(&["berth-1", "berth-2"]).await;
+    let mut world = World::fleet(&["roost-1", "roost-2"]).await;
     let good = world.nodes[0].roster().head().1;
     let home = world.nodes[0].fleet.fleet.clone();
     let add = AppendChange::Change(next(&world.nodes[0], spare(), AUTHORITY));
@@ -395,13 +395,13 @@ async fn a_node_can_join_after_an_authority_went_with_the_old_home() {
     home.append(revoke, None).await.unwrap();
     // The first node stays the home, so that the invites of the tests work.
     move_home(&world, 0, 0, good).await;
-    world.add("berth-3", NodeConfig::default()).await;
+    world.add("roost-3", NodeConfig::default()).await;
     world.join(2).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn what_nobody_with_authority_signed_costs_little() {
-    let world = World::fleet(&["berth-1"]).await;
+    let world = World::fleet(&["roost-1"]).await;
     let home = &world.nodes[0];
     for n in 0..100 {
         submit(home, put_user(&format!("user-{n}"))).await.unwrap();
@@ -423,12 +423,12 @@ async fn what_nobody_with_authority_signed_costs_little() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_authority_with_a_wrong_clock_dates_no_change() {
-    let mut world = World::fleet(&["berth-1", "berth-2"]).await;
+    let mut world = World::fleet(&["roost-1", "roost-2"]).await;
     let home = world.nodes[0].clone();
     let now = home.deps.clock.now();
     let (roster, chain) = (home.roster(), chain(&home).await);
     let good = roster.head().1;
-    let late = now.after(berth_types::Millis(2 * 24 * 3600 * 1000));
+    let late = now.after(roost_types::Millis(2 * 24 * 3600 * 1000));
     let added = roster.next(spare(), late, Origin::Authority);
     let moved = chain.transfer_home(home.id(), good, late);
     for change in [added, moved] {
@@ -441,13 +441,13 @@ async fn an_authority_with_a_wrong_clock_dates_no_change() {
         }
     }
     // Every invite that is open now would have ended by that date.
-    world.add("berth-3", NodeConfig::default()).await;
+    world.add("roost-3", NodeConfig::default()).await;
     world.join(2).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn two_nodes_that_disagree_about_the_home_do_not_pass_a_change_back_and_forth() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     let good = world.nodes[0].roster().head().1;
     // As a node of an older version, which cannot read what it is sent.
     for node in &world.nodes {
@@ -465,7 +465,7 @@ async fn two_nodes_that_disagree_about_the_home_do_not_pass_a_change_back_and_fo
 
 #[tokio::test(flavor = "multi_thread")]
 async fn only_one_of_two_new_homes_is_the_home() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     world.nodes[0].power_off();
     let node = &world.nodes[1];
     let (chain, now) = (chain(node).await, node.deps.clock.now());
@@ -488,11 +488,11 @@ async fn only_one_of_two_new_homes_is_the_home() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_says_that_it_cannot_read_a_change() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     let (home, node) = (&world.nodes[0], &world.nodes[1]);
     let hear = async |last: Signed<Change>, known: &[Signed<Change>]| {
         let (epoch, seq, _) = home.roster().head();
-        let sync = berth_api::RosterSync {
+        let sync = roost_api::RosterSync {
             head: RosterHead {
                 epoch,
                 seq: seq + 1,
@@ -533,7 +533,7 @@ async fn a_node_says_that_it_cannot_read_a_change() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_that_missed_a_change_hears_of_it_soon() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     let (home, other) = (&world.nodes[0], &world.nodes[1]);
     other.power_off();
     submit(home, put_user("bob")).await.unwrap();
@@ -547,7 +547,7 @@ async fn a_node_that_missed_a_change_hears_of_it_soon() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_can_ask_for_the_latest_changes() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     let [home, other, third] = [0, 1, 2].map(|at| &world.nodes[at]);
     let catch_up = async |node: &TestNode| {
         let caught_up = node.fleet.fleet.catch_up().await;
@@ -609,8 +609,8 @@ async fn a_node_that_was_a_member_for_a_moment_hears_that_it_is_out() {
     let mut world = World::new(&[]).await;
     // It would find out by itself if it could call the home.
     world.starts_slowly = true;
-    let home = world.add("berth-1", NodeConfig::default()).await;
-    let gone = world.add("berth-2", NodeConfig::default()).await;
+    let home = world.add("roost-1", NodeConfig::default()).await;
+    let gone = world.add("roost-2", NodeConfig::default()).await;
     world.claim(0).await.unwrap();
     world.join(1).await.unwrap();
     let permit = home.as_root("node.delete", &home.node_target(gone.id()));
@@ -628,7 +628,7 @@ async fn a_node_that_was_a_member_for_a_moment_hears_that_it_is_out() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removed_node_has_no_access() {
-    let world = World::fleet(&["berth-1", "berth-2", "berth-3"]).await;
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3"]).await;
     let gone = world.nodes[2].clone();
     let target = world.nodes[0].node_target(gone.id());
     let permit = world.nodes[0].as_root("node.delete", &target);
@@ -656,7 +656,7 @@ async fn a_removed_node_has_no_access() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_last_home_cannot_go_and_a_dead_one_can() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     let home = world.nodes[0].id();
     let remove = next(
         &world.nodes[0],
@@ -676,7 +676,7 @@ async fn the_last_home_cannot_go_and_a_dead_one_can() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_old_copy_of_the_database_is_refused() {
-    let mut world = World::fleet(&["berth-1"]).await;
+    let mut world = World::fleet(&["roost-1"]).await;
     submit(&world.nodes[0], put_user("bob")).await.unwrap();
     let file = world.nodes[0]
         .deps
@@ -696,7 +696,7 @@ async fn an_old_copy_of_the_database_is_refused() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_old_copy_of_the_database_does_not_undo_a_revocation() {
-    let mut world = World::fleet(&["berth-1", "berth-2"]).await;
+    let mut world = World::fleet(&["roost-1", "roost-2"]).await;
     // Nobody else can tell the node what it has forgotten.
     world.nodes[0].power_off();
     let revoke = bury(&world, Removed::Key(laptop()), AUTHORITY);
@@ -711,7 +711,7 @@ async fn an_old_copy_of_the_database_does_not_undo_a_revocation() {
     let forget = store.write(|tx| {
         let tombstones = tx.list::<TombstoneRecord>()?;
         tombstones.iter().try_for_each(|row| {
-            tx.delete::<TombstoneRecord>(&row.record.key(), berth_store::Expect::Any)
+            tx.delete::<TombstoneRecord>(&row.record.key(), roost_store::Expect::Any)
         })
     });
     forget.await.unwrap();
@@ -721,13 +721,13 @@ async fn an_old_copy_of_the_database_does_not_undo_a_revocation() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_fork_changes_nothing() {
-    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
     let before = world.nodes[0].roster();
     submit(&world.nodes[0], put_user("bob")).await.unwrap();
     world.agree().await;
     let now = world.nodes[0].deps.clock.now();
     let fork = before.next(put_user("eve"), now, Origin::Authority);
-    let sync = berth_api::RosterSync {
+    let sync = roost_api::RosterSync {
         head: RosterHead {
             epoch: fork.epoch,
             seq: fork.seq,
@@ -749,7 +749,7 @@ async fn a_fork_changes_nothing() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_chain_says_who_asked() {
-    let world = World::fleet(&["berth-1"]).await;
+    let world = World::fleet(&["roost-1"]).await;
     submit(&world.nodes[0], put_user("bob")).await.unwrap();
     let chain = chain(&world.nodes[0]).await;
     let last = chain.changes().last().unwrap().peek_unverified().unwrap();

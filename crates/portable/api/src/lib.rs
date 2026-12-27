@@ -12,8 +12,6 @@ mod resources;
 mod stream;
 mod validate;
 
-pub use berth_spec::FieldError;
-pub use berth_types::StreamChannel;
 pub use manifest::{
     Declaration, KeyEntry, Manifest, ManifestEntry, ManifestImage, ManifestImageSource, OnRemove,
     RestartPolicy, VmEntry, VolumeEntry,
@@ -25,12 +23,14 @@ pub use params::*;
 pub use payload::{Bytes, MAX_JSON_BODY, NoBody, Payload, PayloadKind, Upgrade};
 pub use problem::{Problem, ProblemCode};
 pub use resources::*;
+pub use roost_spec::FieldError;
+pub use roost_types::StreamChannel;
 pub use stream::MAX_MESSAGE;
 pub use validate::Validate;
 
 /// Names the program that manages an object, such as `nix`.
-pub const MANAGER_HEADER: &str = "berth-manager";
-/// Carries the [`berth_auth::RequestProof`] as a signed token.
-pub const PROOF_HEADER: &str = "berth-proof";
-/// Comes with the content of an image: its [`berth_fleet_core::ImageFacts`] as JSON.
-pub const IMAGE_FACTS_HEADER: &str = "berth-image-facts";
+pub const MANAGER_HEADER: &str = "roost-manager";
+/// Carries the [`roost_auth::RequestProof`] as a signed token.
+pub const PROOF_HEADER: &str = "roost-proof";
+/// Comes with the content of an image: its [`roost_fleet_core::ImageFacts`] as JSON.
+pub const IMAGE_FACTS_HEADER: &str = "roost-image-facts";

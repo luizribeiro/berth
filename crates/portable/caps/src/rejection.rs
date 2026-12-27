@@ -1,6 +1,6 @@
 use std::fmt;
 
-use berth_types::Arch;
+use roost_types::Arch;
 use serde::{Deserialize, Serialize};
 
 use crate::{BackendId, Cap, CapSet};
@@ -34,7 +34,7 @@ pub enum Need {
     CpuModel(String),
     /// What the operator must change on the host.
     HostConfig(String),
-    /// The resolved spec contradicts itself, which is a mistake in berth.
+    /// The resolved spec contradicts itself, which is a mistake in roost.
     ConsistentSpec,
 }
 

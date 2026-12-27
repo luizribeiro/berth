@@ -84,22 +84,13 @@ let
       darwinModules.roost
       { services.roost = values; }
     ];
-  legacy = evaluateModules [
-    darwinModules.berth
-    { services.berth = settings; }
-  ];
-  dual = evaluateModules [
-    darwinModules.roost
-    darwinModules.berth
-    { services.berth = settings // declarations; }
-  ];
   valid = cfg: lib.all (test: test.assertion) cfg.assertions;
   direct = evaluate settings;
   declared = evaluate (settings // declarations);
-  converge = cfg: cfg.launchd.user.agents.berth-converge.serviceConfig;
+  converge = cfg: cfg.launchd.user.agents.roost-converge.serviceConfig;
   apply = (converge declared).ProgramArguments;
   manifest = declared.services.roost.node.manifest;
-  node = (agent declared).environment.BERTH_NODE_CONFIG;
+  node = (agent declared).environment.ROOST_NODE_CONFIG;
   efi = removeAttrs settings [
     "kernel"
     "initrd"
@@ -117,9 +108,9 @@ let
   rejected = extra: !(valid (evaluate (settings // extra)));
   automatic = evaluate (builtins.removeAttrs settings [ "runtimeDir" ]);
   runtime = length: "/${lib.concatStrings (lib.replicate length "x")}";
-  agent = cfg: cfg.launchd.user.agents.berth;
+  agent = cfg: cfg.launchd.user.agents.roost;
   args = cfg: (agent cfg).serviceConfig.ProgramArguments;
-  bundle = cfg: (agent cfg).environment.BERTH_BUNDLE;
+  bundle = cfg: (agent cfg).environment.ROOST_BUNDLE;
 in
 assert (evaluate { }).launchd.user.agents == { };
 assert lib.all valid [
@@ -131,23 +122,19 @@ assert lib.all valid [
   reversed
 ];
 assert valid declared;
-assert legacy.launchd.user.agents == direct.launchd.user.agents;
-assert legacy.services.roost.instance == settings.instance;
-assert dual.launchd.user.agents == declared.launchd.user.agents;
-assert dual.environment.systemPackages == declared.environment.systemPackages;
 assert valid automatic;
-assert !(automatic.launchd.user.agents.berth.environment ? XDG_RUNTIME_DIR);
-assert !(automatic.launchd.user.agents.berth-converge.environment ? XDG_RUNTIME_DIR);
-assert direct.launchd.user.agents.berth.environment.XDG_RUNTIME_DIR == settings.runtimeDir;
-assert direct.launchd.user.agents.berth-converge.environment.XDG_RUNTIME_DIR == settings.runtimeDir;
-assert lib.head (args declared) == "${packages.roost-node-dist}/bin/berthd";
+assert !(automatic.launchd.user.agents.roost.environment ? XDG_RUNTIME_DIR);
+assert !(automatic.launchd.user.agents.roost-converge.environment ? XDG_RUNTIME_DIR);
+assert direct.launchd.user.agents.roost.environment.XDG_RUNTIME_DIR == settings.runtimeDir;
+assert direct.launchd.user.agents.roost-converge.environment.XDG_RUNTIME_DIR == settings.runtimeDir;
+assert lib.head (args declared) == "${packages.roost-node-dist}/bin/roostd";
 assert lib.head apply == "${packages.roost-dist}/bin/roost";
 assert declared.environment.systemPackages == [ packages.roost-dist ];
 assert builtins.elem "--prune" (converge direct).ProgramArguments;
 assert (converge direct).Umask == 63 && (agent direct).serviceConfig.Umask == 63;
 assert
-  direct.launchd.user.agents.berth-converge.environment.STATE_DIRECTORY
-  == "${settings.stateHome}/berth/sample/converge";
+  direct.launchd.user.agents.roost-converge.environment.STATE_DIRECTORY
+  == "${settings.stateHome}/roost/sample/converge";
 assert rejected { runtimeDir = settings.stateHome; };
 assert rejected { stateHome = "${settings.runtimeDir}/persistent"; };
 assert
@@ -171,13 +158,13 @@ assert rejected {
 };
 assert
   linux == null
-  || manifest == toString (linux declarations).environment.etc."berth/manifest.json".source;
+  || manifest == toString (linux declarations).environment.etc."roost/manifest.json".source;
 assert lib.last (args direct) == "vz";
 assert lib.last (args mixed) == "qemu,vz";
 assert lib.last (args reversed) == "vz,qemu";
 assert lib.last (args single) == "qemu";
-assert (agent direct).environment.BERTH_INSTANCE == settings.instance;
-assert (agent direct).environment.BERTH_MODE == "user";
+assert (agent direct).environment.ROOST_INSTANCE == settings.instance;
+assert (agent direct).environment.ROOST_MODE == "user";
 assert rejected { backends = [ ]; };
 assert rejected {
   backends = [
@@ -191,12 +178,12 @@ assert rejected { backends = [ "qemu" ]; };
 assert rejected { inherit (qemu) qemu; };
 assert !(rejected { runtimeDir = runtime 33; });
 assert rejected { runtimeDir = runtime 34; };
-pkgs.runCommand "berth-darwin-module" { } ''
+pkgs.runCommand "roost-darwin-module" { } ''
   grep -Fx 'kernel = "/images/Linux Image"' ${bundle direct}
   grep -Fx 'initrd = "/images/initrd"' ${bundle direct}
   if grep -q 'qemu' ${bundle direct}; then exit 1; fi
-  grep -Fx 'vz = "${pkgs.emptyDirectory}/bin/berth-vz"' ${bundle single}
-  grep -Fx 'vmm-proxy = "${pkgs.emptyDirectory}/bin/berth-vmm-proxy"' ${bundle single}
+  grep -Fx 'vz = "${pkgs.emptyDirectory}/bin/roost-vz"' ${bundle single}
+  grep -Fx 'vmm-proxy = "${pkgs.emptyDirectory}/bin/roost-vmm-proxy"' ${bundle single}
   if grep -Eq 'kernel|initrd' ${bundle mixed}; then exit 1; fi
   grep -Fx 'qemu = "/tools/qemu-system-aarch64"' ${bundle mixed}
   grep -Fx 'ovmf-code = "/images/code"' ${bundle mixed}

@@ -4,15 +4,15 @@ use std::{
 };
 
 use anyhow::{Context as _, bail};
-use berth_api::{
+use roost_api::{
     BackupKeySpec, ImageSpec, Kind, Manifest, NodeSettings, NodeSpec, RelaySpec, StoragePoolSpec,
     VolumeSpec,
 };
-use berth_auth::{
+use roost_auth::{
     AclSpec, DeviceSpec, FleetSettings, GrantSpec, GroupSpec, ProjectSpec, RoleSpec, TokenSpec,
     UserSpec,
 };
-use berth_spec::VmSpec;
+use roost_spec::VmSpec;
 use schemars::{JsonSchema, Schema, schema_for};
 use serde::Serialize;
 use serde_json::Value;
@@ -73,7 +73,7 @@ pub fn generated() -> anyhow::Result<Files> {
     let fleet_wide = declared::fleet_wide(&properties.map(|(name, _)| name.clone()).collect())?;
     let options = options::options(manifest.as_value(), &fleet_wide)?;
     files.insert(OPTIONS.into(), options);
-    files.insert(OPENAPI.into(), json(berth_api::openapi())?);
+    files.insert(OPENAPI.into(), json(roost_api::openapi())?);
     Ok(files)
 }
 

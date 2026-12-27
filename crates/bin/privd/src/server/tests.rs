@@ -1,5 +1,5 @@
 //! The executor runs in user mode here, because system mode needs root. What it refuses has tests
-//! of its own in berth-hostfx.
+//! of its own in roost-hostfx.
 
 use std::{
     collections::BTreeMap,
@@ -8,12 +8,12 @@ use std::{
     time::Instant,
 };
 
-use berth_hostfx::{Bundle, MemoryUnits, Paths, prepare_user};
-use berth_privd_proto::{
+use proptest::prelude::*;
+use roost_hostfx::{Bundle, MemoryUnits, Paths, prepare_user};
+use roost_privd_proto::{
     AdmitImage, HostMode, HostReply, MAX_FRAME, PROTO, PoolId, UnitVerb, VolumeOp,
 };
-use berth_types::{GiB, ImageFormat, Millis, OperationId, Sha256, UnixMillis, VmId, VolumeId};
-use proptest::prelude::*;
+use roost_types::{GiB, ImageFormat, Millis, OperationId, Sha256, UnixMillis, VmId, VolumeId};
 use tempfile::TempDir;
 
 use super::*;
@@ -177,7 +177,7 @@ fn admit(staged: &str) -> StorageRequest {
 }
 
 #[test]
-fn only_the_account_of_berthd_is_served() {
+fn only_the_account_of_roostd_is_served() {
     let privd = Privd::start(Half::Core, me() + 1, PATIENT);
     let mut client = privd.connect();
     // Hanging up may come first.
@@ -187,7 +187,7 @@ fn only_the_account_of_berthd_is_served() {
     assert_eq!(client.reply(), None);
     privd
         .log
-        .wait_for(&format!("uid={}: only berthd is served", me()));
+        .wait_for(&format!("uid={}: only roostd is served", me()));
     assert!(privd.log.all().iter().all(|line| !line.contains("hello")));
 }
 
@@ -260,7 +260,7 @@ fn nothing_happens_before_a_hello_of_the_right_version() {
 }
 
 #[test]
-fn it_makes_room_for_the_installed_version_when_berthd_speaks_another_protocol() {
+fn it_makes_room_for_the_installed_version_when_roostd_speaks_another_protocol() {
     let settled = Duration::from_millis(300);
     let start = Instant::now();
     let privd = Privd::start(Half::Core, me(), Limits { settled, ..PATIENT });
@@ -270,7 +270,7 @@ fn it_makes_room_for_the_installed_version_when_berthd_speaks_another_protocol()
         .call(CoreRequest::Hello { proto: PROTO + 1 });
     let refusal = refused.unwrap_err();
     assert_eq!(refusal.kind, RefusalKind::Unsupported);
-    let versions = format!("speaks protocol {PROTO}, and berthd {}", PROTO + 1);
+    let versions = format!("speaks protocol {PROTO}, and roostd {}", PROTO + 1);
     assert!(refusal.message.contains(&versions), "{refusal}");
     good.call(CoreRequest::UnitStates).unwrap();
 
@@ -316,7 +316,7 @@ fn what_the_executor_refuses_reaches_the_client() {
     let staging = privd
         .root
         .path()
-        .join("home/me/.local/state/berth/default/pools/default/staging");
+        .join("home/me/.local/state/roost/default/pools/default/staging");
     std::fs::write(staging.join("other"), b"what it is").unwrap();
     assert_eq!(client.refused(admit("other")), RefusalKind::DigestMismatch);
 

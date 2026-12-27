@@ -1,10 +1,10 @@
 use std::{collections::BTreeMap, io::ErrorKind, path::PathBuf, sync::Mutex, time::Duration};
 
-use berth_privd_proto::{
+use roost_privd_proto::{
     ActiveState, ArchiveJob, ArchiveKind, CoreRequest, HostMode, HostRefusal, HostReply,
     HostRequest, HostResult, MAX_GRACEFUL, PROTO, RefusalKind, RenderedLaunch, UnitState, UnitVerb,
 };
-use berth_types::{Autostart, Generation, MiB, Millis, VmId};
+use roost_types::{Autostart, Generation, MiB, Millis, VmId};
 
 use crate::{
     Bundle, Env, HostError, Paths, Systemctl, UnitKind, UnitManager,
@@ -39,7 +39,7 @@ impl Executor<Systemctl> {
     /// With the real systemd, and the programs that `ROOST_BUNDLE` names.
     pub fn from_env(paths: Paths, env: &dyn Env) -> Result<Self, HostError> {
         let bundle = env
-            .var(crate::bundle_variable(env))
+            .var(crate::BUNDLE_VAR)
             .ok_or_else(|| HostError::Missing("ROOST_BUNDLE is not set".into()))?;
         let bundle = Bundle::load(&PathBuf::from(bundle))?;
         let units = Systemctl {
@@ -92,7 +92,7 @@ impl<U: UnitManager> Executor<U> {
         if proto != PROTO {
             return Err(refuse(
                 RefusalKind::Unsupported,
-                format!("berth-privd {VERSION} speaks protocol {PROTO}, and berthd {proto}"),
+                format!("roost-privd {VERSION} speaks protocol {PROTO}, and roostd {proto}"),
             ));
         }
         Ok(HostReply::Hello {
@@ -299,7 +299,7 @@ impl<U: UnitManager> Executor<U> {
         }
     }
 
-    /// What a host does when it boots, without berthd: each VM starts once the one before it runs or
+    /// What a host does when it boots, without roostd: each VM starts once the one before it runs or
     /// has failed. Tells of each VM how it went. If the host lost something that a VM needs, its VMM
     /// fails, because the launch file asks for it.
     pub fn autostart(
@@ -341,7 +341,7 @@ impl<U: UnitManager> Executor<U> {
 
     /// Writes the limits of every VM again. They live in a runtime directory, which a reboot empties.
     fn restore_drop_ins(&self) -> Result<(), HostError> {
-        // The VMs start without it rather than not at all, and berthd asks for it again.
+        // The VMs start without it rather than not at all, and roostd asks for it again.
         let mut changed = memory::install(&self.paths).unwrap_or(true);
         let vms = files::entries::<VmId>(&self.paths.vms())?;
         for vm in &vms {
@@ -389,7 +389,7 @@ impl<U: UnitManager> Executor<U> {
                 context: format!("creating {}", directory.display()),
                 source,
             })?;
-            let path = directory.join("berth.conf");
+            let path = directory.join("roost.conf");
             let current = files::read_text(&path)?;
             if let Some(current) = current.as_ref().filter(|current| **current != text)
                 && !self.is_down(&launch.vm)?
@@ -484,7 +484,7 @@ impl<U: UnitManager> Executor<U> {
         }
         runtimes::pin(&self.paths, &self.bundle)?;
         archive::write(&self.paths, vm, self.bundle.id(), job)?;
-        // One that is left from a berthd that ended has nobody to talk to any more.
+        // One that is left from a roostd that ended has nobody to talk to any more.
         self.units.restart_and_wait(&kind.name(&self.paths, vm))?;
         Ok(HostReply::Done)
     }
@@ -608,8 +608,8 @@ impl<U: UnitManager> Executor<U> {
         Ok(vms.into_values().collect())
     }
 
-    /// Takes back what berthd gave a user's systemd, unless something still runs in it or could be
-    /// started. The next berthd gives it again.
+    /// Takes back what roostd gave a user's systemd, unless something still runs in it or could be
+    /// started. The next roostd gives it again.
     pub fn release_units(&self) -> Result<(), HostError> {
         let has_vms = !files::entries::<VmId>(&self.paths.vms())?.is_empty();
         if has_vms || !self.state_of(&relay_unit(&self.paths))?.is_down() {

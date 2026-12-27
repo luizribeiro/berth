@@ -17,6 +17,6 @@ pub use readback::parts;
 pub use rpc::QemuRpc;
 
 #[cfg(feature = "endpoint")]
-pub type QemuTranslate = berth_translate::RpcTranslator<QemuRpc>;
+pub type QemuTranslate = roost_translate::RpcTranslator<QemuRpc>;
 #[cfg(feature = "endpoint")]
-pub type QemuEndpoint = berth_translate::Endpoint<QemuTranslate>;
+pub type QemuEndpoint = roost_translate::Endpoint<QemuTranslate>;

@@ -1,6 +1,6 @@
 use std::{fmt, str::FromStr};
 
-use berth_types::{Name, NodeId, ParseError, VmId, VolumeRef};
+use roost_types::{Name, NodeId, ParseError, VmId, VolumeRef};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum NodeRef {
@@ -27,7 +27,7 @@ impl FromStr for NodeRef {
     }
 }
 
-berth_types::text_serde!(
+roost_types::text_serde!(
     NodeRef,
     "NodeRef",
     "^(n_[a-z2-7]{26}|[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)$"
@@ -98,7 +98,7 @@ impl FromStr for ScopePath {
     }
 }
 
-berth_types::text_serde!(
+roost_types::text_serde!(
     ScopePath,
     "ScopePath",
     "^/(|images|access|fleet|(projects|pools|storage|nodes|vms|images|volumes)/[a-z0-9_-]+)$"

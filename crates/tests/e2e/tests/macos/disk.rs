@@ -5,7 +5,7 @@ use std::{
     os::unix::fs::{FileExt, MetadataExt},
 };
 
-use berth_types::{ARM_VIRT_FLASH_BANK_BYTES, VZ_EFI_VARIABLE_STORE_BYTES};
+use roost_types::{ARM_VIRT_FLASH_BANK_BYTES, VZ_EFI_VARIABLE_STORE_BYTES};
 use rustix::fs::{Mode, OFlags, open};
 use sha2::{Digest, Sha256};
 
@@ -48,7 +48,7 @@ pub(super) fn digest(file: &File) -> String {
         offset += n as u64;
     }
     assert_eq!(offset, file.metadata().unwrap().len());
-    berth_types::Sha256::new(hash.finalize().into()).to_string()
+    roost_types::Sha256::new(hash.finalize().into()).to_string()
 }
 
 fn beneath(state: &Path, child: &Path) {
@@ -135,7 +135,7 @@ pub(super) fn check_efi(source: &File, alpine: bool) -> u64 {
         check(97 * MIB + 1080, b"\x53\xef");
     } else {
         assert_eq!(size, 97 * MIB);
-        check(MIB + 3, b"BERTH   ");
+        check(MIB + 3, b"ROOST   ");
     }
     size
 }

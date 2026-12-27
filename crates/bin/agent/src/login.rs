@@ -1,6 +1,6 @@
 use std::{fs, path::Path};
 
-use berth_types::LoginName;
+use roost_types::LoginName;
 use serde_json::Value;
 
 use crate::accounts;

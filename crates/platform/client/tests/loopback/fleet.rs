@@ -6,22 +6,22 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use berth_api::{PROOF_HEADER, Problem, ProblemCode};
-use berth_auth::{
-    BodyDigest, KeyDirectory, KeyRecord, ObservedBody, Principal, ReplayCache, RequestProof,
-    RequestTarget, RequestView, Signed, Signer, SignerId, SoftwareKey, VerifyContext, VerifyError,
-    verify_request,
-};
-use berth_client::{Client, ConnectOptions, Context, KeyKind, KeyRef, RequestSigner};
-use berth_fleet_core::{NodeAddr, NodeRecord};
-use berth_transport::{
-    DigestBody, MemoryTransport, PeerIdentity, ServerLimits, StreamSender, accept_upgrade, serve,
-};
-use berth_types::{Arch, DeviceId, FleetId, Name, NodeId, UnixMillis};
 use bytes::Bytes;
 use http::{HeaderMap, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use hyper::{body::Incoming, service::service_fn};
+use roost_api::{PROOF_HEADER, Problem, ProblemCode};
+use roost_auth::{
+    BodyDigest, KeyDirectory, KeyRecord, ObservedBody, Principal, ReplayCache, RequestProof,
+    RequestTarget, RequestView, Signed, Signer, SignerId, SoftwareKey, VerifyContext, VerifyError,
+    verify_request,
+};
+use roost_client::{Client, ConnectOptions, Context, KeyKind, KeyRef, RequestSigner};
+use roost_fleet_core::{NodeAddr, NodeRecord};
+use roost_transport::{
+    DigestBody, MemoryTransport, PeerIdentity, ServerLimits, StreamSender, accept_upgrade, serve,
+};
+use roost_types::{Arch, DeviceId, FleetId, Name, NodeId, UnixMillis};
 use serde::Serialize;
 
 pub const FLEET: FleetId = FleetId::new([9; 16]);
@@ -38,7 +38,7 @@ pub fn now() -> UnixMillis {
 /// Knows one device of the user `ana`.
 struct Directory {
     fleet: FleetId,
-    device: berth_auth::PublicKey,
+    device: roost_auth::PublicKey,
 }
 
 impl KeyDirectory for Directory {
@@ -121,7 +121,7 @@ type Script = Box<dyn FnMut(&Seen) -> Answer + Send>;
 struct NodeState {
     fleet: FleetId,
     id: NodeId,
-    device: berth_auth::PublicKey,
+    device: roost_auth::PublicKey,
     started: UnixMillis,
     replay: Mutex<ReplayCache>,
     script: Mutex<Script>,
@@ -357,7 +357,7 @@ async fn handle(
             let (reply, io) = upgrade.expect("a request for a stream");
             tokio::spawn(async move {
                 let io = io.await.unwrap();
-                let stream = berth_transport::ApiStream::server(io).await;
+                let stream = roost_transport::ApiStream::server(io).await;
                 greet(stream.split().0, message).await;
             });
             return Ok(reply.map(|_| Full::default()));
@@ -369,7 +369,7 @@ async fn handle(
 }
 
 async fn greet(mut stream: StreamSender, message: &'static str) {
-    let channel = berth_api::StreamChannel::Stdout;
+    let channel = roost_api::StreamChannel::Stdout;
     stream.send(channel, message.into()).await.unwrap();
     stream.close().await.unwrap();
 }

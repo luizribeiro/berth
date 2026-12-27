@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use berth_types::{Blake3, DeviceSlot, Mac, MachineType, MiB, PciAddr};
+use roost_types::{Blake3, DeviceSlot, Mac, MachineType, MiB, PciAddr};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

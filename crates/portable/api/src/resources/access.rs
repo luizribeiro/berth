@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
-use berth_auth::{
+use roost_auth::{
     AclSpec, AllowReason, DenyCode, DeviceSpec, GrantSpec, GroupSpec, Principal, PrivilegeSet,
     ProjectSpec, RoleSpec, ScopePath, SignerId, TokenSpec, Usage, UserSpec,
 };
-use berth_types::{Blake3, DeviceId, Name, NodeId, Sha256, TokenId, UnixMillis, VmId};
+use roost_types::{Blake3, DeviceId, Name, NodeId, Sha256, TokenId, UnixMillis, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -81,7 +81,7 @@ pub struct WhoAmI {
 #[serde(rename_all = "camelCase")]
 pub struct EffectiveAccess {
     pub path: ScopePath,
-    #[serde(deserialize_with = "berth_auth::lenient::items")]
+    #[serde(deserialize_with = "roost_auth::lenient::items")]
     pub privileges: PrivilegeSet,
 }
 
@@ -145,13 +145,13 @@ pub enum Verdict {
 
 open_enum!(Verdict);
 
-berth_types::keyed_enum!(PeerKind {
+roost_types::keyed_enum!(PeerKind {
     LocalSocket => "localSocket",
     Fleet => "fleet",
     Guest => "guest",
     /// Somebody at a relay of this node.
     Relay => "relay",
-    /// berthd itself.
+    /// roostd itself.
     System => "system",
     Unknown => "unknown",
 } else Unknown);

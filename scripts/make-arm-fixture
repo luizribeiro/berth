@@ -27,7 +27,7 @@ files listed below as the second argument.
 
 Attach as the first writable virtio-blk disk with a serial, boot via EFI
 with fresh variables and no NIC, then boot the same disk with another
-backend. The guest emits BERTH_ALPINE on hvc0 or ttyAMA0 and powers off.
+backend. The guest emits ROOST_ALPINE on hvc0 or ttyAMA0 and powers off.
 Check that SERIAL is unchanged, PRIOR equals the preceding SAVED value,
 and SAVED changes on each boot. The Alpine root runs only the test init.
 HELP
@@ -91,11 +91,11 @@ for attempt in $(seq 1 50); do
     [ -b /dev/vda2 ] && break
     sleep .1
 done
-mount -t ext4 -o rw LABEL=BERTHROOT /newroot
+mount -t ext4 -o rw LABEL=ROOSTROOT /newroot
 for dir in dev sys proc; do mount -o move /$dir /newroot/$dir; done
-exec switch_root /newroot /sbin/berth-test
+exec switch_root /newroot /sbin/roost-test
 INIT
-cat >root/sbin/berth-test <<'ROOT'
+cat >root/sbin/roost-test <<'ROOT'
 #!/bin/sh
 set -eu
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
@@ -109,13 +109,13 @@ sync
 mount -o remount,ro /
 for dev in /dev/hvc0 /dev/ttyAMA0; do
     if [ -c "$dev" ]; then
-        echo "BERTH_ALPINE=$(cat /etc/alpine-release) ARCH=$(uname -m) EFI=1 CONSOLE=$dev SERIAL=$serial PRIOR=$prev SAVED=$curr" >"$dev"
+        echo "ROOST_ALPINE=$(cat /etc/alpine-release) ARCH=$(uname -m) EFI=1 CONSOLE=$dev SERIAL=$serial PRIOR=$prev SAVED=$curr" >"$dev"
     fi
 done
 sleep 1
 poweroff -f
 ROOT
-chmod 755 rd/init root/sbin/berth-test
+chmod 755 rd/init root/sbin/roost-test
 cp systemd-bootaa64.efi esp/EFI/BOOT/BOOTAA64.EFI
 cp vmlinuz-virt esp/
 cat >esp/loader/loader.conf <<'LOADER'
@@ -132,7 +132,7 @@ ENTRY
 (cd rd; find . | sort | cpio --quiet -o --owner=0:0 -H newc | gzip -n -1 > ../esp/initrd)
 tar --owner=0 --group=0 -cf root.tar -C root .
 truncate -s 128M root.ext4
-mkfs.ext4 -q -F -L BERTHROOT -d root.tar root.ext4
+mkfs.ext4 -q -F -L ROOSTROOT -d root.tar root.ext4
 mformat -C -i esp.fat -T 196608 -F ::
 mcopy -i esp.fat -s esp/* ::
 truncate -s 256M alpine.raw

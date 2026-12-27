@@ -52,7 +52,7 @@ impl UnixMillis {
     }
 }
 
-/// A time as people write it for berth, such as `90m` or `7d`.
+/// A time as people write it for roost, such as `90m` or `7d`.
 pub fn time_text(seconds: u64) -> String {
     let units = [(24 * 60 * 60, "d"), (60 * 60, "h"), (60, "m")];
     let is_whole = |unit: u64| seconds >= unit && seconds.is_multiple_of(unit);

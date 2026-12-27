@@ -6,13 +6,13 @@ Status: accepted, 2026-12-24. Supersedes ADR-0018 (userspace WireGuard mesh) for
 
 Nodes, laptops and guests must reach each other from any network, including networks that block UDP, without a third-party
 coordinator. ADR-0018 chose userspace WireGuard plus a userspace TCP stack. That needs our own NAT traversal, our own relay
-protocol, a TCP stack inside berthd and an MPL-2.0 exception, before the first remote request works.
+protocol, a TCP stack inside roostd and an MPL-2.0 exception, before the first remote request works.
 
 ## Decision
 
 - iroh 1.7 carries node-to-node and client-to-node traffic: QUIC between ed25519 endpoint keys, with hole punching and an
   encrypted relay fallback over TCP 443.
-- Relays are ours: the `iroh-relay` server library inside our own program `berth-relay`. It runs as a separate process under its own
+- Relays are ours: the `iroh-relay` server library inside our own program `roost-relay`. It runs as a separate process under its own
   account, with a verified copy of the signed roster and without the node's key or store. It admits an endpoint only if its key belongs
   to a node in the roster, or if it presents a hello for that relay's URL signed by a live device or token key, or by the one-time key
   of an invite whose authority signature it can check.
@@ -37,7 +37,7 @@ protocol, a TCP stack inside berthd and an MPL-2.0 exception, before the first r
   12 to 15 MB of memory for an idle endpoint. Bulk VM traffic will need the later overlay or direct paths.
 - We depend on a young 1.x library and on its relay protocol. We pin exact versions, require relay protocol V3 on both sides and
   watch the upstream repository, because its advisories do not all reach RustSec. The relay code had 7 advisories in about 10 weeks,
-  which is why it does not share a process with berthd.
+  which is why it does not share a process with roostd.
 - `webpki-roots` data brings the CDLA-Permissive-2.0 licence, and the relay server crates bring Unlicense and MIT-0. All three are added
   to the allow list. The MPL-2.0 exception for the WireGuard implementation is not needed.
 - Two connections with the same endpoint key on one relay displace each other, so a client uses a new endpoint key per process and

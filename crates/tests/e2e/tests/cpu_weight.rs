@@ -6,9 +6,9 @@ mod common;
 
 use std::{path::PathBuf, process::Command, time::Duration};
 
-use berth_api::{NoBody, NoPath, ProjectQuery, Vm, ops};
-use berth_e2e::{Instance, fixture};
-use berth_types::VmId;
+use roost_api::{NoBody, NoPath, ProjectQuery, Vm, ops};
+use roost_e2e::{Instance, fixture};
+use roost_types::VmId;
 use serde_json::json;
 
 use common::{leaves_nothing, ok, read, spec_file, start};
@@ -39,7 +39,7 @@ impl Guest {
         let vm: Vm = read(node, &[&create[..], options, &[name]].concat()).await;
         let id = vm.metadata.id.parse().unwrap();
         node.wait_console(&id, "the guest is busy.").await.unwrap();
-        let unit = format!("berth-{}-vm@{id}.service", node.name());
+        let unit = format!("roost-{}-vm@{id}.service", node.name());
         let show = ["--user", "show", "--property=ControlGroup", "--value"];
         let group = Command::new("systemctl").args(show).arg(&unit).output();
         let group = String::from_utf8(group.unwrap().stdout).unwrap();

@@ -5,19 +5,19 @@ use std::{
 };
 
 use async_trait::async_trait;
-use berth_api::{
+use roost_api::{
     AuditRecord, Event, EventAction, Kind, LeaseReply, LeaseRequest, Operation, PeerKind, Problem,
     ProblemCode, Quota, SelfInfo, SelfMetadata, SettleRequest, UnleaseRequest, Verdict,
 };
-use berth_auth::{
+use roost_auth::{
     Demand, Lease, Permit, PolicyKind, Principal, ScopePath, Signed, Usage, WorkloadId,
 };
-use berth_fleet_core::VmRecord;
-use berth_service::{Clock, GuestRefusals, NodeIdentity, WorkloadService};
-use berth_store::{Expect, NewEvent, Record, Store, StoreError};
-use berth_transport::{BoxIo, Incoming, PeerIdentity};
-use berth_types::{Incarnation, Name, NodeId, VmId};
-use berth_vmm_proto::{GuestRefusal, GuestRefused};
+use roost_fleet_core::VmRecord;
+use roost_service::{Clock, GuestRefusals, NodeIdentity, WorkloadService};
+use roost_store::{Expect, NewEvent, Record, Store, StoreError};
+use roost_transport::{BoxIo, Incoming, PeerIdentity};
+use roost_types::{Incarnation, Name, NodeId, VmId};
+use roost_vmm_proto::{GuestRefusal, GuestRefused};
 use serde::{Deserialize, Serialize};
 use tokio::{
     sync::{

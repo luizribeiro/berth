@@ -8,11 +8,11 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{OsStatus, Problem, ProblemCode, SystemAction, SystemChange};
-use berth_auth::Permit;
-use berth_privd_proto::HostMode;
-use berth_service::{BoxRead, FleetService as _, ImageContent};
-use berth_types::{Name, Sha256};
+use roost_api::{OsStatus, Problem, ProblemCode, SystemAction, SystemChange};
+use roost_auth::Permit;
+use roost_privd_proto::HostMode;
+use roost_service::{BoxRead, FleetService as _, ImageContent};
+use roost_types::{Name, Sha256};
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
     task::spawn_blocking,
@@ -22,9 +22,9 @@ use tokio::{
 use crate::{FleetNode, Handle, errors::internal};
 
 /// A unit of the appliance writes it as root, because only root can ask dm-verity.
-pub const STATUS_FILE: &str = "/run/berth-os/status.json";
+pub const STATUS_FILE: &str = "/run/roost-os/status.json";
 const MAX_LEN: u64 = 4 << 10;
-/// Room that stays free. Without any, berthd can write neither its database nor the audit log, and
+/// Room that stays free. Without any, roostd can write neither its database nor the audit log, and
 /// nobody has a shell on the node to make some.
 const RESERVE: u64 = 1 << 30;
 /// No other change of the system can begin while the bytes of one arrive. So a node that sends nothing,
@@ -52,7 +52,7 @@ pub fn read_status(path: &Path) -> Option<OsStatus> {
     }
 }
 
-/// Changes of the system of this node that berthd prepares.
+/// Changes of the system of this node that roostd prepares.
 #[derive(Default)]
 pub struct Changes {
     preparing: Arc<tokio::sync::Mutex<()>>,
@@ -166,7 +166,7 @@ fn stalled() -> Problem {
     Problem::new(ProblemCode::Timeout, "the new system stopped arriving")
 }
 
-/// Of what berthd and root said about the last change, the newer one.
+/// Of what roostd and root said about the last change, the newer one.
 fn latest(own: Option<&Failure>, noted: Option<SystemChange>) -> Option<SystemChange> {
     match own {
         Some(own) if own.noted == noted => Some(own.change.clone()),
@@ -224,7 +224,7 @@ impl Handle {
             .is_pending()
             .map_err(|error| internal(error.to_string()))?;
         let Some(status) = self.system_status().await? else {
-            let detail = "this node does not run the system of berth's appliance; update it the way \
+            let detail = "this node does not run the system of roost's appliance; update it the way \
                           it was installed";
             return Err(Problem::new(ProblemCode::Unprocessable, detail));
         };
@@ -313,9 +313,9 @@ impl Handle {
 mod tests {
     use std::fs;
 
-    use berth_api::Verity;
-    use berth_fleet_core::ImageFacts;
-    use berth_types::{ImageFormat, UnixMillis};
+    use roost_api::Verity;
+    use roost_fleet_core::ImageFacts;
+    use roost_types::{ImageFormat, UnixMillis};
 
     use super::*;
 
@@ -357,7 +357,7 @@ mod tests {
             })
         };
         // The clock went back in between.
-        let (noted, own, next) = (change(9, "root"), change(1, "berthd"), change(2, "root"));
+        let (noted, own, next) = (change(9, "root"), change(1, "roostd"), change(2, "root"));
         let failure = Failure {
             change: own.clone().unwrap(),
             noted: noted.clone(),

@@ -12,24 +12,24 @@ mod vz;
 use std::{cell::RefCell, collections::BTreeMap, io, rc::Rc, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use berth_agent_proto::ApiKey;
-use berth_backend_fake::{FakeFacts, FakeLower, FakeOut, FakePlan, FakeTranslate, FakeVmm, Mood};
-use berth_host::{
-    HostEffects,
-    ctl::{CtlClient, CtlEvent, CtlEvents},
-};
-use berth_hostfx::{Paths, StartRecord, prepare_runtime, write_exit, write_start};
-use berth_lower::{ControlPlan, Lower, LowerInput, props};
-use berth_privd_proto::{ExitRecord, HostMode, HostRequest, HostResult, SocketFile};
-use berth_translate::{ChannelId, Happening, Vmm, campaign::Simulation};
-use berth_types::{Arch, Generation, Incarnation, Millis, UnixMillis, VmId};
-use berth_vmm_proto::{
-    ClientRole, CloseReason, GuestBudget, GuestPolicy, Observed, RunState, VmmEvent,
-    model::{FaultClass, GuestAction},
-};
 use proptest::{
     strategy::{Strategy, ValueTree},
     test_runner::TestRunner,
+};
+use roost_agent_proto::ApiKey;
+use roost_backend_fake::{FakeFacts, FakeLower, FakeOut, FakePlan, FakeTranslate, FakeVmm, Mood};
+use roost_host::{
+    HostEffects,
+    ctl::{CtlClient, CtlEvent, CtlEvents},
+};
+use roost_hostfx::{Paths, StartRecord, prepare_runtime, write_exit, write_start};
+use roost_lower::{ControlPlan, Lower, LowerInput, props};
+use roost_privd_proto::{ExitRecord, HostMode, HostRequest, HostResult, SocketFile};
+use roost_translate::{ChannelId, Happening, Vmm, campaign::Simulation};
+use roost_types::{Arch, Generation, Incarnation, Millis, UnixMillis, VmId};
+use roost_vmm_proto::{
+    ClientRole, CloseReason, GuestBudget, GuestPolicy, Observed, RunState, VmmEvent,
+    model::{FaultClass, GuestAction},
 };
 use tempfile::TempDir;
 use tokio::{
@@ -158,7 +158,7 @@ impl Rig {
         write_start(self.paths(), &self.vm, &record).unwrap();
     }
 
-    /// What berth-vmctl does after a VMM that ended by itself.
+    /// What roost-vmctl does after a VMM that ended by itself.
     fn crash(&self) {
         let record = ExitRecord {
             incarnation: self.incarnation(),
