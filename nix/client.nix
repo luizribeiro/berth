@@ -47,10 +47,12 @@
           postInstall = ''
             ln -s berth "$out/bin/roost"
             ln -s berthtop "$out/bin/roostop"
-            installShellCompletion --cmd roost \
-              --bash <("$out/bin/roost" completions bash) \
-              --fish <("$out/bin/roost" completions fish) \
-              --zsh <("$out/bin/roost" completions zsh)
+            for cmd in roost berth; do
+              installShellCompletion --cmd "$cmd" \
+                --bash <("$out/bin/$cmd" completions bash) \
+                --fish <("$out/bin/$cmd" completions fish) \
+                --zsh <("$out/bin/$cmd" completions zsh)
+            done
           '';
           meta.mainProgram = "roost";
         };
@@ -65,6 +67,7 @@
       };
       apps.roostop = {
         type = "app";
+        meta.description = "Monitor Roost nodes and virtual machines in the terminal";
         program = lib.getExe' roost "roostop";
       };
       checks.berth = roost;

@@ -28,5 +28,10 @@ pkgs.runCommand "berth-client-closure" { } ''
     read -r current legacy <<< "$pair"
     test "${client}/bin/$current" -ef "${client}/bin/$legacy"
   done
+  for cmd in roost berth; do
+    grep -Fq "complete -F _$cmd " "${client}/share/bash-completion/completions/$cmd.bash"
+    grep -Fq "complete -c $cmd " "${client}/share/fish/vendor_completions.d/$cmd.fish"
+    grep -Fxq "#compdef $cmd" "${client}/share/zsh/site-functions/_$cmd"
+  done
   echo "$size" > $out
 ''
