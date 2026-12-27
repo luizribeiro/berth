@@ -16,6 +16,9 @@ use roost_vmm_proto::{
 
 use crate::bench::{Bench, Disk, Hardware, LowerOf, Nesting, Shape, Vm, World, offer, report};
 
+#[path = "../../lifecycle.rs"]
+mod lifecycle;
+
 pub struct Case {
     pub name: &'static str,
     /// Besides what its VM needs. `capability::` cases look at what a backend refuses.
@@ -191,12 +194,11 @@ fn pause_stops_the_guest<B: Bench>() -> anyhow::Result<()> {
     vm.expect(VmmCommand::Pause, &Ack::Done)?;
     vm.expect_state(RunClass::Paused)?;
     vm.write(b"x")?;
-    if vm.read_until("x", Duration::from_secs(1)).is_ok() {
-        bail!("a paused guest answered");
-    }
-    vm.expect(VmmCommand::Resume, &Ack::Done)?;
-    vm.expect_state(RunClass::Running)?;
-    vm.read_until("x", ANSWER)?;
+    lifecycle::queued_input(&mut vm, "x", ANSWER, Vm::heard, |vm| {
+        vm.expect(VmmCommand::Resume, &Ack::Done)?;
+        vm.expect_state(RunClass::Running)
+    })
+    .map_err(|error| vm.explain(&error.to_string()))?;
     vm.finish()
 }
 
@@ -250,7 +252,7 @@ fn reset_revives_a_hung_guest<B: Bench>() -> anyhow::Result<()> {
     let mut vm = running::<B>()?;
     vm.guest(GuestAction::Hang)?;
     vm.write(b"x")?;
-    if vm.read_until("x", Duration::from_secs(1)).is_ok() {
+    if vm.heard("x", Duration::from_secs(1))? {
         bail!("a hung guest answered");
     }
     vm.expect(VmmCommand::Reset, &Ack::Done)?;
@@ -405,21 +407,19 @@ fn vm_survives_garbage_on_the_control_channel<B: Bench>() -> anyhow::Result<()> 
 fn nvram_and_identity_survive_a_restart<B: Bench>() -> anyhow::Result<()> {
     let mut bench = B::new(&Shape::small())?;
     let nvram = offer::<B>()?.has(Cap::PersistentNvram);
-    let mut seen = Vec::new();
-    for start in 1..=2 {
+    let mut start_vm = |start| {
         let mut vm = Vm::boot(&mut bench)?;
         let boots = vm.boots()?;
         // The guest counts in a UEFI variable.
         let expected = if nvram.is_ok() { start } else { 1 };
         ensure!(boots == expected, "boot {boots} on start {start}");
         let incarnation = vm.campaign.endpoint().runtime().incarnation;
-        seen.push((incarnation, vm.hardware()?));
+        let hardware = vm.hardware()?;
         observed(&mut vm)?;
         quits(vm)?;
-    }
-    ensure!(seen[0].0 != seen[1].0, "two starts have the same name");
-    ensure!(seen[0].1 == seen[1].1, "the hardware changed: {seen:#?}");
-    Ok(())
+        Ok((incarnation, hardware))
+    };
+    lifecycle::restarted(start_vm(1)?, start_vm(2)?)
 }
 
 fn as_many_devices_as_declared<B: Bench>() -> anyhow::Result<()> {

@@ -267,12 +267,9 @@ impl Console {
         );
     }
 
-    pub(super) fn quiet(&mut self, forbidden: &str, interval: Duration) {
-        assert_eq!(
-            self.observe(forbidden, Instant::now() + interval),
-            Some(false),
-            "console answered or closed while paused"
-        );
+    pub(super) fn heard(&mut self, marker: &str, interval: Duration) -> anyhow::Result<bool> {
+        self.observe(marker, Instant::now() + interval)
+            .ok_or_else(|| anyhow::anyhow!("console closed while waiting for {marker}"))
     }
 
     // An EOF during a quiet interval is a failure, even if no matching text arrived.
@@ -375,11 +372,29 @@ mod tests {
         assert_eq!(console.observe("missing", Instant::now()), Some(false));
         console.send("FIRST NEXT", "FIRST");
         console.expect("NEXT");
-        console.quiet("missing", Duration::from_millis(10));
+        console.write("EARLY");
+        let queued = |console: &mut Console| {
+            lifecycle::queued_input(
+                console,
+                "EARLY",
+                Duration::from_secs(1),
+                Console::heard,
+                |_| panic!("resumed after a premature answer or console failure"),
+            )
+        };
+        assert!(
+            queued(&mut console)
+                .unwrap_err()
+                .to_string()
+                .contains("paused")
+        );
+        assert!(!console.heard("missing", Duration::from_millis(10)).unwrap());
         drop(console.child.stdin.take());
-        assert_eq!(
-            console.observe("missing", Instant::now() + Duration::from_secs(5)),
-            None
+        assert!(
+            queued(&mut console)
+                .unwrap_err()
+                .to_string()
+                .contains("closed")
         );
     }
 

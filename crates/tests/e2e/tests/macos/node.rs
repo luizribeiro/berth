@@ -262,13 +262,19 @@ fn lifecycle(order: &str, backend: &str, efi: bool) {
         let log = lab.cli(&["vm", "log", uid]);
         assert!(log["text"].as_str().unwrap().contains("ROOST POWER BUTTON"));
     }
+    let verify_restart = |previous: &Value, next: &Value| {
+        lifecycle::restarted(
+            (&previous["incarnation"], &previous["abi"]),
+            (&next["incarnation"], &next["abi"]),
+        )
+        .unwrap();
+        verify(next);
+    };
     let second = start(&lab, uid, None);
-    assert_ne!(second["incarnation"], original["incarnation"]);
-    verify(&second);
+    verify_restart(&original, &second);
     let third = start(&lab, uid, Some(second["incarnation"].as_str().unwrap()));
     assert_ne!(third["incarnation"], original["incarnation"]);
-    assert_ne!(third["incarnation"], second["incarnation"]);
-    verify(&third);
+    verify_restart(&second, &third);
     if vz {
         refused(&lab, &["vm", "reset", uid], "reset");
     }
@@ -280,7 +286,7 @@ fn lifecycle(order: &str, backend: &str, efi: bool) {
     lab.up(order);
     online(&lab);
     assert_eq!(show()["status"]["phase"], "stopped");
-    verify(&start(&lab, uid, None));
+    verify_restart(&third, &start(&lab, uid, None));
     lab.cli(&["vm", "stop", uid, "--force"]);
     assert_eq!(show()["status"]["phase"], "stopped");
     lab.cli(&["vm", "delete", uid]);

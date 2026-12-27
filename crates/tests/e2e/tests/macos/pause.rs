@@ -16,10 +16,17 @@ fn queued_input(lab: &Lab, uid: &str, nonce: &str, resume: impl FnOnce()) {
          test \"$(tail -1 /tmp/prior)\" = \"$(cat /tmp/nonce)\" && \
          echo QUEUED-$(cat /tmp/nonce)"
     ));
-    let response = format!("QUEUED-{nonce}");
-    queued.quiet(&response, Duration::from_millis(500));
-    resume();
-    queued.expect(&response);
+    lifecycle::queued_input(
+        &mut queued,
+        &format!("QUEUED-{nonce}"),
+        Duration::from_secs(10),
+        Console::heard,
+        |_| {
+            resume();
+            Ok(())
+        },
+    )
+    .unwrap();
 }
 
 fn guest_reboot(lab: &Lab, uid: &str, nonce: &str) {

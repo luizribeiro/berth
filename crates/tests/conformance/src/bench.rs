@@ -366,7 +366,7 @@ impl<B: Bench> Vm<B> {
         Ok(vm)
     }
 
-    fn explain(&mut self, problem: &str) -> anyhow::Error {
+    pub fn explain(&mut self, problem: &str) -> anyhow::Error {
         let output = self.campaign.vmm().output();
         anyhow!("{problem}\n{}\n{output}", self.campaign.story())
     }
@@ -484,6 +484,18 @@ impl<B: Bench> Vm<B> {
 
     /// Everything on the console until `wanted` comes, or an error after `time`.
     pub fn read_until(&mut self, wanted: &str, time: Duration) -> anyhow::Result<String> {
+        let text = self.read_for(wanted, time)?;
+        if text.contains(wanted) {
+            return Ok(text);
+        }
+        Err(self.explain(&format!("no {wanted:?} in {text:?}")))
+    }
+
+    pub fn heard(&mut self, wanted: &str, time: Duration) -> anyhow::Result<bool> {
+        Ok(self.read_for(wanted, time)?.contains(wanted))
+    }
+
+    fn read_for(&mut self, wanted: &str, time: Duration) -> anyhow::Result<String> {
         let start = Instant::now();
         let mut text = String::new();
         while start.elapsed() < time {
@@ -502,7 +514,7 @@ impl<B: Bench> Vm<B> {
             // The endpoint must not think that the VMM went silent.
             self.wait(Millis(1))?;
         }
-        Err(self.explain(&format!("no {wanted:?} in {text:?}")))
+        Ok(text)
     }
 
     /// Asks the guest until it answers, and returns how often it has booted with this NVRAM.
@@ -557,10 +569,10 @@ impl<B: Bench> Vm<B> {
     }
 
     fn greeting(&mut self, time: Duration) -> anyhow::Result<Option<u8>> {
-        let Ok(text) = self.read_until(guest::GREETING, time) else {
+        let mut text = self.read_for(guest::GREETING, time)?;
+        if !text.contains(guest::GREETING) {
             return Ok(None);
-        };
-        let mut text = text;
+        }
         while !text.ends_with('\n') {
             text += &self.read_until("\n", time)?;
         }
