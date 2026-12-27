@@ -14,6 +14,8 @@ use crate::{HostEffects, local::Local, peer};
 /// User mode: runs the executor in this process, as the user.
 pub struct UserEffects<U: UnitManager = Systemctl> {
     local: Local<U>,
+    #[cfg(target_os = "macos")]
+    launchd: bool,
 }
 
 impl UserEffects {
@@ -26,6 +28,8 @@ impl UserEffects {
         let roots = storage_roots(executor.paths())?;
         Ok(Self {
             local: Local::new(executor.with_storage_roots(roots)),
+            #[cfg(target_os = "macos")]
+            launchd: false,
         })
     }
 }
@@ -59,6 +63,18 @@ impl<U: UnitManager + 'static> HostEffects for UserEffects<U> {
         peer::connect_ctl(self.paths(), &vm).await
     }
 
+    #[cfg(target_os = "macos")]
+    fn supports_portable_archive(&self) -> bool {
+        self.launchd
+            && self
+                .local
+                .executor()
+                .bundle()
+                .vz()
+                .and_then(|runtime| runtime.archive_worker())
+                .is_ok()
+    }
+
     async fn connect_archive(&self, vm: VmId) -> io::Result<UnixStream> {
         peer::connect_archive(self.paths(), &vm).await
     }
@@ -84,6 +100,52 @@ impl UserEffects<berth_hostfx::Launchd> {
         let executor = Executor::new(paths, bundle, units).with_storage_roots(roots);
         Ok(Self {
             local: Local::new(executor),
+            launchd: true,
         })
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn portable_archive_tracks_the_pinned_worker_at_use_time() {
+    use berth_hostfx::Bundle;
+    use berth_privd_proto::HostMode;
+    use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt};
+
+    let root = tempfile::tempdir_in("/tmp").unwrap();
+    let home = root.path();
+    let env = BTreeMap::from([
+        (
+            "XDG_STATE_HOME".into(),
+            home.join("s").display().to_string(),
+        ),
+        (
+            "XDG_RUNTIME_DIR".into(),
+            home.join("r").display().to_string(),
+        ),
+    ]);
+    let paths = Paths::new(HostMode::User, None, &env).unwrap();
+    prepare_user(&paths).unwrap();
+    let proxy = home.join("berth-vmm-proxy");
+    let worker = home.join("berth-archive");
+    let source = home.join("bundle.toml");
+    fs::write(&proxy, "").unwrap();
+    fs::set_permissions(&proxy, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(
+        &source,
+        format!("vz='/usr/bin/true'\nvmm-proxy='{}'\n", proxy.display()),
+    )
+    .unwrap();
+    let host = UserEffects::vz(paths, Bundle::load(&source).unwrap()).unwrap();
+    assert!(!host.supports_portable_archive());
+    fs::create_dir(&worker).unwrap();
+    assert!(!host.supports_portable_archive());
+    fs::remove_dir(&worker).unwrap();
+    fs::write(&worker, "").unwrap();
+    fs::set_permissions(&worker, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(!host.supports_portable_archive());
+    fs::set_permissions(&worker, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(host.supports_portable_archive());
+    fs::remove_file(&worker).unwrap();
+    assert!(!host.supports_portable_archive());
 }

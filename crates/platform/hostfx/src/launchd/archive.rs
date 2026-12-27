@@ -9,10 +9,7 @@ use std::{
 
 use berth_privd_proto::{ActiveState, ArchiveKind, VolumeFormat};
 use berth_types::VmId;
-use rustix::{
-    fs::{Access, access},
-    process::geteuid,
-};
+use rustix::process::geteuid;
 
 use super::{Job, Launchd, call, check, helper_alive, locked};
 use crate::{HostError, error::Context, prepare_runtime, read_archive};
@@ -42,18 +39,7 @@ impl Launchd {
         {
             return Err(HostError::Invalid("Darwin archives need raw disks".into()));
         }
-        let binary = archive
-            .bundle
-            .vz()?
-            .vmm_proxy
-            .with_file_name("berth-archive");
-        if !binary.is_absolute() || !binary.is_file() {
-            return Err(HostError::Missing(format!(
-                "archive worker {}",
-                binary.display()
-            )));
-        }
-        access(&binary, Access::EXEC_OK).context("checking", binary.display())?;
+        let binary = archive.bundle.vz()?.archive_worker()?;
         let mode = match kind {
             ArchiveKind::Read => "darwin-read",
             ArchiveKind::Write => "darwin-write",
