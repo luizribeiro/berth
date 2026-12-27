@@ -169,6 +169,12 @@ fn open(paths: &Paths, backends: &[Backend]) -> anyhow::Result<(Store, Arc<dyn H
 fn pretended(paths: Paths) -> anyhow::Result<FakeEffects> {
     let host = FakeEffects::new(paths)?;
     #[cfg(feature = "failpoints")]
+    let host = if std::env::var_os("BERTH_TEST_ARM64").is_some() {
+        host.with_arch(berth_types::Arch::Aarch64)
+    } else {
+        host
+    };
+    #[cfg(feature = "failpoints")]
     host.play_archive(berth_archive::pretend::Pretend);
     Ok(host)
 }

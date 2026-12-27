@@ -90,6 +90,7 @@ fn success(args: &[&str], output: Output) -> String {
 /// The home node, which also runs the relay, and a device of its administrator.
 async fn home(fake: bool) -> (Instance, Laptop) {
     let options = InstanceOptions {
+        fake_arm64: false,
         fake,
         listen: true,
         relay: true,
@@ -103,6 +104,7 @@ async fn home(fake: bool) -> (Instance, Laptop) {
 /// A second node of the fleet.
 async fn attic(home: &Instance) -> Instance {
     let options = InstanceOptions {
+        fake_arm64: false,
         fake: true,
         listen: true,
         relay: false,
@@ -164,6 +166,7 @@ async fn a_laptop_runs_a_vm_through_the_relay() {
 #[ignore = "e2e"]
 async fn a_node_alone_is_reached_through_its_relay() {
     let options = InstanceOptions {
+        fake_arm64: false,
         fake: true,
         listen: false,
         relay: true,
@@ -258,6 +261,7 @@ async fn a_lost_device_is_refused_by_every_node() {
 #[ignore = "e2e"]
 async fn every_node_hears_who_decides_for_the_fleet() {
     let options = |called: &str| InstanceOptions {
+        fake_arm64: false,
         fake: true,
         listen: true,
         relay: false,
