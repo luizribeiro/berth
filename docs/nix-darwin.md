@@ -36,8 +36,8 @@ firmware settings, duplicate backends and overlong socket paths.
 The flake exports `darwinModules.berth`. In a nix-darwin configuration with
 the private Berth checkout as a flake input called `berth`, include this
 module and replace the example user and paths. The primary user must own
-the private state and runtime directories. Keep the runtime path short.
-Use a new instance with its own state and sockets.
+the private state directory. The daemon prepares a short private runtime
+directory for the login user. Use a new instance with its own state and sockets.
 
 ```nix
 {
@@ -47,7 +47,6 @@ Use a new instance with its own state and sockets.
     enable = true;
     instance = "lab";
     stateHome = "/Users/example/.local/state";
-    runtimeDir = "/Users/example/.run";
     kernel = "/Users/example/guests/arm64/Image";
     initrd = "/Users/example/guests/arm64/initrd";
   };
@@ -69,12 +68,15 @@ The module defines two LaunchAgents in the primary user’s session. The first r
 To address this agent from the client once it is running, use
 
 ```sh
-unset BERTH_CONTEXT BERTH_RELAY_ONLY
+unset BERTH_CONTEXT BERTH_RELAY_ONLY XDG_RUNTIME_DIR
 export BERTH_INSTANCE=lab
-export XDG_STATE_HOME=/Users/example/.local/state
-export XDG_RUNTIME_DIR=/Users/example/.run
 berth node list
 ```
+
+If you already use a custom runtime directory, keep
+`services.berth.runtimeDir` set to that absolute path and export it as
+`XDG_RUNTIME_DIR` in the client shell. Both LaunchAgents receive the
+same override. Changing it can leave running guests on the previous sockets.
 
 The module writes a runtime bundle to the Nix store. Keep secrets out of
 its options. Give the kernel and initramfs as a pair for direct Linux boot.

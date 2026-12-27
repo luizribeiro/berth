@@ -12,6 +12,8 @@ let
   environment = {
     BERTH_INSTANCE = cfg.instance;
     XDG_STATE_HOME = cfg.stateHome;
+  }
+  // lib.optionalAttrs (cfg.runtimeDir != null) {
     XDG_RUNTIME_DIR = cfg.runtimeDir;
   };
   absolute = types.addCheck (types.strMatching "/[^[:cntrl:]]+") (
@@ -64,8 +66,9 @@ in
       description = "Private XDG state home for the primary user.";
     };
     runtimeDir = mkOption {
-      type = absolute;
-      description = "Short private XDG runtime directory for the primary user.";
+      type = types.nullOr absolute;
+      default = null;
+      description = "Short private XDG runtime directory. By default the client and both agents use Berth's private per-user directory.";
     };
     kernel = file "Absolute path to an uncompressed ARM64 Linux Image.";
     initrd = file "Absolute path to the matching Linux initramfs.";
@@ -82,8 +85,11 @@ in
       }
       {
         assertion =
-          !(lib.hasPrefix "${cfg.runtimeDir}/" "${cfg.stateHome}/")
-          && !(lib.hasPrefix "${cfg.stateHome}/" "${cfg.runtimeDir}/");
+          cfg.runtimeDir == null
+          || (
+            !(lib.hasPrefix "${cfg.runtimeDir}/" "${cfg.stateHome}/")
+            && !(lib.hasPrefix "${cfg.stateHome}/" "${cfg.runtimeDir}/")
+          );
         message = "Use separate, non-overlapping Berth state and runtime directories.";
       }
       {
@@ -100,7 +106,7 @@ in
         message = "Set services.berth.qemu, ovmfCode and ovmfVars together for QEMU.";
       }
       {
-        assertion = builtins.stringLength socket <= 103;
+        assertion = cfg.runtimeDir == null || builtins.stringLength socket <= 103;
         message = "Shorten services.berth.runtimeDir or instance to fit Darwin socket paths.";
       }
     ];

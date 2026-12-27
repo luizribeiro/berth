@@ -89,6 +89,7 @@ let
     "qemu"
   ];
   rejected = extra: !(valid (evaluate (settings // extra)));
+  automatic = evaluate (builtins.removeAttrs settings [ "runtimeDir" ]);
   runtime = length: "/${lib.concatStrings (lib.replicate length "x")}";
   agent = cfg: cfg.launchd.user.agents.berth;
   args = cfg: (agent cfg).serviceConfig.ProgramArguments;
@@ -104,6 +105,11 @@ assert lib.all valid [
   reversed
 ];
 assert valid declared;
+assert valid automatic;
+assert !(automatic.launchd.user.agents.berth.environment ? XDG_RUNTIME_DIR);
+assert !(automatic.launchd.user.agents.berth-converge.environment ? XDG_RUNTIME_DIR);
+assert direct.launchd.user.agents.berth.environment.XDG_RUNTIME_DIR == settings.runtimeDir;
+assert direct.launchd.user.agents.berth-converge.environment.XDG_RUNTIME_DIR == settings.runtimeDir;
 assert lib.head (args declared) == "${packages.berth-node-dist}/bin/berthd";
 assert lib.head apply == "${packages.berth-dist}/bin/berth";
 assert declared.environment.systemPackages == [ packages.berth-dist ];
