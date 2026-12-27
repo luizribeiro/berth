@@ -3,7 +3,9 @@
 Read the [Mac user guide](../macos.md) for setup and the
 [guest lab](macos-lab.md) to reproduce these checks. Results apply to
 the revisions and inputs listed here. Early entries include restrictions
-that changed in later builds.
+that changed in later builds. The [current Rust cases](../../crates/tests/e2e/tests/macos/)
+cover scenarios from this log. A historical result applies only to
+the named build and test harness.
 
 * [Switches](#switching-evidence) and [signed stopped moves](#signed-stopped-moves)
 * [Backup and restore](#encrypted-backup-and-restore-as) and [signed firmware layouts](#signed-layout-verification)
@@ -126,7 +128,7 @@ and launchd recovery. Test serials were `A7DH5E3E7VSUAJHP` and
 time stayed unchanged across each switch. A fresh VZ EFI store was 128 KiB
 and an HVF store 64 MiB.
 
-The [trusted guest installer](../../scripts/macos/test-install) used
+The [trusted guest installer](macos-lab.md#install-a-persistent-alpine-guest) used
 `berth volume set` and an isolated direct-boot VZ installer to verify a
 zero-filled 1 GiB block device and write the 256 MiB Alpine fixture. The
 guest checked the same SHA-256 before and after the write. The host used
@@ -179,7 +181,7 @@ The current signed layout results follow below.
 | VZ | `01a2b6aa-e3e7-700d-83bf-5ac943857155` | `G26LINSKO5DQASHJ` | `Y2ZPYYZID3FUHICT` |
 | HVF | `01a2b6aa-f74d-73fc-b413-b9a810ad641a` | `LLHAYOSYHLEX2TB3` | `IURF4ZN5LGX5D3QN` |
 
-Both [launchd tests](../../scripts/macos/test-backup) matched the full
+Both [launchd tests](macos-lab.md#test-both-efi-backends) matched the full
 SHA-256 of the 1 GiB disk and EFI store before starting the copy. The
 new VM had independent volumes, a fresh Berth ID and disk serial, and
 a new VZ platform identifier on VZ. Linux read the saved disk marker and
@@ -229,7 +231,7 @@ backup service (40), CLI backups (22) and node library and backups (42).
 
 ## Guest lifecycle and memory
 
-[The supervised check](../../scripts/macos/test-pause) uses public
+[The supervised check](macos-lab.md#test-both-efi-backends) uses public
 `berth vm pause` and `berth vm resume` on protocol 2.1. Direct VZ,
 EFI VZ and EFI HVF returned successful operations followed by a fresh
 `vm show` reporting `paused` and then `running`. Desired power stayed

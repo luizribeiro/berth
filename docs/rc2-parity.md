@@ -16,7 +16,7 @@ and [ferrum test results](experiments/macos-rc2.md) for the builds exercised.
 | What can move or be backed up? | Portable transfers require the worker and launch fencing. Mac backups require both the key and disk workers. Restore checks the [signed firmware layout](experiments/macos-rc2.md#signed-layout-verification) before accepting the key. A switch or portable move requires explicit EFI reset. Exact VZ moves remain unavailable. |
 | How are backends selected? | The ordered parser is shared by the daemon and user supervisor. Existing VM pins survive preference changes. Both orders were exercised on ferrum. |
 | Which firmware size is valid? | `berth-types` supplies the x86 OVMF, ARM pflash and VZ variable sizes. Launchers check actual descriptors and Swift validates its generated template. Older readers reject the reserved ARM firmware names. |
-| Which disposable jobs can tests stop? | [Shared Mac helpers](../scripts/macos/macos_test.py) check the loaded path and instance before signaling. [Regression tests](../scripts/macos/test-helpers) exercise mismatches and cleanup. Local switches compare file identity and cross-node moves compare disk digests. |
+| Which disposable jobs can tests stop? | [Shared Mac helpers](../crates/tests/e2e/tests/macos/lab.rs) check the loaded path and instance before signaling. `just test-macos-helpers` exercises mismatches and cleanup. Local switches compare file identity and cross-node moves compare disk digests. |
 
 ## Remaining checks
 

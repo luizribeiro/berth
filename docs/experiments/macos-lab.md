@@ -70,18 +70,25 @@ forces a stop and can lose unsynced writes.
 
 Use the checkout's Nix development shell for Rust and the local Command
 Line Tools for Swift. Keep the socket directory short on Darwin. From the
-same shell as the boot test, with `kernel` and `busybox` still set, run
+same shell as the boot test, export the input paths before entering the
+development shell. Run the remaining commands there so that `just`,
+`cargo-nextest` and `flock` are available.
 
 ```sh
-nix develop --option builders '' --option post-build-hook '' --no-write-lock-file -c bash -ec '
-  export TMPDIR=/private/tmp CARGO_BUILD_JOBS=6 CARGO_INCREMENTAL=0
-  cargo build --locked -p berthd -p berth -p berth-vmm-proxy -p berth-archive
-  just test berth-backend-vz
-  just test berth-node --lib
-'
+unset BERTH_GUEST_AGENT
+export kernel busybox bootloader
+nix develop --option builders '' --option post-build-hook '' --no-write-lock-file
+export TMPDIR=/private/tmp CARGO_BUILD_JOBS=6 CARGO_INCREMENTAL=0
+cargo build --locked -p berthd -p berth -p berth-vmm-proxy -p berth-archive
+just test berth-backend-vz
+just test berth-node --lib
+just test-macos-helpers
 umask 077
 runtime=$(mktemp -d "$PWD/target/vz.XXXXXXXX")
-cp target/debug/berth-vz target/debug/berth-vmm-proxy target/debug/berth-archive "$runtime/"
+export BERTH_BIN_DIR="$runtime" BERTH_FIXTURES="$runtime/fixtures"
+mkdir "$BERTH_FIXTURES"
+cp target/debug/{berth,berthd,berth-vz,berth-vmm-proxy,berth-archive} "$BERTH_BIN_DIR/"
+cp -L "$busybox" "$BERTH_FIXTURES/busybox"
 scripts/macos/fixtures/initrd "$busybox" "$runtime/initrd"
 export BERTH_BUNDLE="$runtime/bundle.toml"
 cat > "$BERTH_BUNDLE" <<EOF
@@ -98,23 +105,44 @@ does not change the runtime ID. Use a fresh directory for each build.
 
 ## Run the end-to-end tests
 
-Run both from the repository root in a user login session with the bundle
-above. They create their own private state, sockets, keys and jobs. The node
-test writes directly to the beginning of its blank disk.
+Run the [Rust guest tests](../../crates/tests/e2e/tests/macos/) from
+the checkout in a logged-in Apple Silicon session. Each test creates
+private state, sockets, keys and launchd jobs. The direct node test
+writes to the beginning of its disposable disk. The VZ node tests use
+NAT with host access. Use only trusted guest inputs.
+
+Keep all three environment variables set to trusted absolute paths.
+`BERTH_BIN_DIR` selects the binaries, `BERTH_BUNDLE` selects the runtime
+file and `BERTH_FIXTURES` holds the guest inputs. Use a private directory
+on APFS and regular files owned by your login with one hard link each.
+The archive worker must be beside both the daemon and the proxy.
+Each test uses the binaries from those paths. Rebuild them and make
+a fresh bundle after changing the runtime.
+
+`just test-macos-helpers` checks the harness without starting a guest.
+`just e2e macos` runs all the guest cases. Append a module or test
+name for a subset. Start with these cases using only the direct boot
+bundle.
 
 ```sh
-unset BERTH_BIN_DIR
-scripts/macos/test-node
-scripts/macos/test-fleet
+just e2e macos node::vz_direct
+just e2e macos node::crossed_instances
+just e2e macos fleet::
+just e2e macos pause::vz_direct
 ```
 
-The node test verifies an interactive serial command, a random TCP response
-over VZ NAT and a synced disk write. It kills its own temporary daemon and
-checks that launchd restarts it with the same VM still running. It checks the
+For the full suite, prepare the inputs in the next sections, including
+the older proxy, the guest that ignores shutdown and the agent.
+Then build the [NoCloud image](macos-cloud-init.md) and [nested fixtures](macos-nested.md#run-through-berth-and-launchd).
+Run `just e2e macos` with `BERTH_BUNDLE="$BERTH_FIXTURES/nested.toml"`.
+The default suite expects nested virtualization on both backends.
+
+The direct node test verifies an interactive serial command, a random TCP
+response over VZ NAT and a synced disk write. It kills its temporary
+daemon and checks that launchd restarts it with the same VM still running. It checks the
 VZ machine identifier, guest-visible disk serial, MAC, ABI and saved data
-across power-button shutdown, start, restart and a node down/up cycle. It
-also tests incorrect instance paths, unsupported requests, forced stop,
-deletion and job cleanup.
+across power-button shutdown, start, restart and a node down/up cycle. Separate cases check crossed instance paths. The suite also checks
+unsupported requests, forced stop, deletion and job cleanup.
 
 The fleet test binds two nodes to loopback and joins the VZ node by invitation.
 A signed client reaches it through a home node using the fake backend.
@@ -126,16 +154,16 @@ it down and checks that incompatible placements and moves are refused.
 
 ## Test both EFI backends
 
-Use the fresh runtime directory created above. Leave the direct boot bundle intact. The tests assume that `berth-archive`
-is beside both the daemon and the proxy. The VZ helper and the HVF-enabled
-QEMU must be signed. Use matching firmware from the same QEMU build.
+Use the same private runtime directory. Leave the direct boot bundle
+intact. Sign both the VZ helper and the HVF-enabled QEMU. Use matching
+firmware from the same QEMU build.
 On ferrum the following ad hoc signed QEMU worked with the inputs above.
 
 ```sh
 qemu=/nix/store/jv46s9fmbhxxrnhw02qa8gz7icljnand-qemu-11.1.2
 codesign --verify --strict "$qemu/bin/qemu-system-aarch64"
 codesign -d --entitlements - "$qemu/bin/qemu-system-aarch64"
-scripts/macos/fixtures/efi-disk "$kernel" "$runtime/initrd" "$bootloader" "$runtime/guest.raw"
+scripts/macos/fixtures/efi-disk "$kernel" "$runtime/initrd" "$bootloader" "$BERTH_FIXTURES/guest.raw"
 export BERTH_BUNDLE="$runtime/efi.toml"
 cp "$runtime/bundle.toml" "$BERTH_BUNDLE"
 cat >>"$BERTH_BUNDLE" <<EOF
@@ -143,13 +171,10 @@ qemu = "$qemu/bin/qemu-system-aarch64"
 ovmf-code = "$qemu/share/qemu/edk2-aarch64-code.fd"
 ovmf-vars = "$qemu/share/qemu/edk2-arm-vars.fd"
 EOF
-scripts/macos/test-pause --backend vz
-for engine in vz qemu; do
-  scripts/macos/test-pause --backend "$engine" --efi-disk "$runtime/guest.raw"
-  scripts/macos/test-snapshot --backend "$engine" "$runtime/guest.raw"
-  scripts/macos/test-backup --backend "$engine" "$runtime/guest.raw"
-done
-scripts/macos/test-backup --missing-worker "$runtime/guest.raw"
+just e2e macos node::
+just e2e macos pause::vz_efi
+just e2e macos pause::hvf_efi
+just e2e macos snapshot::
 ```
 
 The 97 MiB EFI input uses an initramfs shell. Each test copies it to the
@@ -157,9 +182,29 @@ start of a new 1 GiB disk. The pause test writes beyond the EFI partition,
 disconnects the daemon, reattaches the console while paused and confirms
 the same Linux boot ID and RAM after resume. It also checks a guest reboot.
 The snapshot test restores both disk and EFI data to the same VM.
-For a compatibility check, point a separate bundle at a 2.0 proxy and
-append `--expect-old-proxy` to the pause test. The current client and
-daemon should refuse both commands and leave the guest running.
+
+For a compatibility check, copy the EFI bundle to
+`$BERTH_FIXTURES/old.toml` and change only its `vmm-proxy` entry to
+the absolute path of a trusted protocol 2.0 proxy. Keep `BERTH_BUNDLE`
+pointing to the current EFI bundle. Run `just e2e macos pause::old_proxy_`
+to check both commands are refused and the guest stays running on
+direct VZ, EFI VZ and EFI HVF.
+
+### Test a guest that ignores shutdown
+
+The `stop::` cases require a separate 97 MiB EFI image named
+`ignore.raw`. Its initramfs records the power button event and keeps
+the guest running. The tests shorten a pending 14-second grace period
+or force an immediate stop. They check the same operation ID, the
+revised deadline and the final stop reason. Use the same kernel,
+initramfs and bootloader as for the EFI tests above.
+
+```sh
+scripts/macos/fixtures/efi-disk --ignore-power "$kernel" "$runtime/initrd" "$bootloader" "$BERTH_FIXTURES/ignore.raw"
+just e2e macos stop::
+```
+
+### Test encrypted backups
 
 The encrypted backup test creates a private APFS vault and a temporary
 recovery sheet. Darwin cannot establish physical disk independence, so
@@ -173,39 +218,45 @@ It allocates a new VM ID, serials, volumes and VZ identity where applicable.
 Guest files and credentials can still identify the source. Test without
 a network. See [backup evidence and restrictions](macos-rc2.md#encrypted-backup-and-restore-as).
 
-To install the same trusted EFI fixture using Berth volume commands,
-supply its digest and static ARM64 BusyBox. A temporary direct VZ guest
-checks that the entire target is blank and verifies the write. The test
-confirms backup refusal for the attached volume, clones to a VM-owned
-disk and deletes the original before backing up the clone. Use only the
-fresh fixtures generated in this guide. This path needs both backends.
+The `backup::` module includes installer cases that require the static
+ARM64 BusyBox and a pinned digest. A temporary direct VZ guest checks
+that the entire target is blank and verifies the write. The test checks
+backup refusal for the attached volume, clones to a VM-owned disk and
+deletes the original before backing up the clone. This path needs both
+backends.
+
+Pin each freshly generated, trusted image once. Each `.sha256` file
+must contain exactly 64 lowercase hex digits and at most one trailing
+newline, without a filename. Keep the trusted digest across reruns.
+For an externally supplied image, get the digest independently from
+the trusted producer.
 
 ```sh
-digest=$(shasum -a 256 "$runtime/guest.raw" | cut -d' ' -f1)
-for engine in vz qemu; do
-  scripts/macos/test-backup --backend "$engine" --install-with "$busybox" \
-    --sha256 "$digest" "$runtime/guest.raw"
-done
+shasum -a 256 "$BERTH_FIXTURES/guest.raw" | cut -d' ' -f1 > "$BERTH_FIXTURES/guest.raw.sha256"
+just e2e macos backup::
 ```
 
 ## Install a persistent Alpine guest
 
 For a persistent ext4 root, follow `scripts/make-arm-fixture --help` with
-a new output path such as `"$runtime/alpine.raw"`. Use local Nix commands with
-remote builders and post-build hooks disabled, including for cached inputs.
+`"$BERTH_FIXTURES/alpine.raw"` as the new output path. Disable remote
+builders and post-build hooks for local Nix commands, including when
+using cached inputs.
 The following tests deliberately reset EFI during a backend change.
 They run the same Alpine disk in both directions and check a fresh guest
 write at every step. The move test uses two loopback nodes on this Mac.
 
 ```sh
-digest=$(shasum -a 256 "$runtime/alpine.raw" | cut -d' ' -f1)
-for first in vz qemu; do
-  scripts/macos/test-install "$runtime/alpine.raw" --first "$first" \
-    --busybox "$busybox" --sha256 "$digest"
-  scripts/macos/test-switch "$runtime/alpine.raw" --first "$first" --interrupt
-  scripts/macos/test-move "$runtime/alpine.raw" --first "$first" --interrupt
-done
+shasum -a 256 "$BERTH_FIXTURES/alpine.raw" | cut -d' ' -f1 > "$BERTH_FIXTURES/alpine.raw.sha256"
+just e2e macos install::
+just e2e macos switch::
+just e2e macos moving::
 ```
+
+The installer cases check the pinned digest before using the guest.
+The switch and move cases include interruption and recovery. They use
+local launchd instances on one Mac. A physical cross-host move needs
+a separate test.
 
 ## Test agent TCP access
 
@@ -213,11 +264,14 @@ For VZ TCP access through the guest agent without a NIC, use matching
 `vmw_vsock` kernel modules and a static ARM64 Linux `berth-agent` binary.
 The test embeds the agent into a separate initramfs, checks three TCP
 sessions and verifies a port denied by guest policy. Set `agent` to its
-absolute path before running this command.
+absolute path before running these commands.
 
 ```sh
 modules=/nix/store/4fcmdg54s0fip2vz06x9wnlmkydx13hn-linux-6.12.49-modules/lib/modules/6.12.49/kernel/net/vmw_vsock
-scripts/macos/test-connect "$kernel" "$busybox" "$modules" "$agent" --helper "$runtime/berth-vz"
+cp -L "$kernel" "$BERTH_FIXTURES/kernel"
+cp -L "$agent" "$BERTH_FIXTURES/agent"
+cp -RL "$modules" "$BERTH_FIXTURES/modules"
+just e2e macos connect::
 ```
 
 ## Check the private packages on ferrum
@@ -250,8 +304,9 @@ The host check verifies all five code signatures, both program versions
 and the signed VZ probe. Nesting is expected on ferrum. Keep the guest
 inputs and the signed QEMU and firmware paths available separately.
 For packaged tests, use a fresh bundle with `vz` and `vmm-proxy` under
-`$node/bin`. Put links to the client and node binaries together in a
-fresh private directory and set `BERTH_BIN_DIR` to it. The package
+`$node/bin`. In a fresh private directory, link `berth` from `$client/bin`
+and `berthd`, `berth-vmm-proxy`, `berth-archive` and `berth-vz` from
+`$node/bin`. Set `BERTH_BIN_DIR` to that directory's absolute path. The package
 checks do not boot guests or activate a service.
 
 ## Try a disposable instance by hand

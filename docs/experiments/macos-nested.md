@@ -22,8 +22,9 @@ part of the guest ABI. An explicit request needs a node offering
 
 Run from this checkout in a user login session. Use the local
 [Darwin node build](macos-lab.md#build-a-user-node) for `berth`, `berthd`
-and `berth-vmm-proxy`. The commands below use their debug binaries.
-They need Python 3.9+, Zig, an uncompressed ARM64 kernel with KVM built
+and `berth-vmm-proxy`. Keep `BERTH_BIN_DIR` and `BERTH_FIXTURES` set to
+the trusted absolute paths from that guide. Run these commands in the
+same development shell. They need Python 3.9+, Zig, an uncompressed ARM64 kernel with KVM built
 in, and static ARM64 BusyBox with `taskset`. These inputs worked on ferrum.
 The initramfs gives a root shell on the serial console. Keep it private
 and use it only with disposable disks.
@@ -55,16 +56,14 @@ start and remove their own launchd jobs and attach no NIC. The generated
 bundle and fixtures stay under `$work` so the next steps can reuse them.
 
 ```sh
-cp target/debug/berth target/debug/berthd target/debug/berth-vmm-proxy "$work/"
-export BERTH_BIN_DIR="$work"
 export BERTH_BUNDLE="$work/direct.toml"
 cat >"$BERTH_BUNDLE" <<EOF
 vz = "$work/berth-vz"
-vmm-proxy = "$work/berth-vmm-proxy"
+vmm-proxy = "$BERTH_BIN_DIR/berth-vmm-proxy"
 kernel = "$kernel"
 initrd = "$work/inner.cpio"
 EOF
-scripts/macos/test-nested --backend vz
+just e2e macos nested::vz_direct
 ```
 
 On ferrum, enabling EL2 with QEMU 11.1.2 could stall in the boot menus
@@ -83,25 +82,35 @@ codesign --verify --strict "$qemu/bin/qemu-system-aarch64"
 codesign -d --entitlements - "$qemu/bin/qemu-system-aarch64"
 PATH="$mtools:$PATH" scripts/macos/fixtures/nested/efi-fixture "$kernel" "$work/inner.cpio" \
   "$bootloader" "$qemu/share/qemu/edk2-arm-vars.fd" "$work/efi"
-export BERTH_BUNDLE="$work/efi.toml"
+cp "$work/efi/guest.raw" "$BERTH_FIXTURES/nested.raw"
+export BERTH_BUNDLE="$BERTH_FIXTURES/nested.toml"
 cp "$work/direct.toml" "$BERTH_BUNDLE"
 cat >>"$BERTH_BUNDLE" <<EOF
 qemu = "$qemu/bin/qemu-system-aarch64"
 ovmf-code = "$qemu/share/qemu/edk2-aarch64-code.fd"
 ovmf-vars = "$work/efi/vars.fd"
 EOF
-scripts/macos/test-nested --backend vz --efi-disk "$work/efi/guest.raw"
-scripts/macos/test-nested --backend qemu --efi-disk "$work/efi/guest.raw"
+just e2e macos nested::vz_efi
+just e2e macos nested::qemu_efi
 ```
 
 Use an ad hoc signed QEMU with `com.apple.security.hypervisor`. If a
-backend cannot expose EL2, append `--expect-unsupported` to its node test.
+backend cannot expose EL2, set `BERTH_EXPECT_UNSUPPORTED_NESTING=1`
+for that backend's test. For example, on a host without HVF nesting, run
+`BERTH_EXPECT_UNSUPPORTED_NESTING=1 just e2e macos nested::qemu_efi`.
 That case requires rejection before VM creation and still boots default
-and explicitly disabled guests.
+and explicitly disabled guests. The standalone VZ probe keeps its
+`--expect-unsupported` argument.
+
+For the [full lab](macos-lab.md#run-the-end-to-end-tests), keep
+`BERTH_BUNDLE` pointing to the newly created `nested.toml`. Its
+initramfs adds `/kvm-proof` to the regular direct-boot fixture.
+Keep the generated files in `$work` in place.
 
 ## What passed on ferrum
 
-Direct VZ, VZ EFI and QEMU/HVF EFI passed with Linux 6.12.49. Each
+The [recorded hardware runs](macos-rc2.md#nested-arm64) used Linux 6.12.49
+and passed on direct VZ, VZ EFI and QEMU/HVF EFI. Each
 node test checked the advertised capability and the portable profile
 refusal. All guests had 512 MiB and two online CPUs. The default and
 explicitly disabled boots returned `KVM-OFF`. The enabled guest booted

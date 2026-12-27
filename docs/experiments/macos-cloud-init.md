@@ -10,9 +10,9 @@ separate read-only `cidata` disk on each boot. The guest runs cloud-init
 Follow [Build a user node](macos-lab.md#build-a-user-node) from the repository
 root. Keep `BERTH_BUNDLE` pointing to a private bundle with the VZ helper
 and proxy. Check that its signed helper reports `efi` and `seed` as true
-when invoked with `probe`. The runner uses `target/debug/{berth,berthd}`
-unless you set `BERTH_BIN_DIR` to the directory containing those programs.
-Use a logged-in session with Python 3.9 or newer. For QEMU/HVF, follow
+when invoked with `probe`. Use the same logged-in development shell with
+`BERTH_BIN_DIR` and `BERTH_FIXTURES` set to the absolute paths prepared
+in that guide. For QEMU/HVF, follow
 [Test both EFI backends](macos-lab.md#test-both-efi-backends) to add `qemu`,
 `ovmf-code` and `ovmf-vars` to a fresh bundle. Only the bundle is needed
 from that step. Build the Alpine image below for this test.
@@ -45,18 +45,19 @@ v3.25 aarch64 repositories into temporary storage on the host.
 
 ```sh
 umask 077
-work=$(mktemp -d "$PWD/target/cloud-test.XXXXXXXX")
-scripts/macos/fixtures/cloud-init/build "$work/cloud.raw" "$inputs" --fetch
-scripts/macos/fixtures/cloud-init/run --backend vz "$work/cloud.raw"
-scripts/macos/fixtures/cloud-init/run --backend qemu "$work/cloud.raw"
+scripts/macos/fixtures/cloud-init/build "$BERTH_FIXTURES/cloud.raw" "$inputs" --fetch
+just e2e macos cloud_init::vz_efi
+just e2e macos cloud_init::hvf_efi
 ```
 
-For the build alone, a local Nix shell with cached inputs also works.
+For the build step, you can use a local Nix shell with cached inputs.
+Choose this command or the fetch command above, then run the tests
+for the available backends.
 
 ```sh
 nix shell --offline --option builders '' --option post-build-hook '' --no-write-lock-file \
   nixpkgs#{coreutils,gnutar,cpio,gzip,mtools,squashfsTools,gptfdisk,e2fsprogs} \
-  -c scripts/macos/fixtures/cloud-init/build "$work/offline.raw" "$inputs" "$apks"
+  -c scripts/macos/fixtures/cloud-init/build "$BERTH_FIXTURES/cloud.raw" "$inputs" "$apks"
 ```
 
 The build refuses to overwrite an image. It checks each APK against its
@@ -74,12 +75,12 @@ Use only the freshly built test image. Each invocation creates a private
 instance under `/tmp`, provisions one stopped VM with no NIC, then copies
 the 256 MiB fixture into its blank 1 GiB disk under the VM lock. It checks
 the serial console on both boots and removes its jobs and instance on exit.
-The input image stays available for another run. Omitting `--backend`
-selects VZ.
+The input image stays available for another run.
 
-Expect two lines per backend with different incarnation IDs, the same
-VM ID and hostname, and `NoCloud done`. The first line reports `prior fresh`. The
-second reports the random file contents from the first boot before
+The [Rust cases](../../crates/tests/e2e/tests/macos/cloud_init.rs)
+check for distinct incarnation IDs, a stable VM ID and hostname and
+`GUEST_END=0` on both boots. The first boot must report `PREVIOUS_DATA=fresh`.
+The second must report the random file contents from the first boot before
 cloud-init runs again. Both boots must see `berth-seed` read-only,
 `DataSourceNoCloud [seed=/dev/vdb]`, the VM ID as the NoCloud instance ID,
 the requested hostname and the file written by `userData`, with no
