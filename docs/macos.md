@@ -9,10 +9,11 @@ start a separate, disposable VZ instance with no guest network.
 
 ## Can I boot a distribution from the packaged CLI?
 
-A fresh RC2 installation needs a runtime bundle, a private runtime
-directory and trusted guest inputs. The [nix-darwin module](nix-darwin.md)
-can generate the bundle and configure the user jobs. Neither installation
-method supplies a bootable distribution. Native image import is disabled.
+The packaged daemon includes an EFI-only VZ runtime and can select a
+private socket directory automatically. You still need a bootable disk.
+The [nix-darwin module](nix-darwin.md) can generate a custom bundle and
+configure the user jobs. Neither installation method supplies a bootable
+distribution. Native image pull and import are disabled.
 
 The shortest smoke test below boots a temporary Linux root. For evidence
 of a persistent ARM64 installation, see the [Alpine guest installer](experiments/macos-lab.md#install-a-persistent-alpine-guest).
@@ -44,6 +45,39 @@ private files, build output and guest data if present.
 Expect `kern.hv_support: 1`, valid code signatures and a signed VZ probe
 with CPU and memory limits. Stop on a failed check. For existing private
 packages use the [ferrum verification procedure](experiments/macos-lab.md#check-the-private-packages-on-ferrum).
+
+## Check the packaged node
+
+Use a disposable login account with no existing default node or saved
+fleet context. This package check starts no guest. It leaves the new
+node’s persistent state in `~/.local/state/berth/default`.
+
+```sh
+(
+  set -eu
+  export PATH="$base/client/bin:$base/node/bin:$PATH"
+  unset BERTH_CONTEXT BERTH_INSTANCE BERTH_BUNDLE BERTH_NODE_CONFIG BERTH_RELAY_ONLY
+  unset XDG_RUNTIME_DIR XDG_STATE_HOME
+  export XDG_CONFIG_HOME="$base/check-config"
+  state="$HOME/.local/state/berth/default"
+  if [ -e "$state" ] || [ -L "$state" ]; then
+    echo "Use a disposable login without an existing default instance" >&2
+    exit 1
+  fi
+  berthd user up
+  trap 'berthd user down' EXIT
+  berth node capabilities
+  berthtop --once
+)
+```
+
+Expect the local VZ offer to include EFI boot. On an account with a saved
+context, `berth --instance default node capabilities` and
+`berthtop --instance default --once` select the local default instance.
+The daemon puts sockets in a private directory under `/tmp`.
+Explicit `XDG_RUNTIME_DIR`, `XDG_STATE_HOME` and `BERTH_BUNDLE` settings
+take precedence. Keep the original settings when upgrading an existing
+instance. Direct Linux boot and QEMU/HVF still require a custom bundle.
 
 ## Boot a disposable guest
 

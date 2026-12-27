@@ -166,14 +166,16 @@ evidence. Do not use a successful stopped move as proof of live migration.
 
 RC2 packages the client, daemon, worker, proxy and signed VZ helper.
 [nix-darwin](nix-darwin.md) can generate a runtime bundle from configured
-inputs. [Standalone setup](macos.md) still requires explicit paths. The
+inputs. [Standalone setup](macos.md#check-the-packaged-node) includes an
+EFI-only VZ bundle and automatic per-user socket discovery. Verify these
+defaults on a clean login before relying on them. The
 [Alpine installer](experiments/macos-lab.md#install-a-persistent-alpine-guest)
 used a direct-boot VZ guest to write a trusted disk image to an empty
 volume and verify its SHA-256. An independent clone booted on both VZ and
 HVF. This proves EFI boot and persistence. The separate guest-channel
 tests used a specially provisioned guest.
 
-#### Acceptance test after RC2
+#### First-VM acceptance test
 
 Match the Linux first-VM workflow on a clean Apple Silicon login with
 the packaged build. Start with ordinary SSH key setup and a trusted
@@ -181,16 +183,16 @@ Debian 13 ARM64 cloud image URL and SHA-256. No hand-written bundle, XDG
 variables, kernel, initramfs, VM JSON, lab installer or external port
 forward should be necessary. Each gate needs its own evidence.
 
-1. **Runtime discovery.** Run `berthd user up`. The client must find that
+1. **Runtime discovery in RC2.** Run `berthd user up`. The client must find that
    node and the daemon must find its signed runtime. Check ownership
    and isolation. Preserve explicit path, instance and bundle overrides.
-2. **Image intake.** Run
+2. **Image intake after RC2.** Run
    `berth image pull debian-13 "$ARM64_URL" --sha256 "$SHA256"`.
    Check the trusted digest, architecture, capacity, disk format and EFI
    boot path. Isolate image handling. Reject unsafe backing references
    and clean up incomplete downloads. Try a wrong digest under a fresh
    name. It must create no usable image and leave `debian-13` intact.
-3. **Guest access.** Run `berth vm create web --image debian-13` and
+3. **Guest access after image intake.** Run `berth vm create web --image debian-13` and
    `berth vm ssh web`. Support the usual user and public key options
    when needed. Verify the expected account, host identity and
    `uname -m` output of `aarch64`. Never silently enable unrestricted

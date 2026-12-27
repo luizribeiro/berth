@@ -74,7 +74,7 @@ before choosing disks.
 | Fleet management and permissions | Signed fleet and scoped roles | Same, user node | Same, user node |
 | berthtop host usage | CPU, memory, network, disk | CPU, memory, network | CPU, memory, network |
 | berthtop VM usage | Cgroup CPU, memory and optional disk I/O | Unavailable, helper usage excludes the VM | CPU, memory and disk I/O when QEMU ownership is verified |
-| Guest process list | Supporting agent and explicit permission | Requires a prepared agent, hardware verification pending | No agent channel |
+| Guest process list | Supporting agent and explicit permission | Lab process list with a preinstalled agent | No agent channel |
 
 Linux reports VM cgroup charges, including cached memory. HVF reports
 the verified QEMU process and its resident memory. Linux calculates used
