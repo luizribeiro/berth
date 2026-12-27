@@ -3,7 +3,7 @@
 use std::{
     path::PathBuf,
     sync::OnceLock,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime},
 };
 
 use anyhow::Context as _;
@@ -249,9 +249,7 @@ fn waits_for_guest(kind: OpKind, step: &roost_api::Step, now: UnixMillis) -> Opt
 }
 
 fn wall_clock() -> UnixMillis {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    let millis = now.unwrap_or_default().as_millis();
-    UnixMillis(u64::try_from(millis).unwrap_or(u64::MAX))
+    UnixMillis::from_system_time(SystemTime::now())
 }
 
 fn describe(step: &roost_api::Step) -> String {

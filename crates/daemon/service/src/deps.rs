@@ -1,6 +1,6 @@
 use std::{
     sync::{Arc, OnceLock},
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Instant, SystemTime},
 };
 
 use roost_api::{Problem, ProblemCode};
@@ -47,20 +47,13 @@ impl Default for SystemClock {
     }
 }
 
-fn millis(duration: std::time::Duration) -> u64 {
-    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
-}
-
 impl Clock for SystemClock {
     fn now(&self) -> UnixMillis {
-        let since_epoch = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        UnixMillis(millis(since_epoch))
+        UnixMillis::from_system_time(SystemTime::now())
     }
 
     fn monotonic(&self) -> Millis {
-        Millis(millis(self.started.elapsed()))
+        Millis::from_duration(self.started.elapsed())
     }
 }
 

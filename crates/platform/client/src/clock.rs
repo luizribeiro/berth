@@ -1,12 +1,9 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use roost_types::UnixMillis;
 
 pub(crate) fn now() -> UnixMillis {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    let now = u64::try_from(now.as_millis()).unwrap_or(u64::MAX);
+    let now = UnixMillis::from_system_time(SystemTime::now()).0;
     #[cfg(feature = "failpoints")]
     let now = now.saturating_add_signed(offset(std::env::var("ROOST_CLOCK_OFFSET_MS").ok()));
     UnixMillis(now)

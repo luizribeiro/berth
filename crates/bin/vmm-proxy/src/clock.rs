@@ -11,7 +11,7 @@ impl Clock {
     }
 
     pub fn now(self) -> Millis {
-        Millis(u64::try_from(self.0.elapsed().as_millis()).unwrap_or(u64::MAX))
+        Millis::from_duration(self.0.elapsed())
     }
 
     pub fn at(self, time: Millis) -> Instant {

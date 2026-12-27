@@ -2,7 +2,7 @@ use std::{
     collections::BTreeMap,
     net::SocketAddr,
     sync::{Arc, Mutex, PoisonError},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime},
 };
 
 use iroh::{
@@ -27,10 +27,7 @@ const WINDOW: u32 = 16 << 20;
 const TOKEN_MARGIN: Millis = Millis(5_000);
 
 fn now() -> UnixMillis {
-    let since = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    UnixMillis(since.as_millis().try_into().unwrap_or(u64::MAX))
+    UnixMillis::from_system_time(SystemTime::now())
 }
 
 pub(crate) struct Settings {

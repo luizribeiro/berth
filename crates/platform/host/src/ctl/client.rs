@@ -562,7 +562,9 @@ impl Driver {
         let message = ToBackend::Cmd {
             id,
             vm: self.target.vm,
-            timeout: pending.deadline.map(|deadline| millis(deadline - now)),
+            timeout: pending
+                .deadline
+                .map(|deadline| Millis::from_duration(deadline - now)),
             // RC1 guests must still recover from a full disk. Only the connection
             // receiving this frame can tell whether an old proxy serves this run.
             cmd: match &pending.command {
@@ -590,7 +592,7 @@ impl Driver {
 
     fn receive(&mut self, connection: &mut Connection, frame: &Decoded) -> Result<(), CtlError> {
         let run = connection.hello.incarnation;
-        let now = millis(connection.since.elapsed());
+        let now = Millis::from_duration(connection.since.elapsed());
         // The size of a frame is limited to far less.
         let size = u32::try_from(frame.body.len()).unwrap_or(u32::MAX);
         if !connection.messages.spend(now, 1) || !connection.bytes.spend(now, size) {
@@ -725,8 +727,4 @@ async fn until(deadline: Option<Instant>) {
         Some(deadline) => sleep_until(deadline).await,
         None => std::future::pending().await,
     }
-}
-
-fn millis(duration: Duration) -> Millis {
-    Millis(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
 }

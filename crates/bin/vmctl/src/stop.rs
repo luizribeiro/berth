@@ -129,7 +129,7 @@ fn step_of(rung: StopRung) -> StopStep {
 /// Returns when the VMM is gone or was killed.
 fn climb(mut ladder: StopLadder, vmm: &mut dyn Vmm) {
     let start = Instant::now();
-    let now = || Millis(u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX));
+    let now = || Millis::from_duration(start.elapsed());
     let mut inputs = VecDeque::from([SagaIn::Begin]);
     let mut wake = Millis(u64::MAX);
     let mut noted = None;

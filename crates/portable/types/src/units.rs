@@ -1,4 +1,7 @@
-use std::fmt;
+use std::{
+    fmt,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -45,7 +48,18 @@ unit!(Epoch);
 unit!(MiB);
 unit!(GiB);
 
+impl Millis {
+    pub fn from_duration(duration: Duration) -> Self {
+        Self(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
+    }
+}
+
 impl UnixMillis {
+    pub fn from_system_time(time: SystemTime) -> Self {
+        let since = time.duration_since(UNIX_EPOCH).unwrap_or_default();
+        Self(Millis::from_duration(since).0)
+    }
+
     #[must_use]
     pub const fn after(self, delay: Millis) -> Self {
         Self(self.0.saturating_add(delay.0))
@@ -76,6 +90,20 @@ impl GiB {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn millisecond_conversions_truncate_and_saturate() {
+        assert_eq!(Millis::from_duration(Duration::MAX), Millis(u64::MAX));
+        let delta = Duration::from_micros(1999);
+        assert_eq!(
+            UnixMillis::from_system_time(UNIX_EPOCH - delta),
+            UnixMillis(0)
+        );
+        assert_eq!(
+            UnixMillis::from_system_time(UNIX_EPOCH + delta),
+            UnixMillis(1)
+        );
+    }
 
     #[test]
     fn a_time_has_the_largest_unit_that_fits() {
