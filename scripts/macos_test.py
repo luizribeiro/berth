@@ -57,12 +57,12 @@ def console_reply(process, command, wanted):
 
 
 @contextmanager
-def console(env):
+def console(env, name="arm"):
     # Boot logs can precede the daemon's connection to the runner.
     deadline = time.monotonic() + 10
     while True:
         with subprocess.Popen(
-            [CLI, "vm", "console", "arm", "--replay", "0"], env=env,
+            [CLI, "vm", "console", name, "--replay", "0"], env=env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         ) as process:
             try:

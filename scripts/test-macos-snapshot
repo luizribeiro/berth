@@ -39,7 +39,7 @@ def saved_volumes(state, uid, backend, original):
     return copies
 
 
-def markers(env, prior, save):
+def markers(env, prior, save, name="arm"):
     # Leave the first 97 MiB to the EFI system partition and its partition table.
     commands = [
         "mount -t efivarfs efivarfs /sys/firmware/efi/efivars",
@@ -63,7 +63,7 @@ def markers(env, prior, save):
             f'test "$(disk)" = {save}', f'test "$(efi {variable})" = {save}',
         ]
     commands.append('echo CHECKED-$(disk)')
-    with console(env) as send:
+    with console(env, name) as send:
         send(" && ".join(commands), f"CHECKED-{save or prior}")
 
 

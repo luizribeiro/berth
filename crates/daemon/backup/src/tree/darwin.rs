@@ -1,9 +1,86 @@
-use std::{io, os::fd::AsFd};
+use std::{
+    fs::{self, Metadata},
+    io,
+    os::{fd::AsFd, unix::fs::MetadataExt},
+    path::Path,
+};
+
+use berth_hostfx::{Paths, daemon_uid};
+use berth_types::Name;
 
 use rustix::{
-    fs::{fcntl_fullfsync, fstat},
+    fs::{OFlags, fcntl_fullfsync, fstat},
     io::{Errno, retry_on_intr},
 };
+
+use super::Tree;
+
+impl Tree {
+    pub fn on_mac(path: &Path, paths: &Paths) -> io::Result<Self> {
+        let Some((parent, name)) = path.parent().zip(path.file_name()) else {
+            return Err(io::Error::other("choose a private directory for backups"));
+        };
+        // A trailing slash would let open follow a link despite O_NOFOLLOW.
+        let path = parent.join(name);
+        let tree = Self::open_with(&path, OFlags::NOFOLLOW)?;
+        let held = fstat(&tree.0)?;
+        let uid = daemon_uid(paths).map_err(io::Error::other)?;
+        if held.st_uid != uid || held.st_mode & 0o077 != 0 {
+            return Err(io::Error::other(
+                "the Mac backup directory must be private (0700) and owned by this user",
+            ));
+        }
+        let real = path.canonicalize()?;
+        let check = |other: &Path| -> io::Result<()> {
+            let other = other.canonicalize()?;
+            if contains(&real, &other)? || contains(&other, &real)? {
+                return Err(io::Error::other(format!(
+                    "the backup directory overlaps the node's state, runtime or storage pool at {}",
+                    other.display()
+                )));
+            }
+            Ok(())
+        };
+        check(paths.state())?;
+        check(paths.runtime())?;
+        match fs::read_dir(paths.pools()) {
+            Ok(entries) => {
+                for entry in entries {
+                    let entry = entry?;
+                    if entry
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|name| name.parse::<Name>().is_ok())
+                    {
+                        check(&entry.path())?;
+                    }
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        for found in [real.metadata()?, path.symlink_metadata()?] {
+            if !found.is_dir() || found.dev() != held.st_dev as u64 || found.ino() != held.st_ino {
+                return Err(io::Error::other(
+                    "the Mac backup directory changed while opening it",
+                ));
+            }
+        }
+        Ok(tree)
+    }
+}
+
+fn contains(parent: &Path, child: &Path) -> io::Result<bool> {
+    // APFS may accept multiple spellings of the same directory.
+    let id = |m: Metadata| (m.dev(), m.ino());
+    let parent = id(parent.metadata()?);
+    for ancestor in child.ancestors() {
+        if id(ancestor.metadata()?) == parent {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 
 pub(super) fn require_apfs(kind: [u8; 16]) -> io::Result<()> {
     if !kind.starts_with(b"apfs\0") {

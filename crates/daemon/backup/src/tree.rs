@@ -35,7 +35,11 @@ fn split(path: &str) -> (&str, &str) {
 
 impl Tree {
     pub fn open(path: &Path) -> io::Result<Self> {
-        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        Self::open_with(path, OFlags::empty())
+    }
+
+    fn open_with(path: &Path, extra: OFlags) -> io::Result<Self> {
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | extra;
         let root = rustix::fs::openat(CWD, path, flags, Mode::empty())?;
         #[cfg(target_os = "macos")]
         darwin::require_apfs(rustix::fs::fstatfs(&root)?.f_fstypename.map(|c| c as u8))?;

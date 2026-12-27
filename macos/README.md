@@ -63,13 +63,13 @@ same shell as the boot test, with `kernel` and `busybox` still set, run
 ```sh
 nix develop --option builders '' --option post-build-hook '' --no-write-lock-file -c bash -ec '
   export TMPDIR=/private/tmp CARGO_BUILD_JOBS=6 CARGO_INCREMENTAL=0
-  cargo build --locked -p berthd -p berth -p berth-vmm-proxy
+  cargo build --locked -p berthd -p berth -p berth-vmm-proxy -p berth-archive
   just test berth-backend-vz
   just test berth-node --lib
 '
 umask 077
 runtime=$(mktemp -d "$PWD/target/vz.XXXXXXXX")
-cp target/debug/berth-vz target/debug/berth-vmm-proxy "$runtime/"
+cp target/debug/berth-vz target/debug/berth-vmm-proxy target/debug/berth-archive "$runtime/"
 macos/initrd "$busybox" "$runtime/initrd"
 export BERTH_BUNDLE="$runtime/bundle.toml"
 cat > "$BERTH_BUNDLE" <<EOF

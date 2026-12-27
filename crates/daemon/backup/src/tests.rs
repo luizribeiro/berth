@@ -79,6 +79,7 @@ struct Node {
     vm: VmId,
     disks: BTreeMap<Name, VolumeId>,
     nvram: VolumeId,
+    expected_efi_bytes: Option<u64>,
     restored_nvram: std::sync::Mutex<Option<VolumeId>>,
     /// What the VM is called.
     called: std::sync::Mutex<Name>,
@@ -154,6 +155,7 @@ impl Node {
             vm: VmId::new(UnixMillis(NOW), rand::random()),
             disks: [(name("root"), id()), (name("data"), id())].into(),
             nvram: id(),
+            expected_efi_bytes: None,
             restored_nvram: std::sync::Mutex::default(),
             called: std::sync::Mutex::new(name("web")),
         };
@@ -284,6 +286,7 @@ impl Node {
             definition: self.definition(),
             disks: disks.collect(),
             nvram: self.nvram,
+            expected_efi_bytes: self.expected_efi_bytes,
         };
         self.service.take(backup).await?;
         Ok(id)
@@ -393,6 +396,7 @@ impl Node {
             vm,
             disks: disks.clone(),
             nvram,
+            expected_efi_bytes: self.expected_efi_bytes,
         };
         self.service.fill(fill).await?;
         Ok(disks)
@@ -725,6 +729,110 @@ async fn a_large_receipt_number_cannot_prevent_the_next_backup() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_efi_store_must_match_the_firmware_that_was_pinned_for_backup() {
+    let mut node = Node::new().await;
+    node.expected_efi_bytes = Some(berth_types::VZ_EFI_VARIABLE_STORE_BYTES);
+    node.volume(node.nvram)
+        .set_len(berth_types::ARM_VIRT_FLASH_BANK_BYTES)
+        .unwrap();
+    let refused = node.take().await.unwrap_err();
+    assert!(
+        refused
+            .detail
+            .contains("EFI variable store has 67108864 bytes, expected 131072"),
+        "{refused:?}"
+    );
+    assert!(node.list().await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mac_requires_signed_complete_raw_disks_and_known_efi_even_with_force() {
+    use berth_backup_core::{LeftOut, list_file};
+    use berth_types::VZ_EFI_VARIABLE_STORE_BYTES;
+
+    let node = Node::new().await;
+    node.volume(node.nvram)
+        .set_len(VZ_EFI_VARIABLE_STORE_BYTES)
+        .unwrap();
+    let backup = node.back_up().await;
+    let opened = node.open(backup).await.unwrap();
+    let permit = node.permit("backup.restore", backup).await.unwrap();
+    let access = Node::access(&node.owner, &opened);
+    let checked = node
+        .service
+        .checked_mac_efi_bytes(&permit, &access)
+        .await
+        .unwrap();
+    assert_eq!(checked, VZ_EFI_VARIABLE_STORE_BYTES);
+
+    let path = find(&node.vault(), "manifest.json");
+    let original: Manifest = serde_json::from_slice(&opened.manifest.0).unwrap();
+    let mut cases = Vec::new();
+    let mut omitted = original.clone();
+    omitted.left_out.push(LeftOut {
+        what: "serial".into(),
+        why: "unknown".into(),
+    });
+    cases.push((omitted, "incomplete"));
+    let mut unknown = original.clone();
+    unknown.how = HowTaken::Unknown;
+    cases.push((unknown, "unknown"));
+    let mut overlay = original.clone();
+    overlay.disks.get_mut("root").unwrap().image = Some(Sha256::of(b"base"));
+    cases.push((overlay, "base image"));
+    let mut absent = original.clone();
+    absent.disks.remove(NVRAM);
+    absent.files.remove(&list_file(NVRAM));
+    cases.push((absent, "no EFI"));
+    let mut invalid = original;
+    let size = VZ_EFI_VARIABLE_STORE_BYTES + 512;
+    let list = PieceList::new(size).to_text();
+    invalid.disks.get_mut(NVRAM).unwrap().size = size;
+    invalid
+        .files
+        .insert(list_file(NVRAM), Sha256::of(list.as_bytes()));
+    cases.push((invalid, "store size"));
+    for (manifest, expected) in cases {
+        if expected == "store size" {
+            fs::write(path.with_file_name(list_file(NVRAM)), &list).unwrap();
+        }
+        let (bytes, signature) = manifest.sign(&*node.deps.node.signer).unwrap();
+        fs::write(&path, bytes).unwrap();
+        fs::write(path.with_file_name("manifest.sig"), signature).unwrap();
+        let opened = node.open(backup).await.unwrap();
+        let mut access = Node::access(&node.owner, &opened);
+        access.force = true;
+        node.service.check_access(&permit, &access).await.unwrap();
+        let problem = node
+            .service
+            .checked_mac_efi_bytes(&permit, &access)
+            .await
+            .unwrap_err();
+        assert!(problem.detail.contains(expected), "{problem:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mac_cannot_restore_from_a_peer_in_the_same_fleet() {
+    let mut node = Node::new().await;
+    let backup = node.back_up().await;
+    node.deps.node.id = node.fleet.add_node("cellar", 7);
+    node.deps.node.signer = Arc::new(berth_service::testing::key(7));
+    node.service = crate::new(node.deps.clone());
+    let opened = node.open(backup).await.unwrap();
+    assert_eq!(opened.backup.origin, BackupOrigin::Member);
+    let mut access = Node::access(&node.owner, &opened);
+    access.force = true;
+    let permit = node.permit("backup.restore", backup).await.unwrap();
+    let problem = node
+        .service
+        .checked_mac_efi_bytes(&permit, &access)
+        .await
+        .unwrap_err();
+    assert!(problem.detail.contains("made by this node"), "{problem:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_restore_stays_with_the_manifest_that_was_opened() {
     let node = Node::new().await;
     let backup = node.back_up().await;
@@ -756,6 +864,15 @@ async fn a_restore_stays_with_the_manifest_that_was_opened() {
     switch(true);
     assert!(node.list().await[0].problem.is_none());
     assert!(node.service.check_access(&permit, &access).await.is_err());
+    let problem = node
+        .service
+        .checked_mac_efi_bytes(&permit, &access)
+        .await
+        .unwrap_err();
+    assert!(
+        problem.detail.contains("missing or has changed"),
+        "{problem:?}"
+    );
     assert!(
         node.service
             .accept_key(&permit, access.clone())
@@ -1052,6 +1169,12 @@ async fn only_a_node_of_this_fleet_is_believed() {
         force: true,
         ..access
     };
+    let refused = other
+        .service
+        .checked_mac_efi_bytes(&permit, &forced)
+        .await
+        .unwrap_err();
+    assert!(refused.detail.contains("current fleet"), "{refused:?}");
     other.service.accept_key(&permit, forced).await.unwrap();
     other.fill(backup, door).await.unwrap();
 

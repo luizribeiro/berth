@@ -127,7 +127,7 @@ def test(root, backend, efi):
             sample.write_bytes(bytes(4096))
             for args, reason in [
                 (["image", "import", "test", sample, "--arch", "aarch64"], "image inspection on macOS"),
-                (["vm", "backup", "arm", "--stop"], "syncfs"),
+                (["vm", "backup", "arm", "--stop"], "stop the VM before a macOS backup"),
             ]:
                 blocked = run(env, CLI, *args, ok=False)
                 require(blocked.returncode and reason in blocked.stderr, blocked)

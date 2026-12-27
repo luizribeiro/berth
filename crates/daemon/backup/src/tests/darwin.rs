@@ -68,7 +68,7 @@ async fn launchd_restores_encrypted_disks_and_efi_variables_from_apfs() {
         );
         return;
     }
-    let node = Node::with_host(
+    let mut node = Node::with_host(
         1,
         |_| {},
         root,
@@ -78,6 +78,9 @@ async fn launchd_restores_encrypted_disks_and_efi_variables_from_apfs() {
         },
     )
     .await;
+    fs::set_permissions(node.vault(), fs::Permissions::from_mode(0o700)).unwrap();
+    node.deps.backends = vec![Backend::Qemu];
+    node.service = crate::new(node.deps.clone());
     let target = VmId::new(UnixMillis(NOW), rand::random());
     let paths = node.host.paths();
     let _jobs = Jobs {
@@ -103,6 +106,7 @@ async fn launchd_restores_encrypted_disks_and_efi_variables_from_apfs() {
     for (file, offset, marker) in sources {
         file.write_all_at(&marker, offset).unwrap();
     }
+    node.expected_efi_bytes = Some(berth_types::ARM_VIRT_FLASH_BANK_BYTES);
     let backup = node.back_up().await;
     let chunks = pieces(&node.vault());
     assert!(!chunks.is_empty());
@@ -122,7 +126,29 @@ async fn launchd_restores_encrypted_disks_and_efi_variables_from_apfs() {
     let access = Node::access(&node.owner, &opened);
     let door = access.door.clone();
     let permit = node.permit("backup.restore", backup).await.unwrap();
+    assert_eq!(
+        node.service
+            .checked_mac_efi_bytes(&permit, &access)
+            .await
+            .unwrap(),
+        berth_types::ARM_VIRT_FLASH_BANK_BYTES
+    );
     node.service.accept_key(&permit, access).await.unwrap();
+    for expected_efi_bytes in [None, Some(berth_types::VZ_EFI_VARIABLE_STORE_BYTES)] {
+        let refused = node
+            .service
+            .fill(FillVolumes {
+                vm: target,
+                backup,
+                door: door.clone(),
+                disks: BTreeMap::new(),
+                nvram: VolumeId::new(UnixMillis(NOW), rand::random()),
+                expected_efi_bytes,
+            })
+            .await
+            .unwrap_err();
+        assert!(refused.detail.contains("pinned"), "{refused:?}");
+    }
     let disks = node.fill_vm(backup, door, target).await.unwrap();
     let nvram = node.restored_nvram.lock().unwrap().unwrap();
     for ((source, offset, marker), id) in sources.into_iter().zip([disks[&name("root")], nvram]) {
@@ -134,4 +160,81 @@ async fn launchd_restores_encrypted_disks_and_efi_variables_from_apfs() {
         source.write_all_at(&marker, offset).unwrap();
     }
     node.assert_same(&disks);
+}
+
+#[tokio::test]
+async fn mac_checks_both_archive_helpers_before_touching_a_directory() {
+    let mut node = Node::new().await;
+    fs::remove_dir(node.vault()).unwrap();
+    node.deps.backends = vec![Backend::Vz];
+    node.service = crate::new(node.deps.clone());
+    let refused = node.take().await.unwrap_err();
+    assert!(refused.detail.contains("pinned"), "{refused:?}");
+    node.expected_efi_bytes = Some(1);
+    let refused = node.take().await.unwrap_err();
+    assert!(refused.detail.contains("store size"), "{refused:?}");
+    let problem = node.choose(None, &[], true).await.unwrap_err();
+    assert_eq!(problem.code, ProblemCode::NotImplemented);
+    assert!(
+        problem.detail.contains("both archive helpers"),
+        "{problem:?}"
+    );
+    assert!(!node.vault().exists());
+}
+
+#[tokio::test]
+async fn mac_backup_roots_cannot_overlap_vm_files_even_through_aliases() {
+    use crate::{keeper::Keeper, tree::Tree};
+    use std::os::unix::fs::symlink;
+
+    let node = Node::new().await;
+    let paths = node.host.paths();
+    let root = node.directory.path();
+    let vault = node.vault();
+    let private =
+        |path: &Path| fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    let refuse = |path: &Path| {
+        assert!(
+            Keeper::on_mac(path, paths, false, true).is_err(),
+            "{}",
+            path.display()
+        );
+        assert!(!path.join(berth_backup_core::FORMAT_FILE).exists());
+    };
+    fs::set_permissions(&vault, fs::Permissions::from_mode(0o750)).unwrap();
+    refuse(&vault);
+    private(&vault);
+    let indirect = root.join("link");
+    symlink(&vault, &indirect).unwrap();
+    refuse(&indirect);
+    refuse(&indirect.join(""));
+    private(root);
+    refuse(root);
+    for directory in [paths.state(), paths.runtime()] {
+        let candidate = directory.join("backups");
+        fs::create_dir_all(&candidate).unwrap();
+        private(&candidate);
+        refuse(&candidate);
+    }
+
+    let pool = vault.join("external");
+    let child = pool.join("candidate");
+    fs::create_dir_all(&child).unwrap();
+    private(&pool);
+    private(&child);
+    let link = paths.pool(&PoolId(name("external")));
+    symlink(&pool, &link).unwrap();
+    refuse(&vault);
+    refuse(&pool);
+    refuse(&child);
+    refuse(&link.join("candidate"));
+    fs::remove_file(link).unwrap();
+
+    let tree = Tree::on_mac(&vault, paths).unwrap();
+    let held = root.join("held");
+    fs::rename(&vault, &held).unwrap();
+    symlink(paths.state(), &vault).unwrap();
+    tree.write("marker", b"held").unwrap();
+    assert_eq!(fs::read(held.join("marker")).unwrap(), b"held");
+    assert!(!paths.state().join("marker").exists());
 }

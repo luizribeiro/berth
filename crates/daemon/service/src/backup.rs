@@ -33,6 +33,7 @@ pub struct TakeBackup {
     pub definition: BackedUpVm,
     pub disks: BTreeMap<Name, DiskToTake>,
     pub nvram: VolumeId,
+    pub expected_efi_bytes: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -52,6 +53,7 @@ pub struct FillVolumes {
     pub vm: VmId,
     pub disks: BTreeMap<Name, VolumeId>,
     pub nvram: VolumeId,
+    pub expected_efi_bytes: Option<u64>,
 }
 
 /// The backups that lie in the directories of this node.
@@ -80,6 +82,16 @@ pub trait BackupService: Send + Sync {
     /// Refuses a backup that cannot be restored with this access. Changes nothing.
     async fn check_access(&self, permit: &Permit, access: &BackupAccess)
     -> Result<Backup, Problem>;
+    /// The size of the signed EFI volume in the exact backup that this Mac opened.
+    async fn checked_mac_efi_bytes(
+        &self,
+        _permit: &Permit,
+        _access: &BackupAccess,
+    ) -> Result<u64, Problem> {
+        Err(Problem::not_implemented(
+            "checking a Mac backup for restore",
+        ))
+    }
     /// Takes the key of a backup for [`Self::fill`], once, and keeps it in memory for an hour.
     async fn accept_key(&self, permit: &Permit, access: BackupAccess) -> Result<Backup, Problem>;
     /// Whoever sent a key says this in the end, whatever became of the restore. A node that is taken

@@ -205,6 +205,11 @@ impl Reading<'_> {
                     if let Some(expected) = *expected
                         && size != expected
                     {
+                        if name == berth_backup_core::NVRAM {
+                            return Err(TransferError::Archive(format!(
+                                "the EFI variable store has {size} bytes, expected {expected} for the pinned firmware"
+                            )));
+                        }
                         return Err(TransferError::Archive(format!(
                             "disk {name} has {size} bytes, expected {expected}; after growing it, start the VM once with the disk writable to apply the change"
                         )));

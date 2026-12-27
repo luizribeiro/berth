@@ -97,6 +97,10 @@ impl From<KeeperError> for Problem {
         if !has_no_directory {
             return problem;
         }
+        #[cfg(target_os = "macos")]
+        return problem
+            .with_hint("mount its disk and choose a private backup directory owned by this user");
+        #[cfg(not(target_os = "macos"))]
         problem.with_hint(
             "mount its disk; the directory has to exist and to belong to the user that berthd runs \
              as, and the systemd unit of berthd needs it in ReadWritePaths",
@@ -121,6 +125,20 @@ async fn blocking<T: Send + 'static>(
 ) -> Result<T, Problem> {
     let done = tokio::task::spawn_blocking(work).await;
     done.unwrap_or_else(|error| Err(internal(error)))
+}
+
+fn mac_efi_size(bytes: Option<u64>) -> Result<u64, Problem> {
+    use berth_types::{ARM_VIRT_FLASH_BANK_BYTES, VZ_EFI_VARIABLE_STORE_BYTES};
+
+    match bytes {
+        Some(size @ (ARM_VIRT_FLASH_BANK_BYTES | VZ_EFI_VARIABLE_STORE_BYTES)) => Ok(size),
+        Some(size) => Err(conflict(format!(
+            "unsupported Mac EFI variable store size of {size} bytes"
+        ))),
+        None => Err(conflict(
+            "the Mac backup requires a pinned EFI variable store size",
+        )),
+    }
 }
 
 fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -211,22 +229,35 @@ impl Backups {
 
     /// The directory, made a store if it is new.
     async fn keeper(&self, name: &Name) -> Result<Arc<Keeper>, Problem> {
-        let (path, known) = self.known(name).await?;
-        let keeper = blocking(move || Ok(Keeper::open(&path, known)?)).await?;
-        if !known {
-            self.remember(name).await?;
-        }
-        Ok(Arc::new(keeper))
+        self.store(name, true)
+            .await?
+            .ok_or_else(|| internal("a backup directory was not opened"))
     }
 
     /// The directory, if it has backups. Looking for some does not write anything there.
     async fn keeper_to_read(&self, name: &Name) -> Result<Option<Arc<Keeper>>, Problem> {
+        self.store(name, false).await
+    }
+
+    async fn store(&self, name: &Name, create: bool) -> Result<Option<Arc<Keeper>>, Problem> {
         let (path, known) = self.known(name).await?;
+        #[cfg(target_os = "macos")]
+        let mac = self.mac().then(|| self.deps.host.clone());
         let found = blocking(move || {
-            if !known && !Keeper::is_there(&path)? {
+            #[cfg(target_os = "macos")]
+            if let Some(host) = mac {
+                if !host.supports_mac_backup() {
+                    return Err(Problem::new(
+                        ProblemCode::NotImplemented,
+                        "macOS backup requires both archive helpers",
+                    ));
+                }
+                return Ok(Keeper::on_mac(&path, host.paths(), known, create)?.map(Arc::new));
+            }
+            if !create && !known && !Keeper::is_there(&path)? {
                 return Ok(None);
             }
-            Ok(Some(Arc::new(Keeper::open(&path, true)?)))
+            Ok(Some(Arc::new(Keeper::open(&path, known || !create)?)))
         });
         let found = found.await?;
         if found.is_some() && !known {
@@ -380,7 +411,9 @@ impl Backups {
                 .disks
                 .iter()
                 .map(|(name, disk)| (name.to_string(), Some(disk.size.0 << 30)));
-            let names: Vec<_> = names.chain([(NVRAM.to_owned(), None)]).collect();
+            let names: Vec<_> = names
+                .chain([(NVRAM.to_owned(), backup.expected_efi_bytes)])
+                .collect();
             let reading = Reading {
                 keeper: &keeper,
                 series: &dir,
@@ -592,6 +625,71 @@ impl Backups {
         Ok(kept.name.backup.time().after(Millis(days * DAY)))
     }
 
+    async fn checked_access(
+        &self,
+        permit: &Permit,
+        access: &BackupAccess,
+    ) -> Result<(Backup, Kept), Problem> {
+        let id = permit.backup_id()?;
+        let door = self.door(&access.door, id)?;
+        let (root, _, kept) = self.permitted(permit, Some(door.manifest)).await?;
+        let backup = self.view(&root, &kept).await?;
+        if let Some(problem) = &backup.problem {
+            return Err(conflict(problem.clone()));
+        }
+        if let Some(doubt) = backup.origin.doubt().filter(|_| !access.force) {
+            return Err(conflict(format!(
+                "{doubt}, so anybody who can write to the disk may have put this backup there"
+            ))
+            .with_hint("compare the node with your recovery sheet, and then use --force"));
+        }
+        Ok((backup, kept))
+    }
+
+    fn mac(&self) -> bool {
+        cfg!(target_os = "macos") && self.deps.backends != [berth_service::Backend::Fake]
+    }
+
+    fn mac_efi_bytes(&self, kept: &Kept) -> Result<u64, Problem> {
+        let manifest = kept
+            .checked()
+            .map_err(|error| conflict(error.to_string()))?;
+        let roster = self.deps.late.fleet()?.roster();
+        if manifest.node != self.deps.node.id
+            || BackupOrigin::of(&roster, manifest) != BackupOrigin::Member
+        {
+            return Err(conflict(
+                "this Mac can only restore backups made by this node in its current fleet",
+            ));
+        }
+        // A signed field ignored by this reader could change how a volume must be restored.
+        let canonical = serde_json::to_vec(manifest).map_err(internal)?;
+        if manifest.how == HowTaken::Unknown
+            || !manifest.left_out.is_empty()
+            || manifest.files.len() != manifest.disks.len() + 1
+            || Some(Sha256::of(&canonical)) != kept.digest
+        {
+            return Err(conflict(
+                "this Mac cannot restore an incomplete or unknown backup format",
+            ));
+        }
+        let efi = manifest
+            .disks
+            .get(NVRAM)
+            .ok_or_else(|| conflict("the Mac backup has no EFI variables"))?;
+        if manifest.disks.len() < 2
+            || manifest.disks.iter().any(|(name, disk)| {
+                disk.image.is_some()
+                    || (name != NVRAM && (disk.size == 0 || !disk.size.is_multiple_of(1 << 30)))
+            })
+        {
+            return Err(conflict(
+                "this Mac requires whole raw guest disks without a base image",
+            ));
+        }
+        mac_efi_size(Some(efi.size))
+    }
+
     fn door(&self, recipient: &str, backup: BackupId) -> Result<Door, Problem> {
         let now = self.deps.clock.now();
         let mut doors = lock(&self.doors);
@@ -737,6 +835,9 @@ impl BackupService for Backups {
     }
 
     async fn take(&self, backup: TakeBackup) -> Result<(), Problem> {
+        if self.mac() {
+            mac_efi_size(backup.expected_efi_bytes)?;
+        }
         let keeper = self.keeper(&backup.root).await?;
         let writing = self.series(&backup, keeper, self.deps.clock.now()).await?;
         let id = backup.id;
@@ -918,24 +1019,25 @@ impl BackupService for Backups {
         permit: &Permit,
         access: &BackupAccess,
     ) -> Result<Backup, Problem> {
-        let id = permit.backup_id()?;
-        let door = self.door(&access.door, id)?;
-        let (root, _, kept) = self.permitted(permit, Some(door.manifest)).await?;
-        let backup = self.view(&root, &kept).await?;
-        if let Some(problem) = &backup.problem {
-            return Err(conflict(problem.clone()));
-        }
-        if let Some(doubt) = backup.origin.doubt().filter(|_| !access.force) {
-            return Err(conflict(format!(
-                "{doubt}, so anybody who can write to the disk may have put this backup there"
-            ))
-            .with_hint("compare the node with your recovery sheet, and then use --force"));
-        }
-        Ok(backup)
+        self.checked_access(permit, access)
+            .await
+            .map(|(backup, _)| backup)
+    }
+
+    async fn checked_mac_efi_bytes(
+        &self,
+        permit: &Permit,
+        access: &BackupAccess,
+    ) -> Result<u64, Problem> {
+        let (_, kept) = self.checked_access(permit, access).await?;
+        self.mac_efi_bytes(&kept)
     }
 
     async fn accept_key(&self, permit: &Permit, access: BackupAccess) -> Result<Backup, Problem> {
-        let backup = self.check_access(permit, &access).await?;
+        let (backup, kept) = self.checked_access(permit, &access).await?;
+        if self.mac() {
+            self.mac_efi_bytes(&kept)?;
+        }
         match lock(&self.doors).get_mut(&access.door) {
             Some(door) if door.key.is_none() => door.key = Some(access.key.0),
             // The same request again, and what becomes of the first decides about the key.
@@ -954,6 +1056,14 @@ impl BackupService for Backups {
             return Err(conflict("nobody sent the key of the backup"));
         };
         let (root, keeper, kept) = self.find(volumes.backup, Some(door.manifest)).await?;
+        if self.mac() {
+            let expected = mac_efi_size(volumes.expected_efi_bytes)?;
+            if self.mac_efi_bytes(&kept)? != expected {
+                return Err(conflict(
+                    "the signed EFI variable store does not match the pinned Mac firmware",
+                ));
+            }
+        }
         let held = self.lock(&keeper, &kept.series, Keeper::hold, LONG).await?;
         let (series, here) = (kept.series, keeper.clone());
         let mut lists = blocking(move || {
@@ -974,6 +1084,8 @@ impl BackupService for Backups {
         if let Some(nvram) = lists.remove(NVRAM) {
             disks.push((nvram, true));
             ids.push(volumes.nvram);
+        } else if self.mac() {
+            return Err(conflict("the Mac backup has no EFI variables"));
         }
         if let Some(name) = lists.keys().next() {
             return Err(conflict(format!(

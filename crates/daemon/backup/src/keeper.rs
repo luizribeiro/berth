@@ -123,6 +123,24 @@ impl Keeper {
     /// directory means that its disk is not there.
     pub fn open(path: &Path, known: bool) -> Result<Self> {
         let tree = Tree::open(path).context(&format!("opening {}", path.display()))?;
+        Self::in_directory(tree, path, known)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn on_mac(
+        path: &Path,
+        paths: &berth_hostfx::Paths,
+        known: bool,
+        create: bool,
+    ) -> Result<Option<Self>> {
+        let tree = Tree::on_mac(path, paths).context(&format!("opening {}", path.display()))?;
+        if !create && !known && !tree.has(FORMAT_FILE).context("reading the form")? {
+            return Ok(None);
+        }
+        Self::in_directory(tree, path, known || !create).map(Some)
+    }
+
+    fn in_directory(tree: Tree, path: &Path, known: bool) -> Result<Self> {
         match tree.read(FORMAT_FILE).context("reading the form")? {
             Some(format) if format.trim_ascii() == FORMAT.as_bytes() => {}
             Some(_) => {

@@ -6,7 +6,8 @@ use std::{
 };
 
 use berth_api::{
-    BackupAccess, BackupVm, Operation, Problem, ProblemCode, RestoreBackup, StopReason, VmCreated,
+    BackupAccess, BackupVm, DesiredPower, Operation, Problem, ProblemCode, RestoreBackup,
+    StopReason, VmCreated,
 };
 use berth_auth::{OwnerChain, Permit, Privilege, ScopePath};
 use berth_backup_core::{BackedUpVm, stamp};
@@ -16,9 +17,12 @@ use berth_service::{
     projects::{hear_of_project, project_named},
     settings,
 };
-use berth_spec::{Asker, DiskSource, GuestIdentity, mint_copy};
+use berth_spec::{Asker, DiskSource, FirmwareKind, GuestIdentity, mint_copy};
 use berth_store::{Expect, StoreError};
-use berth_types::{BackupId, Blake3, GiB, HowTaken, Millis, Name, VmId};
+use berth_types::{
+    ARM_VIRT_FLASH_BANK_BYTES, Arch, BackupId, Blake3, GiB, HowTaken, Millis, Name,
+    StorageCapability, VZ_EFI_VARIABLE_STORE_BYTES, VmId,
+};
 
 use crate::{
     Node,
@@ -28,7 +32,7 @@ use crate::{
     internal,
     operations::{Change, locked},
     reconfigure::New,
-    records::{Before, DiskRow, Inherited, Made, OperationRow, VmRow},
+    records::{Before, Definition, DiskRow, Inherited, Made, OperationRow, VmRow},
     vms::check_start,
 };
 
@@ -39,12 +43,40 @@ fn conflict(detail: impl Into<String>) -> Problem {
     Problem::new(ProblemCode::Conflict, detail)
 }
 
-fn check_backup_support(backends: &[Backend]) -> Result<(), Problem> {
-    if super::platform::lacks_archive(backends) {
+fn mac_archive(backends: &[Backend], helpers: bool) -> Result<bool, Problem> {
+    if !super::platform::lacks_archive(backends) {
+        return Ok(false);
+    }
+    if !cfg!(all(target_os = "macos", target_arch = "aarch64"))
+        || backends.is_empty()
+        || !backends.iter().all(|backend| backend.supervisable())
+        || !helpers
+    {
         return Err(Problem::new(
             ProblemCode::NotImplemented,
-            "backup and restore are unavailable on this Mac because storage cannot guarantee syncfs",
+            "macOS backup requires both archive helpers beside berthd and the pinned VMM proxy",
         ));
+    }
+    Ok(true)
+}
+
+fn mac_efi_bytes(backend: &str) -> Result<u64, Problem> {
+    match backend {
+        "vz" => Ok(VZ_EFI_VARIABLE_STORE_BYTES),
+        "qemu" => Ok(ARM_VIRT_FLASH_BANK_BYTES),
+        _ => Err(conflict(
+            "macOS backup requires a pinned VZ or QEMU/HVF launch",
+        )),
+    }
+}
+
+fn match_mac_efi(backend: &str, bytes: u64) -> Result<(), Problem> {
+    let expected = mac_efi_bytes(backend)?;
+    if bytes != expected {
+        return Err(conflict(format!(
+            "backup EFI format ({bytes} bytes) does not match {backend} ({expected} bytes)"
+        ))
+        .with_hint("restore on the original backend to preserve the firmware variables"));
     }
     Ok(())
 }
@@ -107,13 +139,75 @@ fn is_new(define: &Define, disk: &DiskRow) -> bool {
 }
 
 impl Node {
+    fn mac_backup(&self) -> Result<bool, Problem> {
+        mac_archive(&self.deps.backends, self.deps.host.supports_mac_backup())
+    }
+
+    fn pinned_efi(&self, definition: &Definition) -> Result<Option<u64>, Problem> {
+        if !self.mac_backup()? {
+            return Ok(None);
+        }
+        let pin = definition
+            .abi
+            .as_ref()
+            .ok_or_else(|| conflict("missing backup ABI pin"))?;
+        mac_efi_bytes(&pin.backend).map(Some)
+    }
+
+    async fn check_mac_disks(&self, definition: &Definition) -> Result<(), Problem> {
+        let spec = &definition.spec;
+        if self.platform.arch != Arch::Aarch64
+            || spec.arch.is_some_and(|arch| arch != Arch::Aarch64)
+            || spec.firmware.kind != FirmwareKind::Uefi
+        {
+            return Err(conflict(
+                "macOS backup requires ARM64 UEFI with persistent variables",
+            ));
+        }
+        if spec.autostart().is_some() {
+            return Err(conflict(
+                "disable autostart before using macOS backup or restore",
+            ));
+        }
+        if definition.disks.is_empty()
+            || definition.disks.len() != spec.disks.len()
+            || definition.disks.iter().any(|(name, disk)| {
+                disk.base.is_some()
+                    || !matches!(disk.made, Made::ForTheVm | Made::CopiedFrom(_))
+                    || disk.size.is_none_or(|size| size.0 == 0)
+                    || !spec
+                        .disks
+                        .get(name)
+                        .is_some_and(|disk| disk.source == DiskSource::Blank)
+            })
+        {
+            return Err(conflict(
+                "macOS backup requires VM-owned raw disks of known size",
+            ));
+        }
+        let pools = self.deps.late.storage()?.pools(&self.itself()).await?;
+        let mut needed = BTreeSet::from([Name::default_storage()]);
+        needed.extend(spec.disks.values().map(|disk| disk.storage.clone()));
+        for name in needed {
+            if !pools.iter().any(|pool| {
+                pool.metadata.name == name
+                    && pool.status.capabilities.contains(&StorageCapability::Raw)
+            }) {
+                return Err(Problem::new(
+                    ProblemCode::Unsupported,
+                    format!("macOS backup requires raw volume support in storage pool {name}"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub async fn back_up(
         self: &Arc<Self>,
         permit: &Permit,
         wanted: BackupVm,
     ) -> Result<Operation, Problem> {
         permit.require("vm.backup")?;
-        check_backup_support(&self.deps.backends)?;
         for _ in 1..ATTEMPTS {
             match self.try_back_up(permit, &wanted).await {
                 Err(problem) if problem.code == ProblemCode::PreconditionFailed => {}
@@ -137,6 +231,29 @@ impl Node {
         }
         check_settled(row, "back it up")?;
         let unit = self.unit(vm).await?;
+        if self.mac_backup()? {
+            if wanted.stop
+                || unit.is_some()
+                || row.running.is_some()
+                || row.desired_power != DesiredPower::Stopped
+            {
+                return Err(conflict(
+                    "stop the VM before a macOS backup and omit --stop",
+                ));
+            }
+            if row.definition.unchecked.is_some()
+                || row.definition.runtime != self.platform.runtime
+                || self.launch_on_host(vm).await? != Some(row.definition.launch)
+                || !row.drop.is_empty()
+                || how_left(row) == HowTaken::Unknown
+            {
+                return Err(conflict(
+                    "start and stop the VM with its current runtime before backup",
+                ));
+            }
+            self.check_mac_disks(&row.definition).await?;
+            self.pinned_efi(&row.definition)?;
+        }
         let chosen = wanted.graceful_seconds;
         let chosen = chosen.map(|seconds| Millis(u64::from(seconds) * 1_000));
         let pause = chosen.unwrap_or_else(|| graceful(row.spec()));
@@ -239,6 +356,7 @@ impl Node {
                             .map(|(name, disk)| (name.clone(), disk.volume))
                             .collect(),
                         nvram: definition.nvram,
+                        expected_efi_bytes: self.pinned_efi(&definition)?,
                     };
                     backups.fill(volumes).await
                 }
@@ -271,6 +389,7 @@ impl Node {
             definition: backed_up(&row),
             disks,
             nvram: row.definition.nvram,
+            expected_efi_bytes: self.pinned_efi(&row.definition)?,
         })
     }
 
@@ -339,7 +458,12 @@ impl Node {
         opens.require("backup.open")?;
         permit.require_also(Privilege::VmConfigure)?;
         permit.require_also(Privilege::VmCredentials)?;
-        check_backup_support(&self.deps.backends)?;
+        if super::platform::lacks_archive(&self.deps.backends) {
+            return Err(Problem::new(
+                ProblemCode::Unsupported,
+                "macOS restore requires --as and a new VM identity",
+            ));
+        }
         let vm = permit.vm_id()?;
         let backups = self.deps.late.backups()?;
         let backup = backups.check_access(opens, &access).await?;
@@ -459,7 +583,7 @@ impl Node {
         permit.require("backup.restore")?;
         permit.require_also(Privilege::VmConfigure)?;
         permit.require_also(Privilege::VmCredentials)?;
-        check_backup_support(&self.deps.backends)?;
+        let mac = self.mac_backup()?;
         let RestoreBackup {
             id,
             name,
@@ -507,6 +631,14 @@ impl Node {
         }
         let backups = self.deps.late.backups()?;
         let backup = backups.check_access(permit, &access).await?;
+        let efi = if mac {
+            if backup.vm == vm {
+                return Err(conflict("macOS restore requires a new VM identity"));
+            }
+            Some(backups.checked_mac_efi_bytes(permit, &access).await?)
+        } else {
+            None
+        };
         // The rights were checked for this one, and not for another that has the name after the news.
         let project = project_named(self.deps.late.fleet()?.roster().policy(), &project)?;
         hear_of_project(&self.deps, &project.name).await?;
@@ -545,6 +677,13 @@ impl Node {
             return Err(Problem::unprocessable(over));
         }
         let part = self.part_of(&mut definition, &levels).await?;
+        if let Some(bytes) = efi {
+            self.check_mac_disks(&definition).await?;
+            let pin = self.check_hardware(vm, &name, &definition, None)?;
+            match_mac_efi(&pin.backend, bytes)?;
+            // Reservation and recovery must use the backend checked before handing over the key.
+            definition.abi = Some(pin);
+        }
         let new = NewVm {
             id: vm,
             name,
@@ -587,16 +726,43 @@ mod tests {
 
     #[test]
     fn unsupported_backup_is_refused_before_choosing_storage() {
-        let problem = check_backup_support(&[Backend::Vz]).unwrap_err();
+        let problem = mac_archive(&[Backend::Vz], false).unwrap_err();
         assert_eq!(problem.code, ProblemCode::NotImplemented);
-        assert!(problem.detail.contains("syncfs") && problem.detail.contains("Mac"));
+        assert!(problem.detail.contains("both archive helpers"));
         for backends in [[Backend::Vz, Backend::Qemu], [Backend::Qemu, Backend::Vz]] {
-            assert!(check_backup_support(&backends).is_err());
+            assert!(mac_archive(&backends, false).is_err());
+            assert_eq!(
+                mac_archive(&backends, true).is_ok(),
+                cfg!(all(target_os = "macos", target_arch = "aarch64"))
+            );
         }
-        check_backup_support(&[Backend::Fake]).unwrap();
+        assert!(!mac_archive(&[Backend::Fake], false).unwrap());
         assert_eq!(
-            check_backup_support(&[Backend::Qemu]).is_err(),
+            mac_archive(&[Backend::Qemu], false).is_err(),
             cfg!(target_os = "macos")
         );
+    }
+
+    #[test]
+    fn mac_restore_never_resets_or_converts_firmware() {
+        for (backend, own, other) in [
+            ("vz", VZ_EFI_VARIABLE_STORE_BYTES, ARM_VIRT_FLASH_BANK_BYTES),
+            (
+                "qemu",
+                ARM_VIRT_FLASH_BANK_BYTES,
+                VZ_EFI_VARIABLE_STORE_BYTES,
+            ),
+        ] {
+            match_mac_efi(backend, own).unwrap();
+            for wrong in [0, own - 1, other] {
+                assert!(
+                    match_mac_efi(backend, wrong)
+                        .unwrap_err()
+                        .detail
+                        .contains("backup EFI format")
+                );
+            }
+        }
+        assert!(match_mac_efi("fake", VZ_EFI_VARIABLE_STORE_BYTES).is_err());
     }
 }
