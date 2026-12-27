@@ -141,6 +141,11 @@ private final class Relay {
 
     func attach(_ connection: VZVirtioSocketConnection) {
         guest = connection
+        // A blocking write can stall the opposite reader when both buffers fill.
+        for fd in [host, connection.fileDescriptor] {
+            let flags = fcntl(fd, F_GETFL)
+            guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return }
+        }
         // DispatchIO serializes operations on one descriptor. An idle reader
         // must not hold up replies in the other direction.
         readers = [dup(host), dup(connection.fileDescriptor)]

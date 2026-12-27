@@ -46,7 +46,10 @@ static void echo(int listener) {
     close(fd);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc != 2)
+        return 1;
+    int rounds = atoi(argv[1]);
     int control = open_port(1000, VMADDR_CID_ANY);
     int stream = open_port(1001, VMADDR_CID_ANY);
     int api = open_port(1083, VMADDR_CID_HOST);
@@ -57,8 +60,10 @@ int main(void) {
     close(api);
     puts("VSOCK READY");
     fflush(stdout);
-    echo(control);
-    echo(stream);
+    for (int i = 0; i < rounds; i++) {
+        echo(control);
+        echo(stream);
+    }
     puts("VSOCK DONE");
     return 0;
 }
