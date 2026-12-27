@@ -246,6 +246,7 @@ async fn nobody_gets_what_the_host_does_not_have() {
     let facts = advert.peek_unverified().unwrap().facts().unwrap();
     let default = &facts.storage[&Name::default_storage()];
     assert_eq!(facts.free.disk, default.free);
+    assert_eq!(default.free, common::POOL_SIZE);
     let most = facts.capacity.memory.0;
     let half = json!({ "memory": { "mib": most / 2 + 1 } });
     node.create("first", half.clone()).await;
@@ -255,7 +256,8 @@ async fn nobody_gets_what_the_host_does_not_have() {
     };
     assert_eq!(refusal.class, RefusalClass::Capacity);
 
-    let disk = json!({ "disks": { "data": { "source": "blank", "size": 65_536 } } });
+    let disk =
+        json!({ "disks": { "data": { "source": "blank", "size": common::POOL_SIZE.0 + 1 } } });
     let reply = node.reserve(node.new_id(), &create("third", disk)).await;
     let ReserveReply::Refuse(refusal) = reply.unwrap() else {
         panic!("overcommitted");

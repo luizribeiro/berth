@@ -939,7 +939,7 @@ async fn a_clone_needs_room_in_each_pool_for_the_disks_at_their_known_size() {
     node.power(vm, PowerVerb::Stop).await;
     world.storage.forget_images();
 
-    *world.host.free_per_pool.lock().unwrap() = Some(GiB(3));
+    *world.host.free_per_pool.lock().unwrap() = GiB(3);
     let refused = node.try_clone(vm, node.a_clone("copy")).await.unwrap_err();
     assert_eq!(refused.code, ProblemCode::NoCapacity);
     assert_eq!(
@@ -947,7 +947,7 @@ async fn a_clone_needs_room_in_each_pool_for_the_disks_at_their_known_size() {
         "3 GiB are free in the storage pool shed, and 4 are needed"
     );
 
-    *world.host.free_per_pool.lock().unwrap() = Some(GiB(4));
+    *world.host.free_per_pool.lock().unwrap() = GiB(4);
     let copy = node.try_clone(vm, node.a_clone("copy")).await.unwrap();
     assert_eq!(copy.spec.disks[&name("root")].size, None);
 }
