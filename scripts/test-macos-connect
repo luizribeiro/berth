@@ -1,0 +1,128 @@
+#!/usr/bin/env -S python3 -B
+"""Check temporary TCP access through the ARM64 guest agent on a VZ VM without a NIC."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import secrets
+import select
+import socket
+import subprocess
+import tempfile
+from uuid import UUID
+
+from macos_test import (
+    BIN, CLI, NODE, ROOT, cleanup, console, environment, loaded, require, run, state_dir,
+    wait_for, wait_unloaded,
+)
+
+
+def fixture(root, args):
+    env = environment(root, bundle=False)
+    initrd = root / "initrd"
+    run(env, ROOT / "macos/initrd", args.busybox, initrd, args.modules, args.agent)
+    bundle = root / "bundle.toml"
+    programs = {
+        "kernel": args.kernel, "initrd": initrd, "vz": args.helper,
+        "vmm-proxy": BIN / "berth-vmm-proxy",
+    }
+    bundle.write_text("".join(
+        f"{name} = {json.dumps(str(path.resolve(strict=True)), ensure_ascii=False)}\n"
+        for name, path in programs.items()
+    ))
+    env["BERTH_BUNDLE"] = str(bundle)
+    return env
+
+
+def exchange(env):
+    with subprocess.Popen(
+        [CLI, "-o", "json", "vm", "connect", "arm", "30000"], env=env, stdout=subprocess.PIPE,
+    ) as listener:
+        try:
+            require(select.select([listener.stdout], [], [], 8)[0], "TCP listener timed out")
+            info = json.loads(listener.stdout.readline(4096))
+            host, port = info["listen"].rsplit(":", 1)
+            require(host == "127.0.0.1" and 0 < int(port) <= 65535
+                    and info["vm"] == "arm" and info["port"] == 30000, info)
+            for _ in range(3):
+                challenge = secrets.token_bytes(4096)
+                require(listener.poll() is None, "TCP listener exited")
+                with socket.create_connection((host, int(port)), timeout=5) as client:
+                    client.sendall(challenge)
+                    with client.makefile("rb") as stream:
+                        require(stream.read(len(challenge)) == challenge, "guest echo mismatch")
+            print(f"Three TCP sessions via {info['listen']} to guest loopback port 30000")
+        finally:
+            if listener.poll() is None:
+                listener.terminate()
+                try:
+                    listener.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    listener.kill()
+
+
+def test(root, args):
+    env = fixture(root, args)
+    spec = {
+        "arch": "aarch64", "memory": {"mib": 512}, "firmware": {"kind": "linux"},
+        "disks": {"root": {"source": "blank", "size": 1}}, "nics": {},
+        "agent": {"install": "off"}, "runStrategy": "manual",
+    }
+
+    def vm(action, *options, data=None):
+        result = run(env, CLI, "--timeout", "20s", "-o", "json", "vm", action, "arm", *options, data=data)
+        return json.loads(result.stdout)
+
+    try:
+        run(env, NODE, "user", "up", "--backend", "vz")
+        machine = vm("create", "-f", "-", "--protected", "off", data=json.dumps(spec))
+        uid = machine["metadata"]["id"]
+        require(uid == str(UUID(uid)), uid)
+        directory = state_dir(env) / "vm" / uid
+        vm("start")
+        runner = loaded(env, directory / "runner.plist")
+        require(runner, "runner is not supervised")
+
+        def ready():
+            status = vm("show")["status"]
+            if status["agent"]["state"] == "ready":
+                return status
+            return None
+
+        status = wait_for(ready)
+        require(status["phase"] == "running" and status["abi"]["backend"] == "vz"
+                and not status["nics"] and not status.get("forwards"), status)
+        print(f"VZ VM {uid} ready with no NIC or declared forwards")
+        with console(env) as send:
+            send("nc -n -ll -p 30000 -e /bin/cat </dev/null & "
+                 "until grep -q ':7530 [0-9A-F]*:0000 0A ' /proc/net/tcp*; do sleep 0.1; done; "
+                 "printf 'ECHO-%s\\n' READY", "ECHO-READY")
+            exchange(env)
+            send("mkdir -p /etc/berth && printf '[connect]\\nports=[30001]\\n' >/etc/berth/agent.toml "
+                 "&& printf 'POLICY-%s\\n' SET", "POLICY-SET")
+        denied = run(env, CLI, "--timeout", "5s", "vm", "connect", "arm", "30000", "--stdio",
+                     data="", ok=False)
+        require(denied.returncode == 126 and "reach port 30000" in denied.stderr
+                and "/etc/berth/agent.toml" in denied.stderr, denied)
+        print(denied.stderr.strip())
+        require(vm("show")["status"]["incarnation"] == status["incarnation"], "guest restarted")
+        vm("stop", "--force")
+        run(env, CLI, "vm", "delete", "arm")
+        wait_unloaded(env, runner)
+        require(not directory.exists(), directory)
+        print("PASS guest TCP over vsock, guest policy refusal and launchd cleanup")
+    finally:
+        cleanup(env)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("kernel", type=Path, help="uncompressed ARM64 Linux Image")
+    parser.add_argument("busybox", type=Path, help="static ARM64 BusyBox with nc -ll -e")
+    parser.add_argument("modules", type=Path, help="matching kernel/net/vmw_vsock with .ko.xz files")
+    parser.add_argument("agent", type=Path, help="static ARM64 Linux berth-agent")
+    parser.add_argument("--helper", type=Path, default=BIN / "berth-vz")
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        test(Path(directory), parser.parse_args())
