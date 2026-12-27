@@ -24,14 +24,14 @@ pub fn add(routes: &mut Routes) {
 async fn list(call: Call, _: NoPath, query: ListQuery, _: NoBody) -> Result<List<Node>, Problem> {
     call.audit_list().await?;
     let fleet = call.deps().late.fleet()?;
+    let mut own = Vec::new();
+    let is_from = |node: &Node, from| node.status.id == from;
+    let unreachable = call.ask_others(query.local, &mut own, is_from).await?;
+    // Asking may have discovered a path for the first time, or lost one.
     let nodes = fleet.node_facts();
     let local = query.local || call.caller()?.local_only;
     let mut items = fleet.nodes(call.principal()?, local).await?;
     items.retain(|node| call.may(&Target::node(node.status.id, &nodes)));
-    // What a node says about itself is newer than what this one heard of it.
-    let mut own = Vec::new();
-    let is_from = |node: &Node, from| node.status.id == from;
-    let unreachable = call.ask_others(query.local, &mut own, is_from).await?;
     for node in own {
         let heard = items
             .iter_mut()

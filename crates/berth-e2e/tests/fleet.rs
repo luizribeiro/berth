@@ -702,7 +702,18 @@ async fn a_list_names_the_node_that_is_down() {
     lab.offer(1, 512).await;
     let alice = lab.alice(0).await;
     create(&alice, vm("web", 1024)).await.unwrap();
+    let third = lab.ids[2];
+    let status = async || {
+        let nodes = alice.call(&ops::NODE_LIST, NoPath {}, ListQuery::default(), NoBody);
+        let items = nodes.await.unwrap().items;
+        let node = items.into_iter().find(|node| node.status.id == third);
+        node.unwrap().status
+    };
+    assert_eq!(status().await.path.as_deref(), Some("direct"));
     lab.nodes[2].kill_daemon().await.unwrap();
+    let down = status().await;
+    assert!(!down.online);
+    assert_eq!(down.path, None);
     let left = list(&alice).await;
     assert!(left.items.is_empty());
     let names: Vec<_> = left.unreachable.iter().map(|node| &node.name).collect();
