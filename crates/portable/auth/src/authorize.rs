@@ -79,7 +79,7 @@ pub enum DenyCode {
     Expired,
     /// The permit was issued for another operation.
     WrongOp,
-    /// The policy has something that only a newer version of berth can enforce.
+    /// The policy has something that only a newer version of Roost can enforce.
     NeedsUpdate,
 }
 

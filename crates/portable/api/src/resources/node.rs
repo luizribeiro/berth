@@ -67,7 +67,7 @@ pub struct NodeStatus {
     pub outdated: bool,
     /// Only from the node itself.
     pub host_config: Option<HostConfigView>,
-    /// Only on nodes that run berth's own system image.
+    /// Only on nodes that run the Roost appliance.
     pub os: Option<OsStatus>,
     /// Why the rest may be old or missing, such as that the node did not answer, or that the answering
     /// one cannot read what it says or offers.
@@ -106,7 +106,7 @@ pub struct HostConfigView {
     /// For every VM on this node, whatever the fleet allows.
     #[serde(default, deserialize_with = "crate::lenient::spec")]
     pub limits: SettingLimits,
-    /// What berthd writes to its log. `info` when absent.
+    /// What roostd writes to its log. `info` when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log: Option<LogLevel>,
     pub fleet_admins: BTreeSet<Name>,

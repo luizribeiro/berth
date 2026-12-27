@@ -16,7 +16,7 @@ use crate::{
     RelaySpec, StoragePoolSpec, VolumeSpec,
 };
 
-/// A complete set of declared objects: what `berth apply` reads and the Nix module writes.
+/// A complete set of declared objects: what `roost apply` reads and the Nix module writes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct Manifest {

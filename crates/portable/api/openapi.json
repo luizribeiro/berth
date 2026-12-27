@@ -201,7 +201,7 @@
                 "type": "null"
               }
             ],
-            "description": "Whether berth installs it when the guest boots first. A guest that cannot take it works\nwithout. Counts only for a new VM. `on` when absent, except for a VM that boots from a volume\nand has no `cloudInit`: that system may have run before, and is set up as a new one only if\nthis says `on`."
+            "description": "Whether Roost installs it when the guest boots first. A guest that cannot take it works\nwithout. Counts only for a new VM. `on` when absent, except for a VM that boots from a volume\nand has no `cloudInit`: that system may have run before, and is set up as a new one only if\nthis says `on`."
           }
         },
         "type": "object"
@@ -844,7 +844,7 @@
         "additionalProperties": false,
         "properties": {
           "enabled": {
-            "description": "Whether the host starts the VM when it boots, without berthd. When absent, berthd starts a\nVM that was running before, as `runStrategy` says.",
+            "description": "Whether the host starts the VM when it boots, without roostd. When absent, roostd starts a\nVM that was running before, as `runStrategy` says.",
             "type": [
               "boolean",
               "null"
@@ -2214,7 +2214,7 @@
           },
           {
             "const": "needsUpdate",
-            "description": "The policy has something that only a newer version of berth can enforce.",
+            "description": "The policy has something that only a newer version of Roost can enforce.",
             "type": "string"
           }
         ]
@@ -3108,7 +3108,7 @@
                 "type": "null"
               }
             ],
-            "description": "What berthd writes to its log. `info` when absent."
+            "description": "What roostd writes to its log. `info` when absent."
           },
           "manifest": {
             "type": [
@@ -4463,7 +4463,7 @@
                 "type": "null"
               }
             ],
-            "description": "Only on nodes that run berth's own system image."
+            "description": "Only on nodes that run the Roost appliance."
           },
           "outdated": {
             "description": "The node follows an older policy, because it cannot read the newest change.",
@@ -5133,7 +5133,7 @@
           },
           "capabilities": {
             "default": [],
-            "description": "What the VM must have of its backend, such as `identity.vmgenid`. Berth knows what the rest of\nthe spec needs. This is for what only the owner knows, such as a guest that is a domain\ncontroller or a licence that is bound to the SMBIOS UUID.",
+            "description": "What the VM must have of its backend, such as `identity.vmgenid`. Roost knows what the rest of\nthe spec needs. This is for what only the owner knows, such as a guest that is a domain\ncontroller or a licence that is bound to the SMBIOS UUID.",
             "items": {
               "$ref": "#/components/schemas/Cap"
             },
@@ -5421,7 +5421,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Root, or whoever runs berth, on a node.",
+            "description": "Root, or whoever runs roostd, on a node.",
             "properties": {
               "localAdmin": {
                 "properties": {
@@ -7294,7 +7294,7 @@
                 "type": "null"
               }
             ],
-            "description": "When berth stops waiting for the guest, and cuts its power. Only for steps that wait for one."
+            "description": "When Roost stops waiting for the guest and cuts its power. Only for steps that wait for one."
           },
           "name": {
             "type": "string"
@@ -8989,7 +8989,7 @@
   },
   "info": {
     "description": "Names are unique within a project; `{vm}` also accepts an id. Requests to a node are signed by a device, a token or another node, or come over the node's own socket.",
-    "title": "berth",
+    "title": "Roost",
     "version": "0.1.0-rc.2"
   },
   "openapi": "3.1.0",
@@ -14440,7 +14440,7 @@
             "$ref": "#/components/responses/Problem"
           }
         },
-        "summary": "Begin to update or roll back the system of a node that runs berth's own",
+        "summary": "Begin to update or roll back a node running the Roost appliance",
         "tags": [
           "node"
         ],
@@ -15127,7 +15127,7 @@
           }
         },
         "security": [],
-        "summary": "Show the version of berth and of its API",
+        "summary": "Show the Roost version and API version",
         "tags": [
           "version"
         ],

@@ -149,7 +149,7 @@ impl VmSpec {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct AutostartSpec {
-    /// Whether the host starts the VM when it boots, without berthd. When absent, berthd starts a
+    /// Whether the host starts the VM when it boots, without roostd. When absent, roostd starts a
     /// VM that was running before, as `runStrategy` says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
@@ -344,7 +344,7 @@ pub struct CloudInitSpec {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct AgentSpec {
-    /// Whether berth installs it when the guest boots first. A guest that cannot take it works
+    /// Whether Roost installs it when the guest boots first. A guest that cannot take it works
     /// without. Counts only for a new VM. `on` when absent, except for a VM that boots from a volume
     /// and has no `cloudInit`: that system may have run before, and is set up as a new one only if
     /// this says `on`.

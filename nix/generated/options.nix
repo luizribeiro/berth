@@ -87,7 +87,7 @@ let
         install = mkOption {
           type = nullOr types.AgentInstall;
           default = null;
-          description = "Whether berth installs it when the guest boots first. A guest that cannot take it works\nwithout. Counts only for a new VM. `on` when absent, except for a VM that boots from a volume\nand has no `cloudInit`: that system may have run before, and is set up as a new one only if\nthis says `on`.";
+          description = "Whether Roost installs it when the guest boots first. A guest that cannot take it works\nwithout. Counts only for a new VM. `on` when absent, except for a VM that boots from a volume\nand has no `cloudInit`: that system may have run before, and is set up as a new one only if\nthis says `on`.";
         };
       };
     };
@@ -109,7 +109,7 @@ let
         enabled = mkOption {
           type = nullOr bool;
           default = null;
-          description = "Whether the host starts the VM when it boots, without berthd. When absent, berthd starts a\nVM that was running before, as `runStrategy` says.";
+          description = "Whether the host starts the VM when it boots, without roostd. When absent, roostd starts a\nVM that was running before, as `runStrategy` says.";
         };
         order = mkOption {
           type = ints.between 0 65535;
@@ -940,7 +940,7 @@ let
         capabilities = mkOption {
           type = listOf types.Cap;
           default = [ ];
-          description = "What the VM must have of its backend, such as `identity.vmgenid`. Berth knows what the rest of\nthe spec needs. This is for what only the owner knows, such as a guest that is a domain\ncontroller or a licence that is bound to the SMBIOS UUID.";
+          description = "What the VM must have of its backend, such as `identity.vmgenid`. Roost knows what the rest of\nthe spec needs. This is for what only the owner knows, such as a guest that is a domain\ncontroller or a licence that is bound to the SMBIOS UUID.";
         };
         nodeLabels = mkOption {
           type = mapOf {

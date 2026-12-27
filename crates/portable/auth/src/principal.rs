@@ -26,7 +26,7 @@ pub enum Principal {
         name: Name,
         node: NodeId,
     },
-    /// Root, or whoever runs berth, on a node.
+    /// Root, or whoever runs roostd, on a node.
     LocalAdmin {
         node: NodeId,
         uid: u32,

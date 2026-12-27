@@ -14,7 +14,7 @@ static DOCUMENT: LazyLock<Value> = LazyLock::new(assemble);
 /// The OpenAPI 3.1 document, assembled from [`OPS`]. What an operation requires is in extensions
 /// that start with `x-berth-`.
 ///
-/// Assembling it takes milliseconds, and berthd answers with it to whoever asks.
+/// Assembling it takes milliseconds, and roostd answers with it to whoever asks.
 pub fn openapi() -> &'static Value {
     &DOCUMENT
 }
@@ -35,7 +35,7 @@ fn assemble() -> Value {
     json!({
         "openapi": "3.1.0",
         "info": {
-            "title": "berth",
+            "title": "Roost",
             "version": env!("CARGO_PKG_VERSION"),
             "description": "Names are unique within a project; `{vm}` also accepts an id. \
                 Requests to a node are signed by a device, a token or another node, or come over \

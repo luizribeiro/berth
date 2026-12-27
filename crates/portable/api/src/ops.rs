@@ -140,7 +140,7 @@ ops! {
     VERSION_GET: "version.get" Get "/v1/version"
         (NoPath, NoQuery, NoBody) -> Version
         [Any, System, SelfOnly, Local] { auth: AuthKind::Public }
-        "Show the version of berth and of its API";
+        "Show the Roost version and API version";
 
     OPENAPI_GET: "openapi.get" Get "/v1/openapi.json"
         (NoPath, NoQuery, NoBody) -> Value
@@ -429,7 +429,7 @@ ops! {
     NODE_SYSTEM: "node.system" Post "/v1/nodes/{node}/system"
         (NodePath, NoQuery, SystemAction) -> NoBody
         [NodeModify, Node, Never, Host] { success: 204 }
-        "Begin to update or roll back the system of a node that runs berth's own";
+        "Begin to update or roll back a node running the Roost appliance";
 
     PROJECT_LIST: "project.list" Get "/v1/access/projects"
         (NoPath, ListQuery, NoBody) -> List<Project>
