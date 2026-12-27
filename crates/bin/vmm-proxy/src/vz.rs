@@ -404,31 +404,7 @@ async fn wait(
         status = child.wait() => return Ok((status?, None)),
         _ = terminate.recv() => {}
     }
-    let stop = crate::darwin::stop_policy(paths, vm)?;
-    let (status, step) = stop_child(child, pid, stop.graceful, stop.quit_grace).await?;
-    Ok((status, Some(step)))
-}
-
-async fn stop_child(
-    child: &mut Child,
-    pid: Pid,
-    grace: Millis,
-    quit: Millis,
-) -> anyhow::Result<(ExitStatus, StopStep)> {
-    let mut step = StopStep::Quit;
-    if grace.0 > 0 {
-        request(pid, StopMode::Acpi)?;
-        if let Ok(status) = timeout(Duration::from_millis(grace.0), child.wait()).await {
-            return Ok((status?, StopStep::Asked));
-        }
-        step = StopStep::GaveUp;
-    }
-    request(pid, StopMode::Quit)?;
-    if let Ok(status) = timeout(Duration::from_millis(quit.0), child.wait()).await {
-        return Ok((status?, step));
-    }
-    child.start_kill()?;
-    Ok((child.wait().await?, StopStep::Kill))
+    crate::darwin::stop_child(child, paths, vm, async |mode, _| request(pid, mode)).await
 }
 
 struct Vz(Observed);
@@ -768,6 +744,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_stop_records_the_step_that_ended_the_child() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::new(HostMode::System, None, &BTreeMap::new())
+            .unwrap()
+            .under(root.path());
+        let vm = VmId::new(UnixMillis(1), [1; 10]);
+        fs::create_dir_all(paths.vm_record(&vm)).unwrap();
         for (guest, helper, grace, expected) in [
             ("exit 0", "exit 2", 1000, StopStep::Asked),
             ("exit 2", "exit 0", 0, StopStep::Quit),
@@ -792,11 +774,19 @@ mod tests {
             let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
             assert_eq!(lines.next_line().await.unwrap().as_deref(), Some("ready"));
             let pid = Pid::from_raw(child.id().unwrap() as i32).unwrap();
-            let (status, step) = stop_child(&mut child, pid, Millis(grace), Millis(1000))
+            fs::write(paths.vm_record(&vm).join("stop"), grace.to_string()).unwrap();
+            if expected == StopStep::Kill {
+                tokio::time::pause();
+            }
+            let (status, step) =
+                crate::darwin::stop_child(&mut child, &paths, vm, async |mode, _| {
+                    request(pid, mode)
+                })
                 .await
                 .unwrap();
-            assert_eq!(step, expected);
+            assert_eq!(step, Some(expected));
             if expected == StopStep::Kill {
+                tokio::time::resume();
                 assert_eq!(status.signal(), Some(Signal::KILL.as_raw()));
             } else {
                 assert!(status.success(), "{status}");

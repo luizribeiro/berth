@@ -22,8 +22,8 @@ use berth_lower::{
     SocketFile, native_plan,
 };
 use berth_privd_proto::{StopStep, VolumeFormat};
-use berth_types::{ARM_VIRT_FLASH_BANK_BYTES, Incarnation, Millis, VmId, VolumeId};
-use berth_vmm_proto::{ClientRole, StopMode, VmmCommand};
+use berth_types::{ARM_VIRT_FLASH_BANK_BYTES, Incarnation, VmId, VolumeId};
+use berth_vmm_proto::{ClientRole, VmmCommand};
 use rustix::{
     io::{FdFlags, fcntl_setfd},
     process::{Resource, Rlimit, getrlimit, setrlimit},
@@ -471,44 +471,21 @@ async fn supervise(
     }
 }
 
-async fn stop_child(
+pub(crate) async fn stop_child(
     child: &mut Child,
     host: Arc<dyn HostEffects>,
     vm: VmId,
 ) -> anyhow::Result<(ExitStatus, Option<StopStep>)> {
-    let stop = crate::darwin::stop_policy(host.paths(), vm)?;
-    let mut step = StopStep::Quit;
-    for (mode, budget) in [
-        (StopMode::Acpi, stop.graceful),
-        (StopMode::Quit, stop.quit_grace),
-    ] {
-        if matches!(mode, StopMode::Acpi) {
-            if !stop.acpi || budget == Millis(0) {
-                continue;
-            }
-            step = StopStep::Asked;
+    let request = async |mode, budget| {
+        let (client, _events) = CtlClient::connect(host.clone(), vm, ClientRole::Vmctl).await?;
+        client.command(VmmCommand::Stop(mode), budget).await?;
+        anyhow::Ok(())
+    };
+    crate::darwin::stop_child(child, host.paths(), vm, async |mode, budget| {
+        if let Err(error) = request(mode, budget).await {
+            tracing::warn!(%error, "cannot ask QEMU to stop");
         }
-        let request = async {
-            let (client, _events) = CtlClient::connect(host.clone(), vm, ClientRole::Vmctl).await?;
-            client.command(VmmCommand::Stop(mode), budget).await?;
-            anyhow::Ok(())
-        };
-        let wait = async {
-            tokio::select! {
-                status = child.wait() => status,
-                result = request => {
-                    if let Err(error) = result {
-                        tracing::warn!(%error, "cannot ask QEMU to stop");
-                    }
-                    child.wait().await
-                }
-            }
-        };
-        if let Ok(status) = timeout(Duration::from_millis(budget.0), wait).await {
-            return Ok((status?, Some(step)));
-        }
-        step = StopStep::GaveUp;
-    }
-    child.start_kill()?;
-    Ok((child.wait().await?, Some(StopStep::Kill)))
+        Ok(())
+    })
+    .await
 }

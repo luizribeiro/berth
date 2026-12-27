@@ -469,3 +469,78 @@ fn hvf_rejects_changed_disk_and_socket_bindings() {
         assert!(verify(&changed).is_err());
     }
 }
+
+#[tokio::test]
+async fn a_forced_stop_interrupts_an_unanswered_acpi_command() {
+    use std::os::unix::process::ExitStatusExt;
+
+    use berth_host::ctl::{LinkError, split};
+    use berth_vmm_proto::{EndpointHello, FromBackend, Hosting, PROTO, StopMode, ToBackend};
+
+    let mut rig = Rig::new();
+    rig.launch();
+    let vm = rig.vm;
+    let stop = rig.paths().vm_record(&vm).join("stop");
+    fs::write(&stop, "60000\n").unwrap();
+    let listener = UnixListener::bind(rig.paths().control_socket(&vm)).unwrap();
+    let proxy = async {
+        for mode in [StopMode::Acpi, StopMode::Quit] {
+            let (mut reader, mut writer) = split(listener.accept().await.unwrap().0);
+            let hello = reader.read().await.unwrap().message().unwrap();
+            assert_eq!(
+                hello,
+                Some(ToBackend::Hello {
+                    proto: PROTO,
+                    client: ClientRole::Vmctl,
+                })
+            );
+            let reply = FromBackend::Hello(EndpointHello {
+                proto: PROTO,
+                endpoint: "test".into(),
+                backend: "qemu".parse().unwrap(),
+                hosting: Hosting::PerVmProxy,
+                vm,
+                generation: Generation(1),
+                incarnation: rig.incarnation(),
+                caps: [berth_caps::Cap::AcpiShutdown].into(),
+            });
+            writer.write(&reply).await.unwrap();
+            let command = reader.read().await.unwrap().message().unwrap();
+            let Some(ToBackend::Cmd {
+                vm: target, cmd, ..
+            }) = command
+            else {
+                panic!("expected stop command");
+            };
+            assert_eq!(target, vm);
+            assert_eq!(cmd, VmmCommand::Stop(mode));
+            if mode == StopMode::Acpi {
+                fs::write(&stop, "0\n").unwrap();
+            } else {
+                let grace = crate::darwin::stop_policy(rig.paths(), vm)
+                    .unwrap()
+                    .quit_grace;
+                tokio::time::pause();
+                tokio::time::advance(Duration::from_millis(grace.0)).await;
+                tokio::time::resume();
+            }
+            assert!(matches!(reader.read().await, Err(LinkError::Closed)));
+        }
+    };
+    let mut child = Command::new("/bin/cat")
+        .stdin(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    // Child::wait closes stdin, which would make cat exit before the kill deadline.
+    let _input = child.stdin.take().unwrap();
+    let stopping = crate::hvf::stop_child(&mut child, rig.host.clone(), vm);
+    let (result, ()) = timeout(Duration::from_secs(12), async {
+        tokio::join!(stopping, proxy)
+    })
+    .await
+    .expect("the pending command kept the original ACPI deadline");
+    let (status, step) = result.unwrap();
+    assert_eq!(step, Some(StopStep::Kill));
+    assert_eq!(status.signal(), Some(9));
+}
