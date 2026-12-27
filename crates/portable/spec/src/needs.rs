@@ -97,6 +97,10 @@ impl CompleteSpec {
                 boot_order,
             } = disk;
             let is_overlay = match source {
+                DiskSource::Image(_) if self.portable_arm64() => {
+                    needs.ask(Cap::DiskMaterialize, format!("disks.{name}.source"));
+                    false
+                }
                 DiskSource::Image(_) => true,
                 // The node that has the volume knows what is under it, and asks for the resolved disk.
                 DiskSource::Volume(_) | DiskSource::Blank => false,
@@ -544,6 +548,17 @@ mod tests {
         let image = json!({ "source": { "image": "debian13" } });
         let needs = needs(json!({ "disks": { "root": image } }));
         assert_eq!(needs.caps[&Cap::DiskOverlay], "disks.root.source");
+    }
+
+    #[test]
+    fn a_portable_image_needs_a_node_that_can_give_it_an_independent_disk() {
+        let image = json!({ "source": { "image": "debian13" } });
+        let needs = needs(json!({
+            "disks": { "root": image },
+            "placement": {"profile": "arm64-linux-v1"}
+        }));
+        assert_eq!(needs.caps[&Cap::DiskMaterialize], "disks.root.source");
+        assert!(!needs.caps.contains_key(&Cap::DiskOverlay));
     }
 
     #[test]

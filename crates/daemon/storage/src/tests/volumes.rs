@@ -446,6 +446,7 @@ async fn no_inspector_leaves_raw_volumes_usable() {
     assert!(status.capabilities.contains(&StorageCapability::Raw));
     assert!(!status.capabilities.contains(&StorageCapability::ImportRaw));
     assert!(status.lacking["storage.import-qcow2"].contains("image inspection"));
+    assert!(status.lacking["storage.materialize"].contains("image inspection"));
     node.put_volume("blank", 1).await.unwrap();
 }
 

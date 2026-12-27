@@ -1018,6 +1018,21 @@ impl Storage {
         digest
     }
 
+    pub fn add_raw_image(&self, called: &str) -> Sha256 {
+        let mut bytes = called.as_bytes().to_vec();
+        bytes.resize(512, 0);
+        let digest = Sha256::of(&bytes);
+        let facts = ImageFacts {
+            digest,
+            format: ImageFormat::Raw,
+            arch: None,
+            size: 512,
+            virtual_size: 512,
+        };
+        self.images.lock().unwrap().insert(name(called), facts);
+        digest
+    }
+
     pub async fn add_pool(&self, called: &str) -> PoolId {
         let pool = PoolId(name(called));
         let make = StorageRequest::PutPool {
@@ -1201,7 +1216,9 @@ impl StorageService for Storage {
         };
         let pool = PoolId(storage.clone());
         let staged = self.host.paths().staging(&pool).join(called.as_str());
-        std::fs::write(staged, called.as_str()).unwrap();
+        let mut bytes = called.as_str().as_bytes().to_vec();
+        bytes.resize(usize::try_from(facts.size).unwrap(), 0);
+        std::fs::write(staged, bytes).unwrap();
         let admit = StorageRequest::AdmitImage(AdmitImage {
             pool,
             staged: called,

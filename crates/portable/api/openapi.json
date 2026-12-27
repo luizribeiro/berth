@@ -1297,7 +1297,8 @@
           "stop.cause.guest",
           "stop.cause.panic",
           "boot.cloud-init",
-          "net.forward"
+          "net.forward",
+          "disk.materialize"
         ],
         "type": "string"
       },
@@ -7213,7 +7214,8 @@
           "storage.overlay",
           "storage.import-raw",
           "storage.import-qcow2",
-          "storage.export"
+          "storage.export",
+          "storage.materialize"
         ],
         "type": "string"
       },

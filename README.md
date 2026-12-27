@@ -366,6 +366,11 @@ on filesystem health, permissions and free space. On Linux, volume copies try a
 reflink first and fall back to copying data. A pool can create a qcow2 overlay
 even when a particular VM backend cannot attach it. Check `berth node show` too.
 
+For a VM with `placement.profile = "arm64-linux-v1"`, an image-backed disk
+starts as an independent raw copy. This requires `disk.materialize` on the node
+and `storage.materialize` on the pool. Use a raw image. Once the VM is created
+you can remove the image without affecting that disk.
+
 ## On a machine of its own
 
 The appliance is an image for a disk: a whole operating system that does nothing but

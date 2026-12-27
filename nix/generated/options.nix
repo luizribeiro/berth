@@ -159,6 +159,7 @@ let
       "stop.cause.panic"
       "boot.cloud-init"
       "net.forward"
+      "disk.materialize"
     ];
     CapacityOverride = submodule {
       options = {

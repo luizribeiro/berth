@@ -79,7 +79,9 @@ impl Definition {
             let disk = self.disks.get(name);
             // One that was restored has all of its content, and needs no image.
             disk.is_some_and(|disk| {
-                disk.made == Made::ForTheVm && disk.base.is_some() && is_new(&disk.own())
+                is_new(&disk.own())
+                    && (matches!(disk.made, Made::Materialize(_))
+                        || disk.made == Made::ForTheVm && disk.base.is_some())
             })
         };
         Define {
@@ -93,8 +95,10 @@ impl Definition {
     /// Fills in what only the images say. Fails if one of them does not fit the spec.
     fn learn(&mut self, images: &[ImageFacts], host: Arch) -> Result<(), Problem> {
         for (name, disk) in &mut self.disks {
-            let Some(base) = &mut disk.base else { continue };
-            let facts = images.iter().find(|facts| facts.digest == base.digest);
+            let Some(source) = disk.image_digest() else {
+                continue;
+            };
+            let facts = images.iter().find(|facts| facts.digest == source);
             let Some(facts) = facts else { continue };
             if let Some(arch) = facts.arch.filter(|arch| *arch != host) {
                 let message = format!("the image is for {arch}, and this host runs {host} guests");
@@ -110,7 +114,15 @@ impl Definition {
                     format!("the image needs {smallest} GiB"),
                 ));
             }
-            base.format = Some(facts.format);
+            if let Some(base) = &mut disk.base {
+                base.format = Some(facts.format);
+            } else if facts.format != ImageFormat::Raw {
+                let field = FieldError::unsupported(
+                    format!("disks.{name}.source"),
+                    "this node needs a raw image to create an independent disk".to_owned(),
+                );
+                return Err(Problem::unsupported(vec![field]));
+            }
             disk.size = Some(size);
         }
         Ok(())
@@ -280,6 +292,13 @@ impl Definition {
             };
             ops.push(match (row.made, row.base) {
                 (Made::Attached, _) => VolumeOp::Attach { id, vm },
+                (Made::Materialize(base), _) => VolumeOp::Materialize {
+                    id,
+                    vm,
+                    pool,
+                    base,
+                    size: size()?,
+                },
                 (Made::CopiedFrom(from), _) => VolumeOp::Copy { from, id, vm, pool },
                 (Made::ForTheVm, Some(base)) => VolumeOp::CreateOverlay {
                     id,
@@ -295,7 +314,7 @@ impl Definition {
                     size: size()?,
                 },
             });
-            if row.made != Made::ForTheVm {
+            if matches!(row.made, Made::Attached | Made::CopiedFrom(_)) {
                 // It has the size that it had elsewhere.
                 ops.extend(grow);
             }
@@ -372,11 +391,18 @@ impl Node {
                         let message = "the request does not say which content the name stands for";
                         unprocessable(format!("pins.{image}"), code::REQUIRED, message)
                     })?;
-                    let base = Some(Base {
-                        digest,
-                        format: None,
-                    });
-                    DiskRow { base, ..made }
+                    if spec.portable_arm64() {
+                        DiskRow {
+                            made: Made::Materialize(digest),
+                            ..made
+                        }
+                    } else {
+                        let base = Some(Base {
+                            digest,
+                            format: None,
+                        });
+                        DiskRow { base, ..made }
+                    }
                 }
             };
             disks.insert(name.clone(), row);
@@ -412,7 +438,7 @@ impl Node {
             }
         }
         let pin = before.and_then(|definition| definition.abi.as_ref());
-        let has = match self.platform.select(&needs, pin) {
+        let mut has = match self.platform.select(&needs, pin) {
             Ok(offer) => Granted {
                 caps: offer.grant(&needs),
                 unknown: needs.unknown.into_keys().collect(),
@@ -422,6 +448,8 @@ impl Node {
             Err(_) if let Some(old) = before => old.has.clone(),
             Err(rejected) => return Err(rejected.into()),
         };
+        // A provisioning step cannot be a property of the virtual hardware.
+        has.caps.remove(&Cap::DiskMaterialize);
         let agent = before.map_or_else(
             || self.agent_for(&spec, &origins, &has),
             |before| before.agent,

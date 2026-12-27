@@ -14,7 +14,7 @@ use berth_backend_qemu::QemuHvfLower as QemuLower;
 use berth_backend_qemu::QemuLower;
 use berth_backend_vz::VzLower;
 use berth_caps::{
-    BackendId, CpuFacts, CpuLabel, HostFacts, Need, Needs, Offer, PlatformFacts, Rejections,
+    BackendId, Cap, CpuFacts, CpuLabel, HostFacts, Need, Needs, Offer, PlatformFacts, Rejections,
     best_offer,
 };
 use berth_fleet_core::{Capacity, Machine};
@@ -336,7 +336,11 @@ impl Platform {
         }
         let mut engines = Vec::new();
         for &backend in &deps.backends {
-            let engine = Engine::probe(backend, &host, &raw.programs).await?;
+            let mut engine = Engine::probe(backend, &host, &raw.programs).await?;
+            // Image admission requires a confined inspector. The backend only receives a raw disk.
+            if cfg!(target_os = "linux") && engine.offer.blocked.is_empty() {
+                engine.offer.caps.insert(Cap::DiskMaterialize);
+            }
             if engines
                 .iter()
                 .any(|known: &Engine| known.offer.backend == engine.offer.backend)

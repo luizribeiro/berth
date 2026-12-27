@@ -58,7 +58,7 @@ pub fn share_of(definition: &Definition, running: Option<&RunningAs>) -> Share {
 
 /// `None` for a disk that is as large as an image which is not here yet.
 fn disk_size(disk: &DiskRow, images: &BTreeMap<Sha256, GiB>) -> Option<GiB> {
-    let image = || images.get(&disk.base?.digest).copied();
+    let image = || images.get(&disk.image_digest()?).copied();
     disk.size.or_else(image)
 }
 

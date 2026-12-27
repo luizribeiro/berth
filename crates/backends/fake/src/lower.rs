@@ -151,10 +151,11 @@ impl NativePlan for FakePlan {
     }
 }
 
-/// The fake could not even pretend to boot a kernel without firmware.
+/// The fake boots only with firmware. The node handles image materialization before launch.
 fn caps() -> CapSet {
     let caps = Cap::ALL.iter().copied();
-    caps.filter(|cap| *cap != Cap::DirectKernel).collect()
+    caps.filter(|cap| !matches!(cap, Cap::DirectKernel | Cap::DiskMaterialize))
+        .collect()
 }
 
 impl Lower for FakeLower {

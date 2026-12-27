@@ -180,6 +180,8 @@ pub struct DiskRow {
 #[serde(rename_all = "camelCase")]
 pub enum Made {
     ForTheVm,
+    /// Only until the first launch definition is applied. A retry must use the same source.
+    Materialize(Sha256),
     /// It existed before, and outlives the VM.
     Attached,
     CopiedFrom(VolumeId),
@@ -253,6 +255,13 @@ impl RunningAs {
 }
 
 impl DiskRow {
+    pub fn image_digest(&self) -> Option<Sha256> {
+        match self.made {
+            Made::Materialize(digest) => Some(digest),
+            _ => self.base.map(|base| base.digest),
+        }
+    }
+
     pub fn own(&self) -> OwnVolume {
         OwnVolume {
             id: self.volume,
@@ -279,6 +288,18 @@ pub fn grown(from: &BTreeMap<Name, DiskRow>, to: &BTreeMap<Name, DiskRow>) -> BT
 /// lies on an image.
 pub fn needs(spec: &CompleteSpec, disks: &BTreeMap<Name, DiskRow>) -> Needs {
     let mut needs = spec.needs();
+    if !disks
+        .values()
+        .any(|disk| matches!(disk.made, Made::Materialize(_)))
+        && !spec
+            .placement
+            .require
+            .capabilities
+            .contains(&Cap::DiskMaterialize.into())
+    {
+        // Moves and restores carry complete disks even when the original spec names an image.
+        needs.caps.remove(&Cap::DiskMaterialize);
+    }
     for (name, _) in disks.iter().filter(|(_, row)| row.base.is_some()) {
         needs.ask(Cap::DiskOverlay, format!("disks.{name}.source"));
     }
@@ -616,6 +637,13 @@ impl VmRow {
             }
             None => {
                 self.definition.applied = done.reached("apply", &StepState::Done);
+                if self.definition.applied {
+                    for disk in self.definition.disks.values_mut() {
+                        if matches!(disk.made, Made::Materialize(_)) {
+                            disk.made = Made::ForTheVm;
+                        }
+                    }
+                }
                 if let (VmOp::Restore { .. }, Some(inherited)) = (&done.op, &mut self.inherited) {
                     // That there was a later run may have come to light since the restore began.
                     inherited.after = self.last_run;
