@@ -137,21 +137,37 @@ evidence. Do not use a successful stopped move as proof of live migration.
 RC2 packages the client, daemon, worker, proxy and signed VZ helper.
 [nix-darwin](nix-darwin.md) can generate a runtime bundle from configured
 inputs. [Standalone setup](macos.md) still requires explicit paths. The
-Alpine guest installer exercises a persistent root in a disposable lab.
+[Alpine installer](experiments/macos-lab.md#install-a-persistent-alpine-guest)
+used a direct-boot VZ guest to write a trusted disk image to an empty
+volume and verify its SHA-256. An independent clone booted on both VZ and
+HVF. This proves EFI boot and persistence. The separate guest-channel
+tests used a specially provisioned guest.
 
-Prioritize these two steps after RC2.
+#### Acceptance test after RC2
 
-1. Let the standalone client and daemon find the same private, short
-   runtime path and the installed helper bundle automatically. Preserve
-   explicit instance, path and bundle overrides. Check ownership and
-   isolation before opening an existing instance.
-2. Support a simple verified ARM64 distribution pull or import. Check the
-   trusted digest, architecture, disk format, capacity and EFI boot path.
-   Keep image handling isolated, reject unsafe backing references and
-   remove incomplete downloads on failure.
+Match the Linux first-VM workflow on a clean Apple Silicon login with
+the packaged build. Start with ordinary SSH key setup and a trusted
+Debian 13 ARM64 cloud image URL and SHA-256. No hand-written bundle, XDG
+variables, kernel, initramfs, VM JSON, lab installer or external port
+forward should be necessary. Each gate needs its own evidence.
 
-Verify the complete path on a clean login with packaged binaries. A user
-should be able to start a node, create a named guest, reach a console and
-read back a file after a cold restart without preparing XDG variables,
-a bundle, a kernel, an initramfs or a VM manifest. Keep the guest and
-its disk available after the test for normal use.
+1. **Runtime discovery.** Run `berthd user up`. The client must find that
+   node and the daemon must find its signed runtime. Check ownership
+   and isolation. Preserve explicit path, instance and bundle overrides.
+2. **Image intake.** Run
+   `berth image pull debian-13 "$ARM64_URL" --sha256 "$SHA256"`.
+   Check the trusted digest, architecture, capacity, disk format and EFI
+   boot path. Isolate image handling. Reject unsafe backing references
+   and clean up incomplete downloads. Try a wrong digest under a fresh
+   name. It must create no usable image and leave `debian-13` intact.
+3. **Guest access.** Run `berth vm create web --image debian-13` and
+   `berth vm ssh web`. Support the usual user and public key options
+   when needed. Verify the expected account, host identity and
+   `uname -m` output of `aarch64`. Never silently enable unrestricted
+   networking to obtain access.
+4. **Persistence.** In the guest, save a unique value to a file in the
+   home directory and record `/proc/sys/kernel/random/boot_id`. Exit SSH,
+   run `berth vm stop web`, confirm the stopped state, then run
+   `berth vm start web` and `berth vm ssh web`. Require a changed boot
+   ID, the same SSH host key and the original file contents. Leave the
+   guest usable for normal work.
