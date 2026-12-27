@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+filter="$PWD/scripts/changed-tests"
+repo=$(mktemp -d)
+trap 'rm -rf "$repo"' EXIT
+cd "$repo"
+git init --quiet
+printf '%s\n' '[workspace]' 'members=["crates/*"]' 'resolver="3"' >Cargo.toml
+for name in one one-more two; do
+    mkdir -p "crates/$name/src"
+    printf '[package]\nname="berth-%s"\nversion="0.1.0"\nedition="2024"\n' "$name" >"crates/$name/Cargo.toml"
+    touch "crates/$name/src/lib.rs"
+done
+touch crates/one/src/old.rs
+git add .
+git -c user.name=Test -c user.email=test@example.invalid commit --no-gpg-sign -qm initial
+
+[[ -z $("$filter") ]]
+echo 'new' >crates/one-more/src/$'a\nb.rs'
+[[ $("$filter") == 'package(=berth-one-more)' ]]
+git mv crates/one/src/old.rs crates/two/src/new.rs
+echo modified >crates/two/src/lib.rs
+[[ $("$filter") == 'package(=berth-one) | package(=berth-one-more) | package(=berth-two)' ]]

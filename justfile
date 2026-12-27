@@ -30,6 +30,22 @@ test *args:
     fi
     exec {{ build_slot }} cargo nextest run --workspace
 
+[doc("Reuse the workspace build to test changed packages or pass nextest filters")]
+[positional-arguments]
+fast *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if (( ! $# )); then
+        filter=$(scripts/changed-tests)
+        if [[ -z $filter ]]; then
+            echo "No changed packages. Use just fast -E 'test(name)' or just test." >&2
+            exit 2
+        fi
+        echo "Testing changed packages: $filter" >&2
+        set -- -E "$filter"
+    fi
+    exec {{ build_slot }} cargo nextest run --workspace "$@"
+
 lint:
     {{ build_slot }} cargo clippy --workspace --all-targets -- --deny warnings
 

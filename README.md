@@ -600,6 +600,7 @@ Common tasks are available through [just](https://github.com/casey/just):
 | `just dist-check`         | Build the packages to install and check them (slow)  |
 | `just test`               | Run tests (`cargo nextest run --workspace`)          |
 | `just test <package>`     | Build and run tests for one Cargo package            |
+| `just fast`               | Test packages with uncommitted changes               |
 | `just lint`               | Run clippy, denying warnings                         |
 | `just fmt`                | Format the tree (`nix fmt`)                          |
 | `just watch`              | Run [bacon](https://dystroy.org/bacon/) continuously |
@@ -608,8 +609,13 @@ Common tasks are available through [just](https://github.com/casey/just):
 | `just e2e <file>`         | Run one end-to-end suite (real guests require KVM)    |
 | `just vm <name>`          | Run one test in virtual machines (needs KVM)         |
 
-For a short feedback loop, run `just test berth-node --test admission` or
-`just test berth -E 'test(the_exit_code)'` with a nextest filter.
+After a workspace build, `just fast` reuses the same Cargo features. With no
+arguments it selects packages with staged, unstaged or untracked changes.
+Pass a nextest filter to override selection, even on a clean checkout.
+Try `just fast -E 'package(=berth-node) & binary(=admission)'` or
+`just fast -E 'test(the_exit_code)'`. Run `just test` for changes to
+workspace configuration or to cover dependents of the edited packages.
+
 `just e2e cli exit_codes` exercises the CLI against a disposable daemon.
 The `cli`, `mesh` and `smoke` suites need no guest images or QEMU bundle.
 The runner builds the bundle by default and any extra images named on
