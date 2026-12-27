@@ -6,7 +6,7 @@ use std::{
 };
 
 use rustix::{
-    fs::{Advice, AtFlags, CWD, FileType, Mode, OFlags},
+    fs::{AtFlags, CWD, FileType, Mode, OFlags},
     io::Errno,
 };
 
@@ -152,7 +152,8 @@ impl Tree {
         }
         if again {
             // Whoever does not know this has nothing to drop.
-            let _ = rustix::fs::fadvise(&file, 0, None, Advice::DontNeed);
+            #[cfg(not(target_os = "macos"))]
+            let _ = rustix::fs::fadvise(&file, 0, None, rustix::fs::Advice::DontNeed);
         }
         let mut content = Vec::new();
         (&file).take(limit + 1).read_to_end(&mut content)?;
@@ -234,6 +235,12 @@ impl Tree {
 
     /// Everything that was written so far is on the disk when this returns.
     pub fn sync(&self) -> io::Result<()> {
+        #[cfg(target_os = "macos")]
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "backup storage requires syncfs, unavailable on macOS",
+        ));
+        #[cfg(not(target_os = "macos"))]
         Ok(rustix::fs::syncfs(&self.0)?)
     }
 
@@ -358,4 +365,12 @@ mod tests {
         tree.remove("a").unwrap();
         assert!(!tree.has("a").unwrap());
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_store_cannot_promise_durability_without_syncfs() {
+    let directory = tempfile::tempdir().unwrap();
+    let tree = Tree::open(directory.path()).unwrap();
+    assert_eq!(tree.sync().unwrap_err().kind(), io::ErrorKind::Unsupported);
 }

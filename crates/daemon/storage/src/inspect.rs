@@ -13,6 +13,7 @@ use std::{
 use async_trait::async_trait;
 use berth_api::{Problem, ProblemCode};
 use berth_types::ImageFormat;
+#[cfg(not(target_os = "macos"))]
 use rustix::process::{DumpableBehavior, Resource, Rlimit, set_dumpable_behavior, setrlimit};
 use serde::{Deserialize, Serialize};
 use tokio::{io::AsyncReadExt, process::Command, time::timeout};
@@ -22,6 +23,7 @@ use crate::{internal, qcow2};
 /// Far more than reading one header takes, also on a busy machine.
 const PATIENCE: Duration = Duration::from_secs(30);
 const MAX_REPORT: u64 = 4 << 10;
+#[cfg(not(target_os = "macos"))]
 const MAX_MEMORY: u64 = 64 << 20;
 
 /// The image is the standard input.
@@ -58,6 +60,15 @@ pub fn main(args: InspectArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+fn confine() -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "image inspection requires Linux process isolation",
+    ))
+}
+
+#[cfg(not(target_os = "macos"))]
 /// From here on the process can only read what is open, compute and print.
 fn confine() -> io::Result<()> {
     rustix::thread::set_no_new_privs(true)?;
@@ -131,6 +142,11 @@ impl ChildInspector {
 #[async_trait]
 impl Inspector for ChildInspector {
     async fn inspect(&self, image: File, format: ImageFormat) -> Result<u64, Problem> {
+        if cfg!(target_os = "macos") {
+            return Err(Problem::not_implemented(
+                "image inspection on macOS, use a blank raw volume",
+            ));
+        }
         let report = timeout(PATIENCE, self.run(image, format)).await;
         let report = report.unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()));
         accepted(report.map_err(|error| internal(format!("inspecting the image: {error}")))?)
@@ -154,4 +170,10 @@ impl Inspector for InProcess {
     async fn inspect(&self, image: File, format: ImageFormat) -> Result<u64, Problem> {
         accepted(inspect(&image, format).map_err(|error| internal(error.to_string()))?)
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn inspection_fails_closed_without_process_isolation() {
+    assert_eq!(confine().unwrap_err().kind(), io::ErrorKind::Unsupported);
 }

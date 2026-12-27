@@ -122,6 +122,11 @@ impl Keeper {
     /// Makes a store of the directory if it is none yet. With `known` it was one before, so an empty
     /// directory means that its disk is not there.
     pub fn open(path: &Path, known: bool) -> Result<Self> {
+        if cfg!(target_os = "macos") {
+            return Err(KeeperError::NoStore(
+                "backup storage requires syncfs, unavailable on macOS".into(),
+            ));
+        }
         let tree = Tree::open(path).context(&format!("opening {}", path.display()))?;
         match tree.read(FORMAT_FILE).context("reading the form")? {
             Some(format) if format.trim_ascii() == FORMAT.as_bytes() => {}
@@ -633,4 +638,15 @@ fn parent(path: &str) -> String {
 
 fn unfinished(series: &SeriesDir, backup: BackupId) -> String {
     format!("{}/{UNFINISHED}{backup}", series.path())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_unsupported_store_stays_empty() {
+    let directory = tempfile::tempdir().unwrap();
+    assert!(matches!(
+        Keeper::open(directory.path(), false),
+        Err(KeeperError::NoStore(_))
+    ));
+    assert_eq!(directory.path().read_dir().unwrap().count(), 0);
 }
