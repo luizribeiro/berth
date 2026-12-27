@@ -5,11 +5,13 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import tempfile
 from uuid import UUID
 
 from macos_test import (
-    CLI, NODE, cleanup, console, environment, read_owned, require, run, seed_efi, state_dir, wait_for,
+    CLI, NODE, cleanup, console, environment, loaded, read_owned, require, run, seed_efi, state_dir,
+    wait_for,
 )
 
 
@@ -35,6 +37,40 @@ def test(root, backend, image, supported):
                      "-f", "-", *args, data=json.dumps(dict(spec, firmware={"kind": "uefi"})), ok=False)
         require(result.returncode == 1 and message in result.stderr + result.stdout, result)
         require(not cli("vm", "list")["items"], "refused request created a VM")
+
+    def nested_pause(uid, status, identity, send):
+        directory = state / "vm" / uid
+        plist = directory / "runner.plist"
+        runner = loaded(env, plist)
+        require(runner, "missing launchd runner")
+        nonce = secrets.token_hex(16)
+        send('cat /proc/sys/kernel/random/boot_id >/tmp/boot && test "$(wc -c </tmp/boot)" -eq 37 && '
+             f'echo {nonce} >/tmp/nonce && echo BEFORE-$(cat /tmp/nonce)', f"BEFORE-{nonce}")
+
+        def prove(when):
+            for mask in [1, 2]:
+                send(f"test -c /dev/kvm && taskset {mask} /kvm-proof", "KVM-PASS arm64 MMIO 42")
+            print(f"{backend} {uid} {when} KVM-PASS arm64 MMIO 42 on both CPUs", flush=True)
+
+        prove("before pause")
+        for action, phase in [("pause", "paused"), ("resume", "running")]:
+            op = cli("vm", action, uid)
+            require(op["kind"] == action and op["vm"] == uid and op["node"] == status["node"]["id"]
+                    and op["state"] == "succeeded" and not op["error"], op)
+            vm = show()
+            now = vm["status"]
+            require(vm["metadata"]["id"] == uid and vm["spec"]["cpu"]["nested"]
+                    and now["phase"] == phase and now["desiredPower"] == "running"
+                    and not now["pendingRestart"] and not now["lock"]
+                    and all(now[key] == status[key] for key in
+                            ("incarnation", "abi", "node", "disks", "nics", "observedGeneration")), vm)
+            require(loaded(env, plist) == runner, "runner changed")
+            if backend == "vz":
+                require(read_owned(directory / "vz-machine-id") == identity, "machine ID changed")
+        send('test "$(cat /tmp/boot)" = "$(cat /proc/sys/kernel/random/boot_id)" && '
+             'test "$(cat /sys/devices/system/cpu/online)" = 0-1 && '
+             'echo AFTER-$(cat /tmp/nonce)', f"AFTER-{nonce}")
+        prove("after resume")
 
     def boot(uid, nested):
         cli("vm", "start", "arm")
@@ -64,8 +100,7 @@ def test(root, backend, image, supported):
             if image:
                 send("test -d /sys/firmware/efi && printf 'EFI-%s\\n' OK", "EFI-OK")
             if nested:
-                for mask in [1, 2]:
-                    send(f"test -c /dev/kvm && taskset {mask} /kvm-proof", "KVM-PASS arm64 MMIO 42")
+                nested_pause(uid, status, identity, send)
             else:
                 send("test ! -e /dev/kvm && printf 'KVM-%s\\n' OFF", "KVM-OFF")
         result = "KVM-PASS arm64 MMIO 42" if nested else "KVM-OFF"

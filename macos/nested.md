@@ -1,54 +1,141 @@
-# ARM64 Linux KVM inside a VZ guest
+# Nested ARM64 Linux on Apple Silicon
 
-Nesting is opt-in. The host helper enables it only for `run --nested`.
-The portable profile keeps it off. The helper's `probe` reports `nested`
-as a Boolean. Treat an omitted field as unsupported.
+Nesting is off by default. Request it when creating a VM with
+`berth vm create NAME --nested` or `cpu.nested = true`. The choice is
+part of the guest ABI. An explicit request needs a node offering
+`cpu.nested`. The `arm64-linux-v1` portable profile requires nesting off.
 
-The Command Line Tools build enables the nested API when the selected
-macOS SDK is 15 or newer. At runtime the helper also checks for macOS 15
-or later and asks Virtualization.framework whether the hardware and
-host policy permit nesting. A build without `BERTH_VZ_NESTED`, including
-one built against SDK 13.3, reports false. An explicit unsupported request
-fails before creation of the machine identity.
+* **VZ** supports direct Linux boot and EFI. The Command Line Tools build
+  enables the nested API with macOS SDK 15 or newer. The Nix build also
+  requires Swift 6 or newer and checks the SDK selected by its build hooks.
+  Both helpers target macOS 13. At runtime, nesting requires macOS 15 or
+  later and a positive `VZGenericPlatformConfiguration.isNestedVirtualizationSupported`.
+  A helper built without `BERTH_VZ_NESTED` reports `nested: false`.
+  An omitted field also means unsupported. The helper rejects an unavailable
+  `run --nested` before creating a machine identity.
+* **QEMU/HVF** uses EFI. Berth probes the selected QEMU with HVF and
+  `virtualization=on,gic-version=3` separately from the ordinary boot
+  configuration. The node offers nesting only if this EL2 probe succeeds.
+  Firmware and guest support still matter.
 
-## Run the isolated test
+## Build the disposable guest
 
-Use Python 3.9 or later, Zig with the ARM64 Linux headers, an uncompressed
-ARM64 Linux Image with KVM built in, and a static ARM64 BusyBox. From the
-private checkout on ferrum these local files worked.
+Run from this checkout in a user login session. Use the local
+[Darwin node build](README.md#build-a-user-node) for `berth`, `berthd`
+and `berth-vmm-proxy`. The commands below use their debug binaries.
+They need Python 3.9+, Zig, an uncompressed ARM64 kernel with KVM built
+in, and static ARM64 BusyBox with `taskset`. These inputs worked on ferrum.
+The initramfs gives a root shell on the serial console. Keep it private
+and use it only with disposable disks.
 
 ```sh
+umask 077
+work=$(mktemp -d "$PWD/target/nested.XXXXXXXX")
 kernel=/nix/store/7fpxjsg1qa5sw9xcghvyh3wwklv48yy1-linux-6.12.49/Image
 busybox=/nix/store/28nzi2v91ncawdkjvi3n5cxkr5h56y20-busybox-static-aarch64-unknown-linux-musl-1.37.0/bin/busybox
 zig=/nix/store/3q4mq52v6s59n82npsdhn9icm99arkc3-zig-0.16.0/bin/zig
-macos/build
-target/debug/berth-vz probe
-macos/test-vz-nested "$kernel" "$busybox" --zig "$zig"
+macos/build "$work/berth-vz"
+"$work/berth-vz" probe
+macos/test-vz-nested "$kernel" "$busybox" --zig "$zig" \
+  --helper "$work/berth-vz" --write-initrd "$work/inner.cpio"
 ```
 
-The test gives Linux two vCPUs, 512 MiB of memory, a disposable initramfs
-and a serial console. It attaches no network or persistent disk. All three
-boots use the same VZ machine identity. They stop via the virtual power button.
+This first test boots Linux without a disk or NIC three times under
+one VZ machine identity. It checks that KVM is absent by default, works
+with nesting enabled and is absent again on the next ordinary boot.
+For an older helper that reports no nesting, use `--expect-unsupported`
+on this command. It checks for explicit refusal before and after the
+first default boot and verifies that the existing identity stays intact.
 
-1. The first boot uses the default and checks that `/dev/kvm` is absent.
-2. With `--nested`, the guest opens `/dev/kvm`, creates a VM with one
-   vCPU and a page of RAM, and calls `KVM_RUN`. The inner ARM64 program
-   increments 41 and writes the answer to an unmapped address. The test
-   checks the exit type, write direction, address, width and value. Success
-   prints `KVM-PASS arm64 MMIO 42`.
-3. The last boot omits `--nested` and checks that KVM is absent again.
+## Run through Berth and launchd
 
-On ferrum, Linux 6.12.49 reported EL1 on the default boot and EL2 with
-KVM nVHE initialized on the opted-in boot. The inner CPU executed both
-instructions. This checks basic CPU execution and a memory-mapped I/O exit.
-It does not exercise a complete second Linux boot or live migration.
+Use the same shell. The first four bundle entries suffice for direct VZ.
+The tests create separate user instances in temporary directories. They
+start and remove their own launchd jobs and attach no NIC. The generated
+bundle and fixtures stay under `$work` so the next steps can reuse them.
 
-For a helper built without the nested API, add
-`--helper /absolute/path/to/berth-vz --expect-unsupported`. This checks
-rejection of `--nested` both before the first boot and after creating the
-default guest, and verifies that the identity stays unchanged.
+```sh
+cp target/debug/berth target/debug/berthd target/debug/berth-vmm-proxy "$work/"
+export BERTH_BIN_DIR="$work"
+export BERTH_BUNDLE="$work/direct.toml"
+cat >"$BERTH_BUNDLE" <<EOF
+vz = "$work/berth-vz"
+vmm-proxy = "$work/berth-vmm-proxy"
+kernel = "$kernel"
+initrd = "$work/inner.cpio"
+EOF
+scripts/test-macos-nested --backend vz
+```
 
-To reuse the guest with a separate disposable node, add
-`--write-initrd /absolute/new/path/inner.cpio` to save the tested initramfs.
-Select the same kernel and that file in the private runtime bundle. Run
-`/kvm-proof` on the guest console to repeat the inner CPU test.
+On ferrum, enabling EL2 with QEMU 11.1.2 could stall in the boot menus
+before Linux wrote to the console. For this fixture we skip both menus.
+`macos/nested/efi-fixture` sets the EDK2 `Timeout` variable to zero in a
+fresh copy and adds `timeout menu-disabled` to systemd-boot. The script
+checks the digest of the blank 64 MiB variable template before writing
+anything. Use the generated `guest.raw` and `vars.fd` together for HVF.
+VZ creates its own variable store and can boot the same disk.
+
+```sh
+qemu=/nix/store/jv46s9fmbhxxrnhw02qa8gz7icljnand-qemu-11.1.2
+bootloader=/nix/store/psk3q50fzri1v50qigq5ffbmkcw67d1h-systemd-257.8/lib/systemd/boot/efi/systemd-bootaa64.efi
+mtools=/nix/store/yfyz10xh46i9ksrv1nkn7m8w7lsrh0y2-mtools-4.0.49/bin
+codesign --verify --strict "$qemu/bin/qemu-system-aarch64"
+codesign -d --entitlements - "$qemu/bin/qemu-system-aarch64"
+PATH="$mtools:$PATH" macos/nested/efi-fixture "$kernel" "$work/inner.cpio" \
+  "$bootloader" "$qemu/share/qemu/edk2-arm-vars.fd" "$work/efi"
+export BERTH_BUNDLE="$work/efi.toml"
+cp "$work/direct.toml" "$BERTH_BUNDLE"
+cat >>"$BERTH_BUNDLE" <<EOF
+qemu = "$qemu/bin/qemu-system-aarch64"
+ovmf-code = "$qemu/share/qemu/edk2-aarch64-code.fd"
+ovmf-vars = "$work/efi/vars.fd"
+EOF
+scripts/test-macos-nested --backend vz --efi-disk "$work/efi/guest.raw"
+scripts/test-macos-nested --backend qemu --efi-disk "$work/efi/guest.raw"
+```
+
+Use an ad hoc signed QEMU with `com.apple.security.hypervisor`. If a
+backend cannot expose EL2, append `--expect-unsupported` to its node test.
+That case requires rejection before VM creation and still boots default
+and explicitly disabled guests.
+
+## What passed on ferrum
+
+Direct VZ, VZ EFI and QEMU/HVF EFI passed with Linux 6.12.49. Each
+node test checked the advertised capability and the portable profile
+refusal. All guests had 512 MiB and two online CPUs. The default and
+explicitly disabled boots returned `KVM-OFF`. The enabled guest booted
+twice, keeping its VM ID, disk serial and ABI across stop/start. VZ
+also kept its machine identifier.
+
+On each enabled boot, the test pins `/kvm-proof` to each outer vCPU
+in turn, pauses and resumes the outer VM through the public Berth CLI,
+then repeats both checks. The Linux boot ID, RAM marker, runner, guest ABI
+and disks stay the same. Each check starts a fresh inner vCPU. This leaves
+continuity of a running inner VM across pause untested.
+
+The program opens `/dev/kvm`, creates a one-vCPU VM with a page of RAM,
+and runs two ARM64 instructions. The inner CPU adds one to 41 and stores
+the result at an unmapped address. The test checks the MMIO exit type,
+direction, address, width and value before printing
+`KVM-PASS arm64 MMIO 42`. This demonstrates inner CPU execution.
+It does not boot a second Linux kernel or establish the outer accelerator
+by itself. The node's backend and accelerator checks supply that evidence.
+
+## Experimental local RAM restore
+
+Cold boot and stop/start work with nesting. **Restoring a nested HVF
+guest from saved RAM remains blocked.** In the separate local QEMU test,
+the restored outer guest retained its Linux boot ID and RAM contents,
+but a new inner vCPU returned KVM exit 17 (`KVM_EXIT_INTERNAL_ERROR`).
+The diagnostic exits 2 for this failure. To reproduce on disposable
+copies of the generated inputs, run
+
+```sh
+macos/test-hvf-save --nested --qemu "$qemu/bin/qemu-system-aarch64" \
+  --code "$qemu/share/qemu/edk2-aarch64-code.fd" \
+  --variables "$work/efi/vars.fd" --disk "$work/efi/guest.raw"
+```
+
+This separate experiment uses local QEMU state files. Berth does not
+offer nested RAM restore. Live migration remains experimental.
