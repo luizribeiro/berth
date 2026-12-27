@@ -87,19 +87,25 @@ conformance backend *filter: test-bins (fixtures 'berth-bundle')
         {{ if backend == 'fake' { '' } else { vm_slot } }} "{{ justfile_directory() }}/target/debug/berth-conformance" {{ backend }} {{ filter }}
 
 # Run crates/tests/e2e/tests/<file>.rs. Its `//! fixtures:` line names the flake packages it needs.
+[positional-arguments]
 e2e file *args: (test-bins '--features' 'berthd/failpoints,berth/failpoints')
     #!/usr/bin/env bash
     set -euo pipefail
-    source="crates/tests/e2e/tests/{{ file }}.rs"
+    file=$1
+    shift
+    source="crates/tests/e2e/tests/$file.rs"
     [[ -f $source ]] || { echo "no such test: $source" >&2; exit 2; }
     export BERTH_BIN_DIR="$PWD/target/debug" BERTH_FIXTURES="{{ fixture_dir }}"
-    "{{ just_executable() }}" fixtures berth-bundle $(sed -n 's|^//! fixtures: *||p' "$source")
-    BERTH_BUNDLE="$(readlink -f "$BERTH_FIXTURES/berth-bundle")"
-    export BERTH_BUNDLE
-    run=(cargo nextest run --profile e2e -p berth-e2e --test "{{ file }}" --run-ignored only)
+    fixtures=$(sed -n 's|^//! fixtures: *||p' "$source")
+    if [[ $fixtures != none ]]; then
+        "{{ just_executable() }}" fixtures berth-bundle $fixtures
+        BERTH_BUNDLE="$(readlink -f "$BERTH_FIXTURES/berth-bundle")"
+        export BERTH_BUNDLE
+    fi
+    run=(cargo nextest run --profile e2e -p berth-e2e --test "$file" --run-ignored only)
     # Compile before taking a VM slot, which must not wait for a compiler.
     {{ build_slot }} "${run[@]}" --no-run
-    {{ vm_slot }} "${run[@]}" {{ args }}
+    {{ vm_slot }} "${run[@]}" "$@"
 
 # Remove instances of end-to-end tests that were killed before they could clean up.
 e2e-gc:

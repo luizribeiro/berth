@@ -2,6 +2,7 @@
 //!
 //! `crates/bin/berth/tests/cli` has every command with every kind of reply, and a person at a terminal.
 //! This is about the two programs agreeing.
+//! fixtures: none
 #![allow(clippy::unwrap_used)]
 
 use std::{

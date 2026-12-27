@@ -1,4 +1,5 @@
 //! Nodes and devices that reach each other directly and through the real relay program.
+//! fixtures: none
 #![allow(clippy::unwrap_used)]
 
 use std::{

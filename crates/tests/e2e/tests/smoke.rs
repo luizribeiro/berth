@@ -1,4 +1,5 @@
 //! The life of a VM, through the real programs.
+//! fixtures: none
 #![allow(clippy::unwrap_used)]
 
 mod common;

@@ -564,11 +564,16 @@ Common tasks are available through [just](https://github.com/casey/just):
 | `just watch`              | Run [bacon](https://dystroy.org/bacon/) continuously |
 | `just schema`             | Regenerate the files that come from the API's types  |
 | `just conformance <name>` | Run the VMM cases against `fake`, `qemu` or `ch`     |
-| `just e2e <file>`         | Run one file of end-to-end tests (needs KVM)         |
+| `just e2e <file>`         | Run one end-to-end suite (real guests require KVM)    |
 | `just vm <name>`          | Run one test in virtual machines (needs KVM)         |
 
 For a short feedback loop, run `just test berth-node --test admission` or
 `just test berth -E 'test(the_exit_code)'` with a nextest filter.
+`just e2e cli exit_codes` exercises the CLI against a disposable daemon.
+The `cli`, `mesh` and `smoke` suites need no guest images or QEMU bundle.
+The runner builds the bundle by default and any extra images named on
+the suite's `//! fixtures:` line. Use `//! fixtures: none` only for suites
+that never start a VMM.
 
 GitHub Actions runs the same recipes for every push to `main` or `ci/**` and
 every pull request (`.github/workflows/ci.yml`). It finds end-to-end tests,
