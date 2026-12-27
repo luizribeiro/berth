@@ -20,6 +20,7 @@ pub const NAMES: &[&str] = &[
     "restore.after_keep",
     "move.after_block",
     "move.after_reserve",
+    "move.after_piece",
     "move.after_verified",
     "move.after_surrender",
     "move.after_activate",

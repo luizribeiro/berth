@@ -229,6 +229,7 @@ async fn import(
             archive
                 .tell(&ToArchive::Piece { disk, part }, bytes)
                 .await?;
+            crate::failpoint!("move.after_piece");
         }
         let verify = ToArchive::VerifyDisk {
             digest: seen.digest(),

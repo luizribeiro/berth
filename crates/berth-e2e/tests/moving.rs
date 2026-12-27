@@ -231,7 +231,7 @@ async fn a_move_survives_either_daemon_and_can_only_be_cancelled_before_surrende
 #[tokio::test]
 #[ignore = "e2e"]
 async fn guest_debian_keeps_its_data_and_identity_on_both_trips() {
-    let (home, _attic, web) = fleet(false).await;
+    let (home, mut attic, web) = fleet(false).await;
     // A new set of UEFI variables could boot the same disk and report the same UUID.
     let variable = "/sys/firmware/efi/efivars/BerthMoveTest-a109e13a-7c7c-42ac-b128-c488179a9eb4";
     let write = format!(
@@ -245,6 +245,14 @@ async fn guest_debian_keeps_its_data_and_identity_on_both_trips() {
     let check = "set -e; sha256sum --quiet --check /root/sum; cat /etc/machine-id /sys/class/dmi/id/product_uuid";
     let identity = inside(&home, "web", check).await;
     ok(&home, &["vm", "stop", "web"]).await;
+    crash(&mut attic, "after_piece").await;
+    let interrupted = home
+        .berth(&[&["--timeout", "45s"][..], &MOVE].concat())
+        .await
+        .unwrap();
+    assert!(!interrupted.status.success());
+    attic.revive().await.unwrap();
+    still_locked(&home, &web.metadata.id).await;
     let moved: MoveReply = read(&home, &MOVE).await;
     assert!(moved.complete, "{moved:?}");
     at(&home, &web, "attic").await;
