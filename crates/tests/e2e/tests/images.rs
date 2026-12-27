@@ -444,6 +444,7 @@ async fn other_programs_can_read_the_seed() {
 fn ssh(key: &Path, port: u16, user: &str, command: &str) -> Output {
     Command::new("ssh")
         .args(["-F", "/dev/null", "-o", "IdentitiesOnly=yes"])
+        .args(["-o", "IdentityAgent=none"])
         .args(["-o", "StrictHostKeyChecking=no"])
         .args(["-o", "UserKnownHostsFile=/dev/null"])
         .args(["-o", "ConnectTimeout=3", "-o", "BatchMode=yes"])
