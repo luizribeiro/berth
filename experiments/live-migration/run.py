@@ -19,20 +19,27 @@ set -eu
 exec >/dev/ttyS0 2>&1
 /bin/busybox mount -t proc proc /proc
 read -r boot </proc/sys/kernel/random/boot_id
+disk=@DISK@
+if [ "$disk" = yes ]; then
+    while [ ! -b /dev/vda ]; do /bin/busybox sleep 0.1; done
+fi
 count=0
 while true; do
     count=$((count + 1))
+    if [ "$disk" = yes ]; then
+        echo "$boot $count" | /bin/busybox dd of=/dev/vda bs=512 seek="$count" conv=sync,fsync status=none
+    fi
     echo "tick $boot $$ $count"
     /bin/busybox sleep 0.2
 done
 """
 
 
-def initramfs(root, busybox):
+def initramfs(root, busybox, disk):
     for name in ["bin", "proc", "dev"]:
         (root / name).mkdir()
     shutil.copy(busybox, root / "bin/busybox")
-    (root / "init").write_text(INIT)
+    (root / "init").write_text(INIT.replace("@DISK@", "yes" if disk else "no"))
     (root / "init").chmod(0o755)
     with (root / "initrd").open("wb") as out:
         subprocess.run(
@@ -104,9 +111,9 @@ def machine(args, root, role):
         "-machine",
         "pc-q35-9.2",
         "-accel",
-        "tcg",
+        "kvm" if args.kvm else "tcg",
         "-cpu",
-        "max",
+        "host" if args.kvm else "max",
         "-m",
         "192M",
         "-nodefaults",
@@ -127,6 +134,11 @@ def machine(args, root, role):
         "-append",
         "console=ttyS0 quiet panic=1",
     ]
+    if args.disk:
+        command += [
+            "-drive",
+            f"file={str(root / 'disk.raw').replace(',', ',,')},format=raw,if=virtio",
+        ]
     if role == "destination":
         # A completed transfer alone cannot authorize the second process to run.
         command += ["-S", "-incoming", f"unix:{root / 'migration'}"]
@@ -136,7 +148,9 @@ def machine(args, root, role):
         host.settimeout(10)
         try:
             with host.makefile("rwb") as channel:
-                yield Monitor(process, channel)
+                monitor = Monitor(process, channel)
+                assert monitor.command("query-kvm")["enabled"] == args.kvm
+                yield monitor
         finally:
             process.kill()
 
@@ -145,8 +159,23 @@ def ticks(output):
     return re.findall(rb"tick ([0-9a-f-]{36}) (\d+) (\d+)\r*\n", output)
 
 
+def check_disk(root, seen):
+    # A tick follows its flush. One more sector may already be in flight.
+    with (root / "disk.raw").open("rb") as disk:
+        disk.seek(512)
+        for boot, _, count in seen:
+            record = boot + b" " + count + b"\n"
+            assert disk.read(512) == record.ljust(512, b"\0"), (
+                f"Missing or incorrect disk record {record!r}. "
+                "Check for built-in virtio PCI and block drivers."
+            )
+
+
 def run(args, root):
-    initramfs(root, args.busybox)
+    initramfs(root, args.busybox, args.disk)
+    if args.disk:
+        with (root / "disk.raw").open("xb") as disk:
+            disk.truncate(4 << 20)
     with machine(args, root, "destination") as target:
         target_initial = target.scratch()
         marker = target_initial ^ 0x5A
@@ -168,7 +197,8 @@ def run(args, root):
             assert source.status() == "running"
             assert source.scratch(marker) == marker
             print(
-                f"QEMU {source.version}, source {source.process.pid}, target {target.process.pid}"
+                f"QEMU {source.version}, {'KVM' if args.kvm else 'TCG'}, "
+                f"source {source.process.pid}, target {target.process.pid}"
             )
             # Without a bandwidth limit this tiny guest fits between two ticks.
             source.command("migrate-set-parameters", **{"max-bandwidth": 8 << 20})
@@ -182,6 +212,8 @@ def run(args, root):
             assert len(sent) > initial, "No guest progress during the copy"
             assert not ticks(after.read_bytes())
             assert target.scratch() == marker
+            if args.disk:
+                check_disk(root, sent)
             print(f"postmigrate -> paused, UART scratch {target_initial:#x} -> {marker:#x}")
             print(f"Source ticks during migration: {len(sent)-initial}")
             print(f"QEMU reported {info['total-time']} ms total, {info['downtime']} ms downtime")
@@ -197,6 +229,12 @@ def run(args, root):
         seen = wait_for("guest progress", progress)
         assert all(boot == seen[0][0] and pid == b"1" for boot, pid, _ in seen), seen
         assert [int(i) for _, _, i in seen] == list(range(1, len(seen) + 1)), seen
+        if args.disk:
+            check_disk(root, seen)
+            print(
+                f"Shared disk verified through tick {len(sent)} at cutover "
+                f"and {len(seen)} after resume"
+            )
         boot, pid, _ = seen[0]
         print(
             f"Linux {boot.decode()}, PID {pid.decode()}, source 1..{len(sent)}, target {len(sent)+1}..{len(seen)}"
@@ -208,6 +246,10 @@ if __name__ == "__main__":
     parser.add_argument("kernel", help="x86_64 Linux bzImage")
     parser.add_argument("busybox", help="static x86_64 BusyBox")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
+    parser.add_argument("--kvm", action="store_true", help="use KVM and the host CPU model")
+    parser.add_argument(
+        "--disk", action="store_true", help="verify writes to a temporary shared virtio disk"
+    )
     if not __debug__:
         parser.error("run without -O so that the checks execute")
     with tempfile.TemporaryDirectory() as directory:
