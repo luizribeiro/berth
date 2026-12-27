@@ -12,11 +12,11 @@ use std::{
 
 use berth_api::{
     CreateVm, Declaration, DeleteQuery, DeleteVmQuery, ImagePath, ImageSpec, ImportQuery, KeyPath,
-    Kind, Manifest, ManifestImageSource, Method, NamePath, NodePath, OnRemove, OpSpec, PlanRequest,
-    PoolPath, PowerQuery, Problem, ProblemCode, PutKey, PutQuery, PutRequest, RestartPolicy,
-    VmPath, VolumePath, ops,
+    Kind, MANAGER_HEADER, Manifest, ManifestImageSource, Method, NamePath, NodePath, OnRemove,
+    OpSpec, PlanRequest, PoolPath, PowerQuery, Problem, ProblemCode, PutKey, PutQuery, PutRequest,
+    RestartPolicy, Validate, VmPath, VolumePath, ops,
 };
-use berth_auth::{NodeRef, PolicyKind, Principal};
+use berth_auth::{CONVERGER, NodeRef, PolicyKind, Principal};
 use berth_privd_proto::HostMode;
 use berth_service::Deps;
 use berth_spec::ImageRef;
@@ -175,7 +175,7 @@ impl ManifestFile {
     }
 
     /// `None` if this node has no manifest, or none that can be believed.
-    async fn read(&self, store: &Store) -> Option<Arc<Manifest>> {
+    async fn read(&self, store: &Store, user_converger: bool) -> Option<Arc<Manifest>> {
         let path = self.path.clone()?;
         let (stamp, manifest) = match self.aside(move |file| file.load(&path)).await {
             Ok(loaded) => loaded,
@@ -185,6 +185,10 @@ impl ManifestFile {
             }
         };
         if self.with_known(|known| known.remembered != Some(stamp)) {
+            if user_converger && manifest.validate().is_err() {
+                tracing::warn!("cannot apply an invalid user manifest");
+                return None;
+            }
             let new = manifest.clone();
             match store.write(move |tx| remember(tx, &new)).await {
                 Ok(()) => self.with_known(|known| known.remembered = Some(stamp)),
@@ -335,8 +339,44 @@ struct Object {
 }
 
 impl Call {
-    /// Lets the service act as root for what the manifest says. Everything else it asks as itself.
+    /// The launch agent shares the daemon's UID, so only an explicit request to use
+    /// the configured manifest can opt into the service's removal rules.
+    fn user_converger(&mut self) -> Result<bool, Problem> {
+        let Some(caller) = &self.caller else {
+            return Ok(false);
+        };
+        let (
+            Principal::LocalAdmin {
+                node,
+                uid,
+                manifest: None,
+            },
+            PeerIdentity::Unix { uid: peer, .. },
+            None,
+        ) = (&caller.principal, caller.peer, &caller.proof)
+        else {
+            return Ok(false);
+        };
+        if self.deps().host.mode() != HostMode::User
+            || self.api.manifest.path.is_none()
+            || *node != self.me()
+            || *uid != peer
+            || peer != self.api.manifest.owner
+            || self.header(MANAGER_HEADER)? != Some(CONVERGER)
+        {
+            return Ok(false);
+        }
+        let name = CONVERGER.parse().map_err(super::routes::invalid)?;
+        let principal = Principal::Service { name, node: *node };
+        if let Some(caller) = &mut self.caller {
+            caller.principal = principal;
+        }
+        Ok(true)
+    }
+
+    /// Lets the service act as the administrator for what the manifest says.
     pub(super) async fn apply_manifest(&mut self) -> Result<(), Problem> {
+        let user_converger = self.user_converger()?;
         let Some(caller) = &self.caller else {
             return Ok(());
         };
@@ -351,7 +391,18 @@ impl Call {
             return Ok(());
         }
         // Also for a read, which may be all that follows from an entry that keeps its data now.
-        let Some(manifest) = self.api.manifest.read(&self.deps().store).await else {
+        let Some(manifest) = self
+            .api
+            .manifest
+            .read(&self.deps().store, user_converger)
+            .await
+        else {
+            if user_converger {
+                return Err(Problem::new(
+                    ProblemCode::Forbidden,
+                    "cannot verify the configured node manifest",
+                ));
+            }
             return Ok(());
         };
         let service = match self.is_shared() {
@@ -362,6 +413,12 @@ impl Call {
             Method::Get => self.is_about_declared(&manifest, &service).await?,
             _ => self.is_declared(&manifest, &service).await?,
         };
+        if user_converger && !is_declared && self.spec.method != Method::Get {
+            return Err(Problem::new(
+                ProblemCode::Forbidden,
+                "the configured node manifest does not allow this change",
+            ));
+        }
         if is_declared && let Some(caller) = &mut self.caller {
             caller.principal = Principal::LocalAdmin {
                 node,
