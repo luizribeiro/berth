@@ -116,12 +116,6 @@ impl Definition {
             }
             if let Some(base) = &mut disk.base {
                 base.format = Some(facts.format);
-            } else if facts.format != ImageFormat::Raw {
-                let field = FieldError::unsupported(
-                    format!("disks.{name}.source"),
-                    "this node needs a raw image to create an independent disk".to_owned(),
-                );
-                return Err(Problem::unsupported(vec![field]));
             }
             disk.size = Some(size);
         }
@@ -568,6 +562,11 @@ impl Node {
             return Err(abi_changed(before, &pin));
         }
         let mut volumes = definition.volume_ops(vm, &define.volumes)?;
+        for volume in &mut volumes {
+            if let VolumeOp::Materialize { base, pool, .. } = volume {
+                *base = self.deps.late.storage()?.raw_image(*base, &pool.0).await?;
+            }
+        }
         let switching = matches!(op, VmOp::Reconfigure { .. })
             && operation
                 .before

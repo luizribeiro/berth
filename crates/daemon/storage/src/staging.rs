@@ -136,6 +136,14 @@ impl Staged {
         Ok(())
     }
 
+    /// A local conversion can spend minutes verifying its source before emitting any bytes.
+    pub async fn write_local(&mut self, bytes: &[u8]) -> Result<(), Problem> {
+        if self.size == 0 {
+            self.paced = (Instant::now(), 0);
+        }
+        self.write(bytes).await
+    }
+
     pub async fn write(&mut self, bytes: &[u8]) -> Result<(), Problem> {
         self.size = self.size.saturating_add(bytes.len() as u64);
         self.check_size(self.size)?;
@@ -243,6 +251,18 @@ mod tests {
         std::fs::write(directory.path().join("other"), "").unwrap();
         clean(directory.path()).unwrap();
         assert_eq!(count(directory.path()), 1);
+    }
+
+    #[tokio::test]
+    async fn verifying_a_local_source_does_not_count_against_the_output_rate() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut image = staged(directory.path()).await;
+        tokio::time::pause();
+        tokio::time::advance(2 * PACE_EVERY).await;
+        image.write_local(b"one").await.unwrap();
+        tokio::time::advance(PACE_EVERY).await;
+        let problem = image.write_local(b"two").await.unwrap_err();
+        assert_eq!(problem.code, ProblemCode::Timeout);
     }
 
     #[tokio::test]

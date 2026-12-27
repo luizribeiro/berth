@@ -33,11 +33,13 @@ anyhow.workspace = true
 berth-privd-proto.workspace = true
 berth-spec.workspace = true
 clap.workspace = true
+miniz_oxide.workspace = true
 rand.workspace = true
 reqwest.workspace = true
 rustix = { workspace = true, features = ["fs", "process", "thread"] }
 rustls.workspace = true
 sha2.workspace = true
+zstd.workspace = true
 
 [dev-dependencies]
 berth-forms.workspace = true

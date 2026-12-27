@@ -109,6 +109,10 @@ pub trait StorageService: Send + Sync {
         storage: &Name,
         sources: &[ImageSource],
     ) -> Result<ImageFacts, Problem>;
+    /// For provisioning after `ensure_image`. Returns a verified raw image of the same disk.
+    async fn raw_image(&self, _digest: Sha256, _storage: &Name) -> Result<Sha256, Problem> {
+        Err(Problem::not_implemented("image materialization"))
+    }
     /// For another node. `name` is what that node knows the content by, and must match.
     async fn open_content(
         &self,

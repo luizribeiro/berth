@@ -1230,6 +1230,16 @@ impl StorageService for Storage {
         Ok(facts)
     }
 
+    async fn raw_image(&self, digest: Sha256, _storage: &Name) -> Result<Sha256, Problem> {
+        let images = self.images.lock().unwrap();
+        assert!(
+            images
+                .values()
+                .any(|image| image.digest == digest && image.format == ImageFormat::Raw)
+        );
+        Ok(digest)
+    }
+
     async fn open_content(
         &self,
         _permit: &Permit,

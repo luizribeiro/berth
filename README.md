@@ -368,8 +368,12 @@ even when a particular VM backend cannot attach it. Check `berth node show` too.
 
 For a VM with `placement.profile = "arm64-linux-v1"`, an image-backed disk
 starts as an independent raw copy. This requires `disk.materialize` on the node
-and `storage.materialize` on the pool. Use a raw image. Once the VM is created
-you can remove the image without affecting that disk.
+and `storage.materialize` on the pool. Use raw or a clean standalone qcow2 v3
+image with standard L2 entries. Expansion supports DEFLATE and Zstandard
+compression and requires temporary space for two raw copies of the virtual
+disk. The node's image size limit also applies to the raw bytes. The finished
+disk can run independently. Berth retains the source image while the VM's
+specification references it.
 
 ## On a machine of its own
 

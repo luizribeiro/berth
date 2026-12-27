@@ -1,5 +1,7 @@
-//! Reads the header of an image that anybody may have made, and nothing after it. QEMU opens files
-//! that a header names, so an image has to stand alone.
+//! QEMU opens files that a header names, so an image has to stand alone.
+
+mod expand;
+pub use expand::expand;
 
 /// Every header that berth accepts ends before this.
 pub const MAX_HEADER: usize = 64 << 10;

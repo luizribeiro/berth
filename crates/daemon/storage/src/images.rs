@@ -421,6 +421,49 @@ impl Storage {
         Staged::create(self.deps.host.paths().staging(pool), transfer, most).await
     }
 
+    pub async fn raw_image(&self, digest: Sha256, storage: &Name) -> Result<Sha256, Problem> {
+        let content = self
+            .content(&digest)
+            .await?
+            .ok_or_else(|| objects::missing(Kind::Image))?;
+        if content.format == ImageFormat::Raw {
+            return Ok(digest);
+        }
+        self.inspector.check_available()?;
+        let _slot = self.copying.acquire().await;
+        let pool = self.known_pool(storage).await?;
+        let mut staged = self.stage(&pool, Arc::default()).await?;
+        staged.expect(content.virtual_size)?;
+        let source = PoolId(content.pool);
+        let path = self.deps.host.paths().image(&source, &digest);
+        let file = tokio::fs::File::open(path)
+            .await
+            .map_err(|error| internal(format!("opening an image: {error}")))?;
+        let raw = self
+            .inspector
+            .expand(
+                file.into_std().await,
+                digest,
+                content.virtual_size,
+                &mut staged,
+            )
+            .await?;
+        let declared = Declared {
+            digest: raw,
+            format: ImageFormat::Raw,
+            arch: content.arch,
+            pool,
+        };
+        // Concurrent creations can finish converting the same image together.
+        let _turn = self.contents.take(raw).await;
+        let admitted = self.admit(staged, declared).await?;
+        if admitted.virtual_size != content.virtual_size {
+            return Err(internal("the expanded image has the wrong size"));
+        }
+        self.note_use(&admitted).await?;
+        Ok(raw)
+    }
+
     /// Verifies staged content and adds it, unless it is here already. The caller has the turn for
     /// its digest.
     pub async fn admit(
