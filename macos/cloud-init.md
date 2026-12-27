@@ -1,8 +1,9 @@
 # Test NoCloud on an offline ARM64 Linux guest
 
-This opt-in test boots a disposable Alpine 3.25.1 EFI disk twice through
-the user node on Apple Silicon. Berth supplies a read-only `cidata` disk
-on each boot. The guest runs cloud-init 26.2.1 with only loopback networking.
+This opt-in test boots a disposable Alpine 3.25.1 EFI guest twice through
+the Apple Silicon user node on each selected backend. Berth supplies a
+separate read-only `cidata` disk on each boot. The guest runs cloud-init
+26.2.1 with only loopback networking.
 
 ## Prepare the host
 
@@ -11,7 +12,10 @@ root. Keep `BERTH_BUNDLE` pointing to a private bundle with the VZ helper
 and proxy. Check that its signed helper reports `efi` and `seed` as true
 when invoked with `probe`. The runner uses `target/debug/{berth,berthd}`
 unless you set `BERTH_BIN_DIR` to the directory containing those programs.
-Use a logged-in session with Python 3.9 or newer.
+Use a logged-in session with Python 3.9 or newer. For QEMU/HVF, follow
+[Test both EFI backends](README.md#test-both-efi-backends) to add `qemu`,
+`ovmf-code` and `ovmf-vars` to a fresh bundle. Only the bundle is needed
+from that step. Build the Alpine image below for this test.
 
 Prepare the four inputs listed by `scripts/make-arm-fixture --help` in
 one directory. If you have a local cache, set `inputs` to its path.
@@ -43,7 +47,8 @@ v3.25 aarch64 repositories into temporary storage on the host.
 umask 077
 work=$(mktemp -d "$PWD/target/cloud-test.XXXXXXXX")
 macos/cloud-init/build "$work/cloud.raw" "$inputs" --fetch
-macos/cloud-init/run "$work/cloud.raw"
+macos/cloud-init/run --backend vz "$work/cloud.raw"
+macos/cloud-init/run --backend qemu "$work/cloud.raw"
 ```
 
 For the build alone, a local Nix shell with cached inputs also works.
@@ -65,14 +70,15 @@ use a matching cached copy. The guest installs the packages with
 
 ## Read the result
 
-Use only the freshly built test image. The runner creates a private
+Use only the freshly built test image. Each invocation creates a private
 instance under `/tmp`, provisions one stopped VM with no NIC, then copies
 the 256 MiB fixture into its blank 1 GiB disk under the VM lock. It checks
 the serial console on both boots and removes its jobs and instance on exit.
-The input image stays available for another run.
+The input image stays available for another run. Omitting `--backend`
+selects VZ.
 
-Expect two lines with different incarnation IDs, the same VM ID and
-hostname, and `NoCloud done`. The first line reports `prior fresh`. The
+Expect two lines per backend with different incarnation IDs, the same
+VM ID and hostname, and `NoCloud done`. The first line reports `prior fresh`. The
 second reports the random file contents from the first boot before
 cloud-init runs again. Both boots must see `berth-seed` read-only,
 `DataSourceNoCloud [seed=/dev/vdb]`, the VM ID as the NoCloud instance ID,
