@@ -32,6 +32,12 @@ pub trait Record: Serialize + DeserializeOwned + Send + 'static {
 
     fn key(&self) -> String;
 
+    /// Optional features can keep unaffected rows readable by an earlier release.
+    /// The selected schema must describe the serialized body on both releases.
+    fn write_schema(&self) -> u16 {
+        Self::SCHEMA
+    }
+
     /// Turns a record of the older schema `from` into the current one.
     fn upgrade(from: u16, _record: serde_json::Value) -> Result<serde_json::Value, StoreError> {
         Err(StoreError::Corrupt(format!(
