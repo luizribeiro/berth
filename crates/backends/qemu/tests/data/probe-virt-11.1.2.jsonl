@@ -1,0 +1,7 @@
+{"QMP": {"version": {"qemu": {"micro": 2, "minor": 1, "major": 11}, "package": ""}, "capabilities": ["oob"]}}
+{"return": {}, "id": "negotiate"}
+{"return": {"qemu": {"micro": 2, "minor": 1, "major": 11}, "package": ""}, "id": "version"}
+{"return": [{"hotpluggable-cpus": false, "name": "virt-11.1", "numa-mem-supported": false, "acpi": true, "cpu-max": 512, "deprecated": false, "default-ram-id": "mach-virt.ram", "alias": "virt"}], "id": "machines"}
+{"return": {"enabled": false, "present": false}, "id": "kvm"}
+{"return": [{"name": "max", "typename": "max-arm-cpu", "static": false, "deprecated": false}, {"name": "cortex-a72", "typename": "cortex-a72-arm-cpu", "static": false, "deprecated": false}], "id": "cpus"}
+{"return": {}, "id": "quit"}

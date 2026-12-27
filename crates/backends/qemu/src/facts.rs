@@ -60,6 +60,7 @@ const MAX_DISKS: u16 = 16;
 #[serde(deny_unknown_fields)]
 pub struct QemuFacts {
     pub machines: Vec<QemuMachine>,
+    pub kvm_present: bool,
     /// The CPU models that are the same on every host, and that this one has every feature of but
     /// those for VMs in the guest. `None` when QEMU could not use KVM and so could not tell.
     pub cpu_models: Option<BTreeSet<String>>,
@@ -95,6 +96,7 @@ struct Machine {
 
 #[derive(Deserialize)]
 struct Kvm {
+    present: bool,
     enabled: bool,
 }
 
@@ -178,6 +180,7 @@ pub(crate) fn interpret(
             max_nics: 1,
         },
         native: QemuFacts {
+            kvm_present: kvm.present,
             machines: machines
                 .into_iter()
                 .filter_map(|machine| {

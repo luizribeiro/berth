@@ -10,11 +10,11 @@ use std::{
 
 use berth_lower::{Arg, ReadError};
 use berth_spec::{FirmwareAbi, GuestAbi, PciDevice};
-use berth_types::{DeviceSlot, Mac, MachineType, MiB, PciAddr};
+use berth_types::{Arch, DeviceSlot, Mac, MachineType, MiB, PciAddr};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::lower::{ENFORCE, FIXED, MACHINE_OPTIONS, NESTING, NO_NESTING};
+use crate::lower::{ENFORCE, NESTING, NO_NESTING, Q35, VIRT, fixed, machine_options};
 
 const PORT: &str = "pcie-root-port";
 /// On the root bus or without a bus.
@@ -95,7 +95,7 @@ impl Options {
 #[derive(Default)]
 struct Seen {
     options: BTreeMap<String, Options>,
-    /// Those of [`FIXED`], whatever their values.
+    /// Only the completed argument list tells us which board they belong to.
     fixed: Vec<(String, String)>,
     objects: Vec<Value>,
     nodes: BTreeMap<String, Value>,
@@ -143,7 +143,7 @@ impl Seen {
                 self.netdevs.insert(field(&netdev, "id")?.to_owned());
             }
             "-device" => self.devices.push(json()?),
-            _ if FIXED.iter().any(|(fixed, _)| *fixed == flag) => {
+            "-rtc" | "-action" | "-global" | "-serial" => {
                 self.fixed.push((flag.to_owned(), value.to_owned()));
             }
             _ if HOST_OPTIONS.contains(&flag) => {}
@@ -179,15 +179,21 @@ impl Seen {
     }
 
     /// What has no place in the ABI must be as this backend writes it.
-    fn check_fixed(&self) -> Result<(), ReadError> {
-        let fixed = self.fixed.iter();
-        if !fixed.map(|(flag, value)| (&**flag, &**value)).eq(FIXED) {
+    fn check_fixed(&self, arch: Arch) -> Result<(), ReadError> {
+        let given = self.fixed.iter();
+        if !given
+            .map(|(flag, value)| (&**flag, &**value))
+            .eq(fixed(arch).iter().copied())
+        {
             return Err(error(format!("other fixed arguments: {:?}", self.fixed)));
         }
         let own = ["memory-backend=", "pflash0=", "pflash1="];
         let machine = self.get("-machine")?.0.iter().skip(1);
         let others = machine.filter(|option| !own.iter().any(|own| option.starts_with(own)));
-        if !others.eq(MACHINE_OPTIONS.iter()) {
+        if !others
+            .map(String::as_str)
+            .eq(machine_options(arch).iter().copied())
+        {
             return Err(error("other options of the machine"));
         }
         Ok(())
@@ -195,8 +201,14 @@ impl Seen {
 
     /// Whether the guest may run VMs of its own. Fails if nothing says so, or if the host might not have
     /// what the CPU should have and nobody would hear of it.
-    fn nested(&self) -> Result<bool, ReadError> {
+    fn nested(&self, arch: Arch) -> Result<bool, ReadError> {
         let cpu = self.get("-cpu")?;
+        if arch == Arch::Aarch64 {
+            if cpu.0 != ["host"] {
+                return Err(error("unexpected ARM CPU or CPU options"));
+            }
+            return Ok(false);
+        }
         let options: Vec<_> = cpu.0.iter().skip(1).map(String::as_str).collect();
         let (options, enforced) = match options.split_last() {
             Some((&ENFORCE, rest)) => (rest, true),
@@ -262,7 +274,7 @@ struct Devices {
 }
 
 impl Devices {
-    fn read(seen: &Seen) -> Result<Self, ReadError> {
+    fn read(seen: &Seen, arch: Arch) -> Result<Self, ReadError> {
         let mut found = Self::default();
         for device in &seen.devices {
             if field(device, "driver")? == PORT {
@@ -272,8 +284,10 @@ impl Devices {
         for device in &seen.devices {
             match field(device, "driver")? {
                 PORT => {}
-                "vmgenid" => found.vmgenid = Some(parse("vmgenid", field(device, "guid")?)?),
-                driver if PLATFORM_DEVICES.contains(&driver) => {}
+                "vmgenid" if arch == Arch::X86_64 => {
+                    found.vmgenid = Some(parse("vmgenid", field(device, "guid")?)?)
+                }
+                "isa-serial" if arch == Arch::X86_64 => {}
                 driver if PCI_DEVICES.contains(&driver) => found.endpoint(seen, driver, device)?,
                 driver => return Err(error(format!("unexpected device {driver:?}"))),
             }
@@ -345,13 +359,21 @@ impl Devices {
 
 pub(crate) fn readback(args: &[Arg]) -> Result<GuestAbi, ReadError> {
     let seen = Seen::collect(args)?;
-    seen.check_fixed()?;
-    let devices = Devices::read(&seen)?;
     let machine: MachineType = parse("-machine", seen.get("-machine")?.first())?;
+    let arch = match machine.as_str() {
+        Q35 => Arch::X86_64,
+        VIRT => Arch::Aarch64,
+        other => return Err(error(format!("unexpected machine {other}"))),
+    };
+    seen.check_fixed(arch)?;
+    if arch == Arch::Aarch64 && seen.options.contains_key("-uuid") {
+        return Err(error("unexpected ARM UUID"));
+    }
+    let devices = Devices::read(&seen, arch)?;
     Ok(GuestAbi {
         machine,
         cpu_model: seen.get("-cpu")?.first().to_owned(),
-        nested: seen.nested()?,
+        nested: seen.nested(arch)?,
         vcpus: seen.vcpus()?,
         memory: seen.memory()?,
         firmware: FirmwareAbi {

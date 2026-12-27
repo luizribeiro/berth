@@ -13,6 +13,21 @@ use common::{QCOW2, bare, facts, lower, name, next_port, volume, with_disk};
 use proptest::prelude::*;
 use uuid::Uuid;
 
+fn arm() -> PlatformFacts<QemuFacts> {
+    // The fixture came from an x86 host using an ARM system emulator. A native ARM build
+    // has KVM even if the probing process may only use qtest.
+    let probe = include_str!("data/probe-virt-11.1.2.jsonl")
+        .replace(r#""present": false"#, r#""present": true"#);
+    QemuLower::interpret(&props::host(Arch::Aarch64), probe.as_bytes()).unwrap()
+}
+
+fn arm_guest() -> ResolvedVmSpec {
+    let mut spec = with_disk(bare(), "root", None);
+    spec.arch = Arch::Aarch64;
+    spec.has.clear();
+    spec
+}
+
 fn refused(spec: &ResolvedVmSpec, facts: &PlatformFacts<QemuFacts>) -> Vec<(String, Need)> {
     let rejections = QemuLower::lower(&LowerInput { spec, facts }).unwrap_err().0;
     let reasons = rejections.into_iter();
@@ -341,6 +356,92 @@ fn change(plan: &QemuArgv, from: &str, to: &str) -> QemuArgv {
 }
 
 #[test]
+fn virt_has_a_pl011_console_and_two_full_flash_banks() {
+    let facts = arm();
+    let spec = arm_guest();
+    let input = LowerInput {
+        spec: &spec,
+        facts: &facts,
+    };
+    let plan = props::audit::<QemuLower>(&input).unwrap().unwrap();
+    assert_eq!(plan.abi.machine.as_str(), "virt-11.1");
+    assert_eq!(plan.abi.firmware.code_size, 64 << 20);
+    assert_eq!(plan.abi.firmware.vars_size, 64 << 20);
+    for (from, to) in [
+        ("virt-11.1", "virt"),
+        ("virtualization=off", "virtualization=on"),
+        ("gic-version=3", "gic-version=2"),
+        ("chardev:serial", "none"),
+        ("host", "max"),
+    ] {
+        QemuLower::readback(&change(&plan.native, from, to)).unwrap_err();
+    }
+    insta::assert_snapshot!("golden_virt", render(&plan));
+}
+
+#[test]
+fn a_qemu_build_without_kvm_is_unavailable_even_with_the_device() {
+    let host = props::host(Arch::Aarch64);
+    assert!(host.kvm);
+    let probe = include_bytes!("data/probe-virt-11.1.2.jsonl");
+    let facts = QemuLower::interpret(&host, probe).unwrap();
+    assert!(refused(&arm_guest(), &facts).iter().any(
+        |(_, need)| matches!(need, Need::HostConfig(reason) if reason.contains("KVM accelerator"))
+    ));
+}
+
+#[test]
+fn virt_respects_the_guest_and_host_requirements() {
+    let mut facts = arm();
+    let report = QemuLower::declared(&facts);
+    let caps = report.effective();
+    assert!(caps.contains(&Cap::NestedOff));
+    assert!(caps.contains(&Cap::PersistentNvram));
+    for cap in [
+        Cap::Nested,
+        Cap::CpuModels,
+        Cap::VmGenId,
+        Cap::SmbiosIdentity,
+    ] {
+        assert!(!caps.contains(&cap));
+    }
+    let mut spec = arm_guest();
+    spec.has.insert(Cap::VmGenId);
+    spec.has.insert(Cap::SmbiosIdentity);
+    spec.nested = true;
+    spec.cpu_model = "EPYC-v4".parse().unwrap();
+    let failures = refused(&spec, &facts);
+    for cap in [
+        Cap::Nested,
+        Cap::CpuModels,
+        Cap::VmGenId,
+        Cap::SmbiosIdentity,
+    ] {
+        assert!(
+            failures.iter().any(|(_, need)| *need == Need::Cap(cap)),
+            "{failures:?}"
+        );
+    }
+    assert_eq!(
+        refused(&bare(), &facts),
+        [("arch".into(), Need::Arch(Arch::X86_64))]
+    );
+    facts.host.kvm = false;
+    assert!(
+        refused(&arm_guest(), &facts).iter().any(
+            |(_, need)| matches!(need, Need::HostConfig(reason) if reason.contains("/dev/kvm"))
+        )
+    );
+    facts.host.kvm = true;
+    facts.native.machines.clear();
+    assert!(
+        refused(&arm_guest(), &facts).iter().any(
+            |(_, need)| matches!(need, Need::HostConfig(reason) if reason.contains("virt-11.1"))
+        )
+    );
+}
+
+#[test]
 fn readback_sees_a_wrong_rendering() {
     let spec = with_nic(with_disk(bare(), "root", QCOW2), &[]);
     let plan = lower(&spec);
@@ -429,13 +530,25 @@ proptest! {
     }
 
     #[test]
-    fn a_host_of_another_architecture_is_refused(spec in props::spec(Arch::Aarch64)) {
+    fn an_x86_machine_list_cannot_run_arm_guests(spec in props::spec(Arch::Aarch64)) {
         let native = facts().native;
         for arch in [Arch::X86_64, Arch::Aarch64] {
             let facts = props::facts::<QemuLower>(arch, native.clone());
             let input = LowerInput { spec: &spec, facts: &facts };
             prop_assert_eq!(props::audit::<QemuLower>(&input), Ok(None));
         }
+    }
+
+    #[test]
+    fn arm_plans_hold_what_they_claim(mut spec in props::spec(Arch::Aarch64)) {
+        spec.nested = false;
+        spec.cpu_model = berth_spec::CpuModel::Host;
+        spec.has.remove(&Cap::VmGenId);
+        spec.has.remove(&Cap::SmbiosIdentity);
+        let facts = arm();
+        let input = LowerInput { spec: &spec, facts: &facts };
+        let plan = props::audit::<QemuLower>(&input).map_err(TestCaseError::fail)?;
+        prop_assert!(plan.is_some());
     }
 
     #[test]

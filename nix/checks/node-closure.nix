@@ -19,7 +19,8 @@ let
     "vmm-proxy"
     "xgcc-libgcc"
   ];
-  mebibytes = 170;
+  # NAR sizes count the zero padding on the two 64 MiB flash banks of the virt board.
+  mebibytes = 170 + (if pkgs.stdenv.hostPlatform.isAarch64 then 124 else 0);
 in
 pkgs.runCommand "berth-node-closure" { } ''
   # Without hashes and versions.
