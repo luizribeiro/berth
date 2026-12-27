@@ -116,11 +116,11 @@ async fn exit_codes_tell_failures_apart() {
     for args in [&["vm", "show", "db"][..], &["vm", "delete", "db"]] {
         fails(&node, args, 4).await;
     }
-    // Nothing stands in for a VMM here.
-    for args in [&["vm", "reset", "web"][..], &["vm", "exec", "web", "true"]] {
-        let said = fails(&node, args, 1).await;
-        assert!(said.contains("the VMM cannot be reached"), "{said}");
-    }
+    let reset = fails(&node, &["vm", "reset", "web"], 1).await;
+    assert!(reset.contains("the VMM cannot be reached"), "{reset}");
+    // The fake backend has no proxy, so waiting would consume the whole boot grace period.
+    let exec = fails(&node, &["vm", "exec", "web", "--no-wait", "true"], 1).await;
+    assert!(exec.contains("its proxy does not answer yet"), "{exec}");
     fails(
         &node,
         &["op", "show", "018bcfe5-6800-7000-8000-000000000001"],

@@ -138,7 +138,8 @@ async fn whoever_comes_before_the_proxy_comes_too_early() {
     assert_eq!(early.code, ProblemCode::GuestStarting, "{early:?}");
     world.clock.pass(Millis(6 * 60_000));
     let late = runs(&node, vm).await;
-    assert_ne!(late.code, ProblemCode::GuestStarting, "{late:?}");
+    assert_eq!(late.code, ProblemCode::Unavailable, "{late:?}");
+    assert_eq!(late.detail, "the VMM cannot be reached");
 }
 
 #[tokio::test]
