@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Build guest.raw and vars.fd for both states of QEMU HVF nesting. Requires mtools."""
+
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+from uuid import UUID
+
+EFI_DISK = Path(__file__).resolve().parents[1] / "efi-disk"
+BLANK_VARS = "b3b855c5a80310168051164986855692d1bdb06e67619856177965cd87c6774f"
+VOLUME_HEADER_SIZE = 72
+STORE_HEADER_SIZE = 28
+EFI_GLOBAL = UUID("8be4df61-93ca-11d2-aa0d-00e098032b8c")
+
+
+def variables(template):
+    if not template.is_file() or template.stat().st_size != 64 << 20:
+        raise SystemExit("expected a 64 MiB edk2-arm-vars.fd file")
+    data = bytearray(template.read_bytes())
+    # This layout is specific to the blank variable store shipped with QEMU 11.1.2.
+    if hashlib.sha256(data).hexdigest() != BLANK_VARS:
+        raise SystemExit("expected the unmodified QEMU 11.1.2 edk2-arm-vars.fd template")
+    # On ferrum both menus must be skipped for this fixture to boot with HVF EL2.
+    name = "Timeout\0".encode("utf-16le")
+    value = struct.pack("<H", 0)
+    header = struct.pack(
+        "<HBBI28xII16s", 0x55AA, 0x3F, 0, 7, len(name), len(value), EFI_GLOBAL.bytes_le
+    )
+    first = VOLUME_HEADER_SIZE + STORE_HEADER_SIZE
+    entry = header + name + value
+    data[first:first + len(entry)] = entry
+    return data
+
+
+def build(args):
+    if args.output.exists() or args.output.is_symlink():
+        raise SystemExit("choose a new output directory")
+    data = variables(args.template)
+    with tempfile.TemporaryDirectory(dir=args.output.parent) as directory:
+        work = Path(directory).resolve()
+        subprocess.run(
+            [EFI_DISK, args.kernel, args.initrd, args.bootloader, work / "guest.raw"], check=True
+        )
+        config = work / "loader.conf"
+        config.write_bytes(b"timeout menu-disabled\n")
+        os.utime(config, (315532800, 315532800))
+        env = dict(PATH=os.environ["PATH"], HOME=str(work), TZ="UTC", MTOOLSRC="/dev/null")
+        subprocess.run(
+            ["mcopy", "-m", "-i", "guest.raw@@1048576", "loader.conf", "::/loader/loader.conf"],
+            check=True,
+            cwd=work,
+            env=env,
+        )
+        (work / "vars.fd").write_bytes(data)
+        args.output.mkdir()
+        for name in ("guest.raw", "vars.fd"):
+            (work / name).rename(args.output / name)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("kernel", type=Path)
+    parser.add_argument("initrd", type=Path, help="output of macos/test-vz-nested --write-initrd")
+    parser.add_argument("bootloader", type=Path, help="systemd-bootaa64.efi")
+    parser.add_argument("template", type=Path, help="QEMU 11.1.2 edk2-arm-vars.fd")
+    parser.add_argument("output", type=Path, help="new private directory")
+    os.umask(0o077)
+    build(parser.parse_args())
