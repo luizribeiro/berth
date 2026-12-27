@@ -28,6 +28,11 @@ pub trait HostEffects: Send + Sync {
     async fn call(&self, request: HostRequest) -> HostResult;
     /// Connects to the VM's proxy and checks that it runs as the VM's account.
     async fn connect_ctl(&self, vm: VmId) -> io::Result<UnixStream>;
+    /// A portable move requires a supervised archive helper and boot fences even after a crash.
+    fn supports_portable_archive(&self) -> bool {
+        false
+    }
+
     /// Connects to the program that [`CoreRequest::Archive`] started, and checks the same.
     ///
     /// [`CoreRequest::Archive`]: berth_privd_proto::CoreRequest::Archive

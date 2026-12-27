@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Git paths can contain newlines. Disabling rename detection includes the old crate in a move.
+{
+    cargo metadata --format-version=1 --no-deps
+    {
+        git diff HEAD --no-renames --name-only -z
+        git ls-files --others --exclude-standard -z
+    } | jq -Rs 'split("\u0000")'
+} | jq -rs '
+    .[0] as $workspace | .[1] as $paths |
+    [
+        $workspace.packages[] |
+        (.manifest_path | ltrimstr($workspace.workspace_root + "/") | rtrimstr("Cargo.toml")) as $crate |
+        select(any($paths[]; startswith($crate))) |
+        "package(=\(.name))"
+    ] | sort | join(" | ")
+'

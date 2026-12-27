@@ -42,6 +42,10 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("sandbox run debian-13 --dry-run", "placement.plan"),
         ("image list", "image.list"),
         ("image show debian-13", "image.get"),
+        (
+            "image convert debian-13 --as flat --format raw",
+            "image.convert",
+        ),
         (&format!("image import debian-13 {image}"), "image.import"),
         (
             &format!("image pull debian-13 https://example.org/a.raw --sha256 {digest}"),

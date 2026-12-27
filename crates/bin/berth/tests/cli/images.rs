@@ -37,6 +37,31 @@ fn exporting(bytes: &'static [u8], race: Option<std::path::PathBuf>) -> Node {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn conversion_pins_the_source_and_addresses_a_new_destination() {
+    let node = exporting(b"content", None);
+    let args = [
+        "image",
+        "convert",
+        "debian-13",
+        "--as",
+        "flat",
+        "--format",
+        "raw",
+        "--storage",
+        "fast",
+    ];
+    node.json(&args).await;
+    let request = node.last("image.convert");
+    assert_eq!(request.path, "/v1/images/flat/convert");
+    assert_eq!(
+        request.json(),
+        json!({
+            "source": "debian-13", "sha256": Sha256::of(b"content"), "format": "raw", "storage": "fast"
+        })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn export_pins_the_name_and_never_overwrites_a_file() {
     let node = exporting(b"content", None);
     let path = node.path("copy.qcow2");

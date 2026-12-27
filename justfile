@@ -30,6 +30,22 @@ test *args:
     fi
     exec {{ build_slot }} cargo nextest run --workspace
 
+[doc("Reuse the workspace build to test changed packages or pass nextest filters")]
+[positional-arguments]
+fast *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if (( ! $# )); then
+        filter=$(scripts/changed-tests)
+        if [[ -z $filter ]]; then
+            echo "No changed packages. Use just fast -E 'test(name)' or just test." >&2
+            exit 2
+        fi
+        echo "Testing changed packages: $filter" >&2
+        set -- -E "$filter"
+    fi
+    exec {{ build_slot }} cargo nextest run --workspace "$@"
+
 lint:
     {{ build_slot }} cargo clippy --workspace --all-targets -- --deny warnings
 
@@ -88,14 +104,22 @@ conformance backend *filter: test-bins (fixtures 'berth-bundle')
 
 # Run crates/tests/e2e/tests/<file>.rs. Its `//! fixtures:` line names the flake packages it needs.
 [positional-arguments]
-e2e file *args: (test-bins '--features' 'berthd/failpoints,berth/failpoints')
+e2e file *args:
     #!/usr/bin/env bash
     set -euo pipefail
     file=$1
     shift
     source="crates/tests/e2e/tests/$file.rs"
     [[ -f $source ]] || { echo "no such test: $source" >&2; exit 2; }
-    export BERTH_BIN_DIR="$PWD/target/debug" BERTH_FIXTURES="{{ fixture_dir }}"
+    # Private destinations prevent concurrent workspace builds from replacing test binaries.
+    build=$(cargo metadata --format-version=1 --no-deps | jq -er .build_directory)
+    mkdir -p "$build"
+    products=$(mktemp -d "$build/e2e-bin.XXXXXX")
+    trap 'rm -rf "$products"' EXIT
+    CARGO_BUILD_BUILD_DIR="$build" {{ build_slot }} cargo build --workspace --bins \
+        --target-dir "$products" --features berthd/failpoints,berth/failpoints
+    export BERTH_BIN_DIR="$products/debug" BERTH_FIXTURES="{{ fixture_dir }}"
+
     fixtures=$(sed -n 's|^//! fixtures: *||p' "$source")
     if [[ $fixtures != none ]]; then
         "{{ just_executable() }}" fixtures berth-bundle $fixtures

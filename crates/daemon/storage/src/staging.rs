@@ -136,18 +136,22 @@ impl Staged {
         Ok(())
     }
 
-    /// A local conversion can spend minutes verifying its source before emitting any bytes.
+    /// A bounded local conversion can spend minutes between writes verifying its source
+    /// or scanning holes. Its output rate says nothing about its progress.
     pub async fn write_local(&mut self, bytes: &[u8]) -> Result<(), Problem> {
-        if self.size == 0 {
-            self.paced = (Instant::now(), 0);
-        }
-        self.write(bytes).await
+        self.append(bytes, false).await
     }
 
     pub async fn write(&mut self, bytes: &[u8]) -> Result<(), Problem> {
+        self.append(bytes, true).await
+    }
+
+    async fn append(&mut self, bytes: &[u8], check_pace: bool) -> Result<(), Problem> {
         self.size = self.size.saturating_add(bytes.len() as u64);
         self.check_size(self.size)?;
-        self.check_pace()?;
+        if check_pace {
+            self.check_pace()?;
+        }
         if self.size - self.space_checked_at >= CHECK_SPACE_EVERY {
             self.space_checked_at = self.size;
             self.check_space(self.size)?;
@@ -156,6 +160,10 @@ impl Staged {
         self.file.write_all(bytes).await.map_err(unwritable)?;
         self.transfer.received.store(self.size, Ordering::Relaxed);
         Ok(())
+    }
+
+    pub fn digest(&self) -> Sha256 {
+        Sha256::new(self.hash.clone().finalize().into())
     }
 
     /// Returns the size of the content once all of it is known to be what `expected` says.
@@ -254,15 +262,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn verifying_a_local_source_does_not_count_against_the_output_rate() {
+    async fn verifying_a_local_source_and_skipping_holes_need_not_emit_bytes() {
         let directory = tempfile::tempdir().unwrap();
         let mut image = staged(directory.path()).await;
         tokio::time::pause();
         tokio::time::advance(2 * PACE_EVERY).await;
         image.write_local(b"one").await.unwrap();
         tokio::time::advance(PACE_EVERY).await;
-        let problem = image.write_local(b"two").await.unwrap_err();
-        assert_eq!(problem.code, ProblemCode::Timeout);
+        image.write_local(b"two").await.unwrap();
+        assert_eq!(image.finish(&Sha256::of(b"onetwo")).await, Ok(6));
     }
 
     #[tokio::test]

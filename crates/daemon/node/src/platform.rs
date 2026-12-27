@@ -449,6 +449,27 @@ pub fn lacks_archive(backends: &[Backend]) -> bool {
     backends.contains(&Backend::Vz) || (cfg!(target_os = "macos") && backends != [Backend::Fake])
 }
 
+pub(crate) fn transfer_blocker(
+    backends: &[Backend],
+    archive_ready: bool,
+    switching: bool,
+    overlay: bool,
+) -> Option<&'static str> {
+    if !lacks_archive(backends) {
+        return None;
+    }
+    // The portable stream carries disk contents but cannot preserve a Mac's firmware identity.
+    if !archive_ready {
+        Some("the macOS archive helper is unavailable")
+    } else if !switching {
+        Some("macOS transfers require an explicit backend and fresh EFI")
+    } else if overlay {
+        Some("macOS transfers require independent raw disks, flatten overlays first")
+    } else {
+        None
+    }
+}
+
 /// How large a pool is, and how much of it is free.
 async fn usage(deps: &Deps, storage: &Name) -> Result<(GiB, GiB), Problem> {
     let pool = PoolId(storage.clone());
@@ -541,6 +562,20 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn mac_transfers_require_a_supervised_helper_fresh_firmware_and_raw_disks() {
+        let engines = [Backend::Vz, Backend::Qemu];
+        assert!(transfer_blocker(&engines, false, true, false).is_some());
+        assert!(transfer_blocker(&engines, true, false, false).is_some());
+        assert!(transfer_blocker(&engines, true, true, true).is_some());
+        assert_eq!(transfer_blocker(&engines, true, true, false), None);
+        assert_eq!(transfer_blocker(&[Backend::Fake], false, false, true), None);
+        assert_eq!(
+            transfer_blocker(&[Backend::Qemu], false, false, true).is_some(),
+            cfg!(target_os = "macos")
+        );
+    }
 
     fn platform(host: &HostFacts, engines: Vec<Engine>) -> Platform {
         Platform {

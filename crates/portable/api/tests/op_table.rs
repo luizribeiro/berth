@@ -208,6 +208,7 @@ fn a_change_that_shows_an_object_takes_the_right_to_read_it() {
             "vm.rename vm.read",
             "image.put image.read",
             "image.import image.read",
+            "image.convert image.read",
             "volume.put volume.read",
             "storage.put storage.read",
             "node.put node.read",

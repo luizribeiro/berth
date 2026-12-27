@@ -161,6 +161,22 @@ changes made inside a VM. It needs both `image.read` and `image.use` on the
 named image. Berth checks the length and SHA-256 digest before creating the
 destination file and refuses to overwrite an existing file.
 
+To keep an independent image in another format on the same node, use a new
+name for each conversion.
+
+```sh
+berth image convert nixos --format raw --as nixos-raw
+berth image convert nixos-raw --format qcow2 --as nixos-sparse --storage fast
+berth image export nixos-sparse nixos-sparse.qcow2
+```
+
+Conversion requires `image.read` and `image.use` on the source, `image.import`
+and `image.read` on the new name, and `storage.use` on the selected pool
+(`default` if omitted). The source must be ready on this node. Berth pins
+its digest, keeps the guest architecture and refuses an existing destination.
+The qcow2 writer omits all-zero data clusters. For qcow2 inputs, the same
+format and temporary space limits apply as for portable disks below.
+
 Inside a guest with the agent `berth` asks the guest's own host, which gives it the
 rights of the VM. Only root and the members of the guest's group `berth-guest` can use it.
 
@@ -369,8 +385,9 @@ even when a particular VM backend cannot attach it. Check `berth node show` too.
 For a VM with `placement.profile = "arm64-linux-v1"`, an image-backed disk
 starts as an independent raw copy. This requires `disk.materialize` on the node
 and `storage.materialize` on the pool. Use raw or a clean standalone qcow2 v3
-image with standard L2 entries. Expansion supports DEFLATE and Zstandard
-compression and requires temporary space for two raw copies of the virtual
+image with standard L2 entries and either no compression or DEFLATE.
+Zstandard images can be imported but cannot be expanded. Expansion
+requires temporary space for two raw copies of the virtual
 disk. The node's image size limit also applies to the raw bytes. The finished
 disk can run independently. Berth retains the source image while the VM's
 specification references it.
@@ -600,6 +617,7 @@ Common tasks are available through [just](https://github.com/casey/just):
 | `just dist-check`         | Build the packages to install and check them (slow)  |
 | `just test`               | Run tests (`cargo nextest run --workspace`)          |
 | `just test <package>`     | Build and run tests for one Cargo package            |
+| `just fast`               | Test packages with uncommitted changes               |
 | `just lint`               | Run clippy, denying warnings                         |
 | `just fmt`                | Format the tree (`nix fmt`)                          |
 | `just watch`              | Run [bacon](https://dystroy.org/bacon/) continuously |
@@ -608,8 +626,13 @@ Common tasks are available through [just](https://github.com/casey/just):
 | `just e2e <file>`         | Run one end-to-end suite (real guests require KVM)    |
 | `just vm <name>`          | Run one test in virtual machines (needs KVM)         |
 
-For a short feedback loop, run `just test berth-node --test admission` or
-`just test berth -E 'test(the_exit_code)'` with a nextest filter.
+After a workspace build, `just fast` reuses the same Cargo features. With no
+arguments it selects packages with staged, unstaged or untracked changes.
+Pass a nextest filter to override selection, even on a clean checkout.
+Try `just fast -E 'package(=berth-node) & binary(=admission)'` or
+`just fast -E 'test(the_exit_code)'`. Run `just test` for changes to
+workspace configuration or to cover dependents of the edited packages.
+
 `just e2e cli exit_codes` exercises the CLI against a disposable daemon.
 The `cli`, `mesh` and `smoke` suites need no guest images or QEMU bundle.
 The runner builds the bundle by default and any extra images named on

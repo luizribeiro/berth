@@ -14,6 +14,21 @@ pub type StoragePool = Resource<StoragePoolSpec, StoragePoolStatus>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConvertImage {
+    /// A local image that the caller can read and use.
+    pub source: Name,
+    /// Expected digest of the original bytes.
+    pub sha256: Sha256,
+    /// Format of the new image.
+    pub format: ImageFormat,
+    #[serde(default = "Name::default_storage")]
+    pub storage: Name,
+}
+
+crate::payload::json_payload!(ConvertImage);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImageSpec {
     /// Where to download the image. Absent for an image that was uploaded.
     #[serde(default)]

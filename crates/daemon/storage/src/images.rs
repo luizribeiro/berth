@@ -429,39 +429,113 @@ impl Storage {
         if content.format == ImageFormat::Raw {
             return Ok(digest);
         }
+        self.convert(content, storage).await
+    }
+
+    async fn convert(&self, content: ContentRow, storage: &Name) -> Result<Sha256, Problem> {
         self.inspector.check_available()?;
         let _slot = self.copying.acquire().await;
         let pool = self.known_pool(storage).await?;
+        let digest = content.digest;
         let mut staged = self.stage(&pool, Arc::default()).await?;
-        staged.expect(content.virtual_size)?;
         let source = PoolId(content.pool);
         let path = self.deps.host.paths().image(&source, &digest);
         let file = tokio::fs::File::open(path)
             .await
             .map_err(|error| internal(format!("opening an image: {error}")))?;
-        let raw = self
-            .inspector
-            .expand(
-                file.into_std().await,
-                digest,
-                content.virtual_size,
-                &mut staged,
-            )
-            .await?;
+        let size = content.virtual_size;
+        let (converted, format) = match content.format {
+            ImageFormat::Qcow2 => {
+                staged.expect(size)?;
+                let raw = self
+                    .inspector
+                    .expand(file.into_std().await, digest, size, &mut staged)
+                    .await?;
+                (raw, ImageFormat::Raw)
+            }
+            ImageFormat::Raw => {
+                let pack = crate::qcow2::pack(file, size, digest, &mut staged);
+                let packed = timeout(std::time::Duration::from_secs(1800), pack)
+                    .await
+                    .map_err(|_| {
+                        Problem::new(ProblemCode::Timeout, "packing the image took too long")
+                    })??;
+                (packed, ImageFormat::Qcow2)
+            }
+        };
         let declared = Declared {
-            digest: raw,
-            format: ImageFormat::Raw,
+            digest: converted,
+            format,
             arch: content.arch,
             pool,
         };
         // Concurrent creations can finish converting the same image together.
-        let _turn = self.contents.take(raw).await;
+        let _turn = self.contents.take(converted).await;
         let admitted = self.admit(staged, declared).await?;
         if admitted.virtual_size != content.virtual_size {
-            return Err(internal("the expanded image has the wrong size"));
+            return Err(internal("the converted image has the wrong size"));
         }
         self.note_use(&admitted).await?;
-        Ok(raw)
+        Ok(converted)
+    }
+
+    pub async fn convert_image(
+        &self,
+        name: &Name,
+        request: berth_api::ConvertImage,
+        options: WriteOptions,
+    ) -> Result<Image, Problem> {
+        let berth_api::ConvertImage {
+            source,
+            sha256,
+            format,
+            storage,
+        } = request;
+        if self.image_row(name).await?.is_some() {
+            return Err(conflict(format!("the image {name} already exists")));
+        }
+        let (row, content) = self.meaning(&source, sha256).await?;
+        let content = content.ok_or_else(|| not_uploaded(&source))?;
+        if format == content.format {
+            return Err(invalid(
+                "format",
+                code::INVALID,
+                "choose a different format from the source",
+            ));
+        }
+        let arch = row.spec.arch.or(content.arch);
+        let digest = self.convert(content, &storage).await?;
+        let _turn = self.contents.take(digest).await;
+        let change = Change {
+            name: name.clone(),
+            labels: None,
+            spec: ImageSpec {
+                url: None,
+                sha256: digest,
+                format,
+                arch,
+                storage,
+            },
+            proven: true,
+            anywhere: false,
+        };
+        let (write, now) = (options.clone(), self.now());
+        // The source can be repointed and the destination claimed while the bytes are copied.
+        let next = move |tx: &Tx<'_>, current: Option<&ImageRow>| {
+            if current.is_some() {
+                return Err(conflict("the destination image already exists").into());
+            }
+            let still = tx.get::<ImageRow>(source.as_str())?;
+            if !still.is_some_and(|stored| stored.record == row) {
+                return Err(changed(&source).into());
+            }
+            if tx.get::<ContentRow>(&digest.to_string())?.is_none() {
+                return Err(StoreError::Stale);
+            }
+            Ok(change.apply(None, &write, now))
+        };
+        let applied = objects::put(&self.deps.store, name.to_string(), options, now, next).await?;
+        self.show(&applied.object).await
     }
 
     /// Verifies staged content and adds it, unless it is here already. The caller has the turn for

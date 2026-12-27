@@ -35,6 +35,8 @@ const LISTEN_ATTEMPTS: usize = 3;
 pub struct InstanceOptions {
     /// Run no guests.
     pub fake: bool,
+    /// The portable profile needs an ARM guest even when CI only has x86 runners.
+    pub fake_arm64: bool,
     /// Accept other nodes and clients on a free port of 127.0.0.1.
     pub listen: bool,
     /// Also run a relay on 127.0.0.1.
@@ -297,6 +299,9 @@ impl Instance {
             .env("NOTIFY_SOCKET", &notify_path)
             .envs(nix_directory().map(|directory| ("PATH", directory)))
             .env("BERTH_FAILPOINTS", &self.failpoints)
+            .envs(
+                (self.options.fake && self.options.fake_arm64).then_some(("BERTH_TEST_ARM64", "1")),
+            )
             .envs(guests.map(|bundle| ("BERTH_BUNDLE", bundle)))
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)

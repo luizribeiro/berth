@@ -56,6 +56,8 @@ crate::keyed_enum!(
         Export => "storage.export",
         /// Create an independent raw disk from an admitted image.
         Materialize => "storage.materialize",
+        /// Convert an admitted standalone image between raw and qcow2.
+        Convert => "storage.convert",
     }
 );
 

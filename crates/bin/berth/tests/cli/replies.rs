@@ -248,7 +248,7 @@ fn other(op: &str) -> Value {
         }
         "vm.unlock" | "vm.rename" => vm(),
         "vm.log" => json!({ "incarnation": VM, "text": "\x1b[1mlogin:\x1b[0m " }),
-        "image.import" => image(),
+        "image.import" | "image.convert" => image(),
         "placement.plan" => plan(),
         "settings.show" => json!({
             "project": "lab",

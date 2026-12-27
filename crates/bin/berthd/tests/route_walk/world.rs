@@ -706,6 +706,7 @@ impl World {
             }),
             "backup.key.put" => spec_of(json!({ "recipient": recipient() })),
             "placement.plan" => json!({ "project": "lab", "spec": {} }),
+            "image.convert" => json!({"source":"original", "sha256":digest, "format":"qcow2"}),
             "image.put" => spec_of(json!({
                 "url": "https://example.net/x.img", "sha256": digest, "format": "raw",
             })),

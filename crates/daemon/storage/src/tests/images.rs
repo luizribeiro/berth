@@ -1132,3 +1132,138 @@ async fn invalid_cluster_tables_never_publish_a_partial_raw_image() {
     assert_eq!(problem.code, ProblemCode::Unprocessable);
     assert_eq!((node.files("images"), node.files("staging")), (2, 0));
 }
+
+fn conversion_permit(source: &Name, destination: &str, skip: Option<usize>) -> Permit {
+    let target = Target::image(name(destination), ME);
+    let origin = Target::image(source.clone(), ME);
+    let pool = Target::storage(Name::default_storage(), ME, &nodes());
+    let mut uses = vec![
+        berth_auth::Use {
+            privilege: Privilege::ImageRead,
+            target: &target,
+        },
+        berth_auth::Use {
+            privilege: Privilege::ImageRead,
+            target: &origin,
+        },
+        berth_auth::Use {
+            privilege: Privilege::ImageUse,
+            target: &origin,
+        },
+        berth_auth::Use {
+            privilege: Privilege::StorageUse,
+            target: &pool,
+        },
+    ];
+    if let Some(index) = skip {
+        uses.remove(index);
+    }
+    let request = AccessRequest {
+        op: "image.convert",
+        privilege: Privilege::ImageImport,
+        guest: GuestExposure::Never,
+        principal: &user(0),
+        target: &target,
+        uses: &uses,
+        demand: None,
+        grant: None,
+        manager: None,
+    };
+    with_policy(|context| authorize(context, &request)).unwrap()
+}
+
+fn conversion(image: &Image, format: ImageFormat) -> berth_api::ConvertImage {
+    berth_api::ConvertImage {
+        source: image.metadata.name.clone(),
+        sha256: image.spec.sha256,
+        format,
+        storage: Name::default_storage(),
+    }
+}
+
+#[tokio::test]
+async fn image_conversion_preserves_bytes_and_architecture_without_replacing_any_name() {
+    let node = Fixture::new().await;
+    let mut raw = vec![0; (4 << 20) + 512];
+    raw[..512].fill(3);
+    raw[4 << 20..].fill(7);
+    let upload = ImportImage {
+        format: ImageFormat::Raw,
+        arch: Some(berth_types::Arch::Aarch64),
+        ..upload(&raw)
+    };
+    let original = node.import_as(0, "linux", &raw, upload).await.unwrap();
+    let request = conversion(&original, ImageFormat::Qcow2);
+    let first = conversion_permit(&request.source, "packed", None);
+    let pack = || {
+        node.service
+            .convert_image(&first, request.clone(), WriteOptions::default())
+    };
+    let (one, two) = tokio::join!(pack(), pack());
+    let (packed, refused) = if one.is_ok() { (one, two) } else { (two, one) };
+    let packed = packed.unwrap();
+    assert_eq!(refused.unwrap_err().code, ProblemCode::Conflict);
+    assert_eq!(packed.status.state, ImageState::Ready);
+    assert_eq!(packed.spec.arch, original.spec.arch);
+    assert_eq!(packed.spec.format, ImageFormat::Qcow2);
+    assert!(packed.status.size < raw.len() as u64);
+    assert_eq!(packed.status.virtual_size, raw.len() as u64);
+    assert!(packed.spec.url.is_none());
+    let second = conversion(&packed, ImageFormat::Raw);
+    let existing = conversion_permit(&second.source, "linux", None);
+    let error = node
+        .service
+        .convert_image(&existing, second.clone(), WriteOptions::default())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ProblemCode::Conflict);
+    let back = conversion_permit(&second.source, "flat", None);
+    let flat = node
+        .service
+        .convert_image(&back, second, WriteOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(flat.spec, original.spec);
+    assert_eq!(node.files("images"), 4);
+    assert_eq!(node.files("staging"), 0);
+}
+
+#[tokio::test]
+async fn conversion_checks_the_exact_source_and_pool_and_rejects_stale_requests() {
+    let node = Fixture::new().await;
+    let mut bytes = qcow2(1);
+    qcow2::put(&mut bytes, 24, &512u64.to_be_bytes());
+    let original = node.import("linux", &bytes).await.unwrap();
+    let request = conversion(&original, ImageFormat::Raw);
+    let convert = |permit: Permit, request: berth_api::ConvertImage| {
+        let service = &node.service;
+        async move {
+            service
+                .convert_image(&permit, request, WriteOptions::default())
+                .await
+                .unwrap_err()
+                .code
+        }
+    };
+    for index in 0..4 {
+        let lacking = conversion_permit(&request.source, "flat", Some(index));
+        assert_eq!(
+            convert(lacking, request.clone()).await,
+            ProblemCode::Forbidden
+        );
+    }
+    let other = conversion_permit(&name("other"), "flat", None);
+    assert_eq!(
+        convert(other, request.clone()).await,
+        ProblemCode::Forbidden
+    );
+    let full = conversion_permit(&request.source, "flat", None);
+    let mut wrong = request.clone();
+    wrong.storage = name("elsewhere");
+    assert_eq!(convert(full.clone(), wrong).await, ProblemCode::Forbidden);
+    let mut stale = request;
+    stale.sha256 = Sha256::of(&[]);
+    assert_eq!(convert(full, stale).await, ProblemCode::PinMismatch);
+    assert_eq!(node.files("images"), 2);
+    assert_eq!(node.files("staging"), 0);
+}

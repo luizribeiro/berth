@@ -98,6 +98,81 @@ async fn back(home: &Instance, original: &Vm) {
 
 #[tokio::test]
 #[ignore = "e2e"]
+async fn portable_moves_check_the_signed_transition_and_return_the_same_vm() {
+    let arm = async |name: &str| {
+        Instance::start(InstanceOptions {
+            fake: true,
+            fake_arm64: true,
+            listen: true,
+            node_name: Some(name.to_owned()),
+            ..InstanceOptions::default()
+        })
+        .await
+        .unwrap()
+    };
+    let home = arm("home").await;
+    let attic = arm("attic").await;
+    let image = home.state_dir().join("portable.raw");
+    std::fs::write(&image, [0x75; 4096]).unwrap();
+    ok(
+        &home,
+        &[
+            "image",
+            "import",
+            "base",
+            image.to_str().unwrap(),
+            "--format",
+            "raw",
+            "--arch",
+            "aarch64",
+        ],
+    )
+    .await;
+    let spec = json!({
+        "placement":{"profile":"arm64-linux-v1"},
+        "memory":{"mib":256},
+        "disks":{"root":{"source":{"image":"base"},"size":1}},
+        "protected":false
+    });
+    let path = spec_file(&home, "web", &spec);
+    let web: Vm = read(&home, &["vm", "create", "web", "--file", &path]).await;
+    home.add_node(&attic).await.unwrap();
+    ok(&home, &["vm", "stop", "web", "--force"]).await;
+    at(&home, &web, "home").await;
+    let node: berth_api::Node = read(&home, &["node", "show", "attic"]).await;
+    assert_eq!(node.status.arch, berth_types::Arch::Aarch64);
+    let report: serde_json::Value = read(&home, &["vm", "compatibility", "web"]).await;
+    assert!(
+        report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|result| result["action"] == "portableMove"
+                && result["state"] == "ready"
+                && result["requiresEfiReset"] == true),
+        "{report}"
+    );
+    for (from, to) in [("home", "attic"), ("attic", "home")] {
+        let args = ["vm", "move", "web", "--to", to, "--backend", "fake"];
+        let check = [&args[..], &["--dry-run"]].concat();
+        let plan: MoveReply = read(&home, &check).await;
+        assert!(!plan.complete && plan.blockers.is_empty() && !plan.unavailable);
+        at(&home, &web, from).await;
+        fails(&home, &args, 2).await;
+        at(&home, &web, from).await;
+        let confirmed = [&args[..], &["--reset-efi"]].concat();
+        let moved: MoveReply = read(&home, &confirmed).await;
+        assert!(moved.complete);
+        at(&home, &web, to).await;
+        let retry: MoveReply = read(&home, &confirmed).await;
+        assert_eq!(moved, retry);
+        ok(&home, &["vm", "start", "web"]).await;
+        ok(&home, &["vm", "stop", "web", "--force"]).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
 async fn a_stopped_vm_can_move_twice_and_return_without_a_second_copy() {
     let (home, attic, web) = fleet(true).await;
     let blocked = home

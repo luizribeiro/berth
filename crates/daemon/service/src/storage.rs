@@ -95,6 +95,14 @@ pub trait StorageService: Send + Sync {
         bytes: BoxRead,
         options: WriteOptions,
     ) -> Result<Image, Problem>;
+    async fn convert_image(
+        &self,
+        _permit: &Permit,
+        _request: berth_api::ConvertImage,
+        _options: WriteOptions,
+    ) -> Result<Image, Problem> {
+        Err(Problem::not_implemented("image conversion"))
+    }
     async fn delete_image(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem>;
     /// What the names mean on this node right now. `NotFound` if one of them means nothing.
     async fn pin_images(&self, names: &BTreeSet<Name>) -> Result<BTreeMap<Name, Sha256>, Problem>;
