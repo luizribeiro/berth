@@ -50,6 +50,8 @@ A **network interface** (NIC) is a virtual network card. Each card has a name an
 berth -o json vm show site
 ```
 
+For a single port, `berth vm set site --remove-forward 8000` removes the forward by guest port. To add it back, use `berth vm set site --forward 8080:8000`. Restart the VM after a change. The steps below show the equivalent removal using a file.
+
 In this example `lan` is the name of the card and `port-8000` is the name Roost gave the forward. In a [JSON patch](/docs/virtual-machines/#change-settings), `null` removes just that entry. Save the following as `unpublish.json`.
 
 ```json

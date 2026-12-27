@@ -7,6 +7,8 @@ You'll run Debian inside a **virtual machine (VM)** named `web`. Your computer i
 
 Roost ships two programs. You give commands to `berth`, the command-line interface (CLI). The background service, `berthd`, is the daemon that carries them out. A host running the daemon is a **node**.
 
+This walkthrough uses x86_64 Linux. On an Apple silicon Mac, follow [Run Linux on macOS](/docs/macos/).
+
 ## Check your host
 
 Use x86_64 Linux with systemd to run the service. Linux provides hardware virtualization through **KVM**, which your user must be able to access. The [Nix package manager](https://nixos.org/download/) builds the tools from the project's package definition, called a [flake](https://wiki.nixos.org/wiki/Flakes). Enable flakes and install the OpenSSH client on the host before continuing. Check from the account you'll use to run VMs.
@@ -30,7 +32,9 @@ nix shell github:luizribeiro/berth#berth-dist github:luizribeiro/berth#berth-nod
 
 ## Start a node
 
-If you opened a shell on the installation page, continue here. Run these commands on the computer that will host the VMs. `berthd user up` starts the background service and `berth` sends it commands.
+If you opened a shell on the installation page, continue here. Run `berth --version` and `berthd --version` on the host. Check that the versions match. If your build differs from the [documented version](/docs/installation/#check-your-version), some commands may be unavailable. For a matching source checkout, open a shell at its root with `nix shell .#berth-dist .#berth-node-dist`.
+
+`berthd user up` starts the background service and `berth` sends it commands.
 
 A **user instance** runs the daemon under your account. We'll call this one `default`. A **context** is a saved connection to a group of nodes. Clear any context selected in this shell, then point the CLI at the local instance.
 
@@ -94,7 +98,7 @@ If you're taking a break, run `berth vm stop web`. When you return, [open a shel
 
 ### Optional cleanup
 
-A VM without a deletion timer is persistent. It has **deletion protection** by default. When you're finished, turn it off to **delete the VM and its new disk**. This leaves your downloaded image in place.
+A VM without a deletion timer is persistent. It has **deletion protection** by default. Before deleting a VM, [remove its snapshots](/docs/snapshots/#retire-a-snapshot) if you made any. When you're finished, turn protection off to **delete the VM and its new disk**. This leaves your downloaded image in place.
 
 ```sh
 berth vm set web --protected off

@@ -1,0 +1,151 @@
+---
+title: Encrypted backups
+description: Save an encrypted copy on a separate drive, test a restore in isolation and recover a disk offline.
+---
+
+Continue with [your Debian VM](/docs/start/#boot-and-log-in) called `web` in the local `default` instance on Linux. On Apple silicon, see [the Mac steps](#back-up-a-linux-guest-on-macos).
+
+A backup saves the VM configuration and its disks. It leaves out memory and running processes. Roost encrypts every backup and makes one only when you ask. For a local rollback point, see [Snapshots](/docs/snapshots/).
+
+## Choose a drive
+
+Mount a separate drive on the node. Check that it's mounted **before** creating the directory, or your backup could land on the host disk. Replace `/mnt/usb` throughout with your mount point. Run as the user who runs `berthd`.
+
+```sh
+unset BERTH_CONTEXT
+export BERTH_INSTANCE=default
+mkdir -m 700 /mnt/usb/berth
+```
+
+A **backup root** is a directory the node may write backups to. Add this line at the top of `~/.local/state/berth/default/node.toml`, before any table headings. Create the file if needed. If you set `XDG_STATE_HOME`, use that directory in place of `~/.local/state`.
+
+```toml
+backupRoots.usb.path = "/mnt/usb/berth"
+```
+
+Restart the user service and check that you're looking at the right VM.
+
+```sh
+berthd user down
+berthd user up
+berth vm show web
+```
+
+If Roost reports that the VM and backups could share a disk, check the mount and storage pool. Reserve `--same-disk` for disposable tests. A single drive failure could take both copies.
+
+## Save the recovery key and helper
+
+On a single host, expect a warning about creating the recovery key on the node itself. In a fleet, use a trusted administrator's laptop connected to that fleet. Replace `/trusted` with a new private directory on a protected device separate from the backup drive.
+
+```sh
+berth backup init --file /trusted/sheet.txt
+```
+
+Read the recovery key from the sheet and enter its last eight characters when prompted. The fleet keeps only the public half. **Anyone with the recovery key can read these backups. If you lose the only key, you can't restore them.** Keep a second copy somewhere safe. Changing keys affects future backups only.
+
+Save the recovery script from the same client in case you lose access to Roost.
+
+```sh
+berth backup helper > /trusted/restore.sh
+sha256sum /trusted/restore.sh
+```
+
+Compare all 64 digits with the SHA-256 on the independent copy of your sheet. Keep the matching pair. After a node joins, save the output of `berth backup sheet` alongside the original. It updates the list of node keys and omits the recovery key.
+
+### Give someone else a recovery key
+
+Skip this step on a single host. On a [shared fleet](/docs/fleet/), you can give another person access to a project's backups. Have the other person run `berth backup key new` on their own machine and give you only the public recipient beginning with `age1pq1`. Check `berth backup key list` for a free name. As an administrator, use `berth backup key set ana --recipient RECIPIENT --project lab` with that value and the name of an existing project in place of `lab`. Check the scope with `berth backup key show ana`.
+
+To rotate a key, register the replacement under a new name and verify that it opens a new backup. Then remove the old registration with `berth backup key delete ana`. The old key can still decrypt earlier copies. Keep the recovery material for as long as you need those backups.
+
+## Back up and inspect web
+
+Choose a time when you can interrupt the guest. On Linux, `--stop` shuts down a running VM, then restarts it once Roost has read the disks. Roost reads back the backup to verify it. Later backups of the same VM can reuse unchanged data.
+
+```sh
+berth vm backup web --to usb --stop
+berth backup list web
+```
+
+Check `TAKEN`, `PLACE` and `STATE`. If the guest failed to shut down in time, expect the same risks as after a power failure. Check the guest and take another backup after a clean shutdown.
+
+Replace `BACKUP_ID` throughout with the ID you chose. Enter the key when prompted or add `--key /trusted/sheet.txt` to the open and restore commands.
+
+```sh
+berth backup open BACKUP_ID
+```
+
+Check the VM, date and disks. Compare `made by` and `its key` with the node ID and public key on your sheet. Stop if either differs. Opening a backup lets you inspect the configuration. Restoring checks the contents of the disk files.
+
+## Test a restore
+
+Choose an unused name. Leave the original running and give the copy no network access so it can't start sending mail or processing jobs from a queue.
+
+```sh
+berth vm restore web --backup BACKUP_ID --as web-copy --network none
+berth vm show web-copy
+```
+
+Check that the copy is stopped and has a new ID. It also gets new disk serial numbers. On first boot, cloud-init can change SSH host keys and account settings. Current fleet permissions apply. The recovery key stays on the client. The node receives a key for the existing series of backups of this VM.
+
+Boot the copy and use the guest agent to check the file you wrote in the first exercise.
+
+```sh
+berth vm start web-copy
+berth vm exec web-copy -- cat /home/me/hello
+berth vm stop web-copy
+```
+
+Look for `Hello from Debian`. When finished, [delete the practice VM](/docs/start/#optional-cleanup) using `web-copy` as its name.
+
+### Replace the original disks on Linux
+
+Only if you intend to replace the disks, stop `web` and check that the disk names match the backup exactly. If they differ, use `--as` for a separate VM.
+
+```sh
+berth vm stop web
+berth vm show web
+berth vm restore web --backup BACKUP_ID --over
+berth volume list
+```
+
+Confirm the VM name when prompted. Roost keeps the previous disks as project volumes with names like `web-root-before-…`. Check the result before running `berth vm start web`.
+
+### Restore on another node
+
+Mount the complete backup directory on a compatible node, configure it as a backup root and restart the daemon. Add `--on NODE` to the restore command with `--as`. If the fleet has changed, [inspect the directory offline](#recover-a-disk-without-a-fleet) and verify the original node against your sheet before considering `--force`. It can't override incompatible firmware.
+
+## Back up a Linux guest on macOS
+
+The [Mac walkthrough](/docs/macos/) boots directly from a Linux kernel. Backups on macOS require a guest that boots from **EFI**, the firmware that starts a system from disk. Turn off host autostart. Check `berth storage capabilities` for raw storage in the default pool and every pool the VM uses. The VM needs its own independent raw disks. A disk created blank and provisioned by the guest qualifies. An image-backed disk on the `arm64-linux-v1` profile must have been fully copied with no backing file. Attached volumes and overlays are ineligible.
+
+Use a private APFS backup directory on a separate physical drive. Set the backup root in your Mac instance's `node.toml` and restart the node with its original backend selection. Check your helper with `shasum -a 256`. The Mac can't determine whether two directories share a disk. Verify the physical drive yourself before accepting that risk with `--same-disk`.
+
+Boot the VM once with the current runtime to apply pending changes. Stop it explicitly and check the stop reason with `vm show` before running `vm backup`. Restore to a new VM with `--as` on the original node in the same fleet. Select `--backend vz` or `--backend qemu` to match the saved EFI layout. The Mac doesn't support `--stop` during backup or `--over` during restore.
+
+## Recover a disk without a fleet
+
+**Never run a script from the backup drive.** Use a trusted machine with age 1.3 or newer, zstd, OpenSSL, jq and GNU coreutils. Work in a new private directory outside the backups on a filesystem that supports hard links. Keep the backup directory names intact.
+
+With the CLI, inspect the mounted drive directly.
+
+```sh
+berth backup open /mnt/usb/berth
+berth backup open /mnt/usb/berth BACKUP_ID
+```
+
+Verify the node ID and public key against your sheet. If both match, choose the printed command for the disk you need. Replace `KEYFILE` with the quoted path to your sheet. The command uses the helper built into your client.
+
+### If the client is gone
+
+Run `sha256sum /trusted/restore.sh` again. Stop unless the entire digest matches your independent recovery sheet. Set `NODE_KEY` to the original node's public key from the sheet. Set `BACKUP` to the full path ending in `fleet-*/n_*/vm-*/*/<time>-<backup-id>`. To recover the disk named `root`, run
+
+```sh
+sh /trusted/restore.sh /trusted/sheet.txt "$NODE_KEY" "$BACKUP" root root.raw
+```
+
+Check the VM ID and UTC date printed by the helper before using the image. Keep the decrypted image private. The helper won't overwrite an existing file. After an interruption, check for decrypted data in a leftover `.berth-recovery.*` directory and remove it once the helper has stopped.
+
+## Delete a backup
+
+On the intended instance, run `berth backup list` and check the ID and `KEPT UNTIL` date. This is the earliest deletion date, 14 days after creation by default. Roost won't delete the backup automatically. Once you have another verified copy and no longer need this one, an administrator can permanently delete it with `berth backup delete BACKUP_ID`. Check the list again.

@@ -20,7 +20,7 @@ The default boot disk is `root`. With installation media on a disk named `cd`, u
 
 ## Set aside a disk for data
 
-We'll use a blank 20 GiB volume called `data` in the default storage pool. Choose its size now. Roost can't resize an existing volume.
+We'll use a blank 20 GiB volume called `data` in the default storage pool. You can [grow a volume](#give-a-volume-more-room) later. You can't shrink it.
 
 ```sh
 berth volume list --project default
@@ -44,13 +44,15 @@ berth vm exec files -- lsblk -o NAME,SIZE,SERIAL,MOUNTPOINTS
 
 Match `status.attachedTo` to the ID of `files`. Inside Debian, compare sizes and serial numbers with `vm show` before formatting or mounting anything. Leave both blank disks untouched for this exercise.
 
+To add a new disk to an existing VM, use `berth vm set files --disk extra=5G --dry-run` to preview a blank disk. Leave it unapplied for this exercise.
+
 ## Remove a disk while the VM runs
 
-Removing a disk from the configuration preserves its data. A disk the VM owned becomes a volume. If you mounted the disk, stop writes and unmount it in the guest first. On the host, set the `scratch` entry to `null` in a [configuration patch](/docs/virtual-machines/#change-settings).
+Removing a disk from the configuration preserves its data. A disk the VM owned becomes a volume. If you mounted the disk, stop writes and unmount it in the guest first. The `--remove-disk` option has the same effect as setting `scratch` to `null` in a [configuration patch](/docs/virtual-machines/#change-settings).
 
 ```sh
 berth volume list --project default
-echo '{"disks":{"scratch":null}}' | berth vm set files --file -
+berth vm set files --remove-disk scratch
 berth vm show files
 berth volume list --project default
 ```
@@ -102,6 +104,22 @@ berth vm set restored --protected off
 berth vm delete restored
 berth volume list --project default
 ```
+
+## Give a volume more room
+
+Try expanding an empty volume first. Check that `growth-test` is free in the default project.
+
+```sh
+berth volume list --project default
+berth volume set growth-test --size 1G
+berth volume set growth-test --size 2G --dry-run
+berth volume show growth-test
+berth volume set growth-test --size 2G
+berth volume show growth-test
+berth volume delete growth-test
+```
+
+The preview leaves the size at 1 GiB. The second change doubles it. **You can't shrink it again.** The final command deletes the practice volume. For a VM-owned disk, preview the new total size with `berth vm set web --disk root=12G --dry-run`. A running guest may need a restart to see the extra space. You may also need to expand the partition and filesystem inside the guest.
 
 ## Delete a volume
 

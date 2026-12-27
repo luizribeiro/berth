@@ -57,6 +57,8 @@ berth vm console builds
 
 Press **Ctrl+]** and then **.** to disconnect. The VM keeps running.
 
+To read the last 1 MiB of console output after a boot or crash, use `berth vm log builds`. Add `--previous` for the run before that. Rebooting the node or deleting the VM clears both logs.
+
 ## Share a busy CPU
 
 **CPU weight** controls how competing VMs divide processor time. The usual weight is 100. Give a background build a quarter of that weight while the host is busy.
@@ -76,6 +78,8 @@ berth vm set builds --label team=tools --memory 4G --dry-run
 ```
 
 For larger changes, `vm set --file` reads a JSON **patch** containing only the fields to change. Use `null` to remove an optional field. During creation, [`vm create --file`](/docs/reference/cli/vm/create/) takes a whole `spec` and explicit options win. Both commands accept `-` for standard input. To manage several objects together, use a [manifest](/docs/declarative/).
+
+To change a VM's name, run `berth vm rename builds worker` after checking that `worker` is free. Compare its ID in `berth vm show worker`. The VM keeps its identity, permissions and keys. A guest using cloud-init can pick up the new hostname on its next boot. Rename it back with `berth vm rename worker builds` before continuing.
 
 ## Decide when it runs
 
@@ -97,6 +101,20 @@ On a [user instance](/docs/installation/#run-as-your-own-user), run `berthd user
 **Host autostart requires the system service.** On a [NixOS host](/docs/nixos/), `autostart.enabled` in the VM spec lets the host start a VM without waiting for the daemon. `autostart.order` sets the order, lowest first. Autostart is off by default and incompatible with `halted`.
 
 To put a time limit on a new VM, choose `--stop-after 8h` to retain its files or `--delete-after 1h` to delete it with its new disks. Time runs from creation. See [sandboxes](/docs/sandboxes/) for examples.
+
+## Pause without shutting down
+
+Check `berth node capabilities` for `lifecycle.pause` on the backend that runs `builds`. If available, try pausing that VM. A **pause** holds the running guest in memory. The VM keeps its disks and reserved capacity. SSH and guest commands can't answer until it resumes.
+
+```sh
+berth -o json vm show builds
+berth vm pause builds
+berth vm show builds
+berth vm resume builds
+berth -o json vm show builds
+```
+
+Compare `status.incarnation` before and after. You're back in the same run. Resume a user pause before asking for a graceful stop. If the guest paused on its own, inspect the reason first. A disk fault or guest sleep needs a different remedy. If the node can't confirm the current run, wait for control to return and check `vm show`. After upgrading from an older runtime, schedule a stop and start so the VM picks up the new runtime.
 
 ## Clone a stopped VM
 
@@ -137,7 +155,7 @@ berth vm delete copy
 
 For a break, use `berth vm stop builds` and later `berth vm start builds`. Stopping keeps the VM's configuration and disks and still reserves capacity.
 
-To remove `builds` but keep its root disk as a **volume** you can attach to another VM, turn off deletion protection and request retention. **Deletion discards the VM's settings.**
+Remove any [local snapshots](/docs/snapshots/#retire-a-snapshot) before deletion. To remove `builds` but keep its root disk as a **volume** you can attach to another VM, turn off deletion protection and request retention. **Deletion discards the VM's settings.**
 
 ```sh
 berth volume list --project default

@@ -37,6 +37,21 @@ At creation Roost records the digest behind `--image debian-13`. To request exac
 
 For a trial upgrade, import or pull the new release under a separate name and check that it boots. To update a name you manage, repeat the import or pull with that name and the new file or URL and digest. Check that the new version is ready. Future VMs using the name get the new contents. Existing disks keep their old base.
 
+## Convert and export an image
+
+An image holds the starting contents of a disk. To take the changes you've made inside `web` with you, use an [encrypted backup](/docs/backups/). To share the original Debian image as a standalone raw file, check `berth storage capabilities` for `storage.convert` and choose a fresh image name and output path. Allow space for two full copies of the converted image on the node and one on the computer running the CLI.
+
+```sh
+berth image convert debian-13 --format raw --as debian-raw
+berth image show debian-raw
+berth image export debian-raw debian.raw
+sha256sum debian.raw
+```
+
+Compare the file's digest with the one printed at export. Conversion also works in the other direction with `--format qcow2`. Neither operation overwrites an existing destination.
+
+When finished, `berth image delete debian-raw` removes the new name from the node. Your exported file and the original `debian-13` image remain.
+
 ## Retire an image
 
 Keep `debian-13` for later guides. Use it to practice checking dependencies without deleting anything.

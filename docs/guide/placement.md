@@ -7,6 +7,12 @@ description: Compare nodes, narrow the choice with pools and labels, and see whi
 
 Use an administrator's `home` context from [Your first fleet](/docs/fleet/), with the [Debian image](/docs/start/#get-a-debian-image) available on `attic`.
 
+## Choose a backend
+
+A **backend** runs a VM's virtual hardware. Check `berth --context home node capabilities` to compare architectures and features. For storage, use `berth --context home --via attic storage capabilities` on each candidate node, substituting its name for `attic`.
+
+At creation, `--backend` requires one backend and `--prefer-backend` allows a compatible alternative. The VM remembers its hardware and backend for later boots. Changing a preference leaves that choice in place. To relocate an existing guest, [check where it can run](/docs/portability/).
+
 ## Read a plan
 
 A **plan** shows which nodes can run a VM and how they rank. Compare automatic placement with a request for `attic`. Both commands enter through `attic` so it can supply the image, and both leave the fleet unchanged.

@@ -14,7 +14,7 @@ id
 systemctl --user show-environment > /dev/null
 ```
 
-A local node requires x86_64 Linux, access to KVM and a working systemd session. If `/dev/kvm` is missing, check whether virtualization is enabled on the host. Inside another VM, the outer host must expose [nested virtualization](/docs/grants/) so a guest can run VMs of its own. If the device exists, check whether your current account can read and write it.
+For a Mac host, see the [macOS setup checks](/docs/macos/#check-your-mac). The Linux walkthrough requires x86_64 Linux, access to KVM and a working systemd session. If `/dev/kvm` is missing, check whether virtualization is enabled on the host. Inside another VM, the outer host must expose [nested virtualization](/docs/grants/) so a guest can run VMs of its own. If the device exists, check whether your current account can read and write it.
 
 Once these checks pass, [open a shell with the node tools](/docs/start/#open-a-shell). Check the default instance, try starting it and read the service log.
 

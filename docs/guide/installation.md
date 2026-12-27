@@ -1,6 +1,6 @@
 ---
 title: Installation
-description: Choose between a user session on Linux, a NixOS system service, a dedicated appliance, and a client-only installation.
+description: Choose a Linux or macOS host, a NixOS service, a dedicated appliance or a client-only installation.
 ---
 
 The daemon (`berthd`) manages virtual machines on a host called a **node**. The command-line interface (`berth`) can run on that node or on a separate computer. Choose how to run the node below.
@@ -12,9 +12,14 @@ If you've just [started your first VM](/docs/start/), you're already running a u
 | A Linux workstation with KVM, Linux's virtualization facility | [User session](#run-as-your-own-user) |
 | A NixOS server | [System service](/docs/nixos/) |
 | A spare x86_64 machine dedicated to running VMs | [Appliance](/docs/appliance/) |
+| An Apple silicon Mac to host ARM64 Linux guests | [macOS user service](/docs/macos/) |
 | A laptop that will control another machine | [CLI only](#manage-an-existing-fleet) |
 
 A **system service** starts with the host. On NixOS it gives each VM a separate account. A **user instance** runs under your own account and depends on your login session. Use the system service if you need the host to start a VM automatically at boot.
+
+## Check your version
+
+These guides describe Roost 0.1.0-rc.2. Use matching builds of the CLI, daemon and runtime helpers. Run `berth --version` and `berthd --version` on a host to compare. If you have a source checkout for that version, run `nix shell .#berth-dist .#berth-node-dist` in its root. The GitHub commands below follow the default branch, which can differ from your installed version.
 
 ## Run as your own user
 
@@ -24,7 +29,7 @@ On x86_64 Linux with systemd, install [Nix](https://nixos.org/download/) and [en
 nix shell github:luizribeiro/berth#berth-dist github:luizribeiro/berth#berth-node-dist
 ```
 
-Inside the new shell, clear any saved connection selected through `BERTH_CONTEXT` and use your local instance named `default`.
+[Check the tool versions](#check-your-version) in the new shell. Then clear any saved connection selected through `BERTH_CONTEXT` and use your local instance named `default`.
 
 ```sh
 unset BERTH_CONTEXT
@@ -70,4 +75,4 @@ berthd user down --stop-vms
 unset BERTH_INSTANCE
 ```
 
-Adding `--purge` removes the instance's state and disks. Disks stored in separately configured directories on the host remain. Check [storage pools](/docs/storage-pools/) before deciding what to keep.
+On Linux, adding `--purge` removes the instance's state and disks. This option is unavailable on macOS. Disks stored in separately configured directories on the host remain. Check [storage pools](/docs/storage-pools/) before deciding what to keep.

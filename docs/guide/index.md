@@ -9,12 +9,12 @@ A **virtual machine (VM)** is a computer you create in software. It boots its ow
 
 Imagine you have a spare laptop. You want to try Debian on it without replacing the system you already use.
 
-1. **Start Roost on the laptop.** The background program, or **daemon**, manages VMs. A host running this service is a **node**. You can run a named copy of the service under your own account. That's a **user instance**.
+1. **Start Roost on the laptop.** The background program, or **daemon**, manages VMs. A host running this service is a **node**. A **backend** is the software that supplies a VM's virtual hardware. You can run a named copy of the service under your own account. That's a **user instance**.
 2. **Ask for Debian.** You type commands into the **command-line interface (CLI)**. It asks the daemon to download an **image**, a file with Debian already installed.
 3. **Create a VM named `web`.** The VM starts with the contents of the image. It writes changes to its own disk. You can use the same image to make another VM without sharing those changes.
 4. **Log in.** A small program inside Debian, the **guest agent**, lets the host reach the guest. You can open a shell by naming `web`.
 
-[Try it on your computer](/docs/start/) or [choose another installation](/docs/installation/). Roost's current commands are `berth` for the CLI and `berthd` for the daemon.
+[Boot Debian on Linux](/docs/start/), [run Linux on an Apple silicon Mac](/docs/macos/) or [choose another installation](/docs/installation/). Roost's current commands are `berth` for the CLI and `berthd` for the daemon.
 
 ## Where things live
 
@@ -32,6 +32,10 @@ A **fleet** lets you manage nodes together. It can start with one node. A **devi
 
 | I want to… | Read |
 | --- | --- |
+| Run Linux on an Apple silicon Mac | [macOS](/docs/macos/) |
+| Undo a guest upgrade | [Snapshots](/docs/snapshots/) |
+| Recover after a drive failure | [Encrypted backups](/docs/backups/) |
+| Move a VM to a different host | [Moving VMs](/docs/portability/) |
 | Choose a template for a new VM | [Images](/docs/images/) |
 | Run a build in a temporary VM called a sandbox | [Sandboxes](/docs/sandboxes/) |
 | Reach a guest service from the host | [Guest agent](/docs/guest-agent/) |

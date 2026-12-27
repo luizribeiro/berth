@@ -21,10 +21,10 @@ berth --instance trial vm list
 
 `berthd user down --instance trial` stops the service. Existing VMs keep running. Add `--stop-vms` to shut them down too.
 
-**Adding `--purge` deletes the instance's state and disks.** Storage pools with their own paths keep their files. Check [where your disks live](/docs/storage-pools/) first.
+**On Linux, adding `--purge` deletes the instance's state and disks.** macOS doesn't support this option. Storage pools with their own paths keep their files. Check [where your disks live](/docs/storage-pools/) first.
 
 ## Run in a terminal
 
 Use `berthd run --mode user --instance trial` to see the daemon's output directly. Stop the corresponding user service first so only one process owns the instance. Running `berthd` without a subcommand also runs in the foreground.
 
-System mode has one daemon for the machine. See [NixOS](/docs/nixos/) for a managed system service. Use `berthd run --help` to inspect backend options. The backend runs the virtual hardware. QEMU is the default, and `fake` is only for tests.
+System mode has one daemon for the machine. See [NixOS](/docs/nixos/) for a managed system service. Use `berthd run --help` to inspect backend options. The backend runs the virtual hardware. Linux uses QEMU by default. [Apple silicon Macs](/docs/macos/) use Apple's Virtualization framework (VZ) by default.

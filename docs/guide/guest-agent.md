@@ -37,6 +37,12 @@ berth vm exec web --user me --cwd /home/me -- cat hello
 
 Arguments after `--` go directly to the program. For shell syntax, run a shell explicitly. Use `--tty` for interactive commands. [`vm exec`](/docs/reference/cli/vm/exec/) returns the command's exit code. Here `--no-wait` means to fail if the guest isn't ready.
 
+## Change an SSH key
+
+With the guest agent, `berth vm set web --ssh-key eva.pub` can add a trusted public key without a reboot. Substitute your key file. Compare `ssh-keygen -lf eva.pub` with `berth vm exec web -- ssh-keygen -lf /run/berth-guest/ssh/me`. Check `vm show` for a `guestSettings` problem if the new key hasn't arrived.
+
+Use `berth vm set web --remove-ssh-key eva.pub` to withdraw that key. A key present at first boot can also remain in the guest's `~/.ssh/authorized_keys`. Remove it there too if you need to revoke access.
+
 ## Supply first-boot instructions
 
 To give cloud-init your own instructions, pass `--user-data FILE` at creation. The file takes over account and login setup. You can't combine it with `--user` or `--ssh-key`. If it disables vendor data, cloud-init also skips the instructions that install the agent.

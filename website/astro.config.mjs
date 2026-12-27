@@ -20,7 +20,11 @@ export default defineConfig({
                 { label: 'Documentation', link: '/docs/' },
                 {
                     label: 'Getting started',
-                    items: [guide('Your first VM', 'start'), guide('Installation', 'installation')],
+                    items: [
+                        guide('Your first VM', 'start'),
+                        guide('Installation', 'installation'),
+                        guide('Linux on a Mac', 'macos'),
+                    ],
                 },
                 {
                     label: 'Virtual machines',
@@ -30,6 +34,8 @@ export default defineConfig({
                         guide('Images', 'images'),
                         guide('Disks and volumes', 'storage'),
                         guide('Storage pools', 'storage-pools'),
+                        guide('Local snapshots', 'snapshots'),
+                        guide('Encrypted backups', 'backups'),
                         guide('Guest agent', 'guest-agent'),
                         guide('Networking', 'networking'),
                         guide('Sandboxes', 'sandboxes'),
@@ -45,6 +51,7 @@ export default defineConfig({
                         guide('Users and groups', 'users'),
                         guide('Roles and permissions', 'access'),
                         guide('Placement', 'placement'),
+                        guide('Moving VMs', 'portability'),
                         guide('Defaults and limits', 'settings'),
                         guide('Guest grants', 'grants'),
                         guide('Recovery', 'recovery'),

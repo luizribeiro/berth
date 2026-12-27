@@ -11,6 +11,14 @@ const options = [
         href: '/docs/start/#start-a-node',
     },
     {
+        title: 'macOS',
+        description:
+            'Run ARM64 Linux on an Apple silicon Mac. From the source checkout, open a Nix shell with the CLI and node tools.',
+        command: 'nix shell .#berth-dist .#berth-node-dist',
+        next: 'Set up your Mac',
+        href: '/docs/macos/',
+    },
+    {
         title: 'NixOS',
         description:
             'On x86_64 NixOS, add this input to your system flake, then import the module to run a host service.',
