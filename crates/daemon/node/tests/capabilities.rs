@@ -115,6 +115,25 @@ async fn what_a_spec_asks_for_in_vain_is_refused_before_anything_is_made() {
 }
 
 #[tokio::test]
+async fn a_stopped_vm_keeps_its_backend_on_ordinary_edits() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({})).await);
+    node.try_power(vm, PowerVerb::Stop, false).await.unwrap();
+    let before = node.vm(vm).await;
+    let change = json!({"placement":{"require":{"backend":"other"}}});
+    let error = node
+        .patch(vm, change, WriteOptions::default())
+        .await
+        .unwrap_err();
+    assert_eq!(error.fields[0].path, "placement.require.backend");
+    assert_eq!(node.vm(vm).await.spec, before.spec);
+    let same = json!({"placement":{"require":{"backend":"fake"}}});
+    node.patch(vm, same, WriteOptions::default()).await.unwrap();
+    node.try_power(vm, PowerVerb::Start, false).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_node_signs_what_it_is_and_what_it_has() {
     let world = World::new();
     let node = world.boot().await;

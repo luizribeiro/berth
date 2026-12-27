@@ -3,7 +3,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-use berth_caps::{Needs, Offer};
+use berth_caps::{BackendId, Needs, Offer};
 use berth_spec::{
     CompleteSpec, DiskSource, FieldError, ImageRef, Level, PlacementSpec, PlacementTarget,
     Strategy, VmSize, over_limit,
@@ -149,6 +149,9 @@ pub struct Decision {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ScoredNode {
+    /// The backend this node would use, when known at planning time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<BackendId>,
     pub node: NodeId,
     pub name: Name,
     pub total: u32,
@@ -184,7 +187,8 @@ impl Decision {
     pub fn held_by(self, holder: &NodeRecord) -> Self {
         let (own, others): (Vec<_>, Vec<_>) =
             (self.chosen.into_iter()).partition(|scored| scored.node == holder.id);
-        let own = own.into_iter().next().unwrap_or_else(|| ScoredNode {
+        let mut own = own.into_iter().next().unwrap_or_else(|| ScoredNode {
+            backend: None,
             node: holder.id,
             name: holder.name.clone(),
             total: 0,
@@ -194,6 +198,8 @@ impl Decision {
             history: 0,
             wishes: 0,
         });
+        // A repeated request knows the holder but the roster does not carry the VM's ABI pin.
+        own.backend = None;
         let others = others.into_iter().map(|scored| RejectedNode {
             node: scored.node,
             name: scored.name,
@@ -288,7 +294,11 @@ pub fn decide(
             excluded,
         });
     }
-    (decision.chosen).sort_by_key(|scored| (Reverse(scored.total), scored.node));
+    decision.chosen.sort_by_key(|scored| {
+        let preferred = requirements.needs.prefer_backend.as_ref();
+        let fallback = preferred.is_some() && preferred != scored.backend.as_ref();
+        (fallback, Reverse(scored.total), scored.node)
+    });
     decision.rejected.sort_by_key(|rejected| rejected.node);
     decision
 }
@@ -413,6 +423,7 @@ fn score(
     };
     let total = 40 * headroom + 30 * cached + 20 * near + 10 * history + 10 * wishes;
     ScoredNode {
+        backend: Some(offer.backend.clone()),
         node: record.id,
         name: record.name.clone(),
         total: total / 110,
@@ -825,6 +836,60 @@ mod tests {
         let decision = decide(&needs(), &placement(json!({})), &[candidate], lab.roster());
         assert!(decision.chosen.is_empty());
         assert_eq!(decision.unsupported(), []);
+    }
+
+    #[test]
+    fn a_retry_cannot_infer_the_existing_backend_from_the_current_offers() {
+        let lab = lab();
+        let decision = decide(&needs(), &PlacementSpec::default(), &all(), lab.roster());
+        let first = &decision.chosen[0];
+        assert!(first.backend.is_some());
+        let holder = lab.roster().node(&first.node).unwrap();
+        let held = decision.held_by(holder);
+        assert_eq!(held.chosen[0].backend, None);
+    }
+
+    #[test]
+    fn require_filters_backends_and_prefer_preserves_fallback_nodes() {
+        let lab = lab();
+        let mut candidates = [candidate(ATTIC), candidate(CELLAR)];
+        let mut other = testing::offer();
+        other.backend = "alternative".parse().unwrap();
+        candidates[1]
+            .facts
+            .as_mut()
+            .unwrap()
+            .offers
+            .push(other.clone());
+        candidates[1].recent_failures = 4;
+        let plan = |rule: serde_json::Value| {
+            let vm = spec(json!({"placement":rule}));
+            decide(
+                &requirements(&vm, &BTreeMap::new()),
+                &vm.placement,
+                &candidates,
+                lab.roster(),
+            )
+        };
+        let preferred = plan(json!({"prefer":{"backend":"alternative"}}));
+        assert_eq!(preferred.chosen.len(), 2);
+        assert_eq!(preferred.chosen[0].node, node(CELLAR));
+        assert_eq!(preferred.chosen[0].backend, Some(other.backend));
+        let strict = plan(json!({"require":{"backend":"alternative"}}));
+        assert_eq!(chosen(&strict), ["cellar"]);
+        assert_eq!(
+            strict.rejected[0].unsupported[0].path,
+            "placement.require.backend"
+        );
+        let missing = plan(json!({"require":{"backend":"absent"}}));
+        assert!(missing.chosen.is_empty());
+        assert!(missing.unsupported()[0].message.contains("absent"));
+        let mut old = serde_json::to_value(&strict.chosen[0]).unwrap();
+        old.as_object_mut().unwrap().remove("backend");
+        assert_eq!(
+            serde_json::from_value::<ScoredNode>(old).unwrap().backend,
+            None
+        );
     }
 
     #[test]

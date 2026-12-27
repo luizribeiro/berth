@@ -118,6 +118,7 @@ let
         };
       };
     };
+    BackendId = strMatching "^[a-z0-9-]{1,32}$";
     BackupKeySpec = submodule {
       options = {
         project = mkOption {
@@ -906,6 +907,11 @@ let
     };
     PlacementPrefer = submodule {
       options = {
+        backend = mkOption {
+          type = nullOr types.BackendId;
+          default = null;
+          description = "Rank compatible offers from this backend first.";
+        };
         near = mkOption {
           type = nullOr types.Name;
           default = null;
@@ -922,6 +928,11 @@ let
         arch = mkOption {
           type = nullOr types.Arch;
           default = null;
+        };
+        backend = mkOption {
+          type = nullOr types.BackendId;
+          default = null;
+          description = "Run only on this backend, even if another can supply all requested devices.";
         };
         capabilities = mkOption {
           type = listOf types.Cap;

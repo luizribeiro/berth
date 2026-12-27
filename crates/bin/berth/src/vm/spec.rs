@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::Context as _;
-use berth_caps::CapKey;
+use berth_caps::{BackendId, CapKey};
 use berth_spec::{
     CloudInitSpec, CpuModel, DiskSource, DiskSpec, ImageRef, NicSpec, PlacementTarget, PortForward,
     RunStrategy, VmSpec,
@@ -180,6 +180,12 @@ impl EndOptions {
 #[derive(Debug, Default, clap::Args)]
 #[command(next_help_heading = "Placement")]
 struct PlacementOptions {
+    /// Require this backend, such as qemu or vz.
+    #[arg(long, conflicts_with = "prefer_backend")]
+    backend: Option<BackendId>,
+    /// Try this backend first, then any other compatible backend.
+    #[arg(long, value_name = "BACKEND")]
+    prefer_backend: Option<BackendId>,
     /// Run on this node and no other.
     #[arg(long, value_name = "NODE", group = "place")]
     on: Option<Name>,
@@ -340,6 +346,10 @@ impl PlacementOptions {
             placement.target = PlacementTarget::Pool(pool);
         } else if self.somewhere {
             placement.target = PlacementTarget::Auto;
+        }
+        if self.backend.is_some() || self.prefer_backend.is_some() {
+            placement.require.backend = self.backend;
+            placement.prefer.backend = self.prefer_backend;
         }
         let require = &mut placement.require;
         require.node_labels.0.extend(self.require);
@@ -667,6 +677,24 @@ mod tests {
         assert!(build(None, &["--on", "attic", "--somewhere"]).is_err());
         let spec = spec(None, &["--require", "disk=nvme"]);
         assert_eq!(spec.placement.require.node_labels.0.len(), 1);
+    }
+
+    #[test]
+    fn backend_selection_overrides_file_preferences_without_losing_other_constraints() {
+        let mut vm = spec(None, &["--prefer-backend", "vz", "--on", "studio"]);
+        assert_eq!(vm.placement.prefer.backend.as_ref().unwrap().as_str(), "vz");
+        let options = Line::try_parse_from(["vm", "--backend", "qemu"])
+            .unwrap()
+            .options;
+        options.placement.apply(&mut vm);
+        assert_eq!(vm.placement.require.backend.unwrap().as_str(), "qemu");
+        assert!(vm.placement.prefer.backend.is_none());
+        assert_eq!(
+            vm.placement.target,
+            PlacementTarget::Node("studio".parse().unwrap())
+        );
+        assert!(build(None, &["--backend", "qemu", "--prefer-backend", "vz"]).is_err());
+        assert!(build(None, &["--backend", "bad/name"]).is_err());
     }
 
     #[test]

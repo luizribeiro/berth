@@ -403,6 +403,13 @@ berth vm list
 berth vm console db
 ```
 
+Add `--backend qemu` to require QEMU or `--prefer-backend qemu` to try it first
+and allow another compatible backend. The same settings in a manifest are
+`placement.require.backend` and `placement.prefer.backend`. Choose one.
+With `--dry-run`, the plan shows which backend each eligible node would use.
+A node checks its capabilities again at creation. An existing VM keeps its
+backend when preferences change.
+
 Nodes and laptops that cannot reach each other meet at a relay, which sees who
 talks to whom and nothing of what they say. One of your nodes runs it, on an
 address that all of them reach. Give the node its settings with

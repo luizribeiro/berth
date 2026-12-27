@@ -428,6 +428,13 @@ fn guest(cloud_init: &CloudInitSpec, issues: &mut Issues) {
 }
 
 fn placement(spec: &VmSpec, placement: &PlacementSpec, issues: &mut Issues) {
+    if placement.require.backend.is_some() && placement.prefer.backend.is_some() {
+        issues.add(
+            "placement.prefer.backend",
+            code::CONFLICT,
+            "choose a required backend or a preferred one",
+        );
+    }
     if let PlacementTarget::Node(node) = &placement.target
         && placement.require.not_on.contains(node)
     {

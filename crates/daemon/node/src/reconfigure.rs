@@ -93,6 +93,7 @@ fn hardware(spec: &VmSpec) -> [(&'static str, Value); 7] {
                 target: _,
                 require:
                     PlacementRequire {
+                        backend: _,
                         arch: _,
                         node_labels: _,
                         not_on: _,
@@ -184,6 +185,16 @@ fn check_fixed(from: &Definition, to: &CompleteSpec) -> Result<(), Problem> {
     };
     let never = "cannot change after the VM was made";
     fixed("arch".into(), old.arch == to.arch, never);
+    fixed(
+        "placement.require.backend".into(),
+        old.placement.require.backend == to.placement.require.backend
+            || to.placement.require.backend.as_ref().is_none_or(|id| {
+                from.abi
+                    .as_ref()
+                    .is_some_and(|pin| pin.backend == id.as_str())
+            }),
+        "a placement edit cannot change the VM's virtual hardware",
+    );
     fixed("delegate".into(), old.delegate == to.delegate, never);
     fixed(
         "agent.install".into(),

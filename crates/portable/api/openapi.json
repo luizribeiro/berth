@@ -4863,6 +4863,17 @@
         "additionalProperties": false,
         "description": "Only changes the order of the nodes that qualify.",
         "properties": {
+          "backend": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BackendId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Rank compatible offers from this backend first."
+          },
           "near": {
             "anyOf": [
               {
@@ -4894,6 +4905,17 @@
                 "type": "null"
               }
             ]
+          },
+          "backend": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BackendId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Run only on this backend, even if another can supply all requested devices."
           },
           "capabilities": {
             "default": [],
@@ -6726,6 +6748,17 @@
       "ScoredNode": {
         "description": "Every term is 0 to 1000 and higher is better, so the choice can be explained.",
         "properties": {
+          "backend": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BackendId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The backend this node would use, when known at planning time."
+          },
           "cached": {
             "description": "Weight 30: how many of the images the node already has.",
             "format": "uint32",

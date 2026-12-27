@@ -57,6 +57,7 @@ impl CompleteSpec {
                     require:
                         PlacementRequire {
                             // These say which node, and not what it has to be able to do.
+                            backend,
                             arch: _,
                             node_labels: _,
                             not_on: _,
@@ -65,6 +66,7 @@ impl CompleteSpec {
                     // Only orders the nodes that can run the VM.
                     prefer:
                         PlacementPrefer {
+                            backend: prefer_backend,
                             near: _,
                             strategy: _,
                         },
@@ -79,6 +81,8 @@ impl CompleteSpec {
             nested: self.nested(),
             firmware: *kind,
         });
+        needs.backend.clone_from(backend);
+        needs.prefer_backend.clone_from(prefer_backend);
         for (name, disk) in disks {
             let DiskSpec {
                 source,
@@ -334,6 +338,28 @@ mod tests {
         let errors = crate::validate(&spec).unwrap_err();
         assert!(errors.iter().any(|error| error.path == "cloudInit"));
         assert!(errors.iter().any(|error| error.path == "nics.lan.forwards"));
+    }
+
+    #[test]
+    fn a_backend_is_required_or_preferred() {
+        let spec = json!({"placement":{"require":{"backend":"qemu"}}});
+        let strict = needs(spec);
+        assert_eq!(strict.backend.unwrap().as_str(), "qemu");
+        assert_eq!(strict.prefer_backend, None);
+        let spec = json!({"placement":{"prefer":{"backend":"vz"}}});
+        let soft = needs(spec);
+        assert_eq!(soft.backend, None);
+        assert_eq!(soft.prefer_backend.unwrap().as_str(), "vz");
+        let both = json!({"placement":{"require":{"backend":"qemu"}, "prefer":{"backend":"vz"}}});
+        let vm: VmSpec = serde_json::from_value(both).unwrap();
+        assert!(
+            crate::validate(&vm)
+                .unwrap_err()
+                .iter()
+                .any(|e| e.path == "placement.prefer.backend")
+        );
+        let old = serde_json::to_value(PlacementSpec::default()).unwrap();
+        assert!(old["require"].get("backend").is_none() && old["prefer"].get("backend").is_none());
     }
 
     #[test]

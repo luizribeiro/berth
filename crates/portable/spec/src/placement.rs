@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use berth_caps::{CapKey, CapSet};
+use berth_caps::{BackendId, CapKey, CapSet};
 use berth_types::{Arch, Labels, Name};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,9 @@ pub enum PlacementTarget {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct PlacementRequire {
+    /// Run only on this backend, even if another can supply all requested devices.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backend: Option<BackendId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub arch: Option<Arch>,
     pub node_labels: Labels,
@@ -42,6 +45,9 @@ pub struct PlacementRequire {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct PlacementPrefer {
+    /// Rank compatible offers from this backend first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backend: Option<BackendId>,
     /// Prefer the node that runs this VM.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub near: Option<Name>,
