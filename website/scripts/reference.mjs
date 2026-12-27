@@ -1,10 +1,22 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, globSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import {
+    copyFileSync,
+    existsSync,
+    globSync,
+    mkdirSync,
+    readFileSync,
+    unlinkSync,
+    writeFileSync,
+} from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 const website = resolve(import.meta.dirname, '..')
 const output = join(website, '.generated/docs/reference')
-const binary = process.env.BERTH_BIN ?? resolve(website, '../target/debug/berth')
+const source = resolve(process.env.BERTH_SOURCE ?? join(website, '..'))
+const api = existsSync(join(source, 'crates/portable/api'))
+    ? join(source, 'crates/portable/api')
+    : join(source, 'crates/berth-api')
+const binary = process.env.BERTH_BIN ?? join(source, 'target/debug/berth')
 const pages = new Map()
 
 function page(route, title, description, sections) {
@@ -178,7 +190,7 @@ function fields(schema) {
 }
 
 function manifest() {
-    const json = resolve(website, '../crates/berth-api/schema/manifest.json')
+    const json = join(api, 'schema/manifest.json')
     const schema = JSON.parse(readFileSync(json, 'utf8'))
     page('manifest', 'Manifest fields', schema.description, [
         schema.description,
@@ -272,4 +284,5 @@ cli()
 manifest()
 nixos()
 writePages()
+copyFileSync(join(api, 'openapi.json'), join(website, '.generated/openapi.json'))
 console.log(`Wrote ${pages.size} reference pages`)

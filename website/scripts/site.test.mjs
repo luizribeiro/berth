@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, globSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import test from 'node:test'
 import { parse } from 'parse5'
 
@@ -17,10 +18,23 @@ test('docs include the current reference, search index, and exact OpenAPI docume
         'pagefind/pagefind-entry.json',
     ])
         assert.ok(existsSync(new URL(item, output)), item)
-    assert.deepEqual(
-        readFileSync(new URL('openapi.json', output)),
-        readFileSync(new URL('../../crates/berth-api/openapi.json', output)),
-    )
+    const source = process.env.BERTH_SOURCE ?? resolve(import.meta.dirname, '../..')
+    const schema = ['crates/portable/api', 'crates/berth-api']
+        .map((dir) => resolve(source, dir, 'openapi.json'))
+        .find(existsSync)
+    assert.ok(schema, 'OpenAPI document in the selected source tree')
+    const api = readFileSync(schema)
+    assert.deepEqual(readFileSync(new URL('openapi.json', output)), api)
+    const { paths } = JSON.parse(api)
+    for (const [endpoint, command] of [
+        ['/v1/vms/{vm}/move', 'vm/move'],
+        ['/v1/vms/{vm}/pause', 'vm/pause'],
+        ['/v1/vms/{vm}/snapshots', 'vm/snapshot/list'],
+        ['/v1/backups', 'backup/list'],
+    ]) {
+        const page = new URL('docs/reference/cli/' + command + '/index.html', output)
+        assert.equal(existsSync(page), Object.hasOwn(paths, endpoint), command)
+    }
 })
 
 test('internal links, fragments and local assets resolve in the built site', () => {

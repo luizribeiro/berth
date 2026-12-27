@@ -1,6 +1,14 @@
 let
   # A path input would also copy the local Cargo target and node_modules into the store.
-  project = builtins.getFlake "git+file://${toString ../..}";
+  source = builtins.getEnv "BERTH_SOURCE";
+  project = builtins.getFlake (
+    if source == "" then
+      "git+file://${toString ../..}"
+    else if builtins.pathExists (source + "/.git") then
+      "git+file://${source}"
+    else
+      "path:${source}"
+  );
   inherit (project.inputs.nixpkgs) lib;
   system = lib.nixosSystem {
     modules = [

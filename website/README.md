@@ -26,6 +26,24 @@ The build reads the CLI help, manifest schema and evaluated NixOS module into
 explorer uses the exact OpenAPI file from the Rust workspace. After a schema change,
 regenerate the checked-in schemas with `just schema`.
 
+## Match the reference to the guides
+
+By default the reference comes from this checkout. These guides cover
+`0.1.0-rc.2`. If the website branch is based on older code, select the matching
+source and binary before building, testing or starting the live site.
+
+```sh
+export BERTH_SOURCE=/absolute/path/to/source
+export BERTH_BIN="$BERTH_SOURCE/target/debug/berth"
+"$BERTH_BIN" --version
+npm --prefix website run build
+npm --prefix website test
+```
+
+Use absolute paths. For an unpacked archive, keep build outputs outside the
+archive and set `BERTH_BIN` to that location. Nix copies the entire source
+directory for an archive input.
+
 Only the contents of `website/dist/` go to the static host. The configured canonical
 origin is `https://roostvm.org`. Confirm the domain, package names and release
 status before a public deployment.
