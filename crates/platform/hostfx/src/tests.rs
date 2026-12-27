@@ -172,6 +172,17 @@ impl Host {
     ) -> HostResult {
         let request = request.into();
         let path = self.paths().vm_lock(&vm(n)).canonicalize().unwrap();
+        #[cfg(target_os = "macos")]
+        let opened = || {
+            use std::os::unix::fs::MetadataExt;
+            let ino = path.metadata().unwrap().ino();
+            std::fs::read_dir("/dev/fd")
+                .unwrap()
+                .flatten()
+                .filter(|file| file.path().metadata().is_ok_and(|m| m.ino() == ino))
+                .count()
+        };
+        #[cfg(not(target_os = "macos"))]
         let opened = || {
             let files = std::fs::read_dir("/proc/self/fd").unwrap().flatten();
             files
@@ -2407,7 +2418,7 @@ fn hello_and_facts_describe_the_host() {
 #[test]
 fn unit_files_are_as_reviewed() {
     let directory = tempfile::tempdir().unwrap();
-    let bundle = Bundle::placeholder(directory.path()).unwrap();
+    let bundle = Bundle::placeholder(&directory.path().canonicalize().unwrap()).unwrap();
     let real = bundle.source().parent().unwrap().display().to_string();
     let programs = Programs::new("/opt/berth/bin".into());
     for mode in [HostMode::User, HostMode::System] {

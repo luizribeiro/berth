@@ -11,6 +11,7 @@ pub(crate) struct Cpu {
     pub(crate) virtual_machine: Option<bool>,
 }
 
+#[cfg(any(test, not(target_os = "macos")))]
 impl Cpu {
     pub(crate) fn parse(cpuinfo: &str) -> Self {
         let all = |name| {
@@ -37,6 +38,7 @@ impl Cpu {
 }
 
 /// Makers put trademarks, the number of cores and the clock into the name.
+#[cfg(any(test, not(target_os = "macos")))]
 fn short(model: &str) -> String {
     let marks = ["(R)", "(r)", "(TM)", "(tm)"].iter();
     let model = marks.fold(model.to_owned(), |model, mark| {
@@ -55,6 +57,7 @@ fn short(model: &str) -> String {
 }
 
 /// ARM kernels give only numbers, for each core. A chip can have two or three kinds of cores.
+#[cfg(any(test, not(target_os = "macos")))]
 fn arm<'a>(cores: impl Iterator<Item = (&'a str, &'a str)>) -> String {
     let mut names: Vec<String> = Vec::new();
     for (maker, part) in cores {
@@ -75,6 +78,7 @@ fn arm<'a>(cores: impl Iterator<Item = (&'a str, &'a str)>) -> String {
 
 /// Those that ARM and Ampere designed, from `arch/arm64/include/asm/cputype.h` of Linux and from
 /// `lscpu`. Every other one is shown by its numbers.
+#[cfg(any(test, not(target_os = "macos")))]
 const ARM: [(&str, &str); 39] = [
     ("0x41/0xd03", "Cortex-A53"),
     ("0x41/0xd04", "Cortex-A35"),

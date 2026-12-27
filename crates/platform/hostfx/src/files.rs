@@ -9,7 +9,7 @@ use std::{
 };
 
 use rustix::{
-    fs::{AtFlags, CWD, Mode, OFlags, ResolveFlags},
+    fs::{AtFlags, CWD, Mode, OFlags},
     io::Errno,
 };
 
@@ -34,7 +34,7 @@ pub(crate) fn create_dir_in(
     path: &Path,
     mode: u32,
 ) -> Result<(File, bool), HostError> {
-    let created = match rustix::fs::mkdirat(&parent, name, Mode::from_raw_mode(mode)) {
+    let created = match rustix::fs::mkdirat(&parent, name, Mode::from_raw_mode(mode as _)) {
         Ok(()) => true,
         Err(Errno::EXIST) => false,
         Err(error) => return Err(error).context("creating", path.display()),
@@ -71,21 +71,38 @@ pub(crate) fn open_beneath(
         Access::Read => OFlags::RDONLY,
         Access::Write => OFlags::WRONLY,
     };
-    let parent = rustix::fs::open(
-        directory,
-        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .context("opening", directory.display())?;
-    let opened = rustix::fs::openat2(
-        &parent,
-        name,
-        // A FIFO would block an ordinary open for ever.
-        access | OFlags::NONBLOCK | OFlags::CLOEXEC,
-        Mode::empty(),
-        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
-    )
-    .context("opening", directory.join(name).display())?;
+    #[cfg(target_os = "macos")]
+    let opened = {
+        if Path::new(name).file_name() != Some(name.as_ref()) {
+            return Err(HostError::Invalid(format!("{name} is not a file name")));
+        }
+        rustix::fs::openat(
+            open_dir(directory)?,
+            name,
+            access | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            Mode::empty(),
+        )
+        .context("opening", directory.join(name).display())?
+    };
+    #[cfg(not(target_os = "macos"))]
+    let opened = {
+        use rustix::fs::ResolveFlags;
+        let parent = rustix::fs::open(
+            directory,
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .context("opening", directory.display())?;
+        rustix::fs::openat2(
+            &parent,
+            name,
+            // A FIFO would block an ordinary open for ever.
+            access | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
+        )
+        .context("opening", directory.join(name).display())?
+    };
     Ok(File::from(opened))
 }
 
@@ -231,4 +248,17 @@ pub(crate) fn entries<T: std::str::FromStr>(path: &Path) -> Result<Vec<T>, HostE
         );
     }
     Ok(names)
+}
+
+#[test]
+fn an_open_stays_inside_its_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("files");
+    fs::create_dir(&dir).unwrap();
+    let outside = root.path().join("outside");
+    fs::write(&outside, b"").unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join("link")).unwrap();
+    for name in ["link", "../outside", outside.to_str().unwrap()] {
+        open_beneath(&dir, name, Access::Read).unwrap_err();
+    }
 }

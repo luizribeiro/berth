@@ -11,11 +11,21 @@ pub(crate) fn gather(bundle: &Bundle, units: &impl UnitManager) -> Result<HostFa
     let machine = uname.machine().to_string_lossy();
     let arch = match &*machine {
         "x86_64" => Arch::X86_64,
-        "aarch64" => Arch::Aarch64,
+        "aarch64" | "arm64" => Arch::Aarch64,
         other => return Err(HostError::Invalid(format!("berth does not run on {other}"))),
     };
-    let read = |path| std::fs::read_to_string(path).context("reading", path);
-    let cpu = Cpu::parse(&read("/proc/cpuinfo")?);
+    #[cfg(target_os = "macos")]
+    let (cpu, memory, nesting) = darwin()?;
+    #[cfg(not(target_os = "macos"))]
+    let (cpu, memory, nesting) = {
+        let read = |path| std::fs::read_to_string(path).context("reading", path);
+        let cpu = Cpu::parse(&read("/proc/cpuinfo")?);
+        let memory = parse_memory(&read("/proc/meminfo")?)?;
+        let nesting = NESTED
+            .iter()
+            .any(|path| read(path).is_ok_and(|value| is_on(&value)));
+        (cpu, memory, nesting)
+    };
     let programs = [
         BundleProgram::Qemu,
         BundleProgram::CloudHypervisor,
@@ -28,9 +38,7 @@ pub(crate) fn gather(bundle: &Bundle, units: &impl UnitManager) -> Result<HostFa
         kernel: uname.release().to_string_lossy().into_owned(),
         kvm: rustix::fs::access("/dev/kvm", Access::READ_OK | Access::WRITE_OK).is_ok(),
         virtual_machine: cpu.virtual_machine,
-        nesting: NESTED
-            .iter()
-            .any(|path| read(path).is_ok_and(|value| is_on(&value))),
+        nesting,
         weighs_cpus: units.has_controller("cpu"),
         cpu_vendor: cpu.vendor,
         cpu_name: cpu.name,
@@ -39,7 +47,7 @@ pub(crate) fn gather(bundle: &Bundle, units: &impl UnitManager) -> Result<HostFa
             .ok()
             .and_then(|threads| threads.get().try_into().ok())
             .unwrap_or(1),
-        memory: parse_memory(&read("/proc/meminfo")?)?,
+        memory,
         runtime: bundle.id(),
         programs: programs
             .into_iter()
@@ -49,6 +57,38 @@ pub(crate) fn gather(bundle: &Bundle, units: &impl UnitManager) -> Result<HostFa
     })
 }
 
+#[cfg(target_os = "macos")]
+fn darwin() -> Result<(Cpu, MiB, bool), HostError> {
+    let read = |key: &str| {
+        let output = std::process::Command::new("/usr/sbin/sysctl")
+            .args(["-n", key])
+            .output()
+            .context("reading", key)?;
+        if !output.status.success() {
+            return Err(HostError::Program {
+                program: format!("sysctl {key}"),
+                detail: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            });
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    };
+    let bytes = read("hw.memsize")?
+        .parse::<u64>()
+        .map_err(|_| HostError::Invalid("invalid hw.memsize".into()))?;
+    let cpu = Cpu {
+        vendor: if cfg!(target_arch = "aarch64") {
+            "Apple".into()
+        } else {
+            read("machdep.cpu.vendor")?
+        },
+        name: read("machdep.cpu.brand_string")?,
+        features: Default::default(),
+        virtual_machine: None,
+    };
+    Ok((cpu, MiB(bytes >> 20), false))
+}
+
+#[cfg(not(target_os = "macos"))]
 /// A host has one of these modules, and it shows guests the virtualization of the CPU only if this
 /// parameter is on. On ARM there is neither, and guests see nothing of it unless the VMM asks.
 const NESTED: [&str; 2] = [
@@ -57,10 +97,12 @@ const NESTED: [&str; 2] = [
 ];
 
 /// One module says it as a number and the other as a letter.
+#[cfg(any(test, not(target_os = "macos")))]
 fn is_on(parameter: &str) -> bool {
     matches!(parameter.trim_end(), "1" | "Y")
 }
 
+#[cfg(any(test, not(target_os = "macos")))]
 fn parse_memory(meminfo: &str) -> Result<MiB, HostError> {
     meminfo
         .lines()

@@ -5,7 +5,7 @@ use std::{
     fmt::Display,
     fs::File,
     io::{self, Read, Write},
-    os::{fd::AsFd, unix::fs::MetadataExt},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{MutexGuard, PoisonError},
 };
@@ -15,10 +15,7 @@ use berth_privd_proto::{
     RefusalKind, RenderedLaunch, StorageRequest, VolumeFormat, VolumeOp, VolumeReply,
 };
 use berth_types::{GiB, ImageFormat, Incarnation, Name, Sha256, VmId, VolumeId};
-use rustix::{
-    fs::{Mode, OFlags, SeekFrom},
-    rand::GetRandomFlags,
-};
+use rustix::fs::{Mode, OFlags, SeekFrom};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::Digest as _;
 
@@ -120,7 +117,13 @@ fn check_there(paths: &Paths, pool: &PoolId) -> Result<(), HostError> {
 
 fn new_pool_id() -> Result<String, HostError> {
     let mut bytes = [0; 16];
-    rustix::rand::getrandom(&mut bytes, GetRandomFlags::empty()).context("making", "an id")?;
+    #[cfg(target_os = "macos")]
+    File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut bytes))
+        .context("making", "an id")?;
+    #[cfg(not(target_os = "macos"))]
+    rustix::rand::getrandom(&mut bytes, rustix::rand::GetRandomFlags::empty())
+        .context("making", "an id")?;
     Ok(format!("{:032x}\n", u128::from_be_bytes(bytes)))
 }
 
@@ -325,7 +328,7 @@ impl<U: UnitManager> Executor<U> {
             let target = self.real(target);
             let overlaps = |other: &Path| other.starts_with(&target) || target.starts_with(other);
             for own in [paths.state(), paths.runtime()] {
-                if overlaps(&own.canonicalize().unwrap_or_else(|_| own.to_owned())) {
+                if overlaps(&own.canonicalize().unwrap_or_else(|_| self.real(own))) {
                     return Err(refuse(
                         RefusalKind::Invalid,
                         format!("the path overlaps with {}", own.display()),
@@ -1086,11 +1089,11 @@ fn copy_and_hash(mut source: &File, mut target: &File) -> io::Result<Sha256> {
 /// Shares the blocks where the file system can, and otherwise copies all but the holes.
 fn copy_bytes(source: &Path, target: &File) -> Result<(), HostError> {
     let file = open_volume(source, Access::Read)?;
-    let copied = match rustix::fs::ioctl_ficlone(target.as_fd(), file.as_fd()) {
-        Ok(()) => Ok(()),
-        Err(_) => copy_extents(&file, target),
-    };
-    copied.context("copying", source.display())
+    #[cfg(not(target_os = "macos"))]
+    if rustix::fs::ioctl_ficlone(target, &file).is_ok() {
+        return Ok(());
+    }
+    copy_extents(&file, target).context("copying", source.display())
 }
 
 fn copy_extents(source: &File, target: &File) -> io::Result<()> {

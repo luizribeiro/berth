@@ -14,8 +14,8 @@ pub const INSTANCE_VAR: &str = "BERTH_INSTANCE";
 const STATE_VAR: &str = "XDG_STATE_HOME";
 const RUNTIME_VAR: &str = "XDG_RUNTIME_DIR";
 
-/// `sockaddr_un` holds 108 bytes, the last of which ends the string.
-const MAX_SOCKET_PATH: usize = 107;
+/// The last byte of sun_path must fit the terminator.
+const MAX_SOCKET_PATH: usize = if cfg!(target_os = "macos") { 103 } else { 107 };
 /// The longest file name in a VM's runtime directory.
 const LONGEST_SOCKET: &str = "serial.sock";
 
