@@ -166,7 +166,9 @@ in
       ${lib.getExe ownDisk} > ${rules}.new
       mv ${rules}.new ${rules}
       udevadm control --reload
-      udevadm trigger --settle --subsystem-match=block
+      # The /etc metadata mount creates a loop device while the disk is being found.
+      udevadm trigger --subsystem-match=block --attr-match=partition
+      udevadm wait --timeout=120 /dev/disk/by-berth/var /dev/disk/by-berth/esp
     '';
   };
 

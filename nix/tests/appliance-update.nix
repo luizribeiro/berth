@@ -20,7 +20,10 @@ let
   # ready, because it had no file yet. The search for the disk is what would then be cut short.
   slowReload.boot.initrd.systemd = {
     services = {
-      berth-own-disk.preStart = "sleep 5";
+      berth-own-disk = {
+        preStart = "sleep 5";
+        postStart = "test ! -e /dev/disk/updates-was-retriggered";
+      };
       initrd-parse-etc.preStart = ''
         SECONDS=0
         until [[ $(systemctl show --property=SubState --value /run/nixos-etc-metadata) == mounting ]]; do
@@ -40,6 +43,10 @@ let
       '';
     };
   };
+  # The update medium has no partitions. A change here means we also retriggered whole disks.
+  slowReload.boot.initrd.services.udev.rules = ''
+    ACTION=="change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ATTRS{serial}=="updates", TEST=="/run/udev/rules.d/90-berth-own-disk.rules", SYMLINK+="disk/updates-was-retriggered"
+  '';
   updates =
     pkgs.runCommand "updates.img"
       {
