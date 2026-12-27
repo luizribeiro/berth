@@ -7169,7 +7169,8 @@
           "storage.grow",
           "storage.overlay",
           "storage.import-raw",
-          "storage.import-qcow2"
+          "storage.import-qcow2",
+          "storage.export"
         ],
         "type": "string"
       },
@@ -12597,6 +12598,52 @@
       }
     },
     "/v1/images/{image}/content": {
+      "get": {
+        "operationId": "image.export",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "image",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Name"
+            }
+          },
+          {
+            "description": "The digest from image.get. Refuse if the name now refers to other content.",
+            "in": "query",
+            "name": "sha256",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Download a named image at its expected digest",
+        "tags": [
+          "image"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "image.read",
+        "x-berth-runs-on": "any",
+        "x-berth-target": "image",
+        "x-berth-uses": [
+          "image.use"
+        ]
+      },
       "post": {
         "operationId": "image.import",
         "parameters": [

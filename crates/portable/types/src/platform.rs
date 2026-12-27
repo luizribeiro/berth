@@ -52,6 +52,8 @@ crate::keyed_enum!(
         ImportRaw => "storage.import-raw",
         /// Verify and store a standalone qcow2 image.
         ImportQcow2 => "storage.import-qcow2",
+        /// Export a named image in its original format.
+        Export => "storage.export",
     }
 );
 

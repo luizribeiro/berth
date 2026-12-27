@@ -176,6 +176,7 @@ const WITHOUT_COMMAND: &[&str] = &[
     "vm.console",
     "vm.exec",
     "vm.connect",
+    "image.export",
     "fleet.get",
     "fleet.claim",
     "fleet.join",

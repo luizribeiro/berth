@@ -50,6 +50,13 @@ path_params! {
     BackupPath { node: NodeRef, backup: BackupId }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExportQuery {
+    /// The digest from image.get. Refuse if the name now refers to other content.
+    pub sha256: Sha256,
+}
+
 macro_rules! query {
     ($($(#[$doc:meta])* $type:ident { $($(#[$field_doc:meta])* $field:ident: $field_type:ty,)* })*) => {
         $(

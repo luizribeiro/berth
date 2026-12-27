@@ -33,6 +33,8 @@ pub enum Command {
     List,
     /// Show one image.
     Show { image: Name },
+    /// Save a named image in its original format to a new file. Verifies the SHA-256 digest.
+    Export { image: Name, file: PathBuf },
     /// Upload an image from this device.
     Import {
         image: Name,
@@ -157,6 +159,25 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
     match command {
         Command::List => IMAGES.list(app, ListQuery::default()).await,
         Command::Show { image } => IMAGES.show(app, ImagePath { image }, None).await,
+        Command::Export { image, file } => {
+            let client = app.client().await?;
+            let image = IMAGES.get(&client, ImagePath { image }, None).await?;
+            if !matches!(image.status.state, ImageState::Ready) {
+                anyhow::bail!(
+                    "image {} is {}",
+                    image.metadata.name,
+                    state(&image.status.state)
+                );
+            }
+            if file.try_exists()? {
+                anyhow::bail!("{} already exists", file.display());
+            }
+            client
+                .export_image(&image, &file)
+                .await
+                .with_context(|| format!("exporting to {}", file.display()))?;
+            print(app, &image, "exported")
+        }
         Command::Delete { image, options } => {
             IMAGES
                 .delete(app, ImagePath { image }, None, &options)

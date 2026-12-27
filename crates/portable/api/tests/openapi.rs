@@ -17,6 +17,21 @@ fn references<'a>(value: &'a Value, found: &mut BTreeSet<&'a str>) {
 }
 
 #[test]
+fn exporting_image_bytes_requires_a_pin_and_permission_to_use_the_image() {
+    let document = openapi();
+    let export = &document["paths"]["/v1/images/{image}/content"]["get"];
+    assert_eq!(export["operationId"], "image.export");
+    assert_eq!(export["x-berth-privilege"], "image.read");
+    assert_eq!(export["x-berth-guest"], "never");
+    assert_eq!(export["parameters"][1]["name"], "sha256");
+    assert_eq!(export["parameters"][1]["required"], true);
+    let op = berth_api::find("image.export").unwrap();
+    assert_eq!(op.uses, &[berth_auth::Privilege::ImageUse]);
+    assert!(!op.node_only);
+    assert!(berth_api::find("image.content").unwrap().node_only);
+}
+
+#[test]
 fn every_operation_is_in_the_document() {
     let document = openapi();
     let mut ids = BTreeSet::new();
