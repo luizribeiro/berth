@@ -97,12 +97,15 @@ is unavailable. Older nodes can still show inventory. CPU across nodes is
 weighted by threads. For a VM or process, 100% is one busy thread. VM
 memory includes what the hypervisor uses. ALLOC is the configured RAM.
 Disk and network rates are bytes per second. Linux VM disk rates depend
-on the host exposing cgroup I/O counters.
+on the host exposing cgroup I/O counters. On macOS, hosts report CPU,
+memory and network usage. QEMU/HVF guests can show CPU, memory and disk
+usage. VZ guests show allocations and guest processes when available,
+with dashes for per-VM usage.
 
 The process view asks [the guest agent](docs/guest-agent.md) for a bounded
 sample only while the view is open. It requires `vm.process.read` on the
 VM in addition to the right to see it. The numbers come from the guest.
-A guest without a supporting agent still has its host measurements.
+Host measurements work without an agent where the backend supports them.
 
 ## Power and memory
 

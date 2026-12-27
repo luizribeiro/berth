@@ -325,7 +325,8 @@ mod tests {
         let mut dashboard: AnyElement = panel(ui.screen(120, 32), 120).into();
         let screen = dashboard.to_string();
         assert!(screen.contains("4/6 nodes"));
-        assert_eq!(screen.matches("4/6").count(), 5);
+        assert_eq!(screen.matches("4/6").count(), 4);
+        assert!(screen.contains("2/6"));
     }
 
     #[test]

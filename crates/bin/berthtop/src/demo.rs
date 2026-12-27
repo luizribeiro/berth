@@ -110,7 +110,7 @@ pub fn frame(tick: u64) -> Fleet {
     for (index, &(name, platform, threads, ram, disk, action, jobs)) in machines.iter().enumerate()
     {
         let mac = platform.starts_with("macOS");
-        let guests: Vec<_> = jobs
+        let mut guests: Vec<_> = jobs
             .iter()
             .enumerate()
             .map(|(i, job)| guest(tick, (10 * index + i) as u32, mac, *job))
@@ -128,8 +128,14 @@ pub fn frame(tick: u64) -> Fleet {
             })
             .collect::<VecDeque<_>>();
         let used = guests.iter().filter_map(|g| g.usage.memory).sum::<u64>() + ram * GIB / 8;
-        let read = sum(|u| u.read);
-        let write = sum(|u| u.write);
+        let read = (!mac).then(|| sum(|u| u.read));
+        let write = (!mac).then(|| sum(|u| u.write));
+        // VZ workloads contribute to host totals, but the helper runs outside the VM process.
+        for vm in &mut guests {
+            if vm.backend == "VZ" {
+                vm.usage = Usage::default();
+            }
+        }
         let traffic = wave(tick as f64, index as f64 / 5.0).powi(3) * MIB;
         let pool_used = disk * GIB;
         fleet.hosts.push(Host {
@@ -143,8 +149,8 @@ pub fn frame(tick: u64) -> Fleet {
             usage: Usage {
                 cpu: history.back().copied().flatten(),
                 memory: Some(used),
-                read: Some(read),
-                write: Some(write),
+                read,
+                write,
                 rx: Some(traffic * 6.0),
                 tx: Some(traffic * 3.0),
                 history,
@@ -174,4 +180,49 @@ pub fn frame(tick: u64) -> Fleet {
         ..Host::default()
     });
     fleet
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::metrics::Summary;
+
+    #[test]
+    fn macs_report_host_load_and_only_hvf_has_vm_counters() {
+        let fleet = frame(120);
+        let summary = Summary::of(&fleet);
+        assert_eq!(
+            (
+                summary.cpu.count,
+                summary.memory.count,
+                summary.network.count
+            ),
+            (4, 4, 4)
+        );
+        assert_eq!(summary.disk.count, 2);
+        let mut backends = (0, 0);
+        for host in fleet
+            .hosts
+            .iter()
+            .filter(|h| h.platform.starts_with("macOS"))
+        {
+            assert!(host.usage.read.is_none() && host.usage.write.is_none());
+            assert!(host.usage.cpu.is_some_and(|cpu| cpu > 4.0));
+            for vm in &host.guests {
+                let u = &vm.usage;
+                if vm.backend == "VZ" {
+                    backends.0 += 1;
+                    assert!(u.cpu.is_none() && u.memory.is_none() && u.history.is_empty());
+                    assert!(u.read.is_none() && u.write.is_none());
+                    assert!(vm.allocated.is_some() && vm.processes.is_some());
+                } else {
+                    backends.1 += 1;
+                    assert_eq!(vm.backend, "QEMU/HVF");
+                    assert!(u.cpu.is_some() && u.memory.is_some());
+                    assert!(u.read.is_some() && u.write.is_some());
+                }
+            }
+        }
+        assert_eq!(backends, (6, 1));
+    }
 }
