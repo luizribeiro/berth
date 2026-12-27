@@ -25,6 +25,8 @@ pub struct VzFacts {
     seed: bool,
     #[serde(default)]
     pause: bool,
+    #[serde(default)]
+    nested: bool,
     direct_kernel: Option<bool>,
     min_vcpus: u16,
     max_vcpus: u16,
@@ -84,6 +86,8 @@ pub struct VzPlan {
     seed: Option<VolumeId>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pause: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    nested: bool,
 }
 
 impl VzPlan {
@@ -147,6 +151,9 @@ impl VzPlan {
             Arg::Lit("--memory-mib".into()),
             Arg::Lit(self.memory.to_string()),
         ];
+        if self.nested {
+            args.push(Arg::Lit("--nested".into()));
+        }
         if let Some((_, mac)) = &self.nic {
             args.extend([Arg::Lit("--mac".into()), Arg::Lit(mac.to_string())]);
         }
@@ -195,7 +202,7 @@ impl VzPlan {
             .parse()
             .expect("valid machine type"),
             cpu_model: "host".into(),
-            nested: false,
+            nested: self.nested,
             memory: self.memory,
             vcpus: self.vcpus,
             firmware: FirmwareAbi {
@@ -251,13 +258,18 @@ impl NativePlan for VzPlan {
     }
 
     fn caps(&self) -> CapSet {
-        caps(
+        let mut active = caps(
             !self.is_efi(),
             self.is_efi(),
             self.vsock,
             self.seed.is_some(),
             self.pause,
-        )
+        );
+        if self.nested {
+            active.remove(&Cap::NestedOff);
+            active.insert(Cap::Nested);
+        }
+        active
     }
 }
 
@@ -296,16 +308,17 @@ impl Lower for VzLower {
     }
 
     fn declared(facts: &PlatformFacts<VzFacts>) -> CapReport {
-        let mut report = CapReport::new(
-            caps(
-                facts.native.direct_kernel.unwrap_or(true),
-                facts.native.efi,
-                facts.native.vsock,
-                facts.native.seed,
-                facts.native.pause,
-            ),
-            facts.limits,
+        let mut available = caps(
+            facts.native.direct_kernel.unwrap_or(true),
+            facts.native.efi,
+            facts.native.vsock,
+            facts.native.seed,
+            facts.native.pause,
         );
+        if facts.native.nested {
+            available.insert(Cap::Nested);
+        }
+        let mut report = CapReport::new(available, facts.limits);
         if facts.native.direct_kernel == Some(false) && !facts.native.efi {
             report.blocked.push(Unavailability::MissingProgram(
                 "the VZ helper lacks EFI and the bundle has no kernel and initrd".into(),
@@ -360,6 +373,7 @@ impl Lower for VzLower {
             seed: spec.seed,
             vsock: limits.vsock,
             pause: limits.pause,
+            nested: spec.nested,
             vcpus: spec.vcpus,
             memory: spec.memory,
             nic: spec
