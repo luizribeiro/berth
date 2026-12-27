@@ -237,6 +237,18 @@ impl Definition {
         row.ok_or_else(|| internal(format!("the disk {name} has no volume")))
     }
 
+    /// The spec may leave the size to an image that is gone by the time the VM is copied.
+    pub fn space_for_copy(&self) -> Result<BTreeMap<Name, GiB>, Problem> {
+        let mut room = BTreeMap::<Name, GiB>::new();
+        for (name, disk) in &self.spec.disks {
+            let size = self.disk(name)?.size;
+            let size = size.ok_or_else(|| internal(format!("the disk {name} has no size")))?;
+            let wanted = room.entry(disk.storage.clone()).or_default();
+            *wanted = wanted.saturating_add(size);
+        }
+        Ok(room)
+    }
+
     /// Makes the volumes that are new, and the others as large as they have to be.
     fn volume_ops(&self, vm: VmId, new: &[OwnVolume]) -> Result<Vec<VolumeOp>, Problem> {
         let is_new = |id: VolumeId| new.iter().any(|own| own.id == id);

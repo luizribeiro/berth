@@ -919,6 +919,35 @@ async fn a_clone_has_the_disks_and_nothing_that_identifies_the_guest() {
 }
 
 #[tokio::test]
+async fn a_clone_needs_room_in_each_pool_for_the_disks_at_their_known_size() {
+    let world = World::new();
+    let node = world.boot().await;
+    world.storage.add_pool("shed").await;
+    let image = format!("sha256:{}", world.storage.add_image("system", 3));
+    let disks = json!({
+        "root": { "source": { "image": image }, "storage": "shed" },
+        "data": { "source": "blank", "size": 1, "storage": "shed" },
+        "other": { "source": "blank", "size": 1 },
+    });
+    let source = node.create("web", json!({ "disks": disks })).await;
+    let vm = id(&source);
+    node.power(vm, PowerVerb::Stop).await;
+    world.storage.forget_images();
+
+    *world.host.free_per_pool.lock().unwrap() = Some(GiB(3));
+    let refused = node.try_clone(vm, node.a_clone("copy")).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::NoCapacity);
+    assert_eq!(
+        refused.detail,
+        "3 GiB are free in the storage pool shed, and 4 are needed"
+    );
+
+    *world.host.free_per_pool.lock().unwrap() = Some(GiB(4));
+    let copy = node.try_clone(vm, node.a_clone("copy")).await.unwrap();
+    assert_eq!(copy.spec.disks[&name("root")].size, None);
+}
+
+#[tokio::test]
 async fn a_clone_does_not_ask_for_the_image_of_the_original() {
     let world = World::new();
     let node = world.boot().await;

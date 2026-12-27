@@ -38,7 +38,7 @@ use berth_host::{
 use berth_hostfx::{Bundle, Paths, UnitKind, prepare_user, read_start};
 use berth_privd_proto::{
     ActiveState, AdmitImage, CoreRequest, HostMode, HostReply, HostRequest, HostResult, PoolId,
-    StorageRequest, UnitVerb, VolumeOp,
+    StorageRequest, UnitVerb, VolumeOp, VolumeReply,
 };
 use berth_service::{
     Admission, Backend, BoxRead, Clock, Deps, FleetService, GuestRefusals, ImageContent,
@@ -107,6 +107,7 @@ pub struct TestHost {
     /// The runtime of another version of berth.
     update: Mutex<Option<RuntimeId>>,
     lacks: Mutex<CapSet>,
+    pub free_per_pool: Mutex<Option<GiB>>,
     /// Whether a VM starts with the host, each time that somebody said so, for a host on which VMs
     /// can: the units of a user, which it has otherwise, do not survive a reboot.
     autostarts: Mutex<Option<Vec<(VmId, bool)>>>,
@@ -331,6 +332,11 @@ impl HostEffects for TestHost {
                 facts.kernel.push_str(&format!(" without={cap}"));
             }
         }
+        if let HostReply::Volume(VolumeReply::Usage { free, .. }) = &mut reply
+            && let Some(size) = *self.free_per_pool.lock().unwrap()
+        {
+            *free = size.checked_bytes().unwrap();
+        }
         if let HostReply::Exit(Some(exit)) = &mut reply {
             exit.at = exit
                 .at
@@ -429,6 +435,7 @@ impl World {
             looks: AtomicU64::new(0),
             update: Mutex::default(),
             lacks: Mutex::default(),
+            free_per_pool: Mutex::default(),
             autostarts: Mutex::default(),
             guest_agent: Mutex::default(),
             ends_later: AtomicU64::default(),

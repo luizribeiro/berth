@@ -821,7 +821,7 @@ impl Node {
         if !over.is_empty() {
             return Err(Problem::unprocessable(over));
         }
-        if let Err(refusal) = self.check_storage(&definition.spec).await? {
+        if let Err(refusal) = self.check_pools(definition.space_for_copy()?).await? {
             return Err(Problem::new(ProblemCode::NoCapacity, refusal.reason));
         }
         let part = self.part_of(&mut definition, &levels).await?;
