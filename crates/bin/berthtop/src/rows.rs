@@ -449,7 +449,7 @@ impl Table {
     }
     pub fn header(&self, title: &str, sort: Option<Sort>) -> Line {
         let mut l = Line::default();
-        l.pad(1).bold(TEXT, "▎").pad(1);
+        l.pad(3);
         for &(c, w) in &self.columns {
             let sorted = matches!(
                 (c, sort),
