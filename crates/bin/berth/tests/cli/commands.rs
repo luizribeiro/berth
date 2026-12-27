@@ -331,33 +331,39 @@ async fn switching_backend_does_not_report_a_pending_change_as_complete() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn switching_backend_honors_the_timeout_without_retrying_an_unanswered_patch() {
-    let node = Node::start(|seen| match seen.op.id {
-        "vm.get" => ok(&stopped("qemu")),
-        "vm.patch" => Answer::NoReply,
-        _ => everything(seen),
-    });
-    let args = [
-        "--timeout",
-        "1s",
-        "-o",
-        "json",
-        "vm",
-        "switch-backend",
-        "web",
-        "--to",
-        "vz",
-        "--reset-efi",
-    ];
-    let result = tokio::time::timeout(std::time::Duration::from_secs(5), node.berth(&args))
-        .await
-        .expect("the switch ignored the requested timeout");
-    let error = String::from_utf8(result.stderr).unwrap();
-    assert_eq!(result.status.code(), Some(5), "{error}");
-    assert!(error.contains("outcome is unknown"), "{error}");
-    assert!(result.stdout.is_empty());
-    assert_eq!(node.seen().len(), 2);
-    assert_eq!(node.last("vm.patch").headers["if-match"], "\"v7\"");
+async fn vm_changes_honor_the_timeout_without_retrying_unanswered_writes() {
+    async fn unanswered(command: &[&str]) -> Node {
+        let node = Node::start(|seen| match seen.op.id {
+            "vm.get" => ok(&stopped("qemu")),
+            "vm.patch" | "vm.rename" => Answer::NoReply,
+            _ => everything(seen),
+        });
+        let args = [&["--timeout", "1s", "-o", "json", "vm"][..], command].concat();
+        let result = tokio::time::timeout(std::time::Duration::from_secs(5), node.berth(&args))
+            .await
+            .unwrap_or_else(|_| panic!("{command:?} ignored the requested timeout"));
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(result.status.code(), Some(5), "{command:?}: {error}");
+        assert!(error.contains("outcome is unknown"), "{error}");
+        assert!(result.stdout.is_empty());
+        node
+    }
+
+    let (switch, set, rename) = tokio::join!(
+        unanswered(&["switch-backend", "web", "--to", "vz", "--reset-efi"]),
+        unanswered(&["set", "web", "--cpus", "4"]),
+        unanswered(&["rename", "web", "shop"]),
+    );
+    for node in [switch, set] {
+        let calls = node.seen();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].op.id, "vm.get");
+        assert_eq!(calls[1].op.id, "vm.patch");
+        assert_eq!(calls[1].headers["if-match"], "\"v7\"");
+    }
+    let calls = rename.seen();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].op.id, "vm.rename");
 }
 
 #[tokio::test(flavor = "multi_thread")]

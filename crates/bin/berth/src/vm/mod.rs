@@ -382,7 +382,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             let query = ProjectQuery {
                 project: which.project.clone(),
             };
-            let client = app.client().await?;
+            let client = reconfiguration_client(app, &app.client().await?);
             let vm = client.call(&ops::VM_RENAME, which.path(), query, RenameVm { name });
             print(app, &vm.await?)
         }
@@ -412,6 +412,12 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
     }
 }
 
+// The node can spend the full 30-second RPC default waiting for reconfiguration
+// before it sends a reply with the operation still pending.
+fn reconfiguration_client(app: &App, client: &Client) -> Client {
+    client.within(app.patience(Duration::ZERO))
+}
+
 const EFI_WARNING: &str = "Switching with --reset-efi replaces EFI variables and boot entries. Verify the guest has a fallback bootloader at EFI/BOOT/BOOTAA64.EFI.";
 
 async fn switch_backend(
@@ -429,10 +435,8 @@ async fn switch_backend(
     let client = app.client().await?;
     let current = which.get(&client).await?;
     // Consent to replace the EFI store applies only to this VM at this version.
-    // A pending switch can take the full 30-second RPC default just to reach its reply.
-    let writer = client
-        .if_match(&current.metadata.resource_version)?
-        .within(app.patience(Duration::ZERO));
+    let writer =
+        reconfiguration_client(app, &client).if_match(&current.metadata.resource_version)?;
     let path = VmPath {
         vm: VmRef::Id(current.metadata.id.parse()?),
     };

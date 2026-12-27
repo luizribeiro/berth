@@ -245,6 +245,7 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
         project: which.project.clone(),
     };
     let images = options.parts.images(&client, &current).await?;
+    let patches = super::reconfiguration_client(app, &client);
     let mut tries = 1;
     let applied = loop {
         let mut patch = patch.clone();
@@ -263,7 +264,7 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
             spec: respecs.then_some(patch),
         };
         let query = options.write.query(which.project.clone());
-        let writer = client.if_match(&current.metadata.resource_version)?;
+        let writer = patches.if_match(&current.metadata.resource_version)?;
         let applied = writer.call(&ops::VM_PATCH, which.path(), query, body);
         match applied.await {
             // The options say what to change and not from what, so they mean the same for the VM
