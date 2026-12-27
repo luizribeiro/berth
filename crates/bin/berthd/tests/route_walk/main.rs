@@ -25,7 +25,7 @@ use berth_auth::{
     Privilege, RequestTarget, SignerId, TargetKind,
 };
 use berth_fleet_core::Admitted;
-use berth_service::{FleetService as _, testing::key};
+use berth_service::{Clock as _, FleetService as _, SystemClock, testing::key};
 use berth_transport::PeerIdentity;
 use berth_types::{DeviceId, UnixMillis, VmId};
 use http::StatusCode;
@@ -187,10 +187,10 @@ const FORGED: [Forged; 16] = [
 
 #[tokio::test(flavor = "multi_thread")]
 async fn nobody_gets_in_with_a_bad_proof() {
+    let before_start = SystemClock::default().now();
     let world = World::new().await;
     let web = world.vm("web").await;
     let admin = Caller::Admin.signer().unwrap();
-    let old = world.deps.clock.now();
     let mut by_root = FORGED[1..].iter().cycle();
     for spec in OPS.iter().filter(|spec| asks_who(spec)) {
         let by_root = *by_root.next().unwrap();
@@ -228,7 +228,7 @@ async fn nobody_gets_in_with_a_bad_proof() {
                     proof.iat = UnixMillis(proof.iat.0 + 120_000);
                     proof.exp = UnixMillis(proof.exp.0 + 120_000);
                 }
-                Forged::BeforeTheStart => proof.iat = UnixMillis(old.0 - 5_000),
+                Forged::BeforeTheStart => proof.iat = UnixMillis(before_start.0 - 1),
                 Forged::UnknownDevice => {
                     key = berth_service::testing::key(NOBODY);
                     let id = DeviceId::from_digest(&berth_auth::Signer::public(&key).digest());
