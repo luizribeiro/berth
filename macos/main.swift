@@ -13,11 +13,21 @@ private func fail(_ text: String) -> Never {
 private let mib: UInt64 = 1024 * 1024
 private typealias Config = VZVirtualMachineConfiguration
 
+private func nestedSupported() -> Bool {
+    #if BERTH_VZ_NESTED
+    if #available(macOS 15, *) {
+        return VZGenericPlatformConfiguration.isNestedVirtualizationSupported
+    }
+    #endif
+    return false
+}
+
 private struct Limits: Encodable {
     let efi = true
     let vsock = true
     let seed = true
     let pause = true
+    let nested = nestedSupported()
     let minVcpus = Config.minimumAllowedCPUCount
     let maxVcpus = Config.maximumAllowedCPUCount
     let minMemoryMiB = Config.minimumAllowedMemorySize / mib
@@ -115,6 +125,7 @@ private func machine(_ arguments: ArraySlice<String>, parent: pid_t) throws -> M
     var args = arguments.makeIterator()
     var options: [String: String] = [:]
     var requireIdentity = false
+    var nested = false
     var disks: [VZVirtioBlockDeviceConfiguration] = []
     func next(_ key: String) -> String {
         guard let value = args.next(), !value.isEmpty else { fail("missing value for \(key)") }
@@ -122,6 +133,9 @@ private func machine(_ arguments: ArraySlice<String>, parent: pid_t) throws -> M
     }
     while let key = args.next() {
         switch key {
+        case "--nested":
+            guard !nested else { fail("duplicate \(key)") }
+            nested = true
         case "--require-machine-id":
             guard !requireIdentity else { fail("duplicate \(key)") }
             requireIdentity = true
@@ -155,6 +169,9 @@ private func machine(_ arguments: ArraySlice<String>, parent: pid_t) throws -> M
     guard parent > 1, pid_t(required("--parent-pid")) == parent, getppid() == parent
     else { fail("missing or incorrect runner PID") }
     let limits = Limits()
+    guard !nested || limits.nested else {
+        fail("nested virtualization requires a macOS 15 SDK build and support from this Mac")
+    }
     guard let cpus = Int(required("--vcpus")), (limits.minVcpus...limits.maxVcpus).contains(cpus)
     else { fail("vCPUs must be in \(limits.minVcpus)...\(limits.maxVcpus)") }
     guard let memory = UInt64(required("--memory-mib")),
@@ -206,6 +223,12 @@ private func machine(_ arguments: ArraySlice<String>, parent: pid_t) throws -> M
         fail("--network-fd requires --mac")
     }
     let platform = VZGenericPlatformConfiguration()
+    #if BERTH_VZ_NESTED
+    if #available(macOS 15, *), nested {
+        platform.isNestedVirtualizationEnabled = true
+        guard platform.isNestedVirtualizationEnabled else { fail("cannot enable nested virtualization") }
+    }
+    #endif
     let lock = try lockIdentity(required("--machine-id"), requireExisting: requireIdentity, platform: platform)
     config.platform = platform
     try config.validate()
