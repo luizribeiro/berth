@@ -274,6 +274,55 @@ berth fleet settings --project lab --node-vms 10
 VMs that are off count as well. `berth settings show --project lab` lists every limit and who
 set it.
 
+## Local snapshots
+
+Before experimenting inside a guest, shut it down cleanly and save a named
+copy of its disks and EFI variables on the same node. RAM stays out of the
+snapshot. Check for `storage.snapshot` on each pool the VM uses.
+
+```sh
+berth storage capabilities
+berth vm stop web
+berth vm set web --autostart off
+berth vm snapshot create web before-upgrade
+berth vm snapshot list web
+berth vm start web
+```
+
+To go back, stop the guest again. **Restoring discards current disk and
+EFI changes** and keeps the saved copy available for another restore.
+Take another snapshot first if you might need the current contents.
+
+```sh
+berth vm stop web
+berth vm snapshot restore web before-upgrade --yes
+berth vm start web
+```
+
+Restoration keeps the VM's identity, permissions and current configuration.
+It changes the guest generation ID where supported. Keep the original
+backend, virtual hardware, disk layout, sizes and backing images available.
+Changes to them may prevent a restore. An incomplete snapshot cannot be
+restored. Retry deletion to remove any partial copies.
+
+Use a stopped, unmanaged VM with autostart disabled, VM-owned disks and
+no automatic deletion. Child VMs cannot use snapshots. If the VM has
+pending changes or has never started, start and stop it once first.
+
+Each snapshot counts its full virtual disk size
+against the project's disk quota, even when the filesystem shares blocks.
+A VM can have up to 32 local snapshots. Stop it and run
+`berth vm snapshot delete web before-upgrade --yes` to remove one.
+Remove all local snapshots before moving or deleting the VM.
+
+Snapshots share storage with the originals and receive no additional
+encryption. Keep an encrypted backup on a separate disk for recovery
+from storage failure.
+
+Plan upgrades with a separate backup. Older daemons cannot read the new
+snapshot records. Even after all snapshots are deleted, their operation
+history uses the new format until Berth prunes those entries.
+
 ## Backups
 
 A disk that breaks takes the VMs on it along. `berth vm backup` puts an encrypted copy of a VM into a
@@ -567,7 +616,7 @@ To reach another VM on the same Linux machine, use `--reach all` and a port
 forwarded on the machine's network address, such as
 `--forward 192.0.2.10:8080:80`. Everybody on that network can reach the port.
 
-Automatic backups, backups while a guest runs, snapshots, graphical consoles,
+Automatic backups, backups while a guest runs, graphical consoles,
 device passthrough and the web UI are still pending. Live migration is
 experimental. The [macOS backend](macos/README.md#scope) has a smaller
 feature set.
