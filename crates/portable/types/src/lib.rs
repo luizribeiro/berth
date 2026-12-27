@@ -40,3 +40,30 @@ pub use settings::{
     VmLimits,
 };
 pub use units::{Epoch, Generation, GiB, MiB, Millis, UnixMillis, time_text};
+
+pub fn all_zero(bytes: &[u8]) -> bool {
+    static ZERO_PAGE: [u8; 4096] = [0; 4096];
+    bytes
+        .chunks(ZERO_PAGE.len())
+        .all(|chunk| chunk == &ZERO_PAGE[..chunk.len()])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::all_zero;
+
+    #[test]
+    fn all_zero_handles_small_slices_and_page_boundaries() {
+        assert!(all_zero(&[]));
+        assert!(all_zero(&[0; 7]));
+        assert!(!all_zero(&[0, 1, 0]));
+
+        let mut bytes = [0; 2 * 4096 + 7];
+        assert!(all_zero(&bytes));
+        for offset in [4095, 4096, bytes.len() - 1] {
+            bytes[offset] = 1;
+            assert!(!all_zero(&bytes));
+            bytes[offset] = 0;
+        }
+    }
+}

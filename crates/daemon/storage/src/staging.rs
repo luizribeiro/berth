@@ -12,7 +12,7 @@ use std::{
 };
 
 use berth_api::{ImageState, Problem, ProblemCode};
-use berth_types::{GiB, Name, Sha256};
+use berth_types::{GiB, Name, Sha256, all_zero};
 use sha2::Digest as _;
 use tokio::{
     io::{AsyncSeekExt, AsyncWriteExt},
@@ -157,7 +157,7 @@ impl Staged {
     }
 
     pub async fn write_expanded_raw(&mut self, bytes: &[u8]) -> Result<(), Problem> {
-        let zero = bytes.iter().all(|&byte| byte == 0);
+        let zero = all_zero(bytes);
         self.append(bytes, false, zero).await
     }
 

@@ -13,7 +13,7 @@ use berth_privd_proto::{
     AdmitImage, HostMode, HostRefusal, HostReply, HostResult, LaunchResourceKind, MAX_SEED, PoolId,
     RefusalKind, RenderedLaunch, StorageRequest, VolumeFormat, VolumeOp, VolumeReply,
 };
-use berth_types::{GiB, ImageFormat, Incarnation, Name, Sha256, VmId, VolumeId};
+use berth_types::{GiB, ImageFormat, Incarnation, Name, Sha256, VmId, VolumeId, all_zero};
 use rustix::fs::{Mode, OFlags, SeekFrom};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::Digest as _;
@@ -1329,7 +1329,7 @@ fn write_sparse_blocks(target: &File, offset: u64, bytes: &[u8]) -> io::Result<(
     const BLOCK: usize = 64 << 10;
     let mut run = 0;
     for (index, block) in bytes.chunks(BLOCK).enumerate() {
-        if block.iter().all(|&byte| byte == 0) {
+        if all_zero(block) {
             let start = index * BLOCK;
             if run < start {
                 target.write_all_at(&bytes[run..start], offset + run as u64)?;
