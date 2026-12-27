@@ -42,7 +42,9 @@ test('docs include the current reference, search index, and exact OpenAPI docume
         readFileSync(new URL('openapi.json', output)).equals(api),
         'Built OpenAPI document differs from ' + schema + '. Check ROOST_SOURCE and rebuild.',
     )
-    const { paths } = JSON.parse(api)
+    const { paths, info } = JSON.parse(api)
+    const releases = readFileSync(new URL('releases/index.html', output), 'utf8')
+    assert.ok(releases.includes('<code>' + info.version + '</code>'))
     for (const [endpoint, command] of [
         ['/v1/vms/{vm}/move', 'vm/move'],
         ['/v1/vms/{vm}/pause', 'vm/pause'],
