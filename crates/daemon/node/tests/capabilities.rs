@@ -72,12 +72,23 @@ fn a_named_cpu() -> Value {
 
 #[tokio::test]
 async fn what_a_spec_asks_for_in_vain_is_refused_before_anything_is_made() {
-    let caps = [Cap::CpuModels, Cap::BootOrder, Cap::GuestShutdownEvent];
+    let caps = [
+        Cap::CpuModels,
+        Cap::BootOrder,
+        Cap::GuestShutdownEvent,
+        Cap::CloudInit,
+        Cap::PortForward,
+    ];
     let (world, node) = world_without(caps).await;
     let ordered = json!({ "disks": { "a": { "source": "blank", "size": 1, "bootOrder": 1 } } });
     let always = json!({ "runStrategy": "always" });
     for (spec, field) in [
         (a_named_cpu(), "cpu.model"),
+        (json!({"cloudInit":{}}), "cloudInit"),
+        (
+            json!({"nics":{"lan":{"forwards":{"ssh":{"guestPort":22}}}}}),
+            "nics.lan.forwards",
+        ),
         (ordered, "disks.a.bootOrder"),
         (json!({}), "runStrategy"),
         (

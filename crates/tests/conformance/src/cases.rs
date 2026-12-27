@@ -108,7 +108,7 @@ catalogue![
     boots_from_the_disk_that_the_spec_names [SerialConsole]
         on stranger_called_root shows [BootOrder],
     boots_from_the_disk_that_was_there_first [SerialConsole] on stranger_came_last,
-    guest_writes_only_where_it_may [SerialConsole] on with_and_without_writing shows [DiskOverlay],
+    guest_writes_only_where_it_may [SerialConsole] on with_and_without_writing shows [DiskOverlay, CloudInit],
     a_disk_grows_and_never_shrinks [SerialConsole, Reset, DiskGrow] on of_each shows [DiskGrow],
     guest_cannot_run_vms [SerialConsole, NestedOff] shows [NestedOff],
     guest_with_a_named_cpu_cannot_run_vms [SerialConsole, NestedOff] on named_cpu,

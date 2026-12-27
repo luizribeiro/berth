@@ -1295,7 +1295,9 @@
           "guest-channel.vsock",
           "lifecycle.readopt",
           "stop.cause.guest",
-          "stop.cause.panic"
+          "stop.cause.panic",
+          "boot.cloud-init",
+          "net.forward"
         ],
         "type": "string"
       },

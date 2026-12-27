@@ -163,6 +163,10 @@ caps! {
         "A guest panic is reported as such.",
         lacks "cannot tell a crash of a guest from a shutdown",
         instead Some("only the runStrategy always starts the VM again after one");
+    CloudInit => "boot.cloud-init" [], "The guest receives a read-only cloud-init seed.",
+        lacks "cannot attach a cloud-init seed", instead Some("choose a backend with boot.cloud-init or omit cloudInit");
+    PortForward => "net.forward" [], "The host can forward ports to the guest.",
+        lacks "cannot forward ports to the guest", instead Some("choose a backend with net.forward or remove the forwards");
 }
 
 #[cfg(test)]

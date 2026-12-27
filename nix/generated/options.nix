@@ -157,6 +157,8 @@ let
       "lifecycle.readopt"
       "stop.cause.guest"
       "stop.cause.panic"
+      "boot.cloud-init"
+      "net.forward"
     ];
     CapacityOverride = submodule {
       options = {

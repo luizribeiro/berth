@@ -72,6 +72,7 @@ impl Bench for FakeBench {
         (Cap::CpuWeight, NO_GUEST),
         (Cap::ReachInternet, NO_GUEST),
         (Cap::ReachLan, NO_GUEST),
+        (Cap::PortForward, NO_GUEST),
     ];
 
     fn facts() -> anyhow::Result<PlatformFacts<FakeFacts>> {

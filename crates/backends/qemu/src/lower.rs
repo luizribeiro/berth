@@ -167,6 +167,8 @@ impl NativePlan for QemuArgv {
         // A VM may claim only what its host has, and what it was made with. Once it runs, nobody can
         // ask it for any of these.
         let decided = [
+            Cap::CloudInit,
+            Cap::PortForward,
             Cap::BootOrder,
             Cap::CpuModels,
             Cap::CpuWeight,
@@ -191,7 +193,9 @@ impl NativePlan for QemuArgv {
 
 /// Only what this file does and a conformance case has shown. A capability that is not here is
 /// refused, which costs its user a sentence.
-const CAPS: [Cap; 23] = [
+const CAPS: [Cap; 25] = [
+    Cap::CloudInit,
+    Cap::PortForward,
     Cap::BootUefi,
     Cap::PersistentNvram,
     Cap::SerialConsole,

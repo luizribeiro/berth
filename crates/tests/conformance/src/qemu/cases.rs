@@ -70,7 +70,7 @@ pub fn catalogue() -> Vec<Case> {
         guest_has_a_network_before_its_host [],
         guest_has_the_same_address_without_a_network_of_its_host [],
         guest_finds_names_once_its_host_does [],
-        guest_reaches_only_what_its_vm_may [] shows [ReachInternet, ReachLan],
+        guest_reaches_only_what_its_vm_may [] shows [ReachInternet, ReachLan, PortForward],
         guest_reaches_no_more_when_its_host_changes [],
         guest_keeps_its_connections_when_the_way_is_back [],
         guest_reaches_the_internet_through_a_vpn_of_its_host [],

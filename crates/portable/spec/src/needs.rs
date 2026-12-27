@@ -36,8 +36,7 @@ impl CompleteSpec {
                 },
             disks,
             nics: _,
-            // A disk like any other to the backend.
-            cloud_init: _,
+            cloud_init,
             agent: AgentSpec { install: _ },
             run_strategy: _,
             // Without a power button, whoever stops the VM is asked to force it.
@@ -81,6 +80,9 @@ impl CompleteSpec {
             nested: self.nested(),
             firmware: *kind,
         });
+        if cloud_init.is_some() {
+            needs.ask(Cap::CloudInit, "cloudInit");
+        }
         needs.backend.clone_from(backend);
         needs.prefer_backend.clone_from(prefer_backend);
         for (name, disk) in disks {
@@ -115,10 +117,9 @@ impl CompleteSpec {
                 mac: _,
                 // Has a default, and is asked for with it.
                 reach: _,
-                // Carried by a process of berth's own.
-                forwards: _,
+                forwards,
             } = nic;
-            add_nic(&mut needs, name.as_str(), nic.reach());
+            add_nic(&mut needs, name.as_str(), nic.reach(), !forwards.is_empty());
         }
         match self.run_strategy() {
             // Without `GuestPanicEvent` a VM that crashed stays off, and its status says so. Without
@@ -156,7 +157,7 @@ impl ResolvedVmSpec {
             firmware,
             nvram: _,
             // Comes on top of every limit.
-            seed: _,
+            seed,
             disks,
             nics,
             has,
@@ -170,6 +171,9 @@ impl ResolvedVmSpec {
             nested: *nested,
             firmware: *firmware,
         });
+        if seed.is_some() {
+            needs.ask(Cap::CloudInit, "cloudInit");
+        }
         // Whether it is more than that follows from where the disks come from, which nobody sees here
         // any more. `has` knows it.
         if *firmware == FirmwareKind::Uefi {
@@ -197,9 +201,9 @@ impl ResolvedVmSpec {
             let ResolvedNic {
                 slot,
                 reach,
-                forwards: _,
+                forwards,
             } = nic;
-            add_nic(&mut needs, name_of(slot), *reach);
+            add_nic(&mut needs, name_of(slot), *reach, !forwards.is_empty());
         }
         needs.keep(has);
         needs
@@ -288,7 +292,10 @@ fn add_disk(needs: &mut Needs, name: &str, ordered: bool, is_overlay: bool) {
     }
 }
 
-fn add_nic(needs: &mut Needs, name: &str, reach: Reach) {
+fn add_nic(needs: &mut Needs, name: &str, reach: Reach, forwarded: bool) {
+    if forwarded {
+        needs.ask(Cap::PortForward, format!("nics.{name}.forwards"));
+    }
     needs.nics = needs.nics.saturating_add(1);
     needs.ask(Cap::StableMac, format!("nics.{name}"));
     let limit = match reach {
@@ -335,9 +342,10 @@ mod tests {
             "lan": { "forwards": { "ssh": { "guestPort": 22 } } }
         }))
         .unwrap();
-        let errors = crate::validate(&spec).unwrap_err();
-        assert!(errors.iter().any(|error| error.path == "cloudInit"));
-        assert!(errors.iter().any(|error| error.path == "nics.lan.forwards"));
+        crate::validate(&spec).unwrap();
+        let extra = CompleteSpec::built_in(spec).needs();
+        assert_eq!(extra.caps[&Cap::CloudInit], "cloudInit");
+        assert_eq!(extra.caps[&Cap::PortForward], "nics.lan.forwards");
     }
 
     #[test]
