@@ -1,0 +1,116 @@
+# VM power and sleep
+
+These are proposed semantics for the lifecycle across backends. The implementation
+column distinguishes the existing CLI, internal controls and future work. Check
+`berth node capabilities` and the VM's own running configuration before relying on
+a feature. A running VM can have an older plan than the current node offers.
+
+## Power operations
+
+| Intent | Outcome | Implementation |
+| --- | --- | --- |
+| Cold start | Boot the stopped VM from its disks with its pinned hardware, persistent EFI and current allowed settings. | `berth vm start` |
+| Graceful shutdown | Ask the guest to shut down, then force power off if the grace period expires. Inspect the last stop reason. | `berth vm stop`, configurable `--grace` |
+| Wait without forcing | Return a timeout if the guest refuses. Keep running and let the operator decide. | Proposed explicit policy. A grace period alone does not promise this. |
+| Power off | Terminate execution even if the guest is unresponsive. Warn that unsaved data can be lost. | `berth vm stop --force` |
+| Guest reboot | Let the guest OS shut down and boot inside the existing VM. Observe a new boot without applying pending hardware changes. | Guest action. Agent and backend support vary. |
+| Hardware reset | Reset immediately in the same VMM. RAM and outstanding writes can be lost. | `berth vm reset` requires `lifecycle.reset`. VZ lacks it. |
+| Restart or power cycle | Stop and start a fresh VMM, applying pending settings. A forced cycle skips graceful shutdown. | `berth vm restart`, optional `--grace` or `--force` |
+| Pause and resume | Stop vCPU execution and resume the same run. RAM, disks, ownership and capacity remain allocated. | `lifecycle.pause` in the proxy. No general CLI pair yet. |
+| Sleep and wake | The guest suspends its own devices and execution. Wake it through the appropriate emulated signal. | QEMU reports guest suspension. End-to-end guest wake is unverified. |
+| Guest hibernate | The OS writes memory to its own disk and powers off. The next compatible boot restores that image. | Guest-dependent. Preserve disk, firmware and hardware identity. |
+| Save and restore | Persist CPU, RAM and device state, close the VMM and release RAM. Restore against the exact coupled storage state. | Experimental investigation. A stopped disk snapshot cannot recover running applications. |
+| Discard saved state | Explicitly abandon unsaved work, then allow a cold boot. | Future destructive operation with separate authorization and audit. |
+| Freeze and thaw | Quiesce filesystems for a short backup window while the guest agent still runs. | Future guest cooperation with a bounded automatic thaw. |
+
+A guest reboot, hardware reset and VMM restart have different consequences for
+pending changes. A backend that lacks one should report that fact and explain
+the alternatives. Never substitute a reset or forced shutdown automatically for
+a request that promises to preserve RAM.
+
+## Saving when the guest sleeps
+
+Keep this policy off by default. A watcher can be an external client consuming
+events or a durable node policy. The launch command may exit while the proxy
+and guest keep running. A disconnected console, low CPU usage and lack of an
+agent heartbeat are all insufficient evidence of guest sleep.
+
+1. Observe a positive sleep event on the correct VM and run. Confirm that it
+   is still asleep. Guest suspend-to-idle may produce no VMM event. Use a
+   cooperating guest if no reliable platform signal exists. Treat guest
+   hibernation separately to avoid saving the same memory twice.
+2. Check support for saving **this configuration** and subsequently waking
+   it. Recheck nested virtualization, device attachments, CPU features,
+   capacity, limits and the requested wake sources. A stopped VMM cannot
+   deliver its own timer, network or input event.
+3. Reserve space and acquire an exclusive operation lock. Block competing
+   starts, migration, backup, snapshot restore, mutation and disk access.
+   Abort the save if a wake wins the race. Never let a guest request bypass
+   quota or force repeated unbounded saves.
+4. Save to private storage. Encrypt and authenticate RAM and device state.
+   Couple them to the exact disk generations, firmware, machine identity,
+   backend, CPU and ABI. Commit only after verification and durable writes.
+   On failure retain the original live instance whenever possible and report
+   its actual state.
+5. Close the old VMM and release RAM only after publication. Keep disk
+   ownership fenced. On interruption reconcile the journal with the owning
+   process before deciding which instance may run.
+6. On wake, restore paused, verify bindings and ownership, then resume.
+   Deliver a separate guest wake when required. If restoration fails, retain
+   the save and explain how to retry. Never silently cold boot. Prevent reuse
+   of an old save once execution can have changed the disk.
+
+[QEMU's control protocol](https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html)
+distinguishes guest sleep, disk hibernation and wake events. A wake operation
+depends on the machine's advertised support.
+[Apple's configuration check](https://developer.apple.com/documentation/virtualization/vzvirtualmachineconfiguration/validatesaverestoresupport%28%29)
+is separate from pause. [libvirt managed save](https://www.libvirt.org/manpages/virsh.html#managedsave)
+is a precedent for restoring on the next start.
+
+### Linux KVM experiment
+
+A standalone x86_64 test ran a Linux 6.18.67 initramfs on QEMU 11.1.2
+with q35, OVMF, one vCPU and 256 MiB. With S3 explicitly enabled, Linux
+entered deep sleep. QEMU emitted `SUSPEND`. The test wrote a local migration
+stream, terminated the original VMM and restored into a fresh process.
+The restored machine still reported `suspended`. After `system_wakeup`, the
+guest retained its boot ID and a random token kept in process memory.
+
+Berth's x86 machine pins `ICH9-LPC.disable_s3=1` and
+`ICH9-LPC.disable_s4=1`. In the control with S3 disabled, Linux offered only
+suspend-to-idle. A host pause, save, process replacement, restore and
+continue preserved the same markers. Neither run had network devices or a
+persistent root disk. Neither establishes safe support for an ordinary
+Berth VM. Do not change an existing VM's sleep hardware silently.
+
+## Backend evidence and open gates
+
+| Backend | In-memory test | Still to prove |
+| --- | --- | --- |
+| Linux QEMU/KVM x86_64 | `just conformance qemu pause` checks a silent guest during pause and delivery of queued input after resume. Other cases cover reset, quit and full-disk pauses. | Guest sleep followed by save, VMM exit, restore and wake through Berth. |
+| Linux QEMU/KVM ARM64 | ARM lowering tests and emulated boot tests only. | Repeat lifecycle tests on real ARM64 KVM. |
+| macOS QEMU/HVF | The proxy observed paused and running states and the Linux guest completed disk checks. | Repeat with queued input, controller restart and a running nested guest. |
+| macOS VZ | Eight pause cycles, queued input and shutdown while paused on Apple Silicon. Legacy plans reject pause. | The tested machine-state save failed with VZ error 11. Verify supported device sets and restoration separately. |
+
+## Cross-cutting acceptance tests
+
+- **Transitions** — Test repeated requests, stale VM versions, timeouts, races
+  with natural exit, canceled waits and interrupted operations. An acknowledged
+  request and observed completion are separate events.
+- **Faults** — Distinguish operator pause, guest sleep, disk full, other I/O
+  faults, guest panic, watchdog, VMM failure and host memory pressure. Retry a
+  disk-full pause only after space returns. Never undo a user pause on a timer.
+- **Recovery** — Reattach after a daemon restart, preserving paused state and
+  stop deadlines. Keep control loss visible as unknown. A missing heartbeat
+  cannot authorize a second owner. Verify stale event rejection after restart.
+- **Host lifecycle** — Exercise ordered autostart, deliberate manual stop,
+  graceful host shutdown, crashes, upgrades, logouts, host sleep and wake.
+  A per-user LaunchAgent depends on its user session. Test bounded restart
+  retries and a maintenance drain with no automatic restart on the old node.
+- **Storage and fleet** — Verify durable disks and EFI, single-owner fencing,
+  post-restore clocks, reconnecting console and agent, network policy, ports
+  and reservations. A saved image is pinned to a compatible runtime. Moving a
+  stopped disk does not imply that a saved VM can move between backends.
+- **Access** — Authorize and audit every transition. Treat saved memory as
+  secret material. Test explicit deletion protection, delegated rights, stale
+  credentials and operations requested by a guest itself.

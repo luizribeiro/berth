@@ -1,7 +1,7 @@
 { self, ... }:
 {
   flake.darwinModules.berth = import ./darwin/module.nix {
-    inherit (self.packages.aarch64-darwin) berth-node berth;
+    inherit (self.packages.aarch64-darwin) berth-node-dist berth-dist;
   };
 
   perSystem =

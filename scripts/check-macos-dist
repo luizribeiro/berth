@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Signature and virtualization checks need the actual host outside the Nix build sandbox.
+set -euo pipefail
+if [[ $# != 3 || $(/usr/bin/uname -sm) != 'Darwin arm64' ]]; then
+  echo 'Run on Apple Silicon with CLIENT_PACKAGE NODE_PACKAGE EXPECTED_VERSION' >&2
+  exit 2
+fi
+client=$1/bin/berth
+node=$2/bin
+version=$3
+for program in "$client" "$node"/{berthd,berth-vmm-proxy,berth-archive,berth-vz}; do
+  [[ -x "$program" ]] || { echo "Missing executable $program" >&2; exit 1; }
+  /usr/bin/codesign --verify --strict "$program"
+done
+for program in "$client" "$node/berthd"; do
+  actual=$("$program" --version)
+  [[ $actual == "${program##*/} $version" ]] || {
+    echo "$program reported $actual, expected version $version" >&2
+    exit 1
+  }
+done
+# The probe checks its own virtualization entitlement before reading the framework limits.
+/usr/bin/codesign -d --entitlements - "$node/berth-vz"
+"$node/berth-vz" probe | jq -e '
+  select(.efi == true
+      and ([.minVcpus, .maxVcpus, .minMemoryMiB, .maxMemoryMiB] | all(type == "number"))
+      and .minVcpus >= 1 and .maxVcpus >= .minVcpus
+      and .minMemoryMiB > 0 and .maxMemoryMiB >= .minMemoryMiB)
+'

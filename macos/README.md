@@ -164,9 +164,14 @@ to the user session. There is no system service or boot-time installation.
 
 Use trusted guests and one trusted local user. The VZ backend supports
 direct ARM64 Linux boot with the node's kernel and initramfs, EFI boot with
-a per-VM variable store, raw volumes and hvc0. Explicit boot order,
-cloud-init, image import, guest agent, port
-forwarding, nested virtualization, pause, reset, backups and VM transfers
-are unavailable.
+a per-VM variable store, raw volumes and hvc0. Check `berth node capabilities`
+for the enabled backends and their current limits. The
+[Mac test log](RC2.md) records which configurations have run on hardware.
+See the [NoCloud test](cloud-init.md) and [nested guest test](nested.md)
+for the exact guest prerequisites.
+
+In-memory pause and resume have been exercised through the proxy.
+See the [lifecycle checklist](../docs/vm-lifecycle.md) for the difference
+between pausing a VM and saving execution state to disk.
 Use restart for a fresh boot. Live migration remains experimental and is
 unavailable on VZ. macOS guests are deferred.

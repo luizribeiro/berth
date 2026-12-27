@@ -1,9 +1,10 @@
 # Berth on Apple Silicon with Nix
 
-The Darwin `berth-node` package builds `berthd`, `berth-vmm-proxy`,
+The Darwin `berth-node-dist` package builds `berthd`, `berth-vmm-proxy`,
 `berth-archive` and `berth-vz` from this checkout. Only `berth-vz` needs the
 virtualization entitlement. The build signs it ad hoc with `rcodesign`
-after stripping it. The client is the separate `berth` package.
+after stripping it. The client is the separate `berth-dist` package. The
+module defaults to both distribution builds.
 
 Keep the archive worker beside the proxy. The node still checks whether
 backup and restore are supported before using the worker.
@@ -16,22 +17,15 @@ commands assume the dependencies are cached locally. They leave services alone.
 
 ```sh
 nix build --offline --option builders '' --option post-build-hook '' \
-  --no-write-lock-file --dry-run .#berth-node
+  --no-write-lock-file --dry-run .#berth-dist .#berth-node-dist
 nix build --offline --option builders '' --option post-build-hook '' \
   --no-write-lock-file --no-link .#checks.aarch64-darwin.berth-darwin-module
-node=$(nix build --offline --option builders '' --option post-build-hook '' \
-  --no-write-lock-file --no-link --print-out-paths .#berth-node)
-(
-  set -e
-  for program in berthd berth-vmm-proxy berth-archive berth-vz; do
-    test -x "$node/bin/$program"
-    codesign --verify --strict "$node/bin/$program"
-  done
-)
-codesign -d --entitlements - "$node/bin/berth-vz"
-"$node/bin/berth-vz" probe
+NIXFLAGS='--offline --option builders "" --option post-build-hook ""' just dist-check
 ```
 
+The distribution check scans both packages for public relay addresses and
+test-only controls. On the Mac it also checks the versions and signatures
+and runs the VZ probe using `jq` from the development shell.
 Expect `com.apple.security.virtualization` to be true and the probe to
 report CPU and memory limits. The module check tests the command line and
 generated bundles with disposable fixture paths. It also rejects incomplete
