@@ -25,7 +25,7 @@ use roost_types::{Arch, BackupId, Blake3, GiB, HowTaken, Millis, Name, StorageCa
 use crate::{
     Node,
     admission::{IdState, NewVm, STALE_ID},
-    asked_by,
+    asked_by, conflict,
     definition::graceful,
     internal,
     operations::{Change, locked},
@@ -36,10 +36,6 @@ use crate::{
 
 /// How often to look at most when a VM changes each time before its backup begins.
 const ATTEMPTS: u32 = 5;
-
-fn conflict(detail: impl Into<String>) -> Problem {
-    Problem::new(ProblemCode::Conflict, detail)
-}
 
 fn mac_archive(backends: &[Backend], helpers: bool) -> Result<bool, Problem> {
     if !super::platform::lacks_archive(backends) {

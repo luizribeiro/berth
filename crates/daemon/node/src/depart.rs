@@ -16,7 +16,7 @@ use roost_store::{Expect, StoreError, Tx};
 use roost_types::{Blake3, Millis, NodeId, OperationId, VmId};
 
 use crate::{
-    Handle, Node,
+    Handle, Node, conflict,
     moving::{is_arrival, portable},
     operations::{event, no_vm},
     reconfigure::version,
@@ -25,10 +25,6 @@ use crate::{
 
 pub const REASON: &str = "move";
 const KEEP: Millis = Millis(7 * 24 * 60 * 60 * 1_000);
-
-fn conflict(detail: &str) -> Problem {
-    Problem::new(ProblemCode::Conflict, detail)
-}
 
 fn restrictions(
     tx: &Tx<'_>,

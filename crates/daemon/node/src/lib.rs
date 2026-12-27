@@ -155,6 +155,10 @@ impl Node {
     }
 }
 
+fn conflict(detail: impl Into<String>) -> Problem {
+    Problem::new(ProblemCode::Conflict, detail)
+}
+
 fn internal(what: impl Into<String>) -> Problem {
     Problem::new(ProblemCode::Internal, what)
 }

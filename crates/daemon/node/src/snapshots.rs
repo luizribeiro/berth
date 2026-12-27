@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Node,
     backups::how_left,
+    conflict,
     operations::{Change, locked},
     reconfigure::version,
     records::{Before, DiskRow, Inherited, Made, VmRow},
@@ -29,10 +30,6 @@ pub struct Snapshot {
     identity: GuestIdentity,
     disks: BTreeMap<Name, DiskRow>,
     nvram: Option<VolumeId>,
-}
-
-fn conflict(detail: &str) -> Problem {
-    Problem::new(ProblemCode::Conflict, detail)
 }
 
 fn missing() -> Problem {

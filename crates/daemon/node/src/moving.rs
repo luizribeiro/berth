@@ -32,6 +32,7 @@ use serde_json::Value;
 use crate::{
     Handle, Node,
     backups::how_left,
+    conflict,
     definition::no_capacity,
     internal,
     limits::PartOf,
@@ -43,10 +44,6 @@ use crate::{
         holding_of, recorded_hash,
     },
 };
-
-fn conflict(reason: impl Into<String>) -> Problem {
-    Problem::new(ProblemCode::Conflict, reason)
-}
 
 // The old digest key and the evidence for the original create stay on the original node.
 #[derive(Serialize, Deserialize)]

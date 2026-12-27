@@ -10,15 +10,11 @@ use roost_store::{StoreError, Versioned};
 use roost_types::Generation;
 
 use crate::{
-    Node,
+    Node, conflict,
     definition::unprocessable,
     operations::locked,
     reconfigure::{check_manager, version},
 };
-
-fn conflict(detail: &str) -> Problem {
-    Problem::new(ProblemCode::Conflict, detail)
-}
 
 pub fn portable_efi(spec: &roost_spec::CompleteSpec) -> Result<(), Problem> {
     if !spec.portable_arm64() || spec.firmware.kind != FirmwareKind::Uefi {
