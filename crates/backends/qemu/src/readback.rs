@@ -199,7 +199,7 @@ impl Seen {
         let others = machine.filter(|option| !own.iter().any(|own| option.starts_with(own)));
         if !others
             .map(String::as_str)
-            .eq(machine_options(arch).iter().copied())
+            .eq(machine_options(arch, accel).iter().copied())
         {
             return Err(error("other options of the machine"));
         }

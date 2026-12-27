@@ -381,6 +381,7 @@ fn hvf_uses_only_inherited_files_and_a_virtio_console() {
     assert!(plan.net.is_none() && plan.sidecars.is_empty());
     for (from, to) in [
         ("hvf", "tcg"),
+        ("gic-version=3", "gic-version=3,dump-guest-core=off"),
         ("console.0", "console.1"),
         ("virtconsole", "serial"),
         ("memory-backend-ram", "memory-backend-memfd"),
@@ -397,14 +398,13 @@ fn hvf_uses_only_inherited_files_and_a_virtio_console() {
     .unwrap()
     .unwrap();
     spec.seed = Some(volume(3));
-    assert!(
-        props::audit::<QemuHvfLower>(&LowerInput {
-            facts: &facts,
-            spec: &spec,
-        })
-        .unwrap()
-        .is_none()
-    );
+    let seed = props::audit::<QemuHvfLower>(&LowerInput {
+        facts: &facts,
+        spec: &spec,
+    })
+    .unwrap()
+    .unwrap();
+    assert!(render(&seed).contains("berth-seed"));
 }
 
 #[test]
