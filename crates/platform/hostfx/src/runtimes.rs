@@ -92,16 +92,16 @@ fn read_launch_at(path: &Path) -> Result<Option<RenderedLaunch>, HostError> {
 pub(crate) fn pin(paths: &Paths, bundle: &Bundle) -> Result<(), HostError> {
     let id = bundle.id();
     files::make_dir(&paths.runtimes(), 0o755)?;
-    if bundle.source().starts_with(STORE) {
-        add_gc_root(paths, bundle)?;
+    if let Some(package) = store_package(bundle.source()) {
+        add_gc_root(paths, &id, &package)?;
     }
     files::write_if_changed(&paths.runtime_file(&id), bundle.text().as_bytes(), 0o644)?;
     Ok(())
 }
 
-/// The bundle is a store path of its own that refers to every program in it.
-fn add_gc_root(paths: &Paths, bundle: &Bundle) -> Result<(), HostError> {
-    let root = paths.gc_root(&bundle.id());
+/// The output containing the bundle refers to every program in it.
+fn add_gc_root(paths: &Paths, runtime: &RuntimeId, package: &Path) -> Result<(), HostError> {
+    let root = paths.gc_root(runtime);
     if root.read_link().is_ok_and(|target| target.exists()) {
         return Ok(());
     }
@@ -110,10 +110,16 @@ fn add_gc_root(paths: &Paths, bundle: &Bundle) -> Result<(), HostError> {
             if let Some(directory) = root.parent() {
                 std::fs::create_dir_all(directory).context("creating", directory.display())?;
             }
-            files::link_atomic(bundle.source(), &root)
+            files::link_atomic(package, &root)
         }
-        HostMode::User => add_user_root(bundle.source(), &root),
+        HostMode::User => add_user_root(package, &root),
     }
+}
+
+fn store_package(path: &Path) -> Option<PathBuf> {
+    let store = Path::new(STORE);
+    let inside = path.strip_prefix(store).ok()?;
+    Some(store.join(inside.components().next()?))
 }
 
 /// Only the Nix daemon may write to its own directory of roots, so it is asked to.
@@ -139,19 +145,27 @@ fn add_user_root(target: &Path, root: &Path) -> Result<(), HostError> {
 pub fn keep_programs(paths: &Paths, bundle: &Bundle, programs: &Path) -> Result<(), HostError> {
     let directory = paths.program_roots();
     files::make_dir(&directory, 0o700)?;
-    for (name, path) in [("bundle", bundle.source()), ("programs", programs)] {
+    let [bundle_root, programs_root] = PROGRAM_ROOTS;
+    for (name, path) in [(bundle_root, bundle.source()), (programs_root, programs)] {
         let root = directory.join(name);
-        let Ok(inside) = path.strip_prefix(STORE) else {
+        let Some(package) = store_package(path) else {
             files::remove_file(&root)?;
             continue;
         };
-        let package: PathBuf = Path::new(STORE)
-            .components()
-            .chain(inside.components().take(1))
-            .collect();
         if root.read_link().ok().as_ref() != Some(&package) {
             add_user_root(&package, &root)?;
         }
+    }
+    Ok(())
+}
+
+const PROGRAM_ROOTS: [&str; 2] = ["bundle", "programs"];
+
+#[cfg(target_os = "macos")]
+pub(crate) fn forget_programs(paths: &Paths) -> Result<(), HostError> {
+    let directory = paths.program_roots();
+    for name in PROGRAM_ROOTS {
+        files::remove_file(&directory.join(name))?;
     }
     Ok(())
 }
@@ -210,6 +224,18 @@ pub(crate) fn generations(paths: &Paths, vm: &VmId) -> Result<Vec<Generation>, H
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gc_roots_name_the_store_output_containing_a_bundle() {
+        let output = Path::new("/nix/store/aaaaaaaa-node");
+        assert_eq!(store_package(output), Some(output.to_owned()));
+        assert_eq!(
+            store_package(&output.join("libexec/berth/bundle.toml")),
+            Some(output.to_owned())
+        );
+        assert_eq!(store_package(Path::new("/nix/store")), None);
+        assert_eq!(store_package(Path::new("/opt/berth/bundle.toml")), None);
+    }
 
     #[test]
     fn nix_is_found_where_one_user_installed_it_alone() {

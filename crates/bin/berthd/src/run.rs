@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, convert::Infallible, path::Path, sync::Arc};
+use std::{collections::BTreeSet, convert::Infallible, sync::Arc};
 
 use anyhow::{Context, bail};
 use berth_auth::Signer as _;
@@ -130,14 +130,14 @@ fn host(paths: &Paths, backends: &[Backend]) -> anyhow::Result<Arc<dyn HostEffec
         (HostMode::System, [Backend::Fake]) => bail!("the fake backend is only for user mode"),
         (HostMode::System, _) => Arc::new(PrivdClient::new(paths)),
         (HostMode::User, _) => {
-            let bundle = std::env::var_os("BERTH_BUNDLE").context("BERTH_BUNDLE is not set")?;
-            let bundle = Bundle::load(Path::new(&bundle))?;
             #[cfg(target_os = "macos")]
             {
-                Arc::new(UserEffects::vz(paths, bundle)?)
+                Arc::new(UserEffects::vz(paths, Bundle::for_macos_daemon()?)?)
             }
             #[cfg(not(target_os = "macos"))]
             {
+                let bundle = std::env::var_os("BERTH_BUNDLE").context("BERTH_BUNDLE is not set")?;
+                let bundle = Bundle::load(std::path::Path::new(&bundle))?;
                 let units = Systemctl {
                     user: true,
                     bin: bundle.systemctl()?.to_owned(),

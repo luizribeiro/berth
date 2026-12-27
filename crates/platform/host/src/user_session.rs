@@ -89,7 +89,6 @@ pub fn main(args: UserArgs) -> anyhow::Result<()> {
 #[cfg(target_os = "macos")]
 fn darwin(paths: Paths, command: UserCommand) -> anyhow::Result<()> {
     use berth_hostfx::{BackendSelection, Bundle, Launchd, prepare_user};
-    use std::path::PathBuf;
     enum Action {
         Up(BackendSelection),
         Down { stop_vms: bool },
@@ -136,15 +135,13 @@ fn darwin(paths: Paths, command: UserCommand) -> anyhow::Result<()> {
         }
     };
     connect()?;
-    let bundle = || {
-        let file =
-            std::env::var_os("BERTH_BUNDLE").context("set BERTH_BUNDLE to a macOS runtime file")?;
-        Ok::<_, anyhow::Error>(Bundle::load(&PathBuf::from(file))?)
-    };
     let message = match action {
         Action::Up(backend) => {
-            let runtime = bundle()?;
-            let started = units.start_node(&std::env::current_exe()?, &runtime, &backend)?;
+            let runtime = Bundle::for_macos_daemon()?;
+            let daemon = std::env::current_exe()
+                .and_then(|path| path.canonicalize())
+                .context("finding the running daemon")?;
+            let started = units.start_node(&daemon, &runtime, &backend)?;
             if let Err(error) = wait_until(ANSWER, || {
                 Ok(connect()?.is_some_and(|stream| ask(stream, ANSWER).is_ok()))
             }) {
@@ -164,7 +161,7 @@ fn darwin(paths: Paths, command: UserCommand) -> anyhow::Result<()> {
             )
         }
         Action::Down { stop_vms } => {
-            let runtime = stop_vms.then(bundle).transpose()?;
+            let runtime = stop_vms.then(Bundle::for_macos_daemon).transpose()?;
             units.stop_node()?;
             wait_until(ANSWER, || match UnixStream::connect(paths.api_socket()) {
                 Ok(_) => Ok(false),

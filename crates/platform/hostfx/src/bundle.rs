@@ -166,6 +166,42 @@ impl Vz {
 }
 
 impl Bundle {
+    #[cfg(target_os = "macos")]
+    pub fn for_macos_daemon() -> Result<Self, HostError> {
+        Self::load_macos_daemon(
+            std::env::var_os("BERTH_BUNDLE").as_deref().map(Path::new),
+            std::env::current_exe,
+        )
+    }
+
+    #[cfg(target_os = "macos")]
+    fn load_macos_daemon(
+        explicit: Option<&Path>,
+        executable: impl FnOnce() -> std::io::Result<PathBuf>,
+    ) -> Result<Self, HostError> {
+        if let Some(path) = explicit {
+            return Self::load(path);
+        }
+
+        let executable = executable()
+            .and_then(|path| path.canonicalize())
+            .context("finding", "the running daemon")?;
+        let package = executable
+            .parent()
+            .and_then(Path::parent)
+            .ok_or_else(|| HostError::Invalid("the daemon has no package directory".into()))?;
+        let path = package.join("libexec/berth/bundle.toml");
+        match Self::load(&path) {
+            Err(HostError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+                Err(HostError::Missing(format!(
+                    "the packaged runtime at {}; set BERTH_BUNDLE to a macOS runtime file",
+                    path.display()
+                )))
+            }
+            result => result,
+        }
+    }
+
     /// Every path must be absolute and exist.
     pub fn load(path: &Path) -> Result<Self, HostError> {
         let source = path.canonicalize().context("finding", path.display())?;
@@ -319,6 +355,37 @@ impl Bundle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_daemon_finds_the_bundle_beside_its_real_installation() {
+        let directory = tempfile::tempdir().unwrap();
+        let package = directory.path().join("node");
+        let daemon = package.join("bin/berthd");
+        let helper = std::env::current_exe().unwrap();
+        std::fs::create_dir_all(daemon.parent().unwrap()).unwrap();
+        std::fs::write(&daemon, "").unwrap();
+        let entry = directory.path().join("berthd");
+        std::os::unix::fs::symlink(&daemon, &entry).unwrap();
+        let discover = || Bundle::load_macos_daemon(None, || Ok(entry.clone()));
+        assert!(discover().unwrap_err().to_string().contains("BERTH_BUNDLE"));
+
+        let manifest = package.join("libexec/berth/bundle.toml");
+        std::fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+        std::fs::write(&manifest, format!("vz={helper:?}\nvmm-proxy={helper:?}\n")).unwrap();
+        let found = discover().unwrap();
+        assert_eq!(found.source(), manifest.canonicalize().unwrap());
+        let runtime = found.vz().unwrap();
+        runtime.check().unwrap();
+        assert!(runtime.direct_boot().is_err());
+        assert!(runtime.hvf().is_err());
+
+        let custom = directory.path().join("custom.toml");
+        let explicit = || Bundle::load_macos_daemon(Some(&custom), || panic!("explicit bundle"));
+        assert!(explicit().is_err());
+        std::fs::copy(&manifest, &custom).unwrap();
+        assert_eq!(explicit().unwrap().source(), custom.canonicalize().unwrap());
+    }
 
     #[cfg(target_os = "macos")]
     #[test]

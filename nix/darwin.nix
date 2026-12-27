@@ -28,6 +28,11 @@
             test -x "$out/bin/$program"
           done
           ln -s ${helper}/bin/berth-vz "$out/bin/berth-vz"
+          mkdir -p "$out/libexec/berth"
+          cat > "$out/libexec/berth/bundle.toml" <<EOF
+          vz = "${helper}/bin/berth-vz"
+          vmm-proxy = "$out/bin/berth-vmm-proxy"
+          EOF
         '';
         meta.mainProgram = "berthd";
       };

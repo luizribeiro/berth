@@ -1,4 +1,5 @@
 use std::{
+    fs::File,
     path::{Path, PathBuf},
     process::{Command, Output},
 };
@@ -8,7 +9,7 @@ use berth_types::{Blake3, MiB, VmId};
 
 use crate::{
     HostError, Paths, RawUnit, UnitKind, UnitManager, current_launch, darwin::helper_alive,
-    error::Context, files, runtime,
+    error::Context, files, keep_programs, runtime, runtimes::forget_programs,
 };
 
 mod archive;
@@ -155,6 +156,13 @@ impl Launchd {
         format!("{}/{}", self.domain, self.prefix)
     }
 
+    fn lock_node(&self) -> Result<File, HostError> {
+        let directory = self.paths.state();
+        let state = File::open(directory).context("opening", directory.display())?;
+        state.lock().context("locking", directory.display())?;
+        Ok(state)
+    }
+
     pub fn start_node(
         &self,
         daemon: &Path,
@@ -168,30 +176,35 @@ impl Launchd {
             runtime.hvf()?;
         }
         let (file, job) = self.plist(None, daemon, Some(bundle.source()), &order)?;
-        // A concurrent bootstrap must not overwrite the plist of the job that wins.
-        let state = std::fs::File::open(self.paths.state())
-            .context("opening", self.paths.state().display())?;
-        state
-            .lock()
-            .context("locking", self.paths.state().display())?;
+        // Registrations and their GC roots have to agree across concurrent up and down commands.
+        let _lock = self.lock_node()?;
+        let retain = || keep_programs(&self.paths, bundle, daemon);
         if self.node_state()?.is_some() {
             if files::read_text(&file)?.as_deref() != Some(job.as_str()) {
                 return Err(HostError::Busy(
                     "this launchd instance has different settings; run berthd user down before changing them".into(),
                 ));
             }
+            retain()?;
             return Ok(false);
         }
-        self.bootstrap(&file, &job)?;
+        if let Err(error) = retain().and_then(|()| self.bootstrap(&file, &job)) {
+            let _ = release_unloaded_programs(&self.paths, self.node_state());
+            return Err(error);
+        }
         Ok(true)
     }
 
     pub fn stop_node(&self) -> Result<(), HostError> {
+        let _lock = self.lock_node()?;
         let output = call(&["bootout", &self.node()])?;
-        if !output.status.success() && self.node_state()?.is_some() {
-            check(output)?;
+        if release_unloaded_programs(&self.paths, self.node_state())? {
+            return Ok(());
         }
-        Ok(())
+        check(output)?;
+        Err(HostError::Busy(
+            "berthd is still registered with launchd".into(),
+        ))
     }
 
     pub fn node_state(&self) -> Result<Option<ActiveState>, HostError> {
@@ -252,6 +265,17 @@ impl Launchd {
         }
         Ok(())
     }
+}
+
+fn release_unloaded_programs(
+    paths: &Paths,
+    registration: Result<Option<ActiveState>, HostError>,
+) -> Result<bool, HostError> {
+    if registration?.is_some() {
+        return Ok(false);
+    }
+    forget_programs(paths)?;
+    Ok(true)
 }
 
 pub(crate) fn runner(backend: &str, program: BundleProgram) -> Result<&'static str, HostError> {
@@ -409,6 +433,36 @@ impl UnitManager for Launchd {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn program_roots_stay_until_launchd_confirms_the_job_is_absent() {
+        let home = tempfile::tempdir_in("/tmp").unwrap();
+        let env = std::collections::BTreeMap::from([
+            ("HOME".into(), home.path().display().to_string()),
+            ("XDG_RUNTIME_DIR".into(), home.path().display().to_string()),
+        ]);
+        let paths = Paths::new(HostMode::User, None, &env).unwrap();
+        let programs = paths.program_roots();
+        std::fs::create_dir_all(&programs).unwrap();
+        std::fs::create_dir_all(paths.runtimes()).unwrap();
+        let id = berth_types::RuntimeId(Blake3::of(b"vm runtime"));
+        let vm_root = paths.gc_root(&id);
+        let roots = [programs.join("bundle"), programs.join("programs")];
+        for root in roots.iter().chain([&vm_root]) {
+            std::os::unix::fs::symlink("/nix/store/test-output", root).unwrap();
+        }
+
+        let uncertain = Err(HostError::Invalid("launchd status unavailable".into()));
+        assert!(release_unloaded_programs(&paths, uncertain).is_err());
+        assert!(!release_unloaded_programs(&paths, Ok(Some(ActiveState::Inactive))).unwrap());
+        assert!(roots.iter().all(|root| root.read_link().is_ok()));
+
+        assert!(release_unloaded_programs(&paths, Ok(None)).unwrap());
+        assert!(roots.iter().all(|root| root.read_link().is_err()));
+        assert!(vm_root.read_link().is_ok());
+        assert!(release_unloaded_programs(&paths, Ok(None)).unwrap());
+    }
+
     #[test]
     fn only_a_matching_pin_can_choose_a_runner() {
         assert_eq!(runner("vz", BundleProgram::Vz).unwrap(), "vz");
