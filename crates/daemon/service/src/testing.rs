@@ -224,9 +224,14 @@ impl TestFleet {
 
     /// Lets the node with the key `n` join.
     pub fn add_node(&self, name: &str, n: u8) -> NodeId {
+        self.add_node_with_arch(name, n, Arch::X86_64)
+    }
+
+    pub fn add_node_with_arch(&self, name: &str, n: u8, arch: Arch) -> NodeId {
         let name: Name = name.parse().expect("a valid name");
         let own = key(n);
-        let record = record(&name, &own, [n; 32], self.clock.now());
+        let mut record = record(&name, &own, [n; 32], self.clock.now());
+        record.arch = arch;
         // Each invite counts once, also for a node that comes back.
         let mut once = [n.wrapping_add(100); 32];
         let changes = lock(&self.chain).changes().len() as u64;

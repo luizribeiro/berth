@@ -423,6 +423,32 @@ impl Node {
             .ok_or_else(|| conflict("the destination is not in this fleet"))?;
         let mut problems = Vec::new();
         let row = &mut incoming.row;
+        // A VM can inherit the CPU architecture of its original host without naming it in the spec.
+        let source = here
+            .roster
+            .node(&plan.from)
+            .ok_or_else(|| conflict("the source is not in this fleet"))?;
+        if source.arch != target.arch {
+            problems.push(conflict(format!(
+                "incompatible CPU architectures: source {} and destination {}",
+                source.arch, target.arch
+            )));
+        }
+        let backend = &self.platform.offer.backend;
+        if let Some(pin) = &row.definition.abi
+            && pin.backend != backend.as_str()
+        {
+            problems.push(Problem::new(
+                ProblemCode::AbiChanged,
+                format!(
+                    "incompatible backends: the VM requires {} and the destination runs {backend}",
+                    pin.backend
+                ),
+            ));
+        }
+        if self.deps.backend == berth_service::Backend::Vz {
+            problems.push(Problem::not_implemented("moving a VM to a VZ node"));
+        }
         let mut placement = row.spec().placement.clone();
         if !matches!(placement.target, PlacementTarget::Pool(_)) {
             placement.target = PlacementTarget::Node(target.name.clone());

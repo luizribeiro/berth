@@ -57,6 +57,10 @@ fn restrictions(tx: &Tx<'_>, row: &VmRow, roster: &Roster) -> Result<Vec<String>
         row.spec().delegate.is_some(),
         "a VM with delegated rights cannot move",
     );
+    reject(
+        row.spec().firmware.kind == berth_spec::FirmwareKind::Linux,
+        "moves cannot transfer the node's Linux boot files and VZ machine identifier",
+    );
     reject(row.chain.is_child(), "a child VM cannot move");
     reject(row.expires_at().is_some(), "a temporary VM cannot move");
     reject(

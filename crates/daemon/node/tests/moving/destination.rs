@@ -43,6 +43,10 @@ struct Site {
 }
 
 async fn boot(dir: &Path) -> Site {
+    with_source(dir, berth_types::Arch::X86_64).await
+}
+
+async fn with_source(dir: &Path, arch: berth_types::Arch) -> Site {
     let home = dir.to_str().unwrap().to_owned();
     let env = ["HOME", "XDG_RUNTIME_DIR"].map(|key| (key.to_owned(), home.clone()));
     let paths = Paths::new(HostMode::User, None, &BTreeMap::from(env)).unwrap();
@@ -58,7 +62,7 @@ async fn boot(dir: &Path) -> Site {
         backend: Backend::Fake,
     };
     let fleet = TestFleet::new(&deps);
-    fleet.add_node("away", 2);
+    fleet.add_node_with_arch("away", 2, arch);
     fleet.add_node("third", 3);
     let roster = fleet.roster();
     deps.late.fill_some(SomeServices {
@@ -148,7 +152,7 @@ async fn depart<R: Send + 'static>(
 
 #[tokio::test]
 async fn a_staged_vm_survives_restarts_and_only_the_exact_handoff_publishes_it() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
     let site = boot(dir.path()).await;
     let (plan, row) = site.plan();
     let (vm, op) = (plan.vm, plan.operation);
@@ -322,7 +326,7 @@ async fn a_staged_vm_survives_restarts_and_only_the_exact_handoff_publishes_it()
 
 #[tokio::test]
 async fn checking_placement_finds_independent_blockers_without_making_a_reservation() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
     let site = boot(dir.path()).await;
     let (plan, row) = site.plan();
     let d = site.destination();
@@ -368,7 +372,7 @@ async fn checking_placement_finds_independent_blockers_without_making_a_reservat
 #[tokio::test]
 async fn cancellation_can_finish_after_a_crash_without_touching_a_later_attempt() {
     use berth_privd_proto::{HostRefusal, HostRequest, StorageRequest};
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
     let site = boot(dir.path()).await;
     let (plan, row) = site.plan();
     let value = portable(&row).unwrap();
@@ -428,4 +432,32 @@ async fn cancellation_can_finish_after_a_crash_without_touching_a_later_attempt(
     d.discard(plan, cancelled).await.unwrap();
     assert_eq!(site.vms.incoming_in(&project).await.unwrap(), 1);
     assert_eq!(new.volumes, d.reserve(next, value).await.unwrap().volumes);
+}
+
+#[tokio::test]
+async fn an_implicit_cpu_and_the_backend_pin_block_incompatible_moves() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let site = with_source(dir.path(), berth_types::Arch::Aarch64).await;
+    let (plan, row) = site.plan();
+    assert!(row.spec().arch.is_none());
+    let mut value = portable(&row).unwrap();
+    value["abi"]["backend"] = "vz".into();
+    let destination = site.destination();
+    let reasons = destination
+        .check(plan.clone(), value.clone())
+        .await
+        .unwrap();
+    for pair in [["aarch64", "x86_64"], ["vz", "fake"]] {
+        assert!(
+            reasons
+                .iter()
+                .any(|problem| pair.iter().all(|word| problem.detail.contains(word))),
+            "{reasons:?}"
+        );
+    }
+    assert!(destination.reserve(plan, value).await.is_err());
+    assert!(!site.host.requests().iter().any(|request| matches!(
+        request,
+        berth_privd_proto::HostRequest::Core(CoreRequest::AllocateUid { .. })
+    )));
 }
