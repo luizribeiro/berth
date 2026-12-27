@@ -15,6 +15,7 @@ export const sections = [
                 guide('Your first VM', 'start'),
                 guide('Installation', 'installation'),
                 guide('Linux on a Mac', 'macos'),
+                guide('Debian on a Mac', 'mac-debian'),
             ],
         },
         {

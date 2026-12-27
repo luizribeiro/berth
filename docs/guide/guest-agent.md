@@ -16,11 +16,11 @@ roost vm exec web -- uname -a
 
 On a Linux host, cloud-init installs the agent at first boot from a disk Roost attaches to the VM. No download is needed. Supported cloud-init images include Debian, Ubuntu, Fedora, AlmaLinux, Amazon Linux, openSUSE, Arch and Alpine.
 
-On [Apple silicon](/docs/macos/), both backends can supply cloud-init data. VZ needs the ARM64 agent installed in the guest separately. QEMU/HVF has no agent channel. Use `roost vm console NAME` there.
+On [Apple silicon](/docs/macos/), both backends can supply cloud-init data. The Mac node doesn't install the guest agent. On VZ, offline SSH was verified with an ARM64 agent installed separately, a running SSH server and an authorized key. [Pulling Debian](/docs/mac-debian/) alone leaves the guest without that connection. QEMU/HVF has no agent channel. Use `roost vm log NAME` or attach with `roost vm console NAME` if the guest is configured for serial login.
 
 | Agent status | What to do |
 | --- | --- |
-| `ready` | Run commands, SSH in, or [connect to a service](/docs/networking/). |
+| `ready` | Run commands or [connect to a service](/docs/networking/). SSH also needs a server and valid login credentials. |
 | `not there yet` | Wait for boot. Debian and Ubuntu can take two minutes with `--network none`. |
 | `none: the guest has not taken it` | Look for a line beginning with `berth:` in `roost vm console web`. Check whether the image includes cloud-init. |
 | `none: agent.install is off` | Check the [installation setting](#choose-what-to-install). |

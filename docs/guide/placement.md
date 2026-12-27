@@ -9,6 +9,10 @@ Compare which hosts can run a VM, then narrow the choice by pool, label or requi
 
 Run `roost --context home node capabilities` to compare architectures and features. For storage, run `roost --context home --via attic storage capabilities` for each candidate, substituting its name for `attic`.
 
+The `state` row identifies each backend offer as reported, blocked, stale, offline or unknown. In the feature rows, `no` means a current offer lacks the feature and `?` means the table has no usable answer. Look below the table for reported problems or add `-o json` to inspect the offers. In the storage report, check `AVAILABLE` and `WHY NOT`. An older node may leave a pool capability unknown. Use a VM dry run to check the full combination of settings.
+
+When you create a VM from an image, placement skips nodes that report image isolation as unavailable. A ready image name alone is insufficient. You can still attach a compatible [existing volume](/docs/storage/) on such a node.
+
 At creation, `--backend` requires one backend and `--prefer-backend` allows a compatible alternative. The VM remembers its hardware and backend for later boots. Changing a preference leaves that choice in place. To relocate an existing guest, [check where it can run](/docs/portability/).
 
 ## Read a plan

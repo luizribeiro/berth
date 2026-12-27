@@ -126,7 +126,7 @@ roost volume delete growth-test
 
 The preview leaves the size at 1 GiB. The second change doubles it. **You can't shrink it again.**
 
-For a VM-owned disk, preview the new total size with `roost vm set web --disk root=12G --dry-run`. A running guest may need a restart to see the extra space. You may also need to expand the partition and filesystem inside the guest.
+For a VM-owned disk, preview the new total size with `roost vm set web --disk root=12G --dry-run`. On macOS, stop the VM before applying the change. On Linux, check for `disk.grow` on the VM's backend in `roost node capabilities` before attempting live growth. You may also need to expand the partition and filesystem inside the guest.
 
 ## Delete a volume
 

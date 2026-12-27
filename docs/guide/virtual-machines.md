@@ -58,7 +58,7 @@ To read the last 1 MiB of console output after a boot or crash, use `roost vm lo
 
 ## Share a busy CPU
 
-Give `builds` a quarter of the usual CPU weight of 100 so it yields time to other VMs when the host is busy.
+On a Linux host that supports CPU weights, give `builds` a quarter of the usual weight of 100 so it yields time to other VMs when the host is busy.
 
 ```sh
 roost vm set builds --cpu-weight 25
@@ -82,7 +82,7 @@ To change a VM's name, run `roost vm rename builds worker` after checking that `
 
 `roost vm restart builds` shuts down the guest and starts it with the latest settings. By default the guest has 90 seconds to shut down before it loses power. Change this for future stops with `vm set builds --stop-timeout 5m` or for one stop with `vm stop builds --grace 5m`.
 
-Use `vm stop --force` or `vm reset` only if you're prepared to lose unsaved work. The first cuts power. The second immediately resets the virtual hardware.
+Use `vm stop --force` or `vm reset` only if you're prepared to lose unsaved work. `vm stop --force` cuts power on all three backends. `vm reset` immediately resets the virtual hardware on QEMU/KVM and QEMU/HVF.
 
 Set `--run-strategy` on `vm create` or `vm set` to choose when the VM runs. An explicit `vm stop` keeps it off even with `always`.
 
@@ -111,7 +111,7 @@ roost vm resume builds
 roost -o json vm show builds
 ```
 
-The same `status.incarnation` before and after means you're back in the same run. Resume before asking for a graceful stop. If the guest paused on its own, check `vm show` for a disk fault or guest sleep first. If the host can't confirm the current run, wait for control to return. After a runtime upgrade, stop and start the VM to pick up the new version.
+The same `status.incarnation` before and after means you're back in the same run. Resume before asking for a graceful stop. If the guest paused on its own, check `vm show` for a disk fault or guest sleep first. If the host can't confirm the current run, wait for control to return. After a runtime upgrade, a node can advertise pause while an already running VM still uses an older proxy. Stop and start the VM to pick up the new proxy.
 
 ## Clone a stopped VM
 

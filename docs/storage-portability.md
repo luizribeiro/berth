@@ -7,6 +7,20 @@ inspector reports the affected capabilities as unavailable. A successful pool
 usage query measures free space. It does not test write permission, reserve
 blocks or promise that two files can share blocks.
 
+## Getting a bootable image
+
+Use [image pull or import](guide/images.md) with a trusted source and its
+published digest. A Linux node probes its native worker on startup. If the
+worker cannot run, the affected pool capabilities stay unavailable.
+
+On Apple Silicon the standard package can boot existing raw volumes. The
+[optional worker](experiments/image-worker.md) on Darwin 27 also accepts
+verified images. In the [Debian EFI walkthrough](guide/mac-debian.md),
+the node inspects the QCOW2 file and the portable profile creates a writable
+raw disk. Both Mac backends boot that disk. Keep space for the source, the
+expanded image and the VM disk even when the filesystem supports sparse files
+or copy-on-write clones.
+
 ## Choosing a disk
 
 | Use | Behavior | Check before relying on it |

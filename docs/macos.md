@@ -9,17 +9,24 @@ start a separate, disposable VZ instance with no guest network.
 
 ## Can I boot a distribution from the packaged CLI?
 
-The packaged daemon includes an EFI-only VZ runtime and can select a
-private socket directory automatically. You still need a bootable disk.
-The [nix-darwin module](nix-darwin.md) can generate a custom bundle and
-configure the user jobs. Neither installation method supplies a bootable
-distribution. Native image pull and import are disabled.
+Yes. The daemon discovers the EFI-only VZ runtime and chooses a private socket
+directory. Start with the route that fits your disk and package.
 
-The shortest smoke test below boots a temporary Linux root. For evidence
-of a persistent ARM64 installation, see the [Alpine guest installer](experiments/macos-lab.md#install-a-persistent-alpine-guest).
-That lab uses disposable VMs and deletes them. It tests a persistent disk
-across boots and backend switches. It does not leave a VM for daily use.
-See the [first VM priorities](rc2.md#first-vm-on-apple-silicon).
+| What you have | Where to start |
+| --- | --- |
+| A Debian 13 ARM64 cloud image or its HTTPS URL | Follow [Boot Debian on a Mac](guide/mac-debian.md) with the opt-in `roost-node-wasmi-images` package. Check that `uname -r` starts with `27.`. |
+| A bootable EFI volume in Roost | Use the [standard package and existing volume](guide/macos.md#use-an-existing-efi-volume). The standard package declines pull, import and conversion. |
+| A trusted ARM64 kernel and initramfs | [Boot a temporary shell](#boot-a-disposable-guest) on VZ with the standard package. |
+
+On a fresh login the Debian walkthrough uses `roostd user up` without a
+custom bundle, XDG settings or boot files. It checks persistence in the boot
+log. VZ also supports offline SSH with a separately installed guest agent.
+The Mac package does not install that agent. QEMU/HVF needs a custom runtime
+and has no agent channel. See the [hardware results](experiments/macos-rc2.md#debian-cloud-image-on-efi).
+
+For managed jobs, the [nix-darwin module](nix-darwin.md) can generate a
+custom bundle. The [Alpine guest lab](experiments/macos-lab.md#install-a-persistent-alpine-guest)
+tests a persistent disk across boots and backend switches, then removes its VMs.
 
 ## Install and check the packages
 
@@ -188,7 +195,9 @@ use `roostd --backend vz`.
   or `--prefer-backend` for a preference. An existing VM keeps its pin.
   Use `roost vm compatibility NAME` to inspect possible targets.
 * **Storage and portability.** Both engines boot ARM64 EFI from independent
-  raw disks. Mac image import is disabled. The [Alpine lab](experiments/macos-lab.md#install-a-persistent-alpine-guest)
+  raw disks. With the [opt-in image worker](experiments/image-worker.md),
+  `arm64-linux-v1` expands compatible QCOW2 images into independent raw disks.
+  The [Alpine lab](experiments/macos-lab.md#install-a-persistent-alpine-guest)
   installs a persistent root through a guest. Read the
   [stopped switch checklist](rc2.md#testing-a-stopped-switch) before
   choosing `--profile arm64-linux-v1`. Switching requires explicit consent

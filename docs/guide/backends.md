@@ -3,9 +3,13 @@ title: Choose a host
 description: Compare Linux with KVM and Apple silicon Macs with VZ or QEMU for booting, connecting to and moving Linux VMs.
 ---
 
-For a Debian VM you can download and SSH into, [use QEMU/KVM on x86_64 Linux](/docs/start/). On an Apple silicon Mac, [start with Apple's Virtualization framework (VZ)](/docs/macos/) for a Linux console. Choose QEMU with Hypervisor framework (HVF) on a Mac if you need boot order controls or a hardware reset.
+For a Debian VM you can download and SSH into, [use QEMU/KVM on x86_64 Linux](/docs/start/). On an Apple silicon Mac, [start with Apple's Virtualization framework (VZ)](/docs/macos/) for a Linux console or [download Debian with the optional image worker](/docs/mac-debian/). Choose QEMU with Hypervisor framework (HVF) on a Mac if you need boot order controls or a hardware reset.
 
 If you only want to manage VMs on another computer, [install the client](/docs/installation/#manage-an-existing-fleet). The host that runs the VM determines which features you can use.
+
+The Linux column covers x86_64 KVM. ARM64 Linux has emulated boot tests. Physical ARM64 KVM still needs verification. The Mac columns cover ARM64 Linux guests on Apple silicon.
+
+Use trusted images and guests. If two people can't trust each other's workloads, give them separate hosts. On a Mac, run Roost under a private login.
 
 ## Get to a shell
 
@@ -15,19 +19,22 @@ If you only want to manage VMs on another computer, [install the client](/docs/i
 | --- | --- | --- | --- |
 | First boot | Debian cloud image | ARM64 kernel and initramfs | Installed ARM64 EFI disk |
 | Boot from EFI | Yes | Yes | Yes |
-| Pull or import | Raw or qcow2 | No | No |
+| Standard image pull or import | Raw or qcow2 | No | No |
+| Tested with the optional worker | HTTPS pull | Owner HTTPS pull | Local import |
 | Cloud-init | Yes | Yes | Yes |
 | Serial console | Yes | Yes | Yes |
-| `vm ssh` | Agent or SSH forward | Unverified | No |
+| `vm ssh` | Agent or SSH forward | Prepared agent | No |
 | `vm exec` and `vm connect` | [Guest agent](/docs/guest-agent/) | Preinstalled agent | No |
 | Outbound access | Offline, internet, LAN or all | Offline or full NAT | Offline |
 | Forward ports | Yes | No | No |
 
 </div>
 
-Both Mac backends can [boot an installed Linux volume](/docs/macos/#boot-an-installed-system). The Mac host can't inspect files for [image import or download](/docs/images/), even if they're already raw. The [Mac example](/docs/macos/#boot-linux-and-open-the-console) boots into memory, so restarting it discards files written to the temporary root filesystem.
+Both Mac backends can [boot an installed Linux volume](/docs/macos/#boot-an-installed-system). The [temporary Mac shell](/docs/macos/#boot-linux-and-open-the-console) runs in memory. Restarting it discards files on its root filesystem.
 
-On a Mac, supply your own cloud-init capable guest. Only VZ has an agent channel. With [VZ networking](/docs/macos/#choose-a-backend-for-other-guests), the guest can reach the host and LAN.
+The [optional worker](/docs/mac-debian/) lets the node inspect and expand a cloud image. A local owner pulled Debian over HTTPS for VZ and imported the same file locally for HVF. Both VMs booted twice from independent raw EFI disks and kept their files. The worker runs on the node, so the download method is independent of the guest backend.
+
+Both Mac backends can deliver cloud-init data. Only VZ has an agent channel. Offline SSH requires a separately installed ARM64 agent, an SSH server and an authorized key. With [VZ networking](/docs/macos/#choose-a-backend-for-other-guests), the guest can reach the host and LAN.
 
 ## Storage and lifecycle
 
@@ -61,8 +68,8 @@ For nesting, check the specific host. Both Mac backends need hardware and runtim
 
 | Reading | Linux KVM | Mac VZ | Mac HVF |
 | --- | --- | --- | --- |
-| VM CPU and memory | Control group | Unavailable | QEMU process |
-| VM disk I/O | If reported | Unavailable | QEMU process |
+| VM CPU and memory | Control group | Unavailable | Verified QEMU process |
+| VM disk I/O | If reported | Unavailable | Verified QEMU process |
 | Guest processes | Agent | Preinstalled agent | No |
 
 </div>
@@ -75,5 +82,7 @@ After [installation](/docs/installation/), check the guest architectures and lim
 roost node capabilities
 roost storage capabilities
 ```
+
+A `?` means the node hasn't supplied a usable answer. Check the reasons below the table and the pool's `WHY NOT` column. For [an image-backed ARM64 guest](/docs/mac-debian/#check-the-disk), look for `disk.materialize` on the backend and `storage.materialize` on the pool.
 
 For an existing VM, run `roost vm compatibility NAME` with its name. It checks the VM's actual configuration against the available backends and [other hosts](/docs/portability/).

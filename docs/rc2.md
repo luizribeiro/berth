@@ -2,6 +2,10 @@
 
 The goal is a private dogfood build. Keep the RC1 wire and storage fixtures readable. Keep an existing VM on the hardware it was promised until its owner explicitly requests a stopped conversion. A successful probe of a standalone hypervisor is evidence for developing a feature. Only a passing test through Roost qualifies it for a node offer.
 
+Use the [current backend comparison](rc2-parity.md) for feature coverage
+and the [guest setup guides](guide/index.md) for commands. The starting
+matrices below record how the implementation was planned.
+
 ## Ownership and gates
 
 | Milestone | Owner | Gate | Starting evidence |
@@ -168,6 +172,13 @@ evidence. Do not use a successful stopped move as proof of live migration.
 
 ### First VM on Apple Silicon
 
+The [Debian walkthrough](guide/mac-debian.md) covers the opt-in image worker.
+On Darwin 27, VZ booted an owner-pulled Debian 13 ARM64 image over EFI.
+QEMU/HVF booted a local import of the same image. Both retained a file after
+a cold restart. The [hardware log](experiments/macos-rc2.md#debian-cloud-image-on-efi)
+records the extra setup used for offline SSH. The standard Mac package
+still requires a populated EFI volume or direct kernel boot.
+
 RC2 packages the client, daemon, worker, proxy and signed VZ helper.
 [nix-darwin](nix-darwin.md) can generate a runtime bundle from configured
 inputs. [Standalone setup](macos.md#check-the-packaged-node) includes an
@@ -190,13 +201,16 @@ forward should be necessary. Each gate needs its own evidence.
 1. **Runtime discovery in RC2.** Run `roostd user up`. The client must find that
    node and the daemon must find its signed runtime. Check ownership
    and isolation. Preserve explicit path, instance and bundle overrides.
-2. **Image intake after RC2.** Run
-   `roost image pull debian-13 "$ARM64_URL" --sha256 "$SHA256"`.
+2. **Image intake in the standard package.** The optional worker has passed
+   the owner pull. Repeat with the standard package when available. Run
+   `roost image pull debian-13 "$ARM64_URL" --arch aarch64 --sha256 "$SHA256"`.
    Check the trusted digest, architecture, capacity, disk format and EFI
    boot path. Isolate image handling. Reject unsafe backing references
    and clean up incomplete downloads. Try a wrong digest under a fresh
    name. It must create no usable image and leave `debian-13` intact.
-3. **Guest access after image intake.** Run `roost vm create web --image debian-13` and
+3. **Automatic placement and guest access.** The current walkthrough specifies
+   `--profile arm64-linux-v1` and uses the boot log. To close this gap, run
+   `roost vm create web --image debian-13` and
    `roost vm ssh web`. Support the usual user and public key options
    when needed. Verify the expected account, host identity and
    `uname -m` output of `aarch64`. Never silently enable unrestricted

@@ -5,6 +5,8 @@ description: Check the destination, transfer a stopped VM with its disks and rec
 
 Stop a VM to move it with its disks. It keeps its ID, project, owner and disk serials. Both hosts need compatible hardware. An x86_64 guest can't move to ARM64.
 
+Pausing keeps guest memory on the source host. Shut down the guest before a fleet move. Live migration is a standalone QEMU experiment and has no Roost CLI or API operation.
+
 ## Check the destination
 
 Use the [two-node fleet](/docs/fleet/) with `debian-13` on `attic`. Check that `traveler` is unused.
@@ -40,9 +42,9 @@ To go back, stop `traveler`, preview the move to `attic` and repeat it without `
 
 ## Move a portable ARM64 guest
 
-For a move involving a Mac, use a VM created with [`--profile arm64-linux-v1`](/docs/macos/#switch-an-installed-guest-between-backends). Use independent raw disks owned by the VM. On each Mac, run the node under launchd and keep `roost-archive` alongside the VM proxy. Check that the guest can boot from `EFI/BOOT/BOOTAA64.EFI`. The preview can't verify the guest's loader.
+For a stopped move between VZ and QEMU/HVF, use a VM created with [`--profile arm64-linux-v1`](/docs/macos/#switch-an-installed-guest-between-backends). Use independent raw disks owned by the VM. On each Mac, run the node under launchd and keep `roost-archive` alongside the VM proxy. Check that the guest can boot from `EFI/BOOT/BOOTAA64.EFI`. The preview can't verify the guest's loader.
 
-In a fleet with two Mac nodes, start with the [installed VZ guest](/docs/macos/#boot-an-installed-system) on the first Mac. Its boot volume is attached separately. Stop the guest, clone it so the copy owns its disks, and boot the copy once. Use an unused name for the clone.
+This workflow was tested with two isolated instances on one Mac. Physical host-to-host transfers still need verification. In a fleet with two Mac nodes, start with the [installed VZ guest](/docs/macos/#boot-an-installed-system) on the source node. Its boot volume is attached separately. Stop the guest, clone it so the copy owns its disks, and boot the copy once. Use an unused name for the clone.
 
 ```sh
 roost --context home vm stop portable

@@ -11,7 +11,7 @@ roostop --demo
 
 ## Find the busiest VM
 
-Press **3** for VMs, then **c** to sort by CPU. Use the arrow keys to select a VM and press **Enter** to see which processes are using CPU inside it. **Esc** takes you back. Press **q** to quit the demo.
+The demo simulates a busy fleet. As on a real Mac, VZ leaves per-VM usage blank. Press **3** for VMs, then **c** to sort by CPU. Use the arrow keys to select a VM and press **Enter** to see which processes are using CPU inside it. **Esc** takes you back. Press **q** to quit the demo.
 
 To inspect [your Debian VM](/docs/start/), open the dashboard in the same shell you use for `roost`.
 
@@ -38,7 +38,7 @@ Press **?** for shortcuts. To print one snapshot, run `roostop --instance defaul
 - **ALLOC** is the memory assigned to the VM. **MEMORY** is measured on the host and can include the hypervisor's own memory.
 - **A dash** means the reading is unavailable. On **1** (Overview), the fraction under each graph counts reporting hosts. If it reads `2/3`, only two hosts contributed to that graph.
 
-[Host choice](/docs/backends/) affects the readings. Linux measures each VM's control group, including cached memory. QEMU/HVF on a Mac reports the QEMU process's resident memory. VZ reports the configured allocation but has no per-VM usage counters.
+[Host choice](/docs/backends/) affects the readings. Linux measures each VM's control group, including cached memory. QEMU/HVF on a Mac reports the QEMU process's resident memory when the node can verify process ownership. For VZ, the dashboard shows the configured allocation and leaves per-VM usage blank.
 
 ### Missing processes
 

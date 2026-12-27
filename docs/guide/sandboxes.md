@@ -3,7 +3,7 @@ title: Temporary sandboxes
 description: Create a short-lived Linux VM for a build or experiment with automatic cleanup.
 ---
 
-Run a build or try a package in a fresh VM. When the timer expires, Roost deletes the sandbox and its new disks.
+Run a build or try a package in a fresh VM. When the timer expires, Roost deletes the sandbox and its new disks. Use trusted images and workloads, and keep mutually untrusted tenants on separate hosts.
 
 ## Try a ten-minute VM
 

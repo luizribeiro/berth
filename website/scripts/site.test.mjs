@@ -7,6 +7,25 @@ import { parse } from 'parse5'
 
 const guides = new URL('../../docs/guide/', import.meta.url)
 const output = new URL('../dist/', import.meta.url)
+const source =
+    process.env.ROOST_SOURCE || process.env.BERTH_SOURCE || resolve(import.meta.dirname, '../..')
+
+if (process.env.ROOST_DOCS_RELEASE === '1') {
+    test('Mac instructions pin the Debian download tested on both backends', () => {
+        const guide = readFileSync(new URL('mac-debian.md', guides), 'utf8')
+        const fixture = readFileSync(
+            resolve(source, 'crates/tests/e2e/tests/macos/image_worker.rs'),
+            'utf8',
+        )
+        const url = guide.match(/^url=(https:\S+)$/m)?.[1]
+        const sha = guide.match(/^sha=([0-9a-f]{64})$/m)?.[1]
+        assert.ok(url && fixture.replace(/",\s*"/g, '').includes('"' + url + '"'))
+        assert.ok(sha && fixture.includes('QCOW_SHA: &str = "' + sha + '"'))
+        const commands = guide.replaceAll('\\\n', ' ')
+        assert.match(commands, /image pull debian-13 "\$url" .*--sha256 "\$sha"/)
+        assert.match(commands, /image import debian-13 .*--sha256 "\$sha"/)
+    })
+}
 
 test('docs include the current reference, search index, and exact OpenAPI document', () => {
     for (const item of [
@@ -18,10 +37,6 @@ test('docs include the current reference, search index, and exact OpenAPI docume
         'pagefind/pagefind-entry.json',
     ])
         assert.ok(existsSync(new URL(item, output)), item)
-    const source =
-        process.env.ROOST_SOURCE ||
-        process.env.BERTH_SOURCE ||
-        resolve(import.meta.dirname, '../..')
     const schema = ['crates/portable/api', 'crates/berth-api']
         .map((dir) => resolve(source, dir, 'openapi.json'))
         .find(existsSync)
@@ -83,6 +98,7 @@ const sections = {
         'start',
         'installation',
         'macos',
+        'mac-debian',
         'virtual-machines',
         'images',
         'storage',

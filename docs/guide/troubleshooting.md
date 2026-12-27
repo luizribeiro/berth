@@ -60,6 +60,22 @@ journalctl --user -u 'berth-default-net@*' -b
 
 For a NixOS system service, run `journalctl -u 'berth-net@*' -b`. If you only need to connect **to** the guest, try `roost vm connect web 8080` before changing what it can reach.
 
+## A node won't accept or expand an image
+
+Check the capabilities and image state on the node handling the operation.
+
+```sh
+roost storage capabilities
+roost -o json image show debian-13
+```
+
+In a fleet, select the receiving node with `roost --context home --via attic storage capabilities`, substituting your context and node names. Check the receiving pool for `storage.import-raw` or `storage.import-qcow2`, `storage.convert` for named conversions, and `storage.materialize` for independent raw disks.
+
+- If the reason mentions `image inspection on macOS`, use an [installed disk](/docs/macos/#boot-an-installed-system) with the stock daemon or follow the [opt-in setup](/docs/mac-debian/).
+- If the node reports `image isolation is unavailable on this node`, check the daemon log for an image isolation startup failure. On stock Linux, check that the daemon can use seccomp and `close_range`. For the opt-in package, check that the running daemon and the packaged `berth-image-worker` executable are siblings.
+- If a delegated public-only pull fails on macOS, use an authorized local import or an image already ready on that node. The public-only check depends on Linux route data.
+- If conversion or materialization fails, check the [qcow2 requirements](/docs/images/#convert-and-export-an-image), image size limit and space in the pool. The opt-in worker can exhaust its resource budget on a valid image. A failed expansion leaves the source intact and discards staged output. Try a verified raw image or convert on another capable node.
+
 ## A node won't accept another VM
 
 ```sh

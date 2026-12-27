@@ -10,22 +10,30 @@ boot tests. Physical ARM64 KVM remains unverified. The Mac columns cover
 ARM64 Linux guests on ferrum. **Lab** means a prepared guest or special
 configuration was required. **Unavailable** means Roost does not offer the
 workflow in this configuration. An unverified result still needs a test.
+**Opt-in** means the node uses `roost-node-wasmi-images` on Darwin 27.
 
 ## Boot and guest access
 
 | Workflow | Linux QEMU/KVM | macOS VZ | macOS QEMU/HVF |
 | --- | --- | --- | --- |
 | First shell | Pull Debian, create a VM, use `vm ssh` | Lab kernel and initramfs give a temporary console shell | Supply a populated EFI disk and use its console |
-| Pull or import a distribution image | Verified pull and local import | Unavailable, even for a flat raw image | Unavailable, even for a flat raw image |
-| Keep files after a cold restart | Debian system disk | Lab Alpine EFI disk | Same installed disk after a stopped switch |
+| Pull or import with the standard package | Verified pull and local import | Unavailable | Unavailable |
+| [Debian cloud image with the optional worker](guide/mac-debian.md) | HTTPS pull on x86_64 KVM | Opt-in owner HTTPS pull on ARM64 | Opt-in local import on ARM64 |
+| Keep files after a cold restart | Debian system disk | Lab Alpine and opt-in Debian EFI disks | Switched Alpine disk and opt-in Debian EFI disk |
 | Boot firmware | UEFI, persistent variables, boot order | UEFI with persistent variables or direct Linux kernel | UEFI, persistent variables, boot order |
-| Cloud-init | Standard cloud images | Lab NoCloud seed | Lab NoCloud seed |
+| Cloud-init | Standard cloud images | Debian NoCloud on EFI | Debian NoCloud on EFI |
 | Install the agent automatically | Supported distributions | Unavailable | Unavailable |
 | Run guest commands or copy files | Agent `exec` and `cp` | Lab agent execution, ordinary distro file copy unverified | No agent channel |
 | Connect to a guest service | Agent TCP or a forwarded port | Lab `vm connect` via agent and vsock, even offline | Unavailable |
-| SSH from the CLI | Agent TCP or SSH forward | Stock guest SSH unverified | No agent or SSH forward |
+| SSH from the CLI | Agent TCP or SSH forward | Lab Debian with a separately installed ARM64 agent | No agent or SSH forward |
 | Console and boot log | Serial | Serial | Serial |
 | Networking | Disconnected, restricted reach or full access, port forwards | Disconnected or one unrestricted NAT interface, no forwards | Disconnected only |
+
+The [Debian tests](experiments/macos-rc2.md#debian-cloud-image-on-efi)
+used the same ARM64 image and `arm64-linux-v1` on both Mac backends. The
+worker runs on the node. The two columns record the combinations tested.
+The guest stayed offline and the host checked the boot log. SSH required
+an additional VZ test with a guest agent.
 
 The [Alpine installer](experiments/macos-lab.md#install-a-persistent-alpine-guest)
 wrote an image to a blank volume from inside a disposable VZ guest. An
@@ -43,7 +51,8 @@ the host and LAN. Keep the guest disconnected if it needs restricted reach.
 | Attach a writable disk | Raw or managed qcow2 overlay | Independent raw volume | Independent raw volume |
 | Copy a volume | Linux reflink when available | APFS clone when available | APFS clone when available |
 | Grow a disk | Live growth where offered | Stop first, then grow the raw disk | Stop first, then grow the raw disk |
-| Convert named images | Raw and compatible qcow2 | Unavailable | Unavailable |
+| Convert named images with the standard package | Raw and compatible qcow2 | Unavailable | Unavailable |
+| Expand qcow2 to a raw boot disk | Portable profile | Opt-in, Debian EFI | Opt-in, Debian EFI |
 | Roll back a stopped disk and EFI snapshot | Tested with Debian | Tested on APFS | Tested on APFS |
 | Encrypted backup | Stopped or `--stop` | Stop first, owned raw EFI disks, `--same-disk` | Stop first, owned raw EFI disks, `--same-disk` |
 | Restore | New VM or eligible stopped target | Same node and fleet, `--as`, matching VZ firmware | Same node and fleet, `--as`, matching QEMU firmware |
@@ -125,10 +134,11 @@ Changing backend order leaves existing VM pins intact. Compare the
 * **Shutdown deadlines.** On the final packages, repeat the tests with a slow or unresponsive guest on both
   Mac runners with an explicit grace override and a changed default.
   Verify the total wait through escalation and the recorded stop step.
-* **Image admission.** The node derives `disk.materialize` from a usable
-  Linux backend. The pool checks its inspector separately. Report actual
-  inspector availability consistently and recheck capacity and ownership
-  when allocating. Keep Darwin import disabled until containment is verified.
+* **Image admission.** Check `disk.materialize` on the backend and
+  `storage.materialize` on the pool. Recheck capacity and ownership when
+  allocating. Keep the Mac worker opt-in. Qualify the image URL policy for
+  delegated callers on Darwin and test fresh guest access before promoting
+  the [Debian walkthrough](guide/mac-debian.md) to the default setup.
 * **QEMU bindings.** Share a typed block description between lowering and
   proxy validation. Retain independent checks of descriptor identity, access
   mode, length and backing references after opening the resources.

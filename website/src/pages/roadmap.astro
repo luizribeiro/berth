@@ -25,6 +25,11 @@ import FieldGuide from '../layouts/FieldGuide.astro'
         <a href="/docs/backups/">encrypted backup</a> or{' '}
         <a href="/docs/portability/">move a stopped VM</a> to a compatible node.
     </p>
+    <p>
+        On Apple silicon, the <a href="/docs/mac-debian/">optional image worker</a> can pull
+        or import a Debian cloud image. The standard Mac package boots existing disks or a
+        Linux kernel. Guest access depends on the <a href="/docs/backends/">backend</a>.
+    </p>
     <h2>Limits to plan around</h2>
     <ul>
         <li>
@@ -36,7 +41,7 @@ import FieldGuide from '../layouts/FieldGuide.astro'
             unavailable.
         </li>
         <li>
-            VMs can reach one another through forwarded ports. Private networks between guests are
+            Linux VMs can reach one another through forwarded ports. Private networks between guests are
             still ahead.
         </li>
         <li>

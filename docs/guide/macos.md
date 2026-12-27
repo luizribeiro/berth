@@ -1,11 +1,17 @@
 ---
 title: Run Linux on Apple silicon
-description: Set up a macOS user service, boot an ARM64 Linux kernel and connect to its console.
+description: Choose a bootable volume, a temporary console shell or a persistent Debian VM on Apple silicon.
 ---
 
-Boot an ARM64 Linux VM on an Apple silicon Mac and open its console. To manage a remote server from your Mac, [install just the CLI](/docs/installation/#manage-an-existing-fleet).
+Choose what to boot on your Apple silicon Mac.
 
-If you already have an ARM64 EFI volume in Roost, [start VZ with the packaged defaults](#use-an-existing-efi-volume). For a fresh host, [boot a temporary shell](#prepare-the-guest) using a kernel and initramfs from a trusted ARM64 Linux build.
+- **Debian from a download.** [Pull or import an ARM64 image](/docs/mac-debian/) with the optional image worker on Darwin 27. You'll keep a full Linux disk across restarts.
+- **An existing EFI volume.** [Start VZ with the packaged defaults](#use-an-existing-efi-volume) and boot the installed guest.
+- **A temporary shell.** [Boot a Linux kernel and initramfs](#prepare-the-guest) to work at the serial console.
+
+To manage a remote server from your Mac, [install just the CLI](/docs/installation/#manage-an-existing-fleet).
+
+The steps below use the standard Mac package. It can boot disks but can't inspect files for image pull, import or conversion. Use a private login and trusted guests.
 
 ## Check your Mac
 

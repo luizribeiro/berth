@@ -8,6 +8,7 @@ cover scenarios from this log. A historical result applies only to
 the named build and test harness.
 
 * [Switches](#switching-evidence) and [signed stopped moves](#signed-stopped-moves)
+* [Debian image pull, import and EFI boot](#debian-cloud-image-on-efi)
 * [Backup and restore](#encrypted-backup-and-restore-as) and [signed firmware layouts](#signed-layout-verification)
 * [Power and memory](#guest-lifecycle-and-memory) and [nested ARM64](#nested-arm64)
 * [Declarative configuration](#user-configuration-and-convergence), [private packages](#private-distribution-on-ferrum) and [open gates](#interfaces-and-remaining-gates)
@@ -410,21 +411,49 @@ or derive it from the DMI strings. An exact move needs to carry the
 validated opaque value under the source fence and durably install it before
 the receiving VM boots. Do not run both copies at once.
 
+## Debian cloud image on EFI
+
+On Apple Silicon running macOS 27.0.1, revision `97b4e199a` passed both
+[Mac image tests](../../crates/tests/e2e/tests/macos/image_worker.rs)
+with the opt-in `roost-node-wasmi-images` package. The owner pulled the
+pinned Debian 13 ARM64 QCOW2 over HTTPS for VZ and imported a local copy for
+QEMU/HVF. The latter used a signed QEMU and matching ARM64 EFI firmware.
+The stock node refused the pull before contacting the origin, rejected the
+local import and allowed a blank volume.
+
+Each `arm64-linux-v1` guest booted a 3 GiB raw disk matching the expected
+SHA-256. Debian used NoCloud and had only the loopback interface. The
+second EFI boot reported a different boot ID, the same root filesystem
+UUID and disk serial, and the file saved during the first boot.
+
+In a separate VZ walkthrough on the same build, the owner ran `roostd user up`
+with automatic runtime discovery. The guest wrote its first boot ID to disk
+and printed it alongside the current ID after each boot. The log markers took
+125.5 s and 122.4 s to appear. `roost vm log web --previous` returned the
+first marker. Both normal stops completed within five seconds. Protection
+removal, VM deletion, image deletion preview and cleanup all passed.
+
+An earlier VZ test at `52e171677` supplied a locally built ARM64 agent on
+a separate data disk and installed it through cloud-init. Offline SSH as
+`debian` preserved the host key and a file across a cold restart. The
+[walkthrough](../guide/mac-debian.md) uses the boot log and needs no agent.
+See the [worker limits](image-worker.md) for format and budget restrictions.
+
 ## Interfaces and remaining gates
 
 * VZ forwards and restricted networking need enforcement tests. Keep HVF
-  networking and vsock disabled. Cloud-init ran under a test init. Verify stock
-  distribution service startup and automatic guest agent installation.
+  networking and vsock disabled. Verify automatic guest agent installation
+  and access from the standard Mac packages.
 * The Linux branch owns the shared API, placement and conversion logic.
   A reset discards firmware state. The volume serial and Berth VM ID survive.
   No result here establishes live migration or cross-architecture execution.
 * Keep exact VZ moves and restore-over blocked. The key helper must be
   available beside the running daemon and the disk helper beside the
   pinned proxy. Backup restore-as creates a new identity.
-* Two concurrent sandboxed inspection probes read only the test input
-  and refused sibling access, file creation, network bind and fork.
-  Darwin refused the 64 MiB address space and data limits. Verify bounded
-  parsing and child containment before enabling image operations.
+* The optional worker confines the decoder using Wasmi and limits the
+  native host process. Keep image intake gated on the worker probe. Public-only
+  delegated pulls still require Darwin route discovery. Track
+  [host isolation](../untrusted-guests.md) separately from boot tests.
 * HVF offers independent raw volumes. Do not offer overlays without a
   checked backing image. Test login-session configuration separately.
 

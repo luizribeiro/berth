@@ -5,12 +5,19 @@ shut down in order, run commands, reach ports on `127.0.0.1`, report addresses,
 and apply the host name and the SSH keys that the host has for the machine. It
 talks to the host over vsock, so it needs no network and opens no port on one.
 
-A machine without it works, but the host can then only press its power button.
+Without an agent, the VM still boots. Guest commands and file transfers need
+the agent. SSH and connections to guest services need another route, such as
+a forwarded port on Linux.
+
+On Apple Silicon, VZ can communicate with an ARM64 agent installed in the
+guest. A [Debian EFI test](experiments/macos-rc2.md#debian-cloud-image-on-efi)
+used this route for offline SSH. Mac packages do not install the agent
+automatically. QEMU/HVF has no agent channel or port forwards.
 
 ## How a new machine gets it
 
-A new VM gets a disk with cloud-init's data for it, and on that disk are the
-packages below. At the first boot cloud-init installs the one that fits. Nothing is
+On a Linux host with agent installation enabled, a new VM gets a cloud-init disk
+with the packages below. At the first boot cloud-init installs the one that fits. Nothing is
 downloaded. On the console a line that begins with `berth:` says how it went.
 
 | `roost vm show` says of the agent | That is because |

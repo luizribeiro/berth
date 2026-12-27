@@ -74,7 +74,7 @@ jobs:
           cargo-cache: test
       - run: .github/each just test deps schema-check
       - if: matrix.os == 'ubuntu-26.04'
-        run: just docs-check
+        run: ROOST_DOCS_RELEASE=1 just docs-check
 
   # Real programs, and real guests where a test starts them.
   e2e:

@@ -10,11 +10,14 @@ what remains before Roost can support untrusted workloads.
 
 ## Quick start
 
-For an Apple Silicon Mac, follow the [ARM64 Linux node guide](docs/macos.md)
-and [nix-darwin setup](docs/nix-darwin.md). A user node can run
-Virtualization.framework (VZ) and QEMU/HVF side by side.
-[Compare the three backends](docs/rc2-parity.md) or check the
-[Mac hardware log](docs/experiments/macos-rc2.md) for the configurations tested so far.
+Choose a [first VM](docs/guide/start.md) or [compare the three backends](docs/rc2-parity.md).
+Run `just docs-serve` in the [development shell](#development-quickstart)
+to browse the linked guides and command reference locally.
+On Apple Silicon, a [Mac node](docs/macos.md) can run Virtualization.framework
+(VZ) and QEMU/HVF side by side. The standard package boots existing EFI disks.
+To [pull or import Debian 13 ARM64 and verify a cold restart](docs/guide/mac-debian.md),
+use the opt-in image worker on Darwin 27. The Mac walkthrough uses the boot log.
+SSH requires separate guest setup.
 
 The following Linux example runs Roost as your own user, with nothing installed
 and without root. It needs an x86_64 machine with systemd, access to `/dev/kvm`, and
@@ -24,9 +27,9 @@ source, which takes a while the first time. Run these commands from the matching
 
 ```sh
 nix shell .#roost-dist .#roost-node-dist
-unset ROOST_CONTEXT BERTH_CONTEXT
-roostd user up
+unset ROOST_CONTEXT BERTH_CONTEXT BERTH_INSTANCE
 export ROOST_INSTANCE=default
+roostd user up
 ```
 
 `ROOST_INSTANCE` selects the user daemon. With no context or instance selected,
@@ -199,9 +202,10 @@ boots the next time.
 
 ## Guests with Roost's agent
 
-A new VM gets Roost's agent when it boots for the first time. Through it you run
-commands in the guest, log in, copy files in and out, and reach its ports, also those
-that listen only inside the guest. None of that needs a network or a forwarded port:
+On Linux hosts, supported cloud images can install Roost's agent on first boot.
+It gives you a shell, file transfers and access to guest services without a network
+or forwarded port. On Apple Silicon, VZ can talk to an agent you install in the
+guest. QEMU/HVF has no agent channel. See the [guest access matrix](docs/rc2-parity.md#boot-and-guest-access).
 
 ```sh
 roost vm exec web -- uname -a
@@ -211,8 +215,8 @@ roost vm cp web:/etc/hosts .
 roost vm connect web 8080
 ```
 
-The agent comes from a disk that Roost gives the VM, so the guest downloads
-nothing. That works in every image with cloud-init of Debian, Ubuntu, Fedora,
+On Linux hosts the agent comes from a disk that Roost gives the VM, so the
+guest downloads nothing. Supported distributions include Debian, Ubuntu, Fedora,
 AlmaLinux, Amazon Linux, openSUSE, Arch and Alpine. `roost vm show web` tells how
 the agent is, and if there is none, why not and what to do. A VM without it runs as
 well, but Roost cannot run commands in it or copy files, and `roost vm ssh` and
@@ -741,8 +745,12 @@ The flake builds the programs in two ways:
 
 - `roost-dist` (the CLI and Roostop) and `roost-node-dist` (everything a node runs) are the
   ones to install.
-- `berth` and `berth-node` are for tests. They build faster, but still contain
-  the addresses of public relays that Roost never uses.
+- `roost` and `roost-node` (also available as `berth` and `berth-node`) are for tests.
+  They build faster, but still contain the addresses of public relays that Roost never uses.
+
+For the [experimental image workflow](docs/experiments/image-worker.md), pair
+`roost` with `roost-node-wasmi-images` from the same checkout. Linux normally
+uses the native worker. Stock Mac packages decline image intake.
 
 `roost-bundle` is the Linux runtime bundle.
 
@@ -779,8 +787,10 @@ Common tasks are available through [just](https://github.com/casey/just):
 | `just fmt`                | Format the tree (`nix fmt`)                          |
 | `just watch`              | Run [bacon](https://dystroy.org/bacon/) continuously |
 | `just schema`             | Regenerate the files that come from the API's types  |
+| `just docs-serve`         | Preview the [website and guides](website/README.md) locally |
+| `just docs-check`         | Build the site and check the reference, examples and links |
 | `just conformance <name>` | Run the VMM cases against `fake`, `qemu` or `ch`     |
-| `just e2e <file>`         | Run one end-to-end suite (real guests require KVM)    |
+| `just e2e <file>`         | Run one end-to-end suite (Linux guest tests use KVM) |
 | `just vm <name>`          | Run one test in virtual machines (needs KVM)         |
 
 After a workspace build, `just fast` reuses the same Cargo features. With no
@@ -817,7 +827,8 @@ xtask/              dependency rules and generated files
 nix/                flake-parts modules; flake.nix imports every file
   module/, guest/   NixOS modules for nodes and guests
   checks/, tests/   flake checks and VM tests, found by file name
-docs/               backups, the guest agent; adr/ has architecture decisions
+docs/               user guides, engineering notes and hardware test results
+website/            documentation site and generated reference tooling
 flake.nix           flake entry point
 rust-toolchain.toml pinned Rust toolchain, the single source of truth
 Cargo.toml          virtual workspace, shared metadata and lints
