@@ -72,3 +72,13 @@ impl Record for NameRow {
         self.vm.to_string()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_of_every_version_can_be_read() {
+        berth_forms::check_rows!(RootRow, SeriesRow, NameRow);
+    }
+}

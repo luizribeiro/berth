@@ -558,6 +558,7 @@ dependencies = [
  "berth-backup-core",
  "berth-caps",
  "berth-fleet-core",
+ "berth-forms",
  "berth-host",
  "berth-hostfx",
  "berth-privd-proto",

@@ -32,6 +32,7 @@ tracing.workspace = true
 berth-age.workspace = true
 berth-archive = { workspace = true, features = ["testing"] }
 berth-caps.workspace = true
+berth-forms.workspace = true
 berth-service = { workspace = true, features = ["testing"] }
 berth-spec.workspace = true
 tempfile.workspace = true
