@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeSet,
     io,
+    path::Path,
     pin::Pin,
     sync::{
         Arc, Mutex,
@@ -266,20 +267,28 @@ struct Fixture {
     world: TestWorld,
     server: Server,
     store: Store,
+    #[cfg(target_os = "macos")]
+    _runtime_directory: tempfile::TempDir,
 }
 
-struct TestEnv(std::path::PathBuf);
+struct TestEnv<'a> {
+    state: &'a Path,
+    runtime: &'a Path,
+}
 
-impl Env for TestEnv {
+impl Env for TestEnv<'_> {
     fn var(&self, name: &str) -> Option<std::ffi::OsString> {
-        ["HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"]
-            .contains(&name)
-            .then(|| self.0.clone().into())
+        let path = match name {
+            "HOME" | "XDG_STATE_HOME" => self.state,
+            "XDG_RUNTIME_DIR" => self.runtime,
+            _ => return None,
+        };
+        Some(path.as_os_str().to_owned())
     }
 }
 
-fn paths(directory: &tempfile::TempDir) -> Paths {
-    let env = TestEnv(directory.path().to_owned());
+fn paths(state: &Path, runtime: &Path) -> Paths {
+    let env = TestEnv { state, runtime };
     let instance = "test".parse().unwrap();
     Paths::new(HostMode::User, Some(&instance), &env).unwrap()
 }
@@ -287,7 +296,14 @@ fn paths(directory: &tempfile::TempDir) -> Paths {
 impl Fixture {
     async fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
-        let host = Arc::new(FakeEffects::new(paths(&directory)).unwrap());
+        // Darwin's usual temporary path leaves too little room for per-VM socket names.
+        #[cfg(target_os = "macos")]
+        let runtime_directory = tempfile::tempdir_in("/tmp").unwrap();
+        #[cfg(target_os = "macos")]
+        let runtime = runtime_directory.path();
+        #[cfg(not(target_os = "macos"))]
+        let runtime = directory.path();
+        let host = Arc::new(FakeEffects::new(paths(directory.path(), runtime)).unwrap());
         let clock = Arc::new(TestClock(AtomicU64::new(NOW)));
         let world = TestWorld::default();
         put_lab(&mut lock(&world.policy), 1);
@@ -305,6 +321,8 @@ impl Fixture {
             world,
             server,
             store,
+            #[cfg(target_os = "macos")]
+            _runtime_directory: runtime_directory,
         }
     }
 
