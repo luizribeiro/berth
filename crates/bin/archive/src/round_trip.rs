@@ -128,7 +128,7 @@ fn restore(
 }
 
 #[test]
-fn efi_size_mismatch_preserves_the_firmware_and_on_mac_refuses_the_whole_restore() {
+fn efi_size_mismatch_refuses_the_whole_restore_before_writing_any_disk() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("root");
     let vars = directory.path().join("vars");
@@ -142,18 +142,13 @@ fn efi_size_mismatch_preserves_the_firmware_and_on_mac_refuses_the_whole_restore
             &Pieces::new(),
             true,
         );
-        if cfg!(target_os = "macos") {
-            assert!(
-                result
-                    .unwrap_err()
-                    .to_string()
-                    .contains("backup EFI format")
-            );
-            assert_eq!(std::fs::read(&root).unwrap(), [7; 4096]);
-        } else {
-            result.unwrap();
-            assert_eq!(std::fs::read(&root).unwrap(), [0; 4096]);
-        }
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("backup EFI format")
+        );
+        assert_eq!(std::fs::read(&root).unwrap(), [7; 4096]);
         assert_eq!(std::fs::read(&vars).unwrap(), [9; 4096]);
     }
 }

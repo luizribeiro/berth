@@ -11,7 +11,7 @@ use berth_hostfx::{ArchiveDisk, Paths, read_archive};
 use berth_privd_proto::{ArchiveKind, VolumeFormat};
 use berth_types::VmId;
 
-use crate::{DiskFiles, KeyTask, Site, Work, serve_with_firmware};
+use crate::{DiskFiles, KeyTask, Site, Work, serve};
 
 /// Without QEMU it cannot read what a guest wrote onto an image, so such a disk has the content of
 /// the image.
@@ -52,7 +52,7 @@ impl Archiver for Pretend {
                     disks: disks.collect(),
                 };
                 // The other end hears about it too.
-                let _ = serve_with_firmware(work, &site, &stream, false);
+                let _ = serve(work, &site, &stream);
             }
             // Hangs up, as the real one does if the launcher refuses.
             Ok(Err(error)) => eprintln!("cannot open a disk: {error}"),

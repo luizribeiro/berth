@@ -106,7 +106,7 @@ async fn launchd_restores_encrypted_disks_and_efi_variables_from_apfs() {
     for (file, offset, marker) in sources {
         file.write_all_at(&marker, offset).unwrap();
     }
-    node.expected_efi_bytes = Some(berth_types::ARM_VIRT_FLASH_BANK_BYTES);
+    node.expected_efi = Some(EfiStore::ArmVirt);
     let backup = node.back_up().await;
     let chunks = pieces(&node.vault());
     assert!(!chunks.is_empty());
@@ -134,7 +134,7 @@ async fn launchd_restores_encrypted_disks_and_efi_variables_from_apfs() {
         berth_types::ARM_VIRT_FLASH_BANK_BYTES
     );
     node.service.accept_key(&permit, access).await.unwrap();
-    for expected_efi_bytes in [None, Some(berth_types::VZ_EFI_VARIABLE_STORE_BYTES)] {
+    for expected_efi in [None, Some(EfiStore::Vz)] {
         let refused = node
             .service
             .fill(FillVolumes {
@@ -143,7 +143,7 @@ async fn launchd_restores_encrypted_disks_and_efi_variables_from_apfs() {
                 door: door.clone(),
                 disks: BTreeMap::new(),
                 nvram: VolumeId::new(UnixMillis(NOW), rand::random()),
-                expected_efi_bytes,
+                expected_efi,
             })
             .await
             .unwrap_err();
@@ -170,9 +170,9 @@ async fn mac_checks_both_archive_helpers_before_touching_a_directory() {
     node.service = crate::new(node.deps.clone());
     let refused = node.take().await.unwrap_err();
     assert!(refused.detail.contains("pinned"), "{refused:?}");
-    node.expected_efi_bytes = Some(1);
+    node.expected_efi = Some(EfiStore::Ovmf);
     let refused = node.take().await.unwrap_err();
-    assert!(refused.detail.contains("store size"), "{refused:?}");
+    assert!(refused.detail.contains("x86 OVMF"), "{refused:?}");
     let problem = node.choose(None, &[], true).await.unwrap_err();
     assert_eq!(problem.code, ProblemCode::NotImplemented);
     assert!(

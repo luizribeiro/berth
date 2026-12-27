@@ -4,8 +4,8 @@
 #![allow(clippy::unwrap_used)]
 use berth_auth::{Signer as _, SoftwareKey};
 use berth_backup_core::{
-    BackedUpVm, BackupDir, DEFINITION, DiskInfo, KeyLabel, LeftOut, Manifest, ManifestError, NVRAM,
-    PieceList, Received, SeriesInfo, list_file,
+    BackedUpVm, BackupDir, DEFINITION, DiskInfo, EfiStore, KeyLabel, LeftOut, Manifest,
+    ManifestError, NVRAM, PieceList, Received, SeriesInfo, list_file,
 };
 use berth_types::{
     BackupId, FleetId, HowTaken, NodeId, ObjectId, SeriesId, Sha256, UnixMillis, VmId,
@@ -80,7 +80,12 @@ fn a_manifest_has_the_form_of_the_first_release() {
 
 #[test]
 fn a_signature_does_not_make_a_disk_name_valid() {
-    for name in ["../outside", "root with spaces", "root;other"] {
+    for name in [
+        "../outside",
+        "root with spaces",
+        "root;other",
+        "uefi.future",
+    ] {
         let mut backup = manifest();
         let root = backup.disks.remove("root").unwrap();
         backup.disks.insert(name.into(), root);
@@ -90,6 +95,33 @@ fn a_signature_does_not_make_a_disk_name_valid() {
             Err(ManifestError::Malformed(_))
         ));
     }
+}
+
+#[test]
+fn the_signed_firmware_layout_is_unique_and_unknown_to_legacy_readers() {
+    for (store, bytes) in [(EfiStore::ArmVirt, 64 << 20), (EfiStore::Vz, 128 << 10)] {
+        let mut backup = manifest();
+        let disk = store.disk();
+        assert_ne!(disk, NVRAM);
+        assert!(disk.parse::<berth_types::Name>().is_err());
+        assert_eq!(store.bytes(), bytes);
+        backup.disks.insert(
+            disk.into(),
+            DiskInfo {
+                size: bytes,
+                image: None,
+            },
+        );
+        let (bytes, signature) = backup.sign(&node()).unwrap();
+        assert!(matches!(
+            Manifest::open(&bytes, &signature),
+            Err(ManifestError::Malformed(_))
+        ));
+        backup.disks.remove(NVRAM);
+        let (bytes, signature) = backup.sign(&node()).unwrap();
+        assert_eq!(Manifest::open(&bytes, &signature), Ok(backup));
+    }
+    assert_eq!(EfiStore::Ovmf.bytes(), 540_672);
 }
 
 #[test]

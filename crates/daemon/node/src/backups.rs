@@ -10,7 +10,7 @@ use berth_api::{
     StopReason, VmCreated,
 };
 use berth_auth::{OwnerChain, Permit, Privilege, ScopePath};
-use berth_backup_core::{BackedUpVm, stamp};
+use berth_backup_core::{BackedUpVm, EfiStore, stamp};
 use berth_fleet_core::unsuitable;
 use berth_ops::{Define, Errand, OwnVolume, Pause, VmOp};
 use berth_service::{
@@ -20,10 +20,7 @@ use berth_service::{
 };
 use berth_spec::{Asker, DiskSource, FirmwareKind, GuestIdentity, PlacementTarget, mint_copy};
 use berth_store::{Expect, StoreError};
-use berth_types::{
-    ARM_VIRT_FLASH_BANK_BYTES, Arch, BackupId, Blake3, GiB, HowTaken, Millis, Name,
-    StorageCapability, VZ_EFI_VARIABLE_STORE_BYTES, VmId,
-};
+use berth_types::{Arch, BackupId, Blake3, GiB, HowTaken, Millis, Name, StorageCapability, VmId};
 
 use crate::{
     Node,
@@ -61,10 +58,10 @@ fn mac_archive(backends: &[Backend], helpers: bool) -> Result<bool, Problem> {
     Ok(true)
 }
 
-fn mac_efi_bytes(backend: &str) -> Result<u64, Problem> {
+fn mac_efi(backend: &str) -> Result<EfiStore, Problem> {
     match backend {
-        "vz" => Ok(VZ_EFI_VARIABLE_STORE_BYTES),
-        "qemu" => Ok(ARM_VIRT_FLASH_BANK_BYTES),
+        "vz" => Ok(EfiStore::Vz),
+        "qemu" => Ok(EfiStore::ArmVirt),
         _ => Err(conflict(
             "macOS backup requires a pinned VZ or QEMU/HVF launch",
         )),
@@ -72,7 +69,7 @@ fn mac_efi_bytes(backend: &str) -> Result<u64, Problem> {
 }
 
 fn match_mac_efi(backend: &str, bytes: u64) -> Result<(), Problem> {
-    let expected = mac_efi_bytes(backend)?;
+    let expected = mac_efi(backend)?.bytes();
     if bytes != expected {
         return Err(conflict(format!(
             "backup EFI format ({bytes} bytes) does not match {backend} ({expected} bytes)"
@@ -144,15 +141,18 @@ impl Node {
         mac_archive(&self.deps.backends, self.deps.host.supports_mac_backup())
     }
 
-    fn pinned_efi(&self, definition: &Definition) -> Result<Option<u64>, Problem> {
-        if !self.mac_backup()? {
+    fn pinned_efi(&self, definition: &Definition) -> Result<Option<EfiStore>, Problem> {
+        if self.deps.backends == [Backend::Fake] {
             return Ok(None);
+        }
+        if !self.mac_backup()? {
+            return Ok(Some(EfiStore::for_qemu(self.platform.arch)));
         }
         let pin = definition
             .abi
             .as_ref()
             .ok_or_else(|| conflict("missing backup ABI pin"))?;
-        mac_efi_bytes(&pin.backend).map(Some)
+        mac_efi(&pin.backend).map(Some)
     }
 
     fn mac_backup_disk(disk: &DiskRow, source: &DiskSource, applied_portable: bool) -> bool {
@@ -371,7 +371,7 @@ impl Node {
                             .map(|(name, disk)| (name.clone(), disk.volume))
                             .collect(),
                         nvram: definition.nvram,
-                        expected_efi_bytes: self.pinned_efi(&definition)?,
+                        expected_efi: self.pinned_efi(&definition)?,
                     };
                     backups.fill(volumes).await
                 }
@@ -404,7 +404,7 @@ impl Node {
             definition: backed_up(&row),
             disks,
             nvram: row.definition.nvram,
-            expected_efi_bytes: self.pinned_efi(&row.definition)?,
+            expected_efi: self.pinned_efi(&row.definition)?,
         })
     }
 
@@ -757,6 +757,7 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use berth_types::{ARM_VIRT_FLASH_BANK_BYTES, VZ_EFI_VARIABLE_STORE_BYTES};
 
     #[test]
     fn mac_backup_needs_an_independent_disk_even_when_the_spec_names_an_image() {

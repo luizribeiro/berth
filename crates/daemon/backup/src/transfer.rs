@@ -205,7 +205,7 @@ impl Reading<'_> {
                     if let Some(expected) = *expected
                         && size != expected
                     {
-                        if name == berth_backup_core::NVRAM {
+                        if berth_backup_core::EfiStore::from_disk(name).is_some() {
                             return Err(TransferError::Archive(format!(
                                 "the EFI variable store has {size} bytes, expected {expected} for the pinned firmware"
                             )));

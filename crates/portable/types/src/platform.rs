@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Name, ParseError};
 
+/// Q35 uses the writable region of the 4 MiB OVMF image.
+pub const X86_OVMF_VARS_BYTES: u64 = 528 << 10;
+
 /// The ARM virt board maps firmware code and writable variables into equal flash banks.
 pub const ARM_VIRT_FLASH_BANK_BYTES: u64 = 64 << 20;
 

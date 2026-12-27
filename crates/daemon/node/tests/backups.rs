@@ -512,6 +512,46 @@ fn a_restore_beside_refuses_the_original_vm_id() {
     });
 }
 
+#[test]
+fn neither_restore_path_can_discard_the_signed_firmware() {
+    use berth_backup_core::{EfiStore, MANIFEST, Manifest, NVRAM, SIGNATURE, list_file};
+    let world = world();
+    berthd(async {
+        let node = world.boot().await;
+        let vm = a_vm(&world, &node).await;
+        let backup = back_up(&node, vm).await;
+        let before = node.vm(vm).await;
+        let original = node.volumes(vm).await;
+        let path = files(&vault(&world))
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|path| path.ends_with(MANIFEST))
+            .unwrap();
+        let mut manifest: Manifest = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let old = list_file(NVRAM);
+        let other = EfiStore::Vz.disk();
+        let list = list_file(other);
+        let digest = manifest.files.remove(&old).unwrap();
+        let disk = manifest.disks.remove(NVRAM).unwrap();
+        fs::rename(path.with_file_name(&old), path.with_file_name(&list)).unwrap();
+        manifest.files.insert(list, digest);
+        manifest.disks.insert(other.into(), disk);
+        let (bytes, signature) = manifest.sign(&*node.deps.node.signer).unwrap();
+        fs::write(&path, bytes).unwrap();
+        fs::write(path.with_file_name(SIGNATURE), signature).unwrap();
+        let beside =
+            restore_beside(&node, backup, "web-old", |body| body.access.force = true).await;
+        let over = restore_over(&node, vm, backup).await;
+        for refused in [beside.unwrap_err(), over.unwrap_err()] {
+            assert_eq!(refused.code, ProblemCode::Conflict);
+            assert!(refused.detail.contains("backup EFI format"), "{refused:?}");
+        }
+        assert_eq!(node.vm(vm).await, before);
+        assert_eq!(node.volumes(vm).await, original);
+        assert_eq!(node.vms.list(&node.admin()).await.unwrap().len(), 1);
+    });
+}
+
 /// Otherwise the next backup would store all disks again.
 #[test]
 fn a_restore_that_is_refused_leaves_the_backups_as_they_are() {

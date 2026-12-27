@@ -9,7 +9,7 @@ use berth_lower::{
 use berth_spec::{CpuModel, FirmwareAbi, GuestAbi, PciDevice, ResolvedVmSpec, SEED_SERIAL};
 use berth_types::{
     ARM_VIRT_FLASH_BANK_BYTES, Arch, DeviceSlot, ImageFormat, MachineType, MiB, Millis, PciAddr,
-    Sha256,
+    Sha256, X86_OVMF_VARS_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -148,7 +148,7 @@ fn firmware(arch: Arch) -> FirmwareAbi {
     match arch {
         Arch::X86_64 => FirmwareAbi {
             code_size: 3568 << 10,
-            vars_size: 528 << 10,
+            vars_size: X86_OVMF_VARS_BYTES,
         },
         Arch::Aarch64 => FirmwareAbi {
             code_size: ARM_VIRT_FLASH_BANK_BYTES,

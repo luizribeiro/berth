@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use berth_api::{Backup, BackupAccess, OpenedBackup, Problem};
 use berth_auth::{Permit, Target};
-use berth_backup_core::BackedUpVm;
+use berth_backup_core::{BackedUpVm, EfiStore};
 use berth_types::{BackupId, GiB, HowTaken, Name, Sha256, UniqueName, VmId, VolumeId};
 
 /// A backup that nobody has begun.
@@ -33,7 +33,7 @@ pub struct TakeBackup {
     pub definition: BackedUpVm,
     pub disks: BTreeMap<Name, DiskToTake>,
     pub nvram: VolumeId,
-    pub expected_efi_bytes: Option<u64>,
+    pub expected_efi: Option<EfiStore>,
 }
 
 #[derive(Clone, Debug)]
@@ -53,7 +53,7 @@ pub struct FillVolumes {
     pub vm: VmId,
     pub disks: BTreeMap<Name, VolumeId>,
     pub nvram: VolumeId,
-    pub expected_efi_bytes: Option<u64>,
+    pub expected_efi: Option<EfiStore>,
 }
 
 /// The backups that lie in the directories of this node.

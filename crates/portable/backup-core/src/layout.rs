@@ -25,7 +25,47 @@ pub const ENDED: &str = "ended";
 /// Stands where a disk has its name. No disk can be called so.
 pub const NVRAM: &str = "uefi.vars";
 
-/// Which pieces a disk consists of. `disk` is the name of a disk, or [`NVRAM`].
+/// A reserved disk name puts the firmware layout under the signature. RC1 ignores
+/// additional manifest fields but rejects any unknown disk name containing a dot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EfiStore {
+    Ovmf,
+    ArmVirt,
+    Vz,
+}
+
+impl EfiStore {
+    pub const fn for_qemu(arch: berth_types::Arch) -> Self {
+        match arch {
+            berth_types::Arch::X86_64 => Self::Ovmf,
+            berth_types::Arch::Aarch64 => Self::ArmVirt,
+        }
+    }
+
+    pub const fn bytes(self) -> u64 {
+        match self {
+            Self::Ovmf => berth_types::X86_OVMF_VARS_BYTES,
+            Self::ArmVirt => berth_types::ARM_VIRT_FLASH_BANK_BYTES,
+            Self::Vz => berth_types::VZ_EFI_VARIABLE_STORE_BYTES,
+        }
+    }
+
+    pub const fn disk(self) -> &'static str {
+        match self {
+            Self::Ovmf => NVRAM,
+            Self::ArmVirt => "uefi.arm-virt-pflash",
+            Self::Vz => "uefi.vz-efi",
+        }
+    }
+
+    pub fn from_disk(name: &str) -> Option<Self> {
+        [Self::Ovmf, Self::ArmVirt, Self::Vz]
+            .into_iter()
+            .find(|store| store.disk() == name)
+    }
+}
+
+/// Which pieces a disk consists of. `disk` is a disk name or [`EfiStore::disk`].
 pub fn list_file(disk: &str) -> String {
     format!("{disk}.list")
 }

@@ -17,8 +17,9 @@ pub use definition::{BackedUpVm, DefinitionError, SavedIdentity};
 pub use door::BackupDoor;
 pub use label::KeyLabel;
 pub use layout::{
-    BACKUP_KEY, BackupDir, DEFINITION, ENDED, FORMAT, FORMAT_FILE, MANIFEST, NVRAM, README,
-    README_FILE, RECEIVED, SCRIPT, SCRIPT_FILE, SIGNATURE, SeriesDir, chunk_path, list_file, stamp,
+    BACKUP_KEY, BackupDir, DEFINITION, ENDED, EfiStore, FORMAT, FORMAT_FILE, MANIFEST, NVRAM,
+    README, README_FILE, RECEIVED, SCRIPT, SCRIPT_FILE, SIGNATURE, SeriesDir, chunk_path,
+    list_file, stamp,
 };
 pub use list::{ListError, PieceList, piece_size};
 pub use manifest::{DiskInfo, LeftOut, Manifest, ManifestError, Received, SeriesInfo};
