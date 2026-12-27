@@ -784,6 +784,17 @@ fn operations_survive_storage() {
         delete(),
         backup(true),
         restore(true),
+        snapshot(),
+        VmOp::SnapshotDelete {
+            vm: vm(1),
+            name: "checkpoint".parse().unwrap(),
+            volumes: vec![id(4)],
+        },
+        VmOp::SnapshotRestore {
+            vm: vm(1),
+            name: "checkpoint".parse().unwrap(),
+            define: define(),
+        },
         VmOp::Reconfigure {
             vm: vm(1),
             define: define(),
@@ -1008,5 +1019,34 @@ proptest! {
         let mut world = World::new(Vmm::Good);
         run(&mut world, &create(true), &faults).unwrap();
         assert_eq!(world.starts, 1);
+    }
+}
+
+fn snapshot() -> VmOp {
+    VmOp::SnapshotCreate {
+        vm: vm(1),
+        name: "checkpoint".parse().unwrap(),
+        copies: [1, 2]
+            .map(|n| crate::SnapshotCopy {
+                from: id(n),
+                id: id(n + 3),
+                pool: pool(),
+            })
+            .into(),
+    }
+}
+
+#[test]
+fn snapshot_copies_are_detached_after_lost_replies() {
+    for lost in 0..12 {
+        let mut world = World::with_vm(Vmm::Good, ActiveState::Inactive);
+        let mut faults = vec![Fault::None; lost];
+        faults.push(Fault::CrashAfter);
+        run(&mut world, &snapshot(), &faults).unwrap();
+        assert_eq!(world.volumes[&id(1)], Some(vm(1)));
+        assert_eq!(world.volumes[&id(2)], Some(vm(1)));
+        assert_eq!(world.volumes[&id(4)], None);
+        assert_eq!(world.volumes[&id(5)], None);
+        assert_eq!(world.starts, 0);
     }
 }

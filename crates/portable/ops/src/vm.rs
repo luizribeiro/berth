@@ -1,5 +1,5 @@
 use berth_api::OpKind;
-use berth_privd_proto::{CoreRequest, HostRequest, VolumeOp};
+use berth_privd_proto::{CoreRequest, HostRequest, PoolId, VolumeOp};
 use berth_spec::ImageRef;
 use berth_types::{Autostart, BackupId, Millis, Name, VmId, VolumeId};
 use berth_vmm_proto::VmmCommand;
@@ -42,6 +42,13 @@ pub struct Pause {
     pub graceful: Millis,
     /// What it starts with, if that is another definition.
     pub define: Option<Define>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotCopy {
+    pub from: VolumeId,
+    pub id: VolumeId,
+    pub pool: PoolId,
 }
 
 /// An operation on one VM. Stored with its journal, so it can continue after a restart.
@@ -90,6 +97,21 @@ pub enum VmOp {
         vm: VmId,
         autostart: Option<Autostart>,
     },
+    SnapshotCreate {
+        vm: VmId,
+        name: Name,
+        copies: Vec<SnapshotCopy>,
+    },
+    SnapshotDelete {
+        vm: VmId,
+        name: Name,
+        volumes: Vec<VolumeId>,
+    },
+    SnapshotRestore {
+        vm: VmId,
+        name: Name,
+        define: Define,
+    },
     /// Without a pause, for a VM that is down.
     Backup {
         vm: VmId,
@@ -130,6 +152,9 @@ impl VmOp {
             | Self::Delete { vm, .. }
             | Self::Reconfigure { vm, .. }
             | Self::Autostart { vm, .. }
+            | Self::SnapshotCreate { vm, .. }
+            | Self::SnapshotDelete { vm, .. }
+            | Self::SnapshotRestore { vm, .. }
             | Self::Backup { vm, .. }
             | Self::Restore { vm, .. } => *vm,
         }
@@ -145,6 +170,9 @@ impl VmOp {
             Self::Reset { .. } => OpKind::Reset,
             Self::Delete { .. } => OpKind::Delete,
             Self::Reconfigure { .. } | Self::Autostart { .. } => OpKind::Reconfigure,
+            Self::SnapshotCreate { .. } => OpKind::SnapshotCreate,
+            Self::SnapshotDelete { .. } => OpKind::SnapshotDelete,
+            Self::SnapshotRestore { .. } => OpKind::SnapshotRestore,
             Self::Backup { .. } => OpKind::Backup,
             Self::Restore { .. } => OpKind::Restore,
         }
@@ -172,6 +200,7 @@ impl VmOp {
             Self::Create { define, .. }
             | Self::Clone { define, .. }
             | Self::Reconfigure { define, .. }
+            | Self::SnapshotRestore { define, .. }
             | Self::Restore { define, .. } => Some(define),
             Self::Start { define, .. }
             | Self::Restart { define, .. }
@@ -179,7 +208,9 @@ impl VmOp {
                 pause: Some(Pause { define, .. }),
                 ..
             } => define.as_ref(),
-            Self::Backup { pause: None, .. }
+            Self::SnapshotCreate { .. }
+            | Self::SnapshotDelete { .. }
+            | Self::Backup { pause: None, .. }
             | Self::Stop { .. }
             | Self::Reset { .. }
             | Self::Delete { .. }
@@ -266,7 +297,43 @@ impl VmOp {
                 stop_step(*vm, *graceful),
                 step("remove", calls(remove(*vm, volumes))),
             ],
-            Self::Reconfigure { vm, define } => redefine(*vm, Some(define)),
+            Self::Reconfigure { vm, define } | Self::SnapshotRestore { vm, define, .. } => {
+                redefine(*vm, Some(define))
+            }
+            Self::SnapshotCreate { vm, copies, .. } => {
+                let copy = copies.iter().map(|disk| {
+                    VolumeOp::Copy {
+                        vm: *vm,
+                        id: disk.id,
+                        from: disk.from,
+                        pool: disk.pool.clone(),
+                    }
+                    .into()
+                });
+                let undo = copies
+                    .iter()
+                    .map(|disk| VolumeOp::Remove { id: disk.id }.into());
+                let detach = copies.iter().map(|disk| {
+                    VolumeOp::Detach {
+                        vm: *vm,
+                        id: disk.id,
+                    }
+                    .into()
+                });
+                // Retrying a copy expects the new file to belong to the VM. Seal the
+                // snapshot under the host account only after every copy is journaled.
+                vec![
+                    Step {
+                        undo: Some(calls(undo)),
+                        ..step("volumes", calls(copy))
+                    },
+                    step("detach", calls(detach)),
+                ]
+            }
+            Self::SnapshotDelete { volumes, .. } => {
+                let remove = volumes.iter().map(|&id| VolumeOp::Remove { id }.into());
+                vec![step("remove", calls(remove))]
+            }
             Self::Autostart { vm, autostart } => {
                 let (vm, autostart) = (*vm, *autostart);
                 let set = CoreRequest::SetAutostart { vm, autostart };
