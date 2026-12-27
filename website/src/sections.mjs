@@ -86,6 +86,7 @@ export const sections = [
         {
             label: 'Configuration',
             items: [
+                guide('Backend capabilities', 'backend-support'),
                 guide('Manifest', 'reference/manifest'),
                 guide('Field types', 'reference/manifest/types'),
                 guide('NixOS options', 'reference/nixos'),

@@ -127,6 +127,7 @@ const sections = {
     '/docs/reference/': [
         'reference/cli',
         'daemon',
+        'backend-support',
         'reference/manifest',
         'reference/manifest/types',
         'reference/nixos',

@@ -72,7 +72,9 @@
           src = sourceWith [ ../clippy.toml ];
           cargoClippyExtraArgs = "--all-targets -- --deny warnings";
         });
-        nextest = craneLib.cargoNextest (withArtifacts { });
+        nextest = craneLib.cargoNextest (withArtifacts {
+          src = sourceWith [ ../docs/guide/backend-support.md ];
+        });
         doc = craneLib.cargoDoc (withArtifacts {
           env.RUSTDOCFLAGS = "--deny warnings";
         });

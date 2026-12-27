@@ -76,7 +76,7 @@ For nesting, check the specific host. Both Mac backends need hardware and runtim
 
 ## Check your machine
 
-After [installation](/docs/installation/), check the guest architectures and limits each backend offers, then check what each storage pool can do.
+The [backend capability matrix](/docs/backend-support/) compares the capabilities of the reference configurations. After [installation](/docs/installation/), check the guest architectures and limits each backend offers, then check what each storage pool can do.
 
 ```sh
 roost node capabilities

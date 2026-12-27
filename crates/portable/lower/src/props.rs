@@ -342,6 +342,9 @@ pub fn reach(offer: &Offer) -> Reach {
 /// asked about the rest. Fails if it can have no VM at all.
 pub fn offered(offer: &Offer) -> Result<ResolvedVmSpec, Rejections> {
     let mut spec = example(offer.arch);
+    if offer.has(Cap::BootUefi).is_err() && offer.has(Cap::DirectKernel).is_ok() {
+        spec.firmware = FirmwareKind::Linux;
+    }
     spec.nested = offer.has(Cap::NestedOff).is_err();
     for nic in &mut spec.nics {
         nic.reach = reach(offer);
@@ -403,9 +406,16 @@ struct Variation {
     spec: ResolvedVmSpec,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Devices {
+    Host,
+    /// The framework assigns bus addresses and provides networking inside the VMM.
+    Framework,
+}
+
 /// The spec once for each of its fields, with another value in that field. The patterns name every
 /// field, so that a new one does not compile before somebody has decided what it changes.
-fn variations(spec: &ResolvedVmSpec, cpu: &CpuModel) -> Vec<Variation> {
+fn variations(spec: &ResolvedVmSpec, cpu: &CpuModel, devices: Devices) -> Vec<Variation> {
     let ResolvedVmSpec {
         // Only for people and for roost itself.
         vm: _,
@@ -416,7 +426,6 @@ fn variations(spec: &ResolvedVmSpec, cpu: &CpuModel) -> Vec<Variation> {
         cpu_model: _,
         nested: _,
         memory: _,
-        // There is one kind, so it has no other value.
         firmware: _,
         nvram: _,
         seed: _,
@@ -498,6 +507,16 @@ fn variations(spec: &ResolvedVmSpec, cpu: &CpuModel) -> Vec<Variation> {
         ),
         ("nested", vmm, with(spec, |spec| spec.nested = !spec.nested)),
         (
+            "firmware",
+            both,
+            with(spec, |spec| {
+                spec.firmware = match spec.firmware {
+                    FirmwareKind::Uefi => FirmwareKind::Linux,
+                    FirmwareKind::Linux => FirmwareKind::Uefi,
+                };
+            }),
+        ),
+        (
             "nvram",
             host,
             with(spec, |spec| {
@@ -517,7 +536,11 @@ fn variations(spec: &ResolvedVmSpec, cpu: &CpuModel) -> Vec<Variation> {
                 }
             }),
         ),
-        ("nics", both, with(spec, |spec| spec.nics.clear())),
+        (
+            "nics",
+            if devices == Devices::Host { both } else { vmm },
+            with(spec, |spec| spec.nics.clear()),
+        ),
         (
             "nics.reach",
             host,
@@ -590,7 +613,11 @@ fn variations(spec: &ResolvedVmSpec, cpu: &CpuModel) -> Vec<Variation> {
         (
             "identity.ports",
             vmm,
-            identity(&|identity| identity.ports.values_mut().for_each(|port| *port += 1)),
+            identity(&|identity| {
+                if devices == Devices::Host {
+                    identity.ports.values_mut().for_each(|port| *port += 1);
+                }
+            }),
         ),
     ];
     let variations = variations.map(|(field, shows, spec)| (field.to_owned(), shows, spec));
@@ -643,6 +670,13 @@ fn with(spec: &ResolvedVmSpec, change: impl FnOnce(&mut ResolvedVmSpec)) -> Reso
 /// Fails if the backend ignores a change of some field, or refuses one that it offers. Both are a
 /// promise to the user that nobody keeps.
 pub fn every_field_counts<L: Lower>(facts: &PlatformFacts<L::Facts>) -> Result<(), String> {
+    every_field_counts_with::<L>(facts, Devices::Host)
+}
+
+pub fn every_field_counts_with<L: Lower>(
+    facts: &PlatformFacts<L::Facts>,
+    devices: Devices,
+) -> Result<(), String> {
     let report = L::declared(facts);
     let offer = report.offer(facts);
     if report.cpu_models.is_empty() && offer.has(Cap::CpuModels).is_ok() {
@@ -660,7 +694,7 @@ pub fn every_field_counts<L: Lower>(facts: &PlatformFacts<L::Facts>) -> Result<(
     let cpu = cpus.find_map(|name| name.parse().ok());
     let cpu = cpu.unwrap_or_else(named_cpu);
     let mut ignored = Vec::new();
-    for Variation { field, shows, spec } in variations(&spec, &cpu) {
+    for Variation { field, shows, spec } in variations(&spec, &cpu, devices) {
         match lower(&spec) {
             Ok(changed) => {
                 let same = shows.iter().filter(|part| part.is_same(&plan, &changed));

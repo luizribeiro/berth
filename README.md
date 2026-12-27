@@ -768,7 +768,8 @@ Common tasks are available through [just](https://github.com/casey/just):
 | `just schema`             | Regenerate the files that come from the API's types  |
 | `just docs-serve`         | Preview the [website and guides](website/README.md) locally |
 | `just docs-check`         | Build the site and check the reference, examples and links |
-| `just conformance <name>` | Run the VMM cases against `fake`, `qemu` or `ch`     |
+| `just conformance <name>` | Run the VMM cases against `fake` or `qemu`           |
+| `just matrix`             | Regenerate the backend capability guide              |
 | `just e2e <file>`         | Run one end-to-end suite (Linux guest tests use KVM) |
 | `just vm <name>`          | Run one test in virtual machines (needs KVM)         |
 
@@ -778,6 +779,17 @@ Pass a nextest filter to override selection, even on a clean checkout.
 Try `just fast -E 'package(=roost-node) & binary(=admission)'` or
 `just fast -E 'test(the_exit_code)'`. Run `just test` for changes to
 workspace configuration or to cover dependents of the edited packages.
+
+[Backend capabilities](docs/guide/backend-support.md) compares reference
+configurations. Workspace tests check this page for drift. List scenarios
+without a VM using `just conformance qemu --list`. To run one capability
+and save its evidence, try
+`just conformance fake --cap lifecycle.pause --report /tmp/pause.json`.
+
+A mapping check locates a case. Look for a passing scenario to confirm
+behavior, or a refusal to confirm a backend rejects an unsupported request.
+The fake simulates a guest. QEMU conformance exercises Linux KVM. For
+VZ and HVF, see the [Apple silicon lab](docs/experiments/macos-lab.md).
 
 `just e2e cli exit_codes` exercises the CLI against a disposable daemon.
 The `cli`, `mesh` and `smoke` suites need no guest images or QEMU bundle.

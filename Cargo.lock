@@ -4006,6 +4006,7 @@ dependencies = [
  "libtest-mimic",
  "roost-backend-fake",
  "roost-backend-qemu",
+ "roost-backend-vz",
  "roost-caps",
  "roost-hostfx",
  "roost-lower",

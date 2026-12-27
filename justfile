@@ -122,15 +122,26 @@ fixtures +names:
         $slot {{ nix }} build --out-link "{{ fixture_dir }}/$name" ".#$name"
     done
 
-[private]
-test-bins *flags:
-    {{ build_slot }} cargo build --workspace --bins {{ flags }}
+# Regenerate the capability guide from backend contract tests.
+matrix:
+    ROOST_UPDATE_MATRIX=1 {{ build_slot }} cargo test -p roost-conformance --test matrix
 
-# Run the VMM case catalogue against fake, qemu or ch.
-conformance backend *filter: test-bins (fixtures 'roost-bundle')
-    ROOST_BUNDLE="$(readlink -f "{{ fixture_dir }}/roost-bundle")" \
-    ROOST_BIN_DIR="{{ justfile_directory() }}/target/debug" \
-        {{ if backend == 'fake' { '' } else { vm_slot } }} "{{ justfile_directory() }}/target/debug/roost-conformance" {{ backend }} {{ filter }}
+# Run VMM cases on fake or qemu. Pass --list to inspect cases without a host.
+[positional-arguments]
+conformance backend *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    packages=(-p roost-conformance)
+    runner=()
+    if [[ $1 == qemu && " $* " != *" --list "* ]]; then
+        just fixtures roost-bundle
+        export ROOST_BUNDLE="$(readlink -f "{{ fixture_dir }}/roost-bundle")"
+        export ROOST_BIN_DIR="{{ justfile_directory() }}/target/debug"
+        packages+=(-p roost-launch)
+        runner=({{ vm_slot }})
+    fi
+    {{ build_slot }} cargo build --bins "${packages[@]}"
+    exec "${runner[@]}" "{{ justfile_directory() }}/target/debug/roost-conformance" "$@"
 
 # Run an end-to-end suite. Linux tests declare their flake inputs on a `//! fixtures:` line.
 [positional-arguments]
