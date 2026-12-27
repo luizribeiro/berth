@@ -118,12 +118,13 @@ pub(super) async fn move_vm(
     let source = call.found()?;
     call.screen(source).await?;
     validate(&request)?;
+    let approved = call.roster()?;
     let to = destination(&call, &request)?;
     let current = call.current().await?;
     let spec = settings::of_vm(&current)?.spec;
     let permit = permit(&call, source, to, &spec, request.cancel).await?;
     let seen = &current.metadata.resource_version;
-    super::moving::run(&call, &permit, to, request, seen).await
+    super::moving::run(&call, &permit, to, request, seen, &approved).await
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -268,21 +268,29 @@ async fn guest_debian_keeps_its_data_and_identity_on_both_trips() {
     ok(&home, &["vm", "delete", "web", "--force"]).await;
 }
 
+async fn pause_at_block(home: &mut Instance) {
+    ok(home, &["vm", "stop", "web", "--force"]).await;
+    home.stop_daemon().await.unwrap();
+    home.set_failpoints("move.after_block=pause");
+    home.start_daemon().await.unwrap();
+}
+
+async fn wait_for_block(home: &Instance) {
+    let paused = home.state_dir().join("failpoints/move.after_block");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !paused.exists() {
+        assert!(Instant::now() < deadline, "the host never blocked the VM");
+        sleep(Duration::from_millis(50)).await;
+    }
+}
+
 #[tokio::test]
 #[ignore = "e2e"]
 async fn cancellation_stops_an_active_transfer_before_releasing_the_source() {
     let (mut home, _attic, web) = fleet(true).await;
-    ok(&home, &["vm", "stop", "web", "--force"]).await;
-    home.stop_daemon().await.unwrap();
-    home.set_failpoints("move.after_block=pause");
-    home.start_daemon().await.unwrap();
-    let paused = home.state_dir().join("failpoints/move.after_block");
+    pause_at_block(&mut home).await;
     let cancel = async {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while !paused.exists() {
-            assert!(Instant::now() < deadline, "the host never blocked the VM");
-            sleep(Duration::from_millis(50)).await;
-        }
+        wait_for_block(&home).await;
         still_locked(&home, &web.metadata.id).await;
         let args = [&MOVE[..], &["--cancel"]].concat();
         let reply: MoveReply = read(&home, &args).await;
@@ -341,5 +349,39 @@ async fn both_nodes_audit_the_same_authorized_move_request() {
         proofs.push(record.proof.unwrap());
     }
     assert_eq!(proofs[0], proofs[1]);
+    ok(&home, &["vm", "delete", "web"]).await;
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn revoking_move_rights_interrupts_a_blocked_copy_before_surrender() {
+    let (mut home, _attic, web) = fleet(true).await;
+    pause_at_block(&mut home).await;
+    let laptop = home.invite_client("alice", "admin").await.unwrap();
+    let revoke = async {
+        wait_for_block(&home).await;
+        ok(
+            &home,
+            &["access", "acl", "set", "alice", "--role", "viewer"],
+        )
+        .await;
+    };
+    // The source must notice the change even when no bytes are flowing.
+    let moving = async { tokio::join!(laptop.berth(&MOVE), revoke) };
+    let (output, ()) = tokio::time::timeout(Duration::from_secs(45), moving)
+        .await
+        .unwrap();
+    let output = output.unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let why = String::from_utf8_lossy(&output.stderr);
+    assert!(why.contains("permissions changed during transfer"), "{why}");
+    still_locked(&home, &web.metadata.id).await;
+    for node in ["home", "attic"] {
+        let args = [&["--via", node][..], &MOVE].concat();
+        let denied = laptop.berth(&args).await.unwrap();
+        assert_eq!(denied.status.code(), Some(3), "{node}: {denied:?}");
+    }
+    resume(&home, "attic", true).await;
+    at(&home, &web, "home").await;
     ok(&home, &["vm", "delete", "web"]).await;
 }

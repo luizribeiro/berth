@@ -10,7 +10,7 @@ use super::{
 };
 use berth_api::{MoveReply, MoveVm, NoPath, NoQuery, Problem, ProblemCode, ops};
 use berth_auth::{Permit, Principal, Signed};
-use berth_fleet_core::{HandOver, VmRecord};
+use berth_fleet_core::{HandOver, Roster, VmRecord};
 use berth_service::{
     About, Deps, failpoint,
     moving::{
@@ -127,6 +127,24 @@ async fn respond(call: &Call, from: NodeId, wire: &mut Wire) -> Result<(), Probl
     wire.write(&Ok::<_, Problem>(reply)).await
 }
 
+fn changed() -> Problem {
+    conflict("fleet membership or permissions changed during transfer")
+}
+
+// A cut connection leaves the source fenced. Both sides can safely stop moving
+// bytes while a new request must prove the complete set of permissions again.
+async fn permission_ends(call: &Call, approved: &Roster) -> Problem {
+    let Ok(fleet) = call.deps().late.fleet() else {
+        return changed();
+    };
+    let mut changes = fleet.roster_changes();
+    tokio::select! {
+        _ = changes.wait_for(|roster| roster.head() != approved.head()) => {}
+        () = call.caller_is_gone() => {}
+    }
+    changed()
+}
+
 async fn receive(call: &Call, from: NodeId, wire: &mut Wire, offer: Offer) -> Result<(), Problem> {
     let Offer {
         plan,
@@ -141,7 +159,8 @@ async fn receive(call: &Call, from: NodeId, wire: &mut Wire, offer: Offer) -> Re
     if plan.from != from || plan.to != call.me() || record.vm != plan.vm || record.node != from {
         return Err(conflict("the VM record does not match the move"));
     }
-    let head = call.roster()?.head();
+    let approved = call.roster()?;
+    let head = approved.head();
     let spec = target.spec(&definition)?;
     let request = authorize_move(call, &evidence, &plan.source, &spec).await?;
     if request.cancel {
@@ -196,15 +215,17 @@ async fn receive(call: &Call, from: NodeId, wire: &mut Wire, offer: Offer) -> Re
         return Ok(());
     }
     wire.begin_copy();
-    let disks = wire.import(deps, &stage.volumes).await?;
+    let disks = tokio::select! {
+        biased;
+        problem = permission_ends(call, &approved) => return Err(problem),
+        disks = wire.import(deps, &stage.volumes) => disks?,
+    };
     let digest = content(&definition, disks);
     if wire.read::<Blake3>().await? != digest {
         return Err(conflict("the copied VM does not match the source"));
     }
     if call.roster()?.head() != head {
-        return Err(conflict(
-            "fleet membership or permissions changed during transfer",
-        ));
+        return Err(changed());
     }
     let ready = target.verified(operation, digest).await?;
     failpoint!("move.after_verified");
@@ -217,6 +238,7 @@ pub(super) async fn run(
     to: NodeId,
     request: MoveVm,
     seen: &str,
+    approved: &Roster,
 ) -> Result<MoveReply, Problem> {
     let vm = permit.vm_id()?;
     let deps = call.deps();
@@ -271,7 +293,7 @@ pub(super) async fn run(
 
     let _guard = transfers.outgoing.try_lock().map_err(|_| busy())?;
     let mut cancellations = transfers.stop.subscribe();
-    let head = call.roster()?.head();
+    let head = approved.head();
     let outgoing = source.inspect(permit, to, seen).await?;
     let plan = outgoing.plan;
     let operation = plan.operation;
@@ -287,6 +309,9 @@ pub(super) async fn run(
         definition: definition.clone(),
         evidence: evidence(call, to)?,
     };
+    if call.roster()?.head() != head {
+        return Err(changed());
+    }
     let mut wire = match connect(deps, to).await {
         Ok(wire) => wire,
         Err(problem) if request.dry_run => {
@@ -313,6 +338,9 @@ pub(super) async fn run(
     source.block(plan.clone(), seen).await?;
     let copy = async {
         failpoint!("move.after_block");
+        if call.roster()?.head() != head || !call.is_live().await {
+            return Err(changed());
+        }
         wire.write(&true).await?;
         let ready = match wire.answer::<Option<Signed<Ready>>>().await? {
             Some(ready) => ready,
@@ -339,12 +367,11 @@ pub(super) async fn run(
     let ready = tokio::select! {
         biased;
         () = cancelled => return Err(conflict("cancellation requested during the move")),
+        problem = permission_ends(call, approved) => return Err(problem),
         receipt = copy => receipt?,
     };
     if call.roster()?.head() != head || !call.is_live().await {
-        return Err(conflict(
-            "fleet membership or permissions changed during transfer",
-        ));
+        return Err(changed());
     }
     source.surrender(plan, ready).await?;
     failpoint!("move.after_surrender");
