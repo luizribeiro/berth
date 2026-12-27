@@ -83,6 +83,16 @@ continue preserved the same markers. Neither run had network devices or a
 persistent root disk. Neither establishes safe support for an ordinary
 Berth VM. Do not change an existing VM's sleep hardware silently.
 
+### Debian disk persistence
+
+The [Debian variant](experiments/sleep-save.md#debian-with-a-writable-root)
+restored a paused Debian 13 VM with a writable QCOW2 root and persistent
+EFI on the same KVM host. The restored process kept its shell variable,
+boot ID and first disk marker. A cold boot after a second synchronized
+write and guest power cut recovered both markers with a fresh boot ID.
+The first run timed out waiting for an orderly shutdown from the boot
+hook. Neither result covers a production checkpoint or a networked VM.
+
 ### Apple Silicon experiments
 
 On ferrum, QEMU 11.1.2 with HVF, two virtual CPUs, 512 MiB, no NIC and EL2

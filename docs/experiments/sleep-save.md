@@ -74,9 +74,51 @@ specific child's working directory before cleanup. The experiment provides
 no durable checkpoint, retry or rollback after an interruption.
 
 This proves same-host process replacement with identical CPU, firmware
-and machine settings. It does not test persistent disk consistency,
+and machine settings. The initramfs cases exclude persistent disks,
 sidecars, guest-agent reconnection, device passthrough, version changes,
 cross-node transfer or another backend. Product use would require fencing
 a single owner, protecting saved memory, coordinating a matching disk and
 firmware checkpoint, validating compatibility and recovering interrupted
 saves and restores. Treat exposing S3 as a guest-visible hardware change.
+
+## Debian with a writable root
+
+Use the Debian 13 x86_64 fixture from `nix/fixtures.nix`. This variant
+requires Python 3.11+, xorriso, two vCPUs, 1 GiB of guest RAM and 4 GiB of
+free space for the temporary image and state. It uses the guest's own
+kernel and EFI bootloader. The time limit is 400 seconds. Creating the
+fixtures may fetch packages. The actual experiment needs no network.
+
+```sh
+just fixtures berth-bundle debian-cloud-image xorriso
+scripts/slot vm 2 scripts/experiment-sleep-save --run \
+  --bundle target/fixtures/berth-bundle \
+  --debian target/fixtures/debian-cloud-image \
+  --xorriso "$PWD/target/fixtures/xorriso/bin/xorriso"
+```
+
+The harness copies the fixture into its private directory and checks
+the copy's SHA-256 before attaching it. A read-only NoCloud seed starts
+a process that keeps a random UUID in a shell variable and synchronizes
+a different UUID to the root disk. The host pauses the VMM, saves its
+machine state and exits QEMU. The new QEMU must load paused with unchanged
+SHA-256 hashes of the QCOW2 file and EFI store. The harness unlinks the
+state file before continuing.
+
+The original process must still report the same boot ID, shell variable and
+disk marker. It synchronizes a second marker, then waits. The test stops
+execution and quits QEMU. A cold boot must report a new boot ID and both
+disk markers. This deliberately exercises a guest power cut after sync. It does
+not demonstrate a graceful shutdown, automatic save on guest sleep or
+recovery from mismatched disk generations. The same restrictions on
+unencrypted temporary state apply.
+
+An earlier run on this host requested an orderly poweroff from the
+cloud-init hook after restore. QEMU still reported a running guest at
+the 15-second deadline. Test orderly shutdown separately with a fully
+booted guest before treating this as a managed lifecycle operation.
+
+On x86_64 KVM with QEMU 11.1.2 the second run passed. The restored
+process reported all three original values. The cold boot reported a
+different boot ID and both file contents. This guest had two virtual
+CPUs, no network device and no nested workload.

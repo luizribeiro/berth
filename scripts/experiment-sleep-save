@@ -3,6 +3,7 @@
 
 import argparse
 import errno
+import hashlib
 import json
 import os
 import platform
@@ -106,8 +107,8 @@ class Guest:
             )
             time.sleep(0.05)
 
-    def expect(self, pattern):
-        deadline = time.monotonic() + 20
+    def expect(self, pattern, timeout=20):
+        deadline = time.monotonic() + timeout
         self.tty.settimeout(0.2)
         while time.monotonic() < deadline:
             match = re.search(pattern, self.serial)
@@ -189,6 +190,102 @@ def exercise(work, common, template, deep):
     print(f"PASS restored {state} with unchanged boot ID and RAM marker", flush=True)
 
 
+def digest(path):
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def debian(work, args, options):
+    # Only the pinned, self-contained fixture may be attached. A QCOW2 header can name other files.
+    disk = work / "root.qcow2"
+    shutil.copyfile(options.debian, disk)
+    require(
+        digest(disk) == "439392024a2d372cd83d32f115196f3eec70436ae98a5d3adbf3f9232b1b4369",
+        "expected the Debian 13 fixture from nix/fixtures.nix",
+    )
+    (work / "meta-data").write_text("instance-id: berth-restore-test\n")
+    (work / "network-config").write_text("version: 2\nethernets: {}\n")
+    (work / "user-data").write_text("""#cloud-boothook
+#!/bin/sh
+set -eu
+exec </dev/ttyS0 >/dev/ttyS0 2>&1
+boot=$(cat /proc/sys/kernel/random/boot_id)
+if test -s /root/after; then
+    echo "COLD $boot $(cat /root/before) $(cat /root/after)"
+else
+    memory=$(cat /proc/sys/kernel/random/uuid)
+    cat /proc/sys/kernel/random/uuid >/root/before
+    sync
+    echo "READY $boot $memory $(cat /root/before)"
+    read -r request
+    test "$request" = verify
+    cat /proc/sys/kernel/random/uuid >/root/after
+    sync
+    echo "RESTORED $(cat /proc/sys/kernel/random/boot_id) $memory $(cat /root/before) $(cat /root/after)"
+fi
+read -r unused
+""")
+    subprocess.run(
+        [
+            options.xorriso,
+            "-as",
+            "mkisofs",
+            "-quiet",
+            "-V",
+            "cidata",
+            "-J",
+            "-r",
+            "-o",
+            "seed.iso",
+            "meta-data",
+            "user-data",
+            "network-config",
+        ],
+        check=True,
+        cwd=work,
+    )
+    args += [
+        "-global",
+        "ICH9-LPC.disable_s3=1",
+        "-drive",
+        "if=none,id=root,file=root.qcow2,format=qcow2",
+        "-device",
+        "virtio-blk-pci,drive=root,serial=BERTH-ROOT,bootindex=1",
+        "-drive",
+        "if=none,id=seed,file=seed.iso,format=raw,readonly=on",
+        "-device",
+        "virtio-blk-pci,drive=seed,serial=BERTH-SEED",
+    ]
+    uuid = rb"([0-9a-f-]{36})"
+    stream = work / "ram"
+    with machine(work, args) as source:
+        boot, memory, before = source.expect(b"READY " + b" ".join([uuid] * 3), 150).groups()
+        source.call("stop")
+        source.wait("paused")
+        source.call("migrate", uri="file:ram")
+        source.wait("completed", "query-migrate")
+        source.wait("postmigrate")
+
+    storage = [disk, work / "vars.fd"]
+    frozen = list(map(digest, storage))
+    with machine(work, args, incoming=True) as dest:
+        dest.call("migrate-incoming", uri="file:ram")
+        dest.wait("paused")
+        require(list(map(digest, storage)) == frozen, "stored disk or firmware changed")
+        stream.unlink()
+        dest.call("cont")
+        dest.tty.sendall(b"verify\n")
+        after = dest.expect(b" ".join([b"RESTORED", boot, memory, before, uuid]))[1]
+        dest.call("stop")
+        dest.wait("paused")
+    with machine(work, args) as cold:
+        fresh = cold.expect(b" ".join([b"COLD", uuid, before, after]), 150)[1]
+        require(fresh != boot, "expected a different boot ID")
+        cold.call("stop")
+        cold.wait("paused")
+    print("PASS Debian resumed the same process and retained both writes on cold boot")
+
+
 def interrupted(signum, frame):
     raise InterruptedError(f"stopping on signal {signum}")
 
@@ -208,18 +305,27 @@ def main():
     parser.add_argument(
         "--rom-dir", type=Path, help="local QEMU ROM directory with linuxboot_dma.bin"
     )
+    parser.add_argument(
+        "--debian",
+        type=Path,
+        help="test a disposable copy of the pinned Debian QCOW2 fixture instead",
+    )
+    parser.add_argument(
+        "--xorriso", default="xorriso", help="absolute path to xorriso for --debian"
+    )
     options = parser.parse_args()
     require(
         platform.system() == "Linux" and platform.machine() == "x86_64", "requires Linux x86_64"
     )
     require(os.geteuid() != 0, "run as an unprivileged user with KVM access")
     require(os.access("/dev/kvm", os.R_OK | os.W_OK), "requires KVM access")
-    require(options.kernel.is_file(), f"missing kernel {options.kernel}")
+    if not options.debian:
+        require(options.kernel.is_file(), f"missing kernel {options.kernel}")
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGALRM):
         signal.signal(sig, interrupted)
-    signal.alarm(120)
+    signal.alarm(400 if options.debian else 120)
     with options.bundle.open("rb") as file:
         bundle = tomllib.load(file)
     for key in ("qemu", "ovmf-code", "ovmf-vars"):
@@ -229,8 +335,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="berth-sleep-", dir="/tmp") as directory:
         work = Path(directory)
         os.environ["TMPDIR"] = directory
-        initramfs(work)
-        shutil.copyfile(options.kernel, work / "kernel")
+
         shutil.copyfile(bundle["ovmf-code"], work / "code.fd")
         args = [
             bundle["qemu"],
@@ -241,9 +346,9 @@ def main():
             "-cpu",
             "host,vmx=off,svm=off",
             "-m",
-            "256M",
+            "1G" if options.debian else "256M",
             "-smp",
-            "1",
+            "2" if options.debian else "1",
             "-nodefaults",
             "-no-user-config",
             "-nic",
@@ -261,16 +366,24 @@ def main():
             "ICH9-LPC.disable_s4=1",
             "-global",
             "apic-common.vapic=off",
+            "-drive",
+            "if=pflash,unit=0,format=raw,readonly=on,file=code.fd",
+            "-drive",
+            "if=pflash,unit=1,format=raw,file=vars.fd",
+        ]
+        if options.debian:
+            shutil.copyfile(bundle["ovmf-vars"], work / "vars.fd")
+            debian(work, args, options)
+            return
+        initramfs(work)
+        shutil.copyfile(options.kernel, work / "kernel")
+        args += [
             "-kernel",
             "kernel",
             "-initrd",
             "initrd",
             "-append",
             "console=ttyS0 rdinit=/init loglevel=4 panic=1",
-            "-drive",
-            "if=pflash,unit=0,format=raw,readonly=on,file=code.fd",
-            "-drive",
-            "if=pflash,unit=1,format=raw,file=vars.fd",
         ]
         if options.rom_dir:
             args.extend(["-L", str(options.rom_dir.resolve(strict=True))])
