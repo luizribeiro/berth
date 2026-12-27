@@ -54,9 +54,11 @@ def run(env, *args, data=None, ok=True):
 
 
 def target(path):
-    with path.open("rb") as f:
+    with owned_file(path) as fd, os.fdopen(fd, "rb", closefd=False) as f:
         label = plistlib.load(f)["Label"]
-    require(label.startswith("org.berth."), label)
+    require(path.name in ("node.plist", "runner.plist"), path)
+    suffix = "" if path.name == "node.plist" else r"\." + str(UUID(path.parent.name))
+    require(re.fullmatch(r"org\.berth\.vz\.[0-9a-f]{64}" + suffix, label), label)
     return f"user/{os.getuid()}/{label}"
 
 
