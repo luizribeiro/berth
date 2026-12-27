@@ -87,6 +87,22 @@ pub fn choose(all: &[Backup], wish: &Wish, roster: Option<&Roster>) -> anyhow::R
         )));
     }
     found.retain(|backup| wish.made_by.is_none_or(|node| backup.made_by == node));
+    if wish.backup.is_none() && matches!(wish.vm, Some(VmRef::Name(_))) {
+        // A broken signature hides the name. Its directory can still warn us that
+        // this VM has a newer backup, but cannot establish the VM's identity.
+        let source = |b: &Backup| (b.fleet, b.vm, b.made_by);
+        let sources: BTreeSet<_> = found.iter().map(|b| source(b)).collect();
+        let related = all
+            .iter()
+            .filter(is_there)
+            .filter(|b| sources.contains(&source(b)));
+        let damaged: BTreeSet<_> = related
+            .clone()
+            .filter(|b| b.problem.is_some() && (b.vm_name.is_none() || is_of_vm(b)))
+            .map(|b| b.id)
+            .collect();
+        found.extend(related.filter(|b| b.vm_name.is_none() && damaged.contains(&b.id)));
+    }
     // Another copy can claim a later time. Only the chosen copy gets a say about the date.
     let rank = |backup: &Backup| (backup.problem.is_none(), backup.node == backup.made_by);
     let mut copies = BTreeMap::new();
@@ -242,6 +258,55 @@ mod tests {
         assert_eq!(selected(&[damaged.clone(), another.clone()]), another);
         damaged.id = BackupId::new(UnixMillis(0), [2; 10]);
         assert_eq!(selected(&[damaged.clone(), whole]), damaged);
+    }
+
+    #[test]
+    fn a_missing_name_cannot_hide_a_damaged_newer_backup() {
+        let old = backup(1, 1, Some("db"), 1, 1, 10);
+        let mut damaged = backup(2, 1, None, 1, 1, 20);
+        damaged.problem = Some("invalid signature".into());
+        let all = [old.clone(), damaged.clone()];
+        assert_eq!(choose(&all, &of("db"), None).unwrap(), damaged);
+        let mut wish = of("db");
+        wish.at = Some(UnixMillis(19 * DAY));
+        assert_eq!(chosen(&all, &wish), Ok(old.id));
+        wish.at = None;
+        wish.backup = Some(old.id);
+        assert_eq!(chosen(&all, &wish), Ok(old.id));
+
+        let replica = backup(2, 1, None, 2, 1, 20);
+        let all = [old, replica.clone(), damaged.clone()];
+        assert_eq!(choose(&all, &of("db"), None).unwrap(), replica);
+        let here = Wish {
+            on: Some(damaged.node),
+            ..of("db")
+        };
+        assert_eq!(choose(&all, &here, None).unwrap(), damaged);
+    }
+
+    #[test]
+    fn a_damaged_copy_cannot_choose_a_vm_or_override_a_selector() {
+        let old = backup(1, 1, Some("db"), 1, 1, 10);
+        let mut all = [
+            backup(2, 2, None, 1, 1, 20),
+            backup(3, 1, None, 2, 1, 21),
+            backup(4, 1, None, 1, 2, 22),
+            backup(5, 1, Some("renamed"), 1, 1, 23),
+            backup(6, 1, None, 1, 1, 24),
+        ];
+        all[4].fleet = berth_types::FleetId::new([2; 16]);
+        for item in &mut all {
+            item.problem = Some("unrelated problem".into());
+        }
+        let wish = Wish {
+            on: Some(old.node),
+            made_by: Some(old.made_by),
+            ..of("db")
+        };
+        assert!(chosen(&all, &wish).is_err());
+        let mut all = all.to_vec();
+        all.push(old.clone());
+        assert_eq!(chosen(&all, &wish), Ok(old.id));
     }
 
     #[test]

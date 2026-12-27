@@ -41,6 +41,7 @@ struct Kept {
     called: &'static str,
     /// Whether the node that has it knows how the VM was called.
     known: bool,
+    problem: Option<&'static str>,
     maker: u8,
     fleet: FleetId,
     readers: Vec<String>,
@@ -73,6 +74,7 @@ impl Kept {
             vm: 1,
             called: "db",
             known: true,
+            problem: None,
             maker: HOME,
             fleet: home.fleet().id,
             readers: vec![reader.recipient()],
@@ -177,7 +179,7 @@ impl Kept {
             "origin": BackupOrigin::of(chain.roster(), &files.manifest),
             "fleet": self.fleet, "takenAt": self.taken_at, "how": "stopped",
             "disks": { "data": GIB + 1, "root": 20 * GIB }, "leftOut": [], "number": self.n,
-            "bytes": GIB / 2, "staysUntil": self.taken_at + 14 * DAY, "problem": null,
+            "bytes": GIB / 2, "staysUntil": self.taken_at + 14 * DAY, "problem": self.problem,
         })
     }
 
@@ -619,6 +621,33 @@ async fn replacing_disks_from_another_node_requires_an_explicit_maker() {
         .ok(&[&args[..], &["--from-node", "cellar"]].concat())
         .await;
     assert_eq!(bench.sent("vm.restore"), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bad_signature_does_not_silently_restore_an_older_backup_by_name() {
+    let bench = Bench::new(|home, key| {
+        vec![
+            Kept::new(1, home, key),
+            Kept {
+                known: false,
+                problem: Some("private path in signature error"),
+                ..Kept::new(2, home, key)
+            },
+        ]
+    });
+    let args = ["vm", "restore", "db", "--as", "copy", "--key", &bench.file];
+    let error = bench.node.fails(&args, 1).await;
+    assert!(error.contains("--backup"), "{error}");
+    assert!(!error.contains("private path"), "{error}");
+    assert_eq!(bench.sent("backup.open"), 0);
+    assert_eq!(bench.sent("backup.restore"), 0);
+
+    let old = Kept::new(1, &bench.home, &bench.recovery).id().to_string();
+    bench
+        .node
+        .ok(&[&args[..], &["--backup", &old]].concat())
+        .await;
+    assert!(bench.node.last("backup.restore").path.contains(&old));
 }
 
 #[tokio::test(flavor = "multi_thread")]

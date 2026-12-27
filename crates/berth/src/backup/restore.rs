@@ -139,6 +139,14 @@ pub async fn restore(app: &App, options: Restore) -> anyhow::Result<()> {
         found => found?,
     };
     if let Some(problem) = &backup.problem {
+        if backup.vm_name.is_none()
+            && wish.backup.is_none()
+            && matches!(wish.vm, Some(VmRef::Name(_)))
+        {
+            bail!(
+                "a newer backup of this VM appears damaged. Use --backup to choose a specific backup"
+            );
+        }
         bail!("this backup cannot be restored: {problem}");
     }
     if let Some(doubt) = backup.origin.doubt().filter(|_| !options.force) {
