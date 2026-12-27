@@ -1,0 +1,229 @@
+#!/usr/bin/env -S python3 -B
+"""Check a supervised Berth runner through its private v2 controller and the node CLI."""
+
+import argparse
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import stat
+import struct
+import tempfile
+import time
+from uuid import UUID
+
+from macos_test import (
+    CLI, NODE, cleanup, console, environment, loaded, read_owned, require, run,
+    seed_efi, state_dir, wait_for, wait_unloaded,
+)
+
+RUNNING = {"t": "running"}
+PAUSED = {"t": "paused", "c": {"reason": {"t": "user"}}}
+
+
+def connect(path):
+    info = path.lstat()
+    require(stat.S_ISSOCK(info.st_mode) and info.st_uid == os.getuid(), path)
+    stream = socket.socket(socket.AF_UNIX)
+    stream.settimeout(5)
+    stream.connect(str(path))
+    return stream
+
+
+def send(stream, kind, **fields):
+    data = json.dumps({"t": kind, "c": fields}).encode()
+    stream.sendall(struct.pack(">II", len(data), 0) + data)
+
+
+def receive(stream):
+    def read(length):
+        data = bytearray()
+        while len(data) < length:
+            chunk = stream.recv(length - len(data))
+            require(chunk, "proxy disconnected")
+            data.extend(chunk)
+        return data
+
+    size, reserved = struct.unpack(">II", read(8))
+    require(0 < size <= 1 << 20 and reserved == 0, "invalid control frame")
+    return json.loads(read(size))
+
+
+@contextmanager
+def controller(path, uid, backend, incarnation, expected):
+    with connect(path) as control:
+        send(control, "hello", proto={"major": 2, "minor": 0}, client="controller")
+        hello = receive(control)
+        info = hello["c"]
+        require(hello["t"] == "hello" and info["proto"]["major"] == 2
+                and info["vm"] == uid and info["backend"] == backend
+                and info["incarnation"] == incarnation, hello)
+        event = receive(control)["c"]["event"]
+        require(event["t"] == "observed" and event["c"]["incarnation"] == incarnation
+                and event["c"]["run"] == expected, event)
+
+        def command(name, ack=None, **options):
+            token = secrets.randbits(64)
+            cmd = {"t": name}
+            if options:
+                cmd["c"] = options
+            send(control, "cmd", id=token, vm=uid, timeout=5000, cmd=cmd)
+            for _ in range(32):
+                message = receive(control)
+                if message["t"] == "event":
+                    continue
+                require(message == {"t": "ack", "c": {
+                    "id": token, "result": {"Ok": ack or {"t": "done"}},
+                }}, message)
+                return
+            raise RuntimeError(f"no acknowledgement for {name}")
+
+        yield command
+
+
+def queued_input(path, command, incarnation, nonce):
+    stream = secrets.randbits(32)
+    command("open_stream", {"t": "stream", "c": stream}, stream=stream,
+            kind={"t": "serial", "c": {"port": 0, "replay": 0}})
+    with connect(path) as serial:
+        send(serial, "fetch", incarnation=incarnation, what={"t": "stream", "c": stream})
+        command("pause")
+        command("pause", {"t": "no_change"})
+        serial.sendall(b'test "$(cat /tmp/boot)" = "$(cat /proc/sys/kernel/random/boot_id)" '
+                       b'&& echo QUEUED-$(cat /tmp/nonce)\n')
+        wanted = f"QUEUED-{nonce}".encode()
+        output = b""
+        until = time.monotonic() + 0.5
+        while time.monotonic() < until:
+            serial.settimeout(max(0.001, until - time.monotonic()))
+            try:
+                data = serial.recv(4096)
+            except socket.timeout:
+                break
+            require(data and len(output) < 65536, "serial disconnected or flooded during pause")
+            output += data
+            require(wanted not in output, "guest executed a command while paused")
+        command("resume")
+        command("resume", {"t": "no_change"})
+        serial.settimeout(5)
+        while wanted not in output:
+            data = serial.recv(4096)
+            require(data and len(output) < 65536, "queued input lost")
+            output += data
+
+
+def test(root, backend, image):
+    env = environment(root)
+    state = state_dir(env)
+    spec = {
+        "arch": "aarch64", "cpu": {"vcpus": 2}, "memory": {"mib": 512},
+        "firmware": {"kind": "linux" if backend == "vz" else "uefi"},
+        "disks": {"root": {"source": "blank", "size": 1}}, "nics": {},
+        "agent": {"install": "off"}, "runStrategy": "manual",
+    }
+
+    def up():
+        run(env, NODE, "user", "up", "--backend", backend)
+
+    def vm(action, *args, data=None):
+        out = run(env, CLI, "--timeout", "25s", "-o", "json", "vm", action, "arm", *args, data=data)
+        return json.loads(out.stdout)
+
+    def verify(phase):
+        machine = vm("show")
+        status = machine["status"]
+        require(machine["metadata"]["id"] == uid and status["abi"] == original["abi"]
+                and status["incarnation"] == incarnation and not status["nics"]
+                and status["disks"][0]["serial"] == serial, status)
+        if backend == "vz":
+            require(read_owned(directory / "vz-machine-id") == identity, "VZ identity changed")
+        require(loaded(env, plist) == runner, "runner missing")
+        return status["phase"] == phase
+
+    def ready():
+        log = vm("log")
+        return (log["incarnation"] == incarnation and
+                f"BERTH READY arch=aarch64 serial={serial} mac=none ip=none" in log["text"])
+
+    try:
+        up()
+        machine = vm("create", "-f", "-", "--protected", "off", data=json.dumps(spec))
+        uid = machine["metadata"]["id"]
+        require(uid == str(UUID(uid)), uid)
+        directory = state / "vm" / uid
+        plist = directory / "runner.plist"
+        path = root / "r/berth/test/vm" / uid / "io/ctl.sock"
+        if backend == "qemu":
+            before = vm("show")
+            status = before["status"]
+            require(before["metadata"]["id"] == uid and before["spec"]["runStrategy"] == "manual"
+                    and status["phase"] == "stopped" and not status.get("incarnation")
+                    and not status.get("lastStop") and status["abi"]["backend"] == backend, before)
+            seed_efi(state, uid, image)
+        vm("start")
+        original = vm("show")["status"]
+        incarnation = original["incarnation"]
+        serial = original["disks"][0]["serial"]
+        runner = loaded(env, plist)
+        require(runner and incarnation and original["abi"]["backend"] == backend, original)
+        identity = read_owned(directory / "vz-machine-id") if backend == "vz" else None
+        wait_for(ready)
+        wait_for(lambda: verify("running"))
+        nonce = secrets.token_hex(16)
+        smp = 'test "$(cat /sys/devices/system/cpu/online)" = 0-1'
+        with console(env) as write:
+            write(f'{smp} && cat /proc/sys/kernel/random/boot_id >/tmp/boot && '
+                  f'echo {nonce} >/tmp/nonce && echo SMP-$(cat /tmp/nonce)', f"SMP-{nonce}")
+        print(f"{backend} {uid} {incarnation} two CPUs online, disk {serial}, no NIC", flush=True)
+
+        # The protocol has a single controller slot. A user down leaves the launchd runner alive.
+        run(env, NODE, "user", "down")
+        require(path.resolve(strict=True) == root.resolve() / path.relative_to(root), path)
+        with controller(path, uid, backend, incarnation, RUNNING) as command:
+            queued_input(path, command, incarnation, nonce)
+            command("pause")
+        up()
+        wait_for(lambda: verify("paused"))
+        print(f"{backend} queued input held until resume, daemon reattached while paused", flush=True)
+        run(env, NODE, "user", "down")
+        with controller(path, uid, backend, incarnation, PAUSED) as command:
+            command("resume")
+        up()
+        wait_for(lambda: verify("running"))
+        with console(env) as write:
+            write(f'{smp} && test "$(cat /tmp/boot)" = "$(cat /proc/sys/kernel/random/boot_id)" '
+                  '&& echo RESUMED-$(cat /tmp/nonce)', f"RESUMED-{nonce}")
+        print(f"{backend} restored CLI console on same boot and ABI", flush=True)
+        vm("restart", "--grace", "10s")
+        incarnation = vm("show")["status"]["incarnation"]
+        require(incarnation and incarnation != original["incarnation"], "restart kept incarnation")
+        wait_for(ready)
+        wait_for(lambda: verify("running"))
+        with console(env) as write:
+            write(f"{smp} && test ! -e /tmp/nonce && echo NEW-BOOT", "NEW-BOOT")
+        print(f"{backend} restart created {incarnation} with identical ABI and serial", flush=True)
+        vm("stop", "--force")
+        run(env, CLI, "vm", "delete", "arm")
+        wait_unloaded(env, runner)
+        require(not directory.exists(), directory)
+    except Exception:
+        for log in [state / "node.log", *state.glob("vm/*/runner.log")]:
+            if log.exists():
+                print(log.read_text(errors="replace")[-1200:])
+        raise
+    finally:
+        cleanup(env)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend", choices=("vz", "qemu"), required=True)
+    parser.add_argument("--efi-disk", type=Path, help="macos/efi-disk image for QEMU/HVF")
+    args = parser.parse_args()
+    if (args.backend == "qemu") != bool(args.efi_disk):
+        parser.error("use --efi-disk only and always for qemu")
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+        test(Path(tmp), args.backend, args.efi_disk)
