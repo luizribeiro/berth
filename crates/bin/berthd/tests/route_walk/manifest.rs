@@ -5,6 +5,7 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 use berth_api::{MANAGER_HEADER, OPS, OpSpec, Verdict, VmCreated, ops};
 use berth_auth::{ChannelPrincipal, PolicySpec, Principal, Privilege, RoleSpec};
 use berth_service::{NodeConfig, testing::key};
+use berth_transport::PeerIdentity;
 use berth_types::{Manager, OperationId, VmId};
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -23,20 +24,44 @@ fn declare(path: &Path, manifest: &Value) {
 
 struct Converger {
     world: World,
+    peer: PeerIdentity,
     file: std::path::PathBuf,
     _directory: tempfile::TempDir,
 }
 
 impl Converger {
     async fn new(manifest: &Value) -> Self {
+        Self::at(manifest, converger()).await
+    }
+
+    async fn user(manifest: &Value) -> Self {
+        let uid = rustix::process::geteuid().as_raw();
+        Self::at(
+            manifest,
+            PeerIdentity::Unix {
+                uid,
+                gid: uid,
+                pid: None,
+            },
+        )
+        .await
+    }
+
+    async fn at(manifest: &Value, peer: PeerIdentity) -> Self {
         let directory = directory();
         let file = directory.path().join("manifest.json");
         declare(&file, manifest);
-        let config = NodeConfig {
+        let mut config = NodeConfig {
             manifest: Some(file.clone()),
             ..NodeConfig::default()
         };
+        if let PeerIdentity::Unix { uid, .. } = peer
+            && uid != CONVERGER
+        {
+            config.local_admins.extend([uid, uid + 1]);
+        }
         Self {
+            peer,
             world: World::with(config).await,
             file,
             _directory: directory,
@@ -59,11 +84,138 @@ impl Converger {
             let headers = request.headers_mut();
             headers.insert(MANAGER_HEADER, manager.parse().unwrap());
         }
-        self.world.send(converger(), request).await
+        self.world.send(self.peer, request).await
     }
 }
 
 const SHOP: &str = "/v1/access/projects/shop";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_user_daemon_owner_can_opt_into_the_configured_manifest() {
+    let put = json!({ "spec": { "description": "the shop" } });
+    let manifest = json!({ "version": 1, "projects": { "shop": put } });
+    let nix = Converger::user(&manifest).await;
+    let node = nix.world.me();
+    let uid = rustix::process::geteuid().as_raw();
+    let who = async |peer, manager: Option<&str>| {
+        let mut req = request("GET", "/v1/whoami", &Value::Null);
+        if let Some(manager) = manager {
+            req.headers_mut()
+                .insert(MANAGER_HEADER, manager.parse().unwrap());
+        }
+        let answer = nix.world.send(peer, req).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        serde_json::from_value::<Principal>(answer.body["principal"].clone()).unwrap()
+    };
+    let admin = |uid| Principal::LocalAdmin {
+        node,
+        uid,
+        manifest: None,
+    };
+    assert_eq!(who(nix.peer, None).await, admin(uid));
+    assert_eq!(who(nix.peer, Some("cli")).await, admin(uid));
+    let another = PeerIdentity::Unix {
+        uid: uid + 1,
+        gid: uid,
+        pid: None,
+    };
+    assert_eq!(who(another, Some("nix")).await, admin(uid + 1));
+    assert_eq!(
+        who(nix.peer, Some("nix")).await,
+        Principal::Service {
+            name: name("nix"),
+            node
+        }
+    );
+    let mut req = request("PUT", SHOP, &put);
+    req.headers_mut()
+        .append(MANAGER_HEADER, "nix".parse().unwrap());
+    req.headers_mut()
+        .append(MANAGER_HEADER, "nix".parse().unwrap());
+    let answer = nix.world.send(nix.peer, req).await;
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.body);
+
+    let subject = berth_auth::Subject::Service {
+        name: name("nix"),
+        node: name("home"),
+    };
+    nix.world
+        .fleet
+        .put("nix-admin", &acl("/", subject, "admin"));
+    let wrong = json!({ "spec": {} });
+    let answer = nix.ask("PUT", SHOP, &wrong).await;
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+    for invalid in [
+        json!({ "version": 1, "projects": { "shop": put }, "vms": { "bad": { "spec": { "onExpire": "delete" } } } }),
+        json!({ "version": 2, "projects": { "shop": put } }),
+    ] {
+        declare(&nix.file, &invalid);
+        let answer = nix.ask("PUT", SHOP, &put).await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+    }
+    declare(&nix.file, &manifest);
+    fs::set_permissions(&nix.file, fs::Permissions::from_mode(0o666)).unwrap();
+    let refused = nix.ask("PUT", SHOP, &put).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    fs::remove_file(&nix.file).unwrap();
+    let refused = nix.ask("PUT", SHOP, &put).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    declare(&nix.file, &manifest);
+    let made = nix.ask("PUT", SHOP, &put).await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    let allowed = nix.world.audit().await;
+    assert!(allowed.iter().any(|record| {
+        record.op == "project.put"
+            && matches!(record.verdict, Verdict::Allow { .. })
+            && record.principal
+                == Some(Principal::LocalAdmin {
+                    node,
+                    uid,
+                    manifest: Some(name("nix")),
+                })
+    }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_manifest_removal_respects_protection_and_data_retention() {
+    let spec = json!({ "memory": { "mib": 128 } });
+    let mut protected = spec.clone();
+    protected["protected"] = json!(true);
+    let nix = Converger::user(&json!({
+        "version": 1,
+        "vms": {
+            "web": { "project": "lab", "spec": spec },
+            "keep": { "project": "lab", "spec": protected },
+        },
+    }))
+    .await;
+    for (called, spec) in [("web", spec), ("keep", protected)] {
+        let body = json!({ "name": called, "project": "lab", "spec": spec });
+        let made = nix.ask("POST", "/v1/vms", &body).await;
+        assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
+        let made: VmCreated = serde_json::from_value(made.body).unwrap();
+        assert_eq!(
+            made.vm.metadata.managed_by,
+            Some(Manager::on(name("nix"), nix.world.me()))
+        );
+        nix.world.idle(&made.vm).await;
+    }
+    let web = "/v1/vms/web?project=lab&keepVolumes=true";
+    let keep = "/v1/vms/keep?project=lab&keepVolumes=true";
+    let delete = async |path: &str| nix.ask("DELETE", path, &Value::Null).await;
+    assert_eq!(delete(web).await.status, StatusCode::FORBIDDEN);
+    declare(&nix.file, &json!({ "version": 1 }));
+    nix.world.restart().await;
+    assert_eq!(
+        delete("/v1/vms/web?project=lab").await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(delete(keep).await.status, StatusCode::CONFLICT);
+    let ordinary = nix.ask_as(None, "DELETE", web, &Value::Null).await;
+    assert_eq!(ordinary.status, StatusCode::CONFLICT, "{}", ordinary.body);
+    let removed = delete(web).await;
+    assert_eq!(removed.status, StatusCode::ACCEPTED, "{}", removed.body);
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_converger_writes_exactly_what_root_declared() {

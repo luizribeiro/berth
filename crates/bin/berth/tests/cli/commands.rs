@@ -818,7 +818,7 @@ async fn a_node_says_what_it_can_do_and_why_not_more() {
     });
     let shown = node.ok(&["node", "show", "attic"]).await;
     assert_eq!(line(&shown, "cpu "), "Cortex-A72, no AES");
-    let why = "impossible: this host cannot run VMs: /dev/kvm is missing";
+    let why = "impossible: this backend cannot run VMs: /dev/kvm is missing";
     assert_eq!(line(&shown, "VMs inside "), why);
     assert_eq!(line(&shown, "no VMs "), "/dev/kvm is missing");
     assert!(shown.contains("is a VM"), "{shown}");
@@ -836,6 +836,35 @@ async fn a_node_says_what_it_can_do_and_why_not_more() {
     let shown = node.ok(&["node", "show", "attic"]).await;
     for unknown in ["VMs inside", "cpu threads", "status.machine"] {
         assert!(!shown.contains(unknown), "{shown}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn node_show_reports_nesting_separately_and_distrusts_cached_answers() {
+    for (online, problem) in [(true, None), (false, None), (true, Some("out of date"))] {
+        let node = Node::start(move |_| {
+            ok(&node_with(|status| {
+                status["online"] = json!(online);
+                status["problem"] = json!(problem);
+                let mut other = status["offers"][0].clone();
+                other["backend"] = json!("vz");
+                other["caps"] = json!(["cpu.nested-off"]);
+                status["offers"].as_array_mut().unwrap().push(other);
+            }))
+        });
+        let shown = node.ok(&["node", "show", "attic"]).await;
+        let answers: Vec<_> = shown
+            .lines()
+            .filter_map(|row| row.strip_prefix("VMs inside "))
+            .map(str::trim)
+            .collect();
+        if online && problem.is_none() {
+            assert_eq!(answers.len(), 2, "{shown}");
+            assert_eq!(answers[0], "possible");
+            assert!(answers[1].starts_with("impossible:"), "{shown}");
+        } else {
+            assert_eq!(answers, ["unknown", "unknown"], "{shown}");
+        }
     }
 }
 

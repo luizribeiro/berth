@@ -142,7 +142,10 @@ impl Call {
         serde_urlencoded::from_str(self.parts.uri.query().unwrap_or_default()).map_err(invalid)
     }
 
-    fn header(&self, name: impl http::header::AsHeaderName) -> Result<Option<&str>, Problem> {
+    pub(super) fn header(
+        &self,
+        name: impl http::header::AsHeaderName,
+    ) -> Result<Option<&str>, Problem> {
         let mut values = self.parts.headers.get_all(name).iter();
         let value = values.next();
         if values.next().is_some() {

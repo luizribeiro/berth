@@ -387,6 +387,11 @@ fn used_ids(paths: &Paths) -> Result<Vec<Range<u64>>, HostError> {
 pub fn prepare_user(paths: &Paths) -> Result<(), HostError> {
     for directory in [paths.state(), paths.runtime()] {
         std::fs::create_dir_all(directory).context("creating", directory.display())?;
+    }
+    if paths.requires_node_config() {
+        paths.check_user_directories()?;
+    }
+    for directory in [paths.state(), paths.runtime()] {
         files::make_dir(directory, 0o700)?;
     }
     files::make_dir(&paths.daemon(), 0o700)
