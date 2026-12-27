@@ -173,10 +173,20 @@ impl TestHost {
     pub async fn looked(&self) {
         // The first look may have begun earlier, and the third says that the second is over.
         let enough = self.looks.load(Ordering::SeqCst) + 3;
+        // Only a single-threaded runtime can advance its timers when idle. The node's
+        // TestClock and the real deadline below must keep their own time.
+        let virtual_time = tokio::runtime::Handle::current().runtime_flavor()
+            == tokio::runtime::RuntimeFlavor::CurrentThread;
+        if virtual_time {
+            tokio::time::pause();
+        }
         let since = Instant::now();
         while self.looks.load(Ordering::SeqCst) < enough {
             assert!(since.elapsed() < Duration::from_secs(30), "no look");
             tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        if virtual_time {
+            tokio::time::resume();
         }
     }
 
