@@ -35,6 +35,7 @@ fn restrictions(
     row: &VmRow,
     roster: &Roster,
     node: &Node,
+    switching: bool,
 ) -> Result<Vec<String>, StoreError> {
     let mut reasons = Vec::new();
     let mut reject = |test, why: &str| {
@@ -66,10 +67,17 @@ fn restrictions(
         row.spec().firmware.kind == berth_spec::FirmwareKind::Linux,
         "moves cannot transfer the node's Linux boot files and VZ machine identifier",
     );
-    reject(
-        super::platform::lacks_archive(&node.deps.backends),
-        "this Mac cannot export VM disks for a move",
-    );
+    if let Some(reason) = super::platform::transfer_blocker(
+        &node.deps.backends,
+        node.deps.host.supports_portable_archive(),
+        switching,
+        row.definition
+            .disks
+            .values()
+            .any(|disk| disk.base.is_some()),
+    ) {
+        reject(true, reason);
+    }
     reject(row.chain.is_child(), "a child VM cannot move");
     reject(row.expires_at().is_some(), "a temporary VM cannot move");
     reject(
@@ -180,7 +188,7 @@ impl Source for Handle {
                 }
                 let row = stored.record;
                 let roster = fleet.roster();
-                let mut blockers = restrictions(tx, &row, &roster, &local)?;
+                let mut blockers = restrictions(tx, &row, &roster, &local, switch_backend.is_some())?;
                 if switch_backend.is_some()
                     && let Err(problem) = super::switch::portable_efi(row.spec())
                 {
@@ -255,7 +263,15 @@ impl Source for Handle {
             if stored.version != expected || local.signed(&row)? != plan.source {
                 return Err(StoreError::Stale);
             }
-            if let Some(reason) = restrictions(tx, &row, moves.roster, &local)?.first() {
+            if let Some(reason) = restrictions(
+                tx,
+                &row,
+                moves.roster,
+                &local,
+                plan.switch_backend.is_some(),
+            )?
+            .first()
+            {
                 return Err(conflict(reason).into());
             }
             if plan.switch_backend.is_some() {
@@ -318,7 +334,15 @@ impl Source for Handle {
             if local.signed(&row)? != plan.source {
                 return Err(StoreError::Stale);
             }
-            if let Some(reason) = restrictions(tx, &row, moves.roster, &local)?.first() {
+            if let Some(reason) = restrictions(
+                tx,
+                &row,
+                moves.roster,
+                &local,
+                plan.switch_backend.is_some(),
+            )?
+            .first()
+            {
                 return Err(conflict(reason).into());
             }
             let content = departure(tx, operation)?

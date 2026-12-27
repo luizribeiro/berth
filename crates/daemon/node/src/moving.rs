@@ -457,13 +457,13 @@ impl Node {
                 source.arch, target.arch
             )));
         }
-        if super::platform::lacks_archive(&self.deps.backends) {
-            let action = if self.deps.backends == [berth_service::Backend::Vz] {
-                "moving a VM to a VZ node"
-            } else {
-                "moving a VM to a macOS node"
-            };
-            problems.push(Problem::not_implemented(action));
+        if let Some(reason) = super::platform::transfer_blocker(
+            &self.deps.backends,
+            self.deps.host.supports_portable_archive(),
+            plan.switch_backend.is_some(),
+            false,
+        ) {
+            problems.push(conflict(reason));
         }
         if let Some(switch) = &plan.switch_backend {
             super::switch::portable_efi(row.spec())?;
