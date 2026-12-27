@@ -9,13 +9,13 @@ in
   globalTimeout = 3600;
 
   nodes.host = {
-    imports = [ berth.nixosModules.berth ];
+    imports = [
+      berth.nixosModules.berth
+      (import ./lib/programs.nix { inherit pkgs berth; })
+    ];
 
     services.berth = {
       enable = true;
-      package = berth.packages.berth-node;
-      clientPackage = berth.packages.berth;
-      bundle = import ./lib/bundle.nix { inherit pkgs berth; };
       node = {
         name = "attic";
         storageRoots = [ "/srv/disks" ];
@@ -54,7 +54,6 @@ in
 
   testScript = ''
     import json
-    import re
     import shlex
 
     USB = "/mnt/usb"
@@ -148,10 +147,11 @@ in
 
     with subtest("the key is on the sheet, and berth has only its public half"):
         host.fail(berth("backup", "init", "--file", "/root/sheet") + " < /dev/null")
-        secret = re.search(r"AGE-SECRET-KEY-PQ-1\w+", host.succeed("cat /root/sheet"))
-        assert secret is not None
-        host.succeed(f"echo {secret[0][-8:]} | berth backup init --file /root/sheet")
-        host.fail(f"grep --recursive --text --quiet {secret[0]} /var/lib/berth")
+        # The test driver logs the full command text.
+        extract = "grep -oE 'AGE-SECRET-KEY-PQ-1[[:alnum:]]+' /root/sheet"
+        host.succeed(f"{extract} | tail -c 9 | berth backup init --file /root/sheet")
+        status, _ = host.execute(f"{extract} | grep -raFq -f - /var/lib/berth")
+        assert status == 1, status
 
     with subtest("without its disk there is no backup, and nothing on the disk of the host"):
         refused = host.fail(berth(*BACK_UP) + " 2>&1")
