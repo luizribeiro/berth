@@ -4,7 +4,7 @@ use std::{
     fs::File,
     io::ErrorKind,
     os::{
-        fd::OwnedFd,
+        fd::{AsRawFd, OwnedFd},
         unix::{
             fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
             net::UnixStream as Socket,
@@ -13,6 +13,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::ExitStatus,
+    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -36,11 +37,11 @@ use berth_vmm_proto::{
 };
 use rustix::process::{Pid, Signal, kill_process};
 use tokio::{
-    io::{AsyncBufReadExt, BufReader},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::UnixStream,
     process::{Child, Command},
     signal::unix::{Signal as Notification, SignalKind, signal},
-    sync::watch,
+    sync::{Mutex, watch},
     time::timeout,
 };
 
@@ -187,7 +188,10 @@ fn command(paths: &Paths, launch: &RenderedLaunch, plan: &VzPlan) -> anyhow::Res
     identity(
         &mut command,
         &paths.vm_state(&launch.vm),
-        plan.is_efi() || caps.contains(&Cap::VsockChannel) || caps.contains(&Cap::CloudInit),
+        plan.is_efi()
+            || caps.contains(&Cap::VsockChannel)
+            || caps.contains(&Cap::CloudInit)
+            || caps.contains(&Cap::Pause),
     )?;
     if !plan.is_efi() {
         let (kernel, initrd) = vz.direct_boot()?;
@@ -286,13 +290,29 @@ async fn launch_guest(
     let ring = Ring::open(&paths.vm_private(&vm), start.incarnation)?;
     let (console, carry) = Console::direct(UnixStream::from_std(serial)?, ring);
     let _serial = Task::adopt(&tokio::spawn(carry));
-    let mut child = command(paths, launch, &plan)?
+    let mut command = command(paths, launch, &plan)?;
+    let (control, inherited) = if plan.caps().contains(&Cap::Pause) {
+        let (control, inherited) = Socket::pair()?;
+        control.set_nonblocking(true)?;
+        command
+            .arg("--control-fd")
+            .arg(inherited.as_raw_fd().to_string());
+        let socket = Arc::new(Mutex::new(UnixStream::from_std(control)?));
+        // Only this helper may inherit the channel. The runner has a single thread.
+        rustix::io::fcntl_setfd(&inherited, rustix::io::FdFlags::empty())?;
+        (Some(socket), Some(inherited))
+    } else {
+        (None, None)
+    };
+    let mut child = command
         .stdin(OwnedFd::from(guest.try_clone()?))
         .stdout(OwnedFd::from(guest))
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .context("starting berth-vz")?;
+    drop(inherited);
+    drop(command);
     let pid = Pid::from_raw(child.id().context("missing VZ pid")?.try_into()?)
         .context("invalid VZ pid")?;
     let stderr = child.stderr.take().context("missing VZ status pipe")?;
@@ -342,12 +362,27 @@ async fn launch_guest(
         clock: Clock::start(),
         stop: stopped.clone(),
     };
-    let direct = Direct {
+    let direct = Direct::<Vz> {
         console,
-        dispatch: Box::new(move |(id, mode)| {
-            // Both tasks run on the same thread. A pid can be reused as soon as wait returns.
-            let delivered = !*stopped.borrow() && request(pid, mode).is_ok();
-            (id, mode, delivered)
+        dispatch: Box::new(move |(id, command)| {
+            let control = control.clone();
+            let stopped = stopped.clone();
+            Box::pin(async move {
+                // Both tasks run on the same thread. A pid can be reused as soon as wait returns.
+                let result = if *stopped.borrow() {
+                    Err(BackendError::control_lost())
+                } else {
+                    match command {
+                        VmmCommand::Stop(mode) => {
+                            request(pid, mode).map_err(|_| BackendError::control_lost())
+                        }
+                        VmmCommand::Pause => transition(control, b'P').await,
+                        VmmCommand::Resume => transition(control, b'R').await,
+                        _ => Err(BackendError::refused("unsupported VZ command")),
+                    }
+                };
+                (id, command, result)
+            })
         }),
     };
     let serve = Hub::<Vz>::run(
@@ -380,6 +415,26 @@ async fn launch_guest(
     };
     let (result, _) = tokio::join!(monitor, serve);
     result
+}
+
+async fn transition(control: Option<Arc<Mutex<UnixStream>>>, op: u8) -> Result<(), BackendError> {
+    let control = control.ok_or_else(|| BackendError::unsupported(Cap::Pause))?;
+    let mut socket = control
+        .try_lock()
+        .map_err(|_| BackendError::refused("VZ is already changing state"))?;
+    socket
+        .write_u8(op)
+        .await
+        .map_err(|_| BackendError::control_lost())?;
+    match socket.read_u8().await {
+        Ok(reply) if reply == op => Ok(()),
+        Ok(b'!') => Err(BackendError::refused(
+            "VZ cannot complete this state change",
+        )),
+        _ => Err(BackendError::indeterminate(
+            "VZ did not confirm the state change",
+        )),
+    }
 }
 
 fn request(pid: Pid, mode: StopMode) -> anyhow::Result<()> {
@@ -433,17 +488,17 @@ async fn stop_child(
 struct Vz(Observed);
 
 #[derive(Default)]
-struct Signals;
+struct DirectCodec;
 
-type Sent = (CmdId, StopMode);
-type Delivered = (CmdId, StopMode, bool);
+type Sent = (CmdId, VmmCommand);
+type Delivered = (CmdId, VmmCommand, Result<(), BackendError>);
 
-impl Codec for Signals {
+impl Codec for DirectCodec {
     type In = Delivered;
     type Out = Sent;
 
     fn decode(&mut self, _: &[u8], _: &mut Vec<Delivered>) -> Result<(), CodecError> {
-        Err(CodecError::Malformed("VZ uses process signals".into()))
+        Err(CodecError::Malformed("VZ uses direct dispatch".into()))
     }
 
     fn encode(&mut self, _: &Sent, _: &mut Vec<u8>) {}
@@ -451,7 +506,7 @@ impl Codec for Signals {
 
 impl Translate for Vz {
     type L = VzLower;
-    type Codec = Signals;
+    type Codec = DirectCodec;
 
     fn attach(plan: &VzPlan, runtime: &RuntimeView) -> Self {
         let mut observed = Observed::new(RunState::Running, runtime.incarnation);
@@ -474,21 +529,34 @@ impl Translate for Vz {
                 out.push(observed());
                 out.push(Out::Ack(id, Ok(Ack::Done)));
             }
-            In::Cmd(id, VmmCommand::Stop(mode)) => {
+            In::Cmd(
+                id,
+                command @ (VmmCommand::Stop(_) | VmmCommand::Pause | VmmCommand::Resume),
+            ) => {
                 out.push(Out::Native {
                     channel: ChannelId::Control,
-                    msg: (id, *mode),
+                    msg: (id, command.clone()),
                 });
             }
-            In::Native(_, NativeIn::Msg(&(id, mode, true))) => {
-                self.0.run = RunState::Stopping { mode };
-                out.push(Out::Event(VmmEvent::State(self.0.run.clone())));
-                if mode == StopMode::Acpi {
-                    out.push(Out::Ack(id, Ok(Ack::Done)));
+            In::Native(_, NativeIn::Msg((id, command, result))) => {
+                if let Err(error) = result {
+                    out.push(Out::Ack(*id, Err(error.clone())));
+                } else if matches!(
+                    self.0.run,
+                    RunState::Stopping {
+                        mode: StopMode::Quit
+                    }
+                ) || (matches!(self.0.run, RunState::Stopping { .. })
+                    && !matches!(command, VmmCommand::Stop(_)))
+                {
+                    out.push(Out::Ack(*id, Err(BackendError::refused("VZ is stopping"))));
+                } else if let Some(next) = self.0.run.after(command) {
+                    self.0.run = next;
+                    out.push(Out::Event(VmmEvent::State(self.0.run.clone())));
+                    if !matches!(command, VmmCommand::Stop(StopMode::Quit)) {
+                        out.push(Out::Ack(*id, Ok(Ack::Done)));
+                    }
                 }
-            }
-            In::Native(_, NativeIn::Msg(&(id, _, false))) => {
-                out.push(Out::Ack(id, Err(BackendError::control_lost())));
             }
             In::Cmd(id, _) => out.push(Out::Ack(
                 id,
@@ -522,6 +590,60 @@ mod tests {
     use berth_types::{Arch, ImageFormat, Name};
 
     use super::*;
+
+    #[tokio::test]
+    async fn pause_requires_a_matching_confirmation_and_excludes_other_changes() {
+        use berth_vmm_proto::ErrorKind as Kind;
+        let (runner, mut helper) = UnixStream::pair().unwrap();
+        let control = Some(Arc::new(Mutex::new(runner)));
+        let first = transition(control.clone(), b'P');
+        let peer = async {
+            assert_eq!(helper.read_u8().await.unwrap(), b'P');
+            let busy = transition(control.clone(), b'R').await.unwrap_err();
+            assert_eq!(busy.kind, Kind::Refused);
+            helper.write_u8(b'!').await.unwrap();
+        };
+        let (result, ()) = tokio::join!(first, peer);
+        assert_eq!(result.unwrap_err().kind, Kind::Refused);
+        helper.write_u8(b'R').await.unwrap();
+        let wrong = transition(control, b'P').await.unwrap_err();
+        assert_eq!(wrong.kind, Kind::Indeterminate);
+        assert_eq!(
+            transition(None, b'R').await.unwrap_err().kind,
+            Kind::Unsupported(Cap::Pause)
+        );
+    }
+
+    #[test]
+    fn late_pause_completion_does_not_undo_a_quit() {
+        let incarnation = Incarnation::new(UnixMillis(1), [1; 10]);
+        let mut vz = Vz(Observed::new(RunState::Running, incarnation));
+        let mut out = Vec::new();
+        let id = CmdId(1);
+        vz.handle(Millis(1), In::Cmd(id, &VmmCommand::Pause), &mut out);
+        assert_eq!(vz.0.run, RunState::Running);
+        assert!(matches!(out.as_slice(), [Out::Native { .. }]));
+        let quit = (CmdId(2), VmmCommand::Stop(StopMode::Quit), Ok(()));
+        vz.handle(
+            Millis(2),
+            In::Native(ChannelId::Control, NativeIn::Msg(&quit)),
+            &mut out,
+        );
+        out.clear();
+        let late = (id, VmmCommand::Pause, Ok(()));
+        vz.handle(
+            Millis(3),
+            In::Native(ChannelId::Control, NativeIn::Msg(&late)),
+            &mut out,
+        );
+        assert!(matches!(out.as_slice(), [Out::Ack(CmdId(1), Err(_))]));
+        assert_eq!(
+            vz.0.run,
+            RunState::Stopping {
+                mode: StopMode::Quit
+            }
+        );
+    }
 
     #[test]
     fn vsock_only_replaces_its_own_sockets() {

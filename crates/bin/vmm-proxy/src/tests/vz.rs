@@ -6,7 +6,9 @@ use std::{
 use berth_hostfx::{Bundle, Executor, MemoryUnits, prepare_user, read_exit};
 use berth_privd_proto::{CoreRequest, PoolId, StorageRequest, VolumeOp};
 use berth_types::{ExecRequest, GiB, ImageFormat, MiB, Name, StreamControl};
-use berth_vmm_proto::{Ack, AgentEvent, ErrorKind, ExecDecoder, StopMode, StreamKind, VmmCommand};
+use berth_vmm_proto::{
+    Ack, AgentEvent, ErrorKind, ExecDecoder, PauseReason, StopMode, StreamKind, VmmCommand,
+};
 
 use super::*;
 
@@ -14,6 +16,12 @@ use super::*;
 #[ignore = "requires BERTH_BUNDLE with the macos/initrd test guest and a signed VZ helper"]
 async fn a_vz_guest_keeps_its_disk_and_machine_across_runs() {
     exercise_guest(Guest::Direct).await;
+}
+
+#[tokio::test]
+#[ignore = "requires BERTH_BUNDLE with the macos/initrd test guest and a signed VZ helper"]
+async fn a_legacy_vz_plan_still_rejects_pause() {
+    exercise_guest(Guest::Legacy).await;
 }
 
 #[tokio::test]
@@ -85,14 +93,40 @@ async fn verify_agent(client: &CtlClient, events: &mut CtlEvents) {
     }
 }
 
+async fn verify_pause(client: &CtlClient, events: &mut CtlEvents) {
+    for (command, next) in [
+        (
+            VmmCommand::Pause,
+            RunState::Paused {
+                reason: PauseReason::User,
+            },
+        ),
+        (VmmCommand::Resume, RunState::Running),
+    ] {
+        assert_eq!(
+            client.command(command.clone(), COMMAND).await.unwrap(),
+            Ack::Done
+        );
+        state(events, &next).await;
+        assert_eq!(
+            client.command(command, COMMAND).await.unwrap(),
+            Ack::NoChange
+        );
+        client.command(VmmCommand::Probe, COMMAND).await.unwrap();
+        assert_eq!(observed(events).await.run, next);
+    }
+}
+
 enum Guest {
     Direct,
+    Legacy,
     Efi(PathBuf),
     Agent,
     Seed,
 }
 
 async fn exercise_guest(guest: Guest) {
+    let legacy = matches!(guest, Guest::Legacy);
     let agent = matches!(guest, Guest::Agent);
     let seed = matches!(guest, Guest::Seed);
     let efi = matches!(guest, Guest::Efi(_));
@@ -105,8 +139,13 @@ async fn exercise_guest(guest: Guest) {
         .await
         .unwrap();
     assert!(probe.status.success(), "{probe:?}");
-    let facts =
-        berth_backend_vz::VzLower::interpret(&props::host(Arch::Aarch64), &probe.stdout).unwrap();
+    let mut probe = probe.stdout;
+    if legacy {
+        let mut limits: serde_json::Value = serde_json::from_slice(&probe).unwrap();
+        limits.as_object_mut().unwrap().remove("pause");
+        probe = serde_json::to_vec(&limits).unwrap();
+    }
+    let facts = berth_backend_vz::VzLower::interpret(&props::host(Arch::Aarch64), &probe).unwrap();
     if agent {
         let caps = berth_backend_vz::VzLower::declared(&facts).effective();
         assert!(
@@ -231,11 +270,6 @@ async fn exercise_guest(guest: Guest) {
             if agent {
                 verify_agent(&client, &mut events).await;
             }
-            let err = client
-                .command(VmmCommand::Pause, COMMAND)
-                .await
-                .unwrap_err();
-            assert_eq!(err.kind, ErrorKind::Unsupported(berth_caps::Cap::Pause));
             let kind = StreamKind::Serial {
                 port: 0,
                 replay: 1 << 20,
@@ -252,6 +286,15 @@ async fn exercise_guest(guest: Guest) {
             };
             until("BERTH READY arch=aarch64 serial=ONE").await;
             let mut stream = lines.into_inner().into_inner();
+            if legacy {
+                let err = client
+                    .command(VmmCommand::Pause, COMMAND)
+                    .await
+                    .unwrap_err();
+                assert_eq!(err.kind, ErrorKind::Unsupported(berth_caps::Cap::Pause));
+            } else {
+                verify_pause(&client, &mut events).await;
+            }
             if seed {
                 stream
                     .write_all(

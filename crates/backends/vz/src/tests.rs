@@ -76,6 +76,42 @@ fn a_seed_is_the_last_read_only_device_and_is_pinned_to_its_volume() {
 }
 
 #[test]
+fn pause_is_bound_to_a_capable_helper() {
+    let spec = guest();
+    let lower = |probe| {
+        let facts = VzLower::interpret(&facts().host, probe).unwrap();
+        let offered = VzLower::declared(&facts).effective();
+        let plan = VzLower::lower(&LowerInput {
+            spec: &spec,
+            facts: &facts,
+        })
+        .unwrap();
+        assert_eq!(
+            plan.native.caps().contains(&Cap::Pause),
+            offered.contains(&Cap::Pause)
+        );
+        plan
+    };
+    let legacy = lower(PROBE);
+    assert!(!legacy.native.caps().contains(&Cap::Pause));
+    assert!(
+        !serde_json::to_string(&legacy.native)
+            .unwrap()
+            .contains("pause")
+    );
+    let mut probe: serde_json::Value = serde_json::from_slice(PROBE).unwrap();
+    probe["pause"] = true.into();
+    let current = lower(&serde_json::to_vec(&probe).unwrap());
+    assert!(current.native.caps().contains(&Cap::Pause));
+    assert_eq!(current.pin(), legacy.pin());
+    let context = props::context(&spec);
+    assert_ne!(
+        current.render(&context).unwrap().native_digest,
+        legacy.render(&context).unwrap().native_digest,
+    );
+}
+
+#[test]
 fn only_usable_guest_transports_are_offered_and_rendered() {
     let mut facts = facts();
     let mut spec = guest();
