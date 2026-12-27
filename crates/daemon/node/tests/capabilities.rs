@@ -822,3 +822,69 @@ fn a_vm_and_its_copies_never_lose_what_the_vm_has() {
         node.try_power(copy, PowerVerb::Start, false).await.unwrap();
     });
 }
+
+#[tokio::test]
+async fn a_joined_arm_node_is_chosen_only_for_supported_linux_guests() {
+    use berth_backend_vz::VzLower;
+    use berth_caps::{CpuFacts, HostFacts};
+    use berth_fleet_core::{Candidate, decide, requirements};
+    use berth_lower::Lower;
+    use berth_service::FleetService;
+    use berth_spec::CompleteSpec;
+    use berth_types::Arch;
+
+    let world = World::new();
+    let (home, fleet) = world.boot_in_fleet().await;
+    let arm = fleet.add_node_with_arch("studio", 10, Arch::Aarch64);
+    let roster = fleet.roster();
+    let advert = home.admission.advert().await.unwrap();
+    let mut x86 = advert.peek_unverified().unwrap().facts().unwrap();
+    x86.offers[0].arch = Arch::X86_64;
+    let host = HostFacts {
+        arch: Arch::Aarch64,
+        kernel: "Darwin".into(),
+        kvm: false,
+        virtual_machine: None,
+        nesting: false,
+        weighs_cpus: false,
+        cpu: CpuFacts {
+            vendor: "Apple".into(),
+            name: "Apple Silicon".into(),
+            features: Default::default(),
+            threads: 8,
+        },
+        memory: MiB(8192),
+    };
+    let probe = br#"{"minMemoryMiB":4,"maxVcpus":64,"maxMemoryMiB":524288,"minVcpus":1}"#;
+    let facts = VzLower::interpret(&host, probe).unwrap();
+    let mut mac = x86.clone();
+    mac.offers = vec![VzLower::declared(&facts).offer(&facts)];
+    let candidates = [(roster.home(), x86), (arm, mac)].map(|(node, facts)| Candidate {
+        node,
+        facts: Ok(facts),
+        rtt: None,
+        recent_failures: 0,
+    });
+    let chosen = |spec| {
+        let spec = CompleteSpec::built_in(serde_json::from_value(spec).unwrap());
+        let needs = requirements(&spec, &Default::default());
+        decide(&needs, &spec.placement, &candidates, &roster)
+            .chosen
+            .into_iter()
+            .map(|n| n.node)
+            .collect::<Vec<_>>()
+    };
+    let mut linux = json!({
+        "firmware": { "kind": "linux" },
+        "disks": { "root": { "source": "blank", "size": 1 } },
+        "nics": { "lan": { "reach": "all" } },
+        "runStrategy": "manual"
+    });
+    assert_eq!(chosen(json!({})), [roster.home()]);
+    assert_eq!(chosen(linux.clone()), [arm]);
+    linux["arch"] = "x86_64".into();
+    assert!(chosen(linux.clone()).is_empty());
+    linux["arch"] = "aarch64".into();
+    linux["nics"]["lan"]["reach"] = "internet".into();
+    assert!(chosen(linux).is_empty());
+}
