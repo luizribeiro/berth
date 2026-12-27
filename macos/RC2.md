@@ -41,13 +41,38 @@ A separate job runs each proxy, which owns the VMM and its control sockets.
 | Standalone HVF descriptors | QEMU 11.1.2 on `virt-11.1` with `-cpu host` booted raw and qcow2 EFI guests via three `-add-fd` sets. Inherited Unix listeners negotiated two QMP sessions, reported RESUME after cont, and delivered an interactive hvc0 through virtio-serial-pci and virtconsole. |
 | Packaging experiment | A copied signed helper retained its entitlement in the Nix store. A scratch nix-darwin user agent evaluated without activation. |
 
-## Work in progress
+## Implementation log
 
-First bring EFI through the node and verify persistent variables and guest
-data. In parallel build the Mac runtime, launchd dispatch and local Nix
-outputs. Follow with image and APFS handling, guest connectivity and
-agent, lifecycle and restore tests. Keep unsupported capabilities out of
-offers until the corresponding end-to-end tests pass.
+| Reviewed commit | Verification on ferrum |
+| --- | --- |
+| `7be5c2b` | Architecture review and HVF descriptor experiment above. |
+| `13f125e` | Ad hoc signed VZ helper and reproducible EFI fixture. Direct and EFI modes both booted twice. The EFI guest recovered a random value from efivarfs and a second disk with a 20-byte serial. Damaged headers, missing stores and hard links were refused. |
+| `1309ade` | The pinned backend selects `CreateVzNvram`. Private protocol 6 appends opcode 10 and retains the v5 fixture. Linux and system mode refuse the operation. The 19 protocol and 96 host-effects tests passed. Node admission passed 27 of 28 tests. Its privileged-port test assumes Linux procfs. Cross-checked Linux targets locally with Cargo and Zig. |
+| `3dc420c` | VZ lowering passed 4 tests. Proxy passed 78 tests plus two real Linux guest tests. Berth created a 128 KiB variable store, booted the read-only EFI disk twice, persisted guest variables and data and refused missing or corrupt stores. The signed fleet placed direct Linux on VZ and explicit boot order on the fake node. Both rejected x86_64 and incompatible moves. |
+| `9b54625` | Merged the reviewed Linux selection, ARM and storage work through `1a8f6b3e9`. Darwin built the node, client and proxy. The 61 QEMU backend tests, 27 node capability tests and private two-node fleet passed. |
+
+## Interfaces and remaining gates
+
+* The VZ guest agent needs a virtio socket device, host connections to guest
+  ports 1000 and 1001 and a return path to the guest API on 1083. The standalone
+  bridge carried simultaneous streams and a 192 KiB transfer. A locally built
+  static ARM64 agent returned its hello and report and executed a guest command.
+  Require a complete proxy
+  test before offering the channel. Keep seed installation separate.
+* The Linux branch owns `Cap::CloudInit`, `Cap::PortForward` and guest
+  requirements, including automatic agent installation. Keep HVF seed, NICs
+  and vsock disabled for now. VZ
+  forwards and network isolation need separate enforcement tests.
+* A stopped conversion needs an explicit EFI reset. Do not copy VZ variables
+  to HVF or confuse a fresh VZ platform ID with an imported machine identity.
+  Linux owns the portable profile, switch operation and materialized images.
+  Raw fixtures can exercise both backends before image import is enabled.
+* The Mac archive path still needs a durable sync operation, isolated archive
+  supervision and a verified restore preserving identity. Leave backup and
+  transfer guards in place. Coordinate changes to shared code first.
+* Next verify EFI with launchd, ordered runtime selection, the HVF runner,
+  APFS copies, guest connectivity and recovery. Keep unsupported capabilities
+  out of offers until the corresponding end-to-end tests pass.
 
 All tests use isolated instance paths and disposable disks. Do not use
 personal signing identities, host activation, remote builders or uploads.

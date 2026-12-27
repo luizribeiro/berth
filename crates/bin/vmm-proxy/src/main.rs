@@ -1,5 +1,8 @@
 use std::io::IsTerminal;
 
+#[cfg(target_os = "macos")]
+mod probe;
+
 use anyhow::Context;
 use berth_hostfx::{Paths, ProcessEnv};
 use berth_types::VmId;
@@ -16,6 +19,11 @@ fn main() -> anyhow::Result<()> {
         .without_time()
         .init();
     let mut args = std::env::args().skip(1).peekable();
+    #[cfg(target_os = "macos")]
+    if args.next_if(|arg| arg == "probe-vz").is_some() {
+        anyhow::ensure!(args.next().is_none(), "probe-vz takes no arguments");
+        return probe::vz();
+    }
     #[cfg(target_os = "macos")]
     let vz = args.next_if(|arg| arg == "vz").is_some();
     let vm: VmId = args

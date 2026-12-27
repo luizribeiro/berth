@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
-if [ "$#" -ne 2 ]; then
-    echo "usage: $0 STATIC_ARM64_BUSYBOX OUTPUT" >&2
+if [ "$#" -lt 2 ] || [ "$#" -gt 4 ]; then
+    echo "usage: $0 STATIC_ARM64_BUSYBOX OUTPUT [VSOCK_MODULES [STATIC_ARM64_AGENT]]" >&2
     exit 2
 fi
 umask 077
@@ -11,6 +11,23 @@ mkdir "$root"/bin "$root"/dev "$root"/sys "$root"/proc "$root"/tmp
 cp "$1" "$root"/bin/busybox
 chmod +x "$root"/bin/busybox
 ln -s busybox "$root"/bin/sh
+if [ "$#" -ge 3 ]; then
+    python3 - "$3" "$root" <<'PY'
+import lzma
+from pathlib import Path
+import sys
+
+modules, root = map(Path, sys.argv[1:])
+for name in ["vsock", "vmw_vsock_virtio_transport_common", "vmw_vsock_virtio_transport"]:
+    source = modules / (name + ".ko.xz")
+    (root / (name + ".ko")).write_bytes(lzma.decompress(source.read_bytes()))
+PY
+fi
+agent=${4:-${BERTH_GUEST_AGENT:-}}
+if [ -n "$agent" ]; then
+    cp "$agent" "$root"/bin/berth-agent
+    chmod +x "$root"/bin/berth-agent
+fi
 cat >"$root"/init <<'GUEST'
 #!/bin/sh
 export PATH=/bin
@@ -20,6 +37,19 @@ mount -t sysfs sys /sys
 mount -t devtmpfs dev /dev
 exec </dev/hvc0 >/dev/hvc0 2>&1
 stty -echo
+
+if [ -f /vsock.ko ]; then
+    insmod /vsock.ko && insmod /vmw_vsock_virtio_transport_common.ko &&
+        insmod /vmw_vsock_virtio_transport.ko || echo "BERTH VSOCK FAILED"
+fi
+if [ -x /bin/berth-agent ]; then
+    mkdir -p /run /etc /root /dev/pts
+    mount -t devpts devpts /dev/pts
+    echo 'root:x:0:0:root:/root:/bin/sh' >/etc/passwd
+    echo 'root:x:0:' >/etc/group
+    ip link set lo up
+    /bin/berth-agent </dev/null &
+fi
 
 # This guest has only one input device, VZ's power button.
 for device in /dev/input/event*; do

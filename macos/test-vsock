@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Exercise VZ agent transports with a disposable ARM64 echo guest and no NIC."""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import runpy
+import signal
+import socket
+import stat
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+helpers = runpy.run_path(str(HERE / "test-vz"))
+
+
+def initramfs(args, root):
+    initrd = root / "initrd"
+    env = dict(os.environ, BERTH_GUEST_AGENT="")
+    subprocess.run([HERE / "initrd", args.busybox, initrd, args.modules], env=env, check=True)
+    extras = root / "extras"
+    extras.mkdir()
+    env = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=str(root / "global"), ZIG_LOCAL_CACHE_DIR=str(root / "cache"))
+    subprocess.run(
+        [args.zig, "cc", "-target", "aarch64-linux-musl", "-static", "-Os",
+         HERE / "vsock-guest.c", "-o", extras / "echo-vsock"],
+        env=env, check=True,
+    )
+    with initrd.open("ab") as output:
+        subprocess.run(["cpio", "-o", "-H", "newc"], cwd=extras,
+                       input="echo-vsock\n", stdout=output, text=True, check=True)
+    return initrd
+
+
+def dial(base, request):
+    stream = socket.socket(socket.AF_UNIX)
+    stream.settimeout(6)
+    stream.connect(str(base))
+    stream.sendall(request)
+    return stream
+
+
+def test(args, root):
+    probe = subprocess.check_output([args.helper, "probe"], timeout=10)
+    if json.loads(probe).get("vsock") is not True:
+        raise RuntimeError("helper does not advertise vsock")
+    initrd = initramfs(args, root)
+    base = root / "vsock"
+    command = [
+        args.helper, "run", "--parent-pid", str(os.getpid()), "--machine-id", root / "machine",
+        "--kernel", args.kernel, "--initrd", initrd, "--cmdline", "console=hvc0 quiet",
+        "--vcpus", "2", "--memory-mib", "512", "--vsock", base,
+    ]
+    expect = helpers["expect"]
+    with socket.socket(socket.AF_UNIX) as api:
+        api.settimeout(8)
+        api.bind(str(base) + "_1083")
+        api.listen()
+        with helpers["guest"](command) as (console, child):
+            expect(console, b"BERTH READY arch=aarch64 serial=none mac=none ip=none")
+            if stat.S_IMODE(base.stat().st_mode) != 0o600:
+                raise RuntimeError("vsock must be private")
+            with dial(base, b"CONNECT 8888\n") as denied:
+                if denied.recv(32):
+                    raise RuntimeError("unexpected guest port accepted")
+            with dial(base, b"CON") as incomplete:
+                if incomplete.recv(32):
+                    raise RuntimeError("partial handshake accepted")
+            console.sendall(b"/echo-vsock\n")
+            with api.accept()[0] as reverse:
+                reverse.settimeout(3)
+                with reverse.makefile("rb") as data:
+                    if data.read(7) != b"REQUEST":
+                        raise RuntimeError("missing guest request")
+                    reverse.sendall(b"REPLY")
+            expect(console, b"VSOCK READY")
+            with dial(base, b"CONNECT 1000\nhello") as control, dial(base, b"CONNECT 1001\n") as stream:
+                for channel, payload in [(control, b"hello"), (stream, os.urandom(192 << 10))]:
+                    with channel.makefile("rb") as data:
+                        if not data.readline(32).startswith(b"OK "):
+                            raise RuntimeError("missing handshake")
+                        if data.read(2) != b"AB":
+                            raise RuntimeError("guest replies stalled while host was idle")
+                        def send():
+                            if channel is stream:
+                                channel.sendall(payload)
+                            channel.shutdown(socket.SHUT_WR)
+
+                        with ThreadPoolExecutor(1) as writer:
+                            sent = writer.submit(send)
+                            echoed = data.read(len(payload) + 4)
+                            sent.result()
+                        if echoed != payload + b"DONE":
+                            raise RuntimeError(f"truncated duplex stream at {len(echoed)} bytes")
+            expect(console, b"VSOCK DONE")
+            child.send_signal(signal.SIGUSR1)
+            expect(console, b"BERTH POWER BUTTON")
+    print("PASS guest API port 1083, agent ports 1000 and 1001, half-close and port rejection")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("kernel")
+    parser.add_argument("busybox")
+    parser.add_argument("modules", type=Path, help="matching kernel/net/vmw_vsock with .ko.xz files")
+    parser.add_argument("--helper", default="target/debug/berth-vz")
+    parser.add_argument("--zig", default="zig")
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        test(parser.parse_args(), Path(directory))

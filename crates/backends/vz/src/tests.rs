@@ -29,6 +29,23 @@ fn guest() -> ResolvedVmSpec {
 }
 
 #[test]
+fn the_bundle_must_supply_a_boot_method() {
+    let mut probe: serde_json::Value = serde_json::from_slice(PROBE).unwrap();
+    let host = facts().host;
+    let declared = |probe: &serde_json::Value| {
+        let facts = VzLower::interpret(&host, &serde_json::to_vec(probe).unwrap()).unwrap();
+        VzLower::declared(&facts).effective()
+    };
+    probe["directKernel"] = false.into();
+    assert!(declared(&probe).is_empty());
+    probe["efi"] = true.into();
+    assert!(declared(&probe).contains(&Cap::BootUefi));
+    assert!(!declared(&probe).contains(&Cap::DirectKernel));
+    probe["directKernel"] = true.into();
+    assert!(declared(&probe).contains(&Cap::DirectKernel));
+}
+
+#[test]
 fn firmware_mode_pins_the_machine_and_the_correct_variable_store() {
     let mut probe: serde_json::Value = serde_json::from_slice(PROBE).unwrap();
     probe["efi"] = true.into();
