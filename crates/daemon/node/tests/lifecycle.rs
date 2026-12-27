@@ -156,6 +156,7 @@ async fn a_vm_gets_nesting_only_from_a_permit_that_includes_it() {
     let nest = async |also: &[Privilege], nested: bool| {
         let permit = node.on_with("vm.patch", web, also).await;
         let patch = PatchVm {
+            switch_backend: None,
             labels: None,
             spec: Some(json!({ "cpu": { "nested": nested } })),
         };
@@ -181,6 +182,7 @@ async fn a_vm_reaches_its_host_only_from_a_permit_that_includes_it() {
     let open = async |also: &[Privilege], reach: &str| {
         let permit = node.on_with("vm.patch", web, also).await;
         let patch = PatchVm {
+            switch_backend: None,
             labels: None,
             spec: Some(json!({ "nics": { "lan": { "reach": reach } } })),
         };
@@ -211,6 +213,7 @@ async fn an_earlier_end_needs_the_right_to_end_the_vm_now() {
     let change = async |vm, spec: &Value, also: &[Privilege]| {
         let permit = node.on_with("vm.patch", vm, also).await;
         let patch = PatchVm {
+            switch_backend: None,
             labels: None,
             spec: Some(spec.clone()),
         };
@@ -756,6 +759,7 @@ async fn a_write_respects_versions_managers_and_dry_runs() {
         ..by(None)
     };
     let patch = PatchVm {
+        switch_backend: None,
         labels: None,
         spec: Some(other.clone()),
     };
@@ -811,6 +815,7 @@ async fn who_gets_into_a_vm_changes_only_with_a_permit_for_it() {
     let patch = async |permit, spec| {
         let labels = None;
         let patch = PatchVm {
+            switch_backend: None,
             labels,
             spec: Some(spec),
         };
@@ -1796,6 +1801,7 @@ async fn a_deletion_that_overtakes_takes_only_the_vm_that_its_caller_saw() {
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         if changed {
             let labels = PatchVm {
+                switch_backend: None,
                 labels: Some(labels.clone()),
                 ..PatchVm::default()
             };
@@ -3065,6 +3071,7 @@ async fn every_call_needs_the_permit_for_it() {
     };
     refused.push(("put", vms.put(&read, put, write()).await.err()));
     let patch = PatchVm {
+        switch_backend: None,
         labels: None,
         spec: None,
     };

@@ -1,0 +1,735 @@
+[
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "localSocket",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "allow": {
+          "reason": {
+            "acl": {
+              "entry": "web"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "fleet",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "allow": {
+          "reason": "localAdmin"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "guest",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "allow": {
+          "reason": "selfAccess"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "relay",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "allow": {
+          "reason": {
+            "grant": {
+              "grant": "web"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "system",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "allow": {
+          "reason": "owner"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "localSocket",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "allow": {
+          "reason": "nodeRpc"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "fleet",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "allow": {
+          "reason": "anyPrincipal"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "guest",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "allow": {
+          "reason": "invite"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "relay",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "allow": {
+          "reason": "authority"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "system",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "allow": {
+          "reason": {
+            "system": "ttlReaper"
+          }
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "localSocket",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "allow": {
+          "reason": {
+            "system": "ttlStop"
+          }
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "fleet",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "allow": {
+          "reason": {
+            "system": "reconcile"
+          }
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "guest",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "allow": {
+          "reason": {
+            "system": "autostart"
+          }
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "relay",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "deny": {
+          "code": "noRole"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "system",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "deny": {
+          "code": "guestNever"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "localSocket",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "deny": {
+          "code": "notOwned"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "fleet",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "deny": {
+          "code": "notSelf"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "guest",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "deny": {
+          "code": "noGrant"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "relay",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "deny": {
+          "code": "creatorLost"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "system",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "deny": {
+          "code": {
+            "ceilingExceeded": {
+              "field": "vmVcpus"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "localSocket",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "deny": {
+          "code": {
+            "useDenied": {
+              "index": 1
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "fleet",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "deny": {
+          "code": "managedByOther"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "guest",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "deny": {
+          "code": "escalation"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "relay",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "deny": {
+          "code": "lastAdmin"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "system",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "deny": {
+          "code": "disabled"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "localSocket",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "deny": {
+          "code": "revoked"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "fleet",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "deny": {
+          "code": "expired"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "guest",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "deny": {
+          "code": "wrongOp"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "relay",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "deny": {
+          "code": "needsUpdate"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "system",
+      "principal": null,
+      "proof": null,
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "unauthenticated": {
+          "reason": "there is no signature"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "localSocket",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "refused": {
+          "reason": "too many connections"
+        }
+      }
+    }
+  }
+]

@@ -98,7 +98,15 @@ fn guest_reach(facts: &AdvertFacts) -> BTreeSet<Reach> {
         let internet = has(Cap::ReachInternet, Reach::Internet);
         [internet, has(Cap::ReachLan, Reach::Lan), Some(Reach::All)]
     };
-    facts.offers.iter().flat_map(of).flatten().collect()
+    facts
+        .offers
+        .iter()
+        .filter(|o| {
+            o.blocked.is_empty() && o.limits.max_nics > 0 && o.caps.contains(&Cap::StableMac)
+        })
+        .flat_map(of)
+        .flatten()
+        .collect()
 }
 
 impl FleetNode {
@@ -131,6 +139,7 @@ impl FleetNode {
             home: live.roster.home() == me,
             online: true,
             arch: host.arch,
+            host_os: facts.host_os.clone(),
             kernel: host.kernel,
             guest_reach: guest_reach(&facts),
             version: facts.version,
@@ -154,11 +163,13 @@ impl FleetNode {
     /// What this node knows of another one, which may be old or nothing.
     fn status_of(live: &Live, record: &NodeRecord, seen: Seen) -> NodeStatus {
         let facts = seen.facts;
+        let problem = facts.host_problem(record.arch);
         NodeStatus {
             id: record.id,
             home: live.roster.home() == record.id,
             online: seen.online,
             arch: record.arch,
+            host_os: facts.host_os.clone(),
             kernel: String::new(),
             guest_reach: guest_reach(&facts),
             version: facts.version,
@@ -172,7 +183,7 @@ impl FleetNode {
             outdated: false,
             host_config: None,
             os: None,
-            problem: None,
+            problem,
             relay_problem: None,
             path: seen.path.map(|path| match path {
                 PathInfo::Local => "local".to_owned(),
@@ -233,10 +244,8 @@ impl FleetNode {
         let live = self.replica.now();
         let record = live.roster.node(&node);
         let record = record.ok_or_else(|| missing("node", &node))?;
-        let status = NodeStatus {
-            problem,
-            ..Self::status_of(&live, record, seen)
-        };
+        let mut status = Self::status_of(&live, record, seen);
+        status.problem = problem.or(status.problem);
         self.object_of(&live, record, status).await
     }
 

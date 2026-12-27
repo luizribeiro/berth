@@ -1,0 +1,106 @@
+[
+  {
+    "title": "facts",
+    "value": {
+      "capacity": {
+        "disk": 100,
+        "memory": 8192,
+        "vcpus": 8
+      },
+      "cpu": {
+        "aes": true,
+        "commonTypes": [
+          "x86-64-v2",
+          "x86-64-v3",
+          "x86-64-v4"
+        ],
+        "name": "Cortex-A72"
+      },
+      "free": {
+        "disk": 50,
+        "memory": 4096,
+        "vcpus": 4
+      },
+      "hostArch": "x86_64",
+      "hostOs": "linux",
+      "imageNames": {
+        "debian": "81d93757457f988523814ae0009837ae893f38d3fe123f2c37896f118b4c7804"
+      },
+      "images": [
+        "81d93757457f988523814ae0009837ae893f38d3fe123f2c37896f118b4c7804"
+      ],
+      "limits": {
+        "vm": {
+          "vcpus": 4
+        }
+      },
+      "machine": {
+        "cpuThreads": 8,
+        "memory": 16384
+      },
+      "offers": [
+        {
+          "arch": "x86_64",
+          "backend": "test",
+          "blocked": [
+            "there is no /dev/kvm"
+          ],
+          "caps": [
+            "boot.uefi",
+            "nvram.persistent",
+            "boot.direct-kernel",
+            "console.serial",
+            "abi.mac",
+            "net.reach-internet",
+            "net.reach-lan",
+            "abi.disk-serial",
+            "abi.smbios",
+            "identity.vmgenid",
+            "disk.overlay",
+            "disk.grow",
+            "boot.order",
+            "cpu.models",
+            "cpu.nested-off",
+            "cpu.nested",
+            "cpu.weight",
+            "stop.acpi",
+            "lifecycle.pause",
+            "lifecycle.reset",
+            "guest-channel.vsock",
+            "lifecycle.readopt",
+            "stop.cause.guest",
+            "stop.cause.panic",
+            "boot.cloud-init",
+            "net.forward"
+          ],
+          "conflicts": [
+            [
+              "boot.uefi",
+              "nvram.persistent"
+            ]
+          ],
+          "cpuModels": [
+            "EPYC-v4"
+          ],
+          "lacking": {
+            "cpu.nested": "it is off"
+          },
+          "limits": {
+            "maxDisks": 16,
+            "maxMemory": 1048576,
+            "maxNics": 1,
+            "maxVcpus": 64
+          },
+          "nestedCpuModels": []
+        }
+      ],
+      "storage": {
+        "fast": {
+          "free": 100
+        }
+      },
+      "version": "0.1.0",
+      "virtualMachine": false
+    }
+  }
+]

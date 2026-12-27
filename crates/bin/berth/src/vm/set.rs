@@ -258,6 +258,7 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
         options.set_reach(&mut patch, &current.spec)?;
         let labels = options.write.relabel(Some(&current));
         let body = PatchVm {
+            switch_backend: None,
             labels: relabels.then_some(labels),
             spec: respecs.then_some(patch),
         };

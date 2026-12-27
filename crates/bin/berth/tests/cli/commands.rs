@@ -65,6 +65,7 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("storage delete fast", "storage.delete"),
         ("node list", "node.list"),
         ("node list --cpu", "node.list"),
+        ("node capabilities", "node.list"),
         ("node show attic", "node.get"),
         ("node set attic --pool slow --no-pool fast", "node.put"),
         ("node settings attic", "node.settings.get"),
@@ -204,6 +205,131 @@ async fn no_operation_is_forgotten() {
         .filter(|op| !covered.contains(op))
         .collect();
     assert_eq!(forgotten, Vec::<&str>::new());
+}
+
+fn stopped(backend: &str) -> Value {
+    let mut object = vm();
+    object["status"]["phase"] = json!("stopped");
+    object["status"]["desiredPower"] = json!("stopped");
+    object["status"]["abi"] = json!({
+        "backend": backend, "machine": "virt-11.1", "platformRev": 1, "digest": DIGEST,
+    });
+    object
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn switching_backend_requires_consent_and_pins_the_vm_and_version() {
+    let node = Node::start(|seen| match seen.op.id {
+        "vm.get" => ok(&stopped("qemu")),
+        "vm.patch" => ok(&json!({"changed":true, "object":stopped("vz")})),
+        _ => everything(seen),
+    });
+    let args = [
+        "vm",
+        "switch-backend",
+        "web",
+        "--project",
+        "lab",
+        "--to",
+        "vz",
+    ];
+    let error = node.fails(&args, 2).await;
+    assert!(error.contains("--dry-run") && error.contains("--reset-efi"));
+    node.fails(
+        &[
+            "vm",
+            "switch-backend",
+            "web",
+            "--to",
+            "bad/name",
+            "--dry-run",
+        ],
+        2,
+    )
+    .await;
+    assert!(node.seen().is_empty());
+    let show = node.ok(&["vm", "show", "web"]).await;
+    assert!(
+        show.lines()
+            .any(|line| line.contains("backend") && line.contains("qemu")),
+        "{show}"
+    );
+    for extra in [
+        &["--dry-run"][..],
+        &["--dry-run", "--reset-efi"],
+        &["--reset-efi"],
+    ] {
+        let result = node.berth(&[&args[..], extra].concat()).await;
+        let text = String::from_utf8(result.stdout).unwrap();
+        let warning = String::from_utf8(result.stderr).unwrap();
+        assert!(result.status.success(), "{warning}");
+        let dry_run = extra.contains(&"--dry-run");
+        let patch = node.last("vm.patch");
+        assert_eq!(patch.path, format!("/v1/vms/{VM}"));
+        assert_eq!(patch.headers["if-match"], "\"v7\"");
+        assert_eq!(patch.query("project"), Some("lab"));
+        assert_eq!(
+            patch.query("dryRun"),
+            Some(if dry_run { "true" } else { "false" })
+        );
+        assert_eq!(
+            patch.json(),
+            json!({
+                "labels":null, "spec":null,
+                "switchBackend":{"to":"vz", "resetEfi":!dry_run},
+            })
+        );
+        if dry_run {
+            assert!(text.contains("would switch to backend vz"), "{text}");
+            for part in ["--reset-efi", "boot entries", "EFI/BOOT/BOOTAA64.EFI"] {
+                assert!(warning.contains(part), "{warning}");
+            }
+        } else {
+            assert!(text.contains("switched to backend vz"), "{text}");
+        }
+    }
+    let json = node.json(&[&args[..], &["--dry-run"]].concat()).await;
+    assert_eq!(json["object"]["status"]["abi"]["backend"], "vz");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn switching_backend_does_not_report_a_pending_change_as_complete() {
+    let node = Node::start(|seen| match seen.op.id {
+        "vm.get" => ok(&stopped("qemu")),
+        "vm.patch" => {
+            let mut after = stopped("vz");
+            after["status"]["lock"] = json!({
+                "operation": OPERATION, "since": 1_700_000_000_000_u64, "reason": "applying",
+            });
+            ok(&json!({"changed": true, "object": after}))
+        }
+        _ => everything(seen),
+    });
+    let args = ["vm", "switch-backend", "web", "--to", "vz", "--reset-efi"];
+    let error = node.fails(&args, 1).await;
+    assert!(
+        error.contains("pending") && error.contains(OPERATION),
+        "{error}"
+    );
+    let result = node.berth(&[&["-o", "json"][..], &args].concat()).await;
+    assert!(!result.status.success());
+    let reply: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(reply["object"]["status"]["lock"]["operation"], OPERATION);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn switching_backend_never_retries_with_a_new_version_or_accepts_the_wrong_pin() {
+    let args = ["vm", "switch-backend", "web", "--to", "vz", "--reset-efi"];
+    for stale in [true, false] {
+        let node = Node::start(move |seen| match seen.op.id {
+            "vm.get" => ok(&stopped("qemu")),
+            "vm.patch" if stale => problem(ProblemCode::PreconditionFailed),
+            "vm.patch" => ok(&json!({"changed":false, "object":stopped("qemu")})),
+            _ => everything(seen),
+        });
+        node.fails(&args, 1).await;
+        assert_eq!(node.seen().len(), 2);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -678,6 +804,51 @@ async fn a_vm_with_the_processor_of_its_node_says_which_that_is() {
     // It runs with the old type until it restarts.
     assert_eq!(show("EPYC-v4", cpu).await, "EPYC-v4");
     assert_eq!(show("EPYC-v4", Value::Null).await, "EPYC-v4");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn compare_backend_offers_without_counting_stale_or_blocked_answers() {
+    let mut mac = node_with(|status| {
+        status["hostOs"] = json!("macos");
+        status["arch"] = json!("aarch64");
+        let mut qemu = status["offers"][0].clone();
+        qemu["arch"] = json!("aarch64");
+        qemu["accelerator"] = json!("hvf");
+        qemu["vmmVersion"] = json!("11.1.2");
+        let mut vz = qemu.clone();
+        vz["backend"] = json!("vz");
+        vz["accelerator"] = Value::Null;
+        vz["blocked"] = json!(["missing entitlement"]);
+        status["offers"] = json!([qemu, vz]);
+    });
+    mac["metadata"]["name"] = json!("studio");
+    let mut offline = node_with(|status| status["online"] = json!(false));
+    offline["metadata"]["name"] = json!("old");
+    let mut silent = node_with(|status| status["offers"] = json!([]));
+    silent["metadata"]["name"] = json!("silent");
+    let node = Node::start(move |_| ok(&json!({"items":[mac, offline, silent], "unreachable":[]})));
+    let table = node.ok(&["node", "capabilities"]).await;
+    for (field, expected) in [
+        ("FEATURE", "studio/qemu studio/vz old/qemu silent"),
+        ("state", "reported blocked offline unknown"),
+        ("host OS", "macos macos ? ?"),
+        ("guest arch", "aarch64 aarch64 x86_64 ?"),
+        ("accelerator", "hvf - - ?"),
+        ("cpu.nested ", "yes ? ? ?"),
+        ("boot.uefi ", "no ? ? ?"),
+    ] {
+        let values = line(&table, field)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(values, expected, "{table}");
+    }
+    assert!(table.contains("missing entitlement"));
+    let json = node.json(&["node", "capabilities"]).await;
+    assert_eq!(
+        json["items"][0]["status"]["offers"][0]["vmmVersion"],
+        "11.1.2"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

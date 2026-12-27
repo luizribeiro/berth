@@ -97,6 +97,8 @@ impl Clock for TestClock {
 
 /// A host on which berthd can be cut off in the middle of a call.
 pub struct TestHost {
+    arm64: AtomicBool,
+    pub fail_after_publish: AtomicBool,
     pub fake: FakeEffects,
     cut: Mutex<Option<Cut>>,
     /// Woken when a call hangs.
@@ -324,8 +326,18 @@ impl HostEffects for TestHost {
             units.set(&unit, ActiveState::Deactivating);
             return Ok(HostReply::Done);
         }
+        let publishing = matches!(request, HostRequest::Core(CoreRequest::Apply { .. }));
         let mut reply = self.fake.call(request).await?;
+        if publishing && self.fail_after_publish.swap(false, Ordering::Relaxed) {
+            return Err(berth_privd_proto::HostRefusal::new(
+                berth_privd_proto::RefusalKind::NoSpace,
+                "failed after publishing launch",
+            ));
+        }
         if let HostReply::Facts(facts) = &mut reply {
+            if self.arm64.load(Ordering::Relaxed) {
+                facts.arch = Arch::Aarch64;
+            }
             facts.runtime = self.update.lock().unwrap().unwrap_or(facts.runtime);
             facts.guest_agent = self.guest_agent.lock().unwrap().clone();
             for cap in self.lacks.lock().unwrap().iter() {
@@ -417,6 +429,12 @@ pub fn report(login: &str) -> GuestReport {
 }
 
 impl World {
+    pub fn arm64() -> Self {
+        let world = Self::new();
+        world.host.arm64.store(true, Ordering::Relaxed);
+        world
+    }
+
     pub fn new() -> Self {
         let root = tempfile::Builder::new()
             .prefix("berth-test-")
@@ -428,6 +446,8 @@ impl World {
         let clock = Arc::<TestClock>::default();
         let of_host = clock.clone();
         let host = Arc::new(TestHost {
+            arm64: AtomicBool::new(false),
+            fail_after_publish: AtomicBool::new(false),
             fake: (FakeEffects::new(paths).unwrap()).with_clock(move || of_host.now()),
             cut: Mutex::default(),
             hangs: Notify::new(),
@@ -855,6 +875,7 @@ impl Node {
         options: WriteOptions,
     ) -> Result<Applied<Vm>, Problem> {
         let patch = PatchVm {
+            switch_backend: None,
             labels: None,
             spec: Some(spec),
         };

@@ -323,6 +323,19 @@ async fn patch(
     call.screen(call.found()?).await?;
     let options = call.put_options(&query)?;
     let vms = call.deps().late.vms()?;
+    if patch.switch_backend.is_some() {
+        let target = call.found()?;
+        let uses = [
+            (Privilege::VmPower, target.clone()),
+            (Privilege::VmCredentials, target.clone()),
+        ];
+        let permit = call.permit(target, Also::uses(&uses)).await?;
+        let Applied { changed, object } = vms.patch(&permit, patch, options).await?;
+        return Ok(Applied {
+            changed,
+            object: redacted(&call, object, target),
+        });
+    }
     let apply = |permit: Permit, options| {
         let (vms, patch) = (vms.clone(), patch.clone());
         async move { vms.patch(&permit, patch, options).await }

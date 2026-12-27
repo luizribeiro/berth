@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+export LC_ALL=C
+
+checksums() {
+    cat <<'HASH'
+ec3045bc27d4fdb0a6f4405f7f8a71058477832225c03f853f062e949d442964  alpine-minirootfs-3.25.1-aarch64.tar.gz
+76c75d9e2f489ff3616ab70108891d4a5966e5dd96065a4bd17f0738c213e85a  vmlinuz-virt
+6d7a213d43840d95379fc57b8ff9eb23ad054029776cc3f95c9cae10e76aa3e9  modloop-virt
+24387f53badcdc40126e9ffa0a98432a163b011bf9d52d765d99c745c09b5f88  systemd-bootaa64.efi
+HASH
+}
+
+usage() {
+    cat <<'HELP'
+Build a disposable, networkless, 256 MiB raw ARM64 EFI boot disk.
+
+On Linux or macOS with Nix, run from the checkout in bash or zsh
+    nix shell nixpkgs#{coreutils,gnutar,cpio,gzip,mtools,squashfsTools,gptfdisk,e2fsprogs} \
+      -c scripts/make-arm-fixture alpine.raw
+
+The output must be new. The first build fetches pinned Alpine Linux files
+and uses Nix to read systemd-boot from cache.nixos.org if absent locally.
+For an entirely offline build, pass the directory containing the four
+files listed below as the second argument.
+
+Attach as the first writable virtio-blk disk with a serial, boot via EFI
+with fresh variables and no NIC, then boot the same disk with another
+backend. The guest emits BERTH_ALPINE on hvc0 or ttyAMA0 and powers off.
+Check that SERIAL is unchanged, PRIOR equals the preceding SAVED value,
+and SAVED changes on each boot. The Alpine root runs only the test init.
+HELP
+    checksums
+}
+
+if [[ ${1:-} == --help ]]; then
+    usage
+    exit 0
+fi
+if (( $# < 1 || $# > 2 )); then
+    usage >&2
+    exit 2
+fi
+output=$(realpath -s -m -- "$1")
+if [[ -e $output || -L $output ]]; then
+    echo "Refusing to overwrite $output" >&2
+    exit 1
+fi
+inputs=${2:+$(realpath -e -- "$2")}
+work=$(mktemp -d "$(dirname -- "$output")/.arm-fixture.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+
+url=https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/aarch64
+loader=/nix/store/vvzrm94z50vsapw300sjk23zc2f0dfnf-systemd-260.5/lib/systemd/boot/efi/systemd-bootaa64.efi
+for source in alpine-minirootfs-3.25.1-aarch64.tar.gz netboot-3.25.1/{vmlinuz-virt,modloop-virt} systemd-bootaa64.efi; do
+    file=${source##*/}
+    if [[ -n $inputs ]]; then
+        cp "$inputs/$file" .
+    elif [[ $source != systemd-bootaa64.efi ]]; then
+        curl --fail --silent --show-error --max-time 120 "$url/$source" -o "$file"
+    elif [[ -r $loader ]]; then
+        cp "$loader" .
+    else
+        nix store cat --store https://cache.nixos.org "$loader" >"$file"
+    fi
+done
+
+checksums | sha256sum -c
+mkdir -p rd/{bin,lib,sys,dev,proc,newroot} root esp/{EFI/BOOT,loader/entries}
+tar -xpf alpine-minirootfs-3.25.1-aarch64.tar.gz -C root
+cp root/bin/busybox rd/bin
+cp root/lib/ld-musl-aarch64.so.1 rd/lib/
+ln -s busybox rd/bin/sh
+for ko in drivers/{virtio/virtio_mmio,block/virtio_blk,char/hw_random/{rng-core,virtio-rng}} lib/crc/crc16 fs/{mbcache,jbd2/jbd2,ext4/ext4}; do
+    unsquashfs -cat modloop-virt "modules/7.3.9-0-virt/kernel/$ko.ko" >"rd/${ko##*/}.ko"
+done
+cat >rd/init <<'INIT'
+#!/bin/sh
+set -eu
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+for module in virtio_mmio virtio_blk rng-core virtio-rng crc16 mbcache jbd2 ext4; do
+    insmod "/$module.ko"
+done
+for attempt in $(seq 1 50); do
+    [ -b /dev/vda2 ] && break
+    sleep .1
+done
+mount -t ext4 -o rw LABEL=BERTHROOT /newroot
+for dir in dev sys proc; do mount -o move /$dir /newroot/$dir; done
+exec switch_root /newroot /sbin/berth-test
+INIT
+cat >root/sbin/berth-test <<'ROOT'
+#!/bin/sh
+set -eu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+grep ' / ext4 rw' /proc/mounts
+test -d /sys/firmware/efi
+serial=$(cat /sys/block/vda/serial)
+prev=$(cat /var/tmp/marker 2>/dev/null || echo fresh)
+curr=$(cat /proc/sys/kernel/random/uuid)
+echo "$curr" > /var/tmp/marker
+sync
+mount -o remount,ro /
+for dev in /dev/hvc0 /dev/ttyAMA0; do
+    if [ -c "$dev" ]; then
+        echo "BERTH_ALPINE=$(cat /etc/alpine-release) ARCH=$(uname -m) EFI=1 CONSOLE=$dev SERIAL=$serial PRIOR=$prev SAVED=$curr" >"$dev"
+    fi
+done
+sleep 1
+poweroff -f
+ROOT
+chmod 755 rd/init root/sbin/berth-test
+cp systemd-bootaa64.efi esp/EFI/BOOT/BOOTAA64.EFI
+cp vmlinuz-virt esp/
+cat >esp/loader/loader.conf <<'LOADER'
+default alpine.conf
+timeout 0
+console-mode keep
+LOADER
+cat >esp/loader/entries/alpine.conf <<'ENTRY'
+title Alpine Linux
+linux /vmlinuz-virt
+initrd /initrd
+options console=ttyAMA0,115200 console=hvc0 panic=0
+ENTRY
+(cd rd; find . | sort | cpio --quiet -o --owner=0:0 -H newc | gzip -n -1 > ../esp/initrd)
+tar --owner=0 --group=0 -cf root.tar -C root .
+truncate -s 128M root.ext4
+mkfs.ext4 -q -F -L BERTHROOT -d root.tar root.ext4
+mformat -C -i esp.fat -T 196608 -F ::
+mcopy -i esp.fat -s esp/* ::
+truncate -s 256M alpine.raw
+sgdisk -o -n1:2048:+96M -t1:ef00 -n2:198656:+128M -t2:8300 alpine.raw
+dd if=esp.fat of=alpine.raw bs=1048576 seek=1 conv=notrunc,sparse status=none
+dd if=root.ext4 of=alpine.raw bs=1048576 seek=97 conv=notrunc,sparse status=none
+ln -T -- alpine.raw "$output"

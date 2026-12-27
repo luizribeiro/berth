@@ -1,0 +1,27 @@
+[
+  {
+    "title": "replayFloor",
+    "schema": 1,
+    "value": {
+      "floor": 1798261187432
+    }
+  },
+  {
+    "title": "disposable 1",
+    "schema": 1,
+    "value": {
+      "kind": "vm",
+      "name": "web",
+      "project": "lab"
+    }
+  },
+  {
+    "title": "disposable 2",
+    "schema": 1,
+    "value": {
+      "kind": "volume",
+      "name": "spare",
+      "project": "lab"
+    }
+  }
+]

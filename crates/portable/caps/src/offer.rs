@@ -17,7 +17,13 @@ use crate::{
 #[serde(rename_all = "camelCase")]
 pub struct Offer {
     pub backend: BackendId,
+    /// The guest architecture accepted by this backend.
     pub arch: Arch,
+    /// Absent on older nodes and on backends that expose no separate accelerator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accelerator: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vmm_version: Option<String>,
     #[serde(deserialize_with = "known")]
     pub caps: CapSet,
     /// Why the host lacks what the backend has elsewhere, by the key of the capability.

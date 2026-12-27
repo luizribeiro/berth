@@ -240,6 +240,7 @@ async fn a_restart_brings_what_was_changed_before() {
     ok(&node, &CREATE_WEB).await;
     let client = node.client().await.unwrap();
     let patch = PatchVm {
+        switch_backend: None,
         labels: None,
         spec: Some(json!({ "memory": { "mib": 512 } })),
     };

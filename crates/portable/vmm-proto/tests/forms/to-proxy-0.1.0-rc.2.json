@@ -1,0 +1,342 @@
+[
+  {
+    "title": "hello",
+    "value": {
+      "c": {
+        "client": "controller",
+        "proto": {
+          "major": 2,
+          "minor": 0
+        }
+      },
+      "t": "hello"
+    }
+  },
+  {
+    "title": "fetch",
+    "value": {
+      "c": {
+        "incarnation": "01a2aab6-3e80-7202-8202-020202020202",
+        "what": {
+          "c": 4,
+          "t": "stream"
+        }
+      },
+      "t": "fetch"
+    }
+  },
+  {
+    "title": "fetch",
+    "value": {
+      "c": {
+        "incarnation": "01a2aab6-3e80-7202-8202-020202020202",
+        "what": {
+          "c": {
+            "conn": 3
+          },
+          "t": "guest"
+        }
+      },
+      "t": "fetch"
+    }
+  },
+  {
+    "title": "guest_policy",
+    "value": {
+      "c": {
+        "budget": {
+          "burst": 40,
+          "concurrent": 8,
+          "requests_per_second": 20
+        },
+        "incarnation": "01a2aab6-3e80-7202-8202-020202020202",
+        "self_enabled": true
+      },
+      "t": "guest_policy"
+    }
+  },
+  {
+    "title": "cmd bringup",
+    "value": {
+      "c": {
+        "cmd": {
+          "t": "bringup"
+        },
+        "id": 7,
+        "timeout": 5000,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "cmd"
+    }
+  },
+  {
+    "title": "cmd probe",
+    "value": {
+      "c": {
+        "cmd": {
+          "t": "probe"
+        },
+        "id": 7,
+        "timeout": 5000,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "cmd"
+    }
+  },
+  {
+    "title": "cmd pause",
+    "value": {
+      "c": {
+        "cmd": {
+          "t": "pause"
+        },
+        "id": 7,
+        "timeout": 5000,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "cmd"
+    }
+  },
+  {
+    "title": "cmd resume",
+    "value": {
+      "c": {
+        "cmd": {
+          "t": "resume"
+        },
+        "id": 7,
+        "timeout": 5000,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "cmd"
+    }
+  },
+  {
+    "title": "cmd reset",
+    "value": {
+      "c": {
+        "cmd": {
+          "t": "reset"
+        },
+        "id": 7,
+        "timeout": 5000,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "cmd"
+    }
+  },
+  {
+    "title": "cmd stop",
+    "value": {
+      "c": {
+        "cmd": {
+          "c": "acpi",
+          "t": "stop"
+        },
+        "id": 7,
+        "timeout": 5000,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "cmd"
+    }
+  },
+  {
+    "title": "cmd stop",
+    "value": {
+      "c": {
+        "cmd": {
+          "c": "quit",
+          "t": "stop"
+        },
+        "id": 7,
+        "timeout": 5000,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "cmd"
+    }
+  },
+  {
+    "title": "cmd open_stream",
+    "value": {
+      "c": {
+        "cmd": {
+          "c": {
+            "kind": {
+              "c": {
+                "port": 0,
+                "replay": 4096
+              },
+              "t": "serial"
+            },
+            "stream": 4
+          },
+          "t": "open_stream"
+        },
+        "id": 7,
+        "timeout": 5000,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "cmd"
+    }
+  },
+  {
+    "title": "cmd open_stream",
+    "value": {
+      "c": {
+        "cmd": {
+          "c": {
+            "kind": {
+              "c": {
+                "argv": [
+                  "true"
+                ],
+                "cwd": null,
+                "env": {
+                  "A": "b"
+                },
+                "pty": {
+                  "cols": 80,
+                  "rows": 24
+                },
+                "user": "root"
+              },
+              "t": "exec"
+            },
+            "stream": 4
+          },
+          "t": "open_stream"
+        },
+        "id": 7,
+        "timeout": 5000,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "cmd"
+    }
+  },
+  {
+    "title": "cmd open_stream",
+    "value": {
+      "c": {
+        "cmd": {
+          "c": {
+            "kind": {
+              "c": {
+                "port": 22
+              },
+              "t": "connect"
+            },
+            "stream": 4
+          },
+          "t": "open_stream"
+        },
+        "id": 7,
+        "timeout": 5000,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "cmd"
+    }
+  },
+  {
+    "title": "cmd close_stream",
+    "value": {
+      "c": {
+        "cmd": {
+          "c": {
+            "stream": 4
+          },
+          "t": "close_stream"
+        },
+        "id": 7,
+        "timeout": 5000,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "cmd"
+    }
+  },
+  {
+    "title": "cmd query_stats",
+    "value": {
+      "c": {
+        "cmd": {
+          "t": "query_stats"
+        },
+        "id": 7,
+        "timeout": 5000,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "cmd"
+    }
+  },
+  {
+    "title": "cmd grow_disk",
+    "value": {
+      "c": {
+        "cmd": {
+          "c": {
+            "disk": "disk-root",
+            "size": 20
+          },
+          "t": "grow_disk"
+        },
+        "id": 7,
+        "timeout": 5000,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "cmd"
+    }
+  },
+  {
+    "title": "cmd cancel",
+    "value": {
+      "c": {
+        "cmd": {
+          "c": {
+            "cmd": 6
+          },
+          "t": "cancel"
+        },
+        "id": 7,
+        "timeout": 5000,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "cmd"
+    }
+  },
+  {
+    "title": "cmd agent",
+    "value": {
+      "c": {
+        "cmd": {
+          "c": {
+            "c": {
+              "reboot": false
+            },
+            "t": "shutdown"
+          },
+          "t": "agent"
+        },
+        "id": 7,
+        "timeout": 5000,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "cmd"
+    }
+  },
+  {
+    "title": "cmd agent",
+    "value": {
+      "c": {
+        "cmd": {
+          "c": {
+            "t": "report"
+          },
+          "t": "agent"
+        },
+        "id": 7,
+        "timeout": 5000,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "cmd"
+    }
+  }
+]

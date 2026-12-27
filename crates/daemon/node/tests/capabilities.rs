@@ -118,6 +118,8 @@ async fn what_a_spec_asks_for_in_vain_is_refused_before_anything_is_made() {
     assert_eq!(world.leftovers(), Vec::<String>::new());
     let advert = node.admission.advert().await.unwrap();
     let facts = advert.peek_unverified().unwrap().facts().unwrap();
+    assert_eq!(facts.host_os.as_deref(), Some(std::env::consts::OS));
+    assert_eq!(facts.host_arch, Some(berth_types::Arch::X86_64));
     let [offer] = &facts.offers[..] else {
         panic!("{facts:?}");
     };
@@ -870,6 +872,7 @@ async fn a_joined_arm_node_is_chosen_only_for_supported_linux_guests() {
     let advert = home.admission.advert().await.unwrap();
     let mut x86 = advert.peek_unverified().unwrap().facts().unwrap();
     x86.offers[0].arch = Arch::X86_64;
+    x86.host_arch = Some(Arch::X86_64);
     let host = HostFacts {
         arch: Arch::Aarch64,
         kernel: "Darwin".into(),
@@ -888,6 +891,8 @@ async fn a_joined_arm_node_is_chosen_only_for_supported_linux_guests() {
     let probe = br#"{"minMemoryMiB":4,"maxVcpus":64,"maxMemoryMiB":524288,"minVcpus":1}"#;
     let facts = VzLower::interpret(&host, probe).unwrap();
     let mut mac = x86.clone();
+    mac.host_arch = Some(host.arch);
+    mac.host_os = Some("macos".into());
     mac.offers = vec![VzLower::declared(&facts).offer(&facts)];
     let candidates = [(roster.home(), x86), (arm, mac)].map(|(node, facts)| Candidate {
         node,

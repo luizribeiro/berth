@@ -452,6 +452,8 @@ fn systems() {
 fn facts() {
     let pools = [(name("fast"), PoolFacts { free: GiB(100) })];
     let facts = AdvertFacts {
+        host_arch: Some(berth_types::Arch::X86_64),
+        host_os: Some("linux".into()),
         version: "0.1.0".to_owned(),
         capacity: testing::capacity(8, 8192, 100),
         free: testing::capacity(4, 4096, 50),

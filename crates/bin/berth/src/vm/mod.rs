@@ -16,8 +16,10 @@ use std::{collections::BTreeMap, time::Duration};
 
 use berth_api::{
     AgentState, AgentStatus, CloneVm, DeleteVmQuery, ListQuery, MoveVm, NicStatus, NoBody, NoPath,
-    NodeRef, Op, Operation, PowerQuery, ProblemCode, ProjectQuery, RenameVm, Vm, VmPath, ops,
+    NodeRef, Op, Operation, PatchVm, PowerQuery, ProblemCode, ProjectQuery, PutQuery, RenameVm,
+    SwitchBackend, Vm, VmPath, ops,
 };
+use berth_caps::BackendId;
 use berth_client::{Client, ClientError};
 use berth_spec::{CpuModel, RunStrategy, VmSpec};
 use berth_types::{CutBy, GiB, Name, NetworkName, OnExpire, Reach, SettingOrigin, VmRef};
@@ -97,6 +99,23 @@ pub enum Command {
         which: Which,
         /// The new name.
         name: Name,
+    },
+    /// Switch a stopped arm64-linux-v1 VM to another backend on the same node.
+    ///
+    /// Switching replaces the EFI variables, including custom boot entries. Check that the
+    /// guest can start from EFI/BOOT/BOOTAA64.EFI before using --reset-efi.
+    SwitchBackend {
+        #[command(flatten)]
+        which: Which,
+        /// The destination backend, such as qemu or vz.
+        #[arg(long, value_name = "BACKEND")]
+        to: BackendId,
+        /// Check compatibility without changing the VM.
+        #[arg(long)]
+        dry_run: bool,
+        /// Allow the switch to replace the VM's EFI variables.
+        #[arg(long)]
+        reset_efi: bool,
     },
     /// Move a stopped VM to another node with its disks and identity.
     ///
@@ -272,6 +291,12 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             };
             delete(app, &which, query, no_wait).await
         }
+        Command::SwitchBackend {
+            which,
+            to,
+            dry_run,
+            reset_efi,
+        } => switch_backend(app, which, to, dry_run, reset_efi).await,
         Command::Move {
             which,
             to,
@@ -340,6 +365,75 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
         Command::Cp(options) => copy::copy(app, options).await,
         Command::Connect(options) => connect::connect(app, options).await,
     }
+}
+
+async fn switch_backend(
+    app: &App,
+    which: Which,
+    to: BackendId,
+    dry_run: bool,
+    reset_efi: bool,
+) -> anyhow::Result<()> {
+    if !dry_run && !reset_efi {
+        return Err(crate::exit::usage(
+            "use --dry-run to check compatibility or --reset-efi to allow replacing EFI variables and boot entries",
+        ));
+    }
+    let client = app.client().await?;
+    let current = which.get(&client).await?;
+    // Consent to replace the EFI store applies only to this VM at this version.
+    let writer = client.if_match(&current.metadata.resource_version)?;
+    let path = VmPath {
+        vm: VmRef::Id(current.metadata.id.parse()?),
+    };
+    let query = PutQuery {
+        project: which.project,
+        dry_run,
+        ..Default::default()
+    };
+    let body = PatchVm {
+        switch_backend: Some(SwitchBackend {
+            to: to.clone(),
+            reset_efi: reset_efi && !dry_run,
+        }),
+        ..Default::default()
+    };
+    let applied = writer.call(&ops::VM_PATCH, path, query, body).await?;
+    let backend = applied
+        .object
+        .status
+        .abi
+        .as_ref()
+        .map(|abi| abi.backend.as_str());
+    if applied.object.metadata.id != current.metadata.id || backend != Some(to.as_str()) {
+        anyhow::bail!("the node did not confirm backend {to} for VM {}", which.vm);
+    }
+    if let Some(lock) = &applied.object.status.lock {
+        if app.is_json() {
+            output::json(&applied)?;
+        }
+        anyhow::bail!(
+            "the backend switch is pending for VM {}. Check operation {} before retrying",
+            which.vm,
+            lock.operation
+        );
+    }
+    if dry_run && applied.changed {
+        output::note(
+            "Switching with --reset-efi replaces EFI variables and boot entries. Verify the guest has a fallback bootloader at EFI/BOOT/BOOTAA64.EFI.",
+        );
+    }
+    if app.is_json() {
+        return output::json(&applied);
+    }
+    let action = if !applied.changed {
+        "already uses"
+    } else if dry_run {
+        "would switch to"
+    } else {
+        "switched to"
+    };
+    output::line(format!("VM {} {action} backend {to}", which.vm))
 }
 
 async fn move_vm(app: &App, which: Which, request: MoveVm) -> anyhow::Result<()> {
@@ -615,6 +709,10 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
         ("node", status.node.name.to_string()),
     ];
     let mut add = |name, value: Option<String>| lines.extend(value.map(|value| (name, value)));
+    add(
+        "backend",
+        status.abi.as_ref().map(|abi| abi.backend.clone()),
+    );
     let vcpus = spec.cpu.vcpus.map(|vcpus| vcpus.to_string());
     add("vcpus", from("cpu.vcpus", vcpus));
     let weight = spec.cpu.weight.map(|weight| weight.to_string());

@@ -23,7 +23,10 @@ use crate::{
     Node, internal,
     operations::no_vm,
     platform::ForHost,
-    records::{AgentSetup, Base, Definition, DiskRow, Made, RunningAs, VmRow, addresses, needs},
+    records::{
+        AgentSetup, Base, Definition, DiskRow, Made, OperationRow, RunningAs, VmRow, addresses,
+        needs,
+    },
 };
 
 /// A volume that exists already and that a spec names.
@@ -501,7 +504,12 @@ impl Node {
 
     /// Writes down what the images turned out to be, and makes the launch file and the volumes
     /// that follow from it.
-    pub async fn render(&self, op: &VmOp, facts: Vec<ImageFacts>) -> Result<Rendered, Problem> {
+    pub async fn render(
+        &self,
+        operation: &OperationRow,
+        facts: Vec<ImageFacts>,
+    ) -> Result<Rendered, Problem> {
+        let op = &operation.op;
         let define = op
             .define()
             .ok_or_else(|| internal("the operation defines nothing"))?;
@@ -532,7 +540,18 @@ impl Node {
             return Err(abi_changed(before, &pin));
         }
         let mut volumes = definition.volume_ops(vm, &define.volumes)?;
-        volumes.extend(self.seed(&row).await?);
+        let switching = matches!(op, VmOp::Reconfigure { .. })
+            && operation
+                .before
+                .as_ref()
+                .and_then(|before| before.definition.abi.as_ref())
+                .is_some_and(|before| before.backend != pin.backend);
+        if switching {
+            // The original launch must remain usable until the new one is applied.
+            volumes.retain(|op| !matches!(op, VolumeOp::Grow { .. }));
+        } else {
+            volumes.extend(self.seed(&row).await?);
+        }
         Ok(Rendered {
             volumes,
             launch: Box::new(launch),

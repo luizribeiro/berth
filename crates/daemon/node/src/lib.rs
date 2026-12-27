@@ -16,6 +16,7 @@ mod reconfigure;
 mod records;
 mod rename;
 mod stream;
+mod switch;
 mod view;
 mod vms;
 

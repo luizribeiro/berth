@@ -1,0 +1,254 @@
+[
+  {
+    "title": "fleet",
+    "schema": 1,
+    "value": {
+      "genesis": "nAEY6F3esSuxb3k4bnzD6_t4s-_ehas0IQINqL7a6xDDt_66vgZ0B4Q-9ZTfXpZfhun9FMw9iQUvRAAQ0wZ2OIHSl7X-961hJ59gywRob21lIQINqL7a6xDDt_66vgZ0B4Q-9ZTfXpZfhun9FMw9iQUvRAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAAAAAACz796FqzQhAg2ovtrrEMO3_rq-BnQHhD71lN9ell-G6f0UzD2JBS9EQDTVsDUJ3-KLbPC_Tsy5BgqVkwf-rmZbSARkFgNySttzSku34EdMIoTrDVcnTRaelAPsFNR-rHClJjgsrAjM-Ag"
+    }
+  },
+  {
+    "title": "rosterChange",
+    "schema": 1,
+    "value": {
+      "change": "TRC0HOruov75WnHd1DlLXvWWAQgg3T721skTdt_YmXwNDkXglfmil1W9knbgfbaXfXfPO0jW1tmFqzQCEL1VM9T6BPLZwO9FcUEZbq4CIQPUYMpPMyU4YH0hyOdfhR-Sf8jtZfCASbJIdMHYY1LhDkByyyWFzszHVmAyDqx1p4Kg1ZL8Z05iAV4rTLPva8pJZnsXMHd8seHavuZYSWwcbS-agcQm0wWWHhsHr8fuswXE",
+      "seq": 8
+    }
+  },
+  {
+    "title": "rosterTombstone",
+    "schema": 1,
+    "value": {
+      "tombstone": "KRCR56hXszDdOAV8cD1nHT61ABBA2NIl9BgO-Sp2e9joikLwtPrZhas0IQPUYMpPMyU4YH0hyOdfhR-Sf8jtZfCASbJIdMHYY1LhDkA7OSHoJyU98jYLefnlkq9OcWtlag8XWGuNdcUvesWFF3RQ2QdXdoMeRzp7peVOJooBlPjvtb9vzm8exDVf56YF"
+    }
+  },
+  {
+    "title": "formerFleet 1",
+    "schema": 1,
+    "value": {
+      "changes": [],
+      "fleet": "f_h34kw4vdtorycl6njm72gsr2va",
+      "genesis": "nwGxZXlsOm87OZ2AMJJhBnXB5unYhas0IQJVD0cQA_Pfl8PfUGrHl_ZyH7Gh-3uPb4PSJEmKZciOJAAQvVUz1PoE8tnA70VxQRlurgdiZXJ0aC0yIQJVD0cQA_Pfl8PfUGrHl_ZyH7Gh-3uPb4PSJEmKZciOJAICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAAAAAADm6diFqzQhAlUPRxAD89-Xw99QaseX9nIfsaH7e49vg9IkSYplyI4kQCmTCnVqg-MNipZFGW0u8sfeu1OVMPMVffyOxk6DT-cCeVZ_kKVW62qWmQJUhM0QJQgYJNL_vALNSuf_BCazXXo",
+      "leftAt": 1798261061320,
+      "tombstones": []
+    }
+  },
+  {
+    "title": "formerFleet 2",
+    "schema": 1,
+    "value": {
+      "changes": [
+        "vgEQQuzuHwcqpfQBdSokPjt4twABIELs7h8HKqX0AXUqJD47eLct2Ea_8wF3ExW31r7OIkej7oHahas0Cwdwcm9qZWN0A2xhYgAAEnsiZGVzY3JpcHRpb24iOiIifQABEL1VM9T6BPLZwO9FcUEZbq5OeyJsb2NhbEFkbWluIjp7Im5vZGUiOiJuX3h2a3RodmgyYXR6bnRxaHBpdnl1Y2dsb3Z5IiwidWlkIjowLCJtYW5pZmVzdCI6bnVsbH19IQJVD0cQA_Pfl8PfUGrHl_ZyH7Gh-3uPb4PSJEmKZciOJEASS4ksn2gVHw4xGEYG9XFFgpAj-SNN1Y1o3Bdxi1zY2RkuoDIf2rPhJ2oSgAzhIRn_SaO571w9J6cud0DjtXfh"
+      ],
+      "fleet": "f_ilwo4hyhfks7ialvfisd4o3yw4",
+      "genesis": "nwFKJyHuTTTTEAqpqsocUyY9jYHahas0IQJVD0cQA_Pfl8PfUGrHl_ZyH7Gh-3uPb4PSJEmKZciOJAAQvVUz1PoE8tnA70VxQRlurgdiZXJ0aC0yIQJVD0cQA_Pfl8PfUGrHl_ZyH7Gh-3uPb4PSJEmKZciOJAICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAAAAAACNgdqFqzQhAlUPRxAD89-Xw99QaseX9nIfsaH7e49vg9IkSYplyI4kQI7ocMU08lupAPGIlC_CW5yxlTIqAi-OpdjJ3o4qzG7HHNJnXqrbLUvl6lKXR8hi65MxoeE-EHE9eB5uEMJpOy8",
+      "leftAt": 1798261080419,
+      "tombstones": []
+    }
+  },
+  {
+    "title": "invite",
+    "schema": 1,
+    "value": {
+      "id": "i_cauyoiz6zmdpkojtry24ygqyxm",
+      "invite": "ThBj4zvB1kVzBcihsXH0UzrTEBAphyM-ywb1OTOONcwaGLsAAAAAIQPiYspCa0v575JikLC_Drzf1QIw8Mpe46besv-ZNu3OSoPKtIerNCED1GDKTzMlOGB9IcjnX4Ufkn_I7WXwgEmySHTB2GNS4Q5AQhb52cCDqnkRddSc1Ecs3PJWmemPnyp02Yt1bPZNzi9waQsrkfk7Seq6GST73GR090JGqxDEyVv5Km4U0tcIuQ"
+    }
+  },
+  {
+    "title": "usedInvite",
+    "schema": 1,
+    "value": {
+      "id": "i_cauyoiz6zmdpkojtry24ygqyxm"
+    }
+  },
+  {
+    "title": "nodeSettings 1",
+    "schema": 1,
+    "value": {
+      "createdAt": 1798261063610,
+      "generation": 1,
+      "managedBy": null,
+      "settings": {
+        "capacity": {
+          "cpuOvercommit": 8,
+          "disk": 100,
+          "hostReserveMib": null,
+          "memory": 1024,
+          "memoryOvercommit": null,
+          "vcpus": 8
+        },
+        "guestApi": true,
+        "images": {
+          "privateHosts": []
+        },
+        "relay": {
+          "bind": "127.0.0.1:9",
+          "limits": {
+            "bytesPerSecond": 33554432,
+            "connectionsPerEndpoint": 64,
+            "maxConnections": 1024
+          },
+          "tls": "none",
+          "url": "http://127.0.0.1:9"
+        },
+        "shutdownTimeoutSeconds": null
+      }
+    }
+  },
+  {
+    "title": "nodeSettings 2",
+    "schema": 1,
+    "value": {
+      "createdAt": 1798261064171,
+      "generation": 0,
+      "managedBy": "tofu",
+      "settings": {
+        "capacity": {
+          "cpuOvercommit": null,
+          "disk": null,
+          "hostReserveMib": null,
+          "memory": null,
+          "memoryOvercommit": null,
+          "vcpus": null
+        },
+        "guestApi": true,
+        "images": {
+          "privateHosts": []
+        },
+        "relay": null,
+        "shutdownTimeoutSeconds": null
+      }
+    }
+  },
+  {
+    "title": "nodeSettings 3",
+    "schema": 1,
+    "value": {
+      "createdAt": 1798261064171,
+      "generation": 0,
+      "managedBy": "hand",
+      "settings": {
+        "capacity": {
+          "cpuOvercommit": null,
+          "disk": null,
+          "hostReserveMib": null,
+          "memory": null,
+          "memoryOvercommit": null,
+          "vcpus": null
+        },
+        "guestApi": true,
+        "images": {
+          "privateHosts": []
+        },
+        "relay": null,
+        "shutdownTimeoutSeconds": null
+      }
+    }
+  },
+  {
+    "title": "relayLog",
+    "schema": 1,
+    "value": {
+      "read": 4096
+    }
+  },
+  {
+    "title": "managedBinding 1",
+    "schema": 1,
+    "value": {
+      "body": "c4a659be75ebdb0aa812405f16376b9b38c7b34ef71f4b7e9a98847d4dbc13ad",
+      "manager": "tofu",
+      "name": "web",
+      "node": null,
+      "project": "lab",
+      "vm": "00000000-0001-7c0f-b77e-1d12c5c11ef5"
+    }
+  },
+  {
+    "title": "managedBinding 2",
+    "schema": 1,
+    "value": {
+      "body": "a8852540330416a37132f8f69bed93a4810bee34789e32fe6d7b5ba99e383f3b",
+      "manager": "tofu",
+      "name": "web",
+      "node": "n_xvkthvh2atzntqhpivyucglovy",
+      "project": "default",
+      "vm": "00000000-0001-72f8-9443-f39d4c049034"
+    }
+  },
+  {
+    "title": "abort",
+    "schema": 1,
+    "value": {
+      "lapsesAt": 1798261083761,
+      "node": "n_xvkthvh2atzntqhpivyucglovy",
+      "reservation": "00000000-0005-7505-8505-050505050505",
+      "vm": "00000000-0005-7505-8505-050505050505"
+    }
+  },
+  {
+    "title": "commit 1",
+    "schema": 1,
+    "value": {
+      "at": 1798261065226,
+      "caller": {
+        "workload": {
+          "chain": {
+            "links": [
+              {
+                "grant": null,
+                "node": "n_idmnejpudahpsktwppmorcsc6a",
+                "privileges": [],
+                "vm": "00000000-0007-7707-8707-070707070707"
+              }
+            ],
+            "root": {
+              "user": {
+                "id": "o_rwrjnknxoee7hvfk4op65iuvya",
+                "name": "alice"
+              }
+            }
+          },
+          "incarnation": "00000000-0008-7808-8808-080808080808",
+          "node": "n_idmnejpudahpsktwppmorcsc6a",
+          "project": {
+            "id": "o_ay4cu2wqcjhmlamtvbyzavnu64",
+            "name": "default"
+          },
+          "vm": "00000000-0007-7707-8707-070707070707"
+        }
+      },
+      "create": "a26862d2958107717639844d458ab98058257052b9df91e147b028517a847c17",
+      "leased": true,
+      "node": "n_xvkthvh2atzntqhpivyucglovy",
+      "state": "sent",
+      "vm": "00000000-0001-7950-8ad5-69d7658a37a6"
+    }
+  },
+  {
+    "title": "commit 2",
+    "schema": 1,
+    "value": {
+      "at": 1798261064861,
+      "caller": {
+        "user": {
+          "user": "alice",
+          "via": {
+            "device": "d_iyyr3vkgfxmob4ln4utvvqfmdy"
+          }
+        }
+      },
+      "create": "3e67fd7330b612bc894756ed3539c5ed621baae33ed60867d36ed1724c7ab03f",
+      "leased": false,
+      "node": "n_xvkthvh2atzntqhpivyucglovy",
+      "state": "placed",
+      "vm": "00000000-0001-7c3a-a427-b3bf60659a9c"
+    }
+  },
+  {
+    "title": "evidenceFloor",
+    "schema": 1,
+    "value": {
+      "floor": 1798160400000
+    }
+  }
+]

@@ -263,6 +263,7 @@ pub fn decide(
             .collect();
         match &candidate.facts {
             Ok(facts) => {
+                reasons.extend(facts.host_problem(record.arch));
                 let requirements = &requirements.within(&facts.limits.vm);
                 reasons.extend(shortages(requirements, facts));
                 let limits = Level::new(SettingOrigin::Node, None, Some(&facts.limits));
@@ -603,6 +604,21 @@ mod tests {
         arm.needs.arch = Some(Arch::Aarch64);
         let decision = decide(&arm, &placement(json!({})), &all(), lab.roster());
         assert!(decision.chosen.is_empty());
+    }
+
+    #[test]
+    fn a_changed_host_architecture_requires_rejoining_even_when_a_guest_offer_matches() {
+        let lab = lab();
+        let mut changed = candidate(ATTIC);
+        changed.facts.as_mut().unwrap().host_arch = Some(Arch::Aarch64);
+        let decision = decide(&needs(), &placement(json!({})), &[changed], lab.roster());
+        assert!(decision.chosen.is_empty());
+        assert!(
+            decision.rejected[0]
+                .reasons
+                .iter()
+                .any(|why| why.contains("joined as x86_64"))
+        );
     }
 
     #[test]

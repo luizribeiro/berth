@@ -4188,7 +4188,8 @@
       "NodeStatus": {
         "properties": {
           "arch": {
-            "$ref": "#/components/schemas/Arch"
+            "$ref": "#/components/schemas/Arch",
+            "description": "Host architecture in the fleet roster. Each offer gives a guest architecture."
           },
           "capacity": {
             "$ref": "#/components/schemas/Capacity",
@@ -4229,6 +4230,12 @@
               }
             ],
             "description": "Only from the node itself."
+          },
+          "hostOs": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "id": {
             "$ref": "#/components/schemas/NodeId"
@@ -4356,8 +4363,16 @@
       "Offer": {
         "description": "What a backend can do on one host, as every node of the fleet may know it. Nodes of other releases\nread this, so a field that comes later needs a default, and none ever changes its meaning.",
         "properties": {
+          "accelerator": {
+            "description": "Absent on older nodes and on backends that expose no separate accelerator.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "arch": {
-            "$ref": "#/components/schemas/Arch"
+            "$ref": "#/components/schemas/Arch",
+            "description": "The guest architecture accepted by this backend."
           },
           "backend": {
             "$ref": "#/components/schemas/BackendId"
@@ -4418,6 +4433,12 @@
             },
             "type": "array",
             "uniqueItems": true
+          },
+          "vmmVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -4798,6 +4819,17 @@
           },
           "spec": {
             "default": null
+          },
+          "switchBackend": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SwitchBackend"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A stopped VM can switch hardware only in a request of its own."
           }
         },
         "type": "object"
@@ -7373,6 +7405,23 @@
           }
         ]
       },
+      "SwitchBackend": {
+        "additionalProperties": false,
+        "properties": {
+          "resetEfi": {
+            "default": false,
+            "description": "EFI variable stores are specific to a firmware implementation.",
+            "type": "boolean"
+          },
+          "to": {
+            "$ref": "#/components/schemas/BackendId"
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "type": "object"
+      },
       "SystemAction": {
         "description": "Restarts the node, and with it every VM that runs there.",
         "oneOf": [
@@ -8570,7 +8619,7 @@
   "info": {
     "description": "Names are unique within a project; `{vm}` also accepts an id. Requests to a node are signed by a device, a token or another node, or come over the node's own socket.",
     "title": "berth",
-    "version": "0.1.0-rc.1"
+    "version": "0.1.0-rc.2"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -14974,6 +15023,7 @@
         "x-berth-target": "vm",
         "x-berth-uses": [
           "vm.read",
+          "vm.power",
           "vm.credentials",
           "image.use",
           "volume.use",
@@ -15096,6 +15146,7 @@
         "x-berth-target": "vm",
         "x-berth-uses": [
           "vm.read",
+          "vm.power",
           "vm.credentials",
           "image.use",
           "volume.use",

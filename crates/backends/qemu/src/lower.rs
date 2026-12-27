@@ -28,6 +28,7 @@ impl Accelerator {
         match self {
             Self::Kvm => CAPS.into(),
             Self::Hvf => [
+                Cap::CloudInit,
                 Cap::BootUefi,
                 Cap::PersistentNvram,
                 Cap::SerialConsole,
@@ -75,9 +76,11 @@ pub(crate) fn machine(arch: Arch) -> &'static str {
 /// Every choice in this file that the guest can see is part of it. A VM never starts on another.
 const PLATFORM_REV: u16 = 1;
 
-pub(crate) fn machine_options(arch: Arch) -> &'static [&'static str] {
+pub(crate) fn machine_options(arch: Arch, accel: Accelerator) -> &'static [&'static str] {
     match arch {
         Arch::X86_64 => &["smm=off", "hpet=off", "vmport=off", "dump-guest-core=off"],
+        // Darwin QEMU lacks dump-guest-core. The child must inherit a zero core size limit.
+        Arch::Aarch64 if accel == Accelerator::Hvf => &["virtualization=off", "gic-version=3"],
         Arch::Aarch64 => &["virtualization=off", "gic-version=3", "dump-guest-core=off"],
     }
 }
@@ -223,6 +226,7 @@ const CAPS: [Cap; 25] = [
 
 impl Lower for QemuLower {
     const ID: &'static str = "qemu";
+    const ACCELERATOR: Option<&'static str> = Some("kvm");
     const PROBE: Option<Probe> = Some(facts::PROBE);
     type Facts = QemuFacts;
     type Native = QemuArgv;
@@ -294,6 +298,7 @@ impl Lower for QemuLower {
 
 impl Lower for QemuHvfLower {
     const ID: &'static str = QemuLower::ID;
+    const ACCELERATOR: Option<&'static str> = Some("hvf");
     const PROBE: Option<Probe> = Some(facts::HVF_PROBE);
     type Facts = QemuFacts;
     type Native = QemuArgv;
@@ -558,7 +563,7 @@ impl Argv {
             format!(
                 "{},memory-backend=ram,pflash0=firmware,pflash1=nvram,{}",
                 machine(arch),
-                machine_options(arch).join(",")
+                machine_options(arch, self.1).join(",")
             ),
         );
     }

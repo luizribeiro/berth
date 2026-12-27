@@ -127,6 +127,8 @@ pub enum Command {
         #[arg(long)]
         cpu: bool,
     },
+    /// Compare the guest architectures, limits and capabilities reported by each backend.
+    Capabilities,
     /// Show one node.
     Show { node: NodeRef },
     /// Change what the fleet says about a node: its labels, its pools, and whether placement may
@@ -208,7 +210,8 @@ pub enum Command {
 
 impl Row for Node {
     const HEADER: &'static [&'static str] = &[
-        "NAME", "ONLINE", "HOME", "ARCH", "VCPUS", "MEMORY", "DISK", "POOLS", "PATH", "VERSION",
+        "NAME", "ONLINE", "HOME", "HOST OS", "ARCH", "BACKENDS", "VCPUS", "MEMORY", "DISK",
+        "POOLS", "PATH", "VERSION",
     ];
 
     fn cells(&self) -> Vec<String> {
@@ -217,7 +220,15 @@ impl Row for Node {
             self.metadata.name.to_string(),
             output::yes(self.status.online),
             output::yes(self.status.home),
+            output::maybe(self.status.host_os.as_ref()),
             self.status.arch.to_string(),
+            output::joined(self.status.offers.iter().map(|offer| {
+                if offer.blocked.is_empty() {
+                    offer.backend.to_string()
+                } else {
+                    format!("{} (blocked)", offer.backend)
+                }
+            })),
             format!("{}/{}", free.vcpus, all.vcpus),
             format!("{}/{} MiB", free.memory, all.memory),
             format!("{}/{} GiB", free.disk, all.disk),
@@ -315,6 +326,13 @@ fn show(app: &App, node: &Node) -> anyhow::Result<()> {
             count(max_nics, "network interface"),
         );
         add("backend", limits);
+        add("guest arch", offer.arch.to_string());
+        if let Some(accel) = &offer.accelerator {
+            add("accelerator", accel.clone());
+        }
+        if let Some(version) = &offer.vmm_version {
+            add("VMM version", version.clone());
+        }
         if !offer.cpu_models.is_empty() {
             add("cpu types", output::joined(&offer.cpu_models));
         }
@@ -331,12 +349,107 @@ fn show(app: &App, node: &Node) -> anyhow::Result<()> {
     output::fields(&lines)
 }
 
-async fn compare(app: &App) -> anyhow::Result<()> {
+fn capability_table(nodes: &[Node]) -> String {
+    let mut columns = vec!["FEATURE".to_owned()];
+    let mut cells = Vec::new();
+    for node in nodes {
+        let name = &node.metadata.name;
+        let status = &node.status;
+        if status.offers.is_empty() {
+            columns.push(name.to_string());
+            cells.push((status, None));
+        }
+        for offer in &status.offers {
+            columns.push(format!("{name}/{}", offer.backend));
+            cells.push((status, Some(offer)));
+        }
+    }
+    let mut rows = Vec::new();
+    let mut row = |label: &str, values: Vec<String>| {
+        let mut fields = vec![label.to_owned()];
+        fields.extend(values);
+        rows.push(fields);
+    };
+    row(
+        "host OS",
+        cells
+            .iter()
+            .map(|(s, _)| s.host_os.clone().unwrap_or_else(|| "?".into()))
+            .collect(),
+    );
+    row(
+        "host arch",
+        cells.iter().map(|(s, _)| s.arch.to_string()).collect(),
+    );
+    let state = |(status, offer): &(&NodeStatus, Option<&berth_caps::Offer>)| {
+        if !status.online {
+            "offline"
+        } else if status.problem.is_some() {
+            "stale"
+        } else if let Some(offer) = offer {
+            if offer.blocked.is_empty() {
+                "reported"
+            } else {
+                "blocked"
+            }
+        } else {
+            "unknown"
+        }
+    };
+    row(
+        "state",
+        cells.iter().map(|cell| state(cell).to_owned()).collect(),
+    );
+    let mut property = |label: &str, get: fn(&berth_caps::Offer) -> String| {
+        row(
+            label,
+            cells
+                .iter()
+                .map(|(_, offer)| offer.map_or_else(|| "?".into(), get))
+                .collect(),
+        );
+    };
+    property("guest arch", |o| o.arch.to_string());
+    property("accelerator", |o| {
+        o.accelerator.clone().unwrap_or_else(|| "-".into())
+    });
+    property("VMM version", |o| {
+        o.vmm_version.clone().unwrap_or_else(|| "-".into())
+    });
+    property("max vCPUs", |o| o.limits.max_vcpus.to_string());
+    property("max memory (MiB)", |o| o.limits.max_memory.to_string());
+    property("max disks", |o| o.limits.max_disks.to_string());
+    property("max NICs", |o| o.limits.max_nics.to_string());
+    for cap in Cap::ALL {
+        let answers = cells.iter().map(|cell| match cell.1 {
+            Some(offer) if state(cell) == "reported" => output::yes(offer.caps.contains(cap)),
+            _ => "?".into(),
+        });
+        row(cap.key(), answers.collect());
+    }
+    let header: Vec<_> = columns.iter().map(String::as_str).collect();
+    let mut table = output::table(&header, rows);
+    for (name, (status, offer)) in columns.iter().skip(1).zip(cells) {
+        let problems = status
+            .problem
+            .iter()
+            .chain(offer.into_iter().flat_map(|o| o.blocked.iter()));
+        for why in problems {
+            table.push_str(&format!("{name}  {}\n", output::one_line(why)));
+        }
+    }
+    table
+}
+
+async fn compare(app: &App, capabilities: bool) -> anyhow::Result<()> {
     let client = app.client().await?;
     let nodes = (client.call(&ops::NODE_LIST, NoPath {}, ListQuery::default(), NoBody)).await?;
     output::unreachable(&nodes.unreachable);
     if app.format() == Format::Json {
         return output::json(&nodes);
+    }
+    if capabilities {
+        return output::raw(capability_table(&nodes.items).as_bytes());
     }
     let rows = nodes.items.iter().map(|node| {
         let status = &node.status;
@@ -383,7 +496,8 @@ fn in_common(nodes: &[Node]) -> Option<String> {
 pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
     match command {
         Command::List { cpu: false } => NODES.list(app, ListQuery::default()).await,
-        Command::List { cpu: true } => compare(app).await,
+        Command::List { cpu: true } => compare(app, false).await,
+        Command::Capabilities => compare(app, true).await,
         Command::Show { node } => {
             let client = app.client().await?;
             show(app, &NODES.get(&client, NodePath { node }, None).await?)

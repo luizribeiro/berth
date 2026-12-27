@@ -8,7 +8,7 @@ expression: render(&plan)
 -S
 -display none
 -accel hvf
--machine virt-11.1,memory-backend=ram,pflash0=firmware,pflash1=nvram,virtualization=off,gic-version=3,dump-guest-core=off
+-machine virt-11.1,memory-backend=ram,pflash0=firmware,pflash1=nvram,virtualization=off,gic-version=3
 -cpu host
 -smp cpus=2,sockets=1,cores=2,threads=1
 -m size=2048M
