@@ -22,7 +22,7 @@ use berth_lower::{
     SocketFile, native_plan,
 };
 use berth_privd_proto::{StopStep, VolumeFormat};
-use berth_types::{Incarnation, Millis, VmId, VolumeId};
+use berth_types::{ARM_VIRT_FLASH_BANK_BYTES, Incarnation, Millis, VmId, VolumeId};
 use berth_vmm_proto::{ClientRole, StopMode, VmmCommand};
 use rustix::{
     io::{FdFlags, fcntl_setfd},
@@ -176,7 +176,7 @@ pub(crate) fn validate_bindings(launch: &RenderedLaunch) -> anyhow::Result<()> {
                     resource.kind,
                     LaunchResourceKind::FirmwareCode | LaunchResourceKind::Nvram { .. }
                 ) {
-                    expected["size"] = json!(64 << 20);
+                    expected["size"] = json!(ARM_VIRT_FLASH_BANK_BYTES);
                 }
                 ensure!(
                     format!("{before}@{after}") == serde_json::to_string(&expected)?,
@@ -321,7 +321,7 @@ fn spawn(
             LaunchResourceKind::FirmwareCode if slot.as_str() == "firmware" => {
                 let code = File::open(firmware)?;
                 ensure!(
-                    code.metadata()?.len() == 64 << 20,
+                    code.metadata()?.len() == ARM_VIRT_FLASH_BANK_BYTES,
                     "invalid ARM64 EFI firmware"
                 );
                 code.into()
@@ -329,7 +329,7 @@ fn spawn(
             LaunchResourceKind::Nvram { volume: id } if slot.as_str() == "nvram" => {
                 let vars = volume(paths, vm, id, Purpose::Nvram, true)?;
                 ensure!(
-                    vars.metadata()?.len() == 64 << 20,
+                    vars.metadata()?.len() == ARM_VIRT_FLASH_BANK_BYTES,
                     "invalid HVF EFI variable store"
                 );
                 vars.into()

@@ -30,7 +30,8 @@ pub use names::{
 pub use net::{Mac, PciAddr, Protocol};
 pub use overcommit::Overcommit;
 pub use platform::{
-    Arch, Autostart, DeviceSlot, ImageFormat, MachineType, SemVer, StorageCapability,
+    ARM_VIRT_FLASH_BANK_BYTES, Arch, Autostart, DeviceSlot, ImageFormat, MachineType, SemVer,
+    StorageCapability, VZ_EFI_VARIABLE_STORE_BYTES,
 };
 pub use settings::{
     AgentDefaults, AgentInstall, AgentLimits, BackupRoot, CutBy, FieldOrigin, HowTaken, LogLevel,

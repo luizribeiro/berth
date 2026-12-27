@@ -7,7 +7,10 @@ use berth_lower::{
     SidecarRole, SlotName, SocketFile, StopHints, VmmLimits, check, resources, slot_name,
 };
 use berth_spec::{CpuModel, FirmwareAbi, GuestAbi, PciDevice, ResolvedVmSpec, SEED_SERIAL};
-use berth_types::{Arch, DeviceSlot, ImageFormat, MachineType, MiB, Millis, PciAddr, Sha256};
+use berth_types::{
+    ARM_VIRT_FLASH_BANK_BYTES, Arch, DeviceSlot, ImageFormat, MachineType, MiB, Millis, PciAddr,
+    Sha256,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -148,8 +151,8 @@ fn firmware(arch: Arch) -> FirmwareAbi {
             vars_size: 528 << 10,
         },
         Arch::Aarch64 => FirmwareAbi {
-            code_size: 64 << 20,
-            vars_size: 64 << 20,
+            code_size: ARM_VIRT_FLASH_BANK_BYTES,
+            vars_size: ARM_VIRT_FLASH_BANK_BYTES,
         },
     }
 }
