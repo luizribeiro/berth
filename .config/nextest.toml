@@ -16,3 +16,16 @@ test-threads = 2
 [[profile.e2e.overrides]]
 filter = "binary(guest_isolation)"
 test-group = "one-lab"
+
+# Starting long crash sweeps and network timeouts early lets the shorter tests use idle slots.
+[[profile.local.overrides]]
+filter = 'package(=berth-node) & (binary(=backups) | binary(=recovery)) & (test(survives) | test(a_restore_))'
+priority = 90
+
+[[profile.local.overrides]]
+filter = 'package(=berth-transport-iroh) | package(=berth-relay) | (package(=berthd) & binary(=route_walk) & test(limits::))'
+priority = 80
+
+[[profile.local.overrides]]
+filter = '(package(=berthd) & binary(=route_walk)) | package(=berth-vmm-proxy)'
+priority = 60

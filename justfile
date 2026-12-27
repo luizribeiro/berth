@@ -2,6 +2,7 @@
 export NIXFLAGS := env('NIXFLAGS', '--option builders "" --option post-build-hook "" --max-jobs 2 --cores 6')
 export CARGO_BUILD_JOBS := env('CARGO_BUILD_JOBS', '6')
 export CARGO_INCREMENTAL := env('CARGO_INCREMENTAL', '0')
+export NEXTEST_PROFILE := env('NEXTEST_PROFILE', 'local')
 
 nix := 'nix ' + NIXFLAGS
 fixture_dir := justfile_directory() / 'target/fixtures'

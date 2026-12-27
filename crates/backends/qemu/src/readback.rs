@@ -179,7 +179,7 @@ impl Seen {
     }
 
     /// What has no place in the ABI must be as this backend writes it.
-    fn check_fixed(&self, arch: Arch, accel: Accelerator) -> Result<(), ReadError> {
+    fn check_fixed(&self, arch: Arch, accel: Accelerator, nested: bool) -> Result<(), ReadError> {
         let valid = match accel {
             Accelerator::Kvm => self.get("-accel")?.0 == ["kvm", "device=/dev/fdset/kvm"],
             Accelerator::Hvf => arch == Arch::Aarch64 && self.get("-accel")?.0 == ["hvf"],
@@ -199,7 +199,7 @@ impl Seen {
         let others = machine.filter(|option| !own.iter().any(|own| option.starts_with(own)));
         if !others
             .map(String::as_str)
-            .eq(machine_options(arch, accel).iter().copied())
+            .eq(machine_options(arch, accel, nested).iter().copied())
         {
             return Err(error("other options of the machine"));
         }
@@ -214,7 +214,11 @@ impl Seen {
             if cpu.0 != ["host"] {
                 return Err(error("unexpected ARM CPU or CPU options"));
             }
-            return Ok(false);
+            return Ok(self
+                .get("-machine")?
+                .0
+                .iter()
+                .any(|opt| opt == "virtualization=on"));
         }
         let options: Vec<_> = cpu.0.iter().skip(1).map(String::as_str).collect();
         let (options, enforced) = match options.split_last() {
@@ -394,7 +398,8 @@ pub(crate) fn readback(args: &[Arg], accel: Accelerator) -> Result<GuestAbi, Rea
         VIRT => Arch::Aarch64,
         other => return Err(error(format!("unexpected machine {other}"))),
     };
-    seen.check_fixed(arch, accel)?;
+    let nested = seen.nested(arch)?;
+    seen.check_fixed(arch, accel, nested)?;
     if arch == Arch::Aarch64 && seen.options.contains_key("-uuid") {
         return Err(error("unexpected ARM UUID"));
     }
@@ -402,7 +407,7 @@ pub(crate) fn readback(args: &[Arg], accel: Accelerator) -> Result<GuestAbi, Rea
     Ok(GuestAbi {
         machine,
         cpu_model: seen.get("-cpu")?.first().to_owned(),
-        nested: seen.nested(arch)?,
+        nested,
         vcpus: seen.vcpus()?,
         memory: seen.memory()?,
         firmware: FirmwareAbi {

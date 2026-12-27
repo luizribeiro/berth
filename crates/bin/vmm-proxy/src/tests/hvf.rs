@@ -327,6 +327,7 @@ fn machine() -> PlatformFacts<QemuFacts> {
             }],
             kvm_present: false,
             hvf: true,
+            hvf_el2: false,
             cpu_models: None,
             nested_cpu_models: Default::default(),
         },

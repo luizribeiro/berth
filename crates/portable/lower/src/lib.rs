@@ -36,6 +36,9 @@ pub trait Lower: 'static {
     const ACCELERATOR: Option<&'static str> = None;
     /// `None` when the host's facts are enough.
     const PROBE: Option<Probe> = None;
+    /// Some features require starting the VMM with an option that older hosts reject.
+    /// Failure leaves the ordinary probe authoritative.
+    const EXTENDED_PROBE: Option<Probe> = None;
     type Facts: Serialize + DeserializeOwned + Clone + Debug + Eq;
     type Native: NativePlan;
 
