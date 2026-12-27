@@ -3,7 +3,9 @@ use std::{collections::BTreeSet, convert::Infallible, path::Path, sync::Arc};
 use anyhow::{Context, bail};
 use berth_auth::Signer as _;
 use berth_host::{FakeEffects, HostEffects, PrivdClient, UserEffects};
-use berth_hostfx::{Bundle, Executor, Paths, ProcessEnv, Systemctl, prepare_user};
+use berth_hostfx::{Bundle, Paths, ProcessEnv, prepare_user};
+#[cfg(not(target_os = "macos"))]
+use berth_hostfx::{Executor, Systemctl};
 use berth_privd_proto::HostMode;
 use berth_service::{Backend, Deps, Late, NodeConfig, NodeIdentity, SystemClock};
 use berth_store::Store;
@@ -26,9 +28,16 @@ pub struct RunArgs {
     /// Separates daemons of the same user. System mode has only one.
     #[arg(long, env = "BERTH_INSTANCE")]
     pub instance: Option<InstanceName>,
-    #[arg(long, value_enum, default_value_t = BackendArg::Qemu)]
-    pub backend: BackendArg,
+    /// Repeat or use a comma-separated list. Earlier backends win a tie.
+    #[arg(long = "backend", value_enum, value_delimiter = ',', default_value = DEFAULT_BACKEND)]
+    pub backends: Vec<BackendArg>,
 }
+
+const DEFAULT_BACKEND: &str = if cfg!(target_os = "macos") {
+    "vz"
+} else {
+    "qemu"
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Mode {
@@ -83,19 +92,45 @@ fn log_filter(level: Option<LogLevel>, by_hand: Option<&str>) -> EnvFilter {
         .parse_lossy(by_hand.unwrap_or(&of_file))
 }
 
+fn enabled(mode: HostMode, args: Vec<BackendArg>) -> anyhow::Result<Vec<Backend>> {
+    if args.is_empty() {
+        bail!("enable at least one backend");
+    }
+    if args.len() > 1 && args.contains(&BackendArg::Fake) {
+        bail!("the fake backend uses a simulated host and must run alone");
+    }
+    let mut backends = Vec::new();
+    for arg in args {
+        let backend = Backend::from(arg);
+        if backends.contains(&backend) {
+            bail!("each backend may be enabled only once");
+        }
+        match backend {
+            Backend::Vz
+                if !cfg!(all(target_os = "macos", target_arch = "aarch64"))
+                    || mode != HostMode::User =>
+            {
+                bail!("vz requires Apple Silicon macOS in user mode")
+            }
+            Backend::Qemu
+                if cfg!(target_os = "macos")
+                    && (!cfg!(target_arch = "aarch64") || mode != HostMode::User) =>
+            {
+                bail!("QEMU on macOS requires Apple Silicon in user mode")
+            }
+            Backend::CloudHypervisor => bail!("the Cloud Hypervisor backend is not implemented"),
+            _ => backends.push(backend),
+        }
+    }
+    Ok(backends)
+}
+
 pub fn main(args: RunArgs) -> anyhow::Result<()> {
     let mode = match args.mode {
         Mode::User => HostMode::User,
         Mode::System => HostMode::System,
     };
-    if args.backend == BackendArg::Vz
-        && (!cfg!(all(target_os = "macos", target_arch = "aarch64")) || mode != HostMode::User)
-    {
-        bail!("vz requires Apple Silicon macOS in user mode");
-    }
-    if cfg!(target_os = "macos") && !matches!(args.backend, BackendArg::Vz | BackendArg::Fake) {
-        bail!("KVM backends require Linux. On Apple Silicon use --backend vz");
-    }
+    let backends = enabled(mode, args.backends)?;
     let paths = Paths::new(mode, args.instance.as_ref(), &ProcessEnv)?;
     let config = NodeConfig::load(&paths.node_config())
         .with_context(|| format!("reading {}", paths.node_config().display()))?;
@@ -105,29 +140,28 @@ pub fn main(args: RunArgs) -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .init();
     allow_many_files();
-    let backend = args.backend.into();
-    let (store, host) = open(&paths, backend)?;
+    let (store, host) = open(&paths, &backends)?;
     #[cfg(feature = "failpoints")]
     berth_service::failpoint::install(paths.state()).map_err(anyhow::Error::msg)?;
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?
         .block_on(async {
-            run(paths, config, backend, store, host.clone()).await?;
+            run(paths, config, backends, store, host.clone()).await?;
             host.release().await.context("cleaning up")
         })
 }
 
 /// The store comes first, because it keeps a second daemon away, and that one must not touch the
 /// units of the first.
-fn open(paths: &Paths, backend: Backend) -> anyhow::Result<(Store, Arc<dyn HostEffects>)> {
+fn open(paths: &Paths, backends: &[Backend]) -> anyhow::Result<(Store, Arc<dyn HostEffects>)> {
     check_database(paths)?;
     if paths.mode() == HostMode::User {
         prepare_user(paths)?;
     }
     let store = Store::open(&paths.database())
         .with_context(|| format!("opening {}", paths.database().display()))?;
-    Ok((store, host(paths, backend)?))
+    Ok((store, host(paths, backends)?))
 }
 
 /// Only the tests have backups of VMs that are pretended. berthd itself comes without what encrypts
@@ -140,24 +174,27 @@ fn pretended(paths: Paths) -> anyhow::Result<FakeEffects> {
 }
 
 /// The only choice of how this process changes the host.
-fn host(paths: &Paths, backend: Backend) -> anyhow::Result<Arc<dyn HostEffects>> {
+fn host(paths: &Paths, backends: &[Backend]) -> anyhow::Result<Arc<dyn HostEffects>> {
     let paths = paths.clone();
-    Ok(match (paths.mode(), backend) {
-        (HostMode::User, Backend::Fake) => Arc::new(pretended(paths)?),
-        (HostMode::System, Backend::Fake) => bail!("the fake backend is only for user mode"),
+    Ok(match (paths.mode(), backends) {
+        (HostMode::User, [Backend::Fake]) => Arc::new(pretended(paths)?),
+        (HostMode::System, [Backend::Fake]) => bail!("the fake backend is only for user mode"),
         (HostMode::System, _) => Arc::new(PrivdClient::new(paths)),
         (HostMode::User, _) => {
             let bundle = std::env::var_os("BERTH_BUNDLE").context("BERTH_BUNDLE is not set")?;
             let bundle = Bundle::load(Path::new(&bundle))?;
             #[cfg(target_os = "macos")]
-            if backend == Backend::Vz {
-                return Ok(Arc::new(UserEffects::vz(paths, bundle)?));
+            {
+                Arc::new(UserEffects::vz(paths, bundle)?)
             }
-            let units = Systemctl {
-                user: true,
-                bin: bundle.systemctl()?.to_owned(),
-            };
-            Arc::new(UserEffects::new(Executor::new(paths, bundle, units))?)
+            #[cfg(not(target_os = "macos"))]
+            {
+                let units = Systemctl {
+                    user: true,
+                    bin: bundle.systemctl()?.to_owned(),
+                };
+                Arc::new(UserEffects::new(Executor::new(paths, bundle, units))?)
+            }
         }
     })
 }
@@ -200,7 +237,7 @@ fn check_database(paths: &Paths) -> anyhow::Result<()> {
 async fn run(
     paths: Paths,
     config: NodeConfig,
-    backend: Backend,
+    backends: Vec<Backend>,
     store: Store,
     host: Arc<dyn HostEffects>,
 ) -> anyhow::Result<()> {
@@ -217,7 +254,7 @@ async fn run(
             transport_key: keys.transport,
         },
         config: Arc::new(config),
-        backend,
+        backends,
         late: Late::default(),
     };
     let node = deps.node.id;
@@ -303,6 +340,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn invalid_backend_combinations_are_refused_before_opening_a_host() {
+        use BackendArg::{Fake, Qemu};
+        for backends in [vec![], vec![Fake, Qemu], vec![Qemu, Fake], vec![Qemu, Qemu]] {
+            assert!(enabled(HostMode::User, backends).is_err());
+        }
+        assert_eq!(
+            enabled(HostMode::User, vec![Fake]).unwrap(),
+            [Backend::Fake]
+        );
+    }
+
+    #[test]
+    fn vz_requires_an_apple_silicon_user_session() {
+        let pair = || vec![BackendArg::Qemu, BackendArg::Vz];
+        assert!(enabled(HostMode::System, pair()).is_err());
+        let user = enabled(HostMode::User, pair());
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            assert_eq!(user.unwrap(), [Backend::Qemu, Backend::Vz]);
+        } else {
+            assert!(user.is_err());
+        }
+    }
+
+    #[test]
     fn a_lost_database_is_not_replaced_while_there_are_vms() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(HostMode::System, None, &ProcessEnv).unwrap();
@@ -361,11 +422,11 @@ mod tests {
             (name.to_owned(), place.to_str().unwrap().to_owned())
         });
         let paths = Paths::new(HostMode::User, None, &BTreeMap::from(env)).unwrap();
-        let _first = open(&paths, Backend::Fake).unwrap();
+        let _first = open(&paths, &[Backend::Fake]).unwrap();
         // What the fake host puts there at its start.
         let program = paths.daemon().join("qemu");
         std::fs::write(&program, "of the first").unwrap();
-        let error = open(&paths, Backend::Fake).err().unwrap();
+        let error = open(&paths, &[Backend::Fake]).err().unwrap();
         let in_use = error.downcast_ref::<berth_store::StoreError>();
         assert!(
             matches!(in_use, Some(berth_store::StoreError::InUse)),
@@ -377,6 +438,6 @@ mod tests {
     #[test]
     fn a_host_is_never_changed_without_the_programs_for_it() {
         let paths = Paths::new(HostMode::System, None, &ProcessEnv).unwrap();
-        assert!(host(&paths, Backend::Fake).is_err());
+        assert!(host(&paths, &[Backend::Fake]).is_err());
     }
 }

@@ -119,7 +119,7 @@ impl Node {
                 transport_key: [0; 32],
             },
             config: Arc::new(config),
-            backend: Backend::Fake,
+            backends: vec![Backend::Fake],
             late: Late::default(),
         };
         let fleet = TestFleet::new(&deps);

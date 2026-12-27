@@ -139,7 +139,7 @@ impl Node {
         conditions.append(&mut from_link);
         if let Some(unit) = running
             && row.spec().run_strategy() == RunStrategy::RerunOnFailure
-            && let Err(problem) = self.check_cap(unit, Cap::GuestPanicEvent)
+            && let Err(problem) = self.check_cap(unit, definition, Cap::GuestPanicEvent)
         {
             conditions.push(Condition {
                 kind: "rerunOnFailure".into(),
@@ -149,7 +149,8 @@ impl Node {
             });
         }
         if row.spec().cpu_weight() != USUAL_CPU_WEIGHT
-            && let Err(message) = self.platform.offer.has(Cap::CpuWeight)
+            && let Ok(offer) = self.platform.offer_for(definition)
+            && let Err(message) = offer.has(Cap::CpuWeight)
         {
             conditions.push(Condition {
                 kind: "cpuWeight".into(),
@@ -317,7 +318,7 @@ impl Node {
         let had = needs(&started.spec, &started.disks).caps;
         let asked = definition.needs().caps.into_iter().filter(|(cap, _)| {
             let is_new = !had.contains_key(cap) && !started.has.caps.contains(cap);
-            is_new && self.check_cap(unit, *cap).is_err()
+            is_new && self.check_cap(unit, definition, *cap).is_err()
         });
         asked.map(|(_, field)| field).collect()
     }
@@ -333,8 +334,13 @@ impl Node {
         let (spec, has) = earlier.unwrap_or((&definition.spec, &definition.has));
         let mut needs = spec.needs();
         needs.keep(&has.caps);
+        let selected = self.platform.offer_for(definition);
         let why = |cap| {
-            let lack = self.platform.offer.lacks_for(cap, &has.caps);
+            let offer = match &selected {
+                Ok(offer) => offer,
+                Err(missing) => return missing.to_string(),
+            };
+            let lack = offer.lacks_for(cap, &has.caps);
             if lack.is_none() && definition.has.caps.contains(&cap) {
                 return "the VM gets it when it restarts".to_owned();
             }

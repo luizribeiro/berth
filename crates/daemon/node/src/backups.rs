@@ -39,11 +39,11 @@ fn conflict(detail: impl Into<String>) -> Problem {
     Problem::new(ProblemCode::Conflict, detail)
 }
 
-fn check_backup_support(backend: Backend) -> Result<(), Problem> {
-    if backend == Backend::Vz {
+fn check_backup_support(backends: &[Backend]) -> Result<(), Problem> {
+    if super::platform::lacks_archive(backends) {
         return Err(Problem::new(
             ProblemCode::NotImplemented,
-            "VZ backup and restore require syncfs, which macOS does not provide",
+            "backup and restore are unavailable on this Mac because storage cannot guarantee syncfs",
         ));
     }
     Ok(())
@@ -113,7 +113,7 @@ impl Node {
         wanted: BackupVm,
     ) -> Result<Operation, Problem> {
         permit.require("vm.backup")?;
-        check_backup_support(self.deps.backend)?;
+        check_backup_support(&self.deps.backends)?;
         for _ in 1..ATTEMPTS {
             match self.try_back_up(permit, &wanted).await {
                 Err(problem) if problem.code == ProblemCode::PreconditionFailed => {}
@@ -150,7 +150,7 @@ impl Node {
             permit.require_also(Privilege::VmPower)?;
             check_start(row, self.deps.clock.now())?;
             self.check_restart(row)?;
-            self.check_graceful(unit, pause)?;
+            self.check_graceful(unit, &row.definition, pause)?;
         }
         let mut pools = vec![Name::default_storage()];
         pools.extend(row.spec().disks.values().map(|disk| disk.storage.clone()));
@@ -339,7 +339,7 @@ impl Node {
         opens.require("backup.open")?;
         permit.require_also(Privilege::VmConfigure)?;
         permit.require_also(Privilege::VmCredentials)?;
-        check_backup_support(self.deps.backend)?;
+        check_backup_support(&self.deps.backends)?;
         let vm = permit.vm_id()?;
         let backups = self.deps.late.backups()?;
         let backup = backups.check_access(opens, &access).await?;
@@ -459,7 +459,7 @@ impl Node {
         permit.require("backup.restore")?;
         permit.require_also(Privilege::VmConfigure)?;
         permit.require_also(Privilege::VmCredentials)?;
-        check_backup_support(self.deps.backend)?;
+        check_backup_support(&self.deps.backends)?;
         let RestoreBackup {
             id,
             name,
@@ -586,12 +586,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_vz_refuses_backups_before_choosing_storage() {
-        let problem = check_backup_support(Backend::Vz).unwrap_err();
+    fn unsupported_backup_is_refused_before_choosing_storage() {
+        let problem = check_backup_support(&[Backend::Vz]).unwrap_err();
         assert_eq!(problem.code, ProblemCode::NotImplemented);
-        assert!(problem.detail.contains("syncfs") && problem.detail.contains("macOS"));
-        for backend in [Backend::Fake, Backend::Qemu, Backend::CloudHypervisor] {
-            check_backup_support(backend).unwrap();
+        assert!(problem.detail.contains("syncfs") && problem.detail.contains("Mac"));
+        for backends in [[Backend::Vz, Backend::Qemu], [Backend::Qemu, Backend::Vz]] {
+            assert!(check_backup_support(&backends).is_err());
         }
+        check_backup_support(&[Backend::Fake]).unwrap();
+        assert_eq!(
+            check_backup_support(&[Backend::Qemu]).is_err(),
+            cfg!(target_os = "macos")
+        );
     }
 }

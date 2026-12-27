@@ -44,8 +44,11 @@ impl Node {
                 text: String::from_utf8_lossy(&log.output).into_owned(),
             }),
             HostReply::Console(None) => {
-                (self.platform.offer.has(Cap::SerialConsole))
-                    .map_err(|why| Problem::unsupported(vec![FieldError::unsupported("", why)]))?;
+                (self
+                    .platform
+                    .offer_for(&self.row(vm).await?.record.definition)?
+                    .has(Cap::SerialConsole))
+                .map_err(|why| Problem::unsupported(vec![FieldError::unsupported("", why)]))?;
                 let detail = if previous {
                     "there is no output of an earlier run since the node booted"
                 } else {
@@ -93,7 +96,7 @@ impl Node {
             StreamRequest::Exec(request) => StreamKind::Exec(request),
             StreamRequest::Connect { port } => StreamKind::Connect { port },
         };
-        self.check_cap(&unit, kind.needs())?;
+        self.check_cap(&unit, &row.definition, kind.needs())?;
         let client = self.client(vm).await;
         let client = client.map_err(|error| self.no_proxy(&row, &unit, error))?;
         let stream = match client.open_stream(kind).await {

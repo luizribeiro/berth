@@ -434,20 +434,13 @@ impl Node {
                 source.arch, target.arch
             )));
         }
-        let backend = &self.platform.offer.backend;
-        if let Some(pin) = &row.definition.abi
-            && pin.backend != backend.as_str()
-        {
-            problems.push(Problem::new(
-                ProblemCode::AbiChanged,
-                format!(
-                    "incompatible backends: the VM requires {} and the destination runs {backend}",
-                    pin.backend
-                ),
-            ));
-        }
-        if self.deps.backend == berth_service::Backend::Vz {
-            problems.push(Problem::not_implemented("moving a VM to a VZ node"));
+        if super::platform::lacks_archive(&self.deps.backends) {
+            let action = if self.deps.backends == [berth_service::Backend::Vz] {
+                "moving a VM to a VZ node"
+            } else {
+                "moving a VM to a macOS node"
+            };
+            problems.push(Problem::not_implemented(action));
         }
         let mut placement = row.spec().placement.clone();
         if !matches!(placement.target, PlacementTarget::Pool(_)) {
@@ -493,6 +486,24 @@ impl Node {
         let row = &incoming.row;
         let abi = row.definition.abi.as_ref();
         match self.check_hardware(row.id, &row.name, &row.definition, abi) {
+            Err(_)
+                if let Some(pin) = abi
+                    && self.platform.offer_for(&row.definition).is_err() =>
+            {
+                let offered = self
+                    .platform
+                    .offers()
+                    .map(|offer| offer.backend.as_str())
+                    .collect::<Vec<_>>();
+                problems.push(Problem::new(
+                    ProblemCode::AbiChanged,
+                    format!(
+                        "incompatible backends: the VM requires {} and the destination runs {}",
+                        pin.backend,
+                        offered.join(", ")
+                    ),
+                ));
+            }
             Err(problem) => problems.push(problem),
             Ok(pin) if Some(&pin) != abi => problems.push(Problem::new(
                 ProblemCode::AbiChanged,

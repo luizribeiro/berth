@@ -51,6 +51,7 @@ berth-backup.workspace = true
 berth-fleet.workspace = true
 berth-forms.workspace = true
 berth-hostfx.workspace = true
+berth-lower = { workspace = true, features = ["props"] }
 berth-service = { workspace = true, features = ["testing"] }
 berth-spec = { workspace = true, features = ["testing"] }
 berth-store = { workspace = true, features = ["testing"] }

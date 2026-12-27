@@ -8,9 +8,15 @@ use std::{
 
 use berth_api::{CapacityOverride, Problem};
 use berth_backend_fake::FakeLower;
+#[cfg(target_os = "macos")]
+use berth_backend_qemu::QemuHvfLower as QemuLower;
+#[cfg(not(target_os = "macos"))]
 use berth_backend_qemu::QemuLower;
 use berth_backend_vz::VzLower;
-use berth_caps::{CpuFacts, CpuLabel, HostFacts, Offer, PlatformFacts};
+use berth_caps::{
+    BackendId, CpuFacts, CpuLabel, HostFacts, Need, Needs, Offer, PlatformFacts, Rejections,
+    best_offer,
+};
 use berth_fleet_core::{Capacity, Machine};
 use berth_lower::{LaunchContext, Lower, LowerInput, Probe};
 use berth_ops::host_problem;
@@ -29,12 +35,12 @@ use tokio::{
     time::{Instant, sleep},
 };
 
-use crate::{Node, internal};
+use crate::{Node, internal, records::Definition};
 
 /// passt ends at once when it is told to.
 const LINGER: Duration = Duration::from_secs(5);
 
-/// What this host has, and the backend that runs its VMs.
+/// Every backend draws on the same host capacity and the same immutable runtime bundle.
 pub struct Platform {
     pub arch: Arch,
     pub cpu: CpuLabel,
@@ -45,14 +51,18 @@ pub struct Platform {
     /// Admission also runs on copies of the ledger. Only the host can confirm that the current
     /// budget is protected, and a daemon that just started has no such confirmation.
     pub protected_memory: AtomicU64,
-    /// What VMs can have here. [`Node::check_hardware`] and placement ask it.
-    pub offer: Offer,
     pub runtime: RuntimeId,
     /// The directory with what installs the guest agent, if this runtime has it.
     pub guest_agent: Option<PathBuf>,
     /// When the host was asked for all this.
     pub since: UnixMillis,
-    backend: Box<dyn Launches>,
+    engines: Vec<Engine>,
+}
+
+struct Engine {
+    offer: Offer,
+    launches: Option<Box<dyn Launches>>,
+    memory_max: fn(MiB, u32) -> MiB,
 }
 
 /// What a launch file says to the host about a VM, and the VMM never hears.
@@ -70,8 +80,6 @@ trait Launches: Send + Sync {
         runtime: RuntimeId,
         for_host: ForHost,
     ) -> Result<(RenderedLaunch, AbiPin), Problem>;
-
-    fn memory_max(&self, memory: MiB, vcpus: u32) -> MiB;
 }
 
 struct On<L: Lower>(PlatformFacts<L::Facts>);
@@ -100,16 +108,12 @@ where
             .map_err(|error| internal(error.to_string()))?;
         Ok((launch, plan.pin()))
     }
-
-    fn memory_max(&self, memory: MiB, vcpus: u32) -> MiB {
-        L::memory_max(memory, vcpus)
-    }
 }
 
 async fn on<L: Lower>(
     host: &HostFacts,
     programs: &BTreeMap<BundleProgram, String>,
-) -> Result<(Offer, Box<dyn Launches>), Problem>
+) -> Result<Engine, Problem>
 where
     L::Facts: Send + Sync,
 {
@@ -118,10 +122,70 @@ where
         None => Vec::new(),
     };
     let facts = L::interpret(host, &answer).map_err(|error| internal(error.to_string()))?;
-    Ok((
-        L::declared(&facts).offer(&facts),
-        Box::new(On::<L>(facts)) as _,
-    ))
+    Ok(Engine::from_facts::<L>(facts))
+}
+
+impl Engine {
+    fn from_facts<L: Lower>(facts: PlatformFacts<L::Facts>) -> Self
+    where
+        L::Facts: Send + Sync,
+    {
+        Self {
+            offer: L::declared(&facts).offer(&facts),
+            launches: Some(Box::new(On::<L>(facts))),
+            memory_max: L::memory_max,
+        }
+    }
+
+    async fn probe(
+        backend: Backend,
+        host: &HostFacts,
+        programs: &BTreeMap<BundleProgram, String>,
+    ) -> Result<Self, Problem> {
+        match backend {
+            Backend::Fake => Self::probe_with::<FakeLower>(host, programs).await,
+            Backend::Vz => Self::probe_with::<VzLower>(host, programs).await,
+            Backend::Qemu => Self::probe_with::<QemuLower>(host, programs).await,
+            Backend::CloudHypervisor => {
+                Err(Problem::not_implemented("the Cloud Hypervisor backend"))
+            }
+        }
+    }
+
+    async fn probe_with<L: Lower>(
+        host: &HostFacts,
+        programs: &BTreeMap<BundleProgram, String>,
+    ) -> Result<Self, Problem>
+    where
+        L::Facts: Send + Sync,
+    {
+        let id = L::ID;
+        match on::<L>(host, programs).await {
+            Ok(engine) => Ok(engine),
+            Err(problem) => {
+                // A failing probe must not prevent adoption of running guests. Its stderr can
+                // include local paths that need not be visible to the rest of the fleet.
+                tracing::warn!(%id, %problem, "backend probe failed");
+                Ok(Self {
+                    offer: Offer {
+                        backend: id.parse().map_err(|_| internal("invalid backend id"))?,
+                        arch: host.arch,
+                        caps: Default::default(),
+                        lacking: Default::default(),
+                        conflicts: Vec::new(),
+                        limits: Default::default(),
+                        cpu_models: Default::default(),
+                        nested_cpu_models: Default::default(),
+                        blocked: vec![format!(
+                            "the {id} probe failed, check the node log and restart berthd"
+                        )],
+                    },
+                    launches: None,
+                    memory_max: L::memory_max,
+                })
+            }
+        }
+    }
 }
 
 /// A probe ends by itself. A program that hangs must not keep berthd from starting for good.
@@ -256,17 +320,27 @@ impl Platform {
             },
             memory: raw.memory,
         };
-        if matches!(deps.backend, Backend::Qemu | Backend::CloudHypervisor) {
+        if deps.backends.is_empty()
+            || (deps.backends.len() > 1 && deps.backends.contains(&Backend::Fake))
+        {
+            return Err(internal(
+                "a node needs one or more real backends or just the test backend",
+            ));
+        }
+        if cfg!(target_os = "linux") && deps.backends.contains(&Backend::Qemu) {
             check_passt(&raw.programs).await;
         }
-        let (offer, backend) = match deps.backend {
-            Backend::Fake => on::<FakeLower>(&host, &raw.programs).await?,
-            Backend::Vz => on::<VzLower>(&host, &raw.programs).await?,
-            Backend::Qemu => on::<QemuLower>(&host, &raw.programs).await?,
-            Backend::CloudHypervisor => {
-                return Err(Problem::not_implemented("the Cloud Hypervisor backend"));
+        let mut engines = Vec::new();
+        for &backend in &deps.backends {
+            let engine = Engine::probe(backend, &host, &raw.programs).await?;
+            if engines
+                .iter()
+                .any(|known: &Engine| known.offer.backend == engine.offer.backend)
+            {
+                return Err(internal("the same backend was enabled twice"));
             }
-        };
+            engines.push(engine);
+        }
         let (total, _) = usage(deps, &Name::default_storage()).await?;
         Ok(Self {
             arch: raw.arch,
@@ -278,11 +352,10 @@ impl Platform {
             },
             disk: total,
             protected_memory: AtomicU64::new(0),
-            offer,
+            engines,
             runtime: raw.runtime,
             guest_agent: raw.guest_agent.map(PathBuf::from),
             since: deps.clock.now(),
-            backend,
         })
     }
 
@@ -299,18 +372,73 @@ impl Platform {
         memory_for_vms(self.machine, settings)
     }
 
-    /// What a VM may use together with its VMM.
+    /// The shared ledger accounts for capacity before a launch exists. Its limit must
+    /// accommodate the overhead of any enabled backend.
     pub fn memory_max(&self, vm: Capacity) -> MiB {
-        self.backend.memory_max(vm.memory, vm.vcpus)
+        self.engines
+            .iter()
+            .map(|engine| (engine.memory_max)(vm.memory, vm.vcpus))
+            .max()
+            .unwrap_or(vm.memory)
+    }
+
+    pub fn offers(&self) -> impl Iterator<Item = &Offer> {
+        self.engines.iter().map(|engine| &engine.offer)
+    }
+
+    pub fn select(&self, needs: &Needs, pin: Option<&AbiPin>) -> Result<&Offer, Rejections> {
+        if let Some(pin) = pin {
+            let id = pin.backend.parse::<BackendId>().ok();
+            if let Some(offer) = self
+                .offers()
+                .find(|offer| Some(&offer.backend) == id.as_ref())
+            {
+                return Ok(offer);
+            }
+            let mut rejected = Rejections::default();
+            let why = format!(
+                "this VM requires the {} backend, enable it on this node",
+                pin.backend
+            );
+            let need = id.map_or_else(|| Need::HostConfig(why.clone()), Need::Backend);
+            rejected.push("", need, why);
+            return Err(rejected);
+        }
+        let (offer, _) = best_offer(self.offers(), needs).expect("a node has at least one backend");
+        Ok(offer)
+    }
+
+    pub fn offer_for(&self, definition: &Definition) -> Result<&Offer, Rejections> {
+        self.select(&definition.needs(), definition.abi.as_ref())
     }
 
     pub fn launch(
         &self,
+        needs: &Needs,
+        abi: Option<&AbiPin>,
         spec: &ResolvedVmSpec,
         for_host: ForHost,
     ) -> Result<(RenderedLaunch, AbiPin), Problem> {
-        self.backend.launch(spec, self.runtime, for_host)
+        let offer = self.select(needs, abi)?;
+        offer.refuse(needs).into_result()?;
+        let engine = self
+            .engines
+            .iter()
+            .find(|engine| engine.offer.backend == offer.backend)
+            .and_then(|engine| engine.launches.as_ref())
+            .ok_or_else(|| internal("the selected backend has no launcher"))?;
+        let (launch, pin) = engine.launch(spec, self.runtime, for_host)?;
+        if pin.backend != offer.backend.as_str() || launch.backend != pin.backend {
+            return Err(internal("the launch and selected backend disagree"));
+        }
+        Ok((launch, pin))
     }
+}
+
+/// Backup and transfer both rely on the host archive helper, regardless of which
+/// hypervisor owns a disk. The simulated host has its own archive implementation.
+pub fn lacks_archive(backends: &[Backend]) -> bool {
+    backends.contains(&Backend::Vz) || (cfg!(target_os = "macos") && backends != [Backend::Fake])
 }
 
 /// How large a pool is, and how much of it is free.
@@ -399,9 +527,102 @@ pub fn is_up(unit: &UnitState) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use berth_lower::props;
+    use berth_spec::FirmwareKind;
+    use berth_types::{ImageFormat, Reach};
     use serde_json::json;
 
     use super::*;
+
+    fn platform(host: &HostFacts, engines: Vec<Engine>) -> Platform {
+        Platform {
+            arch: host.arch,
+            cpu: host.cpu.label(),
+            virtual_machine: host.virtual_machine,
+            machine: Machine {
+                cpu_threads: host.cpu.threads,
+                memory: host.memory,
+            },
+            disk: GiB(512),
+            protected_memory: AtomicU64::new(0),
+            runtime: RuntimeId::of(b"bundle"),
+            guest_agent: None,
+            since: UnixMillis(1),
+            engines,
+        }
+    }
+
+    #[test]
+    fn selection_drives_the_launch_and_a_pin_survives_changes_in_preference() {
+        let host = props::host(Arch::Aarch64);
+        let answer = br#"{"minMemoryMiB":4,"maxVcpus":64,"maxMemoryMiB":524288,"minVcpus":1}"#;
+        let vz = Engine::from_facts::<VzLower>(VzLower::interpret(&host, answer).unwrap());
+        let fake = Engine::from_facts::<FakeLower>(FakeLower::interpret(&host, &[]).unwrap());
+        let mut node = platform(&host, vec![fake, vz]);
+        assert_eq!(node.offers().count(), 2);
+
+        let mut spec = props::example(host.arch);
+        spec.firmware = FirmwareKind::Linux;
+        spec.has.clear();
+        spec.seed = None;
+        for disk in &mut spec.disks {
+            disk.base = None;
+            disk.format = ImageFormat::Raw;
+        }
+        spec.disks[0].read_only = true;
+        spec.nics[0].reach = Reach::All;
+        spec.nics[0].forwards.clear();
+        let context = ForHost {
+            graceful: Millis(60_000),
+            cpu_weight: 100,
+        };
+        let mut needs = spec.needs();
+        needs.prefer_backend = Some(FakeLower::ID.parse().unwrap());
+        let (launch, pin) = node.launch(&needs, None, &spec, context).unwrap();
+        assert_eq!(launch.backend, VzLower::ID);
+        assert_eq!(pin.backend, VzLower::ID);
+
+        needs.prefer_backend = None;
+        let (launch, _) = node.launch(&needs, Some(&pin), &spec, context).unwrap();
+        assert_eq!(launch.backend, VzLower::ID);
+
+        spec.firmware = FirmwareKind::Uefi;
+        let mut needs = spec.needs();
+        needs.backend = Some(FakeLower::ID.parse().unwrap());
+        let (launch, _) = node.launch(&needs, None, &spec, context).unwrap();
+        assert_eq!(launch.backend, FakeLower::ID);
+        assert!(node.launch(&needs, Some(&pin), &spec, context).is_err());
+
+        node.engines.pop();
+        let why = node.select(&needs, Some(&pin)).unwrap_err().to_string();
+        assert!(why.contains("enable") && why.contains(VzLower::ID), "{why}");
+        assert!(node.launch(&needs, Some(&pin), &spec, context).is_err());
+        needs.backend = Some(VzLower::ID.parse().unwrap());
+        assert!(node.launch(&needs, None, &spec, context).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_failed_probe_blocks_only_its_own_backend() {
+        let host = props::host(Arch::Aarch64);
+        let programs = BTreeMap::new();
+        let vz = Engine::probe(Backend::Vz, &host, &programs).await.unwrap();
+        let fake = Engine::probe(Backend::Fake, &host, &programs)
+            .await
+            .unwrap();
+        let node = platform(&host, vec![vz, fake]);
+        let mut needs = Needs {
+            prefer_backend: Some(VzLower::ID.parse().unwrap()),
+            ..Needs::default()
+        };
+        assert_eq!(
+            node.select(&needs, None).unwrap().backend.as_str(),
+            FakeLower::ID
+        );
+        needs.backend = needs.prefer_backend.take();
+        let offer = node.select(&needs, None).unwrap();
+        assert_eq!(offer.backend.as_str(), VzLower::ID);
+        assert!(offer.refuse(&needs).to_string().contains("probe failed"));
+    }
 
     async fn ask(program: &str, args: &'static [&'static str]) -> Result<Vec<u8>, Problem> {
         let probe = Probe {

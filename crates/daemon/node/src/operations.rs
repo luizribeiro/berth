@@ -504,7 +504,7 @@ impl Node {
         // What a deletion began cannot be taken back.
         if is_sooner
             && running.op.kind() != OpKind::Delete
-            && self.can_ask(seen.record.id, graceful).await?
+            && self.can_ask(&seen.record, graceful).await?
             && let Some(ended) = self.take_over(id, wanted.kind()).await?
             && ended.before == seen.version
         {
@@ -514,9 +514,12 @@ impl Node {
     }
 
     /// If not, the request will be refused, and nothing may give way to it.
-    async fn can_ask(&self, vm: VmId, graceful: Millis) -> Result<bool, Problem> {
-        let unit = self.unit(vm).await?;
-        Ok(unit.is_none_or(|unit| self.check_graceful(&unit, graceful).is_ok()))
+    async fn can_ask(&self, row: &VmRow, graceful: Millis) -> Result<bool, Problem> {
+        let unit = self.unit(row.id).await?;
+        Ok(unit.is_none_or(|unit| {
+            self.check_graceful(&unit, &row.definition, graceful)
+                .is_ok()
+        }))
     }
 
     async fn hurry(&self, id: OperationId, graceful: Millis) -> Result<(), Problem> {

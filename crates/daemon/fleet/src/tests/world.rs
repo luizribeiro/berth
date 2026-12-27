@@ -619,7 +619,7 @@ impl World {
                 transport_key: [n; 32],
             },
             config: Arc::new(config),
-            backend: Backend::Fake,
+            backends: vec![Backend::Fake],
             late: Late::default(),
         };
         let node = self.start(deps, host, dir).await?;

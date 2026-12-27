@@ -477,7 +477,7 @@ impl World {
                 transport_key: berth_transport_iroh::endpoint_key(&[7; 32]),
             },
             config: Arc::new(self.config.clone()),
-            backend: Backend::Fake,
+            backends: vec![Backend::Fake],
             late: Late::default(),
         }
     }

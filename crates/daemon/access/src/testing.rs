@@ -130,7 +130,7 @@ pub async fn setup() -> Setup {
             transport_key: [1; 32],
         },
         config: Arc::new(NodeConfig::default()),
-        backend: Backend::Fake,
+        backends: vec![Backend::Fake],
         late: Late::default(),
     };
     let fleet = TestFleet::new(&deps);

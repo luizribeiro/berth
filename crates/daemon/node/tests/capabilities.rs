@@ -907,3 +907,43 @@ async fn a_joined_arm_node_is_chosen_only_for_supported_linux_guests() {
     linux["nics"]["lan"]["reach"] = "internet".into();
     assert!(chosen(linux).is_empty());
 }
+
+#[tokio::test]
+async fn a_vm_with_a_disabled_backend_can_be_unprotected_but_never_reassigned() {
+    let world = World::new();
+    world.host.has_autostart();
+    let node = world.boot().await;
+    let vm = id(&node
+        .create(
+            "web",
+            json!({
+                "protected": true, "autostart": {"enabled": true, "order": 1}
+            }),
+        )
+        .await);
+    node.try_power(vm, PowerVerb::Stop, false).await.unwrap();
+    node.rewrite(vm, |row| {
+        row["definition"]["abi"]["backend"] = json!("absent")
+    })
+    .await;
+    let before = node.definition(vm).await;
+    let options = WriteOptions::default;
+    node.patch(vm, json!({"autostart":null,"protected":false}), options())
+        .await
+        .unwrap();
+    assert!(!world.host.starts_with_host(vm));
+    let after = node.definition(vm).await;
+    for field in ["has", "abi", "identity", "launch"] {
+        assert_eq!(before[field], after[field], "{field}");
+    }
+    let restart = node.try_power(vm, PowerVerb::Start, false).await;
+    is_unsupported(&restart.unwrap_err(), "absent");
+    for change in [
+        json!({"autostart":{"enabled":true}}),
+        json!({"memory":{"mib": 3040}}),
+    ] {
+        let refused = node.patch(vm, change, options()).await.unwrap_err();
+        is_unsupported(&refused, "absent");
+    }
+    node.try_delete(vm, false).await.unwrap();
+}

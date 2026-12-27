@@ -405,9 +405,16 @@ impl Node {
                 identity.take_back(&slot, &running.identity);
             }
         }
-        let has = Granted {
-            caps: self.platform.offer.grant(&needs),
-            unknown: needs.unknown.into_keys().collect(),
+        let pin = before.and_then(|definition| definition.abi.as_ref());
+        let has = match self.platform.select(&needs, pin) {
+            Ok(offer) => Granted {
+                caps: offer.grant(&needs),
+                unknown: needs.unknown.into_keys().collect(),
+            },
+            // A disabled backend must not prevent its VM from being unprotected or
+            // removed from autostart. Reconfiguration checks that the hardware stays put.
+            Err(_) if let Some(old) = before => old.has.clone(),
+            Err(rejected) => return Err(rejected.into()),
         };
         let agent = before.map_or_else(
             || self.agent_for(&spec, &origins, &has),
@@ -429,7 +436,7 @@ impl Node {
             disks,
             forwards: before.map_or_else(Vec::new, |before| before.forwards.clone()),
             pins,
-            abi: None,
+            abi: pin.cloned(),
             unchecked: None,
             runtime: self.platform.runtime,
             applied: false,
@@ -459,7 +466,11 @@ impl Node {
 
     /// What the VM needs and this host does not have.
     pub fn cannot_run(&self, definition: &Definition) -> Rejections {
-        self.platform.offer.refuse(&definition.needs())
+        let needs = definition.needs();
+        match self.platform.select(&needs, definition.abi.as_ref()) {
+            Ok(offer) => offer.refuse(&needs),
+            Err(rejected) => rejected,
+        }
     }
 
     /// Whether the backend can run this on this host, and which virtual hardware the guest will see.
@@ -471,9 +482,13 @@ impl Node {
         definition: &Definition,
         before: Option<&AbiPin>,
     ) -> Result<AbiPin, Problem> {
-        self.cannot_run(definition).into_result()?;
         let spec = definition.resolve(vm, name, self)?;
-        let (_, pin) = self.platform.launch(&spec, for_host(&definition.spec))?;
+        let (_, pin) = self.platform.launch(
+            &definition.needs(),
+            definition.abi.as_ref(),
+            &spec,
+            for_host(&definition.spec),
+        )?;
         let platform = |pin: &AbiPin| (pin.backend.clone(), pin.machine.clone(), pin.platform_rev);
         match before {
             Some(before) if platform(before) != platform(&pin) => Err(abi_changed(before, &pin)),
@@ -504,7 +519,12 @@ impl Node {
 
         let definition = &row.definition;
         let spec = definition.resolve(vm, &row.name, self)?;
-        let (launch, pin) = self.platform.launch(&spec, for_host(row.spec()))?;
+        let (launch, pin) = self.platform.launch(
+            &definition.needs(),
+            definition.abi.as_ref(),
+            &spec,
+            for_host(row.spec()),
+        )?;
         if let Some(before) = definition.abi.as_ref().filter(|before| **before != pin) {
             return Err(abi_changed(before, &pin));
         }

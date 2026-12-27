@@ -90,9 +90,11 @@ impl Node {
             }
             let graceful = patience(row, &options, node.deps.clock.now());
             match (verb, &unit) {
-                (PowerVerb::Reset, Some(unit)) => node.check_cap(unit, Cap::Reset)?,
+                (PowerVerb::Reset, Some(unit)) => {
+                    node.check_cap(unit, &row.definition, Cap::Reset)?
+                }
                 (PowerVerb::Stop | PowerVerb::Restart, Some(unit)) if !is_system => {
-                    node.check_graceful(unit, graceful)?;
+                    node.check_graceful(unit, &row.definition, graceful)?;
                 }
                 _ => {}
             }
@@ -193,7 +195,7 @@ impl Node {
                 check_temporary(row, is_itself)?;
                 let graceful = graceful(row);
                 if let Some(unit) = unit.filter(|_| !is_system) {
-                    node.check_graceful(&unit, graceful)?;
+                    node.check_graceful(&unit, &row.definition, graceful)?;
                 }
                 Ok(Change::from(deletion(row, graceful)))
             })
