@@ -2563,10 +2563,19 @@
         "type": "object"
       },
       "FirmwareKind": {
-        "enum": [
-          "uefi"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "uefi"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "linux",
+            "description": "Boot the node's Linux kernel and initramfs directly.",
+            "type": "string"
+          }
+        ]
       },
       "FirmwareSpec": {
         "additionalProperties": false,

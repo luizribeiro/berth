@@ -96,10 +96,12 @@ impl CompleteSpec {
             };
             add_disk(&mut needs, name.as_str(), boot_order.is_some(), is_overlay);
         }
-        if starts_from_image(disks) {
-            needs.wish(Cap::PersistentNvram, "firmware.kind");
-        } else {
-            needs.ask(Cap::PersistentNvram, "firmware.kind");
+        if *kind == FirmwareKind::Uefi {
+            if starts_from_image(disks) {
+                needs.wish(Cap::PersistentNvram, "firmware.kind");
+            } else {
+                needs.ask(Cap::PersistentNvram, "firmware.kind");
+            }
         }
         for (name, nic) in self.nics() {
             let NicSpec {
@@ -166,7 +168,9 @@ impl ResolvedVmSpec {
         });
         // Whether it is more than that follows from where the disks come from, which nobody sees here
         // any more. `has` knows it.
-        needs.wish(Cap::PersistentNvram, "firmware.kind");
+        if *firmware == FirmwareKind::Uefi {
+            needs.wish(Cap::PersistentNvram, "firmware.kind");
+        }
         for disk in disks {
             let ResolvedDisk {
                 slot,
@@ -222,6 +226,7 @@ fn hardware(hardware: &Hardware<'_>) -> Needs {
     };
     match hardware.firmware {
         FirmwareKind::Uefi => needs.ask(Cap::BootUefi, "firmware.kind"),
+        FirmwareKind::Linux => needs.ask(Cap::DirectKernel, "firmware.kind"),
     }
     // A guest that never had one does well without: its system makes up a machine ID, and binds nothing
     // to what is not there. It must only never lose it.
@@ -309,6 +314,26 @@ mod tests {
 
     fn needs(spec: Value) -> Needs {
         CompleteSpec::built_in(serde_json::from_value(spec).unwrap()).needs()
+    }
+
+    #[test]
+    fn direct_linux_boot_needs_neither_firmware_nor_variable_storage() {
+        let spec = json!({ "firmware": { "kind": "linux" } });
+        let direct = needs(spec.clone());
+        assert_eq!(direct.caps[&Cap::DirectKernel], "firmware.kind");
+        for cap in [Cap::BootUefi, Cap::PersistentNvram] {
+            assert!(!direct.caps.contains_key(&cap));
+            assert!(!direct.wishes.contains_key(&cap));
+        }
+        let mut spec: VmSpec = serde_json::from_value(spec).unwrap();
+        spec.cloud_init = Some(Default::default());
+        spec.nics = serde_json::from_value(json!({
+            "lan": { "forwards": { "ssh": { "guestPort": 22 } } }
+        }))
+        .unwrap();
+        let errors = crate::validate(&spec).unwrap_err();
+        assert!(errors.iter().any(|error| error.path == "cloudInit"));
+        assert!(errors.iter().any(|error| error.path == "nics.lan.forwards"));
     }
 
     #[test]

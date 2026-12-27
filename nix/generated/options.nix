@@ -630,12 +630,16 @@ let
         };
       };
     };
-    FirmwareKind = enum [ "uefi" ];
+    FirmwareKind = enum [
+      "uefi"
+      "linux"
+    ];
     FirmwareSpec = submodule {
       options = {
         kind = mkOption {
           type = types.FirmwareKind;
           default = "uefi";
+          description = "- `linux`: Boot the node's Linux kernel and initramfs directly.";
         };
         secureBoot = mkOption {
           type = bool;

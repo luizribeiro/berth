@@ -193,10 +193,25 @@ fn hardware(spec: &VmSpec, issues: &mut Issues) {
             format!("must be {} to {}", MIN_MEMORY.0, MAX_MEMORY.0),
         );
     }
-    let FirmwareSpec {
-        kind: _,
-        secure_boot,
-    } = spec.firmware;
+    let FirmwareSpec { kind, secure_boot } = spec.firmware;
+    if kind == crate::FirmwareKind::Linux {
+        if spec.cloud_init.is_some() {
+            issues.add(
+                "cloudInit",
+                code::UNSUPPORTED,
+                "direct Linux boot does not support a cloud-init seed",
+            );
+        }
+        for (name, nic) in spec.nics.iter().flatten() {
+            if !nic.forwards.is_empty() {
+                issues.add(
+                    format!("nics.{name}.forwards"),
+                    code::UNSUPPORTED,
+                    "direct Linux boot does not support port forwarding",
+                );
+            }
+        }
+    }
     if secure_boot {
         issues.add(
             "firmware.secureBoot",

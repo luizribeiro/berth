@@ -199,6 +199,8 @@ pub struct FirmwareSpec {
 pub enum FirmwareKind {
     #[default]
     Uefi,
+    /// Boot the node's Linux kernel and initramfs directly.
+    Linux,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
