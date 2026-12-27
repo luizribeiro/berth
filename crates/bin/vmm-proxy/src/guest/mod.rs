@@ -20,7 +20,7 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{UnixStream, unix::OwnedReadHalf},
     sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch},
-    time::timeout,
+    time::{Instant, sleep_until, timeout},
 };
 
 use self::{
@@ -42,7 +42,7 @@ const MAX_STRANGERS: usize = 64;
 const READ_TIME: Duration = Duration::from_secs(15);
 /// How long the guest may leave a piece of the answer unread.
 const WRITE_TIME: Duration = Duration::from_secs(60);
-/// For the guest to read a refusal while it is still sending.
+/// For the final answer when the guest is still sending.
 const FAREWELL: Duration = Duration::from_secs(2);
 const CHUNK: usize = 16 << 10;
 /// berthd's own limit is far below this.
@@ -369,12 +369,25 @@ async fn splice(guest: &mut UnixStream, berthd: UnixStream, early: &[u8]) -> Res
     let input = async {
         let mut checked = Vec::new();
         let mut bytes = early.to_vec();
+        let mut deadline = None;
         loop {
             filter.filter(&bytes, &mut checked).map_err(|_| End::Gone)?;
-            to_berthd.write_all(&checked).await?;
+            // A fast exec can leave its exit status and close frame queued while
+            // the guest's stdin EOF already encounters a broken pipe.
+            if deadline.is_none() && to_berthd.write_all(&checked).await.is_err() {
+                deadline = Some(Instant::now() + FAREWELL);
+            }
             checked.clear();
             bytes.resize(CHUNK, 0);
-            let count = from_guest.read(&mut bytes).await?;
+            let read = from_guest.read(&mut bytes);
+            let count = match deadline {
+                None => read.await?,
+                Some(end) => tokio::select! {
+                    biased;
+                    () = sleep_until(end) => return Err(End::Gone),
+                    count = read => count?,
+                },
+            };
             if count == 0 {
                 return Err(End::Gone);
             }
@@ -401,4 +414,93 @@ async fn read_answer(berthd: &mut OwnedReadHalf) -> Result<Vec<u8>, End> {
 
 fn is_upgrade(answer: &[u8]) -> bool {
     answer.starts_with(b"HTTP/1.1 101 ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use berth_transport::ApiStream;
+    use berth_types::{StreamChannel, StreamControl};
+    use tokio::task::JoinHandle;
+
+    async fn closed_input() -> (UnixStream, UnixStream, JoinHandle<bool>) {
+        let (mut client, mut guest) = UnixStream::pair().unwrap();
+        let (mut berthd, mut server) = UnixStream::pair().unwrap();
+        // A fast command can finish before the first input frame reaches berthd.
+        // Force the same broken pipe while keeping its answer under test control.
+        berthd.shutdown().await.unwrap();
+        let relay = tokio::spawn(async move { splice(&mut guest, berthd, &[]).await.is_ok() });
+        let head = b"HTTP/1.1 101 Switching Protocols\r\n\r\n";
+        server.write_all(head).await.unwrap();
+        let mut reply = vec![0; head.len()];
+        client.read_exact(&mut reply).await.unwrap();
+        assert_eq!(reply, head);
+        (client, server, relay)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_late_stdin_eof_does_not_discard_the_exit_status() {
+        let (client, server, mut relay) = closed_input().await;
+        let mut caller = ApiStream::client(Box::new(client)).await;
+        let eof = serde_json::to_vec(&StreamControl::StdinEof).unwrap();
+        caller
+            .send(StreamChannel::Control, eof.into())
+            .await
+            .unwrap();
+        assert!(
+            timeout(Duration::from_millis(10), &mut relay)
+                .await
+                .is_err(),
+            "relay discarded the reply"
+        );
+
+        let mut response = ApiStream::server(Box::new(server)).await;
+        let exit = StreamControl::Exited {
+            code: Some(0),
+            signal: None,
+        };
+        let data = serde_json::to_vec(&exit).unwrap();
+        response
+            .send(StreamChannel::Control, data.into())
+            .await
+            .unwrap();
+        response.close().await.unwrap();
+        let (channel, bytes) = caller.recv().await.unwrap().unwrap();
+        assert_eq!(channel, StreamChannel::Control);
+        assert_eq!(
+            serde_json::from_slice::<StreamControl>(&bytes).unwrap(),
+            exit
+        );
+        assert_eq!(caller.recv().await.unwrap(), None);
+        assert!(relay.await.unwrap());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn late_input_cannot_keep_the_stream_open() {
+        let (mut client, _server, mut relay) = closed_input().await;
+        let ping = b"\x89\x80\x00\x00\x00\x00";
+        client.write_all(ping).await.unwrap();
+        assert!(timeout(FAREWELL / 2, &mut relay).await.is_err());
+        client.write_all(ping).await.unwrap();
+        assert!(!timeout(FAREWELL * 3 / 4, relay).await.unwrap().unwrap());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn malformed_frames_and_disconnects_still_end_the_reply_at_once() {
+        for disconnect in [false, true] {
+            let (mut client, _server, mut relay) = closed_input().await;
+            client.write_all(b"\x89\x80\x00\x00\x00\x00").await.unwrap();
+            assert!(
+                timeout(Duration::from_millis(10), &mut relay)
+                    .await
+                    .is_err()
+            );
+            if disconnect {
+                drop(client);
+            } else {
+                client.write_all(b"\x89\x00").await.unwrap();
+            }
+            assert!(!timeout(FAREWELL / 2, relay).await.unwrap().unwrap());
+        }
+    }
 }
