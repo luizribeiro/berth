@@ -1,13 +1,14 @@
 use std::{
     collections::BTreeMap,
     ffi::OsString,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
 use berth_privd_proto::{HostMode, PoolId, SocketFile};
 use berth_types::{Generation, InstanceName, RuntimeId, Sha256, VmId, VolumeId};
 
-use crate::HostError;
+use crate::{HostError, error::Context as _};
 
 pub const MODE_VAR: &str = "BERTH_MODE";
 pub const INSTANCE_VAR: &str = "BERTH_INSTANCE";
@@ -213,6 +214,36 @@ impl Paths {
 
     pub fn requires_node_config(&self) -> bool {
         self.explicit_config.is_some()
+    }
+
+    pub(crate) fn check_user_directories(&self) -> Result<(), HostError> {
+        // A runtime cleanup must never reach persistent data. Either the XDG home
+        // or a component below it can be an alias on a case-insensitive filesystem.
+        fn resolve(instance: &Path) -> Result<[PathBuf; 2], HostError> {
+            let home = instance
+                .ancestors()
+                .nth(2)
+                .ok_or_else(|| HostError::Invalid("missing XDG home".into()))?;
+            let real = |path: &Path| path.canonicalize().context("finding", path.display());
+            Ok([real(home)?, real(instance)?])
+        }
+        fn id(path: &Path) -> Result<(u64, u64), HostError> {
+            let info = path.metadata().context("reading", path.display())?;
+            Ok((info.dev(), info.ino()))
+        }
+        let state = resolve(self.state())?;
+        let runtime = resolve(self.runtime())?;
+        for (tree, other) in [(&state, &runtime), (&runtime, &state)] {
+            let roots = [id(&other[0])?, id(&other[1])?];
+            for path in tree.iter().flat_map(|path| path.ancestors()) {
+                if roots.contains(&id(path)?) {
+                    return Err(HostError::Invalid(format!(
+                        "use separate, non-overlapping {STATE_VAR} and {RUNTIME_VAR} directories"
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn state(&self) -> &Path {
@@ -492,6 +523,52 @@ mod tests {
             vars.insert(CONFIG_VAR.into(), invalid.into());
             assert!(Paths::new(HostMode::User, None, &vars).is_err());
         }
+    }
+
+    fn user_paths(root: &Path, state: &str, runtime: &str, managed: bool) -> Paths {
+        let mut vars = env(&[(STATE_VAR, state), (RUNTIME_VAR, runtime)]);
+        if managed {
+            vars.insert(CONFIG_VAR.into(), "/node.toml".into());
+        }
+        Paths::new(HostMode::User, None, &vars).unwrap().under(root)
+    }
+
+    #[test]
+    fn managed_state_and_runtime_cannot_overlap_even_through_aliases() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let state = root.join("state/berth/default");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o750)).unwrap();
+        symlink("state", root.join("alias")).unwrap();
+        std::fs::create_dir(root.join("runtime")).unwrap();
+        symlink("../state/berth", root.join("runtime/berth")).unwrap();
+        for (a, b) in [
+            ("/state", "/state"),
+            ("/state", "/alias"),
+            ("/state", "/alias/run"),
+            ("/alias/run", "/state"),
+            ("/state", "/runtime"),
+        ] {
+            let paths = user_paths(root, a, b, true);
+            let error = crate::prepare_user(&paths).unwrap_err();
+            assert!(error.to_string().contains("non-overlapping"), "{error}");
+            assert_eq!(state.metadata().unwrap().mode() & 0o777, 0o750);
+            assert!(!paths.daemon().exists());
+        }
+        let separate = user_paths(root, "/state", "/run", true);
+        crate::prepare_user(&separate).unwrap();
+        assert!(separate.daemon().is_dir());
+    }
+
+    #[test]
+    fn an_unmanaged_user_can_keep_a_shared_xdg_home() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = user_paths(temp.path(), "/home", "/home", false);
+        crate::prepare_user(&paths).unwrap();
+        assert!(paths.daemon().is_dir());
     }
 
     #[test]
