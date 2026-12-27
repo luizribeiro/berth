@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+export LC_ALL=C
+
+if (( $# != 3 )); then
+    echo "usage: macos/cloud-init/build OUTPUT ALPINE_INPUTS APK_DIRECTORY|--fetch" >&2
+    exit 2
+fi
+here=$(cd "$(dirname "$0")" && pwd)
+output=$(realpath -s -m -- "$1")
+inputs=$(realpath -e -- "$2")
+packages=$3
+if [[ $packages != --fetch ]]; then
+    packages=$(realpath -e -- "$packages")
+fi
+if [[ -e $output || -L $output ]]; then
+    echo "Refusing to overwrite $output" >&2
+    exit 1
+fi
+work=$(mktemp -d "$(dirname -- "$output")/.nocloud.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+mkdir inputs root
+cp "$inputs"/{alpine-minirootfs-3.25.1-aarch64.tar.gz,vmlinuz-virt,modloop-virt,systemd-bootaa64.efi} inputs/
+"$here/../../scripts/make-arm-fixture" alpine.raw inputs
+
+tar -xpf inputs/alpine-minirootfs-3.25.1-aarch64.tar.gz -C root
+mkdir root/pkgs
+url=https://dl-cdn.alpinelinux.org/alpine/v3.25
+while read -r digest repo file; do
+    if [[ $packages == --fetch ]]; then
+        curl -q --fail --silent --show-error --max-time 90 "$url/$repo/aarch64/$file" -o "root/pkgs/$file"
+    else
+        cp "$packages/$file" root/pkgs/
+    fi
+    echo "$digest  root/pkgs/$file" >>checksums
+done <"$here/packages"
+sha256sum -c --quiet checksums
+for ko in drivers/cdrom/cdrom fs/nls/{nls_iso8859-1,nls_utf8} fs/isofs/isofs; do
+    unsquashfs -cat inputs/modloop-virt "modules/7.3.9-0-virt/kernel/$ko.ko" >"root/${ko##*/}.ko"
+done
+cp "$here/guest-init" root/sbin/berth-test
+chmod 755 root/sbin/berth-test
+tar --owner=0 --group=0 -cf root.tar -C root .
+# The shared fixture boots the ext4 partition at MiB 97 and invokes /sbin/berth-test.
+truncate -s 128M root.ext4
+mkfs.ext4 -q -F -L BERTHROOT -d root.tar root.ext4
+dd if=root.ext4 of=alpine.raw bs=1048576 seek=97 conv=notrunc status=none
+ln -T -- alpine.raw "$output"

@@ -1,0 +1,60 @@
+#!/bin/sh
+set -eu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export PYTHONDONTWRITEBYTECODE=1
+exec >/dev/hvc0 2>&1
+
+finish() {
+    code=$?
+    if [ "$code" != 0 ]; then tail -30 /var/log/cloud-init.log || true; fi
+    sync
+    echo "GUEST_END=$code"
+    sleep .3
+    poweroff -f
+}
+trap finish EXIT
+
+test -d /sys/firmware/efi
+test "$(ls /sys/class/net)" = lo
+test "$(cat /sys/block/vdb/serial)" = berth-seed
+test "$(cat /sys/block/vdb/ro)" = 1
+echo "ALPINE=$(cat /etc/alpine-release) ARCH=$(uname -m) NETWORK=lo SEED=berth-seed READONLY=1"
+for module in cdrom nls_iso8859-1 nls_utf8 isofs; do insmod "/$module.ko"; done
+mount -t tmpfs tmpfs /run
+mount -t tmpfs tmpfs /tmp
+mkdir -p /dev/pts
+mount -t devpts devpts /dev/pts
+if ! test -x /usr/bin/cloud-init; then
+    : > /etc/apk/repositories
+    apk add --no-network --no-progress /pkgs/*.apk >/tmp/apk.log 2>&1 || {
+        tail -35 /tmp/apk.log
+        exit 1
+    }
+fi
+# PID 1 must restore the hostname across boots because cloud-init sets it once per instance.
+if test -s /etc/hostname; then hostname -F /etc/hostname; fi
+if test -e /var/tmp/berth-check; then
+    echo "PREVIOUS_DATA=$(cat /var/tmp/berth-check)"
+else
+    echo PREVIOUS_DATA=fresh
+fi
+test "$(blkid -s LABEL -o value /dev/vdb)" = cidata
+cloud-init --version
+cat >/etc/cloud/cloud.cfg.d/99-offline.cfg <<'CLOUD'
+datasource_list: [NoCloud]
+network:
+  config: disabled
+cloud_init_modules: [write_files, set_hostname, update_hostname]
+cloud_config_modules: [runcmd]
+cloud_final_modules: [scripts_user, final_message]
+CLOUD
+mkdir -p /run/udev
+udevd --daemon
+udevadm trigger --subsystem-match=block
+udevadm settle
+cloud-init init --local
+cloud-init init
+cloud-init modules --mode config
+cloud-init modules --mode final
+cloud-init status --long
+echo "NOCLOUD=$(cloud-id) ID=$(cat /var/lib/cloud/data/instance-id) HOSTNAME=$(hostname) DATA=$(cat /var/tmp/berth-check)"
