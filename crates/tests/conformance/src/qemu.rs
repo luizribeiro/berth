@@ -114,7 +114,7 @@ impl QemuBench {
         host.ask(CoreRequest::AllocateUid { vm })?;
 
         // The guest has to know where its devices are, and the image does not move them.
-        let offer = QemuLower::declared(&facts).offer(&facts);
+        let offer = QemuLower::offer(&facts);
         let resolve = |image| shape.resolve(vm, image, &offer);
         let abi = lower(&resolve(Sha256::of(b"")), &facts)?.abi;
         let bridge = address(&abi, "port-2")?;

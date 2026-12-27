@@ -14,8 +14,7 @@ use roost_backend_qemu::QemuHvfLower as QemuLower;
 use roost_backend_qemu::QemuLower;
 use roost_backend_vz::VzLower;
 use roost_caps::{
-    BackendId, Cap, CpuFacts, CpuLabel, HostFacts, Need, Needs, Offer, PlatformFacts, Rejections,
-    best_offer,
+    BackendId, Cap, CpuLabel, HostFacts, Need, Needs, Offer, PlatformFacts, Rejections, best_offer,
 };
 use roost_fleet_core::{Capacity, Machine};
 use roost_lower::{LaunchContext, Lower, LowerInput, Probe};
@@ -138,10 +137,8 @@ impl Engine {
     where
         L::Facts: Send + Sync,
     {
-        let mut offer = L::declared(&facts).offer(&facts);
-        offer.accelerator = L::ACCELERATOR.map(str::to_owned);
         Self {
-            offer,
+            offer: L::offer(&facts),
             launches: Some(Box::new(On::<L>(facts))),
             memory_max: L::memory_max,
         }
@@ -317,21 +314,7 @@ impl Platform {
         let HostReply::Facts(raw) = ask(deps, CoreRequest::Facts).await? else {
             return Err(unexpected());
         };
-        let host = HostFacts {
-            arch: raw.arch,
-            kernel: raw.kernel,
-            kvm: raw.kvm,
-            virtual_machine: raw.virtual_machine,
-            nesting: raw.nesting,
-            weighs_cpus: raw.weighs_cpus,
-            cpu: CpuFacts {
-                vendor: raw.cpu_vendor,
-                name: raw.cpu_name,
-                features: raw.cpu_features,
-                threads: raw.cpu_threads,
-            },
-            memory: raw.memory,
-        };
+        let host = roost_lower::host_facts(&raw);
         if deps.backends.is_empty()
             || (deps.backends.len() > 1 && deps.backends.contains(&Backend::Fake))
         {

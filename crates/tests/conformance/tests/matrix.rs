@@ -18,7 +18,8 @@ const ARM: &str = include_str!("../../../backends/qemu/tests/data/probe-virt-11.
 
 #[track_caller]
 fn contract<L: Lower>(facts: &PlatformFacts<L::Facts>, devices: Devices) -> Offer {
-    let offer = L::declared(facts).offer(facts);
+    let offer = L::offer(facts);
+    assert_eq!(offer.accelerator.as_deref(), L::ACCELERATOR);
     assert!(offer.blocked.is_empty(), "{:?}", offer.blocked);
     assert!(!offer.caps.contains(&Cap::DiskMaterialize));
     for &cap in Cap::ALL {

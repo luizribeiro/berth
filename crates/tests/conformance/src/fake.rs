@@ -85,7 +85,7 @@ impl Bench for FakeBench {
     fn new(shape: &Shape) -> anyhow::Result<Self> {
         let vm = VmId::new(UnixMillis(1), [1; 10]);
         let facts = Self::facts()?;
-        let offer = FakeLower::declared(&facts).offer(&facts);
+        let offer = FakeLower::offer(&facts);
         let spec = shape.resolve(vm, Sha256::of(b"guest"), &offer);
         let input = LowerInput {
             spec: &spec,

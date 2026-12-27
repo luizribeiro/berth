@@ -319,7 +319,7 @@ pub fn report<B: Bench>() -> anyhow::Result<CapReport> {
 
 pub fn offer<B: Bench>() -> anyhow::Result<Offer> {
     let facts = B::facts()?;
-    Ok(LowerOf::<B>::declared(&facts).offer(&facts))
+    Ok(LowerOf::<B>::offer(&facts))
 }
 
 pub trait Bench: Sized + 'static {

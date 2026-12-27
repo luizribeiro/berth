@@ -7,7 +7,7 @@ pub mod props;
 
 use std::fmt::{self, Debug};
 
-use roost_caps::{CapReport, HostFacts, PlatformFacts, Rejections};
+use roost_caps::{CapReport, CpuFacts, HostFacts, Offer, PlatformFacts, Rejections};
 pub use roost_privd_proto::{
     Arg, BundleProgram, HostForward, LaunchProcess, LaunchResource, LaunchResourceKind, NetProcess,
     ProcessRole, RenderedLaunch, SidecarRole, SlotName, SocketFile,
@@ -21,6 +21,24 @@ pub use plan::{
     ControlPlan, LaunchContext, LaunchPlan, NativePlan, RuntimeView, StopHints, VmmLimits,
     native_plan,
 };
+
+pub fn host_facts(raw: &roost_privd_proto::HostFactsRaw) -> HostFacts {
+    HostFacts {
+        arch: raw.arch,
+        kernel: raw.kernel.clone(),
+        kvm: raw.kvm,
+        virtual_machine: raw.virtual_machine,
+        nesting: raw.nesting,
+        weighs_cpus: raw.weighs_cpus,
+        cpu: CpuFacts {
+            vendor: raw.cpu_vendor.clone(),
+            name: raw.cpu_name.clone(),
+            features: raw.cpu_features.clone(),
+            threads: raw.cpu_threads,
+        },
+        memory: raw.memory,
+    }
+}
 
 /// How to ask a VMM what it can do on this host. It runs without privileges, ends by itself, and its
 /// standard output is for [`Lower::interpret`].
@@ -45,6 +63,12 @@ pub trait Lower: 'static {
     /// Turns the host's facts and the output of [`Self::PROBE`] into typed facts.
     fn interpret(host: &HostFacts, probe: &[u8]) -> Result<PlatformFacts<Self::Facts>, ReadError>;
     fn declared(facts: &PlatformFacts<Self::Facts>) -> CapReport;
+    fn offer(facts: &PlatformFacts<Self::Facts>) -> Offer {
+        let mut offer = Self::declared(facts).offer(facts);
+        offer.accelerator = Self::ACCELERATOR.map(str::to_owned);
+        offer
+    }
+
     /// The plan has to make the VMM fail on a host that cannot keep what the VM was promised. When the
     /// host boots, systemd starts the VM from it again, and nobody asks before.
     fn lower(input: &LowerInput<'_, Self::Facts>) -> Result<LaunchPlan<Self::Native>, Rejections>;

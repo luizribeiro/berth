@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::{Context, anyhow, bail, ensure};
 use roost_backend_qemu::{QemuFacts, QemuLower};
-use roost_caps::{CpuFacts, HostFacts, PlatformFacts};
+use roost_caps::PlatformFacts;
 use roost_hostfx::{Bundle, Executor, MemoryUnits, Paths, prepare_user};
 use roost_lower::Lower;
 use roost_privd_proto::{
@@ -112,21 +112,7 @@ impl Host {
                 || probe
             }),
         };
-        let host = HostFacts {
-            arch: raw.arch,
-            kernel: raw.kernel,
-            kvm: raw.kvm,
-            virtual_machine: raw.virtual_machine,
-            nesting: raw.nesting,
-            weighs_cpus: raw.weighs_cpus,
-            cpu: CpuFacts {
-                vendor: raw.cpu_vendor,
-                name: raw.cpu_name,
-                features: raw.cpu_features,
-                threads: raw.cpu_threads,
-            },
-            memory: raw.memory,
-        };
+        let host = roost_lower::host_facts(&raw);
         Ok(QemuLower::interpret(&host, probe)?)
     }
 
