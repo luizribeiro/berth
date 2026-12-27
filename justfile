@@ -47,6 +47,10 @@ fast *args:
     fi
     exec {{ build_slot }} cargo nextest run --workspace "$@"
 
+[doc("Test the Mac guest harness on any host without starting launchd jobs")]
+test-macos-helpers:
+    python3 -B scripts/macos/test-helpers
+
 lint:
     {{ build_slot }} cargo clippy --workspace --all-targets -- --deny warnings
 

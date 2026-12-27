@@ -39,6 +39,7 @@
           bacon
           just
           jq
+          python3
         ])
         ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin pkgs.flock
         ++ lib.optionals isLinux [
