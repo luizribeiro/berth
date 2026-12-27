@@ -3,7 +3,7 @@ title: Connections
 description: Choose a local instance or a fleet context, log in with a registered key and set up a relay.
 ---
 
-On the [administrator's laptop](/docs/fleet/#log-in-on-a-laptop), `home` is a saved connection to the fleet. It includes the user, a reference to the signing key and ways to reach the nodes. Local clients can also talk to a daemon on the same machine through a Unix socket.
+The `home` context on [your laptop](/docs/fleet/#log-in-on-a-laptop) records your user, a reference to your signing key and how to reach the nodes. On a host, you can also connect to its local daemon over a Unix socket.
 
 ## Switch destinations
 
@@ -17,9 +17,9 @@ berth whoami
 berth fleet status
 ```
 
-The star in `context list` marks the current context. To switch to another saved fleet, run `berth context use` with its name. Switch back to `home` for these guides.
+The star marks the current context. Run `berth context use NAME` to switch fleets. Keep `home` for these guides.
 
-On **attic**, which has both a local instance and a fleet login, try each for a single command. Compare the identities in the replies.
+On `attic`, compare the identities you get through the local socket and through your fleet login.
 
 ```sh
 berth --instance default whoami
@@ -36,9 +36,11 @@ An explicit choice overrides the environment. Without one, the CLI uses the firs
 
 ## Log in with a registered key
 
-Skip this step on an enrolled laptop. A **fleet address** identifies the fleet and contains a node's identity and contact details. It grants no permissions. If a node moves, get a fresh address from a trusted administrator or the node's console.
+Skip this step on the laptop you already enrolled. Roost saves one context per fleet on each device.
 
-An administrator can print an address for `attic` with `berth --context home --via attic fleet address`. On a computer with no login for that fleet, use this method only if the fleet already has your device's public key. Replace `ADDRESS` with the complete output, `alice` with the registered user and `device.pem` with the matching private key file.
+If the fleet already has this device's public key, you can log in with its matching private key and a fleet address. The address identifies the fleet and tells the CLI how to reach one node. It grants no permissions.
+
+Ask a trusted administrator for the output of `berth --context home --via attic fleet address`. Get a fresh address if the node moves. Substitute the full output for `ADDRESS` and use your registered user and key file.
 
 ```sh
 berth login --at ADDRESS --user alice --device-key device.pem --name home
@@ -49,15 +51,15 @@ Login stores a copy of the private key. For a new device, [use a device invite](
 
 ## Set up a relay
 
-Skip this section if direct UDP connections work. A **relay** carries encrypted traffic when a device or node can't reach its peer directly. It can see which endpoints communicate and delay traffic. It gets no permission to manage guests.
+If direct UDP connections fail, a relay can carry the encrypted traffic. It can see which endpoints communicate and delay traffic, but has no permission to manage guests.
 
-The **listener** accepts connections on a machine. The **fleet listing** tells clients where to connect. You'll set up both on the example fleet from the administrator's laptop. Keep direct access while testing.
+Start a listener on `attic` and advertise its URL to the fleet. Keep direct access while testing from your laptop.
 
 ### Start the listener
 
-Run `berth fleet relay list` and `berth node settings attic` first. This example assumes no existing relay. Arrange a DNS name that resolves to `attic` and allow the laptop and both nodes to reach TCP port 8443. Put a trusted TLS certificate chain for that name and its private key on **attic**, readable by the relay process. Use absolute paths and keep the key private.
+Check `berth fleet relay list` and `berth node settings attic` for existing relays before adding one. Point a DNS name at `attic` and allow the laptop and both nodes to reach TCP port 8443. On `attic`, give the relay process read access to a trusted TLS certificate chain for that name and its private key.
 
-On the **laptop**, use the JSON tool `jq` in a fresh working directory. Replace the bind address with the address of `attic`, and substitute your URL and file paths. The `--file` option replaces all node settings, so start with the current `spec` and change only `relay`. Avoid concurrent edits.
+On the laptop, use `jq` in a fresh directory. Substitute the address of `attic`, your URL and absolute paths on the host. `--file` replaces all node settings, so edit only `relay` in the latest `spec` and avoid concurrent changes.
 
 ```sh
 berth node settings attic -o json | jq '.spec | .relay = {
@@ -89,7 +91,7 @@ berth fleet status
 berth --relay-only node list
 ```
 
-With this single relay, a successful list confirms the laptop reached an entry node through `main`. The `PATH` column describes how that entry node reaches its peers.
+If `main` is the only relay, a successful list confirms the laptop reached a node through it. `PATH` shows how that node reaches its peers.
 
 ### Retire a relay
 
@@ -110,6 +112,4 @@ Check that `main` is gone, the relay setting is clear and both nodes still answe
 
 ## Leave a fleet on this computer
 
-Keep `home` for the remaining guides. When finished, `berth logout home` deletes the local context and its managed device key. Separate key files, including the original file supplied at login, survive. Use `berth logout home --revoke` to have the fleet reject that key as well. For a missing computer, [revoke from another device](/docs/recovery/#withdraw-access).
-
-Next, [follow a request through the fleet](/docs/architecture/).
+Keep `home` for now. `berth logout home` deletes the local context and its managed device key. Separate key files survive, including any original you supplied at login. Add `--revoke` to have the fleet reject the key too. For a missing computer, [revoke from another device](/docs/recovery/#withdraw-access).

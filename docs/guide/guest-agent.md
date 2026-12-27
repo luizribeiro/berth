@@ -3,7 +3,7 @@ title: The guest agent
 description: Run commands and reach services without forwarding ports, and decide what to install on an existing system disk.
 ---
 
-`berth-agent` runs as root inside a guest. It talks directly to the host over a virtual socket (**vsock**), a channel separate from the network, so you can use it while the guest network is down.
+With `berth-agent` running inside the guest, you can run commands, update SSH keys and reach services even on a VM created with `--network none`. The agent runs as root and talks to the host over vsock.
 
 ## Check whether it's ready
 
@@ -14,18 +14,14 @@ berth vm show web
 berth vm exec web -- uname -a
 ```
 
-With a supported image, a new VM gets a disk with the agent packages and instructions for **cloud-init**, the program that prepares a guest on first boot. It installs the package for the guest distribution without downloading it. Supported cloud-init images include Debian, Ubuntu, Fedora, AlmaLinux, Amazon Linux, openSUSE, Arch and Alpine.
-
-A virtual network card connects the guest to a network. A VM created with `--network none` has no card. The agent can still communicate with its host.
-
-A **default** supplies a value when you haven't chosen one. A **limit** restricts the choices available. For example, a project can default to installing the agent, while a fleet administrator can require it.
+On first boot, cloud-init installs the agent from a disk Roost attaches to the VM. No download is needed. Supported cloud-init images include Debian, Ubuntu, Fedora, AlmaLinux, Amazon Linux, openSUSE, Arch and Alpine.
 
 | Agent status | What to do |
 | --- | --- |
 | `ready` | Run commands, SSH in, or [connect to a service](/docs/networking/). |
 | `not there yet` | Wait for boot. Debian and Ubuntu can take two minutes with `--network none`. |
 | `none: the guest has not taken it` | Look for a line beginning with `berth:` in `berth vm console web`. Check whether the image includes cloud-init. |
-| `none: agent.install is off` | Inspect VM, project, node and fleet defaults for new VMs. |
+| `none: agent.install is off` | Check the [installation setting](#choose-what-to-install). |
 
 ## Run a command as a guest user
 
@@ -47,13 +43,13 @@ Use `berth vm set web --remove-ssh-key eva.pub` to withdraw that key. A key pres
 
 To give cloud-init your own instructions, pass `--user-data FILE` at creation. The file takes over account and login setup. You can't combine it with `--user` or `--ssh-key`. If it disables vendor data, cloud-init also skips the instructions that install the agent.
 
-Keep secrets out of this file. The `vm.credentials` permission lets a caller see stored user data. A [clone](/docs/virtual-machines/#clone-a-stopped-vm) can run first-boot instructions again, so make them safe to repeat.
+Keep secrets out of this file. Anyone with [`vm.credentials`](/docs/access/) can see stored user data. A [clone](/docs/virtual-machines/#clone-a-stopped-vm) can run first-boot instructions again, so make them safe to repeat.
 
 ## Choose what to install
 
 Pass `--agent off` to `berth vm create` to skip installation. The VM can still boot. You can use its serial console and [reach services through ports on the host](/docs/networking/#publish-a-port-on-the-node), but `vm exec` needs the agent.
 
-The installation preference comes first from the VM, then the project, node and fleet, in that order. [Check the effective settings](/docs/settings/) before changing a default. It affects future VMs. Turning off installation leaves any existing agent in place.
+Changing the default affects future VMs and leaves installed agents in place. On a shared host, [check which setting applies](/docs/settings/). Roost looks at the VM, project, node and fleet in that order.
 
 ## Booting an existing volume
 

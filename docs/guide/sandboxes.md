@@ -3,7 +3,7 @@ title: Temporary sandboxes
 description: Create a short-lived Linux VM for a build or experiment with automatic cleanup.
 ---
 
-Use a sandbox when the job matters more than the disk. Roost creates a VM, starts a timer, and deletes the VM and its new disks when time runs out.
+Run a build or try a package in a fresh VM. When the timer expires, Roost deletes the sandbox and its new disks.
 
 ## Try a ten-minute VM
 
@@ -16,7 +16,7 @@ berth vm exec scratch -- cat /etc/os-release
 berth vm show scratch
 ```
 
-Time runs from creation. Closing your terminal or finishing the command inside the VM doesn't end the sandbox. If you omit `--delete-after`, the usual lifetime is an hour. The [permissions given to a guest](/docs/grants/) can impose a shorter lifetime when it requests a sandbox.
+Time runs from creation. Closing your terminal or finishing the command inside the VM doesn't end the sandbox. If you omit `--delete-after`, the usual lifetime is an hour.
 
 ## Save the result
 

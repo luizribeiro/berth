@@ -3,13 +3,11 @@ title: Users and groups
 description: Add a teammate, check group membership, link a local account and decide how to withdraw access.
 ---
 
-A **fleet user** is an identity for managing machines. A guest account such as `me` logs in to one VM. Ana can manage that VM without having a guest account there.
-
-A **device** lets Ana sign in from a computer. A **token** is a credential that lets a program act for a user. Each can have fewer permissions than its owner.
+Give Ana a fleet account so she can manage VMs without a login inside each guest. Add her to `researchers` to share permissions with teammates.
 
 ## Add Ana to a team
 
-On your administrator laptop, use the `home` context from [Your first fleet](/docs/fleet/#choose-a-connection). Check who you are and whether the names `ana` and `researchers` are free. The `set` commands also update existing records.
+On the [administrator's laptop](/docs/fleet/#choose-a-connection), check your identity and make sure `ana` and `researchers` are free. `set` also updates existing records.
 
 ```sh
 berth --context home whoami
@@ -17,7 +15,7 @@ berth --context home access user list
 berth --context home access group list
 ```
 
-A **group** lets you give several people the same permissions. Create Ana's account and make her the first member of `researchers`.
+Create Ana's account and make her the first member of `researchers`.
 
 ```sh
 berth --context home access user set ana --display-name Ana
@@ -26,20 +24,20 @@ berth --context home access user show ana
 berth --context home access group show researchers
 ```
 
-Check that Ana appears in the group. She still needs a way to log in and permission to do something. Continue with [Roles and permissions](/docs/access/) to give her both. Keep the account and group for that lesson.
+Check that Ana appears in the group. Keep both for [Roles and permissions](/docs/access/), where you'll give Ana access to a project and invite her laptop.
 
 ## Link a Unix account
 
-This optional step is for someone who already has access to a node's local service socket. Skip it for the laptop login. A Unix account has a numeric user ID (UID) specific to that host. Check it on the node with `id -u ana` if her local login is also `ana`.
+If Ana already has access to a node's service socket, you can link her local account to her fleet identity. Check her UID on that host with `id -u ana`, substituting her Unix login.
 
-On the administrator laptop, substitute the verified node name and UID for `attic=1002`.
+On your laptop, replace `attic=1002` with the verified node and UID.
 
 ```sh
 berth --context home access user set ana --local-uid attic=1002
 berth --context home access user show ana
 ```
 
-That account can now act as Ana without a device key on this node. Local administrators retain their administrator access. Remove the mapping before anyone else gets that UID.
+That account can now act as Ana locally without a device key. Local administrators retain administrator access. Remove the mapping before reassigning the UID.
 
 ```sh
 berth --context home access user set ana --no-local-uid attic
@@ -48,7 +46,7 @@ berth --context home access user show ana
 
 ## When someone leaves
 
-Choose how much access to withdraw. These are alternatives for later.
+Keep Ana's account active for the next guide. When she leaves, choose which access to withdraw.
 
 | Goal | Action |
 | --- | --- |
@@ -61,7 +59,7 @@ After changing membership, review `berth --context home access group list` and [
 
 ### Delete the account permanently
 
-First review `berth --context home grant list` for [guest grants](/docs/grants/), which let VMs create other VMs. Deleting Ana removes the grants she authored, her direct access entries, group memberships and UID mappings. It revokes all her devices and tokens. VMs and volumes remain. A new user called `ana` would need fresh key approvals.
+Review `berth --context home grant list` for [guest grants](/docs/grants/) Ana created. Deleting her account removes those grants, direct access entries, group memberships and UID mappings, and revokes all her devices and tokens. VMs and volumes remain. A new `ana` would need fresh key approvals.
 
 ```sh
 berth --context home access user delete ana --dry-run

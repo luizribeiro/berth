@@ -3,73 +3,75 @@ title: Projects
 description: Find a VM in the right project, set a default for new VMs and check what remains before retiring a project.
 ---
 
-Your [first VM](/docs/start/) is called `web` and belongs to the **project** called `default`. A project groups VMs and **volumes**, the storage that holds disk data. You can give people access to one project. The data itself stays on the host.
+Use projects to give a team access to its own VMs and volumes across the fleet. On the [administrator's laptop](/docs/fleet/#choose-a-connection), `--context home` selects the fleet and user. `--project` selects resources within it.
 
-## Find the right web
-
-Use the shell on the host where you started `web`. The name `default` appears twice here. `--instance default` connects to your local daemon. `--project default` selects resources within it. Later, a saved [context](/docs/fleet/#choose-a-connection) can choose a remote connection.
+Check that `practice` is unused. `access project set` also updates existing projects.
 
 ```sh
-berth --instance default access project list
-berth --instance default vm show web --project default
-berth --instance default vm list --project default
-berth --instance default volume list --project default
+berth --context home access project list
 ```
-
-Leave out `--project` when looking up a VM by name and Roost looks in `default`. Leave it out of a list and you can see resources across projects. Two projects can each have a VM called `web` or a volume called `data`. Each object has its own stable ID. You can pass that ID in place of its name to select it directly.
 
 ## Give a project a default
 
-Check that `practice` is unused. The `set` command creates a project or updates an existing one. Give new VMs in this project two minutes to shut down gracefully before Roost cuts power.
+Give new VMs in `practice` two minutes to shut down gracefully before Roost cuts power.
 
 ```sh
-berth --instance default access project set practice --stop-timeout 2m
-berth --instance default access project show practice
-berth --instance default settings show --project practice
+berth --context home access project set practice --stop-timeout 2m
+berth --context home access project show practice
+berth --context home settings show --project practice --node attic
 ```
 
-Use the [Debian image](/docs/start/#get-a-debian-image) again. Create a second `web` that starts stopped (`manual`), with deletion protection off so you can discard it. Make an empty 1 GiB volume separately.
+Use [Debian on `attic`](/docs/fleet/#choose-where-a-vm-runs) to create a stopped VM with deletion protection off. Create a separate 1 GiB volume on the same host.
 
 ```sh
-berth --instance default vm create web --project practice --image debian-13 \
-  --run-strategy manual --protected off
-berth --instance default volume set data --project practice --size 1G
-berth --instance default vm show web --project practice
-berth --instance default volume list --project practice
+berth --context home --via attic vm create web --on attic --project practice \
+  --image debian-13 --run-strategy manual --protected off
+berth --context home --via attic volume set data --project practice --size 1G
 ```
 
-Look for a stop timeout of 120 seconds from `practice`. A VM can override this default. Clear it for future VMs and check the existing VM again.
+## Find the right web
+
+Two projects can each have a VM called `web` or a volume called `data`. Without `--project`, a lookup by name searches `default`, while lists span all projects you can see. Use the project name or pass the object's stable ID in place of its name.
+
+`vm list` covers the fleet. Volume commands work on the node you contact, so use `--via attic` for `data`.
 
 ```sh
-berth --instance default access project set practice --stop-timeout none
-berth --instance default vm show web --project practice
+berth --context home vm show web --project practice
+berth --context home vm list --project practice
+berth --context home --via attic volume list --project practice
 ```
 
-The second `web` keeps its timeout. Administrators can also set [limits](/docs/settings/) that apply even when you specify a value.
+Look for a stop timeout of 120 seconds from `practice`. Clear the default for future VMs and check `web` again.
+
+```sh
+berth --context home access project set practice --stop-timeout none
+berth --context home vm show web --project practice
+```
+
+`web` keeps its timeout. A new VM can override a default, but [fleet limits](/docs/settings/) still apply.
 
 ## Retire the practice project
 
-Deleting a project requires it to be empty. A **dry run** checks whether the deletion would succeed without deleting anything. Expect this one to report both a VM and a volume.
+Every node must confirm the project is empty. Expect this preview to fail and report one VM and one volume on `attic`.
 
 ```sh
-berth --instance default access project delete practice --dry-run
+berth --context home access project delete practice --dry-run
 ```
 
-Check the project on each command. **These commands delete the practice VM, its boot disk and the separate volume.** The first VM in `default` keeps running.
+Check the project on each command. **These commands delete `web`, its boot disk and `data` in `practice`.**
 
 ```sh
-berth --instance default vm delete web --project practice
-berth --instance default volume list --project practice
-berth --instance default volume delete data --project practice
-berth --instance default access project delete practice --dry-run
+berth --context home vm delete web --project practice
+berth --context home --via attic volume list --project practice
+berth --context home --via attic volume delete data --project practice
+berth --context home access project delete practice --dry-run
 ```
 
-Even a volume [kept from a deleted VM](/docs/virtual-machines/#stop-or-delete-a-vm) blocks deletion. Once the check succeeds, remove the empty project and confirm that `practice` is gone.
+Even a [retained disk](/docs/virtual-machines/#stop-or-delete-a-vm) blocks deletion. Once the preview succeeds, remove the project.
 
 ```sh
-berth --instance default access project delete practice
-berth --instance default access project list
-berth --instance default vm show web --project default
+berth --context home access project delete practice
+berth --context home access project list
 ```
 
-Reusing `practice` creates a new project with a new ID. Its old defaults and project-specific permissions are gone. Fleet limits for the name still apply. See [retiring a shared project](/docs/access/#retire-a-shared-project) for the checks across multiple hosts.
+Reusing `practice` creates a new project with a fresh ID. Its old defaults and [project permissions](/docs/access/#retire-a-shared-project) are gone. Fleet limits for the name still apply.

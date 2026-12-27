@@ -3,21 +3,19 @@ title: Guest grants
 description: Let a build VM ask the fleet for temporary workers, limit what it can create and withdraw access.
 ---
 
-A **grant** lets a guest ask the fleet to create VMs of its own. The VM making the request is the **parent**. Each new VM is a **child** with its own disk, lifetime and place on a node.
-
-For example, a build runner can start a clean Debian worker for each job. The fleet runs the workers alongside the runner. There's no need for **nested virtualization**, which lets a guest run its own virtualization software and requires the `vm.nest` privilege.
+Give a build runner permission to start one temporary Debian worker per job. The fleet runs each worker alongside the runner, with its own disk and lifetime. This works without nested virtualization or the `vm.nest` privilege.
 
 ## Prepare the runner
 
-Use an x86_64 Linux computer with the [CLI from Nix](/docs/installation/#manage-an-existing-fleet), the `home` administrator context from [Your first fleet](/docs/fleet/) and [Debian](/docs/start/#get-a-debian-image) on `attic`.
+Use an x86_64 Linux computer with the [CLI from Nix](/docs/installation/#manage-an-existing-fleet) and the [`home` context and Debian image on `attic`](/docs/fleet/#choose-where-a-vm-runs).
 
-The [guest agent](/docs/guest-agent/) lets the host run commands inside a VM. In the other direction, it provides a local connection (a socket) through which the guest can make limited requests to the host's application programming interface (API). Check that `spec.guestApi` is enabled on `attic`, as it is by default.
+The [guest agent](/docs/guest-agent/) gives the runner a local socket for limited requests to the host. Check that `spec.guestApi` is enabled on `attic`, as it is by default.
 
 ```sh
 berth --context home -o json node settings attic
 ```
 
-Create a runner and copy the Linux CLI into it. The CLI is a single executable. The second command sends just that file through the agent. Keep your device key on your own computer.
+Create the runner and copy only the Linux CLI into it. Keep your device key on your computer.
 
 ```sh
 berth --context home --via attic vm create runner --on attic --image debian-13 --disk 10G
@@ -29,7 +27,7 @@ Root and members of the guest's `berth-guest` group can use the socket. Anyone w
 
 ## Allow one worker at a time
 
-**Binding** a grant gives it to a particular VM. Bind `jobs` to `runner`, allow it to create and inspect its own workers in the default project, and limit each worker to ten minutes. The grant itself expires in an hour. Listing the two privileges with `--allow` keeps the runner from getting the full set of guest privileges.
+Bind `jobs` to `runner` for one hour. The `--allow` flags limit the runner to creating and inspecting its own workers in `default`. Each worker can live for ten minutes.
 
 ```sh
 berth --context home --via attic grant create jobs --bind runner --project default \
@@ -38,7 +36,7 @@ berth --context home --via attic grant create jobs --bind runner --project defau
   --vm-vcpus 1 --vm-memory 1G --vm-disk 10G
 ```
 
-The grant allows the named image at its current digest, the default storage pool and the parent's own node. Without `--network`, no network is allowed. Host port forwards are off unless you allow a number of loopback ports with `--host-forwards`.
+The grant pins the image by digest and restricts workers to the `default` storage pool on the runner's node. Without `--network`, workers have no network access. To allow host port forwards, set the number of loopback ports with `--host-forwards`.
 
 ## Ask for a worker from inside the runner
 
@@ -48,7 +46,7 @@ Open a shell in the guest. The CLI there finds `/run/berth-guest/api.sock` autom
 berth --context home vm exec --tty runner -- sh
 ```
 
-Inside **runner**, check your identity. The host identifies the calling VM and its current run through the socket. There's no need to sign in as a fleet user.
+Inside `runner`, check your identity. The socket identifies this VM and its current run without a fleet login.
 
 ```sh
 berth whoami
@@ -56,7 +54,7 @@ berth whoami
 
 ### Inspect what the guest can do
 
-A **quota** tells you how much of each grant the VM is using and what its limits are. If `curl` is available inside the runner, you can ask for this directly. The `/v1/self` path always refers to the calling VM. The socket carries the request even with no network card.
+If the runner has `curl`, check its grants and usage. `/v1/self` always refers to the calling VM. The socket works without a network card.
 
 ```sh
 curl --unix-socket /run/berth-guest/api.sock http://berth/v1/self
@@ -67,7 +65,7 @@ The first reply includes the VM's name, identity and expiry. The second lists gr
 
 ### Start the worker
 
-Still inside **runner**, ask for one worker and list the VMs you can see. Use `--no-wait` to return as soon as the node accepts the request. Waiting for the operation would also require `operation.read`.
+Inside `runner`, request a worker with `--no-wait`. Waiting for completion would require `operation.read`.
 
 ```sh
 berth vm create job-1 --on attic --image debian-13 --delete-after 10m \
@@ -80,7 +78,7 @@ The runner can see `job-1`. It can't see other people's VMs in the project or cr
 
 ## Check usage and withdraw access
 
-Back on **your computer**, connect through the home node with `--via attic`. Only the home node reports usage. Check the grant's usage and the VM list. Unbind the runner to end its access, then remove the grant.
+Back on your computer, check usage through `attic`. Only the home node reports it. Check for other bindings before removing a shared grant.
 
 ```sh
 berth --context home --via attic grant list
@@ -90,7 +88,7 @@ berth --context home --via attic grant unbind jobs runner
 berth --context home --via attic grant delete jobs
 ```
 
-Unbinding, expiration and deletion end access through the grant. Existing children keep their own timers. If the runner needs a different budget, create a replacement grant with those limits. Check for other bindings before retiring a shared grant. Roost deletes `job-1` ten minutes after creation. The runner keeps running.
+Unbinding, expiry and deletion end access through the grant. Existing workers keep their timers, so Roost deletes `job-1` ten minutes after creation. The runner keeps running. For a different budget, create a replacement grant.
 
 Keep `runner` for [the guest API exercise](/docs/api/#requests-from-inside-a-guest). It can still report readiness after you remove the grant. When you're finished, run `berth --context home vm set runner --protected off`, then `berth --context home vm delete runner` to delete the VM and its disk.
 

@@ -3,29 +3,27 @@ title: Your first fleet
 description: Connect two Linux hosts and control their VMs from a laptop using single-use invites.
 ---
 
-A **fleet** is a set of computers that share membership and permissions. A **node** runs VMs. A **fleet user** is a person who manages them, and a **device** lets a computer act as that user.
-
-You'll use two fresh Linux hosts named `attic` and `cellar`, and a laptop with the [CLI](/docs/installation/#manage-an-existing-fleet). Start [a user instance named `default`](/docs/installation/#run-as-your-own-user) on each host. Keep both sessions open. Your earlier single-host VMs and images stay on their original machine.
+Start a [user instance named `default`](/docs/installation/#run-as-your-own-user) on two fresh x86_64 Linux hosts named `attic` and `cellar`. If the hosts have different names, check `berth node list` on each one and substitute the names throughout. Keep both sessions open. You'll manage them from a laptop with the [CLI](/docs/installation/#manage-an-existing-fleet).
 
 ## Give each node an address
 
-For direct connections, each node needs a stable address on the local network and a free UDP port. Allow traffic to that port from the other node and the laptop through the host firewall.
+Give each host a stable LAN address and allow inbound UDP on a free port from the other host and the laptop.
 
-On **attic**, create or edit `~/.local/state/berth/default/node.toml`. Set this at the top level, replacing the example IP with the host's own address.
+On `attic`, add this top-level setting to `~/.local/state/berth/default/node.toml`, creating the file if needed. Replace `192.0.2.10` with the LAN address of `attic`.
 
 ```toml
 listen.iroh = "192.0.2.10:7845"
 ```
 
-Repeat on **cellar** with its own address. Run `berthd user up` again on each host to read the configuration. On NixOS the equivalent option is `services.berth.node.listen.iroh`.
+Repeat on `cellar` with its own address. Run `berthd user up` again on both hosts to reload the configuration. On NixOS, set `services.berth.node.listen.iroh`.
 
 ## Create the fleet on attic
 
-A fresh node starts in a fleet of its own. Claiming it makes you the first administrator, called `alice` here. The **home node**, `attic`, records membership and access rules.
+Claim `attic` as the fleet's first administrator, `alice`. As home node, `attic` records membership and permissions.
 
-Initialization creates two private keys. The **device key** stays on this computer and signs everyday requests. The **authority key** can approve new nodes and recover the fleet. On **attic**, mount protected removable storage that supports owner-only file permissions (mode `600`). Substitute an unused path on it for `/media/primary/authority.pem` throughout.
+`fleet init` creates two keys. The device key stays on `attic` to sign everyday requests. Store the authority key for adding nodes and recovering the fleet on a protected removable drive that supports mode `600`. Substitute an unused path on that drive for `/media/primary/authority.pem`.
 
-The first command talks to the local instance. It saves a **context**, a named connection with your device identity. The second command uses that connection, called `home`, to check the fleet.
+Initialize the local instance, then check the fleet through the saved `home` connection. If `berth context list` already shows `home` on `attic`, pass `--name` with an unused name to `fleet init` and use it for `--context` on that host.
 
 ```sh
 berth --instance default fleet init --user alice --authority-file /media/primary/authority.pem
@@ -36,34 +34,34 @@ Check the key paths, fleet ID and home node. Record the fleet ID and public auth
 
 ## Join cellar
 
-A node administrator can read its guests' disks and memory. Only add hosts you trust. By default, the fleet can choose a new node for VMs automatically. Add `--explicit-only` to the invite command if you want callers to request it by name.
+Only add hosts you trust. Their administrators can read guests' disks and memory. To keep `cellar` out of automatic placement, add `--explicit-only` to the invite command.
 
-An **invite** is a single-use secret. Anyone who has it can use it until it expires, after one hour by default. On **attic**, sign a node invite.
+On `attic`, sign a single-use invite. Anyone with it can join until it expires, by default in one hour.
 
 ```sh
 berth --context home fleet invite node --authority-key /media/primary/authority.pem
 ```
 
-Return the authority key to offline storage. Transfer the invite privately. On **cellar**, paste it at the prompt.
+Return the authority key to offline storage. Transfer the invite privately and paste it at the prompt on `cellar`.
 
 ```sh
 berth --instance default fleet join -
 ```
 
-Back on **attic**, check that both nodes appear online and `attic` is the home node.
+On `attic`, verify that both nodes are online and `attic` is still the home node.
 
 ```sh
 berth --context home node list
 berth --context home node show cellar
 ```
 
-Joining lets `cellar` host guests. Its local administrator needs a separate device login to manage the whole fleet.
+The administrator of `cellar` needs a separate device login to manage the fleet.
 
 ## Log in on a laptop
 
-A **device invite** enrolls another computer as a fleet user. This one gives your laptop your own administrator access. On **attic**, run `berth --context home fleet invite device` and transfer the invite privately.
+On `attic`, run `berth --context home fleet invite device` and send the invite privately to your laptop. It gives the laptop Alice's administrator access.
 
-On the **laptop**, open a [CLI shell](/docs/installation/#manage-an-existing-fleet). Paste the invite when prompted. The device name `laptop` identifies this key in the fleet. The context name `home` is local to this computer. Choose another name with `--name` if it's taken, and substitute it in later commands.
+On the laptop, open a [CLI shell](/docs/installation/#manage-an-existing-fleet) and paste the invite when prompted. The fleet knows this device as `laptop`. The context name `home` is local to this computer. If it's taken, use another `--name` here and in later commands.
 
 ```sh
 unset BERTH_INSTANCE BERTH_CONTEXT BERTH_RELAY_ONLY
@@ -75,7 +73,7 @@ Compare the fleet ID and authority key with your records from `attic`. You shoul
 
 ## Choose a connection
 
-Stay on the laptop for the fleet examples. Check the saved user and destination, make `home` current and verify that the fleet sees you as `alice`.
+On the laptop, make `home` the current context and verify that you're signed in as `alice`.
 
 ```sh
 berth context list
@@ -84,17 +82,15 @@ berth context use home
 berth whoami
 ```
 
-A context chooses a fleet and identity. A [project](/docs/projects/) selects resources within that fleet. See [Connections](/docs/connections/) to switch between the fleet and a local instance.
-
 ## Check or cancel an invite
 
-Run `berth fleet invite list` to see each ID, intended recipient, state and expiry. Check that both invites are marked `used`. If the user or role an invite depends on was deleted, its state can be `void`.
+Run `berth fleet invite list` to check recipients and expiry times. Both invites should show `used`. An invite can become `void` if its user or role is deleted.
 
-To cancel an open invite, replace `INVITE_ID` in `berth fleet invite revoke INVITE_ID` with its ID and list again. Expect `revoked`. Cancelling a used invite fails and the member keeps access. If someone else might have used it, [revoking the invite with the authority key](/docs/recovery/#withdraw-access) also removes the member who used it.
+Cancel an open invite with `berth fleet invite revoke INVITE_ID` and check for `revoked`. This fails for a used invite and the member keeps access. If someone else may have used it, [revoke it with the authority key](/docs/recovery/#withdraw-access) to remove that member too.
 
 ## Choose where a VM runs
 
-The **entry node** receives a request. Choose it with `--via` or let the CLI find one that answers. The **host** runs the VM. Choose it with `--on` or let the fleet place the VM. Either can also be the home node.
+`--via` chooses which node receives the request. `--on` chooses where the VM runs. Omit either to let Roost choose.
 
 From the laptop, download Debian on `attic` and compare two plans in the `default` project.
 
@@ -106,8 +102,6 @@ berth --via attic vm create web-auto --image debian-13 --dry-run
 berth --via attic vm create db --image debian-13 --on attic --dry-run
 ```
 
-The first plan considers automatic placement. The second requires `attic`. Each host keeps its own storage, but an entry node with the image can supply it to another eligible host. If the entry node lacks the image, placement may be limited to hosts that have it.
+The first plan lets Roost choose a host. The second requires `attic`. Each node stores images locally. As the entry node, `attic` can supply Debian to another eligible host. If your entry node lacks the image, only hosts with their own copy may qualify.
 
-These previews leave the image available for later guides without creating either VM.
-
-Next, [choose how to connect to the fleet](/docs/connections/).
+Keep `debian-13` on `attic` for later guides. Neither preview creates a VM.

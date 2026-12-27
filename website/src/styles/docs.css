@@ -52,3 +52,24 @@ h3 {
     font-weight: 700;
     background: #ffda36;
 }
+
+.title-wrapper {
+    align-items: center;
+    gap: clamp(1rem, 4vw, 4rem);
+}
+.title-wrapper .site-title {
+    flex-shrink: 0;
+}
+@media (max-width: 36rem) {
+    :root {
+        --sl-nav-gap: 0.5rem;
+        --sl-nav-pad-x: 0.75rem;
+    }
+    .site-title span {
+        position: absolute;
+        clip-path: inset(50%);
+    }
+    .site-title img {
+        height: 2rem;
+    }
+}

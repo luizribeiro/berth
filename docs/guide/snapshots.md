@@ -3,11 +3,11 @@ title: Local snapshots
 description: Save the state of a stopped VM, test a rollback and remove the saved copy.
 ---
 
-A **snapshot** saves a stopped VM's disks and EFI variables, the settings its firmware uses to boot. It's useful for trying a change you might undo. It lives on the same storage as the VM. If the drive fails, you need a [backup on another drive](/docs/backups/).
+Before an upgrade, stop [your Debian VM](/docs/start/#boot-and-log-in) and take a snapshot. You'll make a change, roll it back and check that the original `hello` file survived. For protection against drive failure, keep a [backup on another drive](/docs/backups/).
 
 ## Save a known good boot
 
-Continue with the [Debian VM](/docs/start/#boot-and-log-in) called `web` in your local `default` instance. The example checks the `hello` file you wrote there. Start with a persistent VM you created by hand. It must own all its disks, have booted at least once and have no pending changes. Leave host autostart off. A guest created by another VM can't take part.
+Use `web` in the local `default` instance. For another VM, check that it's persistent, was created by hand on the host, has booted at least once and owns all its disks. Turn off host autostart and apply any pending changes first.
 
 ```sh
 berth storage capabilities
@@ -15,13 +15,18 @@ berth vm show web
 berth vm snapshot list web
 ```
 
-Check for `storage.snapshot` on every pool the VM uses. Choose an unused name. Each snapshot counts the full virtual size of the disks against the project's disk quota, even when files share space. A VM can have up to 32 snapshots.
+Check for `storage.snapshot` on every pool the VM uses. Choose an unused name. You can keep up to 32 snapshots per VM. If you have a disk quota, each snapshot counts at the full virtual size of the disks, even when files share space.
 
 Ask the guest to shut down. Check the stop reason before continuing. A forced stop can leave work unwritten.
 
 ```sh
 berth vm stop web
 berth vm show web
+```
+
+Once you've confirmed a clean stop, save the disks and EFI variables.
+
+```sh
 berth vm snapshot create web before-upgrade
 berth vm snapshot list web
 ```
@@ -30,7 +35,7 @@ Look for `ready` in **STATE** and `stopped` in **GUEST**. An incomplete copy can
 
 ## Prove you can go back
 
-Start the guest and put a marker on its root disk. The first command inside the guest uses the [guest agent](/docs/guest-agent/) and should print `Hello from Debian`.
+Start `web` and check that the [guest agent](/docs/guest-agent/) can read `Hello from Debian`. Then create a second file, `after-snapshot`, and stop the VM again.
 
 ```sh
 berth vm start web

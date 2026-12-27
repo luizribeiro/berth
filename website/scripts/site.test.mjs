@@ -24,7 +24,10 @@ test('docs include the current reference, search index, and exact OpenAPI docume
         .find(existsSync)
     assert.ok(schema, 'OpenAPI document in the selected source tree')
     const api = readFileSync(schema)
-    assert.deepEqual(readFileSync(new URL('openapi.json', output)), api)
+    assert.ok(
+        readFileSync(new URL('openapi.json', output)).equals(api),
+        'Built OpenAPI document differs from ' + schema + '. Check BERTH_SOURCE and rebuild.',
+    )
     const { paths } = JSON.parse(api)
     for (const [endpoint, command] of [
         ['/v1/vms/{vm}/move', 'vm/move'],
@@ -71,70 +74,104 @@ test('internal links, fragments and local assets resolve in the built site', () 
     assert.deepEqual([...errors], [])
 })
 
-test('the Next links reach every guide after its prerequisites', () => {
-    const trail = []
-    let route = '/docs/'
-    while (route) {
-        assert.ok(!trail.includes(route), 'Next links loop at ' + route)
-        trail.push(route)
-        const page = parse(readFileSync(new URL(route.slice(1) + 'index.html', output), 'utf8'))
-        const navigation = new Map()
-        function inspect(node) {
-            if (node.tagName === 'a') {
-                const attr = (key) => node.attrs.find(({ name }) => name === key)?.value
-                const rel = attr('rel')
-                if (rel === 'prev' || rel === 'next') navigation.set(rel, attr('href'))
-            }
-            node.childNodes?.forEach(inspect)
-        }
-        inspect(page)
-        // The standalone endpoint explorer has no Starlight navigation.
-        if (route !== '/docs/reference/api/')
-            assert.equal(navigation.get('prev'), trail.at(-2), route)
-        route = navigation.get('next')
-    }
-    assert.equal(trail.at(-1), '/docs/reference/api/')
+const sections = {
+    '/docs/': [
+        'start',
+        'installation',
+        'macos',
+        'virtual-machines',
+        'images',
+        'storage',
+        'snapshots',
+        'backups',
+        'guest-agent',
+        'networking',
+        'sandboxes',
+        'operations',
+        'declarative',
+        'troubleshooting',
+    ],
+    '/docs/fleets/': [
+        'fleet',
+        'connections',
+        'projects',
+        'users',
+        'access',
+        'storage-pools',
+        'placement',
+        'portability',
+        'settings',
+        'grants',
+        'architecture',
+        'recovery',
+        'nixos',
+        'appliance',
+    ],
+    '/docs/reference/': [
+        'reference/cli',
+        'daemon',
+        'reference/manifest',
+        'reference/manifest/types',
+        'reference/nixos',
+        'api',
+        'reference/api',
+    ],
+}
 
+function inspectNavigation(route, section) {
+    const page = parse(readFileSync(new URL(route.slice(1) + 'index.html', output), 'utf8'))
+    const pagination = {}
+    const tabs = []
+    const current = []
+    const sidebar = []
+    function inspect(node, region) {
+        const attr = (key) => node.attrs?.find(({ name }) => name === key)?.value
+        if (node.tagName === 'nav' && attr('aria-label') === 'Documentation sections')
+            region = 'tabs'
+        if (node.tagName === 'sl-sidebar-pane') region = 'sidebar'
+        if (node.tagName === 'a') {
+            const href = attr('href')
+            if (region === 'tabs') {
+                tabs.push(href)
+                if (attr('aria-current')) current.push(href)
+            }
+            if (region === 'sidebar' && href.startsWith('/docs/')) sidebar.push(href)
+            const rel = attr('rel')
+            if (rel === 'prev' || rel === 'next') pagination[rel] = href
+        }
+        node.childNodes?.forEach((child) => inspect(child, region))
+    }
+    inspect(page)
+    assert.deepEqual(tabs, Object.keys(sections), route)
+    assert.deepEqual(current, [section], route)
+    if (route !== '/docs/reference/api/') {
+        assert.deepEqual(
+            sidebar,
+            [section, ...sections[section].map((slug) => '/docs/' + slug + '/')],
+            route,
+        )
+    }
+    return pagination
+}
+
+test('each section has its own sidebar and reading order', () => {
+    const visited = new Set()
+    for (const [section, slugs] of Object.entries(sections)) {
+        const trail = [section, ...slugs.map((slug) => '/docs/' + slug + '/')]
+        for (const [i, route] of trail.entries()) {
+            assert.ok(!visited.has(route), 'duplicate guide ' + route)
+            visited.add(route)
+            const { prev, next } = inspectNavigation(route, section)
+            // The endpoint explorer has its own navigation.
+            if (route !== '/docs/reference/api/') assert.equal(prev, trail[i - 1], route)
+            assert.equal(next, trail[i + 1], route)
+        }
+    }
     for (const path of globSync('**/*.md', { cwd: guides })) {
         const url = '/docs/' + path.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '/')
-        assert.ok(trail.includes(url), 'missing guide ' + url)
+        assert.ok(visited.has(url), 'missing guide ' + url)
     }
-
-    for (const sequence of [
-        [
-            'start',
-            'installation',
-            'macos',
-            'projects',
-            'virtual-machines',
-            'images',
-            'storage',
-            'storage-pools',
-        ],
-        [
-            'storage-pools',
-            'snapshots',
-            'backups',
-            'guest-agent',
-            'networking',
-            'sandboxes',
-            'operations',
-            'fleet',
-        ],
-        ['virtual-machines', 'operations', 'recovery'],
-        ['fleet', 'connections', 'architecture', 'recovery', 'appliance'],
-        ['projects', 'fleet', 'users', 'access', 'placement', 'settings', 'grants', 'recovery'],
-        ['recovery', 'declarative', 'nixos', 'appliance', 'troubleshooting', 'api'],
-        ['backups', 'fleet', 'placement', 'portability', 'settings'],
-        ['operations', 'api', 'reference/cli', 'reference/manifest', 'reference/nixos'],
-    ]) {
-        let previous = 0
-        for (const slug of sequence) {
-            const index = trail.indexOf('/docs/' + slug + '/')
-            assert.ok(index > previous, slug + ' must follow ' + trail[previous])
-            previous = index
-        }
-    }
+    inspectNavigation('/docs/reference/cli/vm/create/', '/docs/reference/')
 })
 
 test('shell and JSON examples in the guides parse', () => {

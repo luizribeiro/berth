@@ -3,13 +3,13 @@ title: A dedicated appliance
 description: Try Roost in QEMU or prepare a dedicated host to join a fleet or start one with your own keys.
 ---
 
-An appliance is a dedicated VM host. You manage it from another computer with the [Roost CLI](/docs/installation/#manage-an-existing-fleet). It has no interactive login, SSH server or package manager.
+Manage a dedicated host from another computer with the [Roost CLI](/docs/installation/#manage-an-existing-fleet). The appliance has no interactive login, SSH server or package manager.
 
-Use an **x86_64 Linux** computer with [Nix](https://nixos.org/download/) and [flakes enabled](https://wiki.nixos.org/wiki/Flakes) for the demos, disk image and update builds.
+Use x86_64 Linux with [Nix](https://nixos.org/download/) and [flakes enabled](https://wiki.nixos.org/wiki/Flakes) for demos, disk images and update builds.
 
 ## Try it in QEMU
 
-QEMU provides the virtual hardware for this trial. Your account needs access to `/dev/kvm`.
+Your account needs access to `/dev/kvm`.
 
 ```sh
 nix run github:luizribeiro/berth#appliance-vm
@@ -17,7 +17,7 @@ nix run github:luizribeiro/berth#appliance-vm
 
 In another terminal, follow the printed instructions to put the CLI on your path and log in. The demo keeps its disk and keys under `$XDG_STATE_HOME/berth/appliance-vm` between runs. Press Ctrl-C in the first terminal to shut it down.
 
-To try a complete fleet, run `nix run github:luizribeiro/berth#fleet-demo`. It starts a home node to manage membership, a relay to carry traffic and three appliances. This demo needs 9 GB of memory and a systemd user session. It removes its data when it ends.
+For a home node, relay and three appliances, run `nix run github:luizribeiro/berth#fleet-demo`. This demo needs 9 GB of memory and a systemd user session. It removes its data when it ends.
 
 ## Prepare a physical node
 
@@ -34,12 +34,12 @@ ls result
 
 ## Choose one seed
 
-A **seed** is the configuration the appliance reads on first boot. On a separate FAT USB drive labeled `BERTH-SEED`, save **one** of the following examples as `berth.seed` at the root.
+On first boot, the appliance reads `berth.seed` from the root of a separate FAT USB drive labeled `BERTH-SEED`. Save one of these configurations there.
 
 - [Join an existing fleet](#join-an-existing-fleet) with a single-use node invite from its administrator.
 - [Start a new fleet](#start-a-new-fleet-from-a-seed) with two public keys generated on the administrator's computer.
 
-Both examples call the new host `loft`. Reserve a stable address for it through DHCP, replace `192.0.2.12` with that address and allow UDP port 7845 from the administrator's computer and other nodes. This sets up direct connections. An outbound-only setup without `listen.iroh` needs a [working fleet relay](/docs/connections/#set-up-a-relay).
+Both examples use `loft`. Reserve a stable DHCP address, substitute it for `192.0.2.12` and allow UDP port 7845 from the administrator's computer and other nodes. An outbound-only setup without `listen.iroh` needs a [working relay](/docs/connections/#set-up-a-relay).
 
 ## Join an existing fleet
 
@@ -64,7 +64,7 @@ Continue to [first boot](#first-boot).
 
 ## Start a new fleet from a seed
 
-Use a trusted administrator laptop with the CLI and OpenSSL 3. The **authority key** approves membership and recovery. The **device key** signs everyday requests for the first administrator, `alice`.
+On a trusted administrator laptop with the CLI and OpenSSL 3, generate an authority key for membership and recovery and a device key for the first administrator, `alice`.
 
 Use a fresh private directory on the laptop for the device key. Mount separate protected storage for the authority key and substitute an unused path below. Both locations must support owner-only file permissions (mode `600`). **These commands overwrite existing files.** Keep both private keys off the seed drive and appliance.
 
@@ -86,7 +86,7 @@ roost_public_key /media/primary/authority.pem
 roost_public_key device.pem
 ```
 
-Check that each value is 44 characters long. Replace the first placeholder with the authority output and the second with the device output. Anyone whose public keys you put here can control your new fleet. Use only the values you just exported. Return the authority key to offline storage.
+Check for two 44-character values. Paste the first as `authority` and the second as `devices.laptop`. Use only the keys you just exported. Their owners can control the fleet. Return the authority key to offline storage.
 
 ```toml
 [node]
@@ -102,9 +102,9 @@ devices.laptop = "DEVICE_PUBLIC_KEY"
 
 Boot from the imaged disk with the seed drive attached. Check the console for the node name, address, fleet ID and any seed errors. Remove the drive after provisioning. Treat it as sensitive even if the appliance erased the file. Once enrolled, the appliance ignores later seeds.
 
-**Existing fleet.** On the laptop, run `berth --context home node list` and confirm `loft` is online alongside the other nodes.
+If you joined an existing fleet, run `berth --context home node list` on your laptop and confirm `loft` is online.
 
-**New fleet.** In the directory with `device.pem`, replace `ADDRESS` with the complete [fleet address](/docs/connections/#log-in-with-a-registered-key) printed after `--at` on the appliance console. Login saves a context called `loft-fleet` and makes it current.
+For a new fleet, work in the directory with `device.pem`. Replace `ADDRESS` with the complete [fleet address](/docs/connections/#log-in-with-a-registered-key) after `--at` on the console. Login makes `loft-fleet` the current context.
 
 ```sh
 berth login --at ADDRESS --user alice --device-key device.pem --name loft-fleet
@@ -116,7 +116,7 @@ Compare the fleet ID with the console, the authority with your public key and th
 
 ## Update or roll back
 
-An **update authority** is a key the appliance trusts to approve a system update. The appliance remembers the update authorities from when it first joined. Rotating a fleet authority doesn't replace those trusted keys on an installed appliance.
+The appliance trusts the authorities from its initial enrollment to approve updates. Rotating fleet authorities leaves installed appliances' trusted keys unchanged.
 
 A system update reboots the node and its VMs. Schedule the interruption and update one host at a time. On an x86_64 Linux administrator computer with Nix and the CLI, use a fleet authority key trusted by that appliance. Substitute `loft-fleet` for `home` if you started a new fleet.
 
@@ -135,5 +135,3 @@ berth --context home --via loft node show loft -o json
 Compare `status.os` before and after. Check the image version, `rootReadOnly` and the integrity check `verity`, which should report `ok`.
 
 The node falls back if the new system fails startup checks. To return manually to the previous system, run `berth --context home node rollback loft` and check the system again after reboot. Rollback keeps the data in `/var`, including VM disks. It won't undo writes a guest has made.
-
-Next, [troubleshoot a node or connection](/docs/troubleshooting/).

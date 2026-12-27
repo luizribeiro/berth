@@ -3,9 +3,9 @@ title: Run Linux on Apple silicon
 description: Set up a macOS user service, boot an ARM64 Linux kernel and connect to its console.
 ---
 
-An Apple silicon Mac can host ARM64 Linux guests. If you just want to control a Linux server from your Mac, [install the CLI](/docs/installation/#manage-an-existing-fleet) and skip the host setup.
+Boot an ARM64 Linux VM on an Apple silicon Mac and open its console. To manage a remote server from your Mac, [install just the CLI](/docs/installation/#manage-an-existing-fleet).
 
-This guide boots a small Linux system directly with Apple's Virtualization framework (**VZ**). You'll need two files from a trusted ARM64 Linux build. The **kernel** starts Linux. The **initramfs** supplies its initial filesystem and the programs that run at boot.
+You'll boot directly from a kernel and initramfs using Apple's Virtualization framework (VZ). Get both files from a trusted ARM64 Linux build.
 
 ## Check your Mac
 
@@ -42,7 +42,7 @@ export BERTH_BUNDLE="$HOME/.config/berth/mac-lab/bundle.toml"
 bin=$(cd "$(dirname "$(command -v berthd)")" && pwd -P)
 ```
 
-A **runtime bundle** tells the node where to find the virtual machine software and boot files. Use a new file. The following command replaces any existing file at that path. Keep the files it names available and unchanged while your VMs use them.
+Point Roost at the runtime helpers and boot files. **This command overwrites `$BERTH_BUNDLE`**, so check that the path is unused. Keep the files it names available and unchanged while your VMs use them.
 
 ```sh
 cat > "$BERTH_BUNDLE" <<EOF
@@ -55,7 +55,7 @@ EOF
 
 ## Start a user node
 
-The macOS service manager, **launchd**, runs the node and each VM as separate jobs in your login session. Keep using the same shell.
+Start the service in the same shell. macOS runs it and each VM as separate launchd jobs in your login session.
 
 ```sh
 berthd user up --backend vz
@@ -89,7 +89,7 @@ In the guest, run `uname -m` and look for `aarch64`. Press **Ctrl+]** and then *
 
 ## Choose a backend for other guests
 
-A **backend** supplies the virtual hardware. Apple silicon also supports QEMU with Apple's Hypervisor framework (**HVF**). The bundle above enables VZ only. To enable both, stop your guests and run `berthd user down` before changing the backend order. Keep your original bundle. Copy it to a fresh path and set `BERTH_BUNDLE` to the new file.
+The bundle above enables VZ only. To also run guests with QEMU and Apple's Hypervisor framework (HVF), stop your guests and run `berthd user down`. Copy the original bundle to a fresh path and set `BERTH_BUNDLE` to the new file.
 
 Supply a signed `qemu-system-aarch64` with HVF support and its matching ARM64 firmware. Set `qemu`, `ovmf-code` and `ovmf-vars` in the new bundle to their absolute paths. Each firmware file must be 64 MiB. Start the node with `berthd user up --backend vz,qemu`. Check `berth node capabilities` for the features available on your Mac.
 
@@ -100,7 +100,7 @@ Supply a signed `qemu-system-aarch64` with HVF support and its matching ARM64 fi
 | Guest commands | Requires a working ARM64 [guest agent](/docs/guest-agent/) and virtual socket support | Use the serial console |
 | Storage | Independent raw disks | Independent raw disks |
 
-NAT lets the guest share the Mac's network connection. With `--reach all` it can also reach the host and local network. Use that setting only for trusted guests. Port forwards and restricted network policies are unavailable here. The Mac node also lacks the image inspector needed for image downloads and imports.
+With `--reach all`, the guest can reach the Mac and your local network. Use it only for trusted guests. macOS doesn't support port forwards, restricted network policies or the image inspector needed for downloads and imports.
 
 If nix-darwin manages your host, the `darwinModules.berth` module can run the daemon and apply [declared resources](/docs/declarative/) for the primary user. Keep that instance separate from any you start with `berthd user up`.
 

@@ -3,11 +3,11 @@ title: Storage pools
 description: Check where a node keeps its files, put a pool on another drive and retire it safely.
 ---
 
-A **storage pool** is a directory on one node for images and disk data. Every node has a built-in `default` pool in its state directory. You can add another pool for a separate drive. A [node pool](/docs/placement/) groups computers for placement. Joining one leaves the files on their original host.
+Every node stores images and disks in a built-in `default` pool under its state directory. Add a pool to put new disks on a separate drive. Each pool belongs to one node, even if other nodes use the same pool name.
 
 ## Find the right node
 
-Use the [local user instance](/docs/start/#start-a-node) from the first guide. Check the node ID and the pools already on it.
+Run these commands on the [local user instance](/docs/start/#start-a-node). From the [fleet laptop](/docs/fleet/#choose-a-connection), replace `berth` with `berth --context home --via attic` throughout to work on `attic`. Make configuration changes on the host itself.
 
 ```sh
 berth -o json node list
@@ -15,15 +15,15 @@ berth storage list
 berth -o json storage show default
 ```
 
-Match `status.node` on the pool to `status.id` on the host in the node list. In a fleet, several nodes can have a pool with the same name. Use the global [`--via` option](/docs/placement/#choose-a-group-of-nodes) to send each storage command to the correct node.
+Match `status.node` on the pool to `status.id` in the node list.
 
-When `status.problem` reports an error, **zero counts can mean the drive is unavailable**. Check the mount and permissions on the host and inspect the pool again before making changes. The space figures describe the filesystem. They can't tell you whether a pool is empty.
+If `status.problem` reports an error, zero counts can mean the drive is unavailable. Check the mount and permissions before continuing. Free space describes the whole filesystem and can't tell you whether a pool is empty.
 
 ## Put a pool on a separate drive
 
-Choose an unused pool name, here `fast`. A pool's path is fixed when you create it. To practice without another drive, run `berth storage set fast` to use the state directory and [skip to the volume](#put-a-volume-in-the-pool).
+Choose an unused name such as `fast`. The path is fixed at creation. To try this on the current drive, run `berth storage set fast` and [skip to the volume](#put-a-volume-in-the-pool).
 
-For a separate drive, mount it on the node first. A **storage root** is a directory where the node allows new pools. For a user instance, choose an existing directory you own and can write to, such as `/srv/vms`. Keep it private to your account.
+Mount the drive on the node and choose a directory where Roost may create pools. For a user instance, use an existing, private directory you own and can write to, such as `/srv/vms`.
 
 Edit `~/.local/state/berth/default/node.toml` on the host, creating it if needed. Add this top-level setting before any section headers. If the list already exists, add the path to it.
 
@@ -61,7 +61,7 @@ You can also select `--storage fast` when importing or pulling an [image](/docs/
 
 ## Retire a pool
 
-Roost keeps `default` because every node needs it. For a custom pool, check the node and path again, then ask what still uses it.
+You can't remove `default`. For a custom pool, check the node, path and dependencies.
 
 ```sh
 berth -o json storage show fast
@@ -73,7 +73,7 @@ Expect a refusal naming `trial-disk`. A pool can also hold VM disks, retained vo
 - For a VM or volume, [check its disks and attachments](/docs/storage/). Keeping a disk in the pool still blocks removal.
 - For an image, [check its users and other names](/docs/images/#retire-an-image). A digest without a name can remain after replacement. The daemon checks hourly for unused contents once they've been idle for 24 hours. Leave the files in place and retry later.
 
-For the blank practice volume, verify its pool and confirm `status.attachedTo` is `null`.
+Verify that `trial-disk` is in `fast` and `status.attachedTo` is `null`.
 
 ```sh
 berth -o json volume show trial-disk

@@ -3,27 +3,27 @@ title: Disks and volumes
 description: Attach storage, check when a running VM releases a disk and boot a new VM from a retained volume.
 ---
 
-A **disk** is a named attachment in a VM. A **volume** stores data you can keep independently. The way you add a disk determines what survives when you delete the VM.
+Create a separate volume for files you want to keep when you replace a VM. Here's what happens to each disk when you delete the VM.
 
 | How the VM gets its disk | On VM deletion |
 | --- | --- |
 | A new disk from an image or a blank disk created with the VM | Deleted unless you [keep it as a volume](/docs/virtual-machines/#stop-or-delete-a-vm) with `--keep-volumes`. |
 | An existing volume attached by name | The volume stays and becomes available for another VM. |
 
-A volume can belong to one VM at a time. Stopping the VM keeps the attachment. Before reusing a volume, check its project, node and attachment.
+Only one VM can use a volume at a time. Stopping the VM keeps the volume attached.
 
 ## Use a local image
 
-Use the [local instance](/docs/start/#start-a-node), the `default` project and the [Debian image](/docs/start/#get-a-debian-image) from the first guide. You can also [import a local image](/docs/images/#use-a-local-image) and substitute its name for `debian-13`. The guest commands below assume Debian with the [guest agent](/docs/guest-agent/).
+Use the [local instance](/docs/start/#start-a-node) and [Debian image](/docs/start/#get-a-debian-image) from the first guide. You can also [import your own image](/docs/images/#use-a-local-image) and substitute its name for `debian-13`. The guest commands assume Debian with the [guest agent](/docs/guest-agent/).
 
 The default boot disk is `root`. With installation media on a disk named `cd`, use [`--boot cd,root`](/docs/reference/cli/vm/create/) to try it before `root`.
 
 ## Set aside a disk for data
 
-We'll use a blank 20 GiB volume called `data` in the default storage pool. You can [grow a volume](#give-a-volume-more-room) later. You can't shrink it.
+We'll use a blank 20 GiB volume called `data`. You can [grow a volume](#give-a-volume-more-room) later, but you can't shrink it.
 
 ```sh
-berth volume list --project default
+berth volume list
 ```
 
 If the name is free, create the volume.
@@ -51,10 +51,10 @@ To add a new disk to an existing VM, use `berth vm set files --disk extra=5G --d
 Removing a disk from the configuration preserves its data. A disk the VM owned becomes a volume. If you mounted the disk, stop writes and unmount it in the guest first. The `--remove-disk` option has the same effect as setting `scratch` to `null` in a [configuration patch](/docs/virtual-machines/#change-settings).
 
 ```sh
-berth volume list --project default
+berth volume list
 berth vm set files --remove-disk scratch
 berth vm show files
-berth volume list --project default
+berth volume list
 ```
 
 Look for a pending restart. Compare the lists by ID to find the new volume. If `files-scratch` was taken, substitute the new `disk-` name for `files-scratch` throughout this guide, including cleanup.
@@ -78,7 +78,7 @@ berth vm delete files
 berth -o json volume show data
 ```
 
-Check that `status.attachedTo` is `null`. To attach it to a new VM, use `--disk archive=volume:data` again. Use the same project and node. In a fleet, match `status.node` to the node ID (`status.id`) in `berth -o json node list` and [select the host](/docs/placement/) with `--on`.
+Once `status.attachedTo` is `null`, you can use `--disk archive=volume:data` again to attach it to another VM on this host. For a shared setup, [choose the host](/docs/placement/) that holds the volume and stay in the same project.
 
 ## Boot a retained system disk
 
@@ -94,7 +94,7 @@ Use the existing system as `root` and attach `data` alongside it. Leave out `--a
 berth vm create restored --disk root=volume:builds-root \
   --disk archive=volume:data --network none
 berth vm show restored
-berth volume list --project default
+berth volume list
 ```
 
 Both volumes should now show the ID of `restored`. When finished, remove just the VM and confirm that both volumes are free again.
@@ -102,15 +102,20 @@ Both volumes should now show the ID of `restored`. When finished, remove just th
 ```sh
 berth vm set restored --protected off
 berth vm delete restored
-berth volume list --project default
+berth volume list
 ```
 
 ## Give a volume more room
 
-Try expanding an empty volume first. Check that `growth-test` is free in the default project.
+Try expanding an empty volume first. Check that the name `growth-test` is free before continuing.
 
 ```sh
-berth volume list --project default
+berth volume list
+```
+
+Create a 1 GiB volume, preview doubling its size, then apply the change and delete the practice volume.
+
+```sh
 berth volume set growth-test --size 1G
 berth volume set growth-test --size 2G --dry-run
 berth volume show growth-test
@@ -119,11 +124,13 @@ berth volume show growth-test
 berth volume delete growth-test
 ```
 
-The preview leaves the size at 1 GiB. The second change doubles it. **You can't shrink it again.** The final command deletes the practice volume. For a VM-owned disk, preview the new total size with `berth vm set web --disk root=12G --dry-run`. A running guest may need a restart to see the extra space. You may also need to expand the partition and filesystem inside the guest.
+The preview leaves the size at 1 GiB. The second change doubles it. **You can't shrink it again.**
+
+For a VM-owned disk, preview the new total size with `berth vm set web --disk root=12G --dry-run`. A running guest may need a restart to see the extra space. You may also need to expand the partition and filesystem inside the guest.
 
 ## Delete a volume
 
-**Deleting a volume destroys its contents.** Check its ID, project and attachment first. Preview deletion of the unused practice disk.
+**Deleting a volume destroys its contents.** Check its ID and attachment first. Preview deletion of the unused practice disk.
 
 ```sh
 berth volume delete files-scratch --dry-run
@@ -133,11 +140,11 @@ If the preview succeeds and you no longer need the data, delete the volume and c
 
 ```sh
 berth volume delete files-scratch
-berth volume list --project default
+berth volume list
 ```
 
 Repeat these checks for `data` and `builds-root` if you're finished with them. A retained system disk can keep its [base image](/docs/images/#retire-an-image) in use.
 
 ## Put a pool on a separate drive
 
-A [storage pool](/docs/storage-pools/) determines where the node keeps disk files. Choose the pool when you create a volume.
+On a single host you can [add a storage pool on a second drive](/docs/storage-pools/#put-a-pool-on-a-separate-drive). Select it with `--storage` when you create the volume.

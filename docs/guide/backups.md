@@ -3,9 +3,9 @@ title: Encrypted backups
 description: Save an encrypted copy on a separate drive, test a restore in isolation and recover a disk offline.
 ---
 
-Continue with [your Debian VM](/docs/start/#boot-and-log-in) called `web` in the local `default` instance on Linux. On Apple silicon, see [the Mac steps](#back-up-a-linux-guest-on-macos).
+Back up [your Debian VM](/docs/start/#boot-and-log-in) to a separate drive, then restore a copy with networking disabled and check the `hello` file. These steps use `web` on Linux. On Apple silicon, see [the Mac steps](#back-up-a-linux-guest-on-macos).
 
-A backup saves the VM configuration and its disks. It leaves out memory and running processes. Roost encrypts every backup and makes one only when you ask. For a local rollback point, see [Snapshots](/docs/snapshots/).
+Each backup encrypts the VM configuration and disks. Memory and running processes are left out. Run a backup whenever you need a fresh copy. For a local rollback point, see [Snapshots](/docs/snapshots/).
 
 ## Choose a drive
 
@@ -17,7 +17,7 @@ export BERTH_INSTANCE=default
 mkdir -m 700 /mnt/usb/berth
 ```
 
-A **backup root** is a directory the node may write backups to. Add this line at the top of `~/.local/state/berth/default/node.toml`, before any table headings. Create the file if needed. If you set `XDG_STATE_HOME`, use that directory in place of `~/.local/state`.
+Register the directory as `usb` at the top of `~/.local/state/berth/default/node.toml`, before any table headings. Create the file if needed. If you set `XDG_STATE_HOME`, use that directory in place of `~/.local/state`.
 
 ```toml
 backupRoots.usb.path = "/mnt/usb/berth"
@@ -35,13 +35,13 @@ If Roost reports that the VM and backups could share a disk, check the mount and
 
 ## Save the recovery key and helper
 
-On a single host, expect a warning about creating the recovery key on the node itself. In a fleet, use a trusted administrator's laptop connected to that fleet. Replace `/trusted` with a new private directory on a protected device separate from the backup drive.
+Replace `/trusted` throughout with a new private directory on a protected device separate from the backup drive. Expect a warning about creating the recovery key on the host itself. For a shared fleet, use a trusted administrator's laptop connected to that fleet.
 
 ```sh
 berth backup init --file /trusted/sheet.txt
 ```
 
-Read the recovery key from the sheet and enter its last eight characters when prompted. The fleet keeps only the public half. **Anyone with the recovery key can read these backups. If you lose the only key, you can't restore them.** Keep a second copy somewhere safe. Changing keys affects future backups only.
+Read the recovery key from the sheet and enter its last eight characters when prompted. Roost registers only the public half. **Anyone with the recovery key can read these backups. If you lose the only key, you can't restore them.** Keep a second copy somewhere safe. Changing keys affects future backups only.
 
 Save the recovery script from the same client in case you lose access to Roost.
 
@@ -50,13 +50,7 @@ berth backup helper > /trusted/restore.sh
 sha256sum /trusted/restore.sh
 ```
 
-Compare all 64 digits with the SHA-256 on the independent copy of your sheet. Keep the matching pair. After a node joins, save the output of `berth backup sheet` alongside the original. It updates the list of node keys and omits the recovery key.
-
-### Give someone else a recovery key
-
-Skip this step on a single host. On a [shared fleet](/docs/fleet/), you can give another person access to a project's backups. Have the other person run `berth backup key new` on their own machine and give you only the public recipient beginning with `age1pq1`. Check `berth backup key list` for a free name. As an administrator, use `berth backup key set ana --recipient RECIPIENT --project lab` with that value and the name of an existing project in place of `lab`. Check the scope with `berth backup key show ana`.
-
-To rotate a key, register the replacement under a new name and verify that it opens a new backup. Then remove the old registration with `berth backup key delete ana`. The old key can still decrypt earlier copies. Keep the recovery material for as long as you need those backups.
+Compare all 64 digits with the SHA-256 on the independent copy of your sheet. Keep the matching pair.
 
 ## Back up and inspect web
 
@@ -109,15 +103,32 @@ berth vm restore web --backup BACKUP_ID --over
 berth volume list
 ```
 
-Confirm the VM name when prompted. Roost keeps the previous disks as project volumes with names like `web-root-before-…`. Check the result before running `berth vm start web`.
+Confirm the VM name when prompted. Roost keeps the previous disks as volumes with names like `web-root-before-…`. Check the result before running `berth vm start web`.
 
 ### Restore on another node
 
+When a host joins your fleet, save the output of `berth backup sheet` alongside your original sheet. It updates the list of node keys and omits the recovery key.
+
 Mount the complete backup directory on a compatible node, configure it as a backup root and restart the daemon. Add `--on NODE` to the restore command with `--as`. If the fleet has changed, [inspect the directory offline](#recover-a-disk-without-a-fleet) and verify the original node against your sheet before considering `--force`. It can't override incompatible firmware.
+
+### Give someone else a recovery key
+
+On a [shared fleet](/docs/fleets/), ask the other person to run `berth backup key new` on their computer and send only the public recipient beginning with `age1pq1`. On the [administrator's laptop](/docs/fleet/#choose-a-connection), check `berth --context home backup key list` for a free name. To grant access to future backups of [Ana's project](/docs/access/#give-ana-a-project), substitute her recipient below.
+
+```sh
+berth --context home backup key set ana --recipient RECIPIENT --project lab
+berth --context home backup key show ana
+```
+
+To rotate a key, register the replacement under a new name and verify that it opens a new backup. Then remove the old registration with `berth --context home backup key delete ana`. The old key can still decrypt earlier copies. Keep the recovery material for as long as you need those backups.
 
 ## Back up a Linux guest on macOS
 
-The [Mac walkthrough](/docs/macos/) boots directly from a Linux kernel. Backups on macOS require a guest that boots from **EFI**, the firmware that starts a system from disk. Turn off host autostart. Check `berth storage capabilities` for raw storage in the default pool and every pool the VM uses. The VM needs its own independent raw disks. A disk created blank and provisioned by the guest qualifies. An image-backed disk on the `arm64-linux-v1` profile must have been fully copied with no backing file. Attached volumes and overlays are ineligible.
+Use a VM that boots from EFI. The [Mac walkthrough](/docs/macos/) boots directly from a Linux kernel, so its VM doesn't qualify.
+
+- Turn off host autostart.
+- Check `berth storage capabilities` for raw storage in the default pool and every pool the VM uses.
+- Use independent raw disks owned by the VM. A blank disk provisioned by the guest qualifies. An image-backed disk on the `arm64-linux-v1` profile needs a full copy with no backing file. Attached volumes and overlays are ineligible.
 
 Use a private APFS backup directory on a separate physical drive. Set the backup root in your Mac instance's `node.toml` and restart the node with its original backend selection. Check your helper with `shasum -a 256`. The Mac can't determine whether two directories share a disk. Verify the physical drive yourself before accepting that risk with `--same-disk`.
 

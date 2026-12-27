@@ -14,10 +14,14 @@ The first run installs locked dependencies. After pulling a new lockfile, run
 
 Write guides in `docs/guide/` at the root of the repository. Set `title` and `description`
 in the Markdown frontmatter. The filename becomes the URL under `/docs/`.
-Add the guide to the sidebar in `website/astro.config.mjs`. Introduce the terms and
-setup a reader needs before the first example that uses them. Follow the Next links
-from `/docs/` and check direct links from the installation selector too. When a new
-guide depends on earlier lessons, add the sequence to `website/scripts/site.test.mjs`.
+Add the guide to its section in `website/src/sections.mjs` and update the expected
+order in `website/scripts/site.test.mjs`. Follow the Next links from `/docs/`,
+`/docs/fleets/` or `/docs/reference/`. Check direct links from the installation selector too.
+
+Assume readers know VMs, SSH and ordinary shell commands. Explain Roost-specific
+behavior where it changes a decision. Keep the VM examples usable on one host
+without fleet setup. Fleet guides can assume experience with VMs. Reference pages
+should draw on the implementation wherever possible.
 
 The home page, installation selector and project pages are under `website/src/pages/`.
 

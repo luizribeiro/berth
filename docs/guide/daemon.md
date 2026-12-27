@@ -27,4 +27,4 @@ berth --instance trial vm list
 
 Use `berthd run --mode user --instance trial` to see the daemon's output directly. Stop the corresponding user service first so only one process owns the instance. Running `berthd` without a subcommand also runs in the foreground.
 
-System mode has one daemon for the machine. See [NixOS](/docs/nixos/) for a managed system service. Use `berthd run --help` to inspect backend options. The backend runs the virtual hardware. Linux uses QEMU by default. [Apple silicon Macs](/docs/macos/) use Apple's Virtualization framework (VZ) by default.
+System mode has one daemon for the machine. See [NixOS](/docs/nixos/) for a managed system service. Use `berthd run --help` to inspect backend options. Linux uses QEMU by default. [Apple silicon Macs](/docs/macos/) use Apple's Virtualization framework (VZ) by default.

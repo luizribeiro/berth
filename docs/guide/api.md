@@ -3,11 +3,11 @@ title: Use the HTTP API
 description: Query a local node, interpret the API reference and handle concurrent changes and errors.
 ---
 
-The CLI talks to the daemon through an **API**, a set of HTTP requests under `/v1`. Try a read-only request on the host running the [default user instance](/docs/installation/#run-as-your-own-user).
+The CLI sends HTTP requests to `berthd` under `/v1`. You can make the same requests with `curl`.
 
 ## List your VMs
 
-A **Unix socket** is a local connection identified by a file path. Here `curl` connects to the daemon through that socket. The hostname `berth` in the URL requires no DNS entry.
+On the host running the [default user instance](/docs/installation/#run-as-your-own-user), connect over its Unix socket. The hostname `berth` in the URL needs no DNS entry.
 
 ```sh
 curl --unix-socket "$XDG_RUNTIME_DIR/berth/default/api.sock" \
@@ -46,7 +46,7 @@ Expect an empty response on success (HTTP 204). Look for `the guest is ready` wi
 
 ## Read an endpoint
 
-An **endpoint** pairs a method with a path. Find `GET /v1/vms` in the [HTTP reference](/docs/reference/api/). The [OpenAPI 3.1 document](/openapi.json) describes request and response fields and includes several Roost-specific entries.
+Find `GET /v1/vms` in the [HTTP reference](/docs/reference/api/). The [OpenAPI 3.1 document](/openapi.json) describes request and response fields and includes several Roost-specific entries.
 
 | Entry | What to check |
 | --- | --- |

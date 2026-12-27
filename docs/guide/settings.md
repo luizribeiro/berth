@@ -3,15 +3,13 @@ title: Defaults and limits
 description: Trace a new VM's settings to their source, set fleet and project limits, test a request and clear the changes.
 ---
 
-A **default** fills in a value you leave out. A **limit** sets a boundary even if you supply the value yourself. For example, a project can give guests extra time to shut down while the fleet caps how many CPUs each guest gets.
+Give VMs in `lab` a minute to shut down and cap them at one CPU each. A VM can request a different timeout. An explicit CPU request still has to fit the limit.
 
-Use the administrator laptop and `home` context from [Your first fleet](/docs/fleet/), with `debian-13` on `attic` and the [lab project](/docs/access/#give-ana-a-project). If you skipped the access lesson, check that `lab` is free with `berth --context home access project list`. Then run `berth --context home access project set lab`.
+Use the [`home` context and Debian image on `attic`](/docs/fleet/#choose-where-a-vm-runs) and the [`lab` project](/docs/access/#give-ana-a-project). If you skipped permissions, check that `lab` is free with `berth --context home access project list`, then run `berth --context home access project set lab`.
 
 ## Trace a setting
 
-Use `--via attic` throughout so each command reads from the same node. If Roost reports that the object changed, read the settings again and check for other edits before retrying.
-
-Read the fleet, project and node settings, then see what a new VM in `lab` would get on `attic`.
+Read the settings through `attic` to see what a new VM in `lab` would get there. If Roost reports a concurrent change, check for other edits before retrying.
 
 ```sh
 berth --context home --via attic fleet settings
@@ -20,7 +18,7 @@ berth --context home --via attic node settings attic
 berth --context home --via attic settings show --project lab --node attic
 ```
 
-Read **DEFAULT** and **FROM** together. For the stop timeout and [guest agent installation](/docs/guest-agent/), Roost takes the first value it finds in this order.
+Check `DEFAULT` and `FROM` for [guest agent installation](/docs/guest-agent/) and shutdown time. Roost uses the first value it finds.
 
 1. The VM's own request
 2. Project defaults
@@ -28,7 +26,7 @@ Read **DEFAULT** and **FROM** together. For the stop timeout and [guest agent in
 4. Fleet defaults
 5. Built-in defaults
 
-**AT MOST** and **SAYS** show the strictest applicable limit and who set it. Local limits in the node's `node.toml` also apply. If **MANAGER** names a [configuration manager](/docs/declarative/), make changes in that configuration.
+`AT MOST` and `SAYS` show the strictest applicable limit and who set it. Local limits in `node.toml` also apply. If `MANAGER` names a [configuration manager](/docs/declarative/), edit its configuration.
 
 ### Capacity and shutdown time
 
@@ -56,7 +54,7 @@ berth --context home --via attic settings show --project default --node attic
 
 Look for `stop.gracefulTimeoutSeconds` from project `lab` and `cpu.vcpus` limited to one. In `default`, expect the fleet values unless a node or project setting takes precedence.
 
-The timeout belongs to the project. Both CPU limits belong to the fleet. Someone who can edit the project alone can't lift its limit. The fleet applies that limit by name, even if you delete `lab` and create it again.
+The project owns the timeout. Both CPU limits belong to the fleet, so project editors can't raise them. The limit for `lab` survives deleting and recreating the project by name.
 
 ## Test the boundary
 

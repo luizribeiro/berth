@@ -3,19 +3,19 @@ title: Networking
 description: Set outbound access for a VM and connect to a guest service from the laptop or the host.
 ---
 
-A **service** is a program that listens for connections on a numbered port. A **forward** takes connections at one address and port and passes them to another. For a service you only need on your laptop, use `vm connect`. To make a service available at a fixed port on the node, set up a forward. The VM's outbound access is a separate choice.
+Use `vm connect` for a temporary TCP connection on your laptop. Use `--forward` for a fixed port on the VM's host. You can [limit outbound access](#limit-outbound-access) independently.
 
 ## Reach a guest service from your laptop
 
-Use the running [`web` VM](/docs/start/#boot-and-log-in) and its [guest agent](/docs/guest-agent/). Here the laptop runs both the CLI and the node. The address `127.0.0.1` is **loopback**, which means the machine where the program runs.
+Start with [`web`](/docs/start/#boot-and-log-in) running locally. Its [guest agent](/docs/guest-agent/) can reach services on the guest's loopback interface even when the VM has no network card.
 
-In one terminal, start a small web server inside the guest. This uses Python 3 and serves only a new temporary directory on the guest's loopback address.
+In the [host shell with `default` selected](/docs/start/#start-a-node), start a web server inside the guest. Serve an empty directory so you won't expose any files.
 
 ```sh
 berth vm exec web --user me -- sh -c 'cd "$(mktemp -d)" && python3 -m http.server 8080 --bind 127.0.0.1'
 ```
 
-In a second terminal on the laptop, [open a shell with the CLI](/docs/start/#open-a-shell). Point it at the same local instance and start a temporary connection to the server. `vm connect` carries TCP traffic, the kind of connection this web server uses.
+In a second terminal, [open a shell with the CLI](/docs/start/#open-a-shell) and connect to guest port 8080.
 
 ```sh
 berth --instance default vm connect web 8080
@@ -24,8 +24,6 @@ berth --instance default vm connect web 8080
 The command listens on a free local port and prints the address. Use that address while the command runs. To choose a local port yourself, add `--listen 127.0.0.1:9000` to the command.
 
 Stop both commands with **Ctrl+C** when you're done.
-
-The [guest agent](/docs/guest-agent/) reaches services listening on the guest's loopback interface, even with no network card. Without the agent, the port needs a forward.
 
 ## Publish a port on the node
 
@@ -38,13 +36,13 @@ berth vm exec site --user me -- sh -c 'cd "$(mktemp -d)" && python3 -m http.serv
 
 Open `http://127.0.0.1:8080` **on the node**. If port 8080 is already in use, choose `--forward 8000` at creation to allocate a free host port. Check the result with `berth vm show site`.
 
-Exposing a port on a local network (LAN) requires a permission called `network.expose`. Specify an address the node owns, such as `--forward 192.0.2.10:8080:8000`, and configure the host firewall. Anyone who can reach that address and port can reach the service.
+To expose a port on the LAN, you need [`network.expose`](/docs/access/). Specify an address the node owns, such as `--forward 192.0.2.10:8080:8000`, and configure the host firewall. Anyone who can reach that address and port can reach the service.
 
 ## Withdraw a forward
 
 Stop the test server with **Ctrl+C**. Removing a forward from the VM's configuration also prevents it from coming back at next boot.
 
-A **network interface** (NIC) is a virtual network card. Each card has a name and a hardware address (MAC), which Roost can generate for you. Inspect `spec.nics` for the requested settings and `status.forwards` for the ports the host assigned.
+Compare the requested forwards in `spec.nics` with the ports the host assigned in `status.forwards`. Roost can generate the MAC address for each interface.
 
 ```sh
 berth -o json vm show site

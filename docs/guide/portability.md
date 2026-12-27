@@ -3,11 +3,11 @@ title: Move a VM to another node
 description: Check the destination, transfer a stopped VM with its disks and recover an interrupted move.
 ---
 
-A **move** transfers a stopped VM and its disks to another node. It keeps the VM's ID, project, owner and disk serials. The destination needs compatible hardware. Moving an x86_64 guest to an ARM64 processor isn't supported.
+Stop a VM to move it with its disks. It keeps its ID, project, owner and disk serials. Both hosts need compatible hardware. An x86_64 guest can't move to ARM64.
 
 ## Check the destination
 
-Continue with the two x86_64 Linux nodes from [Your first fleet](/docs/fleet/), the administrator context `home` and `debian-13` on `attic`. Check that `traveler` is unused. Start it once on `attic` and let it finish booting before you shut it down.
+Use the [two-node fleet](/docs/fleet/) with `debian-13` on `attic`. Check that `traveler` is unused.
 
 ```sh
 berth --context home --via attic vm create traveler --image debian-13 --on attic
@@ -22,9 +22,9 @@ berth --context home vm compatibility traveler
 berth --context home vm move traveler --to cellar --dry-run
 ```
 
-`vm compatibility` checks the available nodes and backends. **Blocked** means Roost found a reason the VM can't go there. **Unknown** means it couldn't check, for instance because a node was offline. A successful dry run reserves nothing.
+`vm compatibility` reports `Blocked` for a known incompatibility and `Unknown` when it couldn't check, such as when a node is offline. Resolve any blockers first. A successful preview reserves nothing.
 
-Use a persistent VM created by hand with its own disks, no pending changes and no [snapshots](/docs/snapshots/). A VM that creates other VMs through a [guest grant](/docs/grants/), its children and VMs with grants still attached can't move. Leave room on both hosts. Resolve any blockers before continuing.
+To move an existing VM, it must be persistent, created manually and use its own disks, with no pending changes or [snapshots](/docs/snapshots/). VMs with [guest grants](/docs/grants/), workers they created and their parents can't move. Leave room on both hosts.
 
 ## Transfer the VM
 

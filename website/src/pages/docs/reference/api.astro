@@ -1,5 +1,6 @@
 ---
 import '../../../styles/fonts.css'
+import DocsSections from '../../../components/DocsSections.astro'
 ---
 
 <!doctype html>
@@ -16,7 +17,7 @@ import '../../../styles/fonts.css'
                 <img src="/roost.svg" alt="" />
                 Roost
             </a>
-            <a href="/docs/">Docs</a>
+            <DocsSections />
             <a href="/openapi.json" download>
                 OpenAPI JSON
             </a>
@@ -63,18 +64,25 @@ import '../../../styles/fonts.css'
         text-decoration: underline;
     }
     header a:first-child {
-        margin-right: auto;
         display: flex;
         gap: 0.5rem;
         align-items: center;
         font: 2.35rem Pixel;
     }
+    header a[download] {
+        margin-left: auto;
+    }
     header img {
         width: 2rem;
     }
-    @media (max-width: 430px) {
+    @media (max-width: 38rem) {
         header {
-            gap: 0.75rem;
+            gap: 0.25rem 1rem;
+            flex-wrap: wrap;
+        }
+        header :global(nav) {
+            order: 1;
+            flex-basis: 100%;
         }
         header a {
             font-size: 0.875rem;
