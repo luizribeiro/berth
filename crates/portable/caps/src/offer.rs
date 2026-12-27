@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use berth_types::Arch;
 use serde::{Deserialize, Serialize};
@@ -31,6 +34,31 @@ pub struct Offer {
     pub blocked: Vec<String>,
 }
 
+/// A failed plan should explain why the requested backend refused the VM even
+/// when another backend would have fewer objections. Equal offers keep node order.
+pub fn best_offer<'a>(
+    offers: impl IntoIterator<Item = &'a Offer>,
+    needs: &Needs,
+) -> Option<(&'a Offer, Rejections)> {
+    offers
+        .into_iter()
+        .map(|offer| (offer, offer.refuse(needs)))
+        .min_by_key(|(offer, refused)| {
+            let wrong = needs
+                .backend
+                .as_ref()
+                .is_some_and(|id| id != &offer.backend);
+            let preferred = needs.prefer_backend.as_ref() == Some(&offer.backend);
+            (
+                wrong,
+                refused.are_of_the_host(),
+                refused.0.len(),
+                !preferred,
+                Reverse(offer.grant(needs).len()),
+            )
+        })
+}
+
 impl Offer {
     /// Everything that a VM needs and that is not there. Placement, the node and every backend ask
     /// this one question, so they cannot answer it differently.
@@ -47,6 +75,8 @@ impl Offer {
     fn compare(&self, needs: &Needs) -> Rejections {
         let Needs {
             arch,
+            backend,
+            prefer_backend: _,
             caps,
             // Nobody is refused for a wish.
             wishes: _,
@@ -65,6 +95,17 @@ impl Offer {
             max_nics,
         } = self.limits;
         let mut rejections = Rejections::default();
+        if let Some(requested) = backend.as_ref().filter(|id| *id != &self.backend) {
+            rejections.push(
+                "placement.require.backend",
+                Need::Backend(requested.clone()),
+                format!(
+                    "this offer runs {} but the VM requires {requested}",
+                    self.backend
+                ),
+            );
+            return rejections;
+        }
         for why in &self.blocked {
             rejections.push("", Need::HostConfig(why.clone()), no_vm(why));
         }
@@ -251,6 +292,28 @@ mod tests {
         needs.ask(Cap::CpuModels, "cpu.model");
         needs.ask(Cap::CpuModels, "never.named");
         needs
+    }
+
+    #[test]
+    fn a_preference_never_overrides_a_requirement() {
+        let mut first = report().offer(&facts());
+        first.backend = "first".parse().unwrap();
+        let second = report().offer(&facts());
+        let mut needs = needs();
+        assert_eq!(best_offer([&first, &second], &needs).unwrap().0, &first);
+        needs.prefer_backend = Some(second.backend.clone());
+        assert_eq!(best_offer([&first, &second], &needs).unwrap().0, &second);
+        first.caps.remove(&Cap::BootUefi);
+        first.caps.remove(&Cap::CpuModels);
+        needs.prefer_backend = Some(first.backend.clone());
+        assert_eq!(best_offer([&first, &second], &needs).unwrap().0, &second);
+        needs.backend = Some(first.backend.clone());
+        let (selected, errors) = best_offer([&second, &first], &needs).unwrap();
+        assert_eq!(selected, &first);
+        assert_eq!(errors.0.len(), 2);
+        let errors = second.refuse(&needs);
+        assert_eq!(errors.0[0].path, "placement.require.backend");
+        assert!(errors.0[0].hint.contains("first"));
     }
 
     fn refusals(report: &CapReport, needs: &Needs) -> Vec<(String, String)> {

@@ -14,6 +14,6 @@ pub use cpu::{CommonCpu, CpuLabel};
 pub use facts::{BackendId, CpuFacts, HostFacts, Limits, PlatformFacts};
 pub use granted::{CapKey, Granted};
 pub use needs::Needs;
-pub use offer::Offer;
+pub use offer::{Offer, best_offer};
 pub use rejection::{Need, Rejection, Rejections};
 pub use report::{CapReport, Relaxation, Unavailability};
