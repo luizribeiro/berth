@@ -3857,24 +3857,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "roost-backend-ch"
-version = "0.1.0-rc.2"
-dependencies = [
- "insta",
- "proptest",
- "roost-caps",
- "roost-lower",
- "roost-privd-proto",
- "roost-spec",
- "roost-translate",
- "roost-types",
- "roost-vmm-proto",
- "serde",
- "serde_json",
- "uuid",
-]
-
-[[package]]
 name = "roost-backend-fake"
 version = "0.1.0-rc.2"
 dependencies = [

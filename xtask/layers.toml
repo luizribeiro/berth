@@ -31,7 +31,6 @@ peers = true
 crates = [
   "roost-age",
   "roost-archive",
-  "roost-backend-ch",
   "roost-backend-fake",
   "roost-backend-qemu",
   "roost-backend-vz",
