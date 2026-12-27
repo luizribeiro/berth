@@ -66,6 +66,36 @@ A separate job runs each proxy, which owns the VMM and its control sockets.
 | `98c9b0b` | 105 host effects and 11 archive tests passed. The separate launchd test read and restored encrypted raw data without an applied launch. A waiting worker was replaced after simulated daemon loss. A concurrent move and opposite archive job were refused. |
 | `41a15b9` | 35 backup tests passed on APFS using F_FULLFSYNC on files and directories. Linux test targets cross-checked locally. The node gate stays separate. |
 | `35cb2ef` | Four networkless EFI boots with the Nix-built helper verified the DMI identity, firmware variable and disk serial independently. |
+| `0041311` | The [private datagram experiment](network.md) booted a VZ guest with DHCP and a loopback TCP forward. Restricted libslirp dropped UDP replies. Production forwarding remains gated. |
+| `fb3b83a` | The cached Nix node and signed helper enrolled in a private loopback fleet. Signed host platform, VZ guest boot, placement and incompatible moves passed. |
+| `42780db`, `bc43f2d` | Integrated `786257216`. Only Darwin launchd user effects with a pinned executable archive worker accept portable transfers. All 37 host tests passed. Removing the worker blocked a move before reservations or fencing. |
+| `a541a9f` | The real backup service and launchd workers restored encrypted APFS disk and EFI data to fresh VM volumes under the same macOS user. The test compared two full disks and distinct markers after overwriting the source. |
+| `c29bf44` | Both signed two-node round trips and both receiver interruption cases passed. See below. |
+| `4310c73` | The [independently reviewed duplication audit](duplication.md) ranks six areas where the Mac paths can disagree. |
+| `60d68a5`, `08990a4` | Shared Darwin startup leases passed the host, proxy and archive tests. The fenced, interrupted VZ → HVF → VZ move retained serial `AVR3TSV4EJXWOXAZ`. The shared fixture checks verify launchd labels, paths and environment before cleanup. |
+| `7741adb` | Merged `572e8bd88`. Real nix-darwin evaluation generated exactly two user agents. HVF offers independent raw disks only. |
+| `f72096a`, `3d1291a` | The signed VZ helper and the VZ lowerer require a positive host probe and explicit nesting. Nine lowering tests passed, including legacy pins and readback. |
+| `02ebafe` | Shared Darwin stop-policy and exit handling passed 90 proxy tests and six real guests. HVF honored a changed grace period and an explicit stop override. |
+| `2bf2dea` | The [NoCloud fixture](cloud-init.md) ran cloud-init 26.2.1 twice without a NIC. The read-only seed supplied the instance ID, hostname and user data. The second boot recovered the previous marker. |
+| `62157e5`, `739fbb8`, `4f4a218` | Merged scoped convergence, HVF EL2, backend selection and firmware constants through `cc39b2ec2`. VZ 9, QEMU 63, host 39, host effects 114 and proxy 90 tests passed. Both backend orders passed real launchd tests. |
+| `fc39bfd`, `272b7e2`, `c929d14` | Ten isolated helper tests passed. Two-CPU VZ and HVF guests retained RAM across pause and daemon reconnection. Guest reboot and Berth restart had distinct outcomes below. |
+| `b6d7fb2` | Stopped APFS snapshot rollback on each backend restored the exact SHA-256 of the 1 GiB disk and the EFI store, including guest data and variables. The VM identity and serial survived. Running snapshot and restore requests were refused. |
+| `c016877` | [Nested KVM](nested.md) passed through Berth on direct VZ, EFI VZ and EFI HVF with the generated inputs. The signed fleet placed or refused the request according to the helper's actual offer. |
+| `ac554d8`, `acddb81` | Local memory save probes distinguish a VZ save failure from a working non-nested HVF file restore. Neither is a managed save command. |
+| `bd13e21` | Networkless VZ with the Linux agent passed three independent TCP echoes over vsock through `vm connect`. The guest's port restriction subsequently refused the port with exit 126. |
+| `6719ab0`, `3199ea4` | Merged `fd8f85479`. The unmodified Nix client and node distribution builds passed the Mac signature and version checks. A subsequent Nix helper build enabled nesting on SDK 27 and retained a macOS 13 deployment target. |
+| `e426939`, `72e4d26` | Mac backup checks require two executable helper paths. Mismatched EFI sizes fail before any target truncation. The later signed layout guard extends the checks to Linux. |
+| `31284f8` | The reviewed Mac backup route passed both encrypted restore-as round trips and refused mismatched EFI, missing helpers, live backup and restore-over. |
+| `423d7bc` | Merged `ea82a2281`. All 43 node link tests passed on Darwin. A live VZ run with a 2.0 proxy refused both new CLI commands and remained responsive. |
+| `c779eea`, `85d5118` | Direct VZ, EFI VZ and EFI HVF passed public pause and resume, plus six refusals with a 2.0 proxy. Two signed fleet runs paused and resumed through a different node. |
+| `6b8d1f1` | Both EFI engines passed two offline NoCloud boots with a read-only seed, stable VM ID, independent boot incarnations and a persisted marker. |
+| `41e5de0` | Twenty-four inner KVM runs passed. Each of two guest CPUs ran an inner vCPU before and after user pause on two boots of all three guest configurations. |
+| `7d4996c`, `ed2f841` | Merged `4e1a3d6be`. All 83 link, agent and capability checks passed. A deliberately delayed launchd runner demonstrated the initial observation window. |
+| `c9782f5`, `d29a3c2` | On each mixed node, the implicit and explicit wrong backend failed before VM creation. An explicit matching choice restored and booted while the wrong one was still first. |
+| `4d6b2a3`, `316a863` | Complete portable image disks now pass the Mac guard. Pending, attached and overlay cases fail. Merged `148f22837`. All 41 node library and backup tests passed. |
+| `0249ad0` | The CLI-only volume installation and clone test booted Alpine in both orders. An additional 97 MiB EFI guest exercised attachment refusal and encrypted restore-as on both engines. |
+| `db45b6f`, `1caaf9e` | Merged `d0c411fd4`, rebuilt both workers and checked the exact signed firmware layouts via `backup open`. Both guest readbacks passed. |
+| `4c43cc9` | Merged the backup and lifecycle instructions from `4b9062b43`. |
 
 ## Switching evidence
 
@@ -88,6 +118,255 @@ and launchd recovery. Test serials were `A7DH5E3E7VSUAJHP` and
 time stayed unchanged across each switch. A fresh VZ EFI store was 128 KiB
 and an HVF store 64 MiB.
 
+The [trusted guest installer](../scripts/test-macos-install) used
+`berth volume set` and an isolated direct-boot VZ installer to verify a
+zero-filled 1 GiB block device and write the 256 MiB Alpine fixture. The
+guest checked the same SHA-256 before and after the write. The host used
+Berth to attach the disk to a portable EFI VM, clone the VM and delete the
+source VM and volume. The clone retained serial `YMPQKESXU3GPQNVX`
+for VZ → HVF → VZ and `LUO4C7BIPMVMSQ2W` for the other order.
+Each of the six Alpine boots read the expected prior value. This route
+exercises normal volume commands. The Darwin image inspector stays off.
+
+## Signed stopped moves
+
+Two isolated launchd user instances on ferrum exchanged a stopped Alpine
+guest over signed loopback transport. No physical Linux peer was involved.
+HVF → VZ → HVF preserved serial `3CEOZAV4JPZSUFE4`. VZ → HVF → VZ kept
+`CVWONJUSLPBALBUG`. Each transfer required deliberate backend selection
+and an EFI reset. The test compared the full disk SHA-256 at both ends before
+the next boot. Each guest read the prior marker and committed a new one.
+The retired source rejected a direct runner invocation. Repeating the
+completed request returned the same result without changing storage.
+
+The interruption tests stopped only the receiving daemon while a new
+variable store was staged under the VM lock. The source stayed fenced
+after launchd restarted the receiver. Retrying the same operation succeeded
+in both directions. A transient lock was retried only while the original
+transfer still held it.
+
+| Receiver on return | Operation | Disk serial |
+| --- | --- | --- |
+| VZ | `01a2b685-f2ce-7728-9549-70860b6a8081` | `NGJCEHIYXYFL2MJV` |
+| HVF | `01a2b686-29d2-7f15-ba84-be7d5c7e64e6` | `6DPIQQTA7G6P5XYC` |
+
+## Encrypted backup and restore-as
+
+The supported path on Apple Silicon requires both local archive workers,
+a stopped, settled ARM64 EFI VM with autostart disabled and its own
+whole raw disks, and a private APFS backup directory outside the state,
+pool and runtime trees. The tested CLI creates a new VM with `--as`.
+The current node must have signed the complete backup in its current
+fleet. Restore checks the signed EFI layout and size against the selected
+backend and pins the plan before releasing the key. VZ uses `uefi.vz-efi`
+at 131,072 bytes. QEMU/HVF uses `uefi.arm-virt-pflash` at 67,108,864 bytes.
+Legacy `uefi.vars` identifies x86 OVMF only. Early ARM test backups with
+that name are ineligible. There is no implicit reset or conversion.
+
+The initial restore-as tests used the earlier experimental format.
+The current signed layout results follow below.
+
+| Original backend | Backup ID | Source serial | Restored serial |
+| --- | --- | --- | --- |
+| VZ | `01a2b6aa-e3e7-700d-83bf-5ac943857155` | `G26LINSKO5DQASHJ` | `Y2ZPYYZID3FUHICT` |
+| HVF | `01a2b6aa-f74d-73fc-b413-b9a810ad641a` | `LLHAYOSYHLEX2TB3` | `IURF4ZN5LGX5D3QN` |
+
+Both [launchd tests](../scripts/test-macos-backup) matched the full
+SHA-256 of the 1 GiB disk and EFI store before starting the copy. The
+new VM had independent volumes, a fresh Berth ID and disk serial, and
+a new VZ platform identifier on VZ. Linux read the saved disk marker and
+EFI variable. The original remained unchanged. Guest files can still
+contain the original system identity and credentials. Keep the restored
+guest disconnected until those are safe to reuse or replace.
+
+A missing worker at either location, direct boot, a running VM with
+`--stop`, unacknowledged shared storage, `--over` and selecting the other
+backend were refused. The tests used disposable keys. Forty backup tests,
+one opt-in encrypted APFS test, 21 node backup regressions, 12 archive
+tests and the local Linux compile checks passed. The simulated backend
+retains restore-over. See the [test instructions](README.md).
+
+With `--install-with`, the backup test installs its EFI shell fixture
+through a guest and verifies that a VM with the attached volume is
+ineligible. It then backs up an independent clone after the original
+volume is deleted. Explicit `--backend vz` or `--backend qemu` selected
+the matching format on a mixed node without changing its order. VZ
+restored `BLP5QOGUQLZHHC7B` as `JZG7256QXASWYX5X` and HVF restored
+`KOA7GP4GTEQMMYP4` as `EZCRA5MSSZSFCDUV`. Both restored guests
+read the original disk and EFI markers.
+
+An applied `arm64-linux-v1` VM can retain an image reference in its
+spec after a transfer or materialization. The backup guard accepts a
+complete VM-owned raw disk of known size without a base. The record
+tests cover this representation. The installer proof uses a cloned
+volume with a blank source. Native Darwin image import remains disabled. We have not tested an
+inbound materialized image from a physical Linux node.
+
+### Signed layout verification
+
+On `db45b6f`, the rebuilt worker, proxy, daemon and CLI completed both
+guest-installed and pre-seeded restore tests. The latter used the public
+`backup open` verification path to check the signed disk and file names.
+
+| Signed layout | Backup ID | Source serial | Restored serial |
+| --- | --- | --- | --- |
+| `uefi.vz-efi` | `01a2b6c0-e387-7eab-a5bd-06803f3e2716` | `7CJVTHJKHOJZHXQR` | `WG4VIBN25HQ3QG5T` |
+| `uefi.arm-virt-pflash` | `01a2b6c1-36ec-78cc-862e-baf58b526466` | `NUNU4FQSEZ7WXYV4` | `NLJLD7FP3JRVZS52` |
+
+Both guests verified the marker with the other backend still first on
+the node. With the required Nix tools, offline recovery passed for all
+three firmware layouts. The dedicated APFS and launchd worker checks
+passed. Focused checks passed for backup core (18), archive (12),
+backup service (40), CLI backups (22) and node library and backups (42).
+
+## Guest lifecycle and memory
+
+[The supervised check](../scripts/test-macos-pause) uses public
+`berth vm pause` and `berth vm resume` on protocol 2.1. Direct VZ,
+EFI VZ and EFI HVF returned successful operations followed by a fresh
+`vm show` reporting `paused` and then `running`. Desired power stayed
+`running`. The paused condition told the user how to resume. Repeated
+pause succeeded. Resume while running and either action while stopped
+were refused. A paused guest refused graceful stop, snapshot, backup,
+exec and connect.
+
+The runner remained loaded while the private daemon went down and up.
+A new console replayed the guest's earlier marker while paused. A queued
+command returned the random value only after resume. The tests checked
+the same runner, incarnation, ABI, disk serial, Linux boot ID, RAM and
+persisted data. On the 2.0 proxy, two rejected commands directed the user
+to stop and start the guest with the new proxy. The old guest remained
+responsive with unchanged identity and RAM.
+
+On direct VZ, EFI VZ and EFI HVF, a Berth restart produced a new incarnation.
+A reboot requested inside the guest changed Linux's boot ID, erased a
+RAM-only marker and kept the VMM incarnation, ABI and persisted data.
+Two CPUs were online. Host boot autostart is refused in this user mode.
+
+A launchd job can become active before its first control observation.
+In one delayed start the CLI saw `running` without an incarnation, and on
+restart it saw `unknown` with the previous incarnation. The startup test
+waits at most 35 seconds for the new ID and checks the matching prior
+stop record. Pause and resume still require immediate confirmation.
+
+A separate guest sleep probe found `[s2idle]` as the only memory sleep
+choice on the Linux 6.12.49 fixture. A virtual PL031 alarm resumed the
+direct-kernel HVF experiment after five seconds. The same direct VZ test
+did not resume within 12 seconds. EFI exposed only the EFI RTC, which the
+test left alone. QMP reported `wakeup-suspend-support=false`. No result
+establishes a general wake source for a sleeping VM. The host stayed awake.
+
+### VZ save blocker
+
+On macOS 27.0.1, SDK 27, all 31 valid Linux configurations tested passed
+`validateSaveRestoreSupport()`. Omitting EFI's variable store failed
+ordinary configuration validation with `VZErrorDomain` 2. The real save
+attempts reached a different failure.
+
+| Standalone device set | Actual save |
+| --- | --- |
+| Bare direct Linux, no devices | `VZErrorDomain` 11, permission denied |
+| Direct Linux with serial only | Same error |
+| Direct Linux with serial, disk, read-only seed, entropy and vsock | Same error |
+| EFI Linux with those same devices and a writable variable store | Same error |
+
+The ad hoc signed process could create and remove a file at the exact
+destination. The test tried private temporary directories on two paths.
+No saved state file appeared. The framework returned no underlying cause.
+Each console-equipped guest resumed after the failure with its boot ID
+and RAM marker intact. This does not identify a particular device,
+entitlement or filesystem permission as the cause.
+
+[The repeatable VZ probe](test-vz-save) covers the three serial cases.
+It exits 2 for blocked validation or save. It reserves success for a
+verified restore in another process.
+
+### HVF file restore experiment
+
+[The standalone HVF probe](test-hvf-save) paused QEMU 11.1.2 through QMP,
+wrote a local mode-0600 state file in private scratch, terminated the
+original process and restored paused in a new one. It removed the file
+before resuming. With nesting off, Linux retained its boot ID, 8 MiB RAM
+checksum, nonce, serial and two CPUs. Raw disk and EFI hashes were unchanged.
+The guest shut down cleanly.
+
+With EL2 on, the guest retained those markers but failed a fresh inner
+KVM run with exit reason 17 (`KVM_EXIT_INTERNAL_ERROR`) and an unsupported
+exception. The diagnostic exited 2. Poweroff timed out.
+Keep nested memory restoration unsupported. No state stream crossed
+the network. Managed save, recovery after interrupted publication,
+authenticated memory storage and live migration remain unproven.
+
+## Nested ARM64
+
+With nesting omitted or explicitly off, Linux had no `/dev/kvm`.
+With `--nested`, the same inner ARM64 program ran pinned to each
+of the two outer guest CPUs. It returned `KVM-PASS arm64 MMIO 42`
+on two starts of each VM. The ABI and serial were stable. Test serials
+were `M63B34GP3DGCCUQ2` on VZ direct, `EP4HIEQHPUHRQP5J` on VZ EFI
+and `M46QBLGDTTL5B3OB` on HVF EFI. The portable profile refused nesting.
+
+On ferrum the stock QEMU EFI disk stalled with EL2 enabled. The tested
+[fixture](nested/efi-fixture) sets the EDK2 Timeout variable to zero
+in a **new blank template** and disables the systemd-boot menu on a
+disposable guest disk. Skipping both menus also let an Alpine 3.25.1
+ext4 disk boot twice with EL2 and preserve its marker in standalone HVF.
+The exact cause of the stall is unknown. The CPU probe alone cannot
+promise that arbitrary firmware and bootloaders will work.
+
+## User configuration and convergence
+
+The shared module check and isolated nix-darwin 26.05 evaluation passed.
+Two LaunchAgents were generated for a single instance, one for the node
+and one for manifest convergence. Both plists passed `plutil`. The
+convergence command selected the exact instance, required the configured
+manifest and used the Nix manager. The job umask was decimal 63.
+Neither the join token nor its file path appeared in a plist or manifest.
+
+Two disposable instances exercised four temporary jobs after `d4ede9c71`.
+The login GUI domain was unavailable. The test loaded copies with private
+paths and `LimitLoadToSessionType=Background` into the test user's domain.
+The two convergence jobs started first and retried after their daemons
+started. Each applied only its own project. Replays were unchanged.
+The ledger directories were 0700 and files 0600. Crossed manifests,
+a writable configured input and an unmanaged mutation were refused.
+All four jobs were removed. There was no activation or GUI login test.
+
+The first offline-only distribution plan lacked 18 locked crate archives
+and Swift 6.4.2. With public dependency inputs, local builds of
+`.#berth-node-dist` and `.#berth-dist` at `6719ab0` passed
+`scripts/check-macos-dist` for 0.1.0-rc.2. All five signatures were valid
+and only the helper requested virtualization. That revision reported
+nesting off. Swift 6.4.2 propagates an SDK newer than the default stdenv
+SDK. With `3199ea4`, the Nix helper built against SDK 27 passed the inner
+vCPU test. The cached Swift 5.8 fallback refused nesting. Both binaries
+targeted macOS 13. Execution on macOS 13 has not been tested.
+The stock distribution at `c929d14` passed the foreign-host scan and
+signature checks and reported `nested: true` on ferrum.
+
+The `423d7bc` and `c9782f5` distribution builds passed the same scan and
+host checks. Using the actual `423d7bc` Nix client, node, archive worker,
+proxy and Swift helper, both EFI backends passed pause and resume, nested
+KVM execution, stopped snapshot rollback, NoCloud and encrypted backup
+and restore. Removing either worker blocked a backup. A fenced,
+interrupted move preserved serial `SCFW6HRAOWF3IJU3`. An interrupted
+backend switch preserved `NRN3HVYLVRBPFWFQ`. Both tests recovered and
+completed the return trip. The Darwin module fixture evaluated at
+`316a863` without activation.
+
+## Private distribution on ferrum
+
+Keep each agreed full commit under `$HOME/berth-rc2/packages/<full-commit-id>`.
+The owner-only directory holds the `client`, `node`, `scan` and
+`module-check` Nix output links, the selected revision, build logs and
+signature evidence. Build from the pinned local Git revision with no
+remote builders, upload hooks or activation. The
+[package procedure](README.md#check-the-private-packages-on-ferrum)
+verifies the scan paths, code signatures, versions and runtime probe.
+The package links cover Berth. Guest disks, guest keys, ARM firmware
+and QEMU are separate inputs. The test evidence is specific to ferrum
+and does not establish macOS 13 runtime behavior or GUI session startup.
+
 ## Guest-visible identity
 
 Linux EFI exposes the VZ identifier through the DMI `product_uuid` and
@@ -102,22 +381,20 @@ the receiving VM boots. Do not run both copies at once.
 ## Interfaces and remaining gates
 
 * VZ forwards and restricted networking need enforcement tests. Keep HVF
-  networking and vsock disabled. Verify actual cloud-init and guest agent
-  installation on a distribution image.
+  networking and vsock disabled. Cloud-init ran under a test init. Verify stock
+  distribution service startup and automatic guest agent installation.
 * The Linux branch owns the shared API, placement and conversion logic.
   A reset discards firmware state. The volume serial and Berth VM ID survive.
   No result here establishes live migration or cross-architecture execution.
-* Verify the backup service and a signed two-node transfer, including
-  interruption and recovery. Gate portable moves on the runtime and raw
-  disks, plus the explicit ARM64 profile and backend selection. Keep
-  ordinary VZ moves and node backups blocked until identity is addressed.
+* Keep exact VZ moves and restore-over blocked. The key helper must be
+  available beside the running daemon and the disk helper beside the
+  pinned proxy. Backup restore-as creates a new identity.
 * Two concurrent sandboxed inspection probes read only the test input
   and refused sibling access, file creation, network bind and fork.
   Darwin refused the 64 MiB address space and data limits. Verify bounded
   parsing and child containment before enabling image operations.
-* The cached package build used local Swift, SDK, registry and install
-  overrides. Repeat with the stock inputs when available. Test HVF
-  overlays with a checked managed base before offering them.
+* HVF offers independent raw volumes. Do not offer overlays without a
+  checked backing image. Test login-session configuration separately.
 
 All tests use isolated instance paths and disposable disks. Do not use
 personal signing identities, host activation, remote builders or uploads.
