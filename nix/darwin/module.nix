@@ -1,4 +1,4 @@
-{ berth-node }:
+{ berth-node, berth }:
 {
   config,
   lib,
@@ -8,7 +8,23 @@
 let
   inherit (lib) mkOption types;
   cfg = config.services.berth;
-  absolute = types.strMatching "/[^[:cntrl:]]+";
+  inherit (import ../module/render.nix { inherit lib pkgs cfg; }) manifestFile nodeConfig applyArgs;
+  environment = {
+    BERTH_INSTANCE = cfg.instance;
+    XDG_STATE_HOME = cfg.stateHome;
+    XDG_RUNTIME_DIR = cfg.runtimeDir;
+  };
+  absolute = types.addCheck (types.strMatching "/[^[:cntrl:]]+") (
+    path:
+    lib.all (
+      part:
+      !builtins.elem part [
+        ""
+        "."
+        ".."
+      ]
+    ) (lib.tail (lib.splitString "/" path))
+  );
   file =
     description:
     mkOption {
@@ -36,14 +52,8 @@ let
   socket = "${cfg.runtimeDir}/berth/${cfg.instance}/vm/00000000-0000-0000-0000-000000000000/io/archive.sock";
 in
 {
+  imports = [ ../module/shared.nix ];
   options.services.berth = {
-    enable = lib.mkEnableOption "the Berth node in the primary user's login session";
-    package = mkOption {
-      type = types.package;
-      default = berth-node;
-      defaultText = lib.literalExpression "berth.packages.aarch64-darwin.berth-node";
-      description = "Berth daemon, proxy, archive worker and signed VZ helper.";
-    };
     instance = mkOption {
       type = types.strMatching "[a-z0-9]([a-z0-9-]{0,22}[a-z0-9])?";
       default = "default";
@@ -56,16 +66,6 @@ in
     runtimeDir = mkOption {
       type = absolute;
       description = "Short private XDG runtime directory for the primary user.";
-    };
-    backends = mkOption {
-      type = types.listOf (
-        types.enum [
-          "vz"
-          "qemu"
-        ]
-      );
-      default = [ "vz" ];
-      description = "Enabled backends in preference order.";
     };
     kernel = file "Absolute path to an uncompressed ARM64 Linux Image.";
     initrd = file "Absolute path to the matching Linux initramfs.";
@@ -81,8 +81,14 @@ in
         message = "services.berth requires Apple Silicon macOS.";
       }
       {
-        assertion = cfg.backends != [ ] && lib.unique cfg.backends == cfg.backends;
-        message = "services.berth.backends needs one or more distinct backends.";
+        assertion =
+          !(lib.hasPrefix "${cfg.runtimeDir}/" "${cfg.stateHome}/")
+          && !(lib.hasPrefix "${cfg.stateHome}/" "${cfg.runtimeDir}/");
+        message = "Use separate, non-overlapping Berth state and runtime directories.";
+      }
+      {
+        assertion = cfg.node.localAdmins == [ ];
+        message = "The private launchd socket is accessible only to its owner. Leave services.berth.node.localAdmins empty.";
       }
       {
         assertion = (cfg.kernel != null) == (cfg.initrd != null);
@@ -99,14 +105,41 @@ in
       }
     ];
 
-    launchd.user.agents.berth = {
-      environment = {
-        BERTH_INSTANCE = cfg.instance;
-        BERTH_BUNDLE = toString bundle;
-        XDG_STATE_HOME = cfg.stateHome;
-        XDG_RUNTIME_DIR = cfg.runtimeDir;
+    services.berth = {
+      package = lib.mkDefault berth-node;
+      clientPackage = lib.mkDefault berth;
+      bundle = lib.mkDefault bundle;
+      node.manifest = toString manifestFile;
+    };
+
+    launchd.user.agents.berth-converge = {
+      environment = environment // {
+        STATE_DIRECTORY = "${cfg.stateHome}/berth/${cfg.instance}/converge";
       };
       serviceConfig = {
+        Umask = 63;
+        Label = "org.berth.nix.${cfg.instance}.converge";
+        ProgramArguments = [
+          (lib.getExe cfg.clientPackage)
+          "--instance"
+          cfg.instance
+        ]
+        ++ applyArgs
+        ++ [ "--require-node-manifest" ];
+        RunAtLoad = true;
+        # The daemon may still be starting when launchd loads both agents.
+        KeepAlive.SuccessfulExit = false;
+        ThrottleInterval = 10;
+      };
+    };
+
+    launchd.user.agents.berth = {
+      environment = environment // {
+        BERTH_BUNDLE = toString cfg.bundle;
+        BERTH_NODE_CONFIG = toString nodeConfig;
+      };
+      serviceConfig = {
+        Umask = 63;
         Label = "org.berth.nix.${cfg.instance}";
         ProgramArguments = [
           "${bin}/berthd"

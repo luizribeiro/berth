@@ -231,7 +231,10 @@ impl Node {
             }
             let name = row.name.clone();
             let change = change(&mut row)?;
-            if matches!(change.op, VmOp::Stop { .. } | VmOp::Delete { .. }) {
+            if matches!(
+                change.op,
+                VmOp::Stop { .. } | VmOp::Delete { .. } | VmOp::SnapshotDelete { .. }
+            ) {
                 tx.use_reserve();
             }
             node.take_name(tx, &name, &row)?;
@@ -310,8 +313,38 @@ impl Node {
         Ok(())
     }
 
+    // A host can have queued an independent start. The same durable host fence
+    // used during moves spans every copy, including gaps between disks and restarts.
+    async fn snapshot_fence(&self, row: &OperationRow, acquire: bool) -> Result<(), Problem> {
+        if matches!(
+            row.op,
+            VmOp::SnapshotCreate { .. } | VmOp::SnapshotRestore { .. }
+        ) {
+            let vm = row.op.vm();
+            let operation = row.operation.id;
+            let request = if acquire {
+                CoreRequest::BlockMove { vm, operation }
+            } else {
+                CoreRequest::ReleaseMove { vm, operation }
+            };
+            self.deps
+                .host
+                .call(request.into())
+                .await
+                .map_err(berth_ops::host_problem)?;
+        }
+        Ok(())
+    }
+
     async fn drive(self: &Arc<Self>, row: OperationRow) -> Result<(), Problem> {
         let (id, vm, kind) = (row.operation.id, row.op.vm(), row.op.kind());
+        if let Err(error) = self.snapshot_fence(&row, true).await {
+            if !row.journal.is_empty() {
+                return Err(error);
+            }
+            self.snapshot_fence(&row, false).await?;
+            return self.finish(id, None, Err(error)).await;
+        }
         let mut turn = self.turn_to_read(&row).await?;
         let is_new = row.makes_vm() && row.op.source().is_none();
         if !is_new {
@@ -345,6 +378,11 @@ impl Node {
                         self.will_stop(vm).await;
                     }
                     let switching = match &request {
+                        HostRequest::Core(CoreRequest::Apply { .. })
+                            if matches!(row.op, VmOp::SnapshotRestore { .. }) =>
+                        {
+                            row.before.as_ref()
+                        }
                         HostRequest::Core(CoreRequest::Apply { launch, .. })
                             if matches!(row.op, VmOp::Reconfigure { .. }) =>
                         {
@@ -384,7 +422,10 @@ impl Node {
                 Effect::Render(facts) => {
                     let result = self.render(&row, facts).await;
                     if let Err(problem) = &result
-                        && matches!(row.op, VmOp::Reconfigure { .. })
+                        && matches!(
+                            row.op,
+                            VmOp::Reconfigure { .. } | VmOp::SnapshotRestore { .. }
+                        )
                         && row.reached("apply", &StepState::Intent)
                         && let Some(before) = &row.before
                         && self.launch_on_host(vm).await? != Some(before.definition.launch)
@@ -428,6 +469,7 @@ impl Node {
                     SagaIn::Errand(result)
                 }
                 Effect::Finish(result) => {
+                    self.snapshot_fence(&row, false).await?;
                     let started = has_started.then_some(vm);
                     if let VmOp::Restore { door, .. } = &row.op {
                         self.deps.late.backups()?.forget_key(door);
@@ -893,7 +935,9 @@ impl Node {
             .claim(lock.operation)
             .ok_or_else(|| locked(lock, self.deps.clock.now()))?;
         // It may have ended just now.
-        if self.operation_row(lock.operation).await?.operation.state == OpState::Running {
+        let operation = self.operation_row(lock.operation).await?;
+        if operation.operation.state == OpState::Running {
+            self.snapshot_fence(&operation, false).await?;
             let given_up = Problem::new(ProblemCode::Conflict, "somebody released the lock");
             self.finish(lock.operation, None, Err(given_up)).await?;
         }

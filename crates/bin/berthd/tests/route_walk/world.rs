@@ -686,8 +686,12 @@ impl World {
             "vm.create" => json!({ "name": "new", "project": "lab", "spec": {} }),
             "vm.put" => spec_of(json!({})),
             "vm.patch" => spec_of(json!({ "cloudInit": { "userData": "password: other" } })),
-            "vm.move" => json!({ "to": self.attic, "dryRun": true }),
-            "vm.clone" => json!({ "name": "copy" }),
+            "vm.move" => json!({
+                "to": self.attic, "dryRun": true, "switchBackend": {"to": "vz"}
+            }),
+            "vm.clone" | "vm.snapshot.create" | "vm.snapshot.restore" | "vm.snapshot.delete" => {
+                json!({ "name": "copy" })
+            }
             "vm.rename" => json!({ "name": "renamed" }),
             "vm.backup" => json!({ "stop": true }),
             "vm.restore" => json!({ "backup": BACKUP, "access": access }),

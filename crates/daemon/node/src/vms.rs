@@ -193,6 +193,12 @@ impl Node {
                 check_manager(row, &write)?;
                 check_protection(row, principal.as_ref())?;
                 check_temporary(row, is_itself)?;
+                if !row.snapshots.is_empty() {
+                    return Err(Problem::new(
+                        ProblemCode::Conflict,
+                        "delete local snapshots before deleting this VM",
+                    ));
+                }
                 let graceful = graceful(row);
                 if let Some(unit) = unit.filter(|_| !is_system) {
                     node.check_graceful(&unit, &row.definition, graceful)?;
@@ -338,6 +344,19 @@ impl VmService for Handle {
             tx.put(&record, Expect::Any)?;
         }
         Ok(())
+    }
+
+    async fn snapshots(&self, permit: &Permit) -> Result<berth_api::VmSnapshots, Problem> {
+        self.0.snapshots(permit).await
+    }
+
+    async fn snapshot(
+        &self,
+        permit: &Permit,
+        request: berth_api::SnapshotVm,
+        seen: &str,
+    ) -> Result<berth_api::Operation, Problem> {
+        self.0.snapshot(permit, request.name, seen).await
     }
 
     fn source(&self) -> Result<&dyn berth_service::moving::depart::Source, Problem> {

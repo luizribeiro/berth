@@ -41,6 +41,15 @@ const NOT_DECLARED: &[(&str, &[&str])] = &[
             "vm.unlock",
             "vm.clone",
             "vm.move",
+            "image.convert",
+        ],
+    ),
+    (
+        "Reapplying a manifest must never replace a VM's disks or discard a saved recovery point.",
+        &[
+            "vm.snapshot.create",
+            "vm.snapshot.restore",
+            "vm.snapshot.delete",
         ],
     ),
     (

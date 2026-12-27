@@ -18,7 +18,15 @@ struct NodeConfig {
 /// system mode the executor does not believe berthd.
 pub fn storage_roots(paths: &Paths) -> Result<Vec<PathBuf>, HostError> {
     let path = paths.node_config();
-    let text = files::read_text(&path)?.unwrap_or_default();
+    let text = match files::read_text(&path)? {
+        None if paths.requires_node_config() => {
+            return Err(HostError::Invalid(format!(
+                "missing required configuration {}",
+                path.display()
+            )));
+        }
+        text => text.unwrap_or_default(),
+    };
     // The message of the parser would quote the file.
     let config: NodeConfig = toml::from_str(&text)
         .map_err(|_| HostError::Invalid(format!("{} is not valid", path.display())))?;

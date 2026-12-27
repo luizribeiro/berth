@@ -60,7 +60,11 @@ berth-transport-iroh.workspace = true
 rustix = { workspace = true, features = ["process"] }
 serde_json.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = [
+  "macros",
+  "rt-multi-thread",
+  "test-util",
+] }
 
 [lints]
 workspace = true

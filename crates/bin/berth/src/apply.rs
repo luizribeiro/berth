@@ -43,6 +43,9 @@ struct Source {
     /// entry said `"onRemove": "deleteData"`.
     #[arg(long)]
     prune: bool,
+    /// Require a local daemon configured with this manifest path before changing anything.
+    #[arg(long)]
+    require_node_manifest: bool,
     /// Where to remember what happens to a VM or a volume once the file no longer names it.
     #[arg(long, env = "STATE_DIRECTORY", value_name = "DIRECTORY")]
     state_dir: Option<PathBuf>,
@@ -68,6 +71,14 @@ pub async fn run(app: &App, options: Apply) -> anyhow::Result<()> {
     };
     let manifest: Manifest = parse::json_file(&source.file, Manifest::MAX_LEN as u64)?;
     let client = app.client().await?.managed_by(source.manager);
+    // At activation an older daemon may still be serving the instance socket.
+    if source.require_node_manifest
+        && crate::node::local_manifest(&client).await?.as_ref() != Some(&source.file)
+    {
+        anyhow::bail!(
+            "the local node has not loaded this manifest, check the node configuration and retry"
+        );
+    }
     let state_dir = match source.state_dir {
         Some(directory) => directory,
         None => {

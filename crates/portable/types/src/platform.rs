@@ -58,6 +58,8 @@ crate::keyed_enum!(
         Materialize => "storage.materialize",
         /// Convert an admitted standalone image between raw and qcow2.
         Convert => "storage.convert",
+        /// Local copies of stopped VM disks.
+        Snapshot => "storage.snapshot",
     }
 );
 

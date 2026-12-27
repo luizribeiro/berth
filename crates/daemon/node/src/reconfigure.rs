@@ -323,6 +323,14 @@ impl Node {
                 part = Some(self.part_of(&mut row.definition, &levels).await?);
             }
         }
+        if !row.snapshots.is_empty()
+            && (row.manager.is_some() || row.spec().deleted_after().is_some())
+        {
+            return Err(Problem::new(
+                ProblemCode::Conflict,
+                "delete local snapshots before adopting a VM or setting automatic deletion",
+            ));
+        }
         let redefined = row.definition != old.definition;
         if redefined && options.dry_run {
             let mut ledger = self.state().ledger.clone();

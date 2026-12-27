@@ -69,7 +69,7 @@ nix eval --offline --option builders '' --option post-build-hook '' \
   '.#darwinConfigurations.example.config.environment.userLaunchAgents."org.berth.nix.lab.plist".text'
 ```
 
-The module defines one LaunchAgent for the primary user's session. It runs
+The module defines two LaunchAgents in the primary user’s session. The first runs
 `berthd --backend vz` by default. nix-darwin owns this job. Reserve
 `berthd user up` and `berthd user down` for separately managed instances.
 To address this agent from the client once it is running, use
@@ -87,6 +87,33 @@ its options. Give the kernel and initramfs as a pair for direct Linux boot.
 Omit both for an EFI-only bundle. Use immutable paths and keep the relevant
 store generations while VMs depend on them. Berth pins the bundle text, so
 replacing files at the same paths can silently change what guests boot.
+
+## Declare the node and resources
+
+The second agent runs `berth apply` with the Nix manager. NixOS and
+nix-darwin import the same node options, generated resource schema, manifest
+builder and pruning policy. Both accept the following declarations.
+
+```nix
+services.berth = {
+  node.limits.vm.memoryMib = 4096;
+  volumes.data.spec.size = 8;
+  prune = false;
+};
+```
+
+The Mac daemon and its helpers read the same immutable node configuration.
+The apply agent targets the named local instance and verifies its configured
+manifest path before changing the ledger. A startup mismatch triggers a
+launchd retry. Each instance keeps its ledger under its own state directory.
+Keep runtime and state directories private and separate. The private user
+socket cannot grant access to additional local users. Leave `node.localAdmins`
+empty on Darwin. A node joining a fleet uses `node.fleet.joinTokenFile`
+pointing to an external file. Declare shared policy on the home node.
+
+The default `prune = true` removes declarations managed by Nix according to
+their removal policies. Review those policies before switching generations.
+Rolling back a configuration does not restore discarded disk contents.
 
 ## Configure QEMU with HVF
 

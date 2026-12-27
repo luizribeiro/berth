@@ -132,8 +132,12 @@ pub fn main(args: RunArgs) -> anyhow::Result<()> {
     };
     let backends = enabled(mode, args.backends)?;
     let paths = Paths::new(mode, args.instance.as_ref(), &ProcessEnv)?;
-    let config = NodeConfig::load(&paths.node_config())
-        .with_context(|| format!("reading {}", paths.node_config().display()))?;
+    let config = if paths.requires_node_config() {
+        NodeConfig::load_required(&paths.node_config())
+    } else {
+        NodeConfig::load(&paths.node_config())
+    }
+    .with_context(|| format!("reading {}", paths.node_config().display()))?;
     let by_hand = std::env::var(EnvFilter::DEFAULT_ENV).ok();
     tracing_subscriber::fmt()
         .with_env_filter(log_filter(config.log, by_hand.as_deref()))

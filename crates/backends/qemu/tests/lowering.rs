@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 
 use berth_backend_qemu::{QemuArgv, QemuFacts, QemuHvfLower, QemuLower};
 use berth_caps::{Cap, Need, PlatformFacts};
-use berth_lower::{Arg, LaunchPlan, Lower, LowerInput, SocketFile, props};
+use berth_lower::{Arg, LaunchPlan, Lower, LowerInput, NativePlan, SocketFile, props};
 use berth_spec::{ResolvedForward, ResolvedNic, ResolvedVmSpec};
 use berth_types::{Arch, DeviceSlot, ImageFormat, Mac, MiB, Protocol, Reach, UnixMillis, VmId};
 use common::{QCOW2, bare, facts, lower, name, next_port, volume, with_disk};
@@ -390,7 +390,7 @@ fn hvf_uses_only_inherited_files_and_a_virtio_console() {
     }
     QemuLower::readback(&plan.native).unwrap_err();
     insta::assert_snapshot!("golden_hvf", render(&plan));
-    let mut spec = with_disk(spec, "data", QCOW2);
+    let mut spec = with_disk(spec, "data", None);
     props::audit::<QemuHvfLower>(&LowerInput {
         facts: &facts,
         spec: &spec,
@@ -408,11 +408,65 @@ fn hvf_uses_only_inherited_files_and_a_virtio_console() {
 }
 
 #[test]
+fn hvf_accepts_only_raw_disks_and_keeps_placement_and_running_capabilities_in_sync() {
+    let facts = hvf();
+    let offer = QemuHvfLower::declared(&facts).offer(&facts);
+    let raw = arm_guest();
+    let plan = QemuHvfLower::lower(&LowerInput {
+        spec: &raw,
+        facts: &facts,
+    })
+    .unwrap();
+    let running = plan.native.caps();
+    for cap in [Cap::DiskOverlay, Cap::DiskGrow] {
+        assert!(offer.has(cap).unwrap_err().contains("QEMU/HVF"));
+        assert!(!running.contains(&cap));
+    }
+    for cap in [
+        Cap::DiskSerial,
+        Cap::Pause,
+        Cap::Reset,
+        Cap::AcpiShutdown,
+        Cap::SerialConsole,
+    ] {
+        offer.has(cap).unwrap();
+        assert!(running.contains(&cap), "{cap}");
+    }
+    let kvm = arm();
+    let offer = QemuLower::declared(&kvm).offer(&kvm);
+    for base in [QCOW2, Some((2, ImageFormat::Raw))] {
+        let spec = with_disk(arm_guest(), "data", base);
+        let rejected = QemuHvfLower::lower(&LowerInput {
+            spec: &spec,
+            facts: &facts,
+        })
+        .unwrap_err();
+        assert!(
+            rejected
+                .0
+                .iter()
+                .any(|r| r.path == "disks.data.source" && r.needs == Need::Cap(Cap::DiskOverlay))
+        );
+        let plan = QemuLower::lower(&LowerInput {
+            spec: &spec,
+            facts: &kvm,
+        })
+        .unwrap();
+        for cap in [Cap::DiskOverlay, Cap::DiskGrow] {
+            offer.has(cap).unwrap();
+            assert!(plan.native.caps().contains(&cap));
+        }
+    }
+}
+
+#[test]
 fn hvf_refuses_unavailable_devices_and_acceleration() {
     let mut facts = hvf();
     let report = QemuHvfLower::declared(&facts);
     assert_eq!(facts.limits.max_nics, 0);
     for cap in [
+        Cap::PortForward,
+        Cap::DirectKernel,
         Cap::StableMac,
         Cap::ReachLan,
         Cap::ReachInternet,

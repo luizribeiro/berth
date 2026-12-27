@@ -90,7 +90,11 @@ macro_rules! check_rows {
                     ::serde_json::to_value(row.map_err(|error| error.to_string())?)
                         .map_err(|error| error.to_string())
                 },
-            ))+
+            ).row_schema(<$row as ::berth_store::Record>::KIND, |sample| {
+                let schema = sample.schema.unwrap_or_default();
+                let row = ::berth_store::read_row::<$row>(schema, sample.value.clone()).ok()?;
+                Some(<$row as ::berth_store::Record>::write_schema(&row))
+            }))+
             .check()
     };
 }
@@ -221,6 +225,7 @@ type Again = fn(&Sample) -> Result<Value, String>;
 pub struct Files {
     forms: Forms,
     kinds: BTreeMap<String, (Option<u16>, Again)>,
+    schemas: BTreeMap<&'static str, fn(&Sample) -> Option<u16>>,
 }
 
 impl Files {
@@ -228,7 +233,14 @@ impl Files {
         Self {
             forms,
             kinds: BTreeMap::new(),
+            schemas: BTreeMap::new(),
         }
+    }
+
+    #[must_use]
+    pub fn row_schema(mut self, kind: &'static str, select: fn(&Sample) -> Option<u16>) -> Self {
+        self.schemas.insert(kind, select);
+        self
     }
 
     #[must_use]
@@ -274,7 +286,12 @@ impl Files {
 
     fn kind(&self, sample: &Sample) -> (Option<u16>, Again) {
         let kind = self.kinds.get(sample.kind());
-        *kind.unwrap_or_else(|| panic!("nobody reads a `{}`", sample.kind()))
+        let &(schema, again) = kind.unwrap_or_else(|| panic!("nobody reads a `{}`", sample.kind()));
+        let selected = self
+            .schemas
+            .get(sample.kind())
+            .and_then(|pick| pick(sample));
+        (selected.or(schema), again)
     }
 
     /// The sample as this version writes it.

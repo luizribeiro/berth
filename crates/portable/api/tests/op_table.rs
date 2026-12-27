@@ -335,3 +335,33 @@ fn every_kind_the_manifest_declares_can_be_written() {
     }
     assert!(find("web.get").is_none());
 }
+
+#[test]
+fn snapshot_changes_are_versioned_and_require_access_to_credentials() {
+    for op in [
+        ops::VM_SNAPSHOT_CREATE.spec,
+        ops::VM_SNAPSHOT_RESTORE.spec,
+        ops::VM_SNAPSHOT_DELETE.spec,
+    ] {
+        assert_eq!(op.target, TargetKind::Vm);
+        assert_eq!(op.guest, GuestExposure::Never);
+        assert!(op.takes_version());
+        assert!(op.uses.contains(&Privilege::VmCredentials));
+    }
+    for op in [ops::VM_SNAPSHOT_CREATE.spec, ops::VM_SNAPSHOT_RESTORE.spec] {
+        assert!(op.uses.contains(&Privilege::StorageUse));
+    }
+    assert!(
+        ops::VM_SNAPSHOT_RESTORE
+            .spec
+            .uses
+            .contains(&Privilege::VmPower)
+    );
+    assert!(
+        ops::VM_SNAPSHOT_RESTORE
+            .spec
+            .uses
+            .contains(&Privilege::VmConfigure)
+    );
+    assert!(!ops::VM_SNAPSHOT_LIST.spec.takes_version());
+}

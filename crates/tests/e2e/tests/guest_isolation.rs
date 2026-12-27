@@ -300,7 +300,9 @@ fn above(ceiling: &str) -> DenyCode {
 /// A body that the operation can read, so that the refusal is about the caller.
 fn body(spec: &OpSpec) -> Value {
     match spec.id {
-        "vm.clone" => json!({ "name": "copy" }),
+        "vm.clone" | "vm.snapshot.create" | "vm.snapshot.restore" | "vm.snapshot.delete" => {
+            json!({ "name": "copy" })
+        }
         "vm.put" => json!({ "spec": {} }),
         "vm.patch" => json!({ "spec": { "cpu": { "vcpus": 1 } } }),
         _ if spec.body == PayloadKind::Json => json!({}),

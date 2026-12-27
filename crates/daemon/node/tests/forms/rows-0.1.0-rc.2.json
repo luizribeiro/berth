@@ -1040,7 +1040,7 @@
   },
   {
     "title": "vm 5",
-    "schema": 9,
+    "schema": 10,
     "value": {
       "agentUser": null,
       "askedBy": "{\"localAdmin\":{\"node\":\"n_st7k5zbvcpf4oblxoc76cyocve\",\"uid\":0,\"manifest\":null}}",
@@ -1392,6 +1392,48 @@
         }
       },
       "signed": "wgEQrppDiIQm2vg_lwSTmYt8PBABorC3Nsd-G69haBnvLTruEJT-ruQ1E8vHBXdwv-FhwqkBA3dlYgdkZWZhdWx0EK6aQ4iEJtr4P5cEk5mLfDwgOYI1gCAR4DPYjsM_hHONzOrsIXgTTfRS0lVjZ4gkeXEDEJT-ruQ1E8vHBXdwv-FhwqkAARABorC3Nsd-G69haBnvLTruEJT-ruQ1E8vHBXdwv-FhwqkAABABorC3Nsp21o-IDsAxFgcdyu3chas0ACECVOKmV2yFfwQfCLAomiRgzd4Znm-fnq1aZthPQWLiJZJAjNwY0HQjOfaKsYl0imllsR5vWNKRR4rQTO5b3uSADc5pe5scBcbqYai45pIWabYiSld4CgibLYYFtpmRqgrEKA",
+      "snapshots": {
+        "release": {
+          "abi": {
+            "backend": "fake",
+            "digest": "00a57ef75acd818b399b58901f6da9c509e6cb2dfccc4b6aaf3401cc85b7f17a",
+            "machine": "fake-1",
+            "platformRev": 1
+          },
+          "identity": {
+            "disk_serials": {
+              "disk-data": "DIHWLWE5QJNRY5YW"
+            },
+            "macs": {
+              "nic-lan": "52:08:bb:6b:3b:9e"
+            },
+            "ports": {
+              "disk-data": 0,
+              "nic-lan": 2
+            },
+            "smbios_uuid": "0ede7160-1983-46c1-8cd9-6a2418a59517",
+            "vmgenid": "c09166de-fe87-40c5-a054-333e7be2f63f"
+          },
+          "info": {
+            "name": "release",
+            "ready": true,
+            "createdAt": 1798261126859,
+            "size": 1,
+            "how": "stopped",
+            "backend": "fake"
+          },
+          "defaultPool": 1,
+          "nvram": "01a2b0b7-36ca-7f85-a634-7a18cf53b302",
+          "disks": {
+            "data": {
+              "base": null,
+              "made": "forTheVm",
+              "size": 1,
+              "volume": "01a2b0b7-36c9-78c9-8f67-50a7d5bfeb4c"
+            }
+          }
+        }
+      },
       "unused": []
     }
   },

@@ -1,5 +1,5 @@
 use berth_caps::{
-    Cap, CapReport, CapSet, HostFacts, Need, PlatformFacts, Rejections, Unavailability,
+    Cap, CapReport, CapSet, HostFacts, Limits, Need, PlatformFacts, Rejections, Unavailability,
 };
 use berth_lower::{
     Arg, BundleProgram, ControlPlan, HostForward, LaunchPlan, LaunchProcess, LaunchResource,
@@ -24,8 +24,8 @@ pub(crate) enum Accelerator {
 }
 
 impl Accelerator {
-    fn caps(self) -> CapSet {
-        match self {
+    fn report(self, limits: Limits) -> CapReport {
+        let caps = match self {
             Self::Kvm => CAPS.into(),
             Self::Hvf => [
                 Cap::CloudInit,
@@ -45,7 +45,25 @@ impl Accelerator {
                 Cap::GuestPanicEvent,
             ]
             .into(),
+        };
+        let mut report = CapReport::new(caps, limits);
+        if self == Self::Hvf {
+            // QMP supports more than the macOS runner can promise for the descriptors it hands off.
+            report.unavailable.insert(
+                Cap::DiskOverlay,
+                Unavailability::WrongHost(
+                    "QEMU/HVF requires independent raw disks. Flatten the image before booting it"
+                        .into(),
+                ),
+            );
+            report.unavailable.insert(
+                Cap::DiskGrow,
+                Unavailability::WrongHost(
+                    "QEMU/HVF does not support live disk growth. Stop the VM before growing its raw disk".into(),
+                ),
+            );
         }
+        report
     }
 
     pub(crate) fn memory_object(self) -> &'static str {
@@ -190,7 +208,7 @@ impl NativePlan for QemuArgv {
         } else {
             Accelerator::Kvm
         };
-        &accel.caps() - &decided.into()
+        &accel.report(Limits::default()).effective() - &decided.into()
     }
 }
 
@@ -236,7 +254,7 @@ impl Lower for QemuLower {
     }
 
     fn declared(facts: &PlatformFacts<QemuFacts>) -> CapReport {
-        let mut report = CapReport::new(Accelerator::Kvm.caps(), facts.limits);
+        let mut report = Accelerator::Kvm.report(facts.limits);
         report.blocked = blocked(facts, Accelerator::Kvm);
         if facts.host.arch == Arch::X86_64 && !facts.host.nesting {
             let what = "nested virtualization (the parameter nested of KVM's module is off)";
@@ -308,7 +326,7 @@ impl Lower for QemuHvfLower {
     }
 
     fn declared(facts: &PlatformFacts<QemuFacts>) -> CapReport {
-        let mut report = CapReport::new(Accelerator::Hvf.caps(), facts.limits);
+        let mut report = Accelerator::Hvf.report(facts.limits);
         report.blocked = blocked(facts, Accelerator::Hvf);
         report
     }

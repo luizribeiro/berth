@@ -90,8 +90,13 @@ impl OpSpec {
             Method::Put | Method::Patch | Method::Delete => {
                 !matches!(self.id, "invite.delete" | "self.delete" | "backup.delete")
             }
-            // An upload replaces the image of that name.
-            Method::Post => self.id == "image.import",
+            Method::Post => matches!(
+                self.id,
+                "image.import"
+                    | "vm.snapshot.create"
+                    | "vm.snapshot.restore"
+                    | "vm.snapshot.delete"
+            ),
             Method::Get => false,
         }
     }

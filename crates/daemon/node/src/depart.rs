@@ -78,6 +78,10 @@ fn restrictions(
     ) {
         reject(true, reason);
     }
+    reject(
+        !row.snapshots.is_empty(),
+        "delete local snapshots before moving the VM",
+    );
     reject(row.chain.is_child(), "a child VM cannot move");
     reject(row.expires_at().is_some(), "a temporary VM cannot move");
     reject(

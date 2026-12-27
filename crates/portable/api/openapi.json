@@ -1706,6 +1706,33 @@
         ],
         "type": "object"
       },
+      "ConvertImage": {
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "$ref": "#/components/schemas/ImageFormat",
+            "description": "Format of the new image."
+          },
+          "sha256": {
+            "$ref": "#/components/schemas/Sha256",
+            "description": "Expected digest of the original bytes."
+          },
+          "source": {
+            "$ref": "#/components/schemas/Name",
+            "description": "A local image that the caller can read and use."
+          },
+          "storage": {
+            "$ref": "#/components/schemas/Name",
+            "default": "default"
+          }
+        },
+        "required": [
+          "source",
+          "sha256",
+          "format"
+        ],
+        "type": "object"
+      },
       "CpuLabel": {
         "description": "What a person wants to know about the processor of a node.",
         "properties": {
@@ -4488,6 +4515,9 @@
               "delete",
               "clone",
               "reconfigure",
+              "snapshot-create",
+              "snapshot-restore",
+              "snapshot-delete",
               "backup",
               "restore",
               "unknown"
@@ -7096,6 +7126,18 @@
         "pattern": "^[dtn]_[a-z2-7]{26}$",
         "type": "string"
       },
+      "SnapshotVm": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/Name"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "Step": {
         "properties": {
           "finishedAt": {
@@ -7230,7 +7272,9 @@
           "storage.import-raw",
           "storage.import-qcow2",
           "storage.export",
-          "storage.materialize"
+          "storage.materialize",
+          "storage.convert",
+          "storage.snapshot"
         ],
         "type": "string"
       },
@@ -8121,6 +8165,63 @@
       "VmRef": {
         "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
         "type": "string"
+      },
+      "VmSnapshot": {
+        "properties": {
+          "backend": {
+            "type": "string"
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/UnixMillis"
+          },
+          "how": {
+            "$ref": "#/components/schemas/HowTaken"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Name"
+          },
+          "ready": {
+            "description": "Only completed copies can be restored. Retry deletion to release a partial copy.",
+            "type": "boolean"
+          },
+          "size": {
+            "description": "Virtual disk capacity in GiB. Actual filesystem usage depends on sparse allocation and cloning.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ready",
+          "name",
+          "createdAt",
+          "size",
+          "how",
+          "backend"
+        ],
+        "type": "object"
+      },
+      "VmSnapshots": {
+        "properties": {
+          "resourceVersion": {
+            "type": "string"
+          },
+          "snapshots": {
+            "items": {
+              "$ref": "#/components/schemas/VmSnapshot"
+            },
+            "type": "array"
+          },
+          "vm": {
+            "$ref": "#/components/schemas/VmId"
+          }
+        },
+        "required": [
+          "vm",
+          "resourceVersion",
+          "snapshots"
+        ],
+        "type": "object"
       },
       "VmSpec": {
         "additionalProperties": false,
@@ -12866,6 +12967,69 @@
         ]
       }
     },
+    "/v1/images/{image}/convert": {
+      "post": {
+        "operationId": "image.convert",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "image",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Name"
+            }
+          },
+          {
+            "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
+            "in": "header",
+            "name": "berth-manager",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConvertImage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageSpecResource"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Convert a pinned local image into a new name without overwriting anything",
+        "tags": [
+          "image"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "image.import",
+        "x-berth-runs-on": "any",
+        "x-berth-target": "image",
+        "x-berth-uses": [
+          "image.read",
+          "image.read",
+          "image.use",
+          "storage.use"
+        ]
+      }
+    },
     "/v1/node/advert": {
       "post": {
         "operationId": "noderpc.advert",
@@ -15948,6 +16112,283 @@
         "x-berth-uses": [
           "vm.configure",
           "vm.credentials"
+        ]
+      }
+    },
+    "/v1/vms/{vm}/snapshots": {
+      "get": {
+        "operationId": "vm.snapshot.list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vm",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/VmRef"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "default": null,
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VmSnapshots"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "List local disk snapshots of one VM",
+        "tags": [
+          "vm"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "vm.read",
+        "x-berth-runs-on": "host",
+        "x-berth-target": "vm"
+      },
+      "post": {
+        "operationId": "vm.snapshot.create",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vm",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/VmRef"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "default": null,
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Refuse if the object has another version",
+            "in": "header",
+            "name": "if-match",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnapshotVm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Save the disks and EFI variables of a stopped VM on its node",
+        "tags": [
+          "vm"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "backup.create",
+        "x-berth-runs-on": "host",
+        "x-berth-target": "vm",
+        "x-berth-uses": [
+          "vm.credentials",
+          "storage.use"
+        ]
+      }
+    },
+    "/v1/vms/{vm}/snapshots/delete": {
+      "post": {
+        "operationId": "vm.snapshot.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vm",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/VmRef"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "default": null,
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
+            "in": "header",
+            "name": "berth-manager",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Refuse if the object has another version",
+            "in": "header",
+            "name": "if-match",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnapshotVm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Delete a local disk snapshot of one VM",
+        "tags": [
+          "vm"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "vm.configure",
+        "x-berth-runs-on": "host",
+        "x-berth-target": "vm",
+        "x-berth-uses": [
+          "vm.credentials"
+        ]
+      }
+    },
+    "/v1/vms/{vm}/snapshots/restore": {
+      "post": {
+        "operationId": "vm.snapshot.restore",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vm",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/VmRef"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "default": null,
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Refuse if the object has another version",
+            "in": "header",
+            "name": "if-match",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnapshotVm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Restore the disks and EFI variables of a stopped VM from a local snapshot",
+        "tags": [
+          "vm"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "backup.restore",
+        "x-berth-runs-on": "host",
+        "x-berth-target": "vm",
+        "x-berth-uses": [
+          "vm.configure",
+          "vm.power",
+          "vm.credentials",
+          "storage.use"
         ]
       }
     },

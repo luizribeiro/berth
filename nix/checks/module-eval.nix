@@ -124,6 +124,10 @@ in
 lib.throwIfNot (wrong == [ ]) (lib.concatStringsSep "\n" wrong) (
   pkgs.runCommand "berth-module-eval"
     {
+      parity = import ../darwin/check.nix {
+        inherit pkgs lib;
+        linux = services: configOf { services.berth = services; };
+      };
       nativeBuildInputs = [ pkgs.check-jsonschema ];
       # Evaluated only: it needs no more than what other checks and tests build.
       evaluated = map (drv: builtins.unsafeDiscardStringContext drv.drvPath) [

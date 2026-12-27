@@ -173,10 +173,20 @@ impl TestHost {
     pub async fn looked(&self) {
         // The first look may have begun earlier, and the third says that the second is over.
         let enough = self.looks.load(Ordering::SeqCst) + 3;
+        // Only a single-threaded runtime can advance its timers when idle. The node's
+        // TestClock and the real deadline below must keep their own time.
+        let virtual_time = tokio::runtime::Handle::current().runtime_flavor()
+            == tokio::runtime::RuntimeFlavor::CurrentThread;
+        if virtual_time {
+            tokio::time::pause();
+        }
         let since = Instant::now();
         while self.looks.load(Ordering::SeqCst) < enough {
             assert!(since.elapsed() < Duration::from_secs(30), "no look");
             tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        if virtual_time {
+            tokio::time::resume();
         }
     }
 
@@ -580,13 +590,14 @@ pub fn berthd<T>(life: impl Future<Output = T>) -> T {
 /// Kills berthd before and after every call that `act` makes, and starts it again. Returns how
 /// often.
 pub fn killed_everywhere(
-    world: impl Fn() -> World,
-    prepare: impl AsyncFn(&World, &Node) -> VmId,
-    act: impl AsyncFn(&Node, VmId) -> Operation,
-    check: impl AsyncFn(&World, &Node, VmId),
+    world: impl Fn() -> World + Sync,
+    prepare: impl AsyncFn(&World, &Node) -> VmId + Sync,
+    act: impl AsyncFn(&Node, VmId) -> Operation + Sync,
+    check: impl AsyncFn(&World, &Node, VmId) + Sync,
 ) -> usize {
-    for calls_before in 0.. {
-        for works in [false, true] {
+    // Each fault has its own world, so the two sweeps need not wait for each other.
+    let sweep = |works| {
+        for calls_before in 0.. {
             let world = world();
             let vm = berthd(async {
                 let node = world.boot().await;
@@ -607,8 +618,13 @@ pub fn killed_everywhere(
             };
             berthd(async { check(&world, &world.boot().await, vm).await });
         }
-    }
-    unreachable!()
+        unreachable!()
+    };
+    std::thread::scope(|scope| {
+        let before = scope.spawn(|| sweep(false));
+        let after = sweep(true);
+        before.join().unwrap().min(after)
+    })
 }
 
 /// The body of a create, as a client would write it.
@@ -968,7 +984,11 @@ struct RawVm(Value);
 
 impl Record for RawVm {
     const KIND: &'static str = "vm";
-    const SCHEMA: u16 = 9;
+    const SCHEMA: u16 = 10;
+    fn upgrade(from: u16, row: Value) -> Result<Value, berth_store::StoreError> {
+        assert_eq!(from, 9);
+        Ok(row)
+    }
 
     fn key(&self) -> String {
         self.0["id"].as_str().unwrap().to_owned()
@@ -981,7 +1001,11 @@ struct RawOperation(Value);
 
 impl Record for RawOperation {
     const KIND: &'static str = "operation";
-    const SCHEMA: u16 = 8;
+    const SCHEMA: u16 = 9;
+    fn upgrade(from: u16, row: Value) -> Result<Value, berth_store::StoreError> {
+        assert_eq!(from, 8);
+        Ok(row)
+    }
 
     fn key(&self) -> String {
         self.0["operation"]["id"].as_str().unwrap().to_owned()
@@ -1046,7 +1070,7 @@ impl Storage {
             spec: StoragePoolSpec::default(),
             status: StoragePoolStatus {
                 node: self.node,
-                capabilities: Default::default(),
+                capabilities: [berth_types::StorageCapability::Snapshot].into(),
                 lacking: Default::default(),
                 total: 0,
                 used: 0,

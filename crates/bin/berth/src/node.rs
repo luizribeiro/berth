@@ -493,6 +493,27 @@ fn in_common(nodes: &[Node]) -> Option<String> {
     })
 }
 
+pub(crate) async fn local_manifest(client: &Client) -> anyhow::Result<Option<PathBuf>> {
+    if client.context().is_some() || client.options().node.is_some() {
+        return Ok(None);
+    }
+    let id = berth_converge::fleet(client).await?.node;
+    let node = NODES
+        .get(
+            client,
+            NodePath {
+                node: NodeRef::Id(id),
+            },
+            None,
+        )
+        .await?;
+    Ok(node
+        .status
+        .host_config
+        .and_then(|config| config.manifest)
+        .map(PathBuf::from))
+}
+
 pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
     match command {
         Command::List { cpu: false } => NODES.list(app, ListQuery::default()).await,

@@ -116,6 +116,50 @@ fn outcomes(report: &Value) -> Vec<(&str, &Value)> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_managed_apply_waits_for_its_manifest_before_writing_the_ledger() {
+    let store = Store::default();
+    let answering = store.clone();
+    let configured = Arc::new(Mutex::new(None::<String>));
+    let active = configured.clone();
+    let node = Node::start(move |seen| {
+        if seen.op.id == "node.get" {
+            let mut reply = crate::replies::node();
+            reply["status"]["hostConfig"] = json!({
+                "storageRoots": [], "localAdmins": [], "fleetAdmins": [], "hostHints": {},
+                "manifest": active.lock().unwrap().clone(),
+            });
+            return ok(&reply);
+        }
+        answering.answer(seen)
+    });
+    let file = node.write("fleet.json", &projects(&["lab"]));
+    let args = [
+        "apply",
+        "--file",
+        &file,
+        "--require-node-manifest",
+        "--manager",
+        "nix",
+        "--prune",
+    ];
+    for current in [None, Some("/previous/manifest.json".to_string())] {
+        *configured.lock().unwrap() = current;
+        let output = node.berth(&args).await;
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("has not loaded this manifest"));
+        assert!(store.paths().is_empty());
+        assert!(
+            !node
+                .path(&format!("state/berth/apply/{FLEET}/nix.json"))
+                .exists()
+        );
+    }
+    *configured.lock().unwrap() = Some(file.clone());
+    node.ok(&args).await;
+    assert_eq!(store.paths(), [LAB]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn applying_a_file_twice_changes_nothing_the_second_time() {
     let (store, node) = Store::start();
     let file = node.write("fleet.json", &projects(&["lab"]));

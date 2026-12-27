@@ -90,6 +90,17 @@ pub struct Growth {
 /// The VMs of this node.
 #[async_trait]
 pub trait VmService: Send + Sync {
+    async fn snapshots(&self, _permit: &Permit) -> Result<berth_api::VmSnapshots, Problem> {
+        Err(Problem::not_implemented("listing disk snapshots"))
+    }
+    async fn snapshot(
+        &self,
+        _permit: &Permit,
+        _request: berth_api::SnapshotVm,
+        _seen: &str,
+    ) -> Result<berth_api::Operation, Problem> {
+        Err(Problem::not_implemented("changing disk snapshots"))
+    }
     fn source(&self) -> Result<&dyn crate::moving::depart::Source, Problem> {
         Err(Problem::new(
             berth_api::ProblemCode::Unavailable,
