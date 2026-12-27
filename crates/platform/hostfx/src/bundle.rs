@@ -176,7 +176,9 @@ impl Bundle {
     #[cfg(target_os = "macos")]
     pub fn for_macos_daemon() -> Result<Self, HostError> {
         Self::load_macos_daemon(
-            std::env::var_os("BERTH_BUNDLE").as_deref().map(Path::new),
+            std::env::var_os(crate::bundle_variable(&crate::ProcessEnv))
+                .as_deref()
+                .map(Path::new),
             std::env::current_exe,
         )
     }
@@ -201,7 +203,7 @@ impl Bundle {
         match Self::load(&path) {
             Err(HostError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
                 Err(HostError::Missing(format!(
-                    "the packaged runtime at {}; set BERTH_BUNDLE to a macOS runtime file",
+                    "the packaged runtime at {}; set ROOST_BUNDLE to a macOS runtime file",
                     path.display()
                 )))
             }
@@ -379,7 +381,7 @@ mod tests {
         let entry = directory.path().join("berthd");
         std::os::unix::fs::symlink(&daemon, &entry).unwrap();
         let discover = || Bundle::load_macos_daemon(None, || Ok(entry.clone()));
-        assert!(discover().unwrap_err().to_string().contains("BERTH_BUNDLE"));
+        assert!(discover().unwrap_err().to_string().contains("ROOST_BUNDLE"));
 
         let manifest = package.join("libexec/berth/bundle.toml");
         std::fs::create_dir_all(manifest.parent().unwrap()).unwrap();

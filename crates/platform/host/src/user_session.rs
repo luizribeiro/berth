@@ -34,7 +34,7 @@ pub struct UserArgs {
 pub enum UserCommand {
     /// Start roostd as a user unit.
     Up {
-        #[arg(long, env = "BERTH_INSTANCE", default_value = "default")]
+        #[arg(long, env = berth_hostfx::instance_variable(), default_value = "default")]
         instance: InstanceName,
         #[cfg(target_os = "macos")]
         #[command(flatten)]
@@ -42,7 +42,7 @@ pub enum UserCommand {
     },
     /// Stop roostd. VMs keep running unless asked otherwise.
     Down {
-        #[arg(long, env = "BERTH_INSTANCE", default_value = "default")]
+        #[arg(long, env = berth_hostfx::instance_variable(), default_value = "default")]
         instance: InstanceName,
         #[arg(long)]
         stop_vms: bool,
@@ -52,7 +52,7 @@ pub enum UserCommand {
         purge: bool,
     },
     Status {
-        #[arg(long, env = "BERTH_INSTANCE", default_value = "default")]
+        #[arg(long, env = berth_hostfx::instance_variable(), default_value = "default")]
         instance: InstanceName,
     },
 }

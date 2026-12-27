@@ -26,7 +26,7 @@ pub struct RunArgs {
     #[arg(long, value_enum, default_value_t = Mode::User)]
     pub mode: Mode,
     /// Separates daemons of the same user. System mode has only one.
-    #[arg(long, env = "BERTH_INSTANCE")]
+    #[arg(long, env = berth_hostfx::instance_variable())]
     pub instance: Option<InstanceName>,
     #[command(flatten)]
     pub backend: berth_host::BackendArgs,
@@ -136,7 +136,9 @@ fn host(paths: &Paths, backends: &[Backend]) -> anyhow::Result<Arc<dyn HostEffec
             }
             #[cfg(not(target_os = "macos"))]
             {
-                let bundle = std::env::var_os("BERTH_BUNDLE").context("BERTH_BUNDLE is not set")?;
+                let bundle =
+                    std::env::var_os(berth_hostfx::bundle_variable(&berth_hostfx::ProcessEnv))
+                        .context("ROOST_BUNDLE is not set")?;
                 let bundle = Bundle::load(std::path::Path::new(&bundle))?;
                 let units = Systemctl {
                     user: true,

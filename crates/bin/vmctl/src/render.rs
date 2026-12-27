@@ -16,7 +16,7 @@ pub struct Args {
     #[arg(long)]
     instance: Option<InstanceName>,
     /// Which programs VMs run with from now on.
-    #[arg(long, env = "BERTH_BUNDLE")]
+    #[arg(long, env = berth_hostfx::bundle_variable(&ProcessEnv))]
     bundle: PathBuf,
     /// The directory with berth's own programs. The one of this program unless given.
     #[arg(long)]

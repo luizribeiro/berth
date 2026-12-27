@@ -42,7 +42,9 @@ pub use console::Ring;
 pub use error::HostError;
 pub use executor::Executor;
 pub use moving::lock_for_start;
-pub use paths::{Env, INSTANCE_VAR, MODE_VAR, Paths, ProcessEnv};
+pub use paths::{
+    Env, INSTANCE_VAR, MODE_VAR, Paths, ProcessEnv, bundle_variable, instance_variable,
+};
 pub use records::{
     StartRecord, StopNote, exit_from_systemd, finish_run, read_exit, read_start, read_stop_request,
     take_stop_note, write_exit, write_start,

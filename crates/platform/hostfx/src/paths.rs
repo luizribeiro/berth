@@ -26,6 +26,24 @@ pub trait Env {
     fn var(&self, name: &str) -> Option<OsString>;
 }
 
+// The supervisor pins a particular instance, config and bundle for each job.
+// An inherited login environment must never redirect those jobs.
+fn input_variable(env: &dyn Env, current: &'static str, legacy: &'static str) -> &'static str {
+    if env.var(MODE_VAR).is_some() || (env.var(current).is_none() && env.var(legacy).is_some()) {
+        legacy
+    } else {
+        current
+    }
+}
+
+pub fn instance_variable() -> &'static str {
+    input_variable(&ProcessEnv, "ROOST_INSTANCE", INSTANCE_VAR)
+}
+
+pub fn bundle_variable(env: &dyn Env) -> &'static str {
+    input_variable(env, "ROOST_BUNDLE", "BERTH_BUNDLE")
+}
+
 pub struct ProcessEnv;
 
 impl Env for ProcessEnv {
@@ -117,12 +135,13 @@ impl Paths {
             (MODE_VAR.to_owned(), "user".to_owned()),
             (INSTANCE_VAR.to_owned(), instance.to_string()),
         ];
-        let explicit_config = env.var(CONFIG_VAR).map(PathBuf::from);
+        let config_var = input_variable(env, "ROOST_NODE_CONFIG", CONFIG_VAR);
+        let explicit_config = env.var(config_var).map(PathBuf::from);
         if let Some(path) = &explicit_config
             && !crate::config::is_plain(path)
         {
             return Err(HostError::Invalid(format!(
-                "{CONFIG_VAR} must be an absolute path without .."
+                "{config_var} must be an absolute path without .."
             )));
         }
         for (name, path) in [(STATE_VAR, &state_home), (RUNTIME_VAR, &runtime_home)]
@@ -132,7 +151,12 @@ impl Paths {
             let text = path
                 .to_str()
                 .filter(|text| !text.contains(char::is_control))
-                .ok_or_else(|| HostError::Invalid(format!("{name} is not plain text")))?;
+                .ok_or_else(|| {
+                    HostError::Invalid(format!(
+                        "{} is not plain text",
+                        if name == CONFIG_VAR { config_var } else { name }
+                    ))
+                })?;
             environment.push((name.to_owned(), text.to_owned()));
         }
         let state = state_home.join("berth").join(instance.as_str());
@@ -503,6 +527,24 @@ mod tests {
 
     fn login() -> BTreeMap<String, String> {
         env(&[("HOME", "/home/me"), ("XDG_RUNTIME_DIR", "/run/user/1000")])
+    }
+
+    #[test]
+    fn current_login_settings_take_priority_but_cannot_redirect_a_job() {
+        let mut vars = login();
+        vars.insert(CONFIG_VAR.into(), "/old.toml".into());
+        vars.insert("ROOST_NODE_CONFIG".into(), "/current.toml".into());
+        vars.insert("BERTH_BUNDLE".into(), "/old".into());
+        vars.insert("ROOST_BUNDLE".into(), "/current".into());
+        let paths = Paths::new(HostMode::User, None, &vars).unwrap();
+        assert_eq!(paths.node_config(), Path::new("/current.toml"));
+        assert_eq!(bundle_variable(&vars), "ROOST_BUNDLE");
+        let mut job: BTreeMap<_, _> = paths.environment().iter().cloned().collect();
+        job.insert("ROOST_NODE_CONFIG".into(), "/inherited.toml".into());
+        job.insert("BERTH_BUNDLE".into(), "/pinned".into());
+        job.insert("ROOST_BUNDLE".into(), "/inherited".into());
+        assert_eq!(Paths::from_env(&job).unwrap(), paths);
+        assert_eq!(job[bundle_variable(&job)], "/pinned");
     }
 
     #[test]

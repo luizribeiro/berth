@@ -36,11 +36,11 @@ fn refuse(kind: RefusalKind, message: impl Into<String>) -> HostRefusal {
 }
 
 impl Executor<Systemctl> {
-    /// With the real systemd, and the programs that `BERTH_BUNDLE` names.
+    /// With the real systemd, and the programs that `ROOST_BUNDLE` names.
     pub fn from_env(paths: Paths, env: &dyn Env) -> Result<Self, HostError> {
         let bundle = env
-            .var("BERTH_BUNDLE")
-            .ok_or_else(|| HostError::Missing("BERTH_BUNDLE is not set".into()))?;
+            .var(crate::bundle_variable(env))
+            .ok_or_else(|| HostError::Missing("ROOST_BUNDLE is not set".into()))?;
         let bundle = Bundle::load(&PathBuf::from(bundle))?;
         let units = Systemctl {
             user: paths.mode() == HostMode::User,
