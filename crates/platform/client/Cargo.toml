@@ -44,6 +44,9 @@ toml.workspace = true
 tracing.workspace = true
 zeroize.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+berth-darwin-runtime.workspace = true
+
 [dev-dependencies]
 async-trait.workspace = true
 berth-forms.workspace = true

@@ -633,6 +633,7 @@ dependencies = [
  "async-trait",
  "berth-api",
  "berth-auth",
+ "berth-darwin-runtime",
  "berth-fleet-core",
  "berth-forms",
  "berth-spec",
@@ -703,6 +704,14 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.24",
  "tokio",
+]
+
+[[package]]
+name = "berth-darwin-runtime"
+version = "0.1.0-rc.2"
+dependencies = [
+ "berth-types",
+ "rustix",
 ]
 
 [[package]]
@@ -822,6 +831,7 @@ dependencies = [
 name = "berth-hostfx"
 version = "0.1.0-rc.2"
 dependencies = [
+ "berth-darwin-runtime",
  "berth-forms",
  "berth-privd-proto",
  "berth-types",

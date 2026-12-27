@@ -106,6 +106,11 @@ impl Paths {
         let state_home = absolute(STATE_VAR)
             .or_else(|| absolute("HOME").map(|home| home.join(".local/state")))
             .ok_or_else(|| HostError::Invalid(format!("neither {STATE_VAR} nor HOME is set")))?;
+        #[cfg(target_os = "macos")]
+        let runtime_home =
+            berth_darwin_runtime::runtime_home(env.var(RUNTIME_VAR).as_deref().map(Path::new))
+                .context("resolving", RUNTIME_VAR)?;
+        #[cfg(not(target_os = "macos"))]
         let runtime_home = absolute(RUNTIME_VAR)
             .ok_or_else(|| HostError::Invalid(format!("{RUNTIME_VAR} is not set")))?;
         let mut environment = vec![
@@ -137,6 +142,9 @@ impl Paths {
             explicit_config,
             gc_roots: state.join("runtimes"),
             state,
+            #[cfg(target_os = "macos")]
+            runtime: berth_darwin_runtime::instance_runtime(&runtime_home, Some(&instance)),
+            #[cfg(not(target_os = "macos"))]
             runtime: runtime_home.join("berth").join(instance.as_str()),
             units: runtime_home.join("systemd/user"),
             instance: Some(instance),
@@ -164,7 +172,10 @@ impl Paths {
     fn checked(self) -> Result<Self, HostError> {
         let any = VmId::new(berth_types::UnixMillis(0), [0; 10]);
         let longest = self.vm_private(&any).join(LONGEST_SOCKET);
-        if longest.as_os_str().len() > MAX_SOCKET_PATH {
+        let length = longest.as_os_str().len();
+        #[cfg(target_os = "macos")]
+        let length = length.max(self.archive_socket(&any).as_os_str().len());
+        if length > MAX_SOCKET_PATH {
             return Err(HostError::Invalid(format!(
                 "{} is too long a directory for sockets",
                 self.runtime.display()
@@ -612,6 +623,7 @@ mod tests {
     #[test]
     fn relative_and_missing_directories_are_refused() {
         for vars in [
+            #[cfg(not(target_os = "macos"))]
             &[("HOME", "/home/me")][..],
             &[("XDG_RUNTIME_DIR", "/run/user/1000"), ("HOME", "me")],
             &[("XDG_RUNTIME_DIR", "run"), ("HOME", "/home/me")],
@@ -627,6 +639,32 @@ mod tests {
         let mut deep = login();
         deep.insert("XDG_RUNTIME_DIR".into(), format!("/tmp/{}", "x".repeat(40)));
         Paths::new(HostMode::User, None, &deep).unwrap_err();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_default_runtime_fits_the_longest_instance_and_uses_the_client_socket() {
+        let environment = env(&[("HOME", "/Users/me")]);
+        let name = "a".repeat(24).parse().unwrap();
+        let paths = Paths::new(HostMode::User, Some(&name), &environment).unwrap();
+        let guest = VmId::new(UnixMillis(0), [0; 10]);
+        assert!(paths.archive_socket(&guest).as_os_str().len() <= MAX_SOCKET_PATH);
+        assert_eq!(
+            paths.api_socket(),
+            berth_darwin_runtime::api_socket(None, Some(&name)).unwrap()
+        );
+        let unit: BTreeMap<String, String> = paths.environment().iter().cloned().collect();
+        assert_eq!(Paths::from_env(&unit).unwrap(), paths);
+
+        let longest_uid = env(&[
+            ("HOME", "/Users/me"),
+            ("XDG_RUNTIME_DIR", "/tmp/bt.ffffffff"),
+        ]);
+        let paths = Paths::new(HostMode::User, Some(&name), &longest_uid).unwrap();
+        assert_eq!(
+            paths.archive_socket(&guest).as_os_str().len(),
+            MAX_SOCKET_PATH
+        );
     }
 
     #[test]

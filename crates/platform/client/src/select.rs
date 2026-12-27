@@ -54,7 +54,7 @@ pub enum Selection {
 }
 
 /// The first that applies: a named context, an instance named in the command, the guest socket, the
-/// instance of the variable, the current context, the system's socket.
+/// instance of the variable, the current context, the platform's default local socket.
 pub fn select(input: &SelectionInput) -> Result<Selection, ClientError> {
     if let Some(context) = &input.context {
         return Ok(Selection::Context(context.clone()));
@@ -62,19 +62,30 @@ pub fn select(input: &SelectionInput) -> Result<Selection, ClientError> {
     if input.guest_socket_exists && !input.is_instance_typed {
         return Ok(Selection::Guest);
     }
-    if let Some(instance) = &input.instance {
+    if input.instance.is_none()
+        && let Some(context) = &input.current_context
+    {
+        return Ok(Selection::Context(context.clone()));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        berth_darwin_runtime::api_socket(input.runtime_dir.as_deref(), input.instance.as_ref())
+            .map(Selection::Socket)
+            .map_err(|error| berth_transport::DialError::Config(error.to_string()).into())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let Some(instance) = &input.instance else {
+            return Ok(Selection::Socket(SYSTEM_SOCKET.into()));
+        };
         let runtime_dir = input.runtime_dir.as_ref().ok_or_else(|| {
             ClientError::Context(format!(
                 "XDG_RUNTIME_DIR is not set, so the socket of instance {instance} is unknown"
             ))
         })?;
         let runtime = runtime_dir.join("berth").join(instance.as_str());
-        return Ok(Selection::Socket(runtime.join("api.sock")));
+        Ok(Selection::Socket(runtime.join("api.sock")))
     }
-    Ok(match &input.current_context {
-        Some(context) => Selection::Context(context.clone()),
-        None => Selection::Socket(SYSTEM_SOCKET.into()),
-    })
 }
 
 #[cfg(test)]
@@ -103,10 +114,11 @@ mod tests {
         input.instance = None;
         assert_eq!(select(&input).unwrap(), context("current"));
         input.current_context = None;
-        assert_eq!(
-            select(&input).unwrap(),
-            Selection::Socket(SYSTEM_SOCKET.into())
-        );
+        #[cfg(target_os = "macos")]
+        let expected = "/run/user/1000/berth/default/api.sock";
+        #[cfg(not(target_os = "macos"))]
+        let expected = SYSTEM_SOCKET;
+        assert_eq!(select(&input).unwrap(), Selection::Socket(expected.into()));
     }
 
     #[test]
@@ -116,11 +128,28 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "macos"))]
     fn an_instance_without_a_runtime_directory_is_not_silently_the_system() {
         let input = SelectionInput {
             instance: Some("dev".parse().unwrap()),
             ..SelectionInput::default()
         };
+        assert!(select(&input).is_err());
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn the_inferred_runtime_works_for_default_and_named_instances() {
+        let mut input = SelectionInput::default();
+        for instance in [None, Some("dev".parse().unwrap())] {
+            input.instance = instance;
+            let expected = berth_darwin_runtime::api_socket(None, input.instance.as_ref());
+            assert_eq!(
+                select(&input).unwrap(),
+                Selection::Socket(expected.unwrap())
+            );
+        }
+        input.runtime_dir = Some("relative".into());
         assert!(select(&input).is_err());
     }
 }

@@ -34,6 +34,7 @@ berth-backup-core = { path = "crates/portable/backup-core" }
 berth-caps = { path = "crates/portable/caps" }
 berth-client = { path = "crates/platform/client" }
 berth-converge = { path = "crates/platform/converge" }
+berth-darwin-runtime = { path = "crates/platform/darwin-runtime" }
 berth-fleet = { path = "crates/daemon/fleet" }
 berth-fleet-core = { path = "crates/portable/fleet-core" }
 berth-forms = { path = "crates/portable/forms" }

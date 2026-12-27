@@ -385,16 +385,28 @@ fn used_ids(paths: &Paths) -> Result<Vec<Range<u64>>, HostError> {
 /// The directories that must exist before the first request. In system mode only root could make
 /// them, so there the package does.
 pub fn prepare_user(paths: &Paths) -> Result<(), HostError> {
-    for directory in [paths.state(), paths.runtime()] {
-        std::fs::create_dir_all(directory).context("creating", directory.display())?;
-    }
-    if paths.requires_node_config() {
+    let default_runtime = prepare_instance_runtime(paths)?;
+    let state = paths.state();
+    std::fs::create_dir_all(state).context("creating", state.display())?;
+    if default_runtime || paths.requires_node_config() {
         paths.check_user_directories()?;
     }
     for directory in [paths.state(), paths.runtime()] {
         files::make_dir(directory, 0o700)?;
     }
     files::make_dir(&paths.daemon(), 0o700)
+}
+
+fn prepare_instance_runtime(paths: &Paths) -> Result<bool, HostError> {
+    #[cfg(target_os = "macos")]
+    if berth_darwin_runtime::prepare(paths.runtime())
+        .context("preparing", paths.runtime().display())?
+    {
+        return Ok(true);
+    }
+    let runtime = paths.runtime();
+    std::fs::create_dir_all(runtime).context("creating", runtime.display())?;
+    Ok(false)
 }
 
 /// The three runtime directories of a VM. The launcher calls this at every start, because they are
@@ -413,8 +425,7 @@ pub(crate) fn prepare_with(
         gid: daemon(paths)?.gid,
         ..owner
     };
-    let runtime = paths.runtime();
-    std::fs::create_dir_all(runtime).context("creating", runtime.display())?;
+    prepare_instance_runtime(paths)?;
     for directory in [paths.vm_runtimes(), paths.vm_runtime(vm)] {
         ownership.make_dir(&directory, 0o755, me())?;
     }

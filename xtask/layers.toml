@@ -35,6 +35,7 @@ crates = [
   "berth-backend-vz",
   "berth-client",
   "berth-converge",
+  "berth-darwin-runtime",
   "berth-host",
   "berth-hostfx",
   "berth-service",
@@ -89,6 +90,7 @@ workspace = [
   "berth-caps",
   "berth-client",
   "berth-converge",
+  "berth-darwin-runtime",
   "berth-fleet-core",
   "berth-spec",
   "berth-transport",
@@ -110,7 +112,12 @@ forbid-features = { berth-backend-qemu = ["endpoint"], iroh-relay = ["server"] }
 [[closure]]
 name = "privileged"
 roots = ["berth-privd"]
-workspace = ["berth-hostfx", "berth-privd-proto", "berth-types"]
+workspace = [
+  "berth-darwin-runtime",
+  "berth-hostfx",
+  "berth-privd-proto",
+  "berth-types",
+]
 forbid = ["hyper", "iroh", "rusqlite", "serde_json", "tokio", "zbus"]
 
 # Whoever holds a `SystemAuthority` can act without a principal, so one file of berthd hands it out.

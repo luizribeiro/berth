@@ -102,6 +102,14 @@ impl Client {
     }
 
     pub async fn local_with(socket: &Path, options: ConnectOptions) -> Result<Self, ClientError> {
+        #[cfg(target_os = "macos")]
+        berth_darwin_runtime::validate_socket(socket).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                DialError::Unreachable(error.to_string())
+            } else {
+                DialError::Config(error.to_string())
+            }
+        })?;
         let node = nowhere();
         let dialer = Arc::new(UnixDialer::new(socket));
         dialer.dial(&node).await?;
