@@ -5,6 +5,7 @@
 mod apply;
 mod backups;
 mod commands;
+mod compatibility;
 mod copy;
 mod failures;
 mod fleet;

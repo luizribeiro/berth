@@ -1,4 +1,5 @@
 mod archive;
+mod compatibility;
 mod connect;
 mod console;
 mod copy;
@@ -48,6 +49,11 @@ pub enum Command {
     },
     /// Show one VM.
     Show(Which),
+    /// Check backend switches and stopped moves with live dry runs.
+    ///
+    /// No VM state changes. Unknown results, including denied or unreachable checks,
+    /// return a nonzero exit status. Portable moves and switches require fresh EFI variables.
+    Compatibility(Which),
     /// Change a VM. Some changes apply when it restarts.
     Set(Box<set::Set>),
     /// Start a VM.
@@ -259,6 +265,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             output::list(&list, app.format())
         }
         Command::Show(which) => print(app, &which.get(&app.client().await?).await?),
+        Command::Compatibility(which) => compatibility::run(app, which).await,
         Command::Set(options) => set::set(app, *options).await,
         Command::Start { which, no_wait } => {
             power(
@@ -382,6 +389,8 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
     }
 }
 
+const EFI_WARNING: &str = "Switching with --reset-efi replaces EFI variables and boot entries. Verify the guest has a fallback bootloader at EFI/BOOT/BOOTAA64.EFI.";
+
 async fn switch_backend(
     app: &App,
     which: Which,
@@ -434,9 +443,7 @@ async fn switch_backend(
         );
     }
     if dry_run && applied.changed {
-        output::note(
-            "Switching with --reset-efi replaces EFI variables and boot entries. Verify the guest has a fallback bootloader at EFI/BOOT/BOOTAA64.EFI.",
-        );
+        output::note(EFI_WARNING);
     }
     if app.is_json() {
         return output::json(&applied);
@@ -472,9 +479,7 @@ async fn move_vm(app: &App, which: Which, request: MoveVm) -> anyhow::Result<()>
         })?;
     let blocked = !reply.blockers.is_empty();
     if dry_run && switching {
-        output::warn(
-            "moving with --backend replaces EFI variables and boot entries. Verify the guest has an EFI fallback loader before using --reset-efi",
-        );
+        output::note(EFI_WARNING);
     }
     if app.is_json() {
         output::json(&reply)?;
