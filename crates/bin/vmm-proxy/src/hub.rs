@@ -223,6 +223,9 @@ where
             hub.console = Some(direct.console);
             hub.dispatch = Some(direct.dispatch);
             hub.feed(Input::Native(ChannelId::Control, NativeEvent::Connected));
+            if plan.caps().contains(&berth_caps::Cap::VsockChannel) {
+                hub.start_agent();
+            }
         } else {
             hub.open_console(plan);
             for channel in hub.channels() {

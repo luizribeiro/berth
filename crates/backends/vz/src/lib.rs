@@ -5,10 +5,10 @@ use berth_caps::{
 };
 use berth_lower::{
     Arg, BundleProgram, ControlPlan, LaunchPlan, LaunchProcess, LaunchResource, LaunchResourceKind,
-    Lower, LowerInput, NativePlan, Probe, ProcessRole, ReadError, StopHints, VmmLimits, check,
-    resources, slot_name,
+    Lower, LowerInput, NativePlan, Probe, ProcessRole, ReadError, SocketFile, StopHints, VmmLimits,
+    check, resources, slot_name,
 };
-use berth_spec::{FirmwareAbi, FirmwareKind, GuestAbi};
+use berth_spec::{FirmwareAbi, FirmwareKind, GuestAbi, SEED_SERIAL};
 use berth_types::{Arch, DeviceSlot, Mac, MiB, Millis, SemVer, VolumeId};
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +19,10 @@ pub struct VzLower;
 pub struct VzFacts {
     #[serde(default)]
     efi: bool,
+    #[serde(default)]
+    vsock: bool,
+    #[serde(default)]
+    seed: bool,
     direct_kernel: Option<bool>,
     min_vcpus: u16,
     max_vcpus: u16,
@@ -28,7 +32,7 @@ pub struct VzFacts {
     max_memory: MiB,
 }
 
-fn caps(direct: bool, efi: bool) -> CapSet {
+fn caps(direct: bool, efi: bool, vsock: bool, seed: bool) -> CapSet {
     let mut caps: CapSet = [
         Cap::DiskSerial,
         Cap::StableMac,
@@ -43,6 +47,12 @@ fn caps(direct: bool, efi: bool) -> CapSet {
     }
     if efi {
         caps.extend([Cap::BootUefi, Cap::PersistentNvram]);
+    }
+    if vsock {
+        caps.insert(Cap::VsockChannel);
+    }
+    if seed {
+        caps.insert(Cap::CloudInit);
     }
     caps
 }
@@ -63,6 +73,10 @@ pub struct VzPlan {
     disks: Vec<Disk>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     nvram: Option<VolumeId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    vsock: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seed: Option<VolumeId>,
 }
 
 impl VzPlan {
@@ -82,6 +96,18 @@ impl VzPlan {
                 return Err(ReadError(
                     "invalid VZ EFI variable store or boot disk".into(),
                 ));
+            }
+            disks
+        } else {
+            resources
+        };
+        let resources = if let Some(volume) = self.seed {
+            let Some((seed, disks)) = resources.split_last() else {
+                return Err(ReadError("missing VZ cloud-init seed".into()));
+            };
+            if seed.slot != slot_name("seed") || seed.kind != (LaunchResourceKind::Seed { volume })
+            {
+                return Err(ReadError("invalid VZ cloud-init seed".into()));
             }
             disks
         } else {
@@ -123,6 +149,12 @@ impl VzPlan {
                 Arg::Fd(slot_name("nvram")),
             ]);
         }
+        if self.vsock {
+            args.extend([
+                Arg::Lit("--vsock".into()),
+                Arg::RuntimePath(SocketFile::VsockBase),
+            ]);
+        }
         let mut disks: Vec<_> = self.disks.iter().enumerate().collect();
         if self.is_efi() {
             disks.sort_by_key(|(_, disk)| !disk.slot.is_root());
@@ -133,6 +165,14 @@ impl VzPlan {
                 Arg::Lit(disk.serial.clone()),
                 Arg::Lit(if disk.read_only { "ro" } else { "rw" }.into()),
                 Arg::Fd(slot_name(&format!("disk-{index}"))),
+            ]);
+        }
+        if self.seed.is_some() {
+            args.extend([
+                Arg::Lit("--disk".into()),
+                Arg::Lit(SEED_SERIAL.into()),
+                Arg::Lit("ro".into()),
+                Arg::Fd(slot_name("seed")),
             ]);
         }
         args
@@ -162,6 +202,10 @@ impl VzPlan {
                 .disks
                 .iter()
                 .map(|disk| (disk.slot.clone(), disk.serial.clone()))
+                .chain(
+                    self.seed
+                        .map(|_| ("seed".parse().expect("valid seed slot"), SEED_SERIAL.into())),
+                )
                 .collect(),
             smbios_uuid: None,
             vmgenid: None,
@@ -200,7 +244,12 @@ impl NativePlan for VzPlan {
     }
 
     fn caps(&self) -> CapSet {
-        caps(!self.is_efi(), self.is_efi())
+        caps(
+            !self.is_efi(),
+            self.is_efi(),
+            self.vsock,
+            self.seed.is_some(),
+        )
     }
 }
 
@@ -240,7 +289,12 @@ impl Lower for VzLower {
 
     fn declared(facts: &PlatformFacts<VzFacts>) -> CapReport {
         let mut report = CapReport::new(
-            caps(facts.native.direct_kernel.unwrap_or(true), facts.native.efi),
+            caps(
+                facts.native.direct_kernel.unwrap_or(true),
+                facts.native.efi,
+                facts.native.vsock,
+                facts.native.seed,
+            ),
             facts.limits,
         );
         if facts.native.direct_kernel == Some(false) && !facts.native.efi {
@@ -278,23 +332,24 @@ impl Lower for VzLower {
         if efi && spec.disks.is_empty() {
             errors.push("disks", Need::ConsistentSpec, "VZ EFI requires a boot disk");
         }
-        if spec.seed.is_some() {
+        if spec.seed.is_some()
+            && spec
+                .identity
+                .disk_serials
+                .values()
+                .any(|s| s == SEED_SERIAL)
+        {
             errors.push(
-                "cloudInit",
+                "disks",
                 Need::ConsistentSpec,
-                "vz does not support a cloud-init seed",
-            );
-        }
-        if spec.nics.iter().any(|nic| !nic.forwards.is_empty()) {
-            errors.push(
-                "nics",
-                Need::ConsistentSpec,
-                "VZ NAT does not support port forwarding",
+                "a disk serial is reserved for the cloud-init seed",
             );
         }
         errors.into_result()?;
         let native = VzPlan {
             nvram: efi.then_some(spec.nvram),
+            seed: spec.seed,
+            vsock: limits.vsock,
             vcpus: spec.vcpus,
             memory: spec.memory,
             nic: spec
@@ -320,8 +375,10 @@ impl Lower for VzLower {
             resources: resources(spec, &[])
                 .into_iter()
                 .filter(|r| {
-                    matches!(r.kind, LaunchResourceKind::Volume { .. })
-                        || efi && matches!(r.kind, LaunchResourceKind::Nvram { .. })
+                    matches!(
+                        r.kind,
+                        LaunchResourceKind::Volume { .. } | LaunchResourceKind::Seed { .. }
+                    ) || efi && matches!(r.kind, LaunchResourceKind::Nvram { .. })
                 })
                 .collect(),
             sidecars: vec![],

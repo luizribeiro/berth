@@ -6,7 +6,7 @@ use std::{
     os::{
         fd::OwnedFd,
         unix::{
-            fs::{MetadataExt, OpenOptionsExt},
+            fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
             net::UnixStream as Socket,
             process::ExitStatusExt,
         },
@@ -17,13 +17,17 @@ use std::{
 };
 
 use anyhow::{Context, bail, ensure};
+use berth_agent_proto::GUEST_API_PORT;
 use berth_backend_vz::{VzLower, VzPlan};
+use berth_caps::Cap;
 use berth_hostfx::{
     Paths, Purpose, Ring, StartRecord, check_not_held_down, current_launch, find_volume,
     finish_run, lock_for_start, prepare_runtime, read_stop_request, runtime, stop_of_run,
     write_start,
 };
-use berth_lower::{Arg, ControlPlan, Lower, RenderedLaunch, RuntimeView, SocketFile, native_plan};
+use berth_lower::{
+    Arg, ControlPlan, Lower, NativePlan, RenderedLaunch, RuntimeView, SocketFile, native_plan,
+};
 use berth_privd_proto::{ExitRecord, HostMode, LaunchResourceKind, StopStep, VolumeFormat};
 use berth_translate::{ChannelId, Codec, CodecError, In, NativeIn, Out, StreamRecipe, Translate};
 use berth_types::{Incarnation, Millis, UnixMillis, VmId};
@@ -104,7 +108,8 @@ fn volume_path(paths: &Paths, vm: VmId, resource: &LaunchResourceKind) -> anyhow
             ..
         } => (volume, Purpose::Disk, "disk"),
         LaunchResourceKind::Nvram { volume } => (volume, Purpose::Nvram, "EFI variable store"),
-        _ => bail!("VZ requires raw disk volumes or an EFI variable store"),
+        LaunchResourceKind::Seed { volume } => (volume, Purpose::Seed, "cloud-init seed"),
+        _ => bail!("VZ requires a raw disk, EFI variable store or cloud-init seed"),
     };
     let Some((path, Some(record))) = find_volume(paths, volume)? else {
         bail!("missing {label} volume {volume}");
@@ -129,7 +134,7 @@ fn check_file(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn identity(command: &mut Command, state: &Path, efi: bool) -> anyhow::Result<()> {
+fn identity(command: &mut Command, state: &Path, require_flag: bool) -> anyhow::Result<()> {
     let machine = state.join("vz-machine-id");
     command.arg("--machine-id").arg(&machine);
     let marker = state.join("vz-initialized");
@@ -144,7 +149,7 @@ fn identity(command: &mut Command, state: &Path, efi: bool) -> anyhow::Result<()
     }
     check_file(&machine).context("the VM has lost its VZ machine identifier")?;
     // Pinned direct-boot helpers can predate this flag.
-    if efi {
+    if require_flag {
         command.arg("--require-machine-id");
     }
     Ok(())
@@ -178,7 +183,12 @@ fn command(paths: &Paths, launch: &RenderedLaunch, plan: &VzPlan) -> anyhow::Res
     command
         .args(["run", "--parent-pid"])
         .arg(std::process::id().to_string());
-    identity(&mut command, &paths.vm_state(&launch.vm), plan.is_efi())?;
+    let caps = plan.caps();
+    identity(
+        &mut command,
+        &paths.vm_state(&launch.vm),
+        plan.is_efi() || caps.contains(&Cap::VsockChannel) || caps.contains(&Cap::CloudInit),
+    )?;
     if !plan.is_efi() {
         let (kernel, initrd) = vz.direct_boot()?;
         command
@@ -191,6 +201,9 @@ fn command(paths: &Paths, launch: &RenderedLaunch, plan: &VzPlan) -> anyhow::Res
         match arg {
             Arg::Lit(text) => {
                 command.arg(text);
+            }
+            Arg::RuntimePath(SocketFile::VsockBase) => {
+                command.arg(paths.vm_socket(&launch.vm, SocketFile::VsockBase));
             }
             Arg::Fd(slot) => {
                 let resource = launch
@@ -206,6 +219,53 @@ fn command(paths: &Paths, launch: &RenderedLaunch, plan: &VzPlan) -> anyhow::Res
     Ok(command)
 }
 
+struct VsockPaths {
+    base: PathBuf,
+    api: PathBuf,
+}
+
+pub(crate) fn remove_socket(path: &Path) -> anyhow::Result<()> {
+    let meta = match path.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    ensure!(
+        meta.file_type().is_socket()
+            && meta.nlink() == 1
+            && meta.uid() == rustix::process::geteuid().as_raw(),
+        "expected an owned socket with one link at {}",
+        path.display()
+    );
+    std::fs::remove_file(path)?;
+    Ok(())
+}
+
+impl VsockPaths {
+    fn prepare(base: PathBuf) -> anyhow::Result<Self> {
+        let api = PathBuf::from(format!("{}_{GUEST_API_PORT}", base.display()));
+        remove_socket(&base)?;
+        remove_socket(&api)?;
+        Ok(Self { base, api })
+    }
+
+    fn listen(&self) -> anyhow::Result<tokio::net::UnixListener> {
+        let listener = tokio::net::UnixListener::bind(&self.api)?;
+        std::fs::set_permissions(&self.api, std::fs::Permissions::from_mode(PRIVATE_MODE))?;
+        Ok(listener)
+    }
+}
+
+impl Drop for VsockPaths {
+    fn drop(&mut self) {
+        for path in [&self.base, &self.api] {
+            if let Err(error) = remove_socket(path) {
+                tracing::warn!(%error, path = %path.display(), "could not remove VZ socket");
+            }
+        }
+    }
+}
+
 async fn launch_guest(
     paths: &Paths,
     launch: &RenderedLaunch,
@@ -215,6 +275,12 @@ async fn launch_guest(
 ) -> anyhow::Result<()> {
     let vm = launch.vm;
     let plan = native_plan::<VzLower>(launch)?;
+    let vsock = plan
+        .caps()
+        .contains(&Cap::VsockChannel)
+        .then(|| VsockPaths::prepare(paths.vm_socket(&vm, SocketFile::VsockBase)))
+        .transpose()?;
+    let api = vsock.as_ref().map(VsockPaths::listen).transpose()?;
     let (serial, guest) = Socket::pair()?;
     serial.set_nonblocking(true)?;
     let ring = Ring::open(&paths.vm_private(&vm), start.incarnation)?;
@@ -270,7 +336,7 @@ async fn launch_guest(
     let (stop, stopped) = watch::channel(false);
     let site = Site {
         control: bind(&paths.control_socket(&vm), PRIVATE_MODE)?,
-        guest: None,
+        guest: api,
         paths: paths.clone(),
         vm,
         clock: Clock::start(),
@@ -437,7 +503,11 @@ impl Translate for Vz {
             StreamKind::Serial { port: 0, .. } => Ok(StreamRecipe::Connect {
                 socket: SocketFile::Serial,
             }),
-            _ => Err(BackendError::refused("VZ provides only serial port 0")),
+            StreamKind::Vsock { port } => Ok(StreamRecipe::HybridVsock {
+                socket: SocketFile::VsockBase,
+                port: *port,
+            }),
+            _ => Err(BackendError::refused("unsupported VZ stream")),
         }
     }
 }
@@ -452,6 +522,31 @@ mod tests {
     use berth_types::{Arch, ImageFormat, Name};
 
     use super::*;
+
+    #[test]
+    fn vsock_only_replaces_its_own_sockets() {
+        use std::os::unix::net::UnixListener;
+
+        let root = tempfile::tempdir_in("/tmp").unwrap();
+        let base = root.path().join("vsock");
+        let api = root.path().join("vsock_1083");
+        fs::write(&base, b"keep").unwrap();
+        assert!(VsockPaths::prepare(base.clone()).is_err());
+        assert_eq!(fs::read(&base).unwrap(), b"keep");
+        fs::remove_file(&base).unwrap();
+        drop(UnixListener::bind(&base).unwrap());
+        std::os::unix::fs::symlink(&base, &api).unwrap();
+        assert!(VsockPaths::prepare(base.clone()).is_err());
+        assert!(api.is_symlink());
+        fs::remove_file(&api).unwrap();
+        drop(UnixListener::bind(&api).unwrap());
+        {
+            let _paths = VsockPaths::prepare(base.clone()).unwrap();
+            drop(UnixListener::bind(&base).unwrap());
+            drop(UnixListener::bind(&api).unwrap());
+        }
+        assert!(!base.exists() && !api.exists());
+    }
 
     #[test]
     fn losing_the_machine_id_never_creates_a_new_guest() {
@@ -482,7 +577,7 @@ mod tests {
     }
 
     #[test]
-    fn efi_reuses_only_the_pinned_store_and_exposes_disks_in_order() {
+    fn efi_reuses_only_the_pinned_store_and_exposes_disks_before_the_seed() {
         let root = tempfile::tempdir_in("/tmp").unwrap();
         let env = BTreeMap::from([
             ("HOME".to_owned(), "/home/me".to_owned()),
@@ -502,7 +597,7 @@ mod tests {
         fs::create_dir_all(paths.runtimes()).unwrap();
         fs::write(paths.runtime_file(&bundle.id()), bundle.text()).unwrap();
         let mut spec = props::example(Arch::Aarch64);
-        spec.seed = None;
+        let seed = spec.seed.unwrap();
         spec.has.clear();
         spec.nics.clear();
         for disk in &mut spec.disks {
@@ -511,9 +606,26 @@ mod tests {
         }
         spec.disks[0].read_only = true;
         spec.disks.swap(0, 1);
-        let facts = VzLower::interpret(
+        let legacy = VzLower::interpret(
             &props::host(Arch::Aarch64),
             br#"{"minMemoryMiB":4,"maxVcpus":8,"maxMemoryMiB":8192,"minVcpus":1,"efi":true}"#,
+        )
+        .unwrap();
+        assert!(
+            !VzLower::declared(&legacy)
+                .effective()
+                .contains(&Cap::CloudInit)
+        );
+        assert!(
+            VzLower::lower(&LowerInput {
+                spec: &spec,
+                facts: &legacy
+            })
+            .is_err()
+        );
+        let facts = VzLower::interpret(
+            &props::host(Arch::Aarch64),
+            br#"{"minMemoryMiB":4,"maxVcpus":8,"maxMemoryMiB":8192,"minVcpus":1,"efi":true,"seed":true}"#,
         )
         .unwrap();
         let plan = VzLower::lower(&LowerInput {
@@ -542,6 +654,12 @@ mod tests {
         volume(spec.nvram, "nvram", VmId::new(UnixMillis(1), [3; 10]));
         assert!(build(&launch).is_err());
         let store = volume(spec.nvram, "nvram", spec.vm);
+        assert!(build(&launch).is_err());
+        volume(seed, "disk", spec.vm);
+        assert!(build(&launch).is_err());
+        volume(seed, "seed", VmId::new(UnixMillis(1), [3; 10]));
+        assert!(build(&launch).is_err());
+        let seed = volume(seed, "seed", spec.vm);
         let command = build(&launch).unwrap();
         let args: Vec<_> = command
             .as_std()
@@ -561,7 +679,11 @@ mod tests {
             "--disk",
             "TWO",
             "rw",
-            second.to_str().unwrap()
+            second.to_str().unwrap(),
+            "--disk",
+            "berth-seed",
+            "ro",
+            seed.to_str().unwrap()
         ]));
         launch.resources.swap(1, 2);
         assert!(build(&launch).is_err());

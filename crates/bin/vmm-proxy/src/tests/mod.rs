@@ -5,6 +5,8 @@ mod console;
 mod control;
 mod guest;
 #[cfg(target_os = "macos")]
+mod hvf;
+#[cfg(target_os = "macos")]
 mod vz;
 
 use std::{cell::RefCell, collections::BTreeMap, io, rc::Rc, sync::Arc, time::Duration};

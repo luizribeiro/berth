@@ -151,9 +151,12 @@ def test(root):
         (offer,) = arm["offers"]
         require((offer["backend"], offer["arch"]) == ("vz", "aarch64"), "wrong offer")
         caps = set(offer["caps"])
-        needed = {"boot.direct-kernel", "boot.uefi", "nvram.persistent", "console.serial", "abi.disk-serial"}
+        needed = {
+            "boot.direct-kernel", "boot.uefi", "nvram.persistent", "console.serial",
+            "abi.disk-serial", "guest-channel.vsock",
+        }
         require(needed <= caps, f"missing capabilities: {needed - caps}")
-        unsupported = {"boot.order", "cpu.nested", "guest-channel.vsock"}
+        unsupported = {"boot.order", "cpu.nested"}
         require(caps.isdisjoint(unsupported), f"false offer: {caps & unsupported}")
         print(f"Joined {arm['id']} with {offer['backend']} on {offer['arch']}")
 
