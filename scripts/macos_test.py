@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import select
 import stat
 import subprocess
 import time
@@ -36,6 +37,49 @@ def run(env, *args, data=None, ok=True):
     if ok and result.returncode:
         raise RuntimeError(f"{args} failed: {result.stderr} {result.stdout[-500:]}")
     return result
+
+
+def console_reply(process, command, wanted):
+    process.stdin.write((command + "\n").encode())
+    process.stdin.flush()
+    output = bytearray()
+    until = time.monotonic() + 10
+    while wanted.encode() not in output:
+        remaining = until - time.monotonic()
+        require(remaining > 0, f"console timeout, got {output[-500:]!r}")
+        ready, _, _ = select.select([process.stdout], [], [], remaining)
+        require(ready, f"console timeout, got {output[-500:]!r}")
+        chunk = os.read(process.stdout.fileno(), 4096)
+        if not chunk:
+            raise EOFError("console closed")
+        output.extend(chunk)
+        require(len(output) <= 1 << 20, "excessive console output")
+
+
+@contextmanager
+def console(env):
+    # Boot logs can precede the daemon's connection to the runner.
+    deadline = time.monotonic() + 10
+    while True:
+        with subprocess.Popen(
+            [CLI, "vm", "console", "arm", "--replay", "0"], env=env,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        ) as process:
+            try:
+                try:
+                    console_reply(process, "printf 'SHELL-%s\\n' READY", "SHELL-READY")
+                except (EOFError, BrokenPipeError):
+                    process.wait(timeout=5)
+                    error = process.stderr.read()
+                    require(b"its proxy does not answer yet" in error and time.monotonic() < deadline, error)
+                    time.sleep(0.1)
+                    continue
+                yield lambda command, wanted: console_reply(process, command, wanted)
+                return
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=5)
 
 
 def environment(root, name="test", runtime=None, bundle=True):
@@ -142,7 +186,11 @@ def cleanup(env, daemon=True):
     # A timed-out start can still create a runner while the daemon shuts down.
     paths = list(jobs())
     if daemon and node in paths:
-        run(env, NODE, "user", "down", "--stop-vms", ok=False)
+        try:
+            run(env, NODE, "user", "down", "--stop-vms", ok=False)
+        except subprocess.TimeoutExpired:
+            # The guest may never reach its ACPI handler during a firmware failure.
+            pass
         paths = list(jobs())
     for path in paths:
         target = loaded(env, path)

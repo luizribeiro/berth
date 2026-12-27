@@ -1,15 +1,27 @@
 #!/usr/bin/env -S python3 -B
 """Test macOS harness isolation without contacting launchd."""
+from io import BytesIO
 import os
 from pathlib import Path
 import plistlib
-from subprocess import CompletedProcess
+from subprocess import CompletedProcess, TimeoutExpired
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
 import macos_test as mac
+
+
+class Console(unittest.TestCase):
+    def test_a_continuously_readable_guest_cannot_extend_the_deadline(self):
+        process = SimpleNamespace(stdin=BytesIO(), stdout=SimpleNamespace(fileno=lambda: 0))
+        with patch.object(mac.time, "monotonic", side_effect=[0, 1, 11]), \
+                patch.object(mac.select, "select", return_value=([process.stdout], [], [])), \
+                patch.object(mac.os, "read", return_value=b"noise"), \
+                self.assertRaisesRegex(RuntimeError, "console timeout"):
+            mac.console_reply(process, "true", "ready")
 
 
 class Jobs(unittest.TestCase):
@@ -110,6 +122,23 @@ class Jobs(unittest.TestCase):
             expected.append(self.publish(directory / f"{kind}.plist", self.prefix + suffix + "." + directory.name))
         mac.cleanup(self.env, daemon=False)
         self.assertCountEqual(self.signals, [("/bin/launchctl", "bootout", target) for target in expected])
+
+    def test_cleanup_rechecks_each_runner_after_daemon_down_times_out(self):
+        directory = self.state / "vm" / str(uuid4())
+        directory.mkdir(parents=True)
+        node = mac.job(self.env, self.path)
+        runner = self.publish(directory / "runner.plist", self.prefix + "." + directory.name)
+
+        def timeout(env, command, *args, **kwargs):
+            if command == mac.NODE:
+                self.live.pop(node)
+                raise TimeoutExpired(command, 40)
+            return self.launchctl(env, command, *args, **kwargs)
+
+        with patch.object(mac, "run", timeout):
+            mac.cleanup(self.env)
+        self.assertEqual(self.signals, [("/bin/launchctl", "bootout", runner)])
+        self.assertFalse(self.live)
 
 
 if __name__ == "__main__":
