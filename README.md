@@ -6,8 +6,11 @@ what is planned [does not work yet](#what-does-not-work-yet).
 
 ## Quick start
 
-This runs berth as your own user, with nothing installed and without root. It
-needs an x86_64 Linux machine with systemd, access to `/dev/kvm`, and
+For an Apple Silicon Mac, follow the [ARM64 Linux node guide](macos/README.md)
+to build and test the experimental Virtualization.framework backend.
+
+The following Linux example runs berth as your own user, with nothing installed
+and without root. It needs an x86_64 machine with systemd, access to `/dev/kvm`, and
 [Nix](https://nixos.org/download/) with
 [flakes](https://wiki.nixos.org/wiki/Flakes) switched on. Nix builds berth from
 source, which takes a while the first time.
@@ -504,21 +507,21 @@ ana` shows what she may do there, and `berth access role list` which roles there
 
 ## What does not work yet
 
-These do not exist yet: networks between VMs, so a VM reaches another one of the
-same machine only with `--reach all`, and through a port that is forwarded on an
-address of the machine's network, such as `--forward 192.0.2.10:8080:80`, where
-everybody in that network reaches it; guests without UEFI;
-automatic backups, and those of a VM that runs; snapshots and live migration;
-graphical consoles; passing devices through; backends other than QEMU; and the web
-UI.
+On Linux the QEMU backend requires UEFI. There are no private VM networks.
+To reach another VM on the same Linux machine, use `--reach all` and a port
+forwarded on the machine's network address, such as
+`--forward 192.0.2.10:8080:80`. Everybody on that network can reach the port.
+
+Automatic backups, backups while a guest runs, snapshots, graphical consoles,
+device passthrough and the web UI are still pending. Live migration is
+experimental. The [macOS backend](macos/README.md#scope) has a smaller
+feature set.
 
 ## Planned platforms
 
 - The appliance on Raspberry Pi 4/5.
 - A systemd daemon on any Linux distribution, using KVM with Cloud Hypervisor
   and QEMU backends.
-- A launchd daemon on Apple Silicon macOS, using Virtualization.framework.
-  Intel Macs are not a target.
 
 berth will be managed through a web UI, an HTTP API, a CLI and Nix.
 
