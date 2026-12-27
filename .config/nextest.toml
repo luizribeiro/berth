@@ -27,5 +27,5 @@ filter = 'package(=berth-transport-iroh) | package(=berth-relay) | (package(=ber
 priority = 80
 
 [[profile.local.overrides]]
-filter = '(package(=berthd) & binary(=route_walk)) | package(=berth-vmm-proxy)'
+filter = '(package(=berthd) & (binary(=route_walk) | test(/^route_walk::manifest::/))) | package(=berth-vmm-proxy)'
 priority = 60

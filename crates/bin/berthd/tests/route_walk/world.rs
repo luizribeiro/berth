@@ -30,7 +30,6 @@ use berth_types::{
     BackupId, Blake3, DeviceId, Epoch, InviteId, Name, NodeId, ReservationId, Sha256, TokenId,
     UnixMillis, VmId, VmRef,
 };
-use berthd::{api::Api, wiring::services};
 use bytes::Bytes;
 use http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::{BodyExt, Full};
@@ -39,7 +38,11 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::watch;
 
-use crate::fakes::{BackedUp, Echo, Managers, Meanwhile, OneGuest, Rival, SomeBackups};
+use super::{
+    Api,
+    fakes::{BackedUp, Echo, Managers, Meanwhile, OneGuest, Rival, SomeBackups},
+    new_api, services, worker_program,
+};
 
 pub const ATTIC: u8 = 2;
 const ALICE: u8 = 20;
@@ -72,6 +75,7 @@ pub struct World {
     pub attic: NodeId,
     /// Streams that a guest has open.
     pub streams: watch::Sender<usize>,
+    #[allow(dead_code, reason = "the manifest route suite sets VM managers")]
     pub managers: Managers,
     pub rival: Rival,
     pub meanwhile: Meanwhile,
@@ -296,7 +300,7 @@ impl World {
         let (mut services, _, recovery) = services(
             &deps,
             Arc::new(MemoryTransport::default()),
-            Ok(env!("CARGO_BIN_EXE_berthd").into()),
+            worker_program(),
         )
         .await
         .unwrap();
@@ -323,7 +327,7 @@ impl World {
         services.backups = Arc::new(backups);
         deps.late.fill(services);
         recovery.start();
-        let api = Arc::new(Api::new(deps.clone()).await.unwrap());
+        let api = Arc::new(new_api(deps.clone()).await);
         let attic = fleet.add_node("attic", ATTIC);
         let world = Self {
             _root: root,
@@ -427,7 +431,7 @@ impl World {
 
     /// Like a new process with the same state.
     pub async fn restart(&self) {
-        let api = Arc::new(Api::new(self.deps.clone()).await.unwrap());
+        let api = Arc::new(new_api(self.deps.clone()).await);
         *self.api.lock().unwrap() = api;
     }
 

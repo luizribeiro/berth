@@ -1,6 +1,10 @@
 //! The converger can read. What it writes is allowed only because root wrote the same down.
 
-use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+use std::{
+    fs,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    path::Path,
+};
 
 use berth_api::{MANAGER_HEADER, OPS, OpSpec, Verdict, VmCreated, ops};
 use berth_auth::{ChannelPrincipal, PolicySpec, Principal, Privilege, RoleSpec};
@@ -10,7 +14,7 @@ use berth_types::{Manager, OperationId, VmId};
 use http::StatusCode;
 use serde_json::{Value, json};
 
-use crate::world::{
+use super::world::{
     ATTIC, Answer, CONVERGER, Caller, World, acl, converger, directory, is_unwritten, name,
     request, root, stranger, user,
 };
@@ -49,7 +53,10 @@ impl Converger {
 
     async fn at(manifest: &Value, peer: PeerIdentity) -> Self {
         let directory = directory();
-        let file = directory.path().join("manifest.json");
+        let fixture = directory.path().join("declarations");
+        fs::DirBuilder::new().mode(0o700).create(&fixture).unwrap();
+        let fixture = fixture.canonicalize().unwrap();
+        let file = fixture.join("manifest.json");
         declare(&file, manifest);
         let mut config = NodeConfig {
             manifest: Some(file.clone()),
@@ -433,11 +440,11 @@ async fn the_converger_follows_what_root_declared_to_another_node() {
 /// What others can write to is not what root says.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_manifest_that_others_can_change_gives_nothing() {
-    let nix = Converger::new(&json!({
+    let manifest = json!({
         "version": 1,
         "projects": { "shop": { "spec": {} } },
-    }))
-    .await;
+    });
+    let nix = Converger::new(&manifest).await;
     let put = json!({ "spec": {} });
     fs::set_permissions(&nix.file, fs::Permissions::from_mode(0o666)).unwrap();
     let refused = nix.ask("PUT", SHOP, &put).await;
@@ -445,6 +452,14 @@ async fn a_manifest_that_others_can_change_gives_nothing() {
     fs::remove_file(&nix.file).unwrap();
     let refused = nix.ask("PUT", SHOP, &put).await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    declare(&nix.file, &manifest);
+    let parent = nix.file.parent().unwrap();
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o777)).unwrap();
+    let refused = nix.ask("PUT", SHOP, &put).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o700)).unwrap();
+    let made = nix.ask("PUT", SHOP, &put).await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
 }
 
 /// Without a manifest the service is a viewer, whichever operation it tries.
@@ -510,7 +525,7 @@ async fn data_goes_only_with_an_entry_that_said_so() {
         assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
         let made: VmCreated = serde_json::from_value(made.body).unwrap();
         let vm = made.vm.metadata.id.parse().unwrap();
-        let manager = Manager::on(crate::world::name("nix"), nix.world.me());
+        let manager = Manager::on(super::world::name("nix"), nix.world.me());
         nix.world.managers.lock().unwrap().insert(vm, manager);
         nix.world.idle(&made.vm).await;
     }

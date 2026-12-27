@@ -8,7 +8,6 @@ mod fakes;
 mod guests;
 mod images;
 mod limits;
-mod manifest;
 mod nesting;
 mod permits;
 mod projects;
@@ -19,15 +18,18 @@ mod streams;
 mod visibility;
 mod world;
 
+use std::{io, path::PathBuf};
+
 use berth_api::{AuthKind, Method, OPS, OpScope, OpSpec, PROOF_HEADER, ProblemCode, Verdict, ops};
 use berth_auth::{
     BuiltinRole, ChannelPrincipal, Creator, GrantResolved, GuestExposure, PolicyKind, PolicySpec,
     Privilege, RequestTarget, SignerId, TargetKind,
 };
 use berth_fleet_core::Admitted;
-use berth_service::{Clock as _, FleetService as _, SystemClock, testing::key};
+use berth_service::{Clock as _, Deps, FleetService as _, SystemClock, testing::key};
 use berth_transport::PeerIdentity;
 use berth_types::{DeviceId, UnixMillis, VmId};
+use berthd::{api::Api, wiring::services};
 use http::StatusCode;
 use serde_json::Value;
 
@@ -35,6 +37,14 @@ use world::{
     ATTIC, Caller, NOBODY, World, code, for_root, is_unwritten, lost, name, present, request, root,
     stranger,
 };
+
+async fn new_api(deps: Deps) -> Api {
+    Api::new(deps).await.unwrap()
+}
+
+fn worker_program() -> io::Result<PathBuf> {
+    Ok(env!("CARGO_BIN_EXE_berthd").into())
+}
 
 fn json<T: serde::de::DeserializeOwned>(value: Value) -> T {
     serde_json::from_value(value).unwrap()

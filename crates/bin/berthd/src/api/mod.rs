@@ -102,6 +102,12 @@ impl Api {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_manifest_fixture(mut self, root: &std::path::Path) -> Self {
+        self.manifest = self.manifest.with_fixture_root(root);
+        self
+    }
+
     pub async fn respond(self: Arc<Self>, request: Request<Incoming>) -> Reply {
         let id = format!("{:016x}", rand::random::<u64>());
         let what = format!("{} {}", request.method(), request.uri().path());

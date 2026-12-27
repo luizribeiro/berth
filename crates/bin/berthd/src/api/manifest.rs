@@ -64,6 +64,8 @@ pub struct ManifestFile {
     /// Whose files are believed, besides those of root.
     owner: u32,
     known: Arc<Mutex<Known>>,
+    #[cfg(test)]
+    fixture_root: Option<PathBuf>,
 }
 
 fn untrusted(path: &Path, why: &str) -> io::Error {
@@ -74,32 +76,51 @@ fn untrusted(path: &Path, why: &str) -> io::Error {
 const GROUP_OR_OTHERS_WRITE: u32 = 0o022;
 const STICKY: u32 = 0o1000;
 
-/// Opens a file that nobody but root and `owner` could have written or put there.
-fn open(path: &Path, owner: u32) -> io::Result<(File, Stamp)> {
-    let real = path.canonicalize()?;
-    for directory in real.ancestors().skip(1).chain(path.ancestors().skip(1)) {
-        if directory.as_os_str().is_empty() {
-            continue;
-        }
-        let metadata = fs::metadata(directory)?;
-        let shared = metadata.mode() & GROUP_OR_OTHERS_WRITE != 0;
-        if ![0, owner].contains(&metadata.uid()) || (shared && metadata.mode() & STICKY == 0) {
-            return Err(untrusted(directory, "can be changed by others than root"));
-        }
-    }
-    let file = File::open(&real)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() {
-        return Err(untrusted(&real, "is not a file"));
-    }
-    let trusted = [0, owner].contains(&metadata.uid());
-    if !trusted || metadata.mode() & GROUP_OR_OTHERS_WRITE != 0 {
-        return Err(untrusted(&real, "can be changed by others than root"));
-    }
-    Ok((file, Stamp::of(&metadata)))
+fn trusted_owner(uid: u32, owner: u32) -> bool {
+    uid == 0 || uid == owner
 }
 
 impl ManifestFile {
+    /// Opens a file that nobody but root and `owner` could have written or put there.
+    fn open(&self, path: &Path) -> io::Result<(File, Stamp)> {
+        let real = path.canonicalize()?;
+        let directories = real.ancestors().skip(1).chain(path.ancestors().skip(1));
+        #[cfg(test)]
+        let directories = {
+            let root = self.fixture_root.as_deref();
+            if let Some(root) = root {
+                for candidate in [path, &real] {
+                    if !candidate.starts_with(root) {
+                        return Err(untrusted(candidate, "is outside the manifest fixture"));
+                    }
+                }
+            }
+            // The fixture controls ownership and permissions only from its root down.
+            directories.filter(move |directory| root.is_none_or(|root| directory.starts_with(root)))
+        };
+        for directory in directories {
+            if directory.as_os_str().is_empty() {
+                continue;
+            }
+            let metadata = fs::metadata(directory)?;
+            let trusted = trusted_owner(metadata.uid(), self.owner);
+            let shared = metadata.mode() & GROUP_OR_OTHERS_WRITE != 0;
+            if !trusted || (shared && metadata.mode() & STICKY == 0) {
+                return Err(untrusted(directory, "can be changed by others than root"));
+            }
+        }
+        let file = File::open(&real)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() {
+            return Err(untrusted(&real, "is not a file"));
+        }
+        let trusted = trusted_owner(metadata.uid(), self.owner);
+        if !trusted || metadata.mode() & GROUP_OR_OTHERS_WRITE != 0 {
+            return Err(untrusted(&real, "can be changed by others than root"));
+        }
+        Ok((file, Stamp::of(&metadata)))
+    }
+
     pub fn new(deps: &Deps) -> Self {
         let owner = match deps.host.mode() {
             HostMode::User => rustix::process::geteuid().as_raw(),
@@ -113,7 +134,15 @@ impl ManifestFile {
             path,
             owner,
             known: Arc::default(),
+            #[cfg(test)]
+            fixture_root: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_fixture_root(mut self, root: &Path) -> Self {
+        self.fixture_root = Some(root.to_path_buf());
+        self
     }
 
     fn with_known<T>(&self, look: impl FnOnce(&mut Known) -> T) -> T {
@@ -121,7 +150,7 @@ impl ManifestFile {
     }
 
     fn load(&self, path: &Path) -> io::Result<(Stamp, Arc<Manifest>)> {
-        let (file, stamp) = open(path, self.owner)?;
+        let (file, stamp) = self.open(path)?;
         let known = self.with_known(|known| known.manifest.clone());
         if let Some(known) = known.filter(|(known, _)| *known == stamp) {
             return Ok(known);
@@ -142,7 +171,7 @@ impl ManifestFile {
     }
 
     fn hash(&self, path: &Path) -> io::Result<Sha256> {
-        let (mut file, stamp) = open(path, self.owner)?;
+        let (mut file, stamp) = self.open(path)?;
         if let Some(digest) = self.with_known(|known| known.digests.get(&stamp).copied()) {
             return Ok(digest);
         }
@@ -767,12 +796,24 @@ mod tests {
     fn directory() -> tempfile::TempDir {
         tempfile::Builder::new()
             .prefix("berth-test-")
-            .tempdir()
+            .tempdir_in(std::env::temp_dir().canonicalize().unwrap())
             .unwrap()
+    }
+
+    fn fixture(root: &Path) -> ManifestFile {
+        ManifestFile::at(None, me()).with_fixture_root(root)
     }
 
     fn allow(path: &Path, mode: u32) {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn assert_untrusted(error: io::Error, path: &Path) {
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            error.to_string(),
+            format!("{} can be changed by others than root", path.display())
+        );
     }
 
     fn me() -> u32 {
@@ -788,40 +829,78 @@ mod tests {
             r#"{ "version": 1, "projects": { "lab": { "spec": {} } } }"#,
         )
         .unwrap();
-        let load = || ManifestFile::at(Some(path.clone()), me()).load(&path);
+        let load = || fixture(root.path()).load(&path);
         assert_eq!(load().unwrap().1.projects.len(), 1);
 
         allow(&path, 0o664);
-        assert!(load().is_err());
+        assert_untrusted(load().unwrap_err(), &path);
         allow(&path, 0o644);
         allow(root.path(), 0o777);
-        assert!(load().is_err());
+        assert_untrusted(load().unwrap_err(), root.path());
         // Others can add files here, but not replace those of somebody else.
         allow(root.path(), 0o1777);
         assert!(load().is_ok());
-        allow(root.path(), 0o700);
-        // Somebody who is neither root nor the owner.
-        assert!(ManifestFile::at(None, me() + 1).load(&path).is_err());
+    }
+
+    #[test]
+    fn only_root_and_the_configured_owner_are_trusted() {
+        let owner = 42;
+        assert!(trusted_owner(0, owner));
+        assert!(trusted_owner(owner, owner));
+        assert!(!trusted_owner(43, owner));
     }
 
     #[test]
     fn a_link_counts_as_the_file_and_the_place_that_it_leads_to() {
-        let (root, open_to_all) = (directory(), directory());
-        let target = open_to_all.path().join("manifest.json");
+        let root = directory();
+        let targets = root.path().join("targets");
+        let links = root.path().join("links");
+        fs::create_dir(&targets).unwrap();
+        fs::create_dir(&links).unwrap();
+        let target = targets.join("manifest.json");
         fs::write(&target, r#"{ "version": 1 }"#).unwrap();
-        let link = root.path().join("manifest.json");
+        let link = links.join("manifest.json");
         symlink(&target, &link).unwrap();
-        let load = || ManifestFile::at(None, me()).load(&link);
+        let load = || fixture(root.path()).load(&link);
         assert!(load().is_ok());
-        allow(open_to_all.path(), 0o777);
-        assert!(load().is_err());
+        allow(&targets, 0o777);
+        assert_untrusted(load().unwrap_err(), &targets);
+        allow(&targets, 0o700);
+        allow(&links, 0o777);
+        assert_untrusted(load().unwrap_err(), &links);
+    }
+
+    #[test]
+    fn a_manifest_fixture_is_independent_of_its_ancestors() {
+        let temp = directory();
+        let outer = temp.path().join("outer");
+        let root = outer.join("fixture");
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("manifest.json");
+        fs::write(&path, r#"{ "version": 1 }"#).unwrap();
+        allow(&outer, 0o777);
+
+        let error = ManifestFile::at(None, me()).load(&path).unwrap_err();
+        assert_untrusted(error, &outer);
+        assert!(fixture(&root).load(&path).is_ok());
+
+        let outside = outer.join("manifest.json");
+        fs::write(&outside, r#"{ "version": 1 }"#).unwrap();
+        let link = root.join("link.json");
+        symlink(&outside, &link).unwrap();
+        let error = fixture(&root).load(&link).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            error.to_string(),
+            format!("{} is outside the manifest fixture", outside.display())
+        );
     }
 
     #[test]
     fn a_new_manifest_replaces_the_one_that_is_known() {
         let root = directory();
         let path = root.path().join("manifest.json");
-        let file = ManifestFile::at(None, me());
+        let file = fixture(root.path());
         for count in 1..4 {
             let projects: BTreeMap<_, _> = (0..count)
                 .map(|n| (format!("p{n}"), serde_json::json!({ "spec": {} })))
@@ -840,7 +919,7 @@ mod tests {
     fn a_digest_is_that_of_the_content() {
         let root = directory();
         let path = root.path().join("disk");
-        let file = ManifestFile::at(None, me());
+        let file = fixture(root.path());
         for content in ["one", "another"] {
             fs::write(&path, content).unwrap();
             assert_eq!(file.hash(&path).unwrap(), Sha256::of(content.as_bytes()));
