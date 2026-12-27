@@ -10,6 +10,8 @@ use std::{
 pub struct Disks {
     mounts: String,
     sys: PathBuf,
+    #[cfg(target_os = "macos")]
+    unknown: bool,
 }
 
 struct Mount<'a> {
@@ -59,10 +61,20 @@ impl<'a> Mount<'a> {
 }
 
 impl Disks {
+    #[cfg(not(target_os = "macos"))]
     pub fn of_this_node() -> io::Result<Self> {
         Ok(Self {
             mounts: fs::read_to_string("/proc/self/mountinfo")?,
             sys: "/sys/dev/block".into(),
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn of_this_node() -> io::Result<Self> {
+        Ok(Self {
+            mounts: String::new(),
+            sys: PathBuf::new(),
+            unknown: true,
         })
     }
 
@@ -71,12 +83,18 @@ impl Disks {
         Self {
             mounts: mounts.to_owned(),
             sys: sys.to_owned(),
+            #[cfg(target_os = "macos")]
+            unknown: false,
         }
     }
 
     /// Names every disk that has a part of the directory. Two directories that share one are lost
     /// together.
     pub fn below(&self, directory: &Path) -> BTreeSet<String> {
+        #[cfg(target_os = "macos")]
+        if self.unknown {
+            return ["unknown physical storage".to_owned()].into();
+        }
         let mounts = self.mounts.lines().filter_map(Mount::parse);
         let holds = mounts.filter(|mount| directory.starts_with(&mount.at));
         // The last one on the same place hides the others.
@@ -218,5 +236,15 @@ mod tests {
         let disks = Disks::of_this_node().unwrap();
         assert!(!disks.below(Path::new("/")).is_empty());
         assert!(!disks.below(Path::new("/proc")).is_empty());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn different_volume_names_do_not_prove_independent_storage() {
+        // APFS assigns separate device IDs to volumes sharing one container's physical disks.
+        let disks = Disks::of_this_node().unwrap();
+        let pool = disks.below(Path::new("/Volumes/pool"));
+        let backups = disks.below(Path::new("/Volumes/store"));
+        assert!(!pool.is_disjoint(&backups));
     }
 }

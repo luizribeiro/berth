@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Boot the disposable Linux fixture twice using only the signed helper."""
+"""Exercise the disposable Linux fixture using only the signed helper."""
 
 import argparse
 from contextlib import contextmanager
@@ -145,6 +145,15 @@ def verify_efi(console, token, create):
     expect(console, b"NVRAM-" + token.encode() + rb"\r?\n")
 
 
+def dmi(console):
+    console.sendall(
+        b"echo DMI-$(cat /sys/class/dmi/id/product_uuid)"
+        b"-$(cat /sys/class/dmi/id/product_serial)-$(cat /sys/block/vda/serial)\n"
+    )
+    report = expect(console, rb"DMI-([0-9a-fA-F-]{36})-(\S+)-BERTH-EFI\r?\n")
+    return report[1], report[2]
+
+
 def test(args, root):
     limits = json.loads(subprocess.check_output([args.helper, "probe"], timeout=10))
     print(limits)
@@ -191,6 +200,7 @@ def test(args, root):
         if args.network:
             tcp(console, match[1].decode())
         if args.efi:
+            original = dmi(console)
             verify_efi(console, token, True)
         console.sendall(f"echo {token} | dd of={device} conv=notrunc && sync && echo SAVED\n".encode())
         expect(console, rb"SAVED\r?\n")
@@ -204,6 +214,8 @@ def test(args, root):
     with controlled(command) as (console, child, control):
         expect(console, ready)
         if args.efi:
+            if dmi(console) != original:
+                raise RuntimeError("DMI changed across an ordinary EFI restart")
             verify_efi(console, token, False)
         console.sendall(f"dd if={device} bs=1 count=33 2>/dev/null\n".encode())
         expect(console, token.encode() + rb"\r?\n")
@@ -211,6 +223,25 @@ def test(args, root):
         child.terminate()
     if machine.read_bytes() != identity:
         raise RuntimeError("machine identity changed")
+    if args.efi:
+        # Firmware state and virtio serials are independent of the VZ platform identity.
+        for copy in (True, False):
+            platform = root / ("copied-machine" if copy else "new-machine")
+            alternate = command.copy()
+            alternate[alternate.index("--machine-id") + 1] = platform
+            if copy:
+                platform.write_bytes(identity)
+            else:
+                alternate.remove("--require-machine-id")
+            with guest(alternate) as (console, child):
+                expect(console, ready)
+                current = dmi(console)
+                if any((before == after) != copy for before, after in zip(original, current)):
+                    raise RuntimeError("unexpected DMI identity after changing platform file")
+                verify_efi(console, token, False)
+                child.send_signal(signal.SIGUSR1)
+                expect(console, b"BERTH POWER BUTTON")
+        print("PASS Linux DMI UUID and serial followed the opaque VZ identity")
     link = root / "linked"
     os.link(machine, link)
     refused(command, b"single-link file for machine identifier")

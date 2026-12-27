@@ -92,6 +92,25 @@ private func efiLoader(_ path: String) throws -> VZEFIBootLoader {
     return boot
 }
 
+private func networkAttachment(_ argument: String, control: String?) -> VZNetworkDeviceAttachment {
+    var kind: Int32 = 0
+    var length = socklen_t(MemoryLayout.size(ofValue: kind))
+    guard let fd = Int32(argument), fd >= 3, fd != control.flatMap(Int32.init),
+        getsockopt(fd, SOL_SOCKET, SO_TYPE, &kind, &length) == 0, kind == SOCK_DGRAM
+    else { fail("expected a separate datagram socket for --network-fd") }
+    for lookup in [getsockname, getpeername] {
+        var address = sockaddr_un()
+        length = socklen_t(MemoryLayout.size(ofValue: address))
+        let result = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { lookup(fd, $0, &length) }
+        }
+        guard result == 0, address.sun_family == AF_UNIX, address.sun_path.0 == 0
+        else { fail("--network-fd requires a connected, unnamed Unix datagram pair") }
+    }
+    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    return VZFileHandleNetworkDeviceAttachment(fileHandle: handle)
+}
+
 private func machine(_ arguments: ArraySlice<String>, parent: pid_t) throws -> Machine {
     var args = arguments.makeIterator()
     var options: [String: String] = [:]
@@ -107,7 +126,8 @@ private func machine(_ arguments: ArraySlice<String>, parent: pid_t) throws -> M
             guard !requireIdentity else { fail("duplicate \(key)") }
             requireIdentity = true
         case "--kernel", "--initrd", "--vcpus", "--memory-mib", "--cmdline", "--mac",
-            "--machine-id", "--parent-pid", "--efi-variable-store", "--vsock", "--control-fd":
+            "--machine-id", "--parent-pid", "--efi-variable-store", "--vsock",
+            "--control-fd", "--network-fd":
             guard options[key] == nil else { fail("duplicate \(key)") }
             options[key] = next(key)
         case "--disk":
@@ -176,8 +196,14 @@ private func machine(_ arguments: ArraySlice<String>, parent: pid_t) throws -> M
         }
         let nic = VZVirtioNetworkDeviceConfiguration()
         nic.macAddress = mac
-        nic.attachment = VZNATNetworkDeviceAttachment()
+        if let fd = options["--network-fd"] {
+            nic.attachment = networkAttachment(fd, control: options["--control-fd"])
+        } else {
+            nic.attachment = VZNATNetworkDeviceAttachment()
+        }
         config.networkDevices = [nic]
+    } else if options["--network-fd"] != nil {
+        fail("--network-fd requires --mac")
     }
     let platform = VZGenericPlatformConfiguration()
     let lock = try lockIdentity(required("--machine-id"), requireExisting: requireIdentity, platform: platform)

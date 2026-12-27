@@ -3,13 +3,46 @@ use std::{
     process::{Command, Output},
 };
 
-use berth_privd_proto::{ActiveState, BundleProgram, HostMode};
+use berth_privd_proto::{ActiveState, ArchiveKind, BundleProgram, HostMode};
 use berth_types::{Blake3, MiB, VmId};
 
 use crate::{
     HostError, Paths, RawUnit, UnitKind, UnitManager, current_launch, error::Context, files,
     runtime,
 };
+
+mod archive;
+
+#[derive(Clone, Copy)]
+enum Job {
+    Runner(VmId),
+    Archive(VmId, ArchiveKind),
+}
+
+impl Job {
+    fn vm(self) -> VmId {
+        match self {
+            Self::Runner(vm) | Self::Archive(vm, _) => vm,
+        }
+    }
+
+    fn file(self) -> &'static str {
+        match self {
+            Self::Runner(_) => "runner",
+            Self::Archive(_, ArchiveKind::Read) => "backup",
+            Self::Archive(_, ArchiveKind::Write) => "restore",
+        }
+    }
+
+    fn from_unit(paths: &Paths, unit: &str) -> Option<Self> {
+        match UnitKind::parse(paths, unit)? {
+            (UnitKind::Vmm | UnitKind::Proxy, vm) => Some(Self::Runner(vm)),
+            (UnitKind::Backup, vm) => Some(Self::Archive(vm, ArchiveKind::Read)),
+            (UnitKind::Restore, vm) => Some(Self::Archive(vm, ArchiveKind::Write)),
+            (UnitKind::Net, _) => None,
+        }
+    }
+}
 
 pub struct Launchd {
     paths: Paths,
@@ -36,24 +69,24 @@ impl Launchd {
         })
     }
 
-    fn label(&self, vm: VmId) -> String {
-        format!("{}.{vm}", self.prefix)
-    }
-
-    fn target(&self, vm: VmId) -> String {
-        format!("{}/{}", self.domain, self.label(vm))
-    }
-
-    fn vm(&self, name: &str) -> Result<VmId, HostError> {
-        match UnitKind::parse(&self.paths, name) {
-            Some((UnitKind::Vmm, vm)) => Ok(vm),
-            _ => Err(unsupported(name)),
+    fn label(&self, job: Job) -> String {
+        match job {
+            Job::Runner(vm) => format!("{}.{vm}", self.prefix),
+            Job::Archive(vm, _) => format!("{}.{}.{vm}", self.prefix, job.file()),
         }
+    }
+
+    fn target(&self, job: Job) -> String {
+        format!("{}/{}", self.domain, self.label(job))
+    }
+
+    fn job(&self, unit: &str) -> Result<Job, HostError> {
+        Job::from_unit(&self.paths, unit).ok_or_else(|| unsupported(unit))
     }
 
     fn plist(
         &self,
-        vm: Option<VmId>,
+        service: Option<Job>,
         program: &Path,
         bundle: Option<&Path>,
         backend: &str,
@@ -63,11 +96,13 @@ impl Launchd {
                 .map(escape)
                 .ok_or_else(|| HostError::Invalid("launchd requires a UTF-8 path".into()))
         }
-        let (label, file, args, keep_alive) = match vm {
-            Some(vm) => (
-                self.label(vm),
-                self.paths.vm_state(&vm).join("runner.plist"),
-                format!("<string>{backend}</string><string>{vm}</string>"),
+        let (label, file, args, keep_alive) = match service {
+            Some(job) => (
+                self.label(job),
+                self.paths
+                    .vm_state(&job.vm())
+                    .join(format!("{}.plist", job.file())),
+                format!("<string>{backend}</string><string>{}</string>", job.vm()),
                 "RunAtLoad",
             ),
             None => (
@@ -190,33 +225,37 @@ impl Launchd {
         parse(&String::from_utf8_lossy(&check(output)?.stdout)).map(Some)
     }
 
-    fn status(&self, vm: VmId) -> Result<Option<ActiveState>, HostError> {
-        let state = Self::query(&self.target(vm))?;
+    fn status(&self, job: Job) -> Result<Option<ActiveState>, HostError> {
+        let state = Self::query(&self.target(job))?;
         // launchd can lose the proxy before its VMM releases the disks.
-        if state.is_none_or(ActiveState::is_down) && helper_alive(&self.paths.vm_state(&vm))? {
+        if let Job::Runner(vm) = job
+            && state.is_none_or(ActiveState::is_down)
+            && helper_alive(&self.paths.vm_state(&vm))?
+            && !self.archive_owns(vm)?
+        {
             return Ok(Some(ActiveState::Deactivating));
         }
         Ok(state)
     }
 
     fn signal(&self, unit: &str, signal: &str) -> Result<(), HostError> {
-        let vm = self.vm(unit)?;
-        if self.status(vm)?.is_none_or(ActiveState::is_down) {
+        let job = self.job(unit)?;
+        if self.status(job)?.is_none_or(ActiveState::is_down) {
             return Ok(());
         }
-        let output = call(&["kill", signal, &self.target(vm)])?;
-        if !output.status.success() && self.status(vm)?.is_some_and(|s| !s.is_down()) {
+        let output = call(&["kill", signal, &self.target(job)])?;
+        if !output.status.success() && self.status(job)?.is_some_and(|s| !s.is_down()) {
             check(output)?;
         }
         Ok(())
     }
 
-    fn unload(&self, vm: VmId) -> Result<(), HostError> {
-        if let Some(state) = self.status(vm)? {
+    fn unload(&self, job: Job) -> Result<(), HostError> {
+        if let Some(state) = self.status(job)? {
             if !state.is_down() {
-                return Err(HostError::Busy(format!("VM {vm} is running")));
+                return Err(HostError::Busy(format!("{} is running", self.label(job))));
             }
-            check(call(&["bootout", &self.target(vm)])?)?;
+            check(call(&["bootout", &self.target(job)])?)?;
         }
         Ok(())
     }
@@ -321,11 +360,14 @@ fn parse(text: &str) -> Result<ActiveState, HostError> {
 
 impl UnitManager for Launchd {
     fn start(&self, unit: &str) -> Result<(), HostError> {
-        let vm = self.vm(unit)?;
-        if self.status(vm)?.is_some_and(|s| !s.is_down()) {
+        let Some((UnitKind::Vmm, vm)) = UnitKind::parse(&self.paths, unit) else {
+            return Err(unsupported(unit));
+        };
+        let job = Job::Runner(vm);
+        if self.status(job)?.is_some_and(|s| !s.is_down()) {
             return Ok(());
         }
-        self.unload(vm)?;
+        self.unload(job)?;
         let launch = current_launch(&self.paths, &vm)?
             .ok_or_else(|| HostError::Missing(format!("launch of VM {vm}")))?;
         if launch.vm != vm {
@@ -338,30 +380,30 @@ impl UnitManager for Launchd {
         if mode == "hvf" {
             vz.hvf()?;
         }
-        let (file, job) = self.plist(Some(vm), &vz.vmm_proxy, None, mode)?;
+        let (file, job) = self.plist(Some(job), &vz.vmm_proxy, None, mode)?;
         self.bootstrap(&file, &job)
     }
 
     fn states(&self, pattern: &str) -> Result<Vec<RawUnit>, HostError> {
-        let vms = if pattern == format!("{}-*@*.service", self.paths.unit_prefix()) {
-            files::entries::<VmId>(&self.paths.vms())?
-        } else if let Some((UnitKind::Vmm | UnitKind::Proxy, vm)) =
-            UnitKind::parse(&self.paths, pattern)
-        {
-            vec![vm]
-        } else {
-            return Ok(Vec::new());
-        };
         let mut states = Vec::new();
-        for vm in vms {
-            if let Some(active) = self.status(vm)? {
-                for kind in [UnitKind::Vmm, UnitKind::Proxy] {
-                    states.push(RawUnit {
-                        name: kind.name(&self.paths, &vm),
-                        active,
-                    });
+        if pattern == format!("{}-*@*.service", self.paths.unit_prefix()) {
+            for vm in files::entries::<VmId>(&self.paths.vms())? {
+                if let Some(active) = self.status(Job::Runner(vm))? {
+                    for kind in [UnitKind::Vmm, UnitKind::Proxy] {
+                        states.push(RawUnit {
+                            name: kind.name(&self.paths, &vm),
+                            active,
+                        });
+                    }
                 }
             }
+        } else if let Some(job) = Job::from_unit(&self.paths, pattern)
+            && let Some(active) = self.status(job)?
+        {
+            states.push(RawUnit {
+                name: pattern.to_owned(),
+                active,
+            });
         }
         Ok(states)
     }
@@ -373,10 +415,12 @@ impl UnitManager for Launchd {
         self.signal(unit, "SIGKILL")
     }
     fn reset_failed(&self, unit: &str) -> Result<(), HostError> {
-        self.unload(self.vm(unit)?)
+        self.unload(self.job(unit)?)
     }
     fn forget(&self, vm: &VmId) -> Result<(), HostError> {
-        self.unload(*vm)
+        self.unload(Job::Runner(*vm))?;
+        self.unload(Job::Archive(*vm, ArchiveKind::Read))?;
+        self.unload(Job::Archive(*vm, ArchiveKind::Write))
     }
     fn uses_drop_ins(&self) -> bool {
         false
@@ -397,7 +441,10 @@ impl UnitManager for Launchd {
         Err(unsupported(unit))
     }
     fn restart_and_wait(&self, unit: &str) -> Result<(), HostError> {
-        Err(unsupported(unit))
+        let Job::Archive(vm, kind) = self.job(unit)? else {
+            return Err(unsupported(unit));
+        };
+        self.archive(vm, kind)
     }
 }
 
@@ -432,7 +479,9 @@ mod tests {
             )));
             assert!(job.contains("BERTH_BUNDLE") && job.contains("a&amp;b"));
         }
-        let (_, job) = units.plist(Some(vm), program, None, "hvf").unwrap();
+        let (_, job) = units
+            .plist(Some(Job::Runner(vm)), program, None, "hvf")
+            .unwrap();
         assert!(job.contains(&format!("<string>hvf</string><string>{vm}</string>")));
         assert!(!job.contains("BERTH_BUNDLE"));
     }

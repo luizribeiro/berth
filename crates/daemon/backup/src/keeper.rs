@@ -122,11 +122,6 @@ impl Keeper {
     /// Makes a store of the directory if it is none yet. With `known` it was one before, so an empty
     /// directory means that its disk is not there.
     pub fn open(path: &Path, known: bool) -> Result<Self> {
-        if cfg!(target_os = "macos") {
-            return Err(KeeperError::NoStore(
-                "backup storage requires syncfs, unavailable on macOS".into(),
-            ));
-        }
         let tree = Tree::open(path).context(&format!("opening {}", path.display()))?;
         match tree.read(FORMAT_FILE).context("reading the form")? {
             Some(format) if format.trim_ascii() == FORMAT.as_bytes() => {}
@@ -144,6 +139,9 @@ impl Keeper {
                 )));
             }
             None => {
+                #[cfg(target_os = "macos")]
+                tree.sync()
+                    .context("checking F_FULLFSYNC on the backup directory")?;
                 let files = [(README_FILE, README), (SCRIPT_FILE, SCRIPT)];
                 for (name, content) in files {
                     tree.write(name, content.as_bytes())
@@ -358,12 +356,26 @@ impl Keeper {
                 manifest.check_file(name, &self.file(path, name)?)?;
             }
         }
+        #[cfg(target_os = "macos")]
+        let mut chunks = BTreeSet::new();
         for list in self.lists(path, manifest)?.values() {
             for piece in list.pieces.values() {
                 if leaving() {
                     return Err(KeeperError::Leaving);
                 }
                 self.piece(series, piece)?;
+                #[cfg(target_os = "macos")]
+                chunks.insert(parent(&chunk_path(piece)));
+            }
+        }
+        // A retry can reuse a chunk after a crash between rename and the directory flush.
+        #[cfg(target_os = "macos")]
+        if !chunks.is_empty() {
+            chunks.insert("chunks".to_owned());
+            for directory in chunks.into_iter().rev() {
+                self.0
+                    .sync_directory(&format!("{}/{directory}", series.path()))
+                    .context("finishing the backup's pieces")?;
             }
         }
         Ok(())
@@ -602,7 +614,13 @@ impl Keeper {
         let manifest = kept
             .checked()
             .map_err(|error| KeeperError::Damaged(error.to_string()))?;
-        self.check_content(&kept.series, &kept.path(), manifest, leaving)
+        self.check_content(&kept.series, &kept.path(), manifest, leaving)?;
+        // A previous finish may have stopped after renaming the backup.
+        #[cfg(target_os = "macos")]
+        self.0
+            .sync_directory(&kept.series.path())
+            .context("finishing the backup")?;
+        Ok(())
     }
 
     /// What a recovery key opens.
@@ -642,11 +660,17 @@ fn unfinished(series: &SeriesDir, backup: BackupId) -> String {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn an_unsupported_store_stays_empty() {
+fn a_store_retries_initialization_before_publishing_its_format() {
     let directory = tempfile::tempdir().unwrap();
-    assert!(matches!(
-        Keeper::open(directory.path(), false),
-        Err(KeeperError::NoStore(_))
-    ));
-    assert_eq!(directory.path().read_dir().unwrap().count(), 0);
+    let blocker = directory.path().join(SCRIPT_FILE);
+    std::fs::create_dir(&blocker).unwrap();
+    assert!(Keeper::open(directory.path(), false).is_err());
+    assert!(!Keeper::is_there(directory.path()).unwrap());
+    std::fs::remove_dir(blocker).unwrap();
+    Keeper::open(directory.path(), false).unwrap();
+    Keeper::open(directory.path(), true)
+        .unwrap()
+        .sync()
+        .unwrap();
+    assert!(Keeper::is_there(directory.path()).unwrap());
 }

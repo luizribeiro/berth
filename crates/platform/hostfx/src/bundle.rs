@@ -58,6 +58,20 @@ struct Linux {
 
 #[cfg(target_os = "macos")]
 impl Vz {
+    pub fn archive_worker(&self) -> Result<PathBuf, HostError> {
+        use rustix::fs::{Access, access};
+
+        let binary = self.vmm_proxy.with_file_name("berth-archive");
+        if !binary.is_absolute() || !binary.is_file() {
+            return Err(HostError::Missing(format!(
+                "archive worker {}",
+                binary.display()
+            )));
+        }
+        access(&binary, Access::EXEC_OK).context("checking", binary.display())?;
+        Ok(binary)
+    }
+
     pub fn direct_boot(&self) -> Result<(&Path, &Path), HostError> {
         self.kernel
             .as_deref()
