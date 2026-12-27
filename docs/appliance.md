@@ -1,8 +1,8 @@
 # The appliance
 
-An image for a disk that turns a machine, or a VM, into a node of berth. There is nothing to log in
+An image for a disk that turns a machine, or a VM, into a Roost node. There is nothing to log in
 to: no shell, no SSH, no console login and no package manager. Whatever a node does is done through
-berth's API, with a key that the node knows.
+Roost's API, with a key that the node knows.
 
 ## Try it
 
@@ -16,7 +16,7 @@ nix run .#fleet-demo                # a home node, a relay and three appliances
 
 `appliance-vm` keeps its disk and the keys that it made in `$XDG_STATE_HOME/berth/appliance-vm` and
 prints how to log in. `--fresh` starts over with an empty node, for which you first have to
-`berth logout appliance-vm`. `fleet-demo` prints commands to type, and deletes everything when it
+`roost logout appliance-vm`. `fleet-demo` prints commands to type, and deletes everything when it
 ends. With `--check` both test a temporary copy of themselves.
 
 ## Install it
@@ -49,7 +49,7 @@ authority = "A2sX..."       # decides who belongs to the fleet; keep its private
 devices.laptop = "A3zy..."  # signs alice's commands
 ```
 
-To join a fleet, put an invite from `berth fleet invite node` into it. It works once, and until it is
+To join a fleet, put an invite from `roost fleet invite node` into it. It works once, and until it is
 used, whoever reads it can use it:
 
 ```toml
@@ -65,7 +65,7 @@ the appliance, or mount another disk there.
 Without `listen.iroh` the node only dials out, and is reached through the fleet's relay. With `0.0.0.0`
 it listens on every address, but tells nobody which ones it has. A node that others join, or that they
 have to find without a relay, therefore needs its real address there, such as `192.0.2.10:7845`. Let
-your DHCP server give the machine that address every time: berthd ends and starts again until it has
+your DHCP server give the machine that address every time: roostd ends and starts again until it has
 it, and nobody reaches the node in the meantime, not even through a relay.
 
 The node finds the seed in one of two places:
@@ -93,7 +93,7 @@ The screen and the first serial port show the node's name, addresses and fleet, 
 refused, and the command with which an administrator from the seed logs in:
 
 ```sh
-berth login --at ADDRESS --user alice --device-key laptop.pem --direct 192.0.2.10:7845
+roost login --at ADDRESS --user alice --device-key laptop.pem --direct 192.0.2.10:7845
 ```
 
 ## Update it
@@ -104,37 +104,37 @@ machine where you are logged in:
 
 ```sh
 nix build .#appliance-update --out-link update
-berth node update attic update --authority-key authority.pem
+roost node update attic update --authority-key authority.pem
 ```
 
 The node restarts, and with it all of its VMs, so update one node after the other. The others keep
 what was uploaded, as an image called `berth-appliance-...`, and need no second upload.
 
-The new system is on trial until berthd answers and shows its fleet and its VMs, and until the machine
-has an address again, if it had one before. If that does not happen within five minutes after berthd
+The new system is on trial until roostd answers and shows its fleet and its VMs, and until the machine
+has an address again, if it had one before. If that does not happen within five minutes after roostd
 started, or ten minutes after the machine did, in two attempts, the node starts the system from before
-again. The same goes for one that does not get that far, or hangs. `berth node update` waits for the
-outcome and says which it was, and so does `berth node list --output json` under `os.lastChange`.
+again. The same goes for one that does not get that far, or hangs. `roost node update` waits for the
+outcome and says which it was, and so does `roost node list --output json` under `os.lastChange`.
 
 To go back by hand, for example because the VMs do not run well on the new version:
 
 ```sh
-berth node rollback attic
+roost node rollback attic
 ```
 
-The VMs, keys and settings in `/var` are not part of this: they stay as they are, and an older berthd
+The VMs, keys and settings in `/var` are not part of this: they stay as they are, and an older roostd
 that cannot read what a newer one wrote does not get well, so the newer one comes back.
 
-What a node refuses, whatever berthd on it says:
+What a node refuses, whatever roostd on it says:
 
 - A system that no trusted key signed. Those keys are the authorities that the fleet had when the node
-  got into it. A node never changes them later: when `berth fleet authority` replaces a key, the node
+  got into it. A node never changes them later: when `roost fleet authority` replaces a key, the node
   still trusts the old one, and takes no update from the new one until you install it again.
 - A system that was signed before the last one that it took. Nobody can bring an old version with
   known holes back, except for the one that is still on the disk.
-- A system that is made of an older berth or an older nixpkgs than the one that runs, also if it never
+- A system that is made of an older Roost or an older nixpkgs than the one that runs, also if it never
   took an update and you once signed that system for another node. If you want it, say so with
-  `berth node update --older`. Such a signature is good for this one node. If you build the image in a
+  `roost node update --older`. Such a signature is good for this one node. If you build the image in a
   flake of your own, let it count too:
 
   ```nix
@@ -158,7 +158,7 @@ survives a restart. To reset a node, write the image again. The node then starts
 but what was in the old one stays on the disk until something overwrites it. Erase the disk first if
 that matters.
 
-`berth node list --output json` says under `os` which version of the image each node runs, whether
+`roost node list --output json` says under `os` which version of the image each node runs, whether
 dm-verity still finds the system intact, and whether the root directory is read-only.
 
 ## Limits
@@ -175,7 +175,7 @@ to the kernel command line from there. What dm-verity does give:
   long as it cannot write to the disk as root.
 
 **`/var` is not encrypted.** Whoever has the disk has the node's keys and the disks of its VMs. If a
-disk is lost, run `berth fleet revoke` for the node.
+disk is lost, run `roost fleet revoke` for the node.
 
 Not there yet:
 

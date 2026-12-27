@@ -88,6 +88,8 @@ runtime=$(mktemp -d "$PWD/target/vz.XXXXXXXX")
 export BERTH_BIN_DIR="$runtime" BERTH_FIXTURES="$runtime/fixtures"
 mkdir "$BERTH_FIXTURES"
 cp target/debug/{berth,berthd,berth-vz,berth-vmm-proxy,berth-archive} "$BERTH_BIN_DIR/"
+ln -s berth "$BERTH_BIN_DIR/roost"
+ln -s berthd "$BERTH_BIN_DIR/roostd"
 cp -L "$busybox" "$BERTH_FIXTURES/busybox"
 scripts/macos/fixtures/initrd "$busybox" "$runtime/initrd"
 export BERTH_BUNDLE="$runtime/bundle.toml"
@@ -297,16 +299,17 @@ test "$(readlink "$packages/node")" = "$node"
 test "$version" = 0.1.0-rc.2
 test -e "$packages/module-check"
 scripts/check-macos-dist "$client" "$node" "$version"
-"$node/bin/berth-vz" probe | jq -e '.efi and .seed and .pause and .vsock and .nested'
+"$node/bin/roost-vz" probe | jq -e '.efi and .seed and .pause and .vsock and .nested'
 ```
 
-The host check verifies all five code signatures, both program versions
+The host check verifies the packaged code signatures, program versions
 and the signed VZ probe. Nesting is expected on ferrum. Keep the guest
 inputs and the signed QEMU and firmware paths available separately.
 For packaged tests, use a fresh bundle with `vz` and `vmm-proxy` under
-`$node/bin`. In a fresh private directory, link `berth` from `$client/bin`
-and `berthd`, `berth-vmm-proxy`, `berth-archive` and `berth-vz` from
-`$node/bin`. Set `BERTH_BIN_DIR` to that directory's absolute path. The package
+`$node/bin`. The test harness looks for the compatibility names. In a
+fresh private directory, link `berth` from `$client/bin` and `berthd`,
+`berth-vmm-proxy`, `berth-archive` and `berth-vz` from `$node/bin`.
+Set `BERTH_BIN_DIR` to that directory's absolute path. The package
 checks do not boot guests or activate a service.
 
 ## Try a disposable instance by hand

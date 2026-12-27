@@ -1,6 +1,6 @@
 # Run ARM64 Linux on Apple Silicon
 
-Berth runs as your login user on macOS. One node can run guests on
+Roost runs as your login user on macOS. One node can run guests on
 Virtualization.framework (VZ) and QEMU with Hypervisor.framework (HVF)
 at the same time. [Compare the backends](rc2-parity.md) before choosing
 guest images, networking and storage. Use trusted guests and a private account. For a managed
@@ -32,13 +32,13 @@ version. Run outside a sandbox that hides virtualization support.
 sysctl kern.hv_support
 umask 077
 base=$(mktemp -d /tmp/br.XXXXXXXX)
-nix build --option builders '' --option post-build-hook '' --out-link "$base/client" '.#berth-dist'
-nix build --option builders '' --option post-build-hook '' --out-link "$base/node" '.#berth-node-dist'
+nix build --option builders '' --option post-build-hook '' --out-link "$base/client" '.#roost-dist'
+nix build --option builders '' --option post-build-hook '' --out-link "$base/node" '.#roost-node-dist'
 scripts/check-macos-dist "$base/client" "$base/node" 0.1.0-rc.2
 ```
 
 Only for a pristine unpacked kit without Git metadata, use
-`path:.#berth-dist` and `path:.#berth-node-dist` in those commands.
+`path:.#roost-dist` and `path:.#roost-node-dist` in those commands.
 The `path:.` form copies the directory into the Nix store, including
 private files, build output and guest data if present.
 
@@ -56,6 +56,7 @@ node’s persistent state in `~/.local/state/berth/default`.
 (
   set -eu
   export PATH="$base/client/bin:$base/node/bin:$PATH"
+  unset ROOST_CONTEXT ROOST_INSTANCE ROOST_BUNDLE ROOST_NODE_CONFIG ROOST_RELAY_ONLY
   unset BERTH_CONTEXT BERTH_INSTANCE BERTH_BUNDLE BERTH_NODE_CONFIG BERTH_RELAY_ONLY
   unset XDG_RUNTIME_DIR XDG_STATE_HOME
   export XDG_CONFIG_HOME="$base/check-config"
@@ -64,18 +65,18 @@ node’s persistent state in `~/.local/state/berth/default`.
     echo "Use a disposable login without an existing default instance" >&2
     exit 1
   fi
-  berthd user up
-  trap 'berthd user down' EXIT
-  berth node capabilities
-  berthtop --once
+  roostd user up
+  trap 'roostd user down' EXIT
+  roost node capabilities
+  roostop --once
 )
 ```
 
 Expect the local VZ offer to include EFI boot. On an account with a saved
-context, `berth --instance default node capabilities` and
-`berthtop --instance default --once` select the local default instance.
+context, `roost --instance default node capabilities` and
+`roostop --instance default --once` select the local default instance.
 The daemon puts sockets in a private directory under `/tmp`.
-Explicit `XDG_RUNTIME_DIR`, `XDG_STATE_HOME` and `BERTH_BUNDLE` settings
+Explicit `XDG_RUNTIME_DIR`, `XDG_STATE_HOME` and `ROOST_BUNDLE` settings
 take precedence. Keep the original settings when upgrading an existing
 instance. Direct Linux boot and QEMU/HVF still require a custom bundle.
 
@@ -90,14 +91,15 @@ Only the attached blank data disk persists across boots.
 
 ```sh
 : "${kernel:?Set kernel to the ARM64 Image}" "${busybox:?Set busybox to static ARM64 BusyBox}"
+unset ROOST_CONTEXT ROOST_RELAY_ONLY ROOST_NODE_CONFIG ROOST_GUEST_AGENT
 unset BERTH_CONTEXT BERTH_RELAY_ONLY BERTH_NODE_CONFIG BERTH_GUEST_AGENT
 node=$(readlink "$base/node")
 export PATH="$base/client/bin:$node/bin:$PATH"
 scripts/macos/fixtures/initrd "$busybox" "$base/initrd"
-export BERTH_BUNDLE="$base/bundle.toml"
-cat >"$BERTH_BUNDLE" <<EOF_BUNDLE
-vz = "$node/bin/berth-vz"
-vmm-proxy = "$node/bin/berth-vmm-proxy"
+export ROOST_BUNDLE="$base/bundle.toml"
+cat >"$ROOST_BUNDLE" <<EOF_BUNDLE
+vz = "$node/bin/roost-vz"
+vmm-proxy = "$node/bin/roost-vmm-proxy"
 kernel = "$kernel"
 initrd = "$base/initrd"
 EOF_BUNDLE
@@ -105,30 +107,31 @@ EOF_BUNDLE
 
 For a durable installation use separate, private state and runtime
 directories outside temporary storage. Keep every bundle input available
-at an immutable path. Berth pins the bundle text, so replacing a file
+at an immutable path. Roost pins the bundle text, so replacing a file
 in place could change what an existing VM boots.
 
 ## Start a user node
 
 For a debug build from the [guest lab](experiments/macos-lab.md#build-a-user-node),
 keep that bundle, set `base=$(mktemp -d /tmp/br.XXXXXXXX)` and put
-`$PWD/target/debug` first on PATH. Otherwise continue with the installed
+`$BERTH_BIN_DIR` first on PATH. Otherwise continue with the installed
 packages above. Use this instance only for the disposable experiment.
 
 ```sh
+unset ROOST_CONTEXT ROOST_RELAY_ONLY ROOST_NODE_CONFIG
 unset BERTH_CONTEXT BERTH_RELAY_ONLY BERTH_NODE_CONFIG
-export BERTH_INSTANCE=lab XDG_STATE_HOME="$base/state"
+export ROOST_INSTANCE=lab XDG_STATE_HOME="$base/state"
 export XDG_RUNTIME_DIR="$base/run" XDG_CONFIG_HOME="$base/config"
-berthd user up --backend vz
-berthd user status
-berth node capabilities
-berth storage capabilities
+roostd user up --backend vz
+roostd user status
+roost node capabilities
+roost storage capabilities
 ```
 
 Confirm the node offers VZ direct Linux boot. Then create the guest.
 
 ```sh
-berth vm create arm --protected off -f - <<'JSON'
+roost vm create arm --protected off -f - <<'JSON'
 {
   "arch": "aarch64",
   "firmware": {"kind": "linux"},
@@ -139,8 +142,8 @@ berth vm create arm --protected off -f - <<'JSON'
   "nics": {}
 }
 JSON
-berth vm start arm
-berth vm console arm
+roost vm start arm
+roost vm console arm
 ```
 
 The fixture disables console echo. Type `uname -m` and expect `aarch64`.
@@ -148,13 +151,13 @@ Leave the console with Ctrl-] followed by a dot. Run the remaining commands
 on the host. Check that `vm show` reports a paused VM before resuming.
 
 ```sh
-berth vm pause arm
-berth vm show arm
-berth vm resume arm
-berth vm stop arm --grace 10s
-berth vm start arm
-berth vm restart arm --grace 10s
-berth vm log arm
+roost vm pause arm
+roost vm show arm
+roost vm resume arm
+roost vm stop arm --grace 10s
+roost vm start arm
+roost vm restart arm --grace 10s
+roost vm log arm
 ```
 
 ## Shut down the lab
@@ -163,27 +166,27 @@ Only delete the disposable guest created above. The daemon and VM have
 separate launchd jobs. Stopping just the daemon leaves running VMs alone.
 
 ```sh
-berth vm stop arm --grace 10s
-berth vm delete arm
-berthd user down
-berthd user status
+roost vm stop arm --grace 10s
+roost vm delete arm
+roostd user down
+roostd user status
 ```
 
-Use `berthd user down --stop-vms` to stop all VMs in this instance too.
+Use `roostd user down --stop-vms` to stop all VMs in this instance too.
 Mac user mode has no `--purge`. Check the printed status and keep the
 instance directory if troubleshooting. Under
-`$XDG_STATE_HOME/berth/$BERTH_INSTANCE`, look for `node.log` and
+`$XDG_STATE_HOME/berth/$ROOST_INSTANCE`, look for `node.log` and
 `vm/<id>/runner.log`. For foreground diagnostics with the daemon down,
-use `berthd --backend vz`.
+use `roostd --backend vz`.
 
 ## Scope
 
 * **Backend selection.** To enable both engines, follow the
   [EFI bundle instructions](experiments/macos-lab.md#test-both-efi-backends)
-  and start a fresh instance with `berthd user up --backend vz,qemu`.
+  and start a fresh instance with `roostd user up --backend vz,qemu`.
   Earlier backends win ties. At creation use `--backend` for a requirement
   or `--prefer-backend` for a preference. An existing VM keeps its pin.
-  Use `berth vm compatibility NAME` to inspect possible targets.
+  Use `roost vm compatibility NAME` to inspect possible targets.
 * **Storage and portability.** Both engines boot ARM64 EFI from independent
   raw disks. Mac image import is disabled. The [Alpine lab](experiments/macos-lab.md#install-a-persistent-alpine-guest)
   installs a persistent root through a guest. Read the

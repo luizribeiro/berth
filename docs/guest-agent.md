@@ -1,6 +1,6 @@
 # The guest agent
 
-`berth-agent` runs as root in a virtual machine and does what the host asks:
+The Roost guest agent runs as root in a virtual machine and does what the host asks:
 shut down in order, run commands, reach ports on `127.0.0.1`, report addresses,
 and apply the host name and the SSH keys that the host has for the machine. It
 talks to the host over vsock, so it needs no network and opens no port on one.
@@ -13,14 +13,14 @@ A new VM gets a disk with cloud-init's data for it, and on that disk are the
 packages below. At the first boot cloud-init installs the one that fits. Nothing is
 downloaded. On the console a line that begins with `berth:` says how it went.
 
-| `berth vm show` says of the agent | That is because |
+| `roost vm show` says of the agent | That is because |
 | --- | --- |
-| `not there yet` | the guest is still starting. `berth vm exec`, `ssh` and `connect --stdio` wait for it, unless they get `--no-wait` |
+| `not there yet` | the guest is still starting. `roost vm exec`, `ssh` and `connect --stdio` wait for it, unless they get `--no-wait` |
 | `ready` | it is there, and the guest has booted |
 | `none: the guest has not taken it` | the image has no cloud-init, there is no package for its distribution, or the installation failed |
 | `none: agent.install is off` | somebody said so for this VM, or for its project, its node or the fleet |
 | `none: the limits … allowed none` | no new VM could have it there |
-| `none: the node had none to install` | the berth on that node came without the packages |
+| `none: the node had none to install` | the node's Roost installation came without the packages |
 | `none: the VM may start an installer` | the first disk to boot from is blank or read-only, or a blank one comes after it. The data for cloud-init could answer an installer's questions. The VM gets it all the same if you name a user, a key or other data for cloud-init |
 | `none: the disk was there before the VM` | the VM boots from a volume, whose system may have run before. See below |
 
@@ -42,15 +42,15 @@ it is, install the package by hand.
 If the system stays as it is, it also finds the network card that it knows. Images such as
 Debian's tie their network settings to the MAC address of the card that they first saw, so
 the volume remembers which one the last VM had that ran the system on it, and the VM that
-runs it next has the same. A `mac` in its spec counts more. A volume that no VM of berth has
-run from remembers nothing, for instance one that you filled by other means. `berth vm show`
+runs it next has the same. A `mac` in its spec counts more. A volume that no VM of Roost has
+run from remembers nothing, for instance one that you filled by other means. `roost vm show`
 tells the MAC address of each VM, and says if the guest has given its network card no
 address.
 
 A copy of such a VM is another machine than the original, like the copy of one that was made
 from an image: it has a MAC address of its own, and cloud-init sets it up as a new one.
 
-To make a VM without it, say `berth vm create --agent off`, or in its spec:
+To make a VM without it, say `roost vm create --agent off`, or in its spec:
 
 ```json
 { "agent": { "install": "off" } }
@@ -60,9 +60,9 @@ For more VMs than one, a project, a node or the fleet says it. The first of them
 says something counts, unless the VM does itself:
 
 ```sh
-berth access project set lab --agent off
-berth node settings attic --agent off
-berth fleet settings --agent off
+roost access project set lab --agent off
+roost node settings attic --agent off
+roost fleet settings --agent off
 ```
 
 `--agent none` takes it back. Where nobody may have the agent, or nobody may turn it
@@ -70,8 +70,8 @@ off, a limit says so. It holds for whoever asks, and a VM that says something el
 refused:
 
 ```sh
-berth fleet settings --vm-agent off
-berth fleet settings --project lab --vm-agent off
+roost fleet settings --vm-agent off
+roost fleet settings --project lab --vm-agent off
 ```
 
 A node can have the same limit for itself, in its `node.toml`:
@@ -80,7 +80,7 @@ A node can have the same limit for itself, in its `node.toml`:
 limits.agent.install = ["off"]
 ```
 
-On NixOS that is `services.berth.node.limits.agent.install`.
+On NixOS that is `services.roost.node.limits.agent.install`.
 
 All of that counts only when a VM is made: a VM that exists keeps what it has, and a
 copy has what its original has.
@@ -93,7 +93,7 @@ takes nothing but your data from the disk:
 vendor_data: { enabled: false }
 ```
 
-`berth vm ssh` logs in as the user that the VM was made with. If it was made with keys
+`roost vm ssh` logs in as the user that the VM was made with. If it was made with keys
 only, that is the user of the image, such as `debian`, `ubuntu` or `ec2-user`, and
 `root` in a guest that has no such user.
 
@@ -107,9 +107,9 @@ The administrator of the guest can limit that in `/etc/berth/agent.toml`, or
 remove the package, which does not come back at the next boot. The file names every
 limit; if the agent starts without it, the host may do everything above. User data can
 write it with `write_files`: at the first boot the agent answers nobody before cloud-init
-has done that, unless the entry says `defer`. It keeps out users of berth, not
+has done that, unless the entry says `defer`. It keeps out users of Roost, not
 whoever has the host's disks, and it counts for what comes through the agent: a port
-that berth forwards to the machine's network is open to them as before.
+that Roost forwards to the machine's network is open to them as before.
 
 The `vm.process.read` privilege lets someone ask the agent for process names, user
 and process IDs, CPU time and resident memory. Only the built-in admin role has
@@ -136,7 +136,8 @@ There is one static binary, and a package of it for each family:
 | `pkg.tar.zst` | Arch and what descends from it                                       |
 | `apk`         | Alpine                                                               |
 
-NixOS has the module `nixosModules.berth-guest` instead.
+For NixOS, import `nixosModules.roost-guest` and set
+`services.roost-guest.enable = true`.
 
 Nothing is published yet, so build them. `nix build .#guest-agent-packages`
 makes those for the architecture of your machine, and `.#guest-agent-release`
@@ -154,7 +155,7 @@ apk add --allow-untrusted ./berth-agent-x86_64.apk                # Alpine
 Or copy all of `.#guest-agent-release` and run `sh install-agent.sh`. It finds
 out which package fits, takes it from its own directory or else from the
 published release, compares the checksum, and installs it if the machine has
-none or an older one. `BERTH_RELEASES` names another place to download from.
+none or an older one. `ROOST_RELEASES` names another place to download from.
 
 - **The service starts at once**, and again whenever it ends. If its package is
   updated, the new program takes over when nobody uses the old one, so an update

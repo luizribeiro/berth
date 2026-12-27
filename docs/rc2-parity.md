@@ -8,7 +8,7 @@ order or hardware reset. Both Mac backends can run on one node.
 The Linux column covers x86_64 KVM. Linux ARM64 has lowering and emulated
 boot tests. Physical ARM64 KVM remains unverified. The Mac columns cover
 ARM64 Linux guests on ferrum. **Lab** means a prepared guest or special
-configuration was required. **Unavailable** means Berth does not offer the
+configuration was required. **Unavailable** means Roost does not offer the
 workflow in this configuration. An unverified result still needs a test.
 
 ## Boot and guest access
@@ -72,8 +72,8 @@ before choosing disks.
 | Supervision | systemd user or system, NixOS | launchd login user, nix-darwin | launchd login user, nix-darwin |
 | Start VMs at host boot | System mode | Unavailable | Unavailable |
 | Fleet management and permissions | Signed fleet and scoped roles | Same, user node | Same, user node |
-| berthtop host usage | CPU, memory, network, disk | CPU, memory, network | CPU, memory, network |
-| berthtop VM usage | Cgroup CPU, memory and optional disk I/O | Unavailable, helper usage excludes the VM | CPU, memory and disk I/O when QEMU ownership is verified |
+| Roostop host usage | CPU, memory, network, disk | CPU, memory, network | CPU, memory, network |
+| Roostop VM usage | Cgroup CPU, memory and optional disk I/O | Unavailable, helper usage excludes the VM | CPU, memory and disk I/O when QEMU ownership is verified |
 | Guest process list | Supporting agent and explicit permission | Lab process list with a preinstalled agent | No agent channel |
 
 Linux reports VM cgroup charges, including cached memory. HVF reports
@@ -96,9 +96,9 @@ remain experimental. macOS guests are deferred.
 Run these in the intended fleet or local instance. Replace `web` with the VM name.
 
 ```sh
-berth node capabilities
-berth storage capabilities
-berth vm compatibility web
+roost node capabilities
+roost storage capabilities
+roost vm compatibility web
 ```
 
 Offers depend on hardware, configured helpers and the current runtime.

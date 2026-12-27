@@ -1,6 +1,6 @@
-# berth
+# Roost
 
-berth is a virtualization platform written in Rust, inspired by Proxmox. It is
+Roost is a virtualization platform written in Rust, inspired by Proxmox. It is
 at an early stage: it runs Linux VMs on one machine or on several, and much of
 what is planned [does not work yet](#what-does-not-work-yet).
 
@@ -12,29 +12,30 @@ Virtualization.framework (VZ) and QEMU/HVF side by side.
 [Compare the three backends](docs/rc2-parity.md) or check the
 [Mac hardware log](docs/experiments/macos-rc2.md) for the configurations tested so far.
 
-The following Linux example runs berth as your own user, with nothing installed
+The following Linux example runs Roost as your own user, with nothing installed
 and without root. It needs an x86_64 machine with systemd, access to `/dev/kvm`, and
 [Nix](https://nixos.org/download/) with
-[flakes](https://wiki.nixos.org/wiki/Flakes) switched on. Nix builds berth from
-source, which takes a while the first time.
+[flakes](https://wiki.nixos.org/wiki/Flakes) switched on. Nix builds Roost from
+source, which takes a while the first time. Run these commands from the matching RC2 checkout.
 
 ```sh
-nix shell github:luizribeiro/berth#berth-dist github:luizribeiro/berth#berth-node-dist
-berthd user up
-export BERTH_INSTANCE=default
+nix shell .#roost-dist .#roost-node-dist
+unset ROOST_CONTEXT BERTH_CONTEXT
+roostd user up
+export ROOST_INSTANCE=default
 ```
 
-The variable makes `berth` talk to this berthd. Without it, `berth` looks for one that
-serves the whole system.
+`ROOST_INSTANCE` selects the user daemon. With no context or instance selected,
+`roost` on Linux uses the system daemon.
 
 Create a VM from a cloud image of Debian. `--user` and `--ssh-key` say who may
 log in. If you have no SSH key yet, `ssh-keygen -t ed25519` makes one.
 
 ```sh
-berth image pull debian-13 \
+roost image pull debian-13 \
   https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2 \
   --sha256 439392024a2d372cd83d32f115196f3eec70436ae98a5d3adbf3f9232b1b4369
-berth vm create web --image debian-13 --cpus 2 --memory 2G --disk 10G \
+roost vm create web --image debian-13 --cpus 2 --memory 2G --disk 10G \
   --user me --ssh-key ~/.ssh/id_ed25519.pub
 ```
 
@@ -42,46 +43,69 @@ Then log in, run a command in it, or watch its console, which you leave with
 Ctrl-] and a dot. The first two wait for some seconds, until the VM has booted:
 
 ```sh
-berth vm ssh web
-berth vm exec web -- uname -a
-berth vm console web
+roost vm ssh web
+roost vm exec web -- uname -a
+roost vm console web
 ```
 
-`berth vm log web` shows what the console has shown, also once the VM is stopped or
+`roost vm log web` shows what the console has shown, also once the VM is stopped or
 has crashed, and with `--previous` what it showed the time before.
 
-The VM keeps running when berthd stops or crashes, and its disk stays when you
+The VM keeps running when roostd stops or crashes, and its disk stays when you
 stop it:
 
 ```sh
-berth vm list
-berth vm stop web
-berth vm start web
+roost vm list
+roost vm stop web
+roost vm start web
 ```
 
 A VM that you keep is protected from being deleted by mistake. This takes the
-protection away and deletes the VM, and then stops berthd and deletes everything
+protection away and deletes the VM, and then stops roostd and deletes everything
 that it has stored:
 
 ```sh
-berth vm set web --protected off
-berth vm delete web
-berthd user down --stop-vms --purge
+roost vm set web --protected off
+roost vm delete web
+roostd user down --stop-vms --purge
 ```
 
-`berth --help` shows what else there is.
+`roost --help` shows what else there is.
+
+## Upgrade from Berth RC1
+
+Berth is now Roost. Install the RC2 client and node packages together.
+Use `roost` for the CLI, `roostd` for the daemon and `roostop` for the terminal
+dashboard. The packages also provide the previous executable names as aliases.
+New shell configuration can use `ROOST_CONTEXT`, `ROOST_INSTANCE`,
+`ROOST_RELAY_ONLY`, `ROOST_NODE_CONFIG` and `ROOST_BUNDLE`. Their `BERTH_*`
+equivalents still work.
+
+Keep your existing state, runtime directories, configuration files and service
+identities when upgrading. Linux still uses paths such as `/var/lib/berth`,
+`/run/berth`, `/etc/berth/node.toml` and `~/.local/state/berth/default`, and systemd
+units such as `berthd.service` and `berth-converge.service`. On macOS, LaunchAgents
+keep their `org.berth.*` labels. The Nix examples use `nixosModules.roost`,
+`darwinModules.roost` and `services.roost`. Existing Berth declarations are
+accepted as aliases.
+
+Existing guest-agent packages keep their package and service identities.
+Fleet identities and keys, invitations, and backup formats keep their existing
+identifiers. Follow the [backup](docs/backups.md) and [deployment](docs/nix.md)
+procedures using the same instance and storage locations.
 
 ## Watch the fleet
 
-`berthtop` opens a read-only terminal dashboard using the same login, context
-and local instance as `berth`. Try it without a node with `berthtop --demo`.
+Roostop is a read-only terminal dashboard. The `roostop` command uses the
+same login, context and local instance as `roost`. Try a simulated fleet
+with `roostop --demo`.
 
 ```sh
-berthtop
-berthtop --node attic
-berthtop --project lab --view vms
-berthtop --vm web --view processes
-berthtop --once
+roostop
+roostop --node attic
+roostop --project lab --view vms
+roostop --vm web --view processes
+roostop --once
 ```
 
 Press `1` through `6` for the overview, nodes, VMs, processes, storage and
@@ -109,8 +133,8 @@ Host measurements work without an agent where the backend supports them.
 
 ## Power and memory
 
-`berth vm pause web` holds a running VM in memory. Check its phase with
-`berth vm show web`. Use `berth vm resume web` to continue the same run.
+`roost vm pause web` holds a running VM in memory. Check its phase with
+`roost vm show web`. Use `roost vm resume web` to continue the same run.
 Both operations require `vm.power` and a runtime supporting guarded pause.
 The VM still owns its disks and consumes memory. Resume before asking it
 to shut down gracefully. A disk fault or guest sleep can also pause a
@@ -126,24 +150,24 @@ experimental machine-state recovery.
 You can add a disk, forward a port and give someone SSH access in one command.
 
 ```sh
-berth vm set web --disk data=50G --forward 8080:80 --ssh-key eva.pub --autostart on
+roost vm set web --disk data=50G --forward 8080:80 --ssh-key eva.pub --autostart on
 ```
 
 A running VM gets its new disks and ports when it restarts. Autostart at host boot
-requires Berth to run as a system service.
+requires Roost to run as a system service.
 
-`berth vm set` saves the SSH keys even if the guest is still starting.
-[Berth's agent](#guests-with-berths-agent) applies them without a restart.
-When `berth vm show web` reports the agent as `ready`, delivery can still be in
+`roost vm set` saves the SSH keys even if the guest is still starting.
+[Roost's agent](#guests-with-roosts-agent) applies them without a restart.
+When `roost vm show web` reports the agent as `ready`, delivery can still be in
 progress. Check for a `guestSettings` problem. To confirm delivery for the user
 `me`, look for the fingerprint from `ssh-keygen -lf eva.pub` in the output of
-`berth vm exec web -- ssh-keygen -lf /run/berth-guest/ssh/me`.
+`roost vm exec web -- ssh-keygen -lf /run/berth-guest/ssh/me`.
 
 To remove the disk, port and key, use the comment on the key or the public key
-file. Berth keeps the removed disk as a volume.
+file. Roost keeps the removed disk as a volume.
 
 ```sh
-berth vm set web --remove-disk data --remove-forward 80 --remove-ssh-key eva@laptop
+roost vm set web --remove-disk data --remove-forward 80 --remove-ssh-key eva@laptop
 ```
 
 Without the agent, the guest reads its keys only when it boots for the first time.
@@ -153,45 +177,45 @@ lost key from that file too.
 For a disk that the VM has, the size is the one to grow to. Nothing makes a disk smaller.
 
 ```sh
-berth vm set web --disk root=40G
+roost vm set web --disk root=40G
 ```
 
 A running guest can see the new size at once if its VMM supports live growth. Otherwise
 it sees it at the next start. A disk or volume on an image must be writable for the VMM
-to make it larger. While it is read-only, `berth vm show` says how much space was
+to make it larger. While it is read-only, `roost vm show` says how much space was
 requested and warns that the guest may still see less.
 
 The guest still has to make its partition and file system larger. Most cloud images do
 that whenever they boot. In one that shall not boot now, it takes `growpart /dev/vda 1`
 and, for ext4, `resize2fs /dev/vda1`.
 
-`berth vm rename web shop` gives a VM another name. It stays the same VM with the same
+`roost vm rename web shop` gives a VM another name. It stays the same VM with the same
 rights and keys. A guest that has its host name from cloud-init takes the new one when it
 boots the next time.
 
-## Guests with berth's agent
+## Guests with Roost's agent
 
-A new VM gets berth's agent when it boots for the first time. Through it you run
+A new VM gets Roost's agent when it boots for the first time. Through it you run
 commands in the guest, log in, copy files in and out, and reach its ports, also those
 that listen only inside the guest. None of that needs a network or a forwarded port:
 
 ```sh
-berth vm exec web -- uname -a
-berth vm ssh web
-berth vm cp site web:/srv
-berth vm cp web:/etc/hosts .
-berth vm connect web 8080
+roost vm exec web -- uname -a
+roost vm ssh web
+roost vm cp site web:/srv
+roost vm cp web:/etc/hosts .
+roost vm connect web 8080
 ```
 
-The agent comes from a disk that berth gives the VM, so the guest downloads
+The agent comes from a disk that Roost gives the VM, so the guest downloads
 nothing. That works in every image with cloud-init of Debian, Ubuntu, Fedora,
-AlmaLinux, Amazon Linux, openSUSE, Arch and Alpine. `berth vm show web` tells how
+AlmaLinux, Amazon Linux, openSUSE, Arch and Alpine. `roost vm show web` tells how
 the agent is, and if there is none, why not and what to do. A VM without it runs as
-well, but berth cannot run commands in it or copy files, and `berth vm ssh` and
-`berth vm connect` reach only the ports that are forwarded, such as with
+well, but Roost cannot run commands in it or copy files, and `roost vm ssh` and
+`roost vm connect` reach only the ports that are forwarded, such as with
 `--forward 2222:22`.
 
-`berth vm create --agent off` makes a VM without the agent, and a project, a node or
+`roost vm create --agent off` makes a VM without the agent, and a project, a node or
 the fleet can say that for all of their new VMs. A VM that you make from a volume
 which exists already boots its system as it is, and gets the agent only with
 `--agent on`. [More about the agent](docs/guest-agent.md) also tells what it means for
@@ -200,43 +224,43 @@ the security of a guest, and has packages for guests that exist already.
 The image of a small NixOS has the agent built in:
 
 ```sh
-nix build github:luizribeiro/berth#guest-image --out-link nixos.qcow2
-berth image import nixos nixos.qcow2
-berth vm create box --image nixos --cpus 1 --memory 1G --disk 8G \
+nix build .#guest-image --out-link nixos.qcow2
+roost image import nixos nixos.qcow2
+roost vm create box --image nixos --cpus 1 --memory 1G --disk 8G \
   --ssh-key ~/.ssh/id_ed25519.pub
 ```
 
-A NixOS guest of your own gets it from the module `berth-guest`, with
-`services.berth-guest.enable = true`.
+A NixOS guest of your own gets it from the module `nixosModules.roost-guest`,
+with `services.roost-guest.enable = true`.
 
-`berth image export nixos copy.qcow2` saves the original image, without the
+`roost image export nixos copy.qcow2` saves the original image, without the
 changes made inside a VM. It needs both `image.read` and `image.use` on the
-named image. Berth checks the length and SHA-256 digest before creating the
+named image. Roost checks the length and SHA-256 digest before creating the
 destination file and refuses to overwrite an existing file.
 
 To keep an independent image in another format on the same node, use a new
 name for each conversion.
 
 ```sh
-berth image convert nixos --format raw --as nixos-raw
-berth image convert nixos-raw --format qcow2 --as nixos-sparse --storage fast
-berth image export nixos-sparse nixos-sparse.qcow2
+roost image convert nixos --format raw --as nixos-raw
+roost image convert nixos-raw --format qcow2 --as nixos-sparse --storage fast
+roost image export nixos-sparse nixos-sparse.qcow2
 ```
 
 Conversion requires `image.read` and `image.use` on the source, `image.import`
 and `image.read` on the new name, and `storage.use` on the selected pool
-(`default` if omitted). The source must be ready on this node. Berth pins
+(`default` if omitted). The source must be ready on this node. Roost pins
 its digest, keeps the guest architecture and refuses an existing destination.
 The qcow2 writer omits all-zero data clusters. For qcow2 inputs, the same
 format and temporary space limits apply as for portable disks below.
 
-Inside a guest with the agent `berth` asks the guest's own host, which gives it the
+Inside a guest with the agent `roost` asks the guest's own host, which gives it the
 rights of the VM. Only root and the members of the guest's group `berth-guest` can use it.
 
 ## What a VM reaches
 
 A VM reaches the internet and your local network, and nothing of the machine that
-runs it. One that is deleted at its end, as every VM of `berth sandbox run` is,
+runs it. One that is deleted at its end, as every VM of `roost sandbox run` is,
 reaches only the internet. `--reach` says something else:
 
 | `--reach` | The VM reaches |
@@ -246,9 +270,9 @@ reaches only the internet. `--reach` says something else:
 | `all` | whatever your machine reaches, its VPNs and containers, and the machine itself |
 
 ```sh
-berth vm set web --reach internet
-berth vm stop web
-berth vm start web
+roost vm set web --reach internet
+roost vm stop web
+roost vm start web
 ```
 
 What listens only on 127.0.0.1 or ::1 of your machine is closed to every VM.
@@ -264,10 +288,10 @@ And these may be more open than you expect:
 
 - A public address of your router is a part of the internet, so whatever the router
   shows there is open to every VM.
-- Kubernetes and others rewrite addresses on their way out of the machine, and berth sees
+- Kubernetes and others rewrite addresses on their way out of the machine, and Roost sees
   only the ones that a VM asks for. On such a machine, give a VM `--reach internet`, or it
   reaches the services of the cluster.
-- A VPN of IPsec often has no interface of its own, and then berth cannot see it. A VM with
+- A VPN of IPsec often has no interface of its own, and then Roost cannot see it. A VM with
   `--reach lan` reaches the private networks behind it, so use `internet` there, too.
 
 The log of a VM's network has a line for each address that was refused, and says why. With
@@ -284,7 +308,7 @@ threads. A single VM gets at most as many vCPUs as there are threads. This makes
 for each thread, and 1 gives nothing out twice:
 
 ```sh
-berth node settings <node> --cpu-overcommit 2
+roost node settings NODE --cpu-overcommit 2
 ```
 
 A lower number stops no VM. The node only takes no new ones until there is room.
@@ -293,7 +317,7 @@ Memory is given out once, without the part that the node keeps for itself: a six
 256 MiB to 4 GiB. If your VMs use much less than they may, a node can take more of them:
 
 ```sh
-berth node settings <node> --memory-overcommit 1.5 --host-reserve 2G
+roost node settings NODE --memory-overcommit 1.5 --host-reserve 2G
 ```
 
 A node offers the extra memory only after the host has limited the VMs as a group.
@@ -301,30 +325,30 @@ A node running as your own user cannot set that limit and gives out memory only 
 
 Be careful with that. If all VMs together use more than there is, all of them can stand
 still for minutes, and then the kernel kills one, which is for its guest as if somebody
-pulled the plug. `berth vm stop <vm> --force` ends that sooner.
+pulled the plug. `roost vm stop <vm> --force` ends that sooner.
 
 When the CPUs are all busy, every VM gets the same part of them. One with a higher weight
 gets more, and one with a lower weight less. Everybody has 100, so `web` gets twice as
 much as another VM here, and `builds` a quarter:
 
 ```sh
-berth vm set web --cpu-weight 200
-berth vm set builds --cpu-weight 25
+roost vm set web --cpu-weight 200
+roost vm set builds --cpu-weight 25
 ```
 
 That counts at once, also for a VM that runs. An idle CPU is for whoever wants it.
-`berth fleet settings --vm-cpu-weight 200` sets the most that any VM may have. A guest that
+`roost fleet settings --vm-cpu-weight 200` sets the most that any VM may have. A guest that
 makes VMs gives them at most 100, unless its grant says `--vm-cpu-weight`.
 
 One project can fill a node with many small VMs. To keep room for the others, limit what all
 VMs of a project may have together on each node, for all projects or for one:
 
 ```sh
-berth fleet settings --node-vcpus 16 --node-memory 64G
-berth fleet settings --project lab --node-vms 10
+roost fleet settings --node-vcpus 16 --node-memory 64G
+roost fleet settings --project lab --node-vms 10
 ```
 
-VMs that are off count as well. `berth settings show --project lab` lists every limit and who
+VMs that are off count as well. `roost settings show --project lab` lists every limit and who
 set it.
 
 ## Local snapshots
@@ -334,12 +358,12 @@ copy of its disks and EFI variables on the same node. RAM stays out of the
 snapshot. Check for `storage.snapshot` on each pool the VM uses.
 
 ```sh
-berth storage capabilities
-berth vm stop web
-berth vm set web --autostart off
-berth vm snapshot create web before-upgrade
-berth vm snapshot list web
-berth vm start web
+roost storage capabilities
+roost vm stop web
+roost vm set web --autostart off
+roost vm snapshot create web before-upgrade
+roost vm snapshot list web
+roost vm start web
 ```
 
 To go back, stop the guest again. **Restoring discards current disk and
@@ -347,9 +371,9 @@ EFI changes** and keeps the saved copy available for another restore.
 Take another snapshot first if you might need the current contents.
 
 ```sh
-berth vm stop web
-berth vm snapshot restore web before-upgrade --yes
-berth vm start web
+roost vm stop web
+roost vm snapshot restore web before-upgrade --yes
+roost vm start web
 ```
 
 Restoration keeps the VM's identity, permissions and current configuration.
@@ -365,7 +389,7 @@ pending changes or has never started, start and stop it once first.
 Each snapshot counts its full virtual disk size
 against the project's disk quota, even when the filesystem shares blocks.
 A VM can have up to 32 local snapshots. Stop it and run
-`berth vm snapshot delete web before-upgrade --yes` to remove one.
+`roost vm snapshot delete web before-upgrade --yes` to remove one.
 Remove all local snapshots before moving or deleting the VM.
 
 Snapshots share storage with the originals and receive no additional
@@ -374,16 +398,16 @@ from storage failure.
 
 Plan upgrades with a separate backup. Older daemons cannot read the new
 snapshot records. Even after all snapshots are deleted, their operation
-history uses the new format until Berth prunes those entries.
+history uses the new format until Roost prunes those entries.
 
 ## Backups
 
 These examples use Linux. On Apple Silicon, see the [stopped ARM64 EFI
 backup and restore procedure](docs/backups.md#back-up-a-mac-hosted-linux-guest).
 
-A disk that breaks takes the VMs on it along. `berth vm backup` puts an encrypted copy of a VM into a
+A disk that breaks takes the VMs on it along. `roost vm backup` puts an encrypted copy of a VM into a
 directory of its node, such as an external disk. Name the directory in
-`~/.local/state/berth/default/node.toml`, and restart berthd:
+`~/.local/state/berth/default/node.toml`, and restart roostd:
 
 ```toml
 backupRoots.usb.path = "/mnt/usb/berth"
@@ -393,27 +417,27 @@ Then make the recovery key once, best on a machine that is not a node, and put i
 password manager. **Without this key nobody can open the backups, you included.**
 
 ```sh
-berth backup init
-berth vm backup web --stop            # shuts it down while the disks are read, and starts it again
-berth backup list
-berth vm restore web --as web-old     # beside it, or --over to put the disks back into it
+roost backup init
+roost vm backup web --stop            # shuts it down while the disks are read, and starts it again
+roost backup list
+roost vm restore web --as web-old     # beside it, or --over to put the disks back into it
 ```
 
-**berth makes no backups by itself yet**: there is one for each time that somebody typed this. A VM is
-down while it is backed up. The backups can be restored on another node, and also without berth: see
+**Roost makes no backups by itself yet**: there is one for each time that somebody typed this. A VM is
+down while it is backed up. The backups can be restored on another node, and also without Roost: see
 [Backups](docs/backups.md).
 
 ## On NixOS
 
-The module runs berth as a service of the system, in which each VM has an account
+The module runs Roost as a service of the system, in which each VM has an account
 of its own:
 
 ```nix
 {
-  imports = [ inputs.berth.nixosModules.berth ];
-  services.berth = {
+  imports = [ inputs.roost.nixosModules.roost ];
+  services.roost = {
     enable = true;
-    # The ids of the users who may do everything with berth, besides root.
+    # The ids of the users who may do everything with Roost, besides root.
     node.localAdmins = [ 1000 ];
     # The most that one VM may have here, whoever asks for it.
     node.limits.vm.memoryMib = 16384;
@@ -422,7 +446,7 @@ of its own:
 ```
 
 It can also declare VMs, networks, disks and who may do what. A switch makes them,
-next to what you make with `berth`: see [Declaring objects in Nix](docs/nix.md).
+next to what you make with `roost`: see [Declaring objects in Nix](docs/nix.md).
 
 ## Objects in a file
 
@@ -452,8 +476,8 @@ Without NixOS, a JSON file can declare the same objects:
 ```
 
 ```sh
-berth apply diff --file lab.json     # what it would change
-berth apply --file lab.json
+roost apply diff --file lab.json     # what it would change
+roost apply --file lab.json
 ```
 
 A later run changes what is different in the file by then. Changing such an object by hand
@@ -462,30 +486,30 @@ needs `--force`. A VM or a volume that leaves the file stays, unless you say `--
 
 [The schema of the file](crates/portable/api/schema/manifest.json) names every field, and an
 editor can check the file with it. The spec of a VM in it is also what
-`berth vm create --file` takes, and `berth vm set --file` takes a part of one.
+`roost vm create --file` takes, and `roost vm set --file` takes a part of one.
 
 ## Disks in another place
 
-berth keeps images and disks in its own state directory. For a pool on another disk, name a
-directory above it in the `node.toml` of the node, which `berthd` reads when it starts. For
-your own berthd that is `~/.local/state/berth/default/node.toml`, and on NixOS it is
-`services.berth.node.storageRoots`:
+Roost keeps images and disks in its own state directory. For a pool on another disk, name a
+directory above it in the `node.toml` of the node, which `roostd` reads when it starts. For
+your own roostd that is `~/.local/state/berth/default/node.toml`, and on NixOS it is
+`services.roost.node.storageRoots`:
 
 ```toml
 storageRoots = ["/srv/vms"]
 ```
 
 ```sh
-berth storage set fast --path /srv/vms/fast
-berth storage capabilities
-berth volume set data --storage fast --size 100G
+roost storage set fast --path /srv/vms/fast
+roost storage capabilities
+roost volume set data --storage fast --size 100G
 ```
 
-`berth storage capabilities` compares the operations each pool supports.
+`roost storage capabilities` compares the operations each pool supports.
 `unknown` means the node did not report that capability. Writes still depend
 on filesystem health, permissions and free space. On Linux, volume copies try a
 reflink first and fall back to copying data. A pool can create a qcow2 overlay
-even when a particular VM backend cannot attach it. Check `berth node show` too.
+even when a particular VM backend cannot attach it. Check `roost node show` too.
 
 For a VM with `placement.profile = "arm64-linux-v1"`, an image-backed disk
 starts as an independent raw copy. This requires `disk.materialize` on the node
@@ -494,7 +518,7 @@ image with standard L2 entries and either no compression or DEFLATE.
 Zstandard images can be imported but cannot be expanded. Expansion
 requires temporary space for two raw copies of the virtual
 disk. The node's image size limit also applies to the raw bytes. The finished
-disk can run independently. Berth retains the source image while the VM's
+disk can run independently. Roost retains the source image while the VM's
 specification references it.
 
 See [storage and portability](docs/storage-portability.md) for capacity
@@ -503,19 +527,19 @@ planning, growth, conversion limits and offline interchange tests.
 ## On a machine of its own
 
 The appliance is an image for a disk: a whole operating system that does nothing but
-run berth, and that `berth` updates and rolls back. Try it in QEMU with
-`nix run github:luizribeiro/berth#appliance-vm`, or read
+run Roost, and that `roost` updates and rolls back. Try it in QEMU with
+`nix run .#appliance-vm`, or read
 [how to install it](docs/appliance.md).
 
 ## More than one machine
 
-Use `berth node capabilities` to compare host architecture, guest
+Use `roost node capabilities` to compare host architecture, guest
 architecture, acceleration and backend capabilities. Compare pool
-features with `berth storage capabilities`. Set `--backend` when a VM
+features with `roost storage capabilities`. Set `--backend` when a VM
 requires a particular hypervisor, or `--prefer-backend` when compatible
 alternatives are allowed. Changing a preference does not move a VM.
 
-For an existing VM run `berth vm compatibility NAME`. For an ARM64 guest
+For an existing VM run `roost vm compatibility NAME`. For an ARM64 guest
 intended to switch between VZ and QEMU, read the [portable guest
 requirements](docs/rc2.md#testing-a-stopped-switch) before creating it.
 Cross-backend switches require a stopped VM and explicit consent to
@@ -525,7 +549,7 @@ bootloader. Keep a recovery copy.
 Nodes form a fleet, and whoever is logged in to it reaches all of it from anywhere, also
 from a laptop that runs no VMs. Begin on one node, and tell it where others reach it: a
 free UDP port in `~/.local/state/berth/default/node.toml`, or
-`services.berth.node.listen.iroh` on NixOS. `berthd user up` makes it read that file again.
+`services.roost.node.listen.iroh` on NixOS. `roostd user up` makes it read that file again.
 
 ```toml
 listen.iroh = "192.0.2.10:7845"
@@ -536,31 +560,31 @@ laptop in. An invite works once, and whoever has it can use it, so treat it like
 password. With `-` in its place, the command asks for it.
 
 ```sh
-berth fleet init            # on the first node
-berth fleet invite node     # there too; prints an invite for the other node
-berth fleet join -          # on the other node
-berth fleet invite device   # on the first node again
-berth login -               # on the laptop
+roost fleet init            # on the first node
+roost fleet invite node     # there too; prints an invite for the other node
+roost fleet join -          # on the other node
+roost fleet invite device   # on the first node again
+roost login -               # on the laptop
 ```
 
 A VM that names no place can go to any node of the fleet, and whoever controls that node can
 read all of the VM: its memory, its disks, and the keys and user data that you gave to it. So
-invite only machines that you trust with that. `berth fleet invite node --explicit-only` is for
+invite only machines that you trust with that. `roost fleet invite node --explicit-only` is for
 the others: such a node gets only the VMs that name it. What you do with other nodes does not go
 through it, unless you name it with `--via`. Then it sees what you send, and says what the names
 of images mean.
 
 On the laptop it does not matter from now on where a VM is. The other node still knows
 nobody but its own administrator, who sees the VMs of that node alone, until somebody there
-runs `berth login -` too.
+runs `roost login -` too.
 
 ```sh
-berth node list
-berth node capabilities
-berth vm create web --image debian-13                # wherever it fits best
-berth vm create db --image debian-13 --on attic      # on this node
-berth vm list
-berth vm console db
+roost node list
+roost node capabilities
+roost vm create web --image debian-13                # wherever it fits best
+roost vm create db --image debian-13 --on attic      # on this node
+roost vm list
+roost vm console db
 ```
 
 Add `--backend qemu` to require QEMU or `--prefer-backend qemu` to try it first
@@ -572,17 +596,17 @@ backend when preferences change.
 
 The fleet roster records the host architecture at join time. Signed updates carry the
 current OS and architecture, free capacity, and the features and limits of each configured
-backend. `berth node capabilities` shows a column for each node and backend. Read
+backend. `roost node capabilities` shows a column for each node and backend. Read
 `guest arch` to find which guests it accepts. A question mark means the node is offline,
 the offer is blocked or stale, or the information is missing. A missing feature in an
-otherwise readable offer counts as unavailable. Use `berth node show attic` for reasons,
-`berth node capabilities -o json` for the original offers, and `berth storage capabilities`
+otherwise readable offer counts as unavailable. Use `roost node show attic` for reasons,
+`roost node capabilities -o json` for the original offers, and `roost storage capabilities`
 for pool operations. Run a VM dry run to check combinations, permission and capacity.
 
 Nodes and laptops that cannot reach each other meet at a relay, which sees who
 talks to whom and nothing of what they say. One of your nodes runs it, on an
 address that all of them reach. Give the node its settings with
-`berth node settings <node> --file relay.json`:
+`roost node settings <node> --file relay.json`:
 
 ```json
 {
@@ -595,11 +619,11 @@ address that all of them reach. Give the node its settings with
 ```
 
 The certificate has to come from a public authority, such as Let's Encrypt. If the relay
-does not work, `berth node show <node>` on that node says so. Then tell the fleet about it, best before
+does not work, `roost node show <node>` on that node says so. Then tell the fleet about it, best before
 you make invites, because they carry the address:
 
 ```sh
-berth fleet relay set main --url https://relay.example.org:8443 --node <node>
+roost fleet relay set main --url https://relay.example.org:8443 --node NODE
 ```
 
 While the relay is off, those who need it reach nobody, so a second one on another node is
@@ -612,14 +636,14 @@ what would prevent the move, including checks on the destination when possible. 
 nothing.
 
 ```sh
-berth vm stop web
-berth vm move web --to attic --dry-run
-berth vm move web --to attic
-berth vm start web
+roost vm stop web
+roost vm move web --to attic --dry-run
+roost vm move web --to attic
+roost vm start web
 ```
 
 The VM stays stopped through the move. It keeps its ID, project, owner, MAC addresses and
-disk serials. Check `berth vm show web` for forwarded ports. The host address and port
+disk serials. Check `roost vm show web` for forwarded ports. The host address and port
 number can change. The nodes copy the disks and UEFI variables over their authenticated
 connection and verify them before handing over the VM. They need no shared storage. Allow
 space on both nodes. The old node keeps its disks for seven days after confirmation. These
@@ -633,22 +657,22 @@ outside the host or uses nested virtualization, you also need those permissions 
 
 If the copy breaks off, run the same move again. A partial copy starts over. A verified
 copy can be used as it is. Closing the terminal does not cancel the move. Before the old
-node gives up the VM, you can run `berth vm move web --to attic --cancel` to keep it there.
+node gives up the VM, you can run `roost vm move web --to attic --cancel` to keep it there.
 If the destination has left the fleet, use its node ID in place of its name.
 
 Once the old node gives up the VM, it retries delivery on its own. The VM may briefly be
-absent from `berth vm list`. Bring both nodes back online and let them finish. Never force
+absent from `roost vm list`. Bring both nodes back online and let them finish. Never force
 an unlock or start a VM from the old disks.
 
 ### When a machine is gone
 
-- After a reboot, a node that you run yourself is off until `berthd user up`. The VMs that ran
+- After a reboot, a node that you run yourself is off until `roostd user up`. The VMs that ran
   before then start again.
-- `berth fleet revoke` shuts a lost laptop or a stolen node out of all nodes at once.
+- `roost fleet revoke` shuts a lost laptop or a stolen node out of all nodes at once.
   Whoever has a laptop can approve more devices with it. The command names those, and
   `--with-approved` shuts them out too.
-- `berth node remove` takes a dead node out of the fleet. Its VMs were on its own disks, and
-  berth has no copies.
+- `roost node remove` takes a dead node out of the fleet. Its VMs were on its own disks, and
+  Roost has no copies.
 - The first node is the home node, which writes down every change of the fleet: who may do
   what, and who belongs to it. Without it all VMs go on, and nobody can change those things.
   If it never comes back, another node takes its place, for which you need the authority key
@@ -664,22 +688,22 @@ and everything below it. This lets ana do what she likes in the project `lab`, a
 anywhere else:
 
 ```sh
-berth access project set lab
-berth access user set ana
-berth access acl set ana-lab --path /projects/lab --user ana --role operator
-berth access acl set ana --path / --user ana --role tenant
-berth fleet invite device --user ana     # for `berth login -` on her laptop
+roost access project set lab
+roost access user set ana
+roost access acl set ana-lab --path /projects/lab --user ana --role operator
+roost access acl set ana --path / --user ana --role tenant
+roost fleet invite device --user ana     # for `roost login -` on her laptop
 ```
 
 The role `tenant` is there because a VM also takes an image and a storage pool, and those are
 in no project. It lets her use all of them and change none. To let her use only some, make one
 entry with this role at `/images/debian-13` and one at `/storage/default`, for example, instead
-of the one at `/`: her VMs need one of each. berth chooses the node for her VMs, unless she is
+of the one at `/`: her VMs need one of each. Roost chooses the node for her VMs, unless she is
 also `operator` at `/nodes/attic` and says `--on attic`.
 
-Ana says with `--project lab` where her VMs are. `berth access effective /projects/lab --user
-ana` shows what she may do there, and `berth access role list` which roles there are.
-`berth fleet settings --project lab --vm-memory 16G` limits how much each of her VMs may have.
+Ana says with `--project lab` where her VMs are. `roost access effective /projects/lab --user
+ana` shows what she may do there, and `roost access role list` which roles there are.
+`roost fleet settings --project lab --vm-memory 16G` limits how much each of her VMs may have.
 
 ## What does not work yet
 
@@ -699,16 +723,18 @@ guest tools and disk formats depend on the selected backend and guest.
 - A systemd daemon on any Linux distribution, using KVM with Cloud Hypervisor
   and QEMU backends.
 
-berth will be managed through a web UI, an HTTP API, a CLI and Nix.
+Roost will be managed through a web UI, an HTTP API, a CLI and Nix.
 
 ## Packages
 
 The flake builds the programs in two ways:
 
-- `berth-dist` (the CLI and `berthtop`) and `berth-node-dist` (everything a node runs) are the
+- `roost-dist` (the CLI and Roostop) and `roost-node-dist` (everything a node runs) are the
   ones to install.
 - `berth` and `berth-node` are for tests. They build faster, but still contain
-  the addresses of public relays that berth never uses.
+  the addresses of public relays that Roost never uses.
+
+`roost-bundle` is the Linux runtime bundle.
 
 `guest-agent-packages` are packages of the agent for virtual machines with
 Debian, Fedora, openSUSE, Arch, Alpine and their relatives, see
@@ -771,8 +797,8 @@ See [the crate guide](crates/README.md) to choose a home for a new package.
 ```
 crates/             workspace members
   backends/         VMM implementations
-  bin/              executables including berth and berthd
-  daemon/           services wired into berthd
+  bin/              executables including roost and roostd
+  daemon/           services wired into roostd
   platform/         host, network, persistence and client libraries
   portable/         WebAssembly-compatible logic and contracts
   tests/            integration and conformance suites

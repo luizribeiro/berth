@@ -1,6 +1,6 @@
-# Berth 0.1.0-rc.2 engineering plan
+# Roost 0.1.0-rc.2 engineering plan
 
-The goal is a private dogfood build. Keep the RC1 wire and storage fixtures readable. Keep an existing VM on the hardware it was promised until its owner explicitly requests a stopped conversion. A successful probe of a standalone hypervisor is evidence for developing a feature. Only a passing test through Berth qualifies it for a node offer.
+The goal is a private dogfood build. Keep the RC1 wire and storage fixtures readable. Keep an existing VM on the hardware it was promised until its owner explicitly requests a stopped conversion. A successful probe of a standalone hypervisor is evidence for developing a feature. Only a passing test through Roost qualifies it for a node offer.
 
 ## Ownership and gates
 
@@ -13,7 +13,7 @@ The goal is a private dogfood build. Keep the RC1 wire and storage fixtures read
 | Storage | Linux storage and Mac filesystem | Pool facts, import/export, clone, growth, snapshots, conversion and verified restore | Linux file pools, overlays and reflinks |
 | Portability | Both teams | Same-node switch, recovery, then two-way fleet transfer with a single owner | Standalone disk interchange only |
 | Operations | Linux CLI and Mac packaging | CLI and API parity, NixOS, nix-darwin, upgrade and rollback | NixOS and a Mac plist probe |
-| [berthtop](#berthtop) | Linux dashboard team and ferrum collectors | Read-only mixed-fleet overview, measured usage and permission-gated process inspection in the installed client | Planned for RC2 |
+| [Roostop](#roostop) | Linux dashboard team and ferrum collectors | Read-only mixed-fleet overview, measured usage and permission-gated process inspection in the installed client | Planned for RC2 |
 | Release | Linux integration and Mac tests | Independent reviews, RC1 compatibility, packages, negative tests, dogfood guide and lab checklist | Pending |
 
 Merge reviewed slices privately against the common Mac baseline. Record Mac test results in [the hardware log](experiments/macos-rc2.md). The Linux team maintains portable spec, schemas, placement, daemon dispatch, KVM and HVF lowering. The Mac team maintains the VZ backend, Darwin runtime, user supervision and Darwin packages. Cross-test each other's commits before including them in a candidate. Never publish or tag the candidate.
@@ -24,7 +24,7 @@ Merge reviewed slices privately against the common Mac baseline. Record Mac test
 | --- | --- | --- | --- | --- |
 | Linux QEMU/KVM x86_64 | x86_64 | q35 UEFI | QMP, serial, guest agent, filtered networking | Preserve RC1 behavior |
 | Linux QEMU/KVM ARM64 | ARM64 | virt EFI planned | PL011 planned | ARM KVM hardware |
-| macOS VZ | ARM64 Linux | Direct kernel, standalone EFI probe | hvc0, no NIC or explicit full NAT | EFI through Berth, vsock, reach policy and forwards |
+| macOS VZ | ARM64 Linux | Direct kernel, standalone EFI probe | hvc0, no NIC or explicit full NAT | EFI through Roost, vsock, reach policy and forwards |
 | macOS QEMU/HVF | ARM64 Linux | Standalone EFI probe | QMP planned | Descriptor transport, supervision and normal distro boot |
 
 A node shares one reservation ledger and runtime bundle across ordered offers. A hard `placement.require.backend` filters offers. A soft `placement.prefer.backend` orders compatible ones. Recheck after volume and host defaults resolve. The ABI pin selects an existing VM's backend even when offers change. Never silently fall back from a missing pin. Report the unsupported field, the reason and a usable remedy. Require positive evidence for every capability, including on older nodes.
@@ -81,17 +81,17 @@ The confirmation discards the source firmware variables, including custom boot e
 A later switch back creates another fresh store.
 
 ```sh
-berth node capabilities
-berth vm show alpine
-berth vm switch-backend alpine --to qemu --dry-run
-berth vm switch-backend alpine --to qemu --reset-efi
-berth vm start alpine
+roost node capabilities
+roost vm show alpine
+roost vm switch-backend alpine --to qemu --dry-run
+roost vm switch-backend alpine --to qemu --reset-efi
+roost vm start alpine
 ```
 
 After boot, verify the same marker and serials and write a second marker. Stop the VM,
 repeat with `--to vz` and verify both markers. A pending operation must finish before the
 next step. If a probe or permission check fails, keep the source VM stopped and inspect
-`berth vm show alpine` and `berth node show NAME` before retrying.
+`roost vm show alpine` and `roost node show NAME` before retrying.
 
 ## Integrated dogfood checkpoint
 
@@ -112,9 +112,9 @@ sleep experiment is `64219d5ce`. It is an integration build.
 | Deployment | Shared module settings, rendering and declared resources. Compared generated manifests. Tested a disposable user instance and evaluated Darwin jobs without activating them on the host. | An isolated Linux cold upgrade, restart and complete offline rollback passed on an interim build. Repeat with final packages. |
 | Compatibility | Retained the RC1 fixtures and introduced a separate RC2 set. Interim Linux builds passed 2,433 workspace tests and all 116 opt-in cases across reruns. | Rerun checks on the assembled tree. Verify package identity, install, guest operations, backup recovery and cleanup. |
 
-### berthtop
+### Roostop
 
-Ship a read-only terminal dashboard alongside `berth`. The dashboard team
+Ship the read-only `roostop` dashboard alongside `roost`. The dashboard team
 owns the iocraft UI, shared telemetry contract, Linux measurements,
 guest process support and client packaging on `rc2/berthtop`. The ferrum
 team owns Darwin collectors and Apple Silicon validation against that
@@ -183,23 +183,23 @@ Debian 13 ARM64 cloud image URL and SHA-256. No hand-written bundle, XDG
 variables, kernel, initramfs, VM JSON, lab installer or external port
 forward should be necessary. Each gate needs its own evidence.
 
-1. **Runtime discovery in RC2.** Run `berthd user up`. The client must find that
+1. **Runtime discovery in RC2.** Run `roostd user up`. The client must find that
    node and the daemon must find its signed runtime. Check ownership
    and isolation. Preserve explicit path, instance and bundle overrides.
 2. **Image intake after RC2.** Run
-   `berth image pull debian-13 "$ARM64_URL" --sha256 "$SHA256"`.
+   `roost image pull debian-13 "$ARM64_URL" --sha256 "$SHA256"`.
    Check the trusted digest, architecture, capacity, disk format and EFI
    boot path. Isolate image handling. Reject unsafe backing references
    and clean up incomplete downloads. Try a wrong digest under a fresh
    name. It must create no usable image and leave `debian-13` intact.
-3. **Guest access after image intake.** Run `berth vm create web --image debian-13` and
-   `berth vm ssh web`. Support the usual user and public key options
+3. **Guest access after image intake.** Run `roost vm create web --image debian-13` and
+   `roost vm ssh web`. Support the usual user and public key options
    when needed. Verify the expected account, host identity and
    `uname -m` output of `aarch64`. Never silently enable unrestricted
    networking to obtain access.
 4. **Persistence.** In the guest, save a unique value to a file in the
    home directory and record `/proc/sys/kernel/random/boot_id`. Exit SSH,
-   run `berth vm stop web`, confirm the stopped state, then run
-   `berth vm start web` and `berth vm ssh web`. Require a changed boot
+   run `roost vm stop web`, confirm the stopped state, then run
+   `roost vm start web` and `roost vm ssh web`. Require a changed boot
    ID, the same SSH host key and the original file contents. Leave the
    guest usable for normal work.

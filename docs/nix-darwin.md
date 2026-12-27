@@ -1,9 +1,9 @@
-# Berth on Apple Silicon with Nix
+# Roost on Apple Silicon with Nix
 
-The Darwin `berth-node-dist` package builds `berthd`, `berth-vmm-proxy`,
-`berth-archive` and `berth-vz` from this checkout. Only `berth-vz` needs the
+The Darwin `roost-node-dist` package includes `roostd`, `roost-vmm-proxy`,
+`roost-archive` and `roost-vz`. Only `roost-vz` needs the
 virtualization entitlement. The build signs it ad hoc with `rcodesign`
-after stripping it. The client is the separate `berth-dist` package. The
+after stripping it. The client is the separate `roost-dist` package. The
 module defaults to both distribution builds.
 
 Keep the archive worker beside the proxy. The node still checks whether
@@ -17,7 +17,7 @@ commands assume the dependencies are cached locally. They leave services alone.
 
 ```sh
 nix build --offline --option builders '' --option post-build-hook '' \
-  --no-write-lock-file --dry-run .#berth-dist .#berth-node-dist
+  --no-write-lock-file --dry-run .#roost-dist .#roost-node-dist
 nix build --offline --option builders '' --option post-build-hook '' \
   --no-write-lock-file --no-link .#checks.aarch64-darwin.berth-darwin-module
 NIXFLAGS='--offline --option builders "" --option post-build-hook ""' just dist-check
@@ -33,17 +33,17 @@ firmware settings, duplicate backends and overlong socket paths.
 
 ## Evaluate the user agent
 
-The flake exports `darwinModules.berth`. In a nix-darwin configuration with
-the private Berth checkout as a flake input called `berth`, include this
+The flake exports `darwinModules.roost`. In a nix-darwin configuration with
+the private Roost checkout as a flake input called `roost`, include this
 module and replace the example user and paths. The primary user must own
 the private state directory. The daemon prepares a short private runtime
 directory for the login user. Use a new instance with its own state and sockets.
 
 ```nix
 {
-  imports = [ berth.darwinModules.berth ];
+  imports = [ roost.darwinModules.roost ];
   system.primaryUser = "example";
-  services.berth = {
+  services.roost = {
     enable = true;
     instance = "lab";
     stateHome = "/Users/example/.local/state";
@@ -63,35 +63,35 @@ nix eval --offline --option builders '' --option post-build-hook '' \
 ```
 
 The module defines two LaunchAgents in the primary user’s session. The first runs
-`berthd --backend vz` by default. nix-darwin owns this job. Reserve
-`berthd user up` and `berthd user down` for separately managed instances.
+`roostd --backend vz` by default. nix-darwin owns this job. Reserve
+`roostd user up` and `roostd user down` for separately managed instances.
 To address this agent from the client once it is running, use
 
 ```sh
-unset BERTH_CONTEXT BERTH_RELAY_ONLY XDG_RUNTIME_DIR
-export BERTH_INSTANCE=lab
-berth node list
+unset ROOST_CONTEXT ROOST_RELAY_ONLY BERTH_CONTEXT BERTH_RELAY_ONLY XDG_RUNTIME_DIR
+export ROOST_INSTANCE=lab
+roost node list
 ```
 
 If you already use a custom runtime directory, keep
-`services.berth.runtimeDir` set to that absolute path and export it as
+`services.roost.runtimeDir` set to that absolute path and export it as
 `XDG_RUNTIME_DIR` in the client shell. Both LaunchAgents receive the
 same override. Changing it can leave running guests on the previous sockets.
 
 The module writes a runtime bundle to the Nix store. Keep secrets out of
 its options. Give the kernel and initramfs as a pair for direct Linux boot.
 Omit both for an EFI-only bundle. Use immutable paths and keep the relevant
-store generations while VMs depend on them. Berth pins the bundle text, so
+store generations while VMs depend on them. Roost pins the bundle text, so
 replacing files at the same paths can silently change what guests boot.
 
 ## Declare the node and resources
 
-The second agent runs `berth apply` with the Nix manager. NixOS and
+The second agent runs `roost apply` with the Nix manager. NixOS and
 nix-darwin import the same node options, generated resource schema, manifest
 builder and pruning policy. Both accept the following declarations.
 
 ```nix
-services.berth = {
+services.roost = {
   node.limits.vm.memoryMib = 4096;
   volumes.data.spec.size = 8;
   prune = false;
@@ -113,14 +113,14 @@ Rolling back a configuration does not restore discarded disk contents.
 
 ## Configure QEMU with HVF
 
-`services.berth.backends` is an ordered list. Earlier backends win ties
+`services.roost.backends` is an ordered list. Earlier backends win ties
 when placing a new VM. The example below requests VZ first and QEMU
 second. Supply an ARM64 QEMU binary signed for Hypervisor.framework and
 matching 64 MiB EDK2 firmware images together. Use a networkless ARM64
 EFI guest for HVF.
 
 ```nix
-services.berth = {
+services.roost = {
   backends = [ "vz" "qemu" ];
   qemu = "/opt/berth/bin/qemu-system-aarch64";
   ovmfCode = "/opt/berth/firmware/code.fd";
@@ -135,7 +135,7 @@ See the [RC2 status](experiments/macos-rc2.md) for current limitations.
 ## Verify a deployment
 
 Inspect both generated jobs before activation. Once the user session is
-running, check `berth node capabilities`, the expected backend order and
+running, check `roost node capabilities`, the expected backend order and
 the declared resources in the intended instance. Keep the previous Nix
 generation and its runtime paths available until you have tested a cold
 restart. Before rollback, stop affected guests and preserve offline state

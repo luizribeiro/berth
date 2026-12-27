@@ -1,24 +1,24 @@
 # Declaring objects in Nix
 
 The NixOS module runs a node, and can also say which VMs, users, roles and other
-objects should exist. Each of them is the same object that `berth` on the
+objects should exist. Each of them is the same object that `roost` on the
 command line or any other client of the API would make: the options are
 generated from the API's schema, so names, fields and defaults are the same
 everywhere.
 
 ```nix
 {
-  inputs.berth.url = "github:luizribeiro/berth";
+  inputs.roost.url = "path:/absolute/path/to/rc2-checkout";
 
-  outputs = { nixpkgs, berth, ... }: {
+  outputs = { nixpkgs, roost, ... }: {
     nixosConfigurations.attic = nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";
       modules = [
-        berth.nixosModules.berth
+        roost.nixosModules.roost
         {
-          # The node takes the name of the host, unless `services.berth.node.name` says otherwise.
+          # The node takes the name of the host, unless `services.roost.node.name` says otherwise.
           networking.hostName = "attic";
-          services.berth = {
+          services.roost = {
             enable = true;
 
             images.debian = {
@@ -38,7 +38,7 @@ everywhere.
             };
 
             users.ana.spec.localUids.attic = 1000;
-            # The last one lets `berth vm start` wait until the VM runs.
+            # The last one lets `roost vm start` wait until the VM runs.
             roles.starter.spec.privileges = [ "vm.read" "vm.power" "operation.read" ];
             acl.ana-starts-web.spec = {
               path = "/projects/default";
@@ -62,7 +62,7 @@ The module does not open the firewall for the ports of VMs. A port that others s
 `projects`, `users`, `groups`, `roles`, `acl`, `tokens`, `devices`, `relays`,
 `backupKeys`, `nodes`, `grants`, `storagePools`, `images`, `volumes` and `vms`, each by name;
 `nodeSettings` for the node itself; `revokedKeys`; and `fleet.signedChanges`.
-All of them are options of `services.berth`. Next to `spec`, every entry can
+All of them are options of `services.roost`. Next to `spec`, every entry can
 have `labels`. `volumes` and `vms` are in the project `default` unless they have
 a `project`.
 
@@ -71,10 +71,10 @@ rest, such as whether a role exists, is checked when the configuration is
 applied.
 
 What bounds the API cannot be changed through it, so it is only in Nix and in
-the node's own file: `services.berth.node`, with the address to listen on, the
+the node's own file: `services.roost.node`, with the address to listen on, the
 directories that may hold storage or [backups](backups.md), the local administrators and the first
 administrators of the fleet. The last ones count only until the node is in a
-fleet, and who administers that later is up to the fleet. `berth node show`
+fleet, and who administers that later is up to the fleet. `roost node show`
 displays all of it.
 
 **No secret goes into Nix**, because everybody on the machine can read the Nix
@@ -85,13 +85,13 @@ file and name it in `node.fleet.joinTokenFile`.
 ## How a change is applied
 
 A switch writes `/etc/berth/manifest.json` and starts `berth-converge.service`,
-which runs `berth apply`. It compares each object with the API and changes only
+which runs `roost apply`. It compares each object with the API and changes only
 what is different. If something fails, the rest is still applied, the switch
 says so, and the service tries again until it works.
 
 ```console
 $ journalctl -u berth-converge     # what it did
-# berth apply diff --file /etc/berth/manifest.json --manager nix --prune \
+# roost apply diff --file /etc/berth/manifest.json --manager nix --prune \
     --state-dir /var/lib/berth-converge     # what it would do now, as root
 ```
 
@@ -102,13 +102,13 @@ $ journalctl -u berth-converge     # what it did
   `adopt = true` on the entry to take it over. VMs cannot be adopted.
 - **Changing a declared object by hand** needs `--force`, and lasts until the
   service runs again.
-- **Power is not declared.** `berth vm stop web` works, and the VM stays stopped
+- **Power is not declared.** `roost vm stop web` works, and the VM stays stopped
   after a switch.
 - **Some changes need a restart of the VM**, such as more memory. They are
   stored and reported. With `restart = "apply"` on the VM, the service restarts
   it if it is running.
 - **A VM that failed**, although it should run, is reported at every run. Look at
-  it with `berth vm show`, and start or stop it.
+  it with `roost vm show`, and start or stop it.
 - **A node that is down** is reported. Its VMs are never made a second time
   elsewhere.
 - **A VM with an end** (`spec.ttlSeconds`) is stopped then. It cannot be declared
@@ -152,11 +152,11 @@ knows any more what the entry said. The service names them at every run.
 This deletes such a VM:
 
 ```sh
-berth vm set old --protected off --force
-berth vm delete old --override-manager
+roost vm set old --protected off --force
+roost vm delete old --override-manager
 ```
 
-`services.berth.prune = false` turns removal off.
+`services.roost.prune = false` turns removal off.
 
 ## Fleets
 
@@ -172,7 +172,7 @@ that another node declares can only run on that one. `spec.placement` says where
 it runs:
 
 ```nix
-services.berth = {
+services.roost = {
   nodes.cellar.spec.pools = [ "quiet" ];
   vms.web.spec.placement.target.pool = "quiet";
 };
@@ -185,17 +185,17 @@ the node.
 
 Once a fleet has an administrator, the home node alone cannot let in a new key.
 A new token or device then needs a `binding`, signed with the administrator's
-authority key. `berth access device create NAME --public-key KEY --print-binding`
+authority key. `roost access device create NAME --public-key KEY --print-binding`
 makes one. It holds for the key as the fleet has it when you sign, so nobody can
 use it again once the key was changed or revoked. To take one back that nobody has
-used yet, run `berth fleet revoke ID --unused`.
+used yet, run `roost fleet revoke ID --unused`.
 
 To shut out a stolen device while the home node is down, sign the
 removal on any device that has the authority key, and add what it prints to
 `fleet.signedChanges` of any node:
 
 ```console
-$ berth fleet revoke laptop --print
+$ roost fleet revoke laptop --print
 ```
 
 ## What the service may do
@@ -203,38 +203,38 @@ $ berth fleet revoke laptop --print
 `berth-converge` runs as a user of its own without any privilege. The daemon
 reads the manifest too, and takes from that user only the changes that the file
 asks for. The file belongs to root, so whoever takes over the service gains
-nothing but the right to read. `berth audit` shows such a change as made by root,
+nothing but the right to read. `roost audit` shows such a change as made by root,
 through the manifest.
 
 ## Without the module
 
-`berth.lib` has the same types for other uses:
+`roost.lib` has the same types for other uses:
 
 ```nix
 {
-  # The spec of a VM, for `berth vm create web --file web.json`.
-  vm = pkgs.writeText "web.json" (berth.lib.mkVm {
+  # The spec of a VM, for `roost vm create web --file web.json`.
+  vm = pkgs.writeText "web.json" (roost.lib.mkVm {
     disks.root.source.image = "debian";
   });
 
-  # Any objects, for `berth apply --file objects.json`.
-  objects = pkgs.writeText "objects.json" (berth.lib.mkManifest {
+  # Any objects, for `roost apply --file objects.json`.
+  objects = pkgs.writeText "objects.json" (roost.lib.mkManifest {
     projects.lab.spec = { };
     vms.web = { project = "lab"; spec = { }; };
   });
 
-  # The disk of a NixOS guest that has the guest agent, for `services.berth.images`.
-  image = berth.lib.mkGuestImage {
+  # The disk of a NixOS guest that has the guest agent, for `services.roost.images`.
+  image = roost.lib.mkGuestImage {
     system = "x86_64-linux";
     modules = [ { services.nginx.enable = true; } ];
   };
 }
 ```
 
-`mkManifest` takes the objects that `services.berth` has. Only
+`mkManifest` takes the objects that `services.roost` has. Only
 `fleet.signedChanges` is called `signedChanges` there.
 
-`berth apply` tags what it makes with the name in `--manager`, which is `cli`
+`roost apply` tags what it makes with the name in `--manager`, which is `cli`
 unless you say something else. With `--prune` it removes everything with that
 name that the file does not have, so **each file needs a name of its own**.
 

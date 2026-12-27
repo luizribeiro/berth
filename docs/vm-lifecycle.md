@@ -2,21 +2,21 @@
 
 These are proposed semantics for the lifecycle across backends. The implementation
 column distinguishes the existing CLI, internal controls and future work. Check
-`berth node capabilities` and the VM's own running configuration before relying on
+`roost node capabilities` and the VM's own running configuration before relying on
 a feature. A running VM can have an older plan than the current node offers.
 
 ## Power operations
 
 | Intent | Outcome | Implementation |
 | --- | --- | --- |
-| Cold start | Boot the stopped VM from its disks with its pinned hardware, persistent EFI and current allowed settings. | `berth vm start` |
-| Graceful shutdown | Ask the guest to shut down, then force power off if the grace period expires. Inspect the last stop reason. | `berth vm stop`, configurable `--grace` |
+| Cold start | Boot the stopped VM from its disks with its pinned hardware, persistent EFI and current allowed settings. | `roost vm start` |
+| Graceful shutdown | Ask the guest to shut down, then force power off if the grace period expires. Inspect the last stop reason. | `roost vm stop`, configurable `--grace` |
 | Wait without forcing | Return a timeout if the guest refuses. Keep running and let the operator decide. | Proposed explicit policy. A grace period alone does not promise this. |
-| Power off | Terminate execution even if the guest is unresponsive. Warn that unsaved data can be lost. | `berth vm stop --force` |
+| Power off | Terminate execution even if the guest is unresponsive. Warn that unsaved data can be lost. | `roost vm stop --force` |
 | Guest reboot | Let the guest OS shut down and boot inside the existing VM. Observe a new boot without applying pending hardware changes. | Guest action. Agent and backend support vary. |
-| Hardware reset | Reset immediately in the same VMM. RAM and outstanding writes can be lost. | `berth vm reset` requires `lifecycle.reset`. VZ lacks it. |
-| Restart or power cycle | Stop and start a fresh VMM, applying pending settings. A forced cycle skips graceful shutdown. | `berth vm restart`, optional `--grace` or `--force` |
-| Pause and resume | Stop vCPU execution and resume the same run. RAM, disks, ownership and capacity remain allocated. | `berth vm pause` and `berth vm resume` require `lifecycle.pause` and the guarded proxy protocol. |
+| Hardware reset | Reset immediately in the same VMM. RAM and outstanding writes can be lost. | `roost vm reset` requires `lifecycle.reset`. VZ lacks it. |
+| Restart or power cycle | Stop and start a fresh VMM, applying pending settings. A forced cycle skips graceful shutdown. | `roost vm restart`, optional `--grace` or `--force` |
+| Pause and resume | Stop vCPU execution and resume the same run. RAM, disks, ownership and capacity remain allocated. | `roost vm pause` and `roost vm resume` require `lifecycle.pause` and the guarded proxy protocol. |
 | Sleep and wake | The guest suspends its own devices and execution. Wake it through the appropriate emulated signal. | QEMU reports guest suspension on some machines. Only the standalone x86 S3 test verified wake. |
 | Guest hibernate | The OS writes memory to its own disk and powers off. The next compatible boot restores that image. | Guest-dependent. Preserve disk, firmware and hardware identity. |
 | Save and restore | Persist CPU, RAM and device state, close the VMM and release RAM. Restore against the exact coupled storage state. | Experimental investigation. A stopped disk snapshot cannot recover running applications. |
@@ -33,15 +33,15 @@ a request that promises to preserve RAM.
 Use a disposable VM. Verify that its phase is running, then record its
 `status.incarnation`, boot ID and a value kept in guest memory. On a Linux
 guest with a working agent, check the boot ID before and after using
-`berth vm exec web --no-stdin -- cat /proc/sys/kernel/random/boot_id`.
+`roost vm exec web --no-stdin -- cat /proc/sys/kernel/random/boot_id`.
 Use a private marker on a tmpfs such as `/dev/shm` to check memory.
 
 ```sh
-berth -o json vm show web
-berth vm pause web
-berth -o json vm show web
-berth vm resume web
-berth -o json vm show web
+roost -o json vm show web
+roost vm pause web
+roost -o json vm show web
+roost vm resume web
+roost -o json vm show web
 ```
 
 Both commands require `vm.power`. The HTTP equivalents are
@@ -112,12 +112,12 @@ stream, terminated the original VMM and restored into a fresh process.
 The restored machine still reported `suspended`. After `system_wakeup`, the
 guest retained its boot ID and a random token kept in process memory.
 
-Berth's x86 machine pins `ICH9-LPC.disable_s3=1` and
+Roost's x86 machine pins `ICH9-LPC.disable_s3=1` and
 `ICH9-LPC.disable_s4=1`. In the control with S3 disabled, Linux offered only
 suspend-to-idle. A host pause, save, process replacement, restore and
 continue preserved the same markers. Neither run had network devices or a
 persistent root disk. Neither establishes safe support for an ordinary
-Berth VM. Do not change an existing VM's sleep hardware silently.
+Roost VM. Do not change an existing VM's sleep hardware silently.
 
 ### Debian disk persistence
 
@@ -157,7 +157,7 @@ in a new process on the target host, with the same CPU, accelerator, machine
 version, firmware, nested mode and device set. Include a workload check
 for every guest-visible service. Recheck the actual VM before accepting
 an operation. Keep ordinary start and backup restore distinct from resuming
-a saved run. Berth has no public operation that writes a saved run today.
+a saved run. Roost has no public operation that writes a saved run today.
 
 ## Backend evidence and open gates
 

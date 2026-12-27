@@ -3,30 +3,30 @@
 A backup is a copy of a VM with all of its disks, in a directory of the VM's node, such as an
 external disk or a share of a NAS that is mounted there. It is encrypted, and only you can open
 it. Restore the disks on a compatible node, or recover individual disks without
-Berth. Backups do not include RAM or running applications. For a VM that
+Roost. Backups do not include RAM or running applications. For a VM that
 is paused in memory, see [power and sleep](vm-lifecycle.md).
 
 What does not exist yet:
 
-- **Automatic backups.** berth makes none by itself. A backup is as old as the last time
-  that somebody typed `berth vm backup`, so note down when you did.
-- **Backups of a VM that runs.** On Linux, with `--stop` berth shuts it down for as long as it reads the
+- **Automatic backups.** Roost makes none by itself. A backup is as old as the last time
+  that somebody typed `roost vm backup`, so note down when you did.
+- **Backups of a VM that runs.** On Linux, with `--stop` Roost shuts it down for as long as it reads the
   disks, and starts it again.
 - **A copy somewhere else.** The directory is on the node, or mounted there. If the backups
   should survive a fire, carry a disk away.
 
 ## Before the first one
 
-**Say where they go.** In the file of the node, because whoever may use berth should not be able
+**Say where they go.** In the file of the node, because whoever may use Roost should not be able
 to make it write anywhere:
 
 ```toml
-# ~/.local/state/berth/default/node.toml, or /etc/berth/node.toml for a berthd of the system
+# ~/.local/state/berth/default/node.toml, or /etc/berth/node.toml for a roostd of the system
 backupRoots.usb.path = "/mnt/usb/berth"
 ```
 
-On NixOS that is `services.berth.node.backupRoots.usb.path`. Restart berthd after a change. The
-directory has to exist and to belong to the user that berthd runs as. berth does not make it: where
+On NixOS that is `services.roost.node.backupRoots.usb.path`. Restart roostd after a change. The
+directory has to exist and to belong to the user that roostd runs as. Roost does not make it: where
 a disk is not mounted, the backups would land under its mount point and nobody would notice. With
 the module, once the disk is mounted:
 
@@ -34,13 +34,13 @@ the module, once the disk is mounted:
 install -d -o berth -g berth -m 700 /mnt/usb/berth
 ```
 
-A berthd of the system without the module also needs the directory in a drop-in of its unit:
+A roostd of the system without the module also needs the directory in a drop-in of its unit:
 `ReadWritePaths=/mnt/usb/berth`.
 
 | Setting | Default | |
 | --- | --- | --- |
 | `path` | | |
-| `minAgeDays` | 14 | For so long nobody can delete a backup through berth, not even an administrator. |
+| `minAgeDays` | 14 | For so long nobody can delete a backup through Roost, not even an administrator. |
 | `perVm` | 3 | How much room the backups of one VM get, as a multiple of the size of its disks. |
 | `sizeGib` | none | How much room all backups get together. |
 
@@ -50,21 +50,21 @@ disk would take both.
 **Make the key.** Do it on your laptop, if it is logged in to the fleet, and not on a node:
 
 ```sh
-berth backup init
+roost backup init
 ```
 
 This prints a sheet with the recovery key, or writes it to a file with `--file`. **Lose the key, and
-all backups are lost.** berth does not keep it, no node ever gets it, and nobody can bring a
+all backups are lost.** Roost does not keep it, no node ever gets it, and nobody can bring a
 backup back without it. Whoever finds it can read all backups. So put it on paper or into a password
 manager, best in two places, before you answer the question for its last characters. The sheet also
-lists the keys of your nodes, which show later who made a backup. `berth backup sheet` prints it
+lists the keys of your nodes, which show later who made a backup. `roost backup sheet` prints it
 again without the recovery key. Do that when a node has joined.
 
 **Save a recovery helper.** On a trusted machine, use the same installed client that printed
 the sheet. In a new private directory away from the backups, run
 
 ```sh
-berth backup helper > restore.sh
+roost backup helper > restore.sh
 sha256sum restore.sh
 ```
 
@@ -80,12 +80,12 @@ There is no backup without a key, and nothing that switches the encryption off.
 A second person can have a key of his own, for the backups of one project or for all:
 
 ```sh
-berth backup key new                                          # on his machine
-berth backup key set ana --recipient age1pq1… --project shop  # by an administrator
+roost backup key new                                          # on his machine
+roost backup key set ana --recipient age1pq1… --project shop  # by an administrator
 ```
 
-In Nix that is `services.berth.backupKeys.ana.spec`, with `recipient` and `project`. The public half
-is no secret, unlike what `berth backup init` prints.
+In Nix that is `services.roost.backupKeys.ana.spec`, with `recipient` and `project`. The public half
+is no secret, unlike what `roost backup init` prints.
 
 Every key opens the backups that are made from then on. One that you delete still opens those that
 there are.
@@ -93,17 +93,17 @@ there are.
 ## Make a Linux backup
 
 ```sh
-berth vm backup db --stop
-berth backup list
+roost vm backup db --stop
+roost backup list
 ```
 
-berth reads the disks, writes to the directory what is not there yet, starts the VM, and then
+Roost reads the disks, writes to the directory what is not there yet, starts the VM, and then
 reads everything back and compares it. Only a backup that was right then is in the list. The next one of
 the same VM stores only what has changed.
 
-`berth backup list` says for each one until when it stays, and whether the guest had shut down: if
-it did not in time, its disks are as after a power failure. `berth backup open ID` shows with
-your key what the VM was. Delete one with `berth backup delete ID`.
+`roost backup list` says for each one until when it stays, and whether the guest had shut down: if
+it did not in time, its disks are as after a power failure. `roost backup open ID` shows with
+your key what the VM was. Delete one with `roost backup delete ID`.
 
 ## Back up a Mac-hosted Linux guest
 
@@ -124,7 +124,7 @@ Create a separate private APFS backup directory owned by the daemon user
 fleet. Restore to a new VM with `--as`. The Mac refuses `--stop` during
 backup and `--over` during restore.
 
-**Check the physical media first.** Berth cannot determine whether the
+**Check the physical media first.** Roost cannot determine whether the
 APFS directories share a physical disk. macOS requires `--same-disk`
 even on separate media. This flag accepts the risk of losing both copies
 together. Use it only for disposable data or after independently checking
@@ -134,12 +134,12 @@ For a VM named `lab` on VZ, run each step separately. Inspect the stop
 reason and the backup before continuing.
 
 ```sh
-berth vm stop lab
-berth vm show lab
-berth vm backup lab --to usb --same-disk
-berth backup list
-berth vm restore lab --backup BACKUP_ID --as copy --backend vz --network none --agent off
-berth vm show copy
+roost vm stop lab
+roost vm show lab
+roost vm backup lab --to usb --same-disk
+roost backup list
+roost vm restore lab --backup BACKUP_ID --as copy --backend vz --network none --agent off
+roost vm show copy
 ```
 
 Use the actual backup ID. For QEMU/HVF select `--backend qemu`. An
@@ -152,9 +152,9 @@ in isolation to verify the data. The original remains independent.
 ## Get a VM back on Linux
 
 ```sh
-berth vm restore db --as db-old                     # the newest one, as another VM
-berth vm restore db --as db-old --at 2027-01-31     # as it was at the end of that day
-berth vm restore db --over                          # its disks go into the VM itself
+roost vm restore db --as db-old                     # the newest one, as another VM
+roost vm restore db --as db-old --at 2027-01-31     # as it was at the end of that day
+roost vm restore db --over                          # its disks go into the VM itself
 ```
 
 The command asks for the recovery key, or reads it with `--key` from the file of the sheet. The key
@@ -187,8 +187,8 @@ An explicit backup ID still has to match the requested VM. To replace the disks 
 VM using a backup made on another node, name the original node with `--from-node`.
 
 **On another node.** Mount the directory there, name it in the `backupRoots` of that node, and
-restore with `--on NODE`. If the fleet itself is gone, make a new one with `berth fleet init`
-and do the same. The backups are then of another fleet, and berth restores them only with `--force`:
+restore with `--on NODE`. If the fleet itself is gone, make a new one with `roost fleet init`
+and do the same. The backups are then of another fleet, and Roost restores them only with `--force`:
 anybody can write to a disk, and only you can compare the node that it shows with your sheet.
 
 For recovery through a node, at least one configured backup root must contain the signed
@@ -208,8 +208,8 @@ there or on another trusted device.
 With the client installed, list the backups and then inspect one by its ID.
 
 ```sh
-berth backup open /mnt/usb/berth
-berth backup open /mnt/usb/berth ID
+roost backup open /mnt/usb/berth
+roost backup open /mnt/usb/berth ID
 ```
 
 Check both the node ID and the public key against your trusted recovery sheet. Stop if
@@ -229,7 +229,7 @@ with decrypted disk data. Remove that directory once the helper has stopped.
 Use the helper you saved with your recovery materials. Check it again with
 `sha256sum /trusted/restore.sh` and compare the entire result with the SHA-256 on your
 independent sheet. Ignore checksums supplied by the backup drive. If you cannot verify
-the helper, stop and obtain a trusted Berth client.
+the helper, stop and obtain a trusted Roost client.
 
 After a match, `sh /trusted/restore.sh` prints instructions. The backup directory for one VM
 ends in a timestamp and backup ID, below `fleet-*/n_*/vm-*/*/`. Set `BACKUP` to that full
@@ -246,7 +246,7 @@ sh /trusted/restore.sh /trusted/sheet.txt "$NODE_KEY" "$BACKUP" root root.raw
   the machines. The names, the settings and the content are encrypted.
 - Each backup is signed by the node that made it. A piece that was changed, swapped or lost is
   noticed when it is read, before the VM that is restored exists.
-- The key of a VM's backups says whose it is, and `berth` compares that before a node gets it. So a
+- The key of a VM's backups says whose it is, and `roost` compares that before a node gets it. So a
   node cannot pass the backup of another machine off as one of its own to have it opened.
 - A node that somebody has taken over can write bad backups from then on, and delete the
   directory. It cannot read the old ones. The 14 days hold against a stolen laptop or a wrong
