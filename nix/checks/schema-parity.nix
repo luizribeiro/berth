@@ -41,6 +41,7 @@ let
     "package"
     "clientPackage"
     "bundle"
+    "backends"
     "openFirewall"
     "prune"
     # These limit what somebody can do who has taken over the daemon or an account with every
