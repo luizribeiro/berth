@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+out=${1:-target/debug/berth-vz}
+mkdir -p "$(dirname "$out")" target/vz-modules
+/usr/bin/xcrun swiftc -target arm64-apple-macos13 -module-cache-path target/vz-modules \
+    -warnings-as-errors -O macos/main.swift -o "$out"
+/usr/bin/codesign --force --sign - --entitlements macos/virtualization.plist "$out"
+/usr/bin/codesign --verify --strict "$out"

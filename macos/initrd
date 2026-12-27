@@ -1,0 +1,58 @@
+#!/bin/sh
+set -eu
+if [ "$#" -ne 2 ]; then
+    echo "usage: $0 STATIC_ARM64_BUSYBOX OUTPUT" >&2
+    exit 2
+fi
+umask 077
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+mkdir "$root"/bin "$root"/dev "$root"/sys "$root"/proc "$root"/tmp
+cp "$1" "$root"/bin/busybox
+chmod +x "$root"/bin/busybox
+ln -s busybox "$root"/bin/sh
+cat >"$root"/init <<'GUEST'
+#!/bin/sh
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev
+exec </dev/hvc0 >/dev/hvc0 2>&1
+stty -echo
+
+# This guest has only one input device, VZ's power button.
+for device in /dev/input/event*; do
+    if [ -c "$device" ]; then
+        (
+            dd if="$device" of=/dev/null bs=24 count=1 2>/dev/null &&
+                echo "BERTH POWER BUTTON" && sync && poweroff -f
+        ) &
+    fi
+done
+
+serial=none
+mac=none
+ip=none
+if [ -r /sys/block/vda/serial ]; then
+    serial=$(cat /sys/block/vda/serial)
+fi
+if [ -e /sys/class/net/eth0 ]; then
+    mac=$(cat /sys/class/net/eth0/address)
+    ip link set eth0 up
+    if udhcpc -i eth0 -q -n -t 5 -s /lease; then
+        ip=$(cat /tmp/address)
+    fi
+fi
+echo "BERTH READY arch=$(uname -m) serial=$serial mac=$mac ip=$ip"
+exec sh -i
+GUEST
+cat >"$root"/lease <<'GUEST'
+#!/bin/sh
+if [ "$1" = bound ]; then
+    ifconfig "$interface" "$ip" netmask "$subnet" up && echo "$ip" >/tmp/address
+fi
+GUEST
+chmod +x "$root"/init "$root"/lease
+set -C
+(cd "$root" && find . | cpio -o -H newc) >"$2"
