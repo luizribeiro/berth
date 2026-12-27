@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Opt-in, offline x86_64 KVM experiment. See docs/experiments/sleep-save.md."""
+
+import argparse
+import errno
+import json
+import os
+import platform
+import re
+import resource
+import shutil
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+import tomllib
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+
+INIT = Path(__file__).resolve().parent / "fixtures/sleep-init.c"
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def initramfs(work):
+    root = work / "root"
+    for directory in ("dev", "proc", "sys"):
+        (root / directory).mkdir(parents=True)
+    init = root / "init"
+    subprocess.run(["cc", "-Os", "-s", "-o", init, INIT], check=True)
+    # The target only needs the loader and libraries for our locally built PID 1.
+    linked = subprocess.check_output(["ldd", init], text=True)
+    for name in set(re.findall(r"(?:^|\s)(/\S+)", linked)):
+        path = Path(name)
+        require(".." not in path.parts and path.is_file(), f"invalid library path {path}")
+        dest = root / path.relative_to("/")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, dest)
+        dest.chmod(0o700)
+    names = sorted(str(p.relative_to(root)) for p in root.rglob("*"))
+    with (work / "initrd").open("xb") as archive:
+        subprocess.run(
+            ["cpio", "--null", "-o", "--format=newc", "--quiet"],
+            input=("\0".join(names) + "\0").encode(),
+            cwd=root,
+            stdout=archive,
+            check=True,
+        )
+
+
+def connect(path, process):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        require(process.poll() is None, "QEMU exited during startup")
+        stream = socket.socket(socket.AF_UNIX)
+        try:
+            stream.connect(str(path))
+            stream.settimeout(5)
+            return stream
+        except (FileNotFoundError, ConnectionRefusedError):
+            stream.close()
+            time.sleep(0.05)
+    raise TimeoutError(f"opening {path}")
+
+
+class Guest:
+    def __init__(self, qmp, tty):
+        self.qmp = qmp
+        self.tty = tty
+        self.serial = b""
+        self.events = set()
+        require("QMP" in self.reply(), "missing QMP greeting")
+        self.call("qmp_capabilities")
+
+    def reply(self):
+        while True:
+            line = self.qmp.readline(65536)
+            require(line, "closed QMP connection")
+            answer = json.loads(line)
+            if "event" not in answer:
+                return answer
+            self.events.add(answer["event"])
+            if answer["event"] in ("SUSPEND", "STOP", "RESUME", "WAKEUP"):
+                print(f"QMP {answer['event']}", flush=True)
+
+    def call(self, cmd, **args):
+        request = json.dumps({"execute": cmd, "arguments": args})
+        self.qmp.write(request.encode() + b"\n")
+        answer = self.reply()
+        require("return" in answer, f"{cmd} failed {answer}")
+        return answer["return"]
+
+    def wait(self, state, query="query-status"):
+        deadline = time.monotonic() + 15
+        while True:
+            result = self.call(query)
+            if result["status"] == state:
+                return
+            require(
+                result["status"] != "failed" and time.monotonic() < deadline,
+                f"expected {state}, got {result}",
+            )
+            time.sleep(0.05)
+
+    def expect(self, pattern):
+        deadline = time.monotonic() + 20
+        self.tty.settimeout(0.2)
+        while time.monotonic() < deadline:
+            match = re.search(pattern, self.serial)
+            if match:
+                print(match[0].decode().strip(), flush=True)
+                self.serial = self.serial[match.end() :]
+                return match
+            try:
+                data = self.tty.recv(4096)
+            except TimeoutError:
+                continue
+            require(data, "closed serial connection")
+            self.serial = (self.serial + data)[-65536:]
+        raise TimeoutError(f"expected {pattern!r}, guest tail {self.serial[-512:]!r}")
+
+
+@contextmanager
+def machine(work, args, incoming=False):
+    for name in ("qmp", "tty"):
+        (work / name).unlink(missing_ok=True)
+    with ExitStack() as stack:
+        process = subprocess.Popen(
+            args + (["-incoming", "defer"] if incoming else []),
+            cwd=work,
+            stdin=subprocess.DEVNULL,
+        )
+        try:
+            print(f"{'Destination' if incoming else 'Source'} QEMU PID {process.pid}", flush=True)
+            qmp = stack.enter_context(connect(work / "qmp", process))
+            tty = stack.enter_context(connect(work / "tty", process))
+            guest = Guest(stack.enter_context(qmp.makefile("rwb", buffering=0)), tty)
+            yield guest
+            guest.call("quit")
+            require(process.wait(5) == 0, "QEMU did not exit cleanly")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+
+
+def exercise(work, common, template, deep):
+    shutil.copyfile(template, work / "vars.fd")
+    stream = work / "ram"
+    args = common + ["-global", f"ICH9-LPC.disable_s3={int(not deep)}"]
+    state = "suspended" if deep else "paused"
+    print("Guest deep sleep" if deep else "QMP pause control", flush=True)
+    with machine(work, args) as source:
+        modes = source.expect(rb"MODES ([^\r\n]*)[\r\n]")[1]
+        identity = source.expect(rb"READY ([0-9a-f-]{36} [0-9a-f]{16})")[1]
+        source.tty.sendall(b"sleep\n")
+        if deep:
+            require(b"deep" in modes, "this guest cannot request deep sleep")
+            source.expect(rb"ENTER [^\r\n]*\[deep\]")
+        else:
+            require(b"deep" not in modes and b"[s2idle]" in modes, "expected s2idle only")
+            source.expect(f"NO_DEEP errno={errno.EINVAL}".encode())
+            source.call("stop")
+        source.wait(state)
+        require(("SUSPEND" if deep else "STOP") in source.events, "missing source event")
+        source.call("migrate", uri="file:ram")
+        source.wait("completed", "query-migrate")
+        source.wait("postmigrate")
+        print(f"Saved {state} VM in {stream.stat().st_size:,} bytes", flush=True)
+
+    # Source exit must precede opening the same private firmware state on the receiver.
+    with machine(work, args, incoming=True) as dest:
+        dest.call("migrate-incoming", uri="file:ram")
+        dest.wait(state)
+        if deep:
+            dest.call("system_wakeup")
+            dest.expect(rb"RETURN errno=0")
+        else:
+            dest.call("cont")
+        dest.tty.sendall(b"check\n")
+        dest.expect(b"CHECK " + identity)
+        dest.wait("running")
+        require(("WAKEUP" if deep else "RESUME") in dest.events, "missing wake event")
+    stream.unlink()
+    print(f"PASS restored {state} with unchanged boot ID and RAM marker", flush=True)
+
+
+def interrupted(signum, frame):
+    raise InterruptedError(f"stopping on signal {signum}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--run", action="store_true", required=True, help="actually start disposable guests"
+    )
+    parser.add_argument("--bundle", required=True, type=Path, help="trusted local RC2 bundle.toml")
+    parser.add_argument(
+        "--kernel",
+        type=Path,
+        default=Path("/run/current-system/kernel"),
+        help="local Linux x86_64 bzImage",
+    )
+    parser.add_argument(
+        "--rom-dir", type=Path, help="local QEMU ROM directory with linuxboot_dma.bin"
+    )
+    options = parser.parse_args()
+    require(
+        platform.system() == "Linux" and platform.machine() == "x86_64", "requires Linux x86_64"
+    )
+    require(os.geteuid() != 0, "run as an unprivileged user with KVM access")
+    require(os.access("/dev/kvm", os.R_OK | os.W_OK), "requires KVM access")
+    require(options.kernel.is_file(), f"missing kernel {options.kernel}")
+    os.umask(0o077)
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGALRM):
+        signal.signal(sig, interrupted)
+    signal.alarm(120)
+    with options.bundle.open("rb") as file:
+        bundle = tomllib.load(file)
+    for key in ("qemu", "ovmf-code", "ovmf-vars"):
+        require(
+            Path(bundle[key]).is_absolute() and Path(bundle[key]).is_file(), f"missing local {key}"
+        )
+    with tempfile.TemporaryDirectory(prefix="berth-sleep-", dir="/tmp") as directory:
+        work = Path(directory)
+        os.environ["TMPDIR"] = directory
+        initramfs(work)
+        shutil.copyfile(options.kernel, work / "kernel")
+        shutil.copyfile(bundle["ovmf-code"], work / "code.fd")
+        args = [
+            bundle["qemu"],
+            "-machine",
+            "pc-q35-11.1,smm=off,hpet=off,vmport=off,dump-guest-core=off",
+            "-accel",
+            "kvm",
+            "-cpu",
+            "host,vmx=off,svm=off",
+            "-m",
+            "256M",
+            "-smp",
+            "1",
+            "-nodefaults",
+            "-no-user-config",
+            "-nic",
+            "none",
+            "-display",
+            "none",
+            "-monitor",
+            "none",
+            "-no-reboot",
+            "-qmp",
+            "unix:qmp,server=on,wait=off",
+            "-serial",
+            "unix:tty,server=on,wait=off",
+            "-global",
+            "ICH9-LPC.disable_s4=1",
+            "-global",
+            "apic-common.vapic=off",
+            "-kernel",
+            "kernel",
+            "-initrd",
+            "initrd",
+            "-append",
+            "console=ttyS0 rdinit=/init loglevel=4 panic=1",
+            "-drive",
+            "if=pflash,unit=0,format=raw,readonly=on,file=code.fd",
+            "-drive",
+            "if=pflash,unit=1,format=raw,file=vars.fd",
+        ]
+        if options.rom_dir:
+            args.extend(["-L", str(options.rom_dir.resolve(strict=True))])
+        for deep in (False, True):
+            exercise(work, args, bundle["ovmf-vars"], deep)
+
+
+if __name__ == "__main__":
+    main()
