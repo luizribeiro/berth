@@ -104,7 +104,10 @@ fn unsupported<T>(what: &str) -> Result<T, Problem> {
 impl TestFleet {
     /// A fleet of one node, which is its home.
     pub fn new(deps: &Deps) -> Arc<Self> {
-        let (me, clock) = (deps.node.clone(), deps.clock.clone());
+        Self::with_node(deps.node.clone(), deps.clock.clone())
+    }
+
+    pub(crate) fn with_node(me: NodeIdentity, clock: Arc<dyn Clock>) -> Arc<Self> {
         let now = clock.now();
         let authority = key(AUTHORITY);
         let genesis = Genesis {

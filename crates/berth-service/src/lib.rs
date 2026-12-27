@@ -11,6 +11,7 @@ pub mod config;
 mod deps;
 pub mod failpoint;
 mod fleet;
+pub mod moving;
 mod needs;
 mod placement;
 pub mod projects;

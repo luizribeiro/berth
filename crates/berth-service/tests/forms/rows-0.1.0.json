@@ -38,5 +38,43 @@
       "project": "yard",
       "until": 1798261775110
     }
+  },
+  {
+    "title": "vm_move blocked",
+    "schema": 1,
+    "value": {
+      "phase": "blocked",
+      "plan": {
+        "from": "n_wlipnjqegnq4hr5l3i4au6orky",
+        "operation": "01a2b0b6-9e01-7fc1-aa36-1c21737b3fd1",
+        "source": "wQEQYHF8c0M2sgavO_BSETQGHhABorC2ngF_wao2HCFzez_PELLQ9qYEM2HDx6vaOAp50VYBAnVwB2RlZmF1bHQQYHF8c0M2sgavO_BSETQGHiByrZjiC_f7_8-ekPuU3ckJvuIbT-pIo36Rau_z1NuzeQMQstD2pgQzYcPHq9o4CnnRVgABEAGisLaeAX_BqjYcIXN7P88QstD2pgQzYcPHq9o4CnnRVgAAEAGisLaeA3qqjB4b6OuoocGDvNqFqzQAIQJZN4iBGZ2ANn7u2-a11DvEpJwPrembqFthfsOBTLht9kBRDo_uydb8fIa_IOVMKAFXiH70Vnjul1BZM34_RyTu5ldK3awDIr20xzye4sUsI9kXo96wk8GrYAAfyQlnm3yX",
+        "to": "n_squiyitaxpgvlmqusnt5j353w4",
+        "vm": "01a2b0b6-9e01-7fc1-aa36-1c21737b3fcf"
+      },
+      "previous": null
+    }
+  },
+  {
+    "title": "vm_move_current 1",
+    "schema": 1,
+    "value": {
+      "operation": "01a2b0b6-9e01-7fc1-aa36-1c21737b3fd1",
+      "vm": "01a2b0b6-9e01-7fc1-aa36-1c21737b3fcf"
+    }
+  },
+  {
+    "title": "vm_move_reservation 1",
+    "schema": 1,
+    "value": {
+      "id": "01a2b0b6-9e01-7fc1-aa36-1c21737b3fd2"
+    }
+  },
+  {
+    "title": "vm_move_release 1",
+    "schema": 1,
+    "value": {
+      "operation": "01a2b0b6-9e01-7fc1-aa36-1c21737b3fd1",
+      "vm": "01a2b0b6-9e01-7fc1-aa36-1c21737b3fcf"
+    }
   }
 ]
