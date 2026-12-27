@@ -39,7 +39,7 @@ const SETTINGS: Settings<NodePath, NodeSettings> = Settings {
 
 /// What the VMs of a node may have together. No VM stops because of a lower number.
 #[derive(Clone, Debug, Default, PartialEq, clap::Args)]
-#[command(next_help_heading = "What the node offers, or `none` for what berth offers by itself")]
+#[command(next_help_heading = "What the node offers, or `none` for what Roost offers by itself")]
 pub struct CapacityOptions {
     /// Offer at most this many virtual CPUs.
     #[arg(long, value_name = "COUNT", value_parser = parse::or_none(parse::number::<u32>))]
@@ -80,7 +80,7 @@ impl CapacityOptions {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, clap::Args)]
-#[command(next_help_heading = "Images of the node, or `none` for what berth does by itself")]
+#[command(next_help_heading = "Images of the node, or `none` for what Roost does by itself")]
 pub struct ImageOptions {
     /// Take no image that is larger on disk than this, such as 128G. 64G if nobody says it.
     #[arg(long, value_name = "SIZE", value_parser = parse::or_none(parse::disk))]
@@ -200,7 +200,7 @@ pub enum Command {
         #[arg(long)]
         no_wait: bool,
     },
-    /// Remove a node from the fleet. If the home node is gone, use `berth fleet revoke`.
+    /// Remove a node from the fleet. If the home node is gone, use `roost fleet revoke`.
     Remove {
         node: NodeRef,
         #[command(flatten)]
@@ -546,7 +546,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             let file: Option<NodeSpec> = file.read()?;
             let edit = |current: Option<NodeSpec>| {
                 let missing =
-                    || not_found("there is no such node; add one with `berth fleet invite node`");
+                    || not_found("there is no such node; add one with `roost fleet invite node`");
                 let mut spec = file.unwrap_or(current.ok_or_else(missing)?);
                 spec.pools.extend(pool);
                 spec.pools.retain(|pool| !no_pool.contains(pool));

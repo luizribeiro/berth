@@ -36,7 +36,7 @@ pub enum Command {
     Init(init::Init),
     /// Show the fleet, and the keys that it trusts.
     Status,
-    /// Show how a device with a key of the fleet reaches this node, for `berth login --at`.
+    /// Show how a device with a key of the fleet reaches this node, for `roost login --at`.
     Address,
     /// Let a node or a device into the fleet.
     #[command(subcommand)]
@@ -166,7 +166,7 @@ fn print(app: &App, fleet: &Fleet, is_member: bool) -> anyhow::Result<()> {
         lines.push(("member", gone.into()));
     }
     if !fleet.claimed {
-        lines.push(("owner", "nobody yet; run `berth fleet init`".into()));
+        lines.push(("owner", "nobody yet; run `roost fleet init`".into()));
     }
     for authority in &fleet.authorities {
         let protection = keys::protection(authority.assurance);
@@ -271,7 +271,7 @@ pub async fn survey(client: &Client) -> anyhow::Result<Survey> {
         let error = anyhow::Error::from(error);
         if disputed {
             return error.context(
-                "nothing was changed; ask every node with `berth --via NODE fleet status`, and \
+                "nothing was changed; ask every node with `roost --via NODE fleet status`, and \
                  then name the one that you trust with --via",
             );
         }

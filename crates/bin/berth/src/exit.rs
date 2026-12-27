@@ -104,14 +104,14 @@ pub fn said(error: &anyhow::Error) -> String {
 
 fn hint(error: &anyhow::Error) -> Option<String> {
     if let Some(NoDaemon(_)) = error.downcast_ref() {
-        let hint = "`berthd user up` starts a node of your own, and `--instance` chooses it";
+        let hint = "`roostd user up` starts a node of your own, and `--instance` chooses it";
         return Some(hint.to_owned());
     }
     let error = error.downcast_ref::<ClientError>()?;
     if let ClientError::MaybeCreated { vm, via } = error {
         let via = via.map(|node| format!(" --via {node}")).unwrap_or_default();
         return Some(format!(
-            "look for it with `berth vm show {vm}`; `berth vm create` with the same name and \
+            "look for it with `roost vm show {vm}`; `roost vm create` with the same name and \
              `--id {vm}{via}` never makes a second one"
         ));
     }

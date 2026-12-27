@@ -247,7 +247,7 @@ async fn run(
         }
         tracing::info!(%node, socket = %socket.display(), "ready");
         if let Err(error) = sd_notify::notify(&[NotifyState::Ready]) {
-            tracing::warn!(%error, "cannot tell systemd that berthd is ready");
+            tracing::warn!(%error, "cannot tell systemd that roostd is ready");
         }
         std::future::pending::<()>().await;
     };

@@ -27,7 +27,7 @@ impl fmt::Display for FleetAddress {
     }
 }
 
-/// Reads the text and the JSON that `berth fleet address` prints.
+/// Reads the text and the JSON that `roost fleet address` prints.
 impl FromStr for FleetAddress {
     type Err = String;
 
@@ -40,7 +40,7 @@ impl FromStr for FleetAddress {
             None => text.as_bytes().to_vec(),
         };
         serde_json::from_slice(&json)
-            .map_err(|_| "expected what `berth fleet address` prints on a node".to_owned())
+            .map_err(|_| "expected what `roost fleet address` prints on a node".to_owned())
     }
 }
 

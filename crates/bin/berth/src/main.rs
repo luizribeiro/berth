@@ -1,4 +1,4 @@
-//! The command line of berth. It only talks to the API, so it needs nothing of a node.
+//! The command line of Roost. It only talks to the API, so it needs nothing of a node.
 
 mod access;
 mod app;
@@ -45,7 +45,8 @@ const PLACES: [(&str, &str); 2] = [("context", "BERTH_CONTEXT"), ("instance", "B
 
 #[derive(Parser)]
 #[command(
-    name = "berth",
+    name = "roost",
+    bin_name = "roost",
     version,
     about,
     after_help = "Exit codes: 0 done, 1 failed, 2 not understood, 3 denied, 4 not found, \
@@ -102,7 +103,7 @@ enum Command {
     /// Manage disks that outlive a VM.
     #[command(subcommand)]
     Volume(volume::Command),
-    /// See what backups there are, and manage the keys that open them. `berth vm backup` makes one.
+    /// See what backups there are, and manage the keys that open them. `roost vm backup` makes one.
     #[command(subcommand)]
     Backup(backup::Command),
     /// Manage the storage pools of a node.
@@ -114,8 +115,8 @@ enum Command {
     /// Set up the fleet, and add or remove its members.
     #[command(subcommand)]
     Fleet(fleet::Command),
-    /// See what counts for the VMs of a project, and who says so. `berth fleet settings`,
-    /// `berth node settings` and `berth access project set` change it.
+    /// See what counts for the VMs of a project, and who says so. `roost fleet settings`,
+    /// `roost node settings` and `roost access project set` change it.
     #[command(subcommand)]
     Settings(settings::Command),
     /// Say who may do what.
@@ -238,7 +239,15 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Version => app::version(&app).await,
         Command::Completions { shell } => {
             let mut script = Vec::new();
-            clap_complete::generate(shell, &mut Cli::command(), "berth", &mut script);
+            let mut command = Cli::command();
+            let legacy = std::env::args_os().next().is_some_and(|path| {
+                std::path::Path::new(&path)
+                    .file_name()
+                    .is_some_and(|name| name == "berth")
+            });
+            let name = if legacy { "berth" } else { "roost" };
+            command = command.name(name);
+            clap_complete::generate(shell, &mut command, name, &mut script);
             output::raw(&script)
         }
     };

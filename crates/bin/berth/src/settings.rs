@@ -45,7 +45,7 @@ pub struct DefaultOptions {
     /// How long the guest may take to shut down before its power is pulled, such as 5m. At most 1h.
     #[arg(long, value_name = "TIME", value_parser = parse::or_none(parse::duration))]
     stop_timeout: Option<Maybe<Duration>>,
-    /// Whether a new guest gets berth's agent: `on` or `off`.
+    /// Whether a new guest gets Roost's agent: `on` or `off`.
     #[arg(long, value_name = "SWITCH", value_parser = parse::or_none(agent))]
     agent: Option<Maybe<AgentInstall>>,
 }
@@ -86,7 +86,7 @@ pub struct LimitOptions {
     /// How long a VM may run or exist, such as 30d. Every new VM needs an end then.
     #[arg(long, value_name = "TIME", value_parser = parse::or_none(parse::duration))]
     max_ttl: Option<Maybe<Duration>>,
-    /// The only value of `--agent` that new VMs may have. With `off` none gets berth's agent, and
+    /// The only value of `--agent` that new VMs may have. With `off` none gets Roost's agent, and
     /// with `on` nobody may turn it off.
     #[arg(long, value_name = "SWITCH", value_parser = parse::or_none(agent))]
     vm_agent: Option<Maybe<AgentInstall>>,
@@ -325,7 +325,7 @@ fn whose(origin: SettingOrigin, project: &Name, node: Option<&NodeSummary>) -> S
         (SettingOrigin::Node, Some(node)) => format!("node {}", node.name),
         (SettingOrigin::Node, None) => "the node".to_owned(),
         (SettingOrigin::Fleet, _) => "the fleet".to_owned(),
-        (SettingOrigin::BuiltIn, _) => "berth".to_owned(),
+        (SettingOrigin::BuiltIn, _) => "Roost".to_owned(),
         // A newer node knows more places.
         (SettingOrigin::Unknown, _) => "something else".to_owned(),
     }

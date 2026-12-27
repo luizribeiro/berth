@@ -54,15 +54,15 @@ pub async fn ssh(app: &App, options: Ssh) -> anyhow::Result<()> {
     if let Some(dir) = known_hosts.parent() {
         fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
-    let berth = std::env::current_exe().context("finding this program")?;
-    let berth = berth.to_str().context("the path of this program")?;
+    let program = std::env::current_exe().context("finding this program")?;
+    let program = program.to_str().context("the path of this program")?;
     let known_hosts = known_hosts.to_str().context("the path of the host keys")?;
     let user = options.user.or_else(|| login(&vm));
     if has_no_key(&vm) {
         let name = &vm.metadata.name;
         output::note(format!(
-            "berth: {name} was made without --ssh-key, so it may let nobody in; \
-             `berth vm exec --tty {name} sh` needs no key"
+            "roost: {name} was made without --ssh-key, so it may let nobody in; \
+             `roost vm exec --tty {name} sh` needs no key"
         ));
     }
     let connect = Connect {
@@ -75,7 +75,7 @@ pub async fn ssh(app: &App, options: Ssh) -> anyhow::Result<()> {
     let mut ssh = Command::new("ssh");
     ssh.args([
         "-o",
-        &proxy_command(berth, &app.selection()?, &app.global, &connect),
+        &proxy_command(program, &app.selection()?, &app.global, &connect),
         "-o",
         &format!("UserKnownHostsFile=\"{}\"", known_hosts.replace('%', "%%")),
         "-o",
@@ -177,12 +177,12 @@ pub fn forget(vm: &VmId) {
 
 /// How ssh starts this program again to reach the guest.
 fn proxy_command(
-    berth: &str,
+    program: &str,
     selection: &Selection,
     global: &Global,
     connect: &Connect<'_>,
 ) -> String {
-    let mut command = vec![berth.to_owned()];
+    let mut command = vec![program.to_owned()];
     let mut option = |name: &str, value: Option<String>| {
         command.extend(value.into_iter().flat_map(|value| [name.to_owned(), value]));
     };
@@ -235,7 +235,7 @@ mod tests {
     #[test]
     fn ssh_reaches_the_vm_the_same_way_as_this_command() {
         let args = [
-            "berth",
+            "roost",
             "--context=home",
             "--relay-only",
             "--via=attic",
@@ -249,34 +249,34 @@ mod tests {
             starts_for: starts_for.map(Duration::from_secs),
             wait: Wait { no_wait },
         };
-        let berth = "/opt/100% my/berth";
+        let program = "/opt/100% my/roost";
         let context = Selection::Context("home".parse().unwrap());
         assert_eq!(
-            proxy_command(berth, &context, &global, &connect(None, false)),
+            proxy_command(program, &context, &global, &connect(None, false)),
             format!(
-                "ProxyCommand='/opt/100%% my/berth' --context home --via attic --relay-only \
+                "ProxyCommand='/opt/100%% my/roost' --context home --via attic --relay-only \
                  vm connect --stdio {vm} 22"
             )
         );
 
-        let args = ["berth", "--instance=dev", "version"];
+        let args = ["roost", "--instance=dev", "version"];
         let global = Cli::from_args(args).unwrap().global;
-        let command = |selection, connect| proxy_command("berth", &selection, &global, &connect);
+        let command = |selection, connect| proxy_command("roost", &selection, &global, &connect);
         let socket = || Selection::Socket("/run/api.sock".into());
         assert_eq!(
             command(socket(), connect(None, false)),
-            format!("ProxyCommand=berth --instance dev vm connect --stdio {vm} 22")
+            format!("ProxyCommand=roost --instance dev vm connect --stdio {vm} 22")
         );
         assert_eq!(
             command(Selection::Guest, connect(None, false)),
-            format!("ProxyCommand=berth vm connect --stdio {vm} 22")
+            format!("ProxyCommand=roost vm connect --stdio {vm} 22")
         );
 
         // Whoever does not want to wait is told at once, however young the guest is.
         for (no_wait, how) in [(false, "--greeted --timeout=90s"), (true, "--no-wait")] {
             assert_eq!(
                 command(Selection::Guest, connect(Some(90), no_wait)),
-                format!("ProxyCommand=berth vm connect --stdio {how} {vm} 22")
+                format!("ProxyCommand=roost vm connect --stdio {how} {vm} 22")
             );
         }
     }
@@ -284,8 +284,8 @@ mod tests {
     #[test]
     fn a_word_is_one_word_for_a_shell() {
         assert_eq!(
-            quote("/nix/store/x-1.0/bin/berth"),
-            "/nix/store/x-1.0/bin/berth"
+            quote("/nix/store/x-1.0/bin/roost"),
+            "/nix/store/x-1.0/bin/roost"
         );
         assert_eq!(quote("it's $HOME"), r"'it'\''s $HOME'");
     }

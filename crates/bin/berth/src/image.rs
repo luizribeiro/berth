@@ -305,7 +305,7 @@ async fn pull(
     let mut image = applied.object;
     if wait {
         let ready = ready(app, &client, &path, image).await;
-        image = ready.with_context(|| format!("see `berth image show {name}`"))?;
+        image = ready.with_context(|| format!("see `roost image show {name}`"))?;
     }
     print(app, &image, if wait { "pulled" } else { "pulling" })
 }

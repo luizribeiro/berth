@@ -235,7 +235,7 @@ impl Guest {
             let full = full.display();
             return Err(usage(format!(
                 "{full} is no file that tar can pack, because it only says how large it is while \
-                 somebody reads it; `berth vm exec {} -- cat {full}` shows it",
+                 somebody reads it; `roost vm exec {} -- cat {full}` shows it",
                 self.vm
             )));
         }
@@ -419,8 +419,8 @@ impl Guest {
                 let hints = [
                     problem.hint.take(),
                     Some(format!(
-                        "scp copies without an agent if `berth vm ssh` gets in: scp -o \
-                         ProxyCommand='berth vm connect --stdio {vm} 22' FILE USER@{vm}:"
+                        "scp copies without an agent if `roost vm ssh` gets in: scp -o \
+                         ProxyCommand='roost vm connect --stdio {vm} 22' FILE USER@{vm}:"
                     )),
                 ];
                 problem.hint = Some(hints.into_iter().flatten().collect::<Vec<_>>().join("; "));

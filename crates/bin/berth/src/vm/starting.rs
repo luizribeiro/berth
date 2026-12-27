@@ -53,7 +53,7 @@ impl Patience {
             return false;
         }
         if self.tries == 0 {
-            output::note(format!("berth: waiting for {what}"));
+            output::note(format!("roost: waiting for {what}"));
         }
         self.tries += 1;
         sleep(if self.tries > QUICK {

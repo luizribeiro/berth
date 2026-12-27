@@ -7,7 +7,8 @@ use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
 #[command(
-    name = "berthd",
+    name = "roostd",
+    bin_name = "roostd",
     version,
     about,
     args_conflicts_with_subcommands = true
@@ -39,7 +40,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("berthd: {error:#}");
+            eprintln!("roostd: {error:#}");
             ExitCode::from(2)
         }
     }
@@ -50,23 +51,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn version_uses_the_public_name_from_the_legacy_invocation() {
+        let version = Cli::try_parse_from(["berthd", "--version"])
+            .err()
+            .expect("--version should exit before running the daemon");
+        assert_eq!(version.kind(), clap::error::ErrorKind::DisplayVersion);
+        assert_eq!(
+            version.to_string(),
+            concat!("roostd ", env!("CARGO_PKG_VERSION"), "\n")
+        );
+    }
+
+    #[test]
     fn backend_order_survives_both_forms_of_the_flag() {
         use berth_host::Backend::{Qemu, Vz};
-        let together = Cli::try_parse_from(["berthd", "--backend", "vz,qemu"]).unwrap();
+        let together = Cli::try_parse_from(["roostd", "--backend", "vz,qemu"]).unwrap();
         assert_eq!(together.run.backend.order, [Vz, Qemu]);
         let repeated =
-            Cli::try_parse_from(["berthd", "--backend", "qemu", "--backend", "vz"]).unwrap();
+            Cli::try_parse_from(["roostd", "--backend", "qemu", "--backend", "vz"]).unwrap();
         assert_eq!(repeated.run.backend.order, [Qemu, Vz]);
     }
 
     #[test]
     fn running_the_daemon_is_the_default_command() {
-        let args = ["berthd", "--instance", "test", "--backend", "fake"];
+        let args = ["roostd", "--instance", "test", "--backend", "fake"];
         let cli = Cli::try_parse_from(args).unwrap();
         assert!(cli.command.is_none());
         assert_eq!(cli.run.backend.order, [berth_host::Backend::Fake]);
 
-        let cli = Cli::try_parse_from(["berthd", "user", "status"]).unwrap();
+        let cli = Cli::try_parse_from(["roostd", "user", "status"]).unwrap();
         assert!(matches!(cli.command, Some(Command::User(_))));
     }
 }

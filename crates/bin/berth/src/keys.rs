@@ -40,7 +40,7 @@ pub fn device_file(contexts: &ContextStore, fleet: &FleetId) -> PathBuf {
     directory(contexts).join(format!("device-{fleet}.pem"))
 }
 
-/// Whether berth made the file, and so may delete it.
+/// Whether Roost made the file, and so may delete it.
 pub fn is_ours(contexts: &ContextStore, file: &Path) -> bool {
     file.parent() == Some(&directory(contexts))
 }
@@ -56,7 +56,7 @@ pub fn make_or_load(file: &Path) -> anyhow::Result<(SoftwareKey, bool)> {
     Ok((key, true))
 }
 
-/// Copies a key to where berth keeps them. Returns whether it was not there yet.
+/// Copies a key to where Roost keeps them. Returns whether it was not there yet.
 pub fn keep(file: &Path, key: &SoftwareKey) -> anyhow::Result<bool> {
     if !file.try_exists()? {
         save_key(file, key)?;
@@ -89,7 +89,7 @@ pub fn check_member(roster: &Roster, key: &SoftwareKey, user: &Name) -> anyhow::
 #[derive(Clone, Debug, Default, clap::Args)]
 pub struct AuthorityOption {
     /// The file of the fleet's authority key, for example on the medium where you keep it. The
-    /// one that `berth fleet init` made when absent.
+    /// one that `roost fleet init` made when absent.
     #[arg(long, value_name = "FILE")]
     authority_key: Option<PathBuf>,
 }
@@ -149,7 +149,7 @@ pub fn named(roster: &Roster, kind: PolicyKind, name: &Name) -> anyhow::Result<U
     let found = roster.policy().unique(kind, name);
     found.ok_or_else(|| {
         not_found(format!(
-            "there is no {kind} {name} yet; create it with `berth access {kind} set {name}`"
+            "there is no {kind} {name} yet; create it with `roost access {kind} set {name}`"
         ))
     })
 }
@@ -181,7 +181,7 @@ pub fn user_name() -> Option<Name> {
     as_name(&std::env::var("USER").ok()?)
 }
 
-/// Deletes a key that berth made. Whoever has a copy of the disk may still have it.
+/// Deletes a key that Roost made. Whoever has a copy of the disk may still have it.
 pub fn delete(contexts: &ContextStore, file: &Path) -> Result<bool, ClientError> {
     if !is_ours(contexts, file) {
         return Ok(false);

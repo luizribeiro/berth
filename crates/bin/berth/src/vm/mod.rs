@@ -83,7 +83,7 @@ pub enum Command {
     Resume(PauseOptions),
     /// Stop a VM and delete it with its disks.
     ///
-    /// A protected VM is not deleted, also not with --force, until `berth vm set <VM> --protected
+    /// A protected VM is not deleted, also not with --force, until `roost vm set <VM> --protected
     /// off` has taken the protection away.
     Delete {
         #[command(flatten)]
@@ -177,14 +177,14 @@ pub enum Command {
     /// Manage local snapshots of a stopped VM's disks and EFI variables.
     ///
     /// Use an independent, unmanaged VM with its own disks. Disable autostart and automatic deletion.
-    /// A snapshot stays on this node. Use `berth vm backup` for encrypted backups.
+    /// A snapshot stays on this node. Use `roost vm backup` for encrypted backups.
     #[command(subcommand)]
     Snapshot(snapshot::Command),
     /// Back a stopped VM up into a directory of its node.
     ///
     /// The backup has all disks and everything that the VM is. It is always encrypted, and only a
-    /// recovery key opens it, which `berth backup init` makes. A node keeps it for 14 days at least,
-    /// unless its owner chose otherwise. berth makes no backups by itself.
+    /// recovery key opens it, which `roost backup init` makes. A node keeps it for 14 days at least,
+    /// unless its owner chose otherwise. Roost makes no backups by itself.
     Backup(backup::Make),
     /// Bring a VM back from a backup: beside the one that it is of, or over it.
     ///
@@ -212,11 +212,11 @@ pub enum Command {
     Exec(exec::Exec),
     /// Copy files or directories into a VM or out of it.
     ///
-    /// One side is VM:PATH, as in `berth vm cp site web:/srv`. A relative path starts in the home
+    /// One side is VM:PATH, as in `roost vm cp site web:/srv`. A relative path starts in the home
     /// directory of the user in the guest, which is root unless you choose another. A directory is
     /// copied with everything in it, and files that are there already are replaced.
     ///
-    /// This goes through berth's agent and takes the `tar` of the guest. What comes out of a guest is
+    /// This goes through Roost's agent and takes the `tar` of the guest. What comes out of a guest is
     /// only files and directories. Links are left out, because a guest could point them at your own
     /// files.
     Cp(copy::Copy),
@@ -679,7 +679,7 @@ async fn delete(
     let disks = vm.iter().flat_map(|vm| &vm.status.disks);
     for disk in disks.filter(|disk| keeps_all || disk.volume.is_some()) {
         output::line(format!(
-            "its disk {} stays as a volume, see `berth volume list`",
+            "its disk {} stays as a volume, see `roost volume list`",
             disk.name
         ))?;
     }
@@ -691,7 +691,7 @@ fn unprotect(which: &Which) -> String {
     let project = project.map(|project| format!(" --project {project}"));
     let project = project.unwrap_or_default();
     format!(
-        "`berth vm set {}{project} --protected off` lets you delete it",
+        "`roost vm set {}{project} --protected off` lets you delete it",
         which.vm
     )
 }
@@ -774,7 +774,7 @@ fn with_origin(vm: &Vm, path: &str, value: String) -> String {
         (SettingOrigin::Project, None) => "default of its project".to_owned(),
         (SettingOrigin::Node, _) => format!("default of node {}", vm.status.node.name),
         (SettingOrigin::Fleet, _) => "default of the fleet".to_owned(),
-        (SettingOrigin::BuiltIn, _) => "default of berth".to_owned(),
+        (SettingOrigin::BuiltIn, _) => "default of Roost".to_owned(),
         // A newer node knows more places.
         (SettingOrigin::Unknown, _) => "default".to_owned(),
     };

@@ -62,7 +62,7 @@ async fn groups(client: &Client) -> Result<Members, ClientError> {
 async fn who_is_in(client: &Client, group: &Name) -> Result<String, ClientError> {
     let groups = groups(client).await?;
     Ok(match groups.get(group) {
-        None => format!("you see no group {group}, so berth cannot tell who is in it"),
+        None => format!("you see no group {group}, so Roost cannot tell who is in it"),
         Some(members) if members.is_empty() => {
             format!("nobody is in the group {group} now; the entry is for whoever joins it")
         }

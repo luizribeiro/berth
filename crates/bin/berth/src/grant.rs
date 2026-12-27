@@ -344,7 +344,7 @@ async fn rebind(
 ) -> anyhow::Result<()> {
     let path = NamePath { name: binding.name };
     let change = |current: Option<GrantSpec>| {
-        let missing = || not_found("there is no such grant; make it with `berth grant create`");
+        let missing = || not_found("there is no such grant; make it with `roost grant create`");
         let mut spec = current.ok_or_else(missing)?;
         edit(&mut spec.bind, binding.vm);
         Ok(spec)

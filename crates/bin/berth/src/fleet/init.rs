@@ -67,7 +67,7 @@ pub async fn init(app: &App, options: Init) -> anyhow::Result<()> {
     if fleet.claimed && !(authority_file.exists() && device_file.exists()) {
         bail!(
             "somebody already is the administrator of this fleet; ask them for \
-             `berth fleet invite device --user {user}`"
+             `roost fleet invite device --user {user}`"
         );
     }
     let (authority, _) = keys::make_or_load(&authority_file)?;
@@ -158,7 +158,7 @@ fn print(app: &App, done: &Initialized) -> anyhow::Result<()> {
         output::explain(format!(
             "\nNobody can reach this node from elsewhere yet: it listens on no address and the \
              fleet has no relay. Commands on this machine keep using its socket. Once it can be \
-             reached, run `berth context use {}`.",
+             reached, run `roost context use {}`.",
             done.context
         ));
     }

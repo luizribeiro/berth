@@ -82,7 +82,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             output::line(format!("the current context is {name}"))
         }
         Command::Show { name } => {
-            let none = || usage("no context is in use; see `berth context list`");
+            let none = || usage("no context is in use; see `roost context list`");
             if let Some(name) = &name {
                 must_exist(app, name)?;
             }
@@ -116,7 +116,7 @@ pub fn say_if_unused(current: &Name) {
         (None, None) => return,
     };
     output::note(format!(
-        "{variable} is set, so berth uses {used} here; unset it to use the context {current}"
+        "{variable} is set, so Roost uses {used} here; unset it to use the context {current}"
     ));
 }
 

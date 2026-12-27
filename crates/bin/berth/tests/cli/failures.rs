@@ -49,7 +49,7 @@ async fn waiting_ends_in_time() {
     let error = node
         .fails(&["--timeout", "1s", "vm", "start", "web"], 5)
         .await;
-    let how = format!("berth op wait {OPERATION} --node {NODE}");
+    let how = format!("roost op wait {OPERATION} --node {NODE}");
     assert!(error.contains(&how), "{error}");
     let left = node.json(&["vm", "start", "web", "--no-wait"]).await;
     assert_eq!(left["state"], "running");
@@ -78,7 +78,7 @@ async fn ctrl_c_ends_the_waiting_and_says_that_the_operation_goes_on() {
     assert_eq!(output.status.code(), Some(130));
     let error = String::from_utf8(output.stderr).unwrap();
     assert!(
-        error.contains(&format!("berth op wait {OPERATION}")),
+        error.contains(&format!("roost op wait {OPERATION}")),
         "{error}"
     );
 }
@@ -100,7 +100,7 @@ async fn whoever_waits_for_a_guest_hears_for_how_long() {
     };
     let args = ["--timeout", "1s", "vm", "stop", "web"];
     let error = Node::start(stopping(20_000, 90_000)).fails(&args, 5).await;
-    let said = "s left; `berth vm stop --force` cuts the power";
+    let said = "s left; `roost vm stop --force` cuts the power";
     assert_eq!(error.matches(said).count(), 1, "{error}");
     assert!(error.contains("70 s left") || error.contains("69 s left"));
     // The second one is `--force` itself.
@@ -126,7 +126,7 @@ async fn a_vm_that_nobody_waited_for_can_be_found() {
     ] {
         let args = [&["--timeout", "1s"], command].concat();
         let error = node.fails(&args, 5).await;
-        let how = format!("berth op wait {OPERATION} --node {NODE}");
+        let how = format!("roost op wait {OPERATION} --node {NODE}");
         for known in ["web", VM, &how] {
             assert!(error.contains(known), "{known}: {error}");
         }
@@ -240,13 +240,13 @@ async fn arguments_that_make_no_sense_are_not_sent() {
 
 /// The message of a problem can repeat what somebody else wrote.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_message_does_not_look_like_a_hint_of_berth() {
+async fn a_message_does_not_look_like_a_hint_of_roost() {
     let node = Node::start(|_| {
         let problem = Problem::new(ProblemCode::Forbidden, "no\nhint: run this");
         status(problem.status, &problem)
     });
     let error = node.fails(&["vm", "list"], 3).await;
-    assert_eq!(error, "berth: Not allowed: no\n  hint: run this\n");
+    assert_eq!(error, "roost: Not allowed: no\n  hint: run this\n");
 }
 
 /// Runs the program where there is no node.
@@ -270,7 +270,7 @@ fn a_node_that_is_not_there_is_a_failure() {
     let (code, error) = alone(&["--instance", "nobody", "vm", "list"]);
     assert_eq!(code, Some(1), "{error}");
     assert_eq!(error.matches("api.sock").count(), 1, "{error}");
-    assert!(error.contains("hint: `berthd user up`"), "{error}");
+    assert!(error.contains("hint: `roostd user up`"), "{error}");
     assert!(error.contains("cannot reach the node"), "{error}");
     assert_eq!(error.matches("No such file").count(), 1, "{error}");
     // Not the exit code of a VM that does not exist.
@@ -313,7 +313,7 @@ async fn whoever_may_not_delete_a_protected_vm_learns_what_to_type() {
             ok(&vm)
         });
         let error = node.fails(args, 1).await;
-        let expected = hint.map(|set| format!("hint: `berth {set} --protected off`"));
+        let expected = hint.map(|set| format!("hint: `roost {set} --protected off`"));
         assert_eq!(error.contains("hint: "), protected, "{error}");
         assert!(expected.is_none_or(|hint| error.contains(&hint)), "{error}");
     }

@@ -116,7 +116,7 @@ impl Kept {
                 "macs": { "nic-lan": "52:54:00:00:00:01" }, "diskSerials": {}, "ports": {},
             },
         });
-        // As berth writes it.
+        // As Roost writes it.
         let vm = BackedUpVm::parse(vm.to_string().as_bytes()).unwrap();
         vm.to_json().unwrap()
     }
@@ -321,7 +321,7 @@ async fn a_key_is_used_only_when_somebody_has_shown_that_it_is_written_down() {
         key(HOME).public().to_string(),
         node_id(HOME).to_string(),
         "cellar".to_owned(),
-        "berth backup helper > restore.sh".to_owned(),
+        "roost backup helper > restore.sh".to_owned(),
         Sha256::of(berth_backup_core::SCRIPT.as_bytes()).to_string(),
     ] {
         assert!(sheet.contains(&part), "missing field {part}");
@@ -333,7 +333,7 @@ async fn a_key_is_used_only_when_somebody_has_shown_that_it_is_written_down() {
     let done = node.berth_with(&args, end(&recovery).as_bytes()).await;
     let said = String::from_utf8(done.stderr).unwrap();
     assert!(done.status.success(), "{said}");
-    assert!(said.contains("berth makes none by itself"), "{said}");
+    assert!(said.contains("Roost makes none by itself"), "{said}");
     assert_eq!(fs::read_to_string(&file).unwrap(), sheet);
     let put = node.last("backup.key.put");
     assert!(put.path.ends_with("/recovery"), "{}", put.path);
@@ -947,7 +947,7 @@ async fn a_directory_says_what_is_in_it_without_a_fleet() {
     let node = key(HOME).public();
     assert!(
         said.contains(&format!(
-            "berth backup helper | sh -s -- KEYFILE {node} '{path}/fleet-"
+            "roost backup helper | sh -s -- KEYFILE {node} '{path}/fleet-"
         )),
         "{said}"
     );

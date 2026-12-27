@@ -32,7 +32,7 @@ pub struct UserArgs {
 
 #[derive(Debug, clap::Subcommand)]
 pub enum UserCommand {
-    /// Start berthd as a user unit.
+    /// Start roostd as a user unit.
     Up {
         #[arg(long, env = "BERTH_INSTANCE", default_value = "default")]
         instance: InstanceName,
@@ -40,7 +40,7 @@ pub enum UserCommand {
         #[command(flatten)]
         backend: crate::BackendArgs<true>,
     },
-    /// Stop berthd. VMs keep running unless asked otherwise.
+    /// Stop roostd. VMs keep running unless asked otherwise.
     Down {
         #[arg(long, env = "BERTH_INSTANCE", default_value = "default")]
         instance: InstanceName,
@@ -74,7 +74,7 @@ pub fn main(args: UserArgs) -> anyhow::Result<()> {
             let said = session.up(&Programs::beside_current()?)?;
             session.check_answer(ANSWER).with_context(|| {
                 let unit = daemon_unit(session.paths());
-                format!("berthd runs, but does not answer; see `journalctl --user --unit {unit}`")
+                format!("roostd runs, but does not answer; see `journalctl --user --unit {unit}`")
             })?;
             said
         }
@@ -102,10 +102,10 @@ fn darwin(paths: Paths, command: UserCommand) -> anyhow::Result<()> {
             Action::Up(selection)
         }
         UserCommand::Down { purge: true, .. } => {
-            bail!("--purge is unavailable on macOS. Delete individual VMs with berth vm delete");
+            bail!("--purge is unavailable on macOS. Delete individual VMs with roost vm delete");
         }
         _ if !paths.state().try_exists()? => {
-            return say(&mut std::io::stdout().lock(), "berthd is down\n");
+            return say(&mut std::io::stdout().lock(), "roostd is down\n");
         }
         UserCommand::Down { stop_vms, .. } => Action::Down { stop_vms },
         UserCommand::Status { .. } => Action::Status,
@@ -150,13 +150,13 @@ fn darwin(paths: Paths, command: UserCommand) -> anyhow::Result<()> {
                 }
                 return Err(error).with_context(|| {
                     format!(
-                        "berthd did not answer, see {}",
+                        "roostd did not answer, see {}",
                         paths.state().join("node.log").display()
                     )
                 });
             }
             format!(
-                "berthd is up under launchd, with its state in {}\n",
+                "roostd is up under launchd, with its state in {}\n",
                 paths.state().display()
             )
         }
@@ -177,11 +177,11 @@ fn darwin(paths: Paths, command: UserCommand) -> anyhow::Result<()> {
                 };
                 session.stop_vms()?;
             }
-            "berthd is down\n".to_owned()
+            "roostd is down\n".to_owned()
         }
         Action::Status => {
             let state = units.node_state()?.unwrap_or(ActiveState::Inactive);
-            format!("berthd (launchd): {}\n", describe(state))
+            format!("roostd (launchd): {}\n", describe(state))
         }
     };
     say(&mut std::io::stdout().lock(), &message)
@@ -230,18 +230,18 @@ impl<U: UnitManager> Session<U> {
         };
         started.with_context(|| format!("see `journalctl --user --unit {unit}`"))?;
 
-        // Without the option `berth` talks to the daemon of the whole system.
+        // Without the option `roost` talks to the daemon of the whole system.
         let instance = paths.instance().map_or("default", InstanceName::as_str);
-        let berth = format!("berth --instance {instance}");
+        let roost = format!("roost --instance {instance}");
         Ok(format!(
-            "berthd is up as {unit}, with its state in {}\n\
+            "roostd is up as {unit}, with its state in {}\n\
              \n\
-             {berth} vm list\n\
-             {berth} vm create --help\n\
+             {roost} vm list\n\
+             {roost} vm create --help\n\
              journalctl --user --unit {unit}\n\
              \n\
              VMs run as you, and end when your last session does unless `loginctl enable-linger`\n\
-             is on. `berthd user down` stops berthd and leaves them running.\n",
+             is on. `roostd user down` stops roostd and leaves them running.\n",
             paths.state().display()
         ))
     }
@@ -284,11 +284,11 @@ impl<U: UnitManager> Session<U> {
         if purge {
             ensure!(
                 left == 0,
-                "berthd is down, but {left} VMs were started meanwhile: add --stop-vms"
+                "roostd is down, but {left} VMs were started meanwhile: add --stop-vms"
             );
             return self.purge();
         }
-        Ok(format!("berthd is down, {left} VMs keep running\n"))
+        Ok(format!("roostd is down, {left} VMs keep running\n"))
     }
 
     fn stop(&self, unit: &str, patience: Duration) -> anyhow::Result<()> {
@@ -525,7 +525,7 @@ mod tests {
         assert!(session.units().calls().is_empty());
         let programs = programs(root.path());
         let said = session.up(&programs).unwrap();
-        assert!(said.contains("berth --instance one vm list"), "{said}");
+        assert!(said.contains("roost --instance one vm list"), "{said}");
         let start = "start berthd-one.service";
         let stop = "stop berthd-one.service";
         assert_eq!(session.units().calls(), ["reload", stop, start]);
@@ -563,7 +563,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let said = session(root.path(), "default").up(&programs(root.path()));
         let said = said.unwrap();
-        assert!(said.contains("berth --instance default vm list"), "{said}");
+        assert!(said.contains("roost --instance default vm list"), "{said}");
     }
 
     #[test]

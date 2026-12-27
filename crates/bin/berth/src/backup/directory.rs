@@ -110,7 +110,7 @@ fn open_directory(app: &App, options: &Open) -> anyhow::Result<()> {
     })?;
     if format.trim_ascii_end() != FORMAT.as_bytes() {
         return Err(usage(format!(
-            "{} has backups in a form that this version of berth does not know",
+            "{} has backups in a form that this version of Roost does not know",
             store.display()
         )));
     }
@@ -152,9 +152,9 @@ fn open_directory(app: &App, options: &Open) -> anyhow::Result<()> {
     if !found.is_empty() {
         output::explain(format!(
             "\n{CHECKS}\nNever run a script from the backup directory. Inspect a backup with\n    \
-             berth backup open {} ID\nCompare the node ID and its public key with your recovery \
+             roost backup open {} ID\nCompare the node ID and its public key with your recovery \
              sheet before restoring.\n\nTo restore the VM, add the directory to a node's \
-             backupRoots and run\n    berth vm restore VM --backup ID --as NAME --on NODE\n\
+             backupRoots and run\n    roost vm restore VM --backup ID --as NAME --on NODE\n\
              Use --force only after verifying the original node if the fleet has changed.",
             quoted(store)
         ));
@@ -192,7 +192,7 @@ fn show(
         output::explain(format!(
             "\n{CHECKS}\nCompare the node ID and its public key above with your recovery sheet. \
              Stop if either differs.\nNever run a script from the backup directory. \
-             These commands use the helper built into the installed berth client.\n\
+             These commands use the helper built into the installed Roost client.\n\
              Work in a new private directory outside the backups. Replace KEYFILE with the \
              path to your recovery sheet or key file.\n\
              Each command writes one raw disk and needs age 1.3 or newer, jq, zstd, OpenSSL \
@@ -223,7 +223,7 @@ fn commands<'a>(
             bail!("invalid disk name in the backup");
         }
         lines.push(format!(
-            "    berth backup helper | sh -s -- KEYFILE {node} {backup} {disk} {disk}.raw"
+            "    roost backup helper | sh -s -- KEYFILE {node} {backup} {disk} {disk}.raw"
         ));
     }
     Ok(lines.join("\n"))

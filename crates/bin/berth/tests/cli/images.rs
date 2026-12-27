@@ -176,7 +176,7 @@ async fn a_download_that_fails_says_why() {
 async fn a_download_that_takes_too_long_goes_on() {
     let node = node(&[r#"{ "downloading": { "received": 1 } }"#]);
     let error = node.fails(&pull(&["--timeout", "1s"]), 5).await;
-    assert!(error.contains("berth image show debian-13"), "{error}");
+    assert!(error.contains("roost image show debian-13"), "{error}");
     let left = node.json(&pull(&["--no-wait"])).await;
     assert_eq!(left["status"]["state"], "pending");
 }

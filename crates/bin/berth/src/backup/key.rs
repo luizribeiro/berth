@@ -1,4 +1,4 @@
-//! The recovery key. berth shows it once to whoever makes it, and keeps nothing but the public half.
+//! The recovery key. Roost shows it once to whoever makes it, and keeps nothing but the public half.
 
 use std::{
     fmt::Write as _,
@@ -21,7 +21,7 @@ const MAX_FILE: u64 = 64 << 10;
 const ASKED_FOR: usize = 8;
 const ATTEMPTS: usize = 3;
 
-const WARNING: &str = "\nThis key is the only thing that opens the backups. berth does not keep it, \
+const WARNING: &str = "\nThis key is the only thing that opens the backups. Roost does not keep it, \
                        and no node ever gets it.\n\n  Lose it, and every backup is lost. Nobody can \
                        bring one back without the key.\n  Whoever finds it can read all of them.\n\n\
                        Put it somewhere safe now: on paper in a drawer or in a password manager, best \
@@ -50,7 +50,7 @@ impl KeyOption {
     }
 }
 
-/// Finds the key in what `berth backup init` wrote, in a file of `age-keygen -pq`, or alone.
+/// Finds the key in what `roost backup init` wrote, in a file of `age-keygen -pq`, or alone.
 fn parse_key(text: &str) -> anyhow::Result<Key> {
     let lines = text.lines().map(|line| line.trim().to_ascii_uppercase());
     let mut lines = lines.map(Zeroizing::new);
@@ -148,7 +148,7 @@ impl Sheet<'_> {
     }
 
     fn write(&self, text: &mut String, key: Option<&Key>) -> std::fmt::Result {
-        writeln!(text, "RECOVERY SHEET FOR BACKUPS MADE BY BERTH\n")?;
+        writeln!(text, "RECOVERY SHEET FOR BACKUPS MADE BY ROOST\n")?;
         match key {
             Some(key) => writeln!(
                 text,
@@ -158,7 +158,7 @@ impl Sheet<'_> {
             )?,
             None => writeln!(
                 text,
-                "The key is not here, because berth does not have it. Keep this page with the\n\
+                "The key is not here, because Roost does not have it. Keep this page with the\n\
                  sheet that has it.\n"
             )?,
         }
@@ -188,11 +188,11 @@ impl Sheet<'_> {
         let digest = Sha256::of(berth_backup_core::SCRIPT.as_bytes());
         writeln!(
             text,
-            "\nWith the fleet:                berth vm restore VM --as NEW-NAME\n\
-             With the backups alone:        berth backup open DIRECTORY\n\n\
+            "\nWith the fleet:                roost vm restore VM --as NEW-NAME\n\
+             With the backups alone:        roost backup open DIRECTORY\n\n\
              Save the helper from this client with this sheet, away from the backups.\n\
-             In a new private directory, run\n    berth backup helper > restore.sh\n\n\
-             Without berth, check the saved copy with sha256sum restore.sh first.\n\
+             In a new private directory, run\n    roost backup helper > restore.sh\n\n\
+             Without Roost, check the saved copy with sha256sum restore.sh first.\n\
              Compare all 64 digits with this SHA-256 on your trusted sheet.\n    {digest}\n\
              Stop if they differ. Never run a script from the backup directory.\n\
              After a match, run sh ./restore.sh for instructions. Use the node's\n\

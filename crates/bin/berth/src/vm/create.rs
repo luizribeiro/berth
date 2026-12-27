@@ -48,7 +48,7 @@ pub fn made_up_name(prefix: &str) -> anyhow::Result<Name> {
     let random = rand::random::<[u8; 6]>();
     let suffix = random.map(|byte| char::from(LETTERS[usize::from(byte) % LETTERS.len()]));
     let suffix: String = suffix.iter().collect();
-    (format!("{prefix}-{suffix}").parse()).context("a name that berth made up")
+    (format!("{prefix}-{suffix}").parse()).context("a name that Roost made up")
 }
 
 pub async fn create(app: &App, options: Create) -> anyhow::Result<()> {
@@ -96,7 +96,7 @@ pub async fn send(
         let may_exist = error.leaves_outcome_open();
         let error = anyhow::Error::from(error);
         if may_exist {
-            // It may be one that berth made up.
+            // It may be one that Roost made up.
             error.context(format!("the VM {name} may exist"))
         } else {
             error

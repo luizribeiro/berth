@@ -99,7 +99,7 @@ async fn guest_reaches_its_host_only_if_somebody_said_so() {
     let id = web.metadata.id.parse().unwrap();
     node.wait_console(&id, &saw(false)).await.unwrap();
     let lan = "the internet and the local network";
-    assert_eq!(shown(&node).await, format!("{lan} (default of berth)"));
+    assert_eq!(shown(&node).await, format!("{lan} (default of Roost)"));
 
     let mut caller = TcpStream::connect(web.status.forwards[0].host).unwrap();
     caller

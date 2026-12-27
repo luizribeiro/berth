@@ -1,4 +1,4 @@
-//! `berth vm cp` with a guest whose programs are those of this machine.
+//! `roost vm cp` with a guest whose programs are those of this machine.
 
 use std::{
     collections::BTreeMap,
@@ -308,7 +308,7 @@ async fn whoever_copies_what_he_cannot_read_hears_why() {
     assert!(refused.contains("there is no"), "{refused}");
     if cfg!(target_os = "linux") {
         let refused = node.fails(&["vm", "cp", "web:/proc/cpuinfo", "."], 2).await;
-        assert!(refused.contains("berth vm exec web -- cat"), "{refused}");
+        assert!(refused.contains("roost vm exec web -- cat"), "{refused}");
     }
 }
 

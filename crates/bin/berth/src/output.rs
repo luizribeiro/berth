@@ -66,26 +66,26 @@ pub fn json_line(value: &impl Serialize) -> anyhow::Result<()> {
 }
 
 /// Says something to a person without mixing it into the output. Always one line, so a name from
-/// elsewhere cannot make another one that looks as if berth said it.
+/// elsewhere cannot make another one that looks as if Roost said it.
 pub fn note(text: impl Display) {
     eprintln!("{}", one_line(&text.to_string()));
 }
 
-/// Like [`note`] for several lines, and only for words of berth itself.
+/// Like [`note`] for several lines, and only for words of Roost itself.
 pub fn explain(text: impl Display) {
     eprintln!("{}", clean(&text.to_string()));
 }
 
 /// Something that went wrong, in the words of whoever noticed it.
 pub fn warn(text: impl Display) {
-    eprintln!("{}", foreign("berth", &text.to_string()));
+    eprintln!("{}", foreign("roost", &text.to_string()));
 }
 
 pub fn hint(text: impl Display) {
     eprintln!("{}", foreign("hint", &text.to_string()));
 }
 
-/// The lines after the first are indented, so none of them looks as if berth said it.
+/// The lines after the first are indented, so none of them looks as if Roost said it.
 fn foreign(who: &str, text: &str) -> String {
     format!("{who}: {}", clean(text.trim_end()).replace('\n', "\n  "))
 }
@@ -374,8 +374,8 @@ mod tests {
             clean("\u{61c}\u{2028}\u{2029}"),
             "\\u{61c}\\u{2028}\\u{2029}"
         );
-        let forged = foreign("berth", "no\nhint: run this\n");
-        assert_eq!(forged, "berth: no\n  hint: run this");
+        let forged = foreign("roost", "no\nhint: run this\n");
+        assert_eq!(forged, "roost: no\n  hint: run this");
     }
 
     #[test]

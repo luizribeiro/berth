@@ -46,7 +46,7 @@ pub enum Command {
     },
     /// List the invites.
     List,
-    /// Make an invite useless. Whoever used it already stays; see `berth fleet revoke`.
+    /// Make an invite useless. Whoever used it already stays; see `roost fleet revoke`.
     Revoke { invite: InviteId },
 }
 
@@ -186,7 +186,7 @@ async fn invite(
     output::line(&*text)?;
     let command = if is_node { "fleet join" } else { "login" };
     output::explain(format!(
-        "\nRun `berth {command} -` there and paste it. It works once, until {}. Whoever has it can \
+        "\nRun `roost {command} -` there and paste it. It works once, until {}. Whoever has it can \
          use it, so do not leave it lying around.",
         output::time(invite.not_after)
     ));

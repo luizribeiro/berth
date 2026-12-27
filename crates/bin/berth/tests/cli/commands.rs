@@ -1090,22 +1090,22 @@ async fn values_that_nobody_chose_say_where_they_come_from() {
     for (name, value) in [
         (
             "vcpus",
-            "2 (default of berth, cut to the limit of the node)",
+            "2 (default of Roost, cut to the limit of the node)",
         ),
-        ("cpu type", "host: Cortex-A76 (default of berth)"),
+        ("cpu type", "host: Cortex-A76 (default of Roost)"),
         (
             "memory",
-            "2048 MiB (default of berth, cut to the limit of the fleet)",
+            "2048 MiB (default of Roost, cut to the limit of the fleet)",
         ),
-        ("network", "user (lan) (default of berth)"),
-        ("reaches", "the internet (default of berth)"),
+        ("network", "user (lan) (default of Roost)"),
+        ("reaches", "the internet (default of Roost)"),
         ("run strategy", "rerun-on-failure (default of node attic)"),
         ("autostart", "no (default of the fleet)"),
         ("stop timeout", "600 s (default of project lab)"),
         ("protected", "no (default)"),
         (
             "is deleted at",
-            "2023-11-14T22:13:20Z (default of berth, cut to what the grant allows)",
+            "2023-11-14T22:13:20Z (default of Roost, cut to what the grant allows)",
         ),
         ("on expiry", "delete (default of project lab)"),
     ] {
@@ -1375,7 +1375,7 @@ async fn whoever_first_gives_a_vm_something_for_cloud_init_hears_what_it_does() 
         (&photos, None, None, true),
         (&blank, None, None, true),
         (&image, None, Some("off"), true),
-        // It has got berth's agent with some.
+        // It has got Roost's agent with some.
         (&image, None, None, false),
         (&photos, None, Some("on"), false),
         (&photos, Some(&user), None, false),
@@ -1397,7 +1397,7 @@ async fn whoever_first_gives_a_vm_something_for_cloud_init_hears_what_it_does() 
         let output = node.berth(&["vm", "set", "web", "--ssh-key", &key]).await;
         let said = String::from_utf8(output.stderr).unwrap();
         assert!(output.status.success(), "{said}");
-        let is_said = said.contains("| berth vm set web --file -");
+        let is_said = said.contains("| roost vm set web --file -");
         assert_eq!(is_said, warns, "{root} {cloud_init:?} {install:?}: {said}");
     }
 }
@@ -1579,9 +1579,9 @@ async fn the_output_of_a_guest_is_only_text() {
     assert_eq!(node.last("vm.log").query("previous"), Some("true"));
 }
 
-/// With a line break in it, text of a node would look as if berth said it.
+/// With a line break in it, text of a node would look as if Roost said it.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_node_cannot_forge_a_line_of_berth() {
+async fn a_node_cannot_forge_a_line_of_roost() {
     let node = Node::start(|seen| {
         let Answer::Reply(status, body) = everything(seen) else {
             panic!("no command here streams")

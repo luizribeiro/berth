@@ -150,7 +150,7 @@ pub async fn revoke(app: &App, options: Revoke) -> anyhow::Result<()> {
             output::joined(&still_work)
         ));
         output::hint(format!(
-            "remove them too with `berth fleet revoke {what} --with-approved` if somebody else \
+            "remove them too with `roost fleet revoke {what} --with-approved` if somebody else \
              may have had it"
         ));
     }
@@ -177,7 +177,7 @@ pub async fn revoke(app: &App, options: Revoke) -> anyhow::Result<()> {
         ))?;
     }
     if what == Removed::Node(roster.home()) {
-        output::note("that was the home node; choose another with `berth fleet home set NODE`");
+        output::note("that was the home node; choose another with `roost fleet home set NODE`");
     }
     if client.signer().is_some_and(|me| what == Removed::Key(me)) {
         output::note("that was the key of this device; it can do nothing in this fleet any more");
@@ -205,7 +205,7 @@ async fn ask_home(
     let Removed::Key(key) = what else {
         return Err(usage(
             "only the fleet's authority key can do this at once; say with --authority-key FILE \
-             where it is, or use `berth node remove` or `berth fleet invite revoke`",
+             where it is, or use `roost node remove` or `roost fleet invite revoke`",
         ));
     };
     let chosen = client.options().node;
@@ -247,7 +247,7 @@ fn resolve(roster: &Roster, target: &str, unused: bool) -> anyhow::Result<Remove
         }
         if let SignerId::Device(_) | SignerId::Token(_) = key {
             output::hint(format!(
-                "to take back the approval of a key that nobody has added yet, run `berth fleet \
+                "to take back the approval of a key that nobody has added yet, run `roost fleet \
                  revoke {key} --unused`"
             ));
         }

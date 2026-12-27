@@ -108,7 +108,7 @@ impl Api {
         // A caller who hangs up must not stop a change halfway, so it runs on its own.
         let handled = tokio::spawn(self.handle(request, id.clone())).await;
         let handled = handled.unwrap_or_else(|_| {
-            let detail = "berthd panicked, and its log says where";
+            let detail = "roostd panicked, and its log says where";
             Err(Problem::new(ProblemCode::Internal, detail))
         });
         match handled {

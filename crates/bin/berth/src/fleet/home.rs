@@ -136,7 +136,7 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
         output::warn(format!(
             "these projects are gone with the changes: {}; one that is made again under the same \
              name is another project, and only administrators reach the VMs and volumes of the \
-             first (`berth vm clone` brings a VM into the new one)",
+             first (`roost vm clone` brings a VM into the new one)",
             lost.join(", ")
         ));
     }
@@ -160,7 +160,7 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
         let settled = (client.settled(node, &plan.transfer, app.patience(Duration::ZERO))).await;
         let chain = settled.with_context(|| {
             format!(
-                "{name} does not say yet that it is the home; see `berth --via {name} fleet status`"
+                "{name} does not say yet that it is the home; see `roost --via {name} fleet status`"
             )
         })?;
         let (epoch, seq, digest) = chain.roster().head();

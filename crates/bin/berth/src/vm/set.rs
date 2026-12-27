@@ -43,7 +43,7 @@ pub struct Set {
     /// What happens when the VM stops by itself.
     #[arg(long, value_enum)]
     run_strategy: Option<RunStrategyOption>,
-    /// Whether the VM starts with its host. This takes a host on which berth runs for the whole system,
+    /// Whether the VM starts with its host. This takes a host on which Roost runs for the whole system,
     /// not for one user.
     #[arg(long, value_enum)]
     autostart: Option<Switch>,
@@ -63,7 +63,7 @@ pub struct Set {
     #[arg(long, value_name = "CAPABILITY", value_parser = parse::capability())]
     require_capability: Vec<CapKey>,
     /// Anything else: a JSON file with the part of the spec that changes, or `-`. A null removes
-    /// what it names, and other options win over it. `berth -o json vm show` prints the whole spec.
+    /// what it names, and other options win over it. `roost -o json vm show` prints the whole spec.
     #[arg(long, short, value_name = "FILE")]
     file: Option<std::path::PathBuf>,
     #[command(flatten)]
@@ -284,7 +284,7 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
     for disk in taken_out.filter(|_| !options.write.dry_run) {
         output::note(format!(
             "the disk {disk} is taken out of the VM; what the guest has written on it is kept as a \
-             volume, see `berth volume list`"
+             volume, see `roost volume list`"
         ));
     }
     if !options.write.dry_run
@@ -311,13 +311,13 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
         output::note(format!(
             "until now the VM had nothing for cloud-init: at the next start, a system that has it \
              takes itself for a new machine, with new SSH host keys and the VM's name as its own; \
-             `echo '{{\"cloudInit\": null}}' | berth vm set {name} --file -` before that prevents it"
+             `echo '{{\"cloudInit\": null}}' | roost vm set {name} --file -` before that prevents it"
         ));
     }
     Ok(())
 }
 
-/// A VM that gets berth's agent at its first boot has something for cloud-init from the beginning.
+/// A VM that gets Roost's agent at its first boot has something for cloud-init from the beginning.
 fn is_newly_set_up(before: &Vm, after: &Vm) -> bool {
     let installs_agent = before.spec.agent.install != Some(AgentInstall::Off)
         && before.spec.has_system()

@@ -134,7 +134,7 @@ impl ManifestFile {
         }
         let manifest: Manifest = serde_json::from_slice(&text)?;
         if manifest.version != Manifest::VERSION {
-            return Err(untrusted(path, "is for another version of berth"));
+            return Err(untrusted(path, "is for another version of Roost"));
         }
         let manifest = Arc::new(manifest);
         self.with_known(|known| known.manifest = Some((stamp, manifest.clone())));

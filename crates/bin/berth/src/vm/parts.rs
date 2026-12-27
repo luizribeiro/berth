@@ -36,7 +36,7 @@ pub struct PartOptions {
     #[arg(long, value_name = "GUEST|NAME")]
     remove_forward: Vec<Forwarded>,
     /// The file of a public key that may log in from now on, such as ~/.ssh/id_ed25519.pub. This and
-    /// its removal reach a guest with berth's agent at once. Another one reads its keys only when it
+    /// its removal reach a guest with Roost's agent at once. Another one reads its keys only when it
     /// boots for the first time. The first key that a VM gets can make a system that ran before set
     /// itself up anew at the next start.
     #[arg(long, value_name = "FILE")]
@@ -152,7 +152,7 @@ impl PartOptions {
                 images.find(|image| image.metadata.name == *name && image.status.node == *node);
             found.map(|image| image.spec.sha256).ok_or_else(|| {
                 usage(format!(
-                    "the VM is on the node {}, which has no image {name}; `berth image list` shows \
+                    "the VM is on the node {}, which has no image {name}; `roost image list` shows \
                      what is where",
                     vm.status.node.name
                 ))
@@ -210,7 +210,7 @@ impl Parts<'_> {
             let source = match (current.disks.get(name).map(|disk| &disk.source), size) {
                 (Some(DiskSource::Volume(volume)), Some(size)) => {
                     return Err(usage(format!(
-                        "the disk {name} is the volume {volume}, and grows with it: `berth volume \
+                        "the disk {name} is the volume {volume}, and grows with it: `roost volume \
                          set {volume} --size {size}G`"
                     )));
                 }
@@ -305,7 +305,7 @@ impl Parts<'_> {
                     if named.any(|key| first.is_some_and(|first| !is_same_key(first, key))) {
                         return Err(usage(format!(
                             "--remove-ssh-key: the VM has several keys called {name}; give the file \
-                             of the one that you mean, or write its line of `berth -o json vm show` \
+                             of the one that you mean, or write its line of `roost -o json vm show` \
                              into one that ends in .pub"
                         )));
                     }
@@ -315,7 +315,7 @@ impl Parts<'_> {
             };
             if keys.len() == before {
                 return Err(usage(format!(
-                    "--remove-ssh-key: the VM does not have {what}; `berth vm show` names the keys \
+                    "--remove-ssh-key: the VM does not have {what}; `roost vm show` names the keys \
                      that it has"
                 )));
             }
@@ -354,7 +354,7 @@ fn free_name(nic: &NicSpec, port: u16) -> anyhow::Result<Name> {
         let is_free = |name: &Name| !nic.forwards.contains_key(name);
         name.as_ref().map_or(true, is_free)
     });
-    Ok(free.context("a name that berth chose")??)
+    Ok(free.context("a name that Roost chose")??)
 }
 
 /// The key itself and its comment. Options can come before both, and every key begins with the
@@ -463,7 +463,7 @@ mod tests {
             assert_eq!(disks(size).unwrap(), expected);
         }
         let refused = disks("old=30G").unwrap_err();
-        let hint = "berth volume set backup --size 30G";
+        let hint = "roost volume set backup --size 30G";
         assert!(refused.to_string().contains(hint), "{refused}");
         spec.disks.clear();
         let disks = |size: &str| patch_of(json!({}), &spec, &["--disk", size]);

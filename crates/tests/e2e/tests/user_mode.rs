@@ -160,7 +160,7 @@ fn gc_roots(path: &Path) -> String {
 fn an_instance_comes_up_once_and_goes_without_a_trace() {
     let session = Session::new();
     let said = session.user(&["up"]);
-    assert!(said.contains(&format!("berth --instance {} vm list", session.name)));
+    assert!(said.contains(&format!("roost --instance {} vm list", session.name)));
     assert!(session.is_active(&session.daemon()));
     session.berth(&["vm", "list"]);
 

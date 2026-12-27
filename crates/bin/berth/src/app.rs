@@ -178,7 +178,7 @@ impl App {
         // The node does not hear that nobody waits here.
         let goes_on = || {
             let (id, node) = (&operation.id, &operation.node);
-            format!("the operation goes on; follow it with `berth op wait {id} --node {node}`")
+            format!("the operation goes on; follow it with `roost op wait {id} --node {node}`")
         };
         let done = tokio::select! {
             done = done => Some(done),
@@ -186,7 +186,7 @@ impl App {
         };
         drop(progress);
         let Some(done) = done else {
-            output::note(format!("berth: {}", goes_on()));
+            output::note(format!("roost: {}", goes_on()));
             return Err(Exit(INTERRUPTED).into());
         };
         let done = done.with_context(goes_on)?;
@@ -244,7 +244,7 @@ fn waits_for_guest(kind: OpKind, step: &berth_api::Step, now: UnixMillis) -> Opt
         _ => OpKind::Stop,
     };
     Some(format!(
-        "waiting for the guest to shut down, {left} s left; `berth vm {verb} --force` cuts the power"
+        "waiting for the guest to shut down, {left} s left; `roost vm {verb} --force` cuts the power"
     ))
 }
 

@@ -27,7 +27,7 @@ pub struct Login {
     #[arg(conflicts_with = "at")]
     invite: Option<String>,
     /// Log in without an invite, with a key that the fleet has already. This is what
-    /// `berth fleet address` printed on a node of the fleet.
+    /// `roost fleet address` printed on a node of the fleet.
     #[arg(long, value_name = "ADDRESS", requires_all = ["user", "device_key"])]
     at: Option<FleetAddress>,
     /// Whose device this is.
@@ -57,7 +57,7 @@ pub struct Logout {
 }
 
 const NO_INVITE: &str = "logging in needs an invite. On a device that is logged in, or on the \
-home node, run\n\n  berth fleet invite device";
+home node, run\n\n  roost fleet invite device";
 
 pub async fn login(app: &App, options: Login) -> anyhow::Result<()> {
     if let (Some(at), Some(user), Some(key)) = (options.at, options.user, options.device_key) {
@@ -67,7 +67,7 @@ pub async fn login(app: &App, options: Login) -> anyhow::Result<()> {
     let Some(invite) = &options.invite else {
         let user = keys::user_name().map(|user| format!(" --user {user}"));
         return Err(usage(format!(
-            "{NO_INVITE}{}\n\nand then run `berth login -` here and paste what it prints",
+            "{NO_INVITE}{}\n\nand then run `roost login -` here and paste what it prints",
             user.unwrap_or_default()
         )));
     };
@@ -75,7 +75,7 @@ pub async fn login(app: &App, options: Login) -> anyhow::Result<()> {
     let grant = invite.grant.peek_unverified()?;
     let InviteKind::Device { user, .. } = &grant.kind else {
         return Err(usage(
-            "this invite is for a node; run `berth fleet join` on the node",
+            "this invite is for a node; run `roost fleet join` on the node",
         ));
     };
     check_new(app, &grant.fleet, &options.name)?;
@@ -253,7 +253,7 @@ pub async fn logout(app: &App, options: Logout) -> anyhow::Result<()> {
     report(app, &name, &context.fleet, key_deleted)?;
     if !options.revoke && !is_token {
         output::note(
-            "the fleet still knows this device; `berth fleet revoke` on another device ends that",
+            "the fleet still knows this device; `roost fleet revoke` on another device ends that",
         );
     }
     Ok(())

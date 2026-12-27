@@ -99,7 +99,7 @@ pub enum KeyCommand {
     /// Make a key for somebody else to open backups with, on that person's own machine.
     ///
     /// It needs no fleet. An administrator adds the public half, which it prints at the end, with
-    /// `berth backup key set`.
+    /// `roost backup key set`.
     New(key::NewKey),
     /// List the keys that open the backups of today.
     List,
@@ -183,7 +183,7 @@ async fn init(app: &App, options: Init) -> anyhow::Result<()> {
     if matches!(app.selection()?, berth_client::Selection::Socket(_)) {
         output::warn(
             "this machine is a node of the fleet, and the key is about to be made on it; a machine \
-             that keeps no backups and runs no VMs is a better place, once `berth login` has given \
+             that keeps no backups and runs no VMs is a better place, once `roost login` has given \
              it access",
         );
     }
@@ -208,7 +208,7 @@ async fn init(app: &App, options: Init) -> anyhow::Result<()> {
     let applied = KEYS.store(&client, path, None, &write, current.as_ref(), body);
     let applied = applied.await.map_err(|error| {
         anyhow::Error::from(error).context(format!(
-            "the fleet may not have the key yet; keep the sheet, and repeat this with `berth backup \
+            "the fleet may not have the key yet; keep the sheet, and repeat this with `roost backup \
              key set {name}`, which asks for the key"
         ))
     })?;
@@ -221,8 +221,8 @@ async fn init(app: &App, options: Init) -> anyhow::Result<()> {
         &write,
     )?;
     output::explain(
-        "\nBackups that are made from now on open with this key. `berth vm backup VM --stop` makes \
-         one. berth makes none by itself.",
+        "\nBackups that are made from now on open with this key. `roost vm backup VM --stop` makes \
+         one. Roost makes none by itself.",
     );
     Ok(())
 }
@@ -355,8 +355,8 @@ async fn list(app: &App, vm: Option<VmRef>, project: Option<Name>) -> anyhow::Re
             .retain(|backup| backup.vm_name.as_ref() == Some(name));
         if nameless > 0 {
             output::note(format!(
-                "{nameless} more are of VMs whose names their nodes do not know; `berth backup list` \
-                 has them, and `berth backup open ID` says what is in one"
+                "{nameless} more are of VMs whose names their nodes do not know; `roost backup list` \
+                 has them, and `roost backup open ID` says what is in one"
             ));
         }
     }

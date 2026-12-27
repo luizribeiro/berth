@@ -125,7 +125,7 @@ async fn find(client: &Client, node: &NodeRef) -> anyhow::Result<Node> {
 fn system_of(node: &Node) -> anyhow::Result<&OsStatus> {
     let name = &node.metadata.name;
     (node.status.os.as_ref()).with_context(|| match node.status.online {
-        true => format!("{name} does not run the system of berth's appliance"),
+        true => format!("{name} does not run the system of Roost's appliance"),
         false => format!("{name} does not answer"),
     })
 }
@@ -215,7 +215,7 @@ async fn settled(
         }
         if Instant::now() >= deadline {
             let waiting =
-                "it goes on; `berth node list --output json` says under `os` how it ended";
+                "it goes on; `roost node list --output json` says under `os` how it ended";
             return Err(anyhow::Error::from(ClientError::Timeout).context(waiting));
         }
     }

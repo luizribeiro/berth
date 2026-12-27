@@ -59,7 +59,7 @@ pub enum TokenCommand {
         /// Where to write the new private key.
         #[arg(long, value_name = "FILE", required_unless_present = "public_key")]
         key_file: Option<PathBuf>,
-        /// Save a context for this token, so `berth --context NAME` uses it.
+        /// Save a context for this token, so `roost --context NAME` uses it.
         #[arg(long, value_name = "NAME", conflicts_with = "public_key")]
         save_context: Option<Name>,
         #[command(flatten)]
@@ -92,7 +92,7 @@ pub enum DeviceCommand {
     List,
     /// Show one.
     Show { name: Name },
-    /// Add a device whose public key you know. `berth fleet invite device` is easier.
+    /// Add a device whose public key you know. `roost fleet invite device` is easier.
     Create {
         name: Name,
         /// Whose device it is. Yours, when absent.
@@ -131,7 +131,7 @@ pub enum DeviceCommand {
 /// What is said about a key when it is approved.
 #[derive(Debug, clap::Args)]
 pub struct NewKey {
-    /// The public key, as berth prints it.
+    /// The public key, as Roost prints it.
     #[arg(long, value_name = "KEY")]
     public_key: Option<PublicKey>,
     /// How well the private key is protected.
@@ -313,7 +313,7 @@ pub async fn device(app: &App, command: DeviceCommand) -> anyhow::Result<()> {
             write,
         } => {
             let missing =
-                || usage("a device needs --public-key; or use `berth fleet invite device`");
+                || usage("a device needs --public-key; or use `roost fleet invite device`");
             let public = key.public_key.ok_or_else(missing)?;
             let client = app.client().await?;
             let path = NamePath { name: name.clone() };
@@ -352,7 +352,7 @@ pub async fn device(app: &App, command: DeviceCommand) -> anyhow::Result<()> {
             let file: Option<DeviceSpec> = file.read()?;
             let edit = |current: Option<DeviceSpec>| {
                 let missing = || {
-                    not_found("there is no such device; invite it with `berth fleet invite device`")
+                    not_found("there is no such device; invite it with `roost fleet invite device`")
                 };
                 let mut spec = file.unwrap_or(current.ok_or_else(missing)?);
                 spec.roles_ceiling = match no_ceiling {

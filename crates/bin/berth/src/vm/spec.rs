@@ -52,7 +52,7 @@ pub struct SpecOptions {
     /// A cloud-init file that is passed on as it is.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["ssh_key", "user"])]
     user_data: Option<std::path::PathBuf>,
-    /// Whether the guest gets berth's agent when it boots first, for `vm exec` and `vm ssh`. If the
+    /// Whether the guest gets Roost's agent when it boots first, for `vm exec` and `vm ssh`. If the
     /// image has cloud-init, it does unless you, the project, the node or the fleet say `off`. A
     /// system on a volume gets it only if you say `on`, and cloud-init then sets it up as a new one.
     #[arg(long, value_enum)]
@@ -72,7 +72,7 @@ pub struct SpecOptions {
     /// What happens when the VM stops by itself.
     #[arg(long, value_enum)]
     run_strategy: Option<RunStrategyOption>,
-    /// Whether the VM starts with its host. This takes a host on which berth runs for the whole system,
+    /// Whether the VM starts with its host. This takes a host on which Roost runs for the whole system,
     /// not for one user.
     #[arg(long, value_enum)]
     autostart: Option<Switch>,
@@ -428,7 +428,7 @@ fn nics(
 }
 
 fn name(text: &str) -> anyhow::Result<Name> {
-    text.parse().context("a name that berth chose")
+    text.parse().context("a name that Roost chose")
 }
 
 fn cloud_init(

@@ -105,7 +105,7 @@ pub fn node() -> Value {
     )
 }
 
-/// What a node says that runs berth's appliance.
+/// What a node says that runs Roost's appliance.
 fn os() -> Value {
     json!({
         "imageVersion": "0.1.0", "bootId": "first", "verity": "ok", "rootReadOnly": true,

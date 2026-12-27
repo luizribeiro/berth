@@ -282,10 +282,10 @@ async fn whoever_asks_hears_what_counts_and_who_says_so() {
     let shown = node.berth(&args).await;
     let expected = "\
 SETTING                      DEFAULT  FROM                     MANAGER  AT MOST   SAYS
-cpu.vcpus                    1        berth, cut to the limit           1         node attic
+cpu.vcpus                    1        Roost, cut to the limit           1         node attic
 stop.gracefulTimeoutSeconds  10m      the fleet                nix
 ttlSeconds                                                              1h        the fleet, for project lab
-agent.install                off      berth, cut to the limit           only off  the fleet
+agent.install                off      Roost, cut to the limit           only off  the fleet
 ";
     assert_eq!(String::from_utf8_lossy(&shown.stdout), expected);
     let warning = "too old to understand limits.vm.gpus, which the fleet says";

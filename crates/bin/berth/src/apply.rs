@@ -32,7 +32,7 @@ enum Command {
 
 #[derive(Debug, clap::Args)]
 struct Source {
-    /// A JSON file that declares objects, or `-`. The README of berth has an example, and
+    /// A JSON file that declares objects, or `-`. The Roost README has an example, and
     /// crates/portable/api/schema/manifest.json in its source names every field.
     #[arg(long, short)]
     file: PathBuf,

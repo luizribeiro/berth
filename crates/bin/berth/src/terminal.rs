@@ -149,7 +149,7 @@ impl AlternateScreen {
     }
 }
 
-/// The key that starts a command to berth instead of to the guest.
+/// The key that starts a command to Roost instead of to the guest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EscapeKey {
     None,

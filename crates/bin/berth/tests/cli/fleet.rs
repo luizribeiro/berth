@@ -340,7 +340,7 @@ async fn a_fleet_has_one_first_administrator() {
     let args = ["fleet", "init", "--user", "eva"];
     let error = stranger.fails(&args, 1).await;
     assert!(
-        error.contains("berth fleet invite device --user eva"),
+        error.contains("roost fleet invite device --user eva"),
         "{error}"
     );
     assert!(!stranger.path("config/berth").exists());
@@ -871,7 +871,7 @@ async fn a_user_without_an_invite_hears_what_to_run_elsewhere() {
     let node = Node::start(|_| problem(ProblemCode::Unauthenticated));
     let error = node.fails(&["login"], 2).await;
     assert!(
-        error.contains("berth fleet invite device --user ana"),
+        error.contains("roost fleet invite device --user ana"),
         "{error}"
     );
     assert!(node.seen().is_empty());

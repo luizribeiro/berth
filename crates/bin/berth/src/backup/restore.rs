@@ -49,7 +49,7 @@ pub struct Restore {
     /// days ago. Without it the newest one of all.
     #[arg(long, value_name = "TIME", value_parser = moment)]
     at: Option<UnixMillis>,
-    /// This backup and no other. `berth backup list` shows the ids.
+    /// This backup and no other. `roost backup list` shows the ids.
     #[arg(long, value_name = "ID", conflicts_with = "at")]
     backup: Option<BackupId>,
     /// Restore on this node. The directory with the backup has to be one of its `backupRoots`.
@@ -95,7 +95,7 @@ struct Changes {
     /// Another network instead of all that the VM had, or `none` for a look at it alone.
     #[arg(long, conflicts_with = "over")]
     network: Option<NetworkName>,
-    /// Whether the guest gets berth's agent if it has none. As in the old VM when absent.
+    /// Whether the guest gets Roost's agent if it has none. As in the old VM when absent.
     #[arg(long, value_enum, conflicts_with = "over")]
     agent: Option<Switch>,
 }
@@ -218,7 +218,7 @@ async fn stopped(client: &Client, which: &Which) -> anyhow::Result<Vm> {
     let vm = which.get(client).await?;
     if vm.status.phase != VmPhase::Stopped {
         return Err(usage(format!(
-            "{} is {}, and its disks can only be replaced while it is stopped; stop it with `berth \
+            "{} is {}, and its disks can only be replaced while it is stopped; stop it with `roost \
              vm stop`",
             vm.metadata.name, vm.status.phase
         )));
@@ -252,7 +252,7 @@ fn say_which(opened: &Opened, roster: &Roster) {
     let how = match backup.how {
         HowTaken::Stopped => "after its guest had shut down",
         HowTaken::PowerCut => "after its power was cut, so its disks are as after a power failure",
-        HowTaken::Unknown => "in a way that this version of berth does not know",
+        HowTaken::Unknown => "in a way that this version of Roost does not know",
     };
     output::explain(format!(
         "\n    {} as of {}\n    {}\n\nMade by {}, {how}. Restoring on {}.\n",
@@ -264,7 +264,7 @@ fn say_which(opened: &Opened, roster: &Roster) {
     ));
     if !opened.vm.unknown.is_empty() {
         output::warn(format!(
-            "this version of berth does not know a part of what the VM was, and leaves it out: {}",
+            "this version of Roost does not know a part of what the VM was, and leaves it out: {}",
             output::joined(&opened.vm.unknown)
         ));
     }
@@ -320,7 +320,7 @@ async fn over(
     let done = app.finish_operation_within(client, &operation, time_to_read(&opened.backup));
     done.await?;
     vm::print(app, &vm::get(client, path, None).await?)?;
-    output::note(format!("start it with `berth vm start {name}`"));
+    output::note(format!("start it with `roost vm start {name}`"));
     Ok(())
 }
 
@@ -404,7 +404,7 @@ async fn beside(
     };
     vm::print(app, &vm::get(client, path, None).await?)?;
     output::note(format!(
-        "it is stopped; its system does what it did then, so think of that before `berth vm start \
+        "it is stopped; its system does what it did then, so think of that before `roost vm start \
          {name}`"
     ));
     Ok(())
