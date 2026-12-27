@@ -88,14 +88,22 @@ conformance backend *filter: test-bins (fixtures 'berth-bundle')
 
 # Run crates/tests/e2e/tests/<file>.rs. Its `//! fixtures:` line names the flake packages it needs.
 [positional-arguments]
-e2e file *args: (test-bins '--features' 'berthd/failpoints,berth/failpoints')
+e2e file *args:
     #!/usr/bin/env bash
     set -euo pipefail
     file=$1
     shift
     source="crates/tests/e2e/tests/$file.rs"
     [[ -f $source ]] || { echo "no such test: $source" >&2; exit 2; }
-    export BERTH_BIN_DIR="$PWD/target/debug" BERTH_FIXTURES="{{ fixture_dir }}"
+    # Private destinations prevent concurrent workspace builds from replacing test binaries.
+    build=$(cargo metadata --format-version=1 --no-deps | jq -er .build_directory)
+    mkdir -p "$build"
+    products=$(mktemp -d "$build/e2e-bin.XXXXXX")
+    trap 'rm -rf "$products"' EXIT
+    CARGO_BUILD_BUILD_DIR="$build" {{ build_slot }} cargo build --workspace --bins \
+        --target-dir "$products" --features berthd/failpoints,berth/failpoints
+    export BERTH_BIN_DIR="$products/debug" BERTH_FIXTURES="{{ fixture_dir }}"
+
     fixtures=$(sed -n 's|^//! fixtures: *||p' "$source")
     if [[ $fixtures != none ]]; then
         "{{ just_executable() }}" fixtures berth-bundle $fixtures
