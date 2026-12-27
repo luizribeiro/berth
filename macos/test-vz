@@ -67,9 +67,46 @@ def tcp(console, ip):
     print(f"TCP response from guest at {ip}")
 
 
+def refused(command, reason):
+    result = subprocess.run(command, stderr=subprocess.PIPE, timeout=10)
+    if not result.returncode or reason not in result.stderr:
+        raise RuntimeError(f"expected {reason!r}, got {result.stderr!r}")
+
+
+def efi_disk(args, command, initrd, store):
+    boot = store.with_name("esp.raw")
+    subprocess.run(
+        [Path(__file__).with_name("efi-disk"), args.kernel, initrd, args.efi, boot],
+        check=True,
+    )
+    command.extend(["--efi-variable-store", store, "--disk", "BERTH-EFI", "ro", boot])
+    refused(command + ["--kernel", args.kernel], b"EFI cannot be combined")
+    refused(command, b"EFI variable store")
+    template = subprocess.check_output([args.helper, "efi-template"], timeout=10)
+    with store.open("xb") as output:
+        output.write(template)
+
+
+def verify_efi(console, token, create):
+    path = "/sys/firmware/efi/efivars/Berth-910a1156-49d4-42e7-b02b-75229bc19b13"
+    command = (
+        "test $(cat /sys/block/vda/ro) = 1 && "
+        "test $(cat /sys/block/vdb/serial) = ABCDEFGHIJ0123456789 && "
+        "mount -t efivarfs efivarfs /sys/firmware/efi/efivars && "
+    )
+    if create:
+        # efivarfs expects four bytes of attributes before the payload.
+        command += f'test ! -e {path} && printf "\\007\\000\\000\\000{token}" >{path} && '
+    command += f'echo NVRAM-$(dd if={path} bs=1 skip=4 2>/dev/null)\n'
+    console.sendall(command.encode())
+    expect(console, b"NVRAM-" + token.encode() + rb"\r?\n")
+
+
 def test(args, root):
-    limits = subprocess.check_output([args.helper, "probe"], timeout=10)
-    print(json.loads(limits))
+    limits = json.loads(subprocess.check_output([args.helper, "probe"], timeout=10))
+    print(limits)
+    if args.efi and limits.get("efi") is not True:
+        raise RuntimeError("helper does not advertise EFI")
     initrd = root / "initrd"
     machine = root / "machine"
     disk = root / "disk.raw"
@@ -77,31 +114,39 @@ def test(args, root):
     with disk.open("xb") as out:
         out.truncate(16 << 20)
 
-    serial = secrets.token_hex(8)
+    serial = "ABCDEFGHIJ0123456789" if args.efi else secrets.token_hex(8)
     mac = "02:" + secrets.token_bytes(5).hex(":") if args.network else "none"
     command = [
-        args.helper, "run", "--parent-pid", str(os.getpid()), "--kernel", args.kernel, "--initrd", initrd,
+        args.helper, "run", "--parent-pid", str(os.getpid()),
         "--machine-id", machine, "--vcpus", "2", "--memory-mib", "512",
-        "--disk", serial, "rw", disk, "--cmdline", "console=hvc0 quiet",
     ]
+    if args.efi:
+        store = root / "variables"
+        efi_disk(args, command, initrd, store)
+        device = "/dev/vdb"
+    else:
+        command.extend(["--kernel", args.kernel, "--initrd", initrd, "--cmdline", "console=hvc0 quiet"])
+        device = "/dev/vda"
+    command.extend(["--disk", serial, "rw", disk])
     if args.network:
         command.extend(["--mac", mac])
-    ready = f"BERTH READY arch=aarch64 serial={serial} mac={mac} ip=".encode()
+    first = "BERTH-EFI" if args.efi else serial
+    ready = f"BERTH READY arch=aarch64 serial={first} mac={mac} ip=".encode()
     ready += rb"([0-9.]+)\r?\n" if args.network else rb"none\r?\n"
     token = secrets.token_hex(16)
     wrong = command.copy()
     wrong[wrong.index("--parent-pid") + 1] = "1"
-    result = subprocess.run(wrong, stderr=subprocess.PIPE, timeout=10)
-    if not result.returncode or b"runner PID" not in result.stderr:
-        raise RuntimeError(f"expected wrong parent rejection, got {result.stderr!r}")
+    refused(wrong, b"runner PID")
+    refused(command + ["--require-machine-id"], b"cannot lock machine identifier")
     with guest(command) as (console, child):
         match = expect(console, ready)
-        second = subprocess.run(command, stderr=subprocess.PIPE, timeout=10)
-        if not second.returncode or b"cannot lock machine identifier" not in second.stderr:
-            raise RuntimeError(f"expected duplicate VM rejection, got {second.stderr!r}")
+        command.append("--require-machine-id")
+        refused(command, b"cannot lock machine identifier")
         if args.network:
             tcp(console, match[1].decode())
-        console.sendall(f"echo {token} | dd of=/dev/vda conv=notrunc && sync && echo SAVED\n".encode())
+        if args.efi:
+            verify_efi(console, token, True)
+        console.sendall(f"echo {token} | dd of={device} conv=notrunc && sync && echo SAVED\n".encode())
         expect(console, rb"SAVED\r?\n")
         child.send_signal(signal.SIGUSR1)
         expect(console, b"BERTH POWER BUTTON")
@@ -111,20 +156,38 @@ def test(args, root):
             raise RuntimeError("missing identity or disk contents")
     with guest(command) as (console, child):
         expect(console, ready)
-        console.sendall(b"dd if=/dev/vda bs=1 count=33 2>/dev/null\n")
+        if args.efi:
+            verify_efi(console, token, False)
+        console.sendall(f"dd if={device} bs=1 count=33 2>/dev/null\n".encode())
         expect(console, token.encode() + rb"\r?\n")
         child.terminate()
     if machine.read_bytes() != identity:
         raise RuntimeError("machine identity changed")
-    invalid = command.copy()
-    invalid[invalid.index("--kernel") + 1] = initrd
-    result = subprocess.run(invalid, stderr=subprocess.PIPE, timeout=10)
-    if not result.returncode or b"ARM64 Linux Image" not in result.stderr:
-        raise RuntimeError(f"expected wrong kernel rejection, got {result.stderr!r}")
+    link = root / "linked"
+    os.link(machine, link)
+    refused(command, b"single-link file for machine identifier")
+    link.unlink()
     machine.write_bytes(b"damaged")
-    result = subprocess.run(command, stderr=subprocess.PIPE, timeout=10)
-    if not result.returncode or b"invalid machine identifier" not in result.stderr:
-        raise RuntimeError(f"expected damaged identity rejection, got {result.stderr!r}")
+    refused(command, b"invalid machine identifier")
+    machine.write_bytes(identity)
+    if args.efi:
+        saved = store.read_bytes()
+        os.link(store, link)
+        refused(command, b"single-link file for EFI variable store")
+        store.unlink()
+        store.symlink_to(link)
+        refused(command, b"EFI variable store")
+        store.unlink()
+        for damaged in [saved[:-1], bytes(len(saved))]:
+            store.write_bytes(damaged)
+            refused(command, b"invalid EFI variable store")
+            if store.read_bytes() != damaged:
+                raise RuntimeError("corrupt EFI store overwritten")
+        print("PASS EFI boot, persistent firmware variable, read-only ESP and damaged store refusal")
+    else:
+        invalid = command.copy()
+        invalid[invalid.index("--kernel") + 1] = initrd
+        refused(invalid, b"ARM64 Linux Image")
     print("PASS boot, console, power button, restart, identity, disk and forced stop")
 
 
@@ -133,6 +196,7 @@ if __name__ == "__main__":
     parser.add_argument("kernel")
     parser.add_argument("busybox")
     parser.add_argument("--helper", default="target/debug/berth-vz")
+    parser.add_argument("--efi", metavar="SYSTEMD_BOOT_AA64", help="boot via an EFI system partition")
     parser.add_argument("--network", action="store_true", help="test NAT DHCP and local TCP")
     with tempfile.TemporaryDirectory() as directory:
         test(parser.parse_args(), Path(directory))

@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Create a disposable 97 MiB ARM64 Linux EFI disk without mounting a filesystem."""
+
+import argparse
+from pathlib import Path
+import struct
+
+SECTOR = 512
+CLUSTER = 4 * SECTOR
+START = 2048
+SECTORS = 96 * 2048
+FAT_SECTORS = 192
+ROOT = (1 + 2 * FAT_SECTORS) * SECTOR
+DATA = ROOT + 512 * 32
+
+
+def entry(name, cluster, size=None):
+    return struct.pack("<11sB14xHI", name.ljust(11), 16 if size is None else 32, cluster, size or 0)
+
+
+def directory(cluster, parent, child):
+    return entry(b".", cluster) + entry(b"..", parent) + child
+
+
+def loader_entry():
+    # systemd-boot requires a .conf extension, which cannot fit in an 8.3 name.
+    short = b"BERTH~1 CON"
+    checksum = 0
+    for byte in short:
+        checksum = (((checksum & 1) << 7) + (checksum >> 1) + byte) & 255
+    name = "berth.conf\0\uffff\uffff".encode("utf-16-le")
+    long_name = struct.pack("<B10sBBB12sH4s", 0x41, name[:10], 15, 0, checksum, name[10:22], 0, name[22:])
+    return long_name + entry(short, 6, len(CONFIG))
+
+
+CONFIG = b"title Berth\nlinux /Image\ninitrd /Initrd\noptions console=hvc0 quiet\n"
+
+
+def create(args):
+    image = bytearray((START + SECTORS) * SECTOR)
+    struct.pack_into("<B3sB3sII", image, 446, 0x80, b"\0\2\0", 0xEF, b"\xfe\xff\xff", START, SECTORS)
+    image[510:512] = b"\x55\xaa"
+    volume = memoryview(image)[START * SECTOR:]
+    struct.pack_into(
+        "<3s8sHBHBHHBHHHII3BI11s8s", volume, 0, b"\xeb\x3c\x90", b"BERTH   ",
+        SECTOR, CLUSTER // SECTOR, 1, 2, 512, 0, 248, FAT_SECTORS, 63, 255, START, SECTORS,
+        128, 0, 41, 1, b"BERTH      ", b"FAT16   ",
+    )
+    volume[510:512] = b"\x55\xaa"
+    fat = volume[SECTOR:(1 + FAT_SECTORS) * SECTOR]
+    fat[:4] = b"\xf8\xff\xff\xff"
+
+    def store(first, data):
+        count = (len(data) + CLUSTER - 1) // CLUSTER
+        offset = DATA + (first - 2) * CLUSTER
+        if not count or offset + count * CLUSTER > len(volume):
+            raise ValueError("empty file or insufficient room on the disposable ESP")
+        for cluster in range(first, first + count):
+            last = cluster == first + count - 1
+            struct.pack_into("<H", fat, cluster * 2, 65535 if last else cluster + 1)
+        volume[offset:offset + len(data)] = data
+        return first + count
+
+    def copy(name, first, path):
+        with path.open("rb") as source:
+            data = source.read(len(volume) - DATA - (first - 2) * CLUSTER + 1)
+        return entry(name, first, len(data)), store(first, data)
+
+    boot, cursor = copy(b"BOOTAA64EFI", 7, args.bootloader)
+    kernel, cursor = copy(b"IMAGE", cursor, args.kernel)
+    initrd, _ = copy(b"INITRD", cursor, args.initrd)
+    store(2, directory(2, 0, entry(b"BOOT", 3)))
+    store(3, directory(3, 2, boot))
+    store(4, directory(4, 0, entry(b"ENTRIES", 5)))
+    store(5, directory(5, 4, loader_entry()))
+    store(6, CONFIG)
+    root = entry(b"EFI", 2) + entry(b"LOADER", 4) + kernel + initrd
+    volume[ROOT:ROOT + len(root)] = root
+    volume[(1 + FAT_SECTORS) * SECTOR:ROOT] = fat
+    with args.output.open("xb") as output:
+        output.write(image)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("kernel", type=Path)
+    parser.add_argument("initrd", type=Path)
+    parser.add_argument("bootloader", type=Path, help="systemd-bootaa64.efi")
+    parser.add_argument("output", type=Path)
+    create(parser.parse_args())

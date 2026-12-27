@@ -1,4 +1,4 @@
-//! Direct Linux boot on Apple Silicon.
+//! Linux guests on Apple Silicon.
 
 use berth_caps::{
     Cap, CapReport, CapSet, HostFacts, Limits, Need, PlatformFacts, Rejections, Unavailability,
@@ -8,7 +8,7 @@ use berth_lower::{
     Lower, LowerInput, NativePlan, Probe, ProcessRole, ReadError, StopHints, VmmLimits, check,
     resources, slot_name,
 };
-use berth_spec::{FirmwareAbi, GuestAbi};
+use berth_spec::{FirmwareAbi, FirmwareKind, GuestAbi};
 use berth_types::{Arch, DeviceSlot, Mac, MiB, Millis, SemVer, VolumeId};
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +17,8 @@ pub struct VzLower;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VzFacts {
+    #[serde(default)]
+    efi: bool,
     min_vcpus: u16,
     max_vcpus: u16,
     #[serde(rename = "minMemoryMiB")]
@@ -25,9 +27,8 @@ pub struct VzFacts {
     max_memory: MiB,
 }
 
-fn caps() -> CapSet {
-    [
-        Cap::DirectKernel,
+fn caps(direct: bool, efi: bool) -> CapSet {
+    let mut caps: CapSet = [
         Cap::DiskSerial,
         Cap::StableMac,
         Cap::NestedOff,
@@ -35,7 +36,14 @@ fn caps() -> CapSet {
         Cap::ReadoptAfterControllerCrash,
         Cap::AcpiShutdown,
     ]
-    .into()
+    .into();
+    if direct {
+        caps.insert(Cap::DirectKernel);
+    }
+    if efi {
+        caps.extend([Cap::BootUefi, Cap::PersistentNvram]);
+    }
+    caps
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,10 +60,32 @@ pub struct VzPlan {
     memory: MiB,
     nic: Option<(DeviceSlot, Mac)>,
     disks: Vec<Disk>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    nvram: Option<VolumeId>,
 }
 
 impl VzPlan {
+    pub fn is_efi(&self) -> bool {
+        self.nvram.is_some()
+    }
+
     pub fn validate_resources(&self, resources: &[LaunchResource]) -> Result<(), ReadError> {
+        let resources = if let Some(volume) = self.nvram {
+            let Some((store, disks)) = resources.split_first() else {
+                return Err(ReadError("missing VZ EFI variable store".into()));
+            };
+            if store.slot != slot_name("nvram")
+                || store.kind != (LaunchResourceKind::Nvram { volume })
+                || self.disks.is_empty()
+            {
+                return Err(ReadError(
+                    "invalid VZ EFI variable store or boot disk".into(),
+                ));
+            }
+            disks
+        } else {
+            resources
+        };
         if self.disks.len() != resources.len() {
             return Err(ReadError("wrong number of VZ disk resources".into()));
         }
@@ -86,7 +116,17 @@ impl VzPlan {
         if let Some((_, mac)) = &self.nic {
             args.extend([Arg::Lit("--mac".into()), Arg::Lit(mac.to_string())]);
         }
-        for (index, disk) in self.disks.iter().enumerate() {
+        if self.is_efi() {
+            args.extend([
+                Arg::Lit("--efi-variable-store".into()),
+                Arg::Fd(slot_name("nvram")),
+            ]);
+        }
+        let mut disks: Vec<_> = self.disks.iter().enumerate().collect();
+        if self.is_efi() {
+            disks.sort_by_key(|(_, disk)| !disk.slot.is_root());
+        }
+        for (index, disk) in disks {
             args.extend([
                 Arg::Lit("--disk".into()),
                 Arg::Lit(disk.serial.clone()),
@@ -99,14 +139,20 @@ impl VzPlan {
 
     fn abi(&self) -> GuestAbi {
         GuestAbi {
-            machine: "vz-linux-arm64".parse().expect("valid machine type"),
+            machine: if self.is_efi() {
+                "vz-efi-arm64"
+            } else {
+                "vz-linux-arm64"
+            }
+            .parse()
+            .expect("valid machine type"),
             cpu_model: "host".into(),
             nested: false,
             memory: self.memory,
             vcpus: self.vcpus,
             firmware: FirmwareAbi {
                 code_size: 0,
-                vars_size: 0,
+                vars_size: if self.is_efi() { 128 << 10 } else { 0 },
             },
             // The framework assigns the bus addresses itself.
             pci: Vec::new(),
@@ -153,7 +199,7 @@ impl NativePlan for VzPlan {
     }
 
     fn caps(&self) -> CapSet {
-        caps()
+        caps(!self.is_efi(), self.is_efi())
     }
 }
 
@@ -192,7 +238,7 @@ impl Lower for VzLower {
     }
 
     fn declared(facts: &PlatformFacts<VzFacts>) -> CapReport {
-        let mut report = CapReport::new(caps(), facts.limits);
+        let mut report = CapReport::new(caps(true, facts.native.efi), facts.limits);
         if facts.host.arch != Arch::Aarch64 {
             report.blocked.push(Unavailability::WrongHost(
                 "vz requires Apple Silicon".into(),
@@ -219,6 +265,10 @@ impl Lower for VzLower {
                 format!("vz requires at least {} MiB", limits.min_memory),
             );
         }
+        let efi = spec.firmware == FirmwareKind::Uefi;
+        if efi && spec.disks.is_empty() {
+            errors.push("disks", Need::ConsistentSpec, "VZ EFI requires a boot disk");
+        }
         if spec.seed.is_some() {
             errors.push(
                 "cloudInit",
@@ -235,6 +285,7 @@ impl Lower for VzLower {
         }
         errors.into_result()?;
         let native = VzPlan {
+            nvram: efi.then_some(spec.nvram),
             vcpus: spec.vcpus,
             memory: spec.memory,
             nic: spec
@@ -259,7 +310,10 @@ impl Lower for VzLower {
             native,
             resources: resources(spec, &[])
                 .into_iter()
-                .filter(|r| matches!(r.kind, LaunchResourceKind::Volume { .. }))
+                .filter(|r| {
+                    matches!(r.kind, LaunchResourceKind::Volume { .. })
+                        || efi && matches!(r.kind, LaunchResourceKind::Nvram { .. })
+                })
                 .collect(),
             sidecars: vec![],
             net: None,

@@ -575,6 +575,40 @@ impl<U: UnitManager> Executor<U> {
                         .context("copying", template.display())
                 })
             }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            VolumeOp::CreateVzNvram { id, vm, pool } if self.paths().mode() == HostMode::User => {
+                let record = new_record(Some(vm), Purpose::Nvram, VolumeFormat::Raw);
+                let helper = &self.bundle().vz()?.vz;
+                const SIZE: u64 = 128 << 10;
+                self.create(&pool, &id, record, Length::Fixed(SIZE), |mut file| {
+                    let output = std::process::Command::new(helper)
+                        .arg("efi-template")
+                        .output()
+                        .context("executing", helper.display())?;
+                    if !output.status.success() {
+                        return Err(HostError::Program {
+                            program: helper.display().to_string(),
+                            detail: format!(
+                                "efi-template exited with {}: {}",
+                                output.status,
+                                String::from_utf8_lossy(&output.stderr).trim()
+                            ),
+                        });
+                    }
+                    if output.stdout.len() as u64 != SIZE {
+                        return Err(HostError::Invalid(format!(
+                            "VZ EFI variable store must contain {SIZE} bytes, got {}",
+                            output.stdout.len()
+                        )));
+                    }
+                    file.write_all(&output.stdout)
+                        .context("writing", "VZ EFI variable store")
+                })
+            }
+            VolumeOp::CreateVzNvram { .. } => Err(refuse(
+                RefusalKind::Unsupported,
+                "VZ EFI variables require an Apple Silicon macOS user instance",
+            )),
             VolumeOp::WriteSeed { id, vm, pool, iso } => {
                 if iso.len() > MAX_SEED {
                     return Err(refuse(RefusalKind::Invalid, "the seed is too large"));

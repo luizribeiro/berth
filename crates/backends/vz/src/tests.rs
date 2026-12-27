@@ -29,6 +29,61 @@ fn guest() -> ResolvedVmSpec {
 }
 
 #[test]
+fn firmware_mode_pins_the_machine_and_the_correct_variable_store() {
+    let mut probe: serde_json::Value = serde_json::from_slice(PROBE).unwrap();
+    probe["efi"] = true.into();
+    let facts = VzLower::interpret(&facts().host, &serde_json::to_vec(&probe).unwrap()).unwrap();
+    let offered = VzLower::declared(&facts).effective();
+    for cap in [Cap::BootUefi, Cap::PersistentNvram, Cap::DirectKernel] {
+        assert!(offered.contains(&cap));
+    }
+    let lower = |spec: &ResolvedVmSpec| {
+        props::audit::<VzLower>(&LowerInput {
+            spec,
+            facts: &facts,
+        })
+        .unwrap()
+    };
+    let mut spec = guest();
+    let direct = lower(&spec).unwrap();
+    assert!(!direct.native.is_efi());
+    assert!(
+        !serde_json::to_string(&direct.native)
+            .unwrap()
+            .contains("nvram")
+    );
+    assert_eq!(direct.abi.firmware.vars_size, 0);
+    spec.firmware = FirmwareKind::Uefi;
+    spec.disks.reverse();
+    let plan = lower(&spec).unwrap();
+    assert!(plan.native.is_efi());
+    assert_ne!(plan.abi.machine, direct.abi.machine);
+    assert_eq!(plan.abi.firmware.vars_size, 128 << 10);
+    assert!(!plan.native.caps().contains(&Cap::DirectKernel));
+    let args = plan.native.args();
+    assert_eq!(args[6], Arg::Lit("--efi-variable-store".into()));
+    assert_eq!(args[7], Arg::Fd(slot_name("nvram")));
+    assert_eq!(args[9], Arg::Lit("ONE".into()));
+    assert_eq!(args[11], Arg::Fd(slot_name("disk-1")));
+    assert_eq!(args[15], Arg::Fd(slot_name("disk-0")));
+    let verify = |r: &[LaunchResource]| plan.native.validate_resources(r);
+    let mut resources = plan.resources;
+    verify(&resources).unwrap();
+    assert!(verify(&resources[1..]).is_err());
+    resources.swap(0, 1);
+    assert!(verify(&resources).is_err());
+    resources.swap(0, 1);
+    resources[0].kind = LaunchResourceKind::Nvram {
+        volume: spec.disks[0].volume,
+    };
+    assert!(verify(&resources).is_err());
+    spec.disks[0].boot_order = Some(1);
+    assert!(lower(&spec).is_none());
+    spec.disks.clear();
+    assert!(lower(&spec).is_none());
+}
+
+#[test]
 fn placement_never_promises_unavailable_hardware_or_network_isolation() {
     let mut facts = facts();
     assert!(VzLower::interpret(&facts.host, b"{}").is_err());

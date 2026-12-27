@@ -1010,6 +1010,86 @@ fn one_damaged_file_stops_nothing_else() {
 }
 
 #[test]
+fn vz_variables_never_invoke_the_privileged_helper_or_linux_firmware() {
+    let request = VolumeOp::CreateVzNvram {
+        id: id(1),
+        vm: vm(1),
+        pool: pool(),
+    };
+    assert_eq!(request.creates(), Some(id(1)));
+    for mode in [HostMode::System, HostMode::User] {
+        let host = Host::new(mode);
+        let refusal = host.call(request.clone()).unwrap_err();
+        if mode == HostMode::User && cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            assert_eq!(refusal.kind, RefusalKind::Invalid);
+            assert!(refusal.message.contains("VZ needs a bundle"));
+        } else {
+            assert_eq!(refusal.kind, RefusalKind::Unsupported);
+            assert!(
+                refusal
+                    .message
+                    .contains("Apple Silicon macOS user instance")
+            );
+        }
+        assert!(!host.paths().volume(&pool(), &id(1)).exists());
+    }
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn vz_variables_are_created_once_by_the_bundled_program() {
+    let mut host = Host::new(HostMode::User);
+    let helper = host.root.path().join("vz");
+    let bundle = host.root.path().join("vz.toml");
+    std::fs::write(
+        &bundle,
+        format!("vz={helper:?}\nvmm-proxy={helper:?}\nkernel={helper:?}\ninitrd={helper:?}\n"),
+    )
+    .unwrap();
+    let program = |body: &str| {
+        std::fs::write(
+            &helper,
+            format!("#!/bin/sh\n[ \"$#:$1\" = 1:efi-template ] || exit 12\n{body}\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    program("exit 7");
+    host.executor = executor(
+        HostMode::User,
+        host.root.path(),
+        Bundle::load(&bundle).unwrap(),
+    );
+    host.ok(CoreRequest::AllocateUid { vm: vm(1) });
+    let request = VolumeOp::CreateVzNvram {
+        id: id(1),
+        vm: vm(1),
+        pool: pool(),
+    };
+    let path = host.paths().volume(&pool(), &id(1));
+    assert_eq!(host.refused(request.clone()), RefusalKind::Io);
+    program("printf short");
+    assert_eq!(host.refused(request.clone()), RefusalKind::Invalid);
+    assert!(!path.exists());
+    program("/bin/dd if=/dev/zero bs=131072 count=1");
+    host.ok(request.clone());
+    let record = crate::find_volume(host.paths(), &id(1))
+        .unwrap()
+        .unwrap()
+        .1
+        .unwrap();
+    assert_eq!(record.purpose, crate::Purpose::Nvram);
+    assert_eq!(record.vm, Some(vm(1)));
+    assert_eq!(path.metadata().unwrap().len(), 128 << 10);
+    let mut data = vec![0; 128 << 10];
+    data[4096] = 1;
+    std::fs::write(&path, &data).unwrap();
+    program("exit 8");
+    host.ok(request);
+    assert_eq!(std::fs::read(path).unwrap(), data);
+}
+
+#[test]
 fn a_file_that_is_no_volume_is_left_alone() {
     let host = Host::new(HostMode::System);
     host.define(1);

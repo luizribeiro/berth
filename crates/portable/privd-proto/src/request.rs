@@ -199,6 +199,11 @@ pub enum VolumeOp {
     Usage {
         pool: PoolId,
     },
+    CreateVzNvram {
+        id: VolumeId,
+        vm: VmId,
+        pool: PoolId,
+    },
 }
 
 impl VolumeOp {
@@ -208,6 +213,7 @@ impl VolumeOp {
             Self::CreateOverlay { id, .. }
             | Self::CreateBlank { id, .. }
             | Self::CreateNvram { id, .. }
+            | Self::CreateVzNvram { id, .. }
             | Self::WriteSeed { id, .. }
             | Self::Copy { id, .. } => Some(*id),
             Self::Attach { .. }
