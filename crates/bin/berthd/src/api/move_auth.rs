@@ -47,7 +47,7 @@ async fn permit(
     source: &Target,
     to: NodeId,
     spec: &CompleteSpec,
-    cancel: bool,
+    request: &MoveVm,
 ) -> Result<Permit, Problem> {
     if !matches!(
         call.principal()?,
@@ -58,7 +58,7 @@ async fn permit(
         let denied = Denied::new(DenyCode::NoRole, "only a person or a token can move a VM");
         return Err(call.deny(source, denied).await?);
     }
-    if cancel {
+    if request.cancel {
         return call
             .permit(source, Also::uses(&[(Privilege::VmPower, source.clone())]))
             .await;
@@ -74,6 +74,9 @@ async fn permit(
         (Privilege::VmCreate, vm.clone()),
         (Privilege::NodeTarget, Target::node(to, &nodes)),
     ];
+    if request.switch_backend.is_some() {
+        uses.push((Privilege::VmCredentials, source.clone()));
+    }
     // A move brings its own disk contents, even when the image that the VM began with is gone.
     let pools: BTreeSet<_> = spec
         .disks
@@ -103,6 +106,16 @@ async fn permit(
 }
 
 fn validate(request: &MoveVm) -> Result<(), Problem> {
+    if let Some(switch) = &request.switch_backend {
+        if request.cancel {
+            return Err(invalid("cancel cannot request a backend change"));
+        }
+        if !switch.reset_efi && !request.dry_run {
+            return Err(invalid(
+                "switchBackend.resetEfi must be confirmed. Verify that the guest has an EFI fallback loader first",
+            ));
+        }
+    }
     if request.dry_run && request.cancel {
         return Err(invalid("dryRun and cancel cannot be used together"));
     }
@@ -122,7 +135,7 @@ pub(super) async fn move_vm(
     let to = destination(&call, &request)?;
     let current = call.current().await?;
     let spec = settings::of_vm(&current)?.spec;
-    let permit = permit(&call, source, to, &spec, request.cancel).await?;
+    let permit = permit(&call, source, to, &spec, &request).await?;
     let seen = &current.metadata.resource_version;
     super::moving::run(&call, &permit, to, request, seen, &approved).await
 }
@@ -278,6 +291,6 @@ pub(super) async fn authorize_move(
     if request.cancel || !matches || destination(&original, &request)? != call.me() {
         return Err(VerifyError::WrongTarget.into());
     }
-    permit(&original, &target_of(&record), call.me(), spec, false).await?;
+    permit(&original, &target_of(&record), call.me(), spec, &request).await?;
     Ok(request)
 }

@@ -54,6 +54,8 @@ crate::keyed_enum!(
         ImportQcow2 => "storage.import-qcow2",
         /// Export a named image in its original format.
         Export => "storage.export",
+        /// Create an independent raw disk from an admitted image.
+        Materialize => "storage.materialize",
     }
 );
 

@@ -313,6 +313,9 @@ pub struct SwitchBackend {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MoveVm {
     pub to: crate::NodeRef,
+    /// Request a fresh hardware pin at the destination. Omit to preserve firmware and the exact ABI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch_backend: Option<SwitchBackend>,
     #[serde(default)]
     pub dry_run: bool,
     #[serde(default)]
@@ -322,6 +325,9 @@ pub struct MoveVm {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MoveReply {
+    /// A dry run could not ask the destination, so its compatibility remains unknown.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unavailable: bool,
     pub vm: VmId,
     pub from: NodeId,
     pub to: NodeId,

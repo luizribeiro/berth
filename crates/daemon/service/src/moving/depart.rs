@@ -45,7 +45,13 @@ pub struct Outgoing {
 
 #[async_trait]
 pub trait Source: Send + Sync {
-    async fn inspect(&self, permit: &Permit, to: NodeId, seen: &str) -> Result<Outgoing, Problem>;
+    async fn inspect(
+        &self,
+        permit: &Permit,
+        to: NodeId,
+        seen: &str,
+        switch_backend: Option<berth_api::SwitchBackend>,
+    ) -> Result<Outgoing, Problem>;
     async fn block(&self, plan: Move, seen: &str) -> Result<(), Problem>;
     async fn copied(&self, operation: OperationId, content: Blake3) -> Result<(), Problem>;
     async fn surrender(&self, plan: Move, ready: Signed<Ready>) -> Result<(), Problem>;

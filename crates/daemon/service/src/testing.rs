@@ -108,6 +108,10 @@ impl TestFleet {
     }
 
     pub(crate) fn with_node(me: NodeIdentity, clock: Arc<dyn Clock>) -> Arc<Self> {
+        Self::with_node_arch(me, clock, Arch::X86_64)
+    }
+
+    pub fn with_node_arch(me: NodeIdentity, clock: Arc<dyn Clock>, arch: Arch) -> Arc<Self> {
         let now = clock.now();
         let authority = key(AUTHORITY);
         let genesis = Genesis {
@@ -115,7 +119,10 @@ impl TestFleet {
             created: now,
             authority: authority.public(),
             assurance: Assurance::Software,
-            home: record(&me.name, &*me.signer, me.transport_key, now),
+            home: NodeRecord {
+                arch,
+                ..record(&me.name, &*me.signer, me.transport_key, now)
+            },
         };
         let genesis = Signed::sign(&genesis, &authority).expect("a genesis can be signed");
         let chain = ChainStore::new(genesis).expect("the genesis is valid");

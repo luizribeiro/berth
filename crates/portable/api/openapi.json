@@ -1297,7 +1297,8 @@
           "stop.cause.guest",
           "stop.cause.panic",
           "boot.cloud-init",
-          "net.forward"
+          "net.forward",
+          "disk.materialize"
         ],
         "type": "string"
       },
@@ -3855,6 +3856,10 @@
           "to": {
             "$ref": "#/components/schemas/NodeId"
           },
+          "unavailable": {
+            "description": "A dry run could not ask the destination, so its compatibility remains unknown.",
+            "type": "boolean"
+          },
           "vm": {
             "$ref": "#/components/schemas/VmId"
           }
@@ -3879,6 +3884,17 @@
           "dryRun": {
             "default": false,
             "type": "boolean"
+          },
+          "switchBackend": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SwitchBackend"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Request a fresh hardware pin at the destination. Omit to preserve firmware and the exact ABI."
           },
           "to": {
             "$ref": "#/components/schemas/NodeRef"
@@ -7213,7 +7229,8 @@
           "storage.overlay",
           "storage.import-raw",
           "storage.import-qcow2",
-          "storage.export"
+          "storage.export",
+          "storage.materialize"
         ],
         "type": "string"
       },
@@ -15586,6 +15603,7 @@
         "x-berth-runs-on": "host",
         "x-berth-target": "vm",
         "x-berth-uses": [
+          "vm.credentials",
           "vm.power",
           "vm.create",
           "node.target",

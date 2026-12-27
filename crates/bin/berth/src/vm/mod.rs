@@ -1,4 +1,5 @@
 mod archive;
+mod compatibility;
 mod connect;
 mod console;
 mod copy;
@@ -48,6 +49,11 @@ pub enum Command {
     },
     /// Show one VM.
     Show(Which),
+    /// Check backend switches and stopped moves with live dry runs.
+    ///
+    /// No VM state changes. Unknown results, including denied or unreachable checks,
+    /// return a nonzero exit status. Portable moves and switches require fresh EFI variables.
+    Compatibility(Which),
     /// Change a VM. Some changes apply when it restarts.
     Set(Box<set::Set>),
     /// Start a VM.
@@ -126,6 +132,12 @@ pub enum Command {
         /// The name or id of the destination node.
         #[arg(long)]
         to: NodeRef,
+        /// Reconfigure a portable guest for this backend at the destination.
+        #[arg(long, conflicts_with = "cancel")]
+        backend: Option<berth_caps::BackendId>,
+        /// Replace EFI variables, including boot entries. Requires a working EFI fallback loader.
+        #[arg(long, requires = "backend", conflicts_with = "dry_run")]
+        reset_efi: bool,
         /// Show what prevents the move without reserving resources.
         #[arg(long, conflicts_with = "cancel")]
         dry_run: bool,
@@ -253,6 +265,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             output::list(&list, app.format())
         }
         Command::Show(which) => print(app, &which.get(&app.client().await?).await?),
+        Command::Compatibility(which) => compatibility::run(app, which).await,
         Command::Set(options) => set::set(app, *options).await,
         Command::Start { which, no_wait } => {
             power(
@@ -300,14 +313,23 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
         Command::Move {
             which,
             to,
+            backend,
+            reset_efi,
             dry_run,
             cancel,
         } => {
+            if backend.is_some() && !dry_run && !reset_efi {
+                return Err(crate::exit::usage(
+                    "use --dry-run to check the move, then --reset-efi to confirm replacing EFI variables and boot entries",
+                ));
+            }
+            let switch_backend = backend.map(|to| berth_api::SwitchBackend { to, reset_efi });
             move_vm(
                 app,
                 which,
                 MoveVm {
                     to,
+                    switch_backend,
                     dry_run,
                     cancel,
                 },
@@ -367,6 +389,8 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
     }
 }
 
+const EFI_WARNING: &str = "Switching with --reset-efi replaces EFI variables and boot entries. Verify the guest has a fallback bootloader at EFI/BOOT/BOOTAA64.EFI.";
+
 async fn switch_backend(
     app: &App,
     which: Which,
@@ -419,9 +443,7 @@ async fn switch_backend(
         );
     }
     if dry_run && applied.changed {
-        output::note(
-            "Switching with --reset-efi replaces EFI variables and boot entries. Verify the guest has a fallback bootloader at EFI/BOOT/BOOTAA64.EFI.",
-        );
+        output::note(EFI_WARNING);
     }
     if app.is_json() {
         return output::json(&applied);
@@ -446,6 +468,7 @@ async fn move_vm(app: &App, which: Which, request: MoveVm) -> anyhow::Result<()>
         None => client,
     };
     let (dry_run, cancel) = (request.dry_run, request.cancel);
+    let switching = request.switch_backend.is_some();
     let reply = client
         .move_vm(which.path(), query, request)
         .await
@@ -455,10 +478,15 @@ async fn move_vm(app: &App, which: Which, request: MoveVm) -> anyhow::Result<()>
             }
         })?;
     let blocked = !reply.blockers.is_empty();
+    if dry_run && switching {
+        output::note(EFI_WARNING);
+    }
     if app.is_json() {
         output::json(&reply)?;
     } else {
-        let state = if blocked {
+        let state = if reply.unavailable {
+            "unknown"
+        } else if blocked {
             "blocked"
         } else if dry_run {
             "ready to move"
@@ -477,7 +505,7 @@ async fn move_vm(app: &App, which: Which, request: MoveVm) -> anyhow::Result<()>
             output::line(format!("  {reason}"))?;
         }
     }
-    if blocked {
+    if reply.unavailable || blocked {
         return Err(crate::exit::failed());
     }
     if !dry_run && !cancel && !reply.complete {

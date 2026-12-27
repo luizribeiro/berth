@@ -13,8 +13,13 @@ use crate::{
     cases::Case,
 };
 
-/// Nothing in a VM needs these. Only an owner who insists on them asks.
-const NEVER_NEEDED: [Cap; 3] = [Cap::DirectKernel, Cap::CpuWeight, Cap::GuestPanicEvent];
+/// These can be requested at placement without being part of the resolved virtual hardware.
+const NEVER_NEEDED: [Cap; 4] = [
+    Cap::DirectKernel,
+    Cap::CpuWeight,
+    Cap::GuestPanicEvent,
+    Cap::DiskMaterialize,
+];
 
 pub fn is_proven_or_refused<B: Bench>(cap: Cap, cases: &[Case]) -> anyhow::Result<Completion> {
     let offer = offer::<B>()?;

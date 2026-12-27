@@ -163,6 +163,11 @@ async fn receive(call: &Call, from: NodeId, wire: &mut Wire, offer: Offer) -> Re
     let head = approved.head();
     let spec = target.spec(&definition)?;
     let request = authorize_move(call, &evidence, &plan.source, &spec).await?;
+    if request.switch_backend != plan.switch_backend {
+        return Err(invalid(
+            "the backend transition differs from the signed move request",
+        ));
+    }
     if request.cancel {
         return Err(invalid("a cancellation cannot reserve a destination"));
     }
@@ -246,6 +251,7 @@ pub(super) async fn run(
     let source = vms.source()?;
     let from = call.me();
     let mut reply = MoveReply {
+        unavailable: false,
         vm,
         from,
         to,
@@ -257,6 +263,7 @@ pub(super) async fn run(
         if !request.cancel
             && !request.dry_run
             && let Some((plan, Phase::Active { .. })) = current
+            && plan.switch_backend == request.switch_backend
         {
             reply.complete = true;
             reply.from = plan.from;
@@ -294,8 +301,15 @@ pub(super) async fn run(
     let _guard = transfers.outgoing.try_lock().map_err(|_| busy())?;
     let mut cancellations = transfers.stop.subscribe();
     let head = approved.head();
-    let outgoing = source.inspect(permit, to, seen).await?;
+    let outgoing = source
+        .inspect(permit, to, seen, request.switch_backend.clone())
+        .await?;
     let plan = outgoing.plan;
+    if plan.switch_backend != request.switch_backend {
+        return Err(conflict(
+            "retry with the same backend transition as the pending move",
+        ));
+    }
     let operation = plan.operation;
     reply.blockers = outgoing.blockers;
     let Some(definition) = outgoing.definition else {
@@ -315,6 +329,7 @@ pub(super) async fn run(
     let mut wire = match connect(deps, to).await {
         Ok(wire) => wire,
         Err(problem) if request.dry_run => {
+            reply.unavailable = true;
             reply.blockers.push(problem.detail);
             return Ok(reply);
         }

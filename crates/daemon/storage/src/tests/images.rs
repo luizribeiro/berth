@@ -1092,3 +1092,43 @@ async fn a_permit_for_another_operation_is_refused() {
     let unknown = node.service.image_target(&image).await;
     assert_eq!(unknown.unwrap_err().code, ProblemCode::NotFound);
 }
+
+#[tokio::test]
+async fn expansion_creates_only_an_unnamed_verified_cache_entry() {
+    let node = Fixture::new().await;
+    let pool = Name::default_storage();
+    let mut image = qcow2(1);
+    qcow2::put(&mut image, 24, &512u64.to_be_bytes());
+    node.import("arm", &image).await.unwrap();
+    let pin = Sha256::of(&image);
+    let raw = Sha256::of(&[0; 512]);
+    let (first, second) = tokio::join!(
+        node.service.raw_image(pin, &pool),
+        node.service.raw_image(pin, &pool)
+    );
+    assert_eq!(first.unwrap(), raw);
+    assert_eq!(second.unwrap(), raw);
+    assert_eq!(node.service.raw_image(raw, &pool).await.unwrap(), raw);
+    let cached = node.service.0.content(&raw).await.unwrap().unwrap();
+    assert_eq!(cached.virtual_size, 512);
+    assert_eq!(cached.format, ImageFormat::Raw);
+    assert_eq!((node.files("images"), node.files("staging")), (4, 0));
+    assert_eq!(node.service.0.image_rows().await.unwrap().len(), 1);
+    assert!(node.service.0.open_content(&raw, None).await.is_err());
+}
+
+#[tokio::test]
+async fn invalid_cluster_tables_never_publish_a_partial_raw_image() {
+    let node = Fixture::new().await;
+    let mut image = qcow2(1);
+    qcow2::put(&mut image, 24, &512u64.to_be_bytes());
+    qcow2::put(&mut image, 3 << 16, &(5u64 << 16).to_be_bytes());
+    node.import("bad", &image).await.unwrap();
+    let problem = node
+        .service
+        .raw_image(Sha256::of(&image), &Name::default_storage())
+        .await
+        .unwrap_err();
+    assert_eq!(problem.code, ProblemCode::Unprocessable);
+    assert_eq!((node.files("images"), node.files("staging")), (2, 0));
+}

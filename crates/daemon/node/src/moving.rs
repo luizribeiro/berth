@@ -237,11 +237,34 @@ impl Incoming {
             vm: self.row.id,
             disks,
             nvram: definition.nvram,
+            fresh_efi_for: None,
         })
     }
 
-    async fn stage(&self, node: &Node, ready: Option<Signed<Ready>>) -> Result<Stage, Problem> {
-        let volumes = self.volumes()?;
+    fn check_pin(&self, node: &Node) -> Result<(), Problem> {
+        let row = &self.row;
+        let abi = row.definition.abi.as_ref();
+        let checked = node.check_hardware(row.id, &row.name, &row.definition, abi)?;
+        if Some(&checked) != abi {
+            return Err(Problem::new(
+                ProblemCode::AbiChanged,
+                "the staged launch would change the guest hardware",
+            ));
+        }
+        Ok(())
+    }
+
+    async fn stage(
+        &self,
+        node: &Node,
+        ready: Option<Signed<Ready>>,
+        fresh_efi_for: Option<berth_caps::BackendId>,
+    ) -> Result<Stage, Problem> {
+        let mut volumes = self.volumes()?;
+        if fresh_efi_for.is_some() {
+            self.check_pin(node)?;
+            volumes.fresh_efi_for = fresh_efi_for;
+        }
         if ready.is_none() {
             let vm = volumes.vm;
             ask(&node.deps, CoreRequest::AllocateUid { vm }).await?;
@@ -442,6 +465,10 @@ impl Node {
             };
             problems.push(Problem::not_implemented(action));
         }
+        if let Some(switch) = &plan.switch_backend {
+            super::switch::portable_efi(row.spec())?;
+            super::switch::retarget(&mut row.definition, switch.to.clone())?;
+        }
         let mut placement = row.spec().placement.clone();
         if !matches!(placement.target, PlacementTarget::Pool(_)) {
             placement.target = PlacementTarget::Node(target.name.clone());
@@ -483,7 +510,7 @@ impl Node {
         if let Err(problem) = incoming.fit(self, self.state().ledger.clone(), &part) {
             problems.push(problem);
         }
-        let row = &incoming.row;
+        let row = &mut incoming.row;
         let abi = row.definition.abi.as_ref();
         match self.check_hardware(row.id, &row.name, &row.definition, abi) {
             Err(_)
@@ -505,6 +532,7 @@ impl Node {
                 ));
             }
             Err(problem) => problems.push(problem),
+            Ok(pin) if plan.switch_backend.is_some() => row.definition.abi = Some(pin),
             Ok(pin) if Some(&pin) != abi => problems.push(Problem::new(
                 ProblemCode::AbiChanged,
                 "the destination would change the virtual hardware of this VM",
@@ -536,6 +564,7 @@ impl Destination for Handle {
     async fn reserve(&self, plan: Move, definition: Value) -> Result<Stage, Problem> {
         let fingerprint = digest(&definition);
         let operation = plan.operation;
+        let fresh_efi_for = plan.switch_backend.as_ref().map(|switch| switch.to.clone());
         let previous = self
             .deps
             .store
@@ -559,7 +588,7 @@ impl Destination for Handle {
             if known != plan {
                 return Err(StoreError::Stale.into());
             }
-            return saved.stage(self, ready).await;
+            return saved.stage(self, ready, fresh_efi_for).await;
         }
         let project = own_record(self.deps.late.fleet()?.roster().as_ref(), &plan.source)?.project;
         hear_of_project(&self.deps, &project.name).await?;
@@ -588,7 +617,7 @@ impl Destination for Handle {
                 Ok(incoming)
             })
             .await?;
-        incoming.stage(self, None).await
+        incoming.stage(self, None, fresh_efi_for).await
     }
 
     async fn verified(
@@ -598,12 +627,16 @@ impl Destination for Handle {
     ) -> Result<Signed<Ready>, Problem> {
         let node = self.deps.node.clone();
         let roster = self.deps.late.fleet()?.roster();
+        let local = self.0.clone();
         let ready = self
             .deps
             .store
             .write(move |tx| {
                 let (plan, _) = lookup(tx, operation)?.ok_or(StoreError::Missing)?;
                 let incoming = Incoming::load(tx, &plan)?;
+                if plan.switch_backend.is_some() {
+                    incoming.check_pin(&local)?;
+                }
                 let row = &incoming.row;
                 let hash = recorded_hash(&row.digest_key, row.spec());
                 let moves = Moves {

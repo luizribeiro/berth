@@ -204,6 +204,14 @@ pub enum VolumeOp {
         vm: VmId,
         pool: PoolId,
     },
+    /// An independent disk from an admitted raw image, with zeroes up to the requested size.
+    Materialize {
+        id: VolumeId,
+        vm: VmId,
+        pool: PoolId,
+        base: Sha256,
+        size: GiB,
+    },
 }
 
 impl VolumeOp {
@@ -214,6 +222,7 @@ impl VolumeOp {
             | Self::CreateBlank { id, .. }
             | Self::CreateNvram { id, .. }
             | Self::CreateVzNvram { id, .. }
+            | Self::Materialize { id, .. }
             | Self::WriteSeed { id, .. }
             | Self::Copy { id, .. } => Some(*id),
             Self::Attach { .. }

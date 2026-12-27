@@ -45,6 +45,7 @@ fn volume_ops(world: &World) -> Vec<&'static str> {
     });
     ops.filter_map(|op| match op {
         VolumeOp::CreateOverlay { .. } => Some("overlay"),
+        VolumeOp::Materialize { .. } => Some("materialize"),
         VolumeOp::CreateBlank { vm: Some(_), .. } => Some("blank"),
         VolumeOp::CreateNvram { .. } => Some("nvram"),
         VolumeOp::CreateVzNvram { .. } => Some("vz-nvram"),
@@ -56,6 +57,44 @@ fn volume_ops(world: &World) -> Vec<&'static str> {
         _ => None,
     })
     .collect()
+}
+
+#[tokio::test]
+#[cfg(target_os = "linux")]
+async fn a_portable_image_is_only_needed_when_its_disk_is_created() {
+    let world = World::arm64();
+    world.host.lack([berth_caps::Cap::DiskOverlay]);
+    let node = world.boot().await;
+    let digest = world.storage.add_raw_image("arm");
+    let image = format!("sha256:{digest}");
+    let spec = json!({
+        "placement": {"profile":"arm64-linux-v1"},
+        "disks": {"root":{"source":{"image":image}}},
+    });
+    let vm = id(&node.create("portable", spec).await);
+    assert_eq!(volume_ops(&world), ["nvram", "materialize"]);
+    let disk = &node.definition(vm).await["disks"]["root"];
+    assert_eq!(disk["size"], 1);
+    assert!(disk["base"].is_null());
+    assert_eq!(disk["made"], "forTheVm");
+    let volume = node.volumes(vm).await[&name("root")];
+    let changed = world.storage.add_raw_image("different");
+    let patch = json!({"disks":{"root":{"source":{"image":format!("sha256:{changed}")}}}});
+    let problem = node
+        .patch(vm, patch, WriteOptions::default())
+        .await
+        .unwrap_err();
+    assert!(
+        problem
+            .fields
+            .iter()
+            .any(|field| field.path == "disks.root.source")
+    );
+    world.storage.forget_images();
+    node.power(vm, PowerVerb::Start).await;
+    node.power(vm, PowerVerb::Stop).await;
+    assert_eq!(node.volumes(vm).await[&name("root")], volume);
+    assert_eq!(volume_ops(&world), ["nvram", "materialize"]);
 }
 
 #[tokio::test]

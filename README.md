@@ -366,6 +366,15 @@ on filesystem health, permissions and free space. On Linux, volume copies try a
 reflink first and fall back to copying data. A pool can create a qcow2 overlay
 even when a particular VM backend cannot attach it. Check `berth node show` too.
 
+For a VM with `placement.profile = "arm64-linux-v1"`, an image-backed disk
+starts as an independent raw copy. This requires `disk.materialize` on the node
+and `storage.materialize` on the pool. Use raw or a clean standalone qcow2 v3
+image with standard L2 entries. Expansion supports DEFLATE and Zstandard
+compression and requires temporary space for two raw copies of the virtual
+disk. The node's image size limit also applies to the raw bytes. The finished
+disk can run independently. Berth retains the source image while the VM's
+specification references it.
+
 ## On a machine of its own
 
 The appliance is an image for a disk: a whole operating system that does nothing but
@@ -409,6 +418,7 @@ runs `berth login -` too.
 
 ```sh
 berth node list
+berth node capabilities
 berth vm create web --image debian-13                # wherever it fits best
 berth vm create db --image debian-13 --on attic      # on this node
 berth vm list
@@ -421,6 +431,15 @@ and allow another compatible backend. The same settings in a manifest are
 With `--dry-run`, the plan shows which backend each eligible node would use.
 A node checks its capabilities again at creation. An existing VM keeps its
 backend when preferences change.
+
+The fleet roster records the host architecture at join time. Signed updates carry the
+current OS and architecture, free capacity, and the features and limits of each configured
+backend. `berth node capabilities` shows a column for each node and backend. Read
+`guest arch` to find which guests it accepts. A question mark means the node is offline,
+the offer is blocked or stale, or the information is missing. A missing feature in an
+otherwise readable offer counts as unavailable. Use `berth node show attic` for reasons,
+`berth node capabilities -o json` for the original offers, and `berth storage capabilities`
+for pool operations. Run a VM dry run to check combinations, permission and capacity.
 
 Nodes and laptops that cannot reach each other meet at a relay, which sees who
 talks to whom and nothing of what they say. One of your nodes runs it, on an

@@ -271,6 +271,10 @@ impl StorageService for Handle {
         self.0.ensure_image(image, pin, storage, sources).await
     }
 
+    async fn raw_image(&self, digest: Sha256, storage: &Name) -> Result<Sha256, Problem> {
+        self.0.raw_image(digest, storage).await
+    }
+
     async fn open_content(
         &self,
         permit: &Permit,

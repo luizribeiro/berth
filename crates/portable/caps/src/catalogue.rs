@@ -167,6 +167,9 @@ caps! {
         lacks "cannot attach a cloud-init seed", instead Some("choose a backend with boot.cloud-init or omit cloudInit");
     PortForward => "net.forward" [], "The host can forward ports to the guest.",
         lacks "cannot forward ports to the guest", instead Some("choose a backend with net.forward or remove the forwards");
+    DiskMaterialize => "disk.materialize" [], "The node can make an independent raw disk from a verified image.",
+        lacks "cannot make an independent disk from an image",
+        instead Some("choose a node with disk.materialize or attach an existing raw volume");
 }
 
 #[cfg(test)]

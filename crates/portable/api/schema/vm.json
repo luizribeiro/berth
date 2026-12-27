@@ -228,7 +228,8 @@
         "stop.cause.guest",
         "stop.cause.panic",
         "boot.cloud-init",
-        "net.forward"
+        "net.forward",
+        "disk.materialize"
       ]
     },
     "Ceilings": {

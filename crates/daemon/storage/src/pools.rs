@@ -107,9 +107,11 @@ impl Storage {
         match self.ask(VolumeOp::Usage { pool }).await {
             Ok(HostReply::Volume(VolumeReply::Usage { total, used, free })) => {
                 (status.total, status.used, status.free) = (total, used, free);
-                use StorageCapability::{Copy, Export, Grow, ImportQcow2, ImportRaw, Overlay, Raw};
+                use StorageCapability::{
+                    Copy, Export, Grow, ImportQcow2, ImportRaw, Materialize, Overlay, Raw,
+                };
                 status.capabilities = [Raw, Copy, Grow, Export].into();
-                let images = [Overlay, ImportRaw, ImportQcow2];
+                let images = [Overlay, ImportRaw, ImportQcow2, Materialize];
                 match self.inspector.check_available() {
                     Ok(()) => status.capabilities.extend(images),
                     Err(problem) => {
