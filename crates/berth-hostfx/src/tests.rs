@@ -1875,6 +1875,31 @@ fn a_move_survives_a_reboot_and_replaying_the_launch_file() {
 }
 
 #[test]
+fn a_return_cannot_boot_the_departed_copy() {
+    let host = Host::new(HostMode::System);
+    host.define(1);
+    host.ok(CoreRequest::Apply {
+        launch: host.launch(1, 1),
+        autostart: Some(Autostart { order: 1 }),
+    });
+    let vm = vm(1);
+    let operation = OperationId::new(UnixMillis(1), [1; 10]);
+    let retire = |operation| CoreRequest::RetireMove { vm, operation };
+    assert_eq!(host.refused(retire(operation)), RefusalKind::Busy);
+    host.ok(CoreRequest::BlockMove { vm, operation });
+    let other = OperationId::new(UnixMillis(2), [2; 10]);
+    assert_eq!(host.refused(retire(other)), RefusalKind::Busy);
+    assert!(host.paths().current(&vm).exists());
+    host.ok(retire(operation));
+    host.ok(retire(operation));
+    assert!(!host.paths().autostart_file(&vm).exists());
+    assert!(host.paths().current(&vm).symlink_metadata().is_err());
+    assert!(crate::lock_for_start(host.paths(), &vm).is_err());
+    host.ok(CoreRequest::ReleaseMove { vm, operation });
+    assert!(host.paths().current(&vm).symlink_metadata().is_err());
+}
+
+#[test]
 fn a_waiting_start_checks_the_move_after_taking_the_lock() {
     let host = Host::new(HostMode::System);
     host.define(1);

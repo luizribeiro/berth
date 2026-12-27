@@ -150,6 +150,10 @@ impl<U: UnitManager> Executor<U> {
                 self.block_move(&vm, operation)?;
                 Ok(HostReply::Done)
             }
+            CoreRequest::RetireMove { vm, operation } => {
+                self.retire_move(&vm, operation)?;
+                Ok(HostReply::Done)
+            }
             CoreRequest::ReleaseMove { vm, operation } => {
                 self.release_move(&vm, operation)?;
                 Ok(HostReply::Done)

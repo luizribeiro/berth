@@ -102,6 +102,7 @@ fn name(request: &HostRequest) -> &'static str {
             CoreRequest::ConsoleLog { .. } => "console log",
             CoreRequest::Archive { .. } => "archive",
             CoreRequest::BlockMove { .. } => "block move",
+            CoreRequest::RetireMove { .. } => "retire move",
             CoreRequest::ReleaseMove { .. } => "release move",
         },
         HostRequest::Storage(request) => match request {
@@ -127,7 +128,7 @@ fn name(request: &HostRequest) -> &'static str {
     }
 }
 
-const REQUESTS: usize = 36;
+const REQUESTS: usize = 37;
 
 fn requests() -> Vec<HostRequest> {
     let (vm, id, size) = (vm(), volume(2), GiB(9));
@@ -171,6 +172,7 @@ fn requests() -> Vec<HostRequest> {
             },
         },
         CoreRequest::BlockMove { vm, operation },
+        CoreRequest::RetireMove { vm, operation },
         CoreRequest::ReleaseMove { vm, operation },
     ];
     let storage = [

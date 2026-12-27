@@ -40,6 +40,7 @@ fn requests() -> Vec<HostRequest> {
         }
         .into(),
         CoreRequest::BlockMove { vm, operation }.into(),
+        CoreRequest::RetireMove { vm, operation }.into(),
         CoreRequest::ReleaseMove { vm, operation }.into(),
         StorageRequest::PutPool {
             pool: pool.clone(),

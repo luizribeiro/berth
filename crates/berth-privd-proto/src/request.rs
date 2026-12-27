@@ -86,6 +86,11 @@ pub enum CoreRequest {
         vm: VmId,
         operation: OperationId,
     },
+    /// A return must never boot from the old disks.
+    RetireMove {
+        vm: VmId,
+        operation: OperationId,
+    },
     /// Cancellation or a return can release only the block of that departure.
     ReleaseMove {
         vm: VmId,

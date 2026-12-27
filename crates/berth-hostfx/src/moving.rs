@@ -72,6 +72,22 @@ impl<U: UnitManager> Executor<U> {
         Ok(())
     }
 
+    /// A return reuses the VM account, but brings a new set of volumes. The fence
+    /// must outlive both the outgoing launch and the last boot-time start request.
+    pub fn retire_move(&self, vm: &VmId, operation: OperationId) -> Result<(), HostRefusal> {
+        let paths = self.paths();
+        let _lock = accounts::lock_vm(paths, vm)?;
+        if pending(paths, vm)? != Some(operation) {
+            return Err(HostError::Busy(format!("wrong move for VM {vm}")).into());
+        }
+        files::remove_file(&paths.autostart_file(vm))?;
+        files::remove_file(&paths.current(vm))?;
+        files::sync_dir(&paths.vm_state(vm))?;
+        files::remove_tree(&paths.generations(vm))?;
+        files::sync_dir(&paths.vm_state(vm))?;
+        Ok(())
+    }
+
     /// Only after the node has durably cancelled the move or accepted a return.
     pub fn release_move(&self, vm: &VmId, operation: OperationId) -> Result<(), HostRefusal> {
         let paths = self.paths();

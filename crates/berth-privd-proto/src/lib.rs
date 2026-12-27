@@ -26,4 +26,4 @@ pub use request::{
 /// number, and berthd and berth-privd work together only if they have the same one. The hello, its
 /// answer and a refusal keep their form for ever: two versions could not even say what is wrong
 /// without them.
-pub const PROTO: u16 = 4;
+pub const PROTO: u16 = 5;

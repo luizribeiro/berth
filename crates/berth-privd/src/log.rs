@@ -97,6 +97,9 @@ fn describe_core(request: &CoreRequest) -> String {
         CoreRequest::BlockMove { vm, operation } => {
             format!("block-move vm={vm} operation={operation}")
         }
+        CoreRequest::RetireMove { vm, operation } => {
+            format!("retire-move vm={vm} operation={operation}")
+        }
         CoreRequest::ReleaseMove { vm, operation } => {
             format!("release-move vm={vm} operation={operation}")
         }
