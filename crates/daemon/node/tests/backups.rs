@@ -20,7 +20,7 @@ use berth_api::{
 use berth_auth::{Permit, Privilege, Target};
 use berth_backup_core::BackedUpVm;
 use berth_host::HostEffects as _;
-use berth_privd_proto::{CoreRequest, HostRequest, PoolId, UnitVerb};
+use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, PoolId, RefusalKind, UnitVerb};
 use berth_service::{PowerOptions, PowerVerb, WriteOptions};
 use berth_spec::{DiskSource, VmPhase};
 use berth_types::{BackupId, BackupRoot, Bytes64, GiB, HowTaken, Labels, Name, VmId, VolumeId};
@@ -567,6 +567,55 @@ fn a_restore_over_a_vm_keeps_what_was_there() {
         }
         contents.sort_unstable();
         assert_eq!(contents, [50, 51]);
+        node.power(vm, PowerVerb::Start).await;
+    });
+}
+
+#[test]
+fn restoring_over_a_vm_rolls_back_only_before_publication() {
+    let world = world();
+    berthd(async {
+        let node = world.boot().await;
+        let vm = a_vm(&world, &node).await;
+        node.power(vm, PowerVerb::Stop).await;
+        let nvram = async || {
+            node.definition(vm).await["nvram"]
+                .as_str()
+                .unwrap()
+                .parse::<VolumeId>()
+                .unwrap()
+        };
+        let original = nvram().await;
+        disk(&world, original).write_all_at(&[7], 0).unwrap();
+        let backup = back_up(&node, vm).await;
+        mark(&world, &node, vm, 50).await;
+        disk(&world, original).write_all_at(&[9], 0).unwrap();
+        let before = node.definition(vm).await;
+        world.host.fake.refuse_next(
+            |req| matches!(req, HostRequest::Core(CoreRequest::Apply { .. })),
+            HostRefusal::new(RefusalKind::NoSpace, "no space"),
+        );
+        let refused = restore_over(&node, vm, backup).await.unwrap();
+        assert!(node.finished(&refused).await.error.is_some());
+        assert_eq!(node.definition(vm).await, before);
+        assert_eq!(marks(&world, &node, vm).await, [50, 51]);
+        assert_eq!(byte(&world, original, 0), 9);
+        assert!(kept(&node).await.is_empty());
+
+        world.host.fail_after_publish.store(true, Ordering::Relaxed);
+        let restored = restore_over(&node, vm, backup).await.unwrap();
+        assert_eq!(node.finished(&restored).await.error, None);
+        assert_eq!(marks(&world, &node, vm).await, [1, 2]);
+        let new = nvram().await;
+        assert_ne!(new, original);
+        assert_eq!(byte(&world, new, 0), 7);
+        let mut previous = kept(&node)
+            .await
+            .into_iter()
+            .map(|(_, volume)| byte(&world, volume, 0))
+            .collect::<Vec<_>>();
+        previous.sort_unstable();
+        assert_eq!(previous, [50, 51]);
         node.power(vm, PowerVerb::Start).await;
     });
 }
