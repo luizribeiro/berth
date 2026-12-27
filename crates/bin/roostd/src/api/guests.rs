@@ -1,6 +1,6 @@
 //! What a guest asks about itself.
 
-use roost_api::{NoBody, NoPath, NoQuery, Operation, Problem, Quota, SelfInfo, SelfMetadata, ops};
+use roost_api::{NoBody, NoPath, NoQuery, Problem, ops};
 use roost_auth::{Permit, Target};
 use roost_types::{Name, VmRef};
 
@@ -10,11 +10,26 @@ use super::{
 };
 
 pub fn add(routes: &mut Routes) {
-    routes.add(&ops::SELF_GET, get);
-    routes.add(&ops::SELF_METADATA, metadata);
-    routes.add(&ops::SELF_QUOTA, quota);
-    routes.add(&ops::SELF_READY, ready);
-    routes.add(&ops::SELF_DELETE, delete);
+    macro_rules! guest {
+        ($op:ident, $method:ident) => {
+            routes.add(
+                &ops::$op,
+                |call, _: NoPath, _: NoQuery, _: NoBody| async move {
+                    let permit = call.permit_self().await?;
+                    call.deps().late.workload()?.$method(&permit).await
+                },
+            );
+        };
+    }
+    guest!(SELF_GET, self_info);
+    guest!(SELF_METADATA, metadata);
+    guest!(SELF_QUOTA, quota);
+    guest!(SELF_DELETE, delete_self);
+    routes.add(&ops::SELF_READY, |call, _, _, _| async move {
+        let permit = call.permit_self().await?;
+        call.deps().late.workload()?.ready(&permit).await?;
+        Ok(NoBody)
+    });
 }
 
 impl Call {
@@ -27,30 +42,4 @@ impl Call {
         let target = Target::workload(who.vm, who.node, Some(who.incarnation), vm.temporary);
         self.permit(&target, Also::NOTHING).await
     }
-}
-
-async fn get(call: Call, _: NoPath, _: NoQuery, _: NoBody) -> Result<SelfInfo, Problem> {
-    let permit = call.permit_self().await?;
-    call.deps().late.workload()?.self_info(&permit).await
-}
-
-async fn metadata(call: Call, _: NoPath, _: NoQuery, _: NoBody) -> Result<SelfMetadata, Problem> {
-    let permit = call.permit_self().await?;
-    call.deps().late.workload()?.metadata(&permit).await
-}
-
-async fn quota(call: Call, _: NoPath, _: NoQuery, _: NoBody) -> Result<Quota, Problem> {
-    let permit = call.permit_self().await?;
-    call.deps().late.workload()?.quota(&permit).await
-}
-
-async fn ready(call: Call, _: NoPath, _: NoQuery, _: NoBody) -> Result<NoBody, Problem> {
-    let permit = call.permit_self().await?;
-    call.deps().late.workload()?.ready(&permit).await?;
-    Ok(NoBody)
-}
-
-async fn delete(call: Call, _: NoPath, _: NoQuery, _: NoBody) -> Result<Operation, Problem> {
-    let permit = call.permit_self().await?;
-    call.deps().late.workload()?.delete_self(&permit).await
 }

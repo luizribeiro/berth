@@ -1,7 +1,7 @@
 //! Requests that involve another node: those it has to answer, those it helps to answer, and those
 //! that it sends itself.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use http::{
     HeaderName, HeaderValue, Request, Response, StatusCode,
@@ -9,16 +9,12 @@ use http::{
 };
 use http_body_util::BodyExt;
 use roost_api::{
-    AdvertReply, AskProject, CommitRequest, LeaseReply, LeaseRequest, LocateReply, LocateRequest,
-    NoBody, NoPath, NoQuery, OutcomeRequest, PayloadKind, Problem, ProblemCode, ProjectContents,
-    ReleaseRequest, RosterPage, RosterSync, SettleRequest, UnleaseRequest, UnreachableNode,
-    Verdict, VmCreated, ops,
+    AdvertReply, LeaseReply, LeaseRequest, NoBody, NoPath, NoQuery, PayloadKind, Problem,
+    ProblemCode, SettleRequest, UnleaseRequest, UnreachableNode, Verdict, ops,
 };
 use roost_auth::{COVERED_HEADERS, DenyCode, Permit, RequestTarget, Signed, Target};
-use roost_fleet_core::{
-    CommitReply, OutcomeReply, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, VmRecord,
-};
-use roost_service::{FanoutCaller, ForwardReply, ForwardRequest};
+use roost_fleet_core::VmRecord;
+use roost_service::{Admission, FanoutCaller, ForwardReply, ForwardRequest};
 use roost_transport::{BoxIo, accept_upgrade};
 use roost_types::NodeId;
 use serde::de::DeserializeOwned;
@@ -30,16 +26,41 @@ use super::{
 };
 
 pub fn add(routes: &mut Routes) {
-    routes.add(&ops::NODERPC_QUOTE, quote);
-    routes.add(&ops::NODERPC_RESERVE, reserve);
-    routes.add(&ops::NODERPC_COMMIT, commit);
-    routes.add(&ops::NODERPC_RELEASE, release);
-    routes.add(&ops::NODERPC_OUTCOME, outcome);
-    routes.add(&ops::NODERPC_ADVERT, advert);
-    routes.add(&ops::NODERPC_CREATED, created);
-    routes.add(&ops::NODERPC_ROSTER, roster);
-    routes.add(&ops::NODERPC_LOCATE, locate);
-    routes.add(&ops::NODERPC_PROJECT, project);
+    macro_rules! node {
+        ($op:ident, $service:ident.$method:ident) => {
+            routes.add(
+                &ops::$op,
+                |call, _: NoPath, _: NoQuery, request| async move {
+                    let permit = call.permit_node().await?;
+                    call.deps().late.$service()?.$method(&permit, request).await
+                },
+            );
+        };
+    }
+    node!(NODERPC_QUOTE, fleet.answer_quote);
+    node!(NODERPC_RESERVE, fleet.answer_reserve);
+    node!(NODERPC_CREATED, fleet.answer_created);
+    node!(NODERPC_ROSTER, fleet.answer_roster);
+    node!(NODERPC_LOCATE, vms.held);
+    node!(NODERPC_PROJECT, access.answer_project);
+
+    routes.add(&ops::NODERPC_COMMIT, |call, _, _, request| async move {
+        let admission = call.permitted_admission().await?;
+        admission.commit(request.reservation).await
+    });
+    routes.add(&ops::NODERPC_RELEASE, |call, _, _, request| async move {
+        let admission = call.permitted_admission().await?;
+        admission.release(request.reservation, request.vm).await?;
+        Ok(NoBody)
+    });
+    routes.add(&ops::NODERPC_OUTCOME, |call, _, _, request| async move {
+        call.permitted_admission().await?.outcome(request.vm).await
+    });
+    routes.add(&ops::NODERPC_ADVERT, |call, _, _, _| async move {
+        let advert = call.permitted_admission().await?.advert().await?;
+        Ok(AdvertReply { advert })
+    });
+
     routes.add(&ops::NODERPC_LEASE, lease);
     routes.add(&ops::NODERPC_SETTLE, settle);
     routes.add(&ops::NODERPC_UNLEASE, unlease);
@@ -223,6 +244,11 @@ impl Call {
         Ok(unreachable)
     }
 
+    async fn permitted_admission(&self) -> Result<Arc<dyn Admission>, Problem> {
+        self.permit_node().await?;
+        self.deps().late.admission()
+    }
+
     async fn permit_node(&self) -> Result<Permit, Problem> {
         let nodes = self.deps().late.fleet()?.node_facts();
         let target = Target::node(self.me(), &nodes);
@@ -256,110 +282,6 @@ fn passed_back(
         }
     }
     Ok(reply)
-}
-
-async fn quote(
-    call: Call,
-    _: NoPath,
-    _: NoQuery,
-    request: QuoteRequest,
-) -> Result<QuoteReply, Problem> {
-    let permit = call.permit_node().await?;
-    let fleet = call.deps().late.fleet()?;
-    fleet.answer_quote(&permit, request).await
-}
-
-async fn reserve(
-    call: Call,
-    _: NoPath,
-    _: NoQuery,
-    request: ReserveRequest,
-) -> Result<ReserveReply, Problem> {
-    let permit = call.permit_node().await?;
-    let fleet = call.deps().late.fleet()?;
-    fleet.answer_reserve(&permit, request).await
-}
-
-async fn commit(
-    call: Call,
-    _: NoPath,
-    _: NoQuery,
-    request: CommitRequest,
-) -> Result<CommitReply, Problem> {
-    call.permit_node().await?;
-    let admission = call.deps().late.admission()?;
-    admission.commit(request.reservation).await
-}
-
-async fn release(
-    call: Call,
-    _: NoPath,
-    _: NoQuery,
-    request: ReleaseRequest,
-) -> Result<NoBody, Problem> {
-    call.permit_node().await?;
-    let admission = call.deps().late.admission()?;
-    admission.release(request.reservation, request.vm).await?;
-    Ok(NoBody)
-}
-
-async fn outcome(
-    call: Call,
-    _: NoPath,
-    _: NoQuery,
-    request: OutcomeRequest,
-) -> Result<OutcomeReply, Problem> {
-    call.permit_node().await?;
-    call.deps().late.admission()?.outcome(request.vm).await
-}
-
-async fn advert(call: Call, _: NoPath, _: NoQuery, _: NoBody) -> Result<AdvertReply, Problem> {
-    call.permit_node().await?;
-    let advert = call.deps().late.admission()?.advert().await?;
-    Ok(AdvertReply { advert })
-}
-
-async fn created(
-    call: Call,
-    _: NoPath,
-    _: NoQuery,
-    request: ReserveRequest,
-) -> Result<VmCreated, Problem> {
-    let permit = call.permit_node().await?;
-    let fleet = call.deps().late.fleet()?;
-    fleet.answer_created(&permit, request).await
-}
-
-async fn roster(
-    call: Call,
-    _: NoPath,
-    _: NoQuery,
-    sync: RosterSync,
-) -> Result<RosterPage, Problem> {
-    let permit = call.permit_node().await?;
-    let fleet = call.deps().late.fleet()?;
-    fleet.answer_roster(&permit, sync).await
-}
-
-async fn locate(
-    call: Call,
-    _: NoPath,
-    _: NoQuery,
-    request: LocateRequest,
-) -> Result<LocateReply, Problem> {
-    let permit = call.permit_node().await?;
-    call.deps().late.vms()?.held(&permit, request).await
-}
-
-async fn project(
-    call: Call,
-    _: NoPath,
-    _: NoQuery,
-    ask: AskProject,
-) -> Result<ProjectContents, Problem> {
-    let permit = call.permit_node().await?;
-    let access = call.deps().late.access()?;
-    access.answer_project(&permit, ask).await
 }
 
 async fn lease(
