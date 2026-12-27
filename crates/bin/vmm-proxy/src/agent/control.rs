@@ -31,7 +31,12 @@ const PENALTY: Duration = Duration::from_secs(1);
 /// How often an agent is asked for news of its guest, which also tells whether it still answers.
 const REPORT_EVERY: Duration = Duration::from_secs(30);
 /// It listens from before the VMM starts, so it is gone when it does not answer this often.
-const SIDECAR_TRIES: u32 = 4;
+// Darwin also returns ECONNREFUSED for a full listen queue. Allow one full retry interval.
+const SIDECAR_TRIES: u32 = if cfg!(target_os = "macos") {
+    (MAX_RETRY.as_millis() / FIRST_RETRY.as_millis()) as u32 + 1
+} else {
+    4
+};
 /// For what the agent says without being asked.
 const REMARKS: GuestBudget = GuestBudget {
     requests_per_second: 5,

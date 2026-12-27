@@ -57,11 +57,24 @@ impl Offered {
 /// two cannot be told apart.
 pub async fn hung_up(socket: &impl AsFd) {
     loop {
-        let mut state = [PollFd::new(socket, PollFlags::empty())];
+        // Darwin reports HUP only for a requested direction. A peer that has only
+        // stopped writing still wants our output.
+        let interest = if cfg!(target_os = "macos") {
+            PollFlags::OUT
+        } else {
+            PollFlags::empty()
+        };
+        let mut state = [PollFd::new(socket, interest)];
         let now = Timespec::default();
         match poll(&mut state, Some(&now)) {
-            Ok(0) | Err(_) => sleep(LOOK_AGAIN).await,
-            Ok(_) => return,
+            Ok(_)
+                if state[0]
+                    .revents()
+                    .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL) =>
+            {
+                return;
+            }
+            _ => sleep(LOOK_AGAIN).await,
         }
     }
 }
@@ -125,6 +138,15 @@ impl VsockPort {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_half_close_still_leaves_a_reader() {
+        let (socket, mut peer) = UnixStream::pair().unwrap();
+        peer.shutdown().await.unwrap();
+        assert!(timeout(LOOK_AGAIN * 2, hung_up(&socket)).await.is_err());
+        drop(peer);
+        timeout(LOOK_AGAIN * 2, hung_up(&socket)).await.unwrap();
+    }
 
     #[tokio::test(start_paused = true)]
     async fn a_stream_that_nobody_fetches_ends() {
