@@ -180,6 +180,9 @@ impl EndOptions {
 #[derive(Debug, Default, clap::Args)]
 #[command(next_help_heading = "Placement")]
 struct PlacementOptions {
+    /// Set the hardware profile. arm64-linux-v1 defaults to no network, no agent installation and manual restarts.
+    #[arg(long)]
+    profile: Option<berth_spec::VmProfile>,
     /// Require this backend, such as qemu or vz.
     #[arg(long, conflicts_with = "prefer_backend")]
     backend: Option<BackendId>,
@@ -340,6 +343,9 @@ impl SpecOptions {
 impl PlacementOptions {
     fn apply(self, spec: &mut VmSpec) {
         let placement = &mut spec.placement;
+        if self.profile.is_some() {
+            placement.profile = self.profile;
+        }
         if let Some(node) = self.on {
             placement.target = PlacementTarget::Node(node);
         } else if let Some(pool) = self.pool {
@@ -681,7 +687,18 @@ mod tests {
 
     #[test]
     fn backend_selection_overrides_file_preferences_without_losing_other_constraints() {
-        let mut vm = spec(None, &["--prefer-backend", "vz", "--on", "studio"]);
+        let mut vm = spec(
+            None,
+            &[
+                "--profile",
+                "arm64-linux-v1",
+                "--prefer-backend",
+                "vz",
+                "--on",
+                "studio",
+            ],
+        );
+        assert!(vm.portable_arm64());
         assert_eq!(vm.placement.prefer.backend.as_ref().unwrap().as_str(), "vz");
         let options = Line::try_parse_from(["vm", "--backend", "qemu"])
             .unwrap()

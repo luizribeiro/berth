@@ -52,6 +52,7 @@ impl CompleteSpec {
             protected: _,
             placement:
                 PlacementSpec {
+                    profile: _,
                     target: _,
                     require:
                         PlacementRequire {
@@ -133,6 +134,18 @@ impl CompleteSpec {
         if self.installs_agent() {
             // Without it nobody hears the agent, and the VM works as one that has none.
             needs.wish(Cap::VsockChannel, "agent.install");
+        }
+        if self.portable_arm64() {
+            // A guest that observes one of these identities can bind its installation to it.
+            for cap in [Cap::SmbiosIdentity, Cap::VmGenId] {
+                needs.wishes.remove(&cap);
+            }
+            needs.ask(Cap::PersistentNvram, "firmware.kind");
+            needs.ask(Cap::SerialConsole, "placement.profile");
+            if self.installs_agent() {
+                needs.ask(Cap::VsockChannel, "agent.install");
+                needs.ask(Cap::CloudInit, "agent.install");
+            }
         }
         for key in capabilities {
             needs.ask_key(key, "placement.require.capabilities");
@@ -346,6 +359,47 @@ mod tests {
         let extra = CompleteSpec::built_in(spec).needs();
         assert_eq!(extra.caps[&Cap::CloudInit], "cloudInit");
         assert_eq!(extra.caps[&Cap::PortForward], "nics.lan.forwards");
+    }
+
+    #[test]
+    fn portable_arm_linux_is_offline_by_default_and_asks_for_no_backend_specific_identity() {
+        let portable = json!({"placement":{"profile":"arm64-linux-v1"}});
+        let complete = CompleteSpec::built_in(serde_json::from_value(portable.clone()).unwrap());
+        assert!(complete.portable_arm64());
+        assert!(complete.nics().is_empty());
+        assert!(!complete.installs_agent());
+        let agent =
+            needs(json!({"placement":{"profile":"arm64-linux-v1"}, "agent":{"install":"on"}}));
+        assert_eq!(agent.caps[&Cap::VsockChannel], "agent.install");
+        assert_eq!(agent.caps[&Cap::CloudInit], "agent.install");
+        assert_eq!(complete.run_strategy(), RunStrategy::Manual);
+        let required = complete.needs();
+        assert_eq!(required.arch, Some(Arch::Aarch64));
+        for cap in [
+            Cap::SerialConsole,
+            Cap::PersistentNvram,
+            Cap::BootUefi,
+            Cap::NestedOff,
+        ] {
+            assert!(required.caps.contains_key(&cap));
+        }
+        for cap in [Cap::SmbiosIdentity, Cap::VmGenId, Cap::VsockChannel] {
+            assert!(!required.wishes.contains_key(&cap));
+        }
+        for (patch, path) in [
+            (json!({"arch":"x86_64"}), "arch"),
+            (json!({"cpu":{"nested":true}}), "cpu.nested"),
+            (json!({"firmware":{"kind":"linux"}}), "firmware.kind"),
+            (
+                json!({"placement":{"require":{"capabilities":["identity.vmgenid"]}}}),
+                "placement.require.capabilities",
+            ),
+        ] {
+            let mut spec = portable.clone();
+            crate::merge(&mut spec, patch);
+            let errors = crate::validate(&serde_json::from_value(spec).unwrap()).unwrap_err();
+            assert!(errors.iter().any(|e| e.path == path));
+        }
     }
 
     #[test]

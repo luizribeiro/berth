@@ -795,11 +795,11 @@ impl Fill<'_> {
 
     /// Whoever said nothing is not refused for a default. Levels that allow nothing together leave
     /// it, so that the limits refuse the VM.
-    fn agent(&mut self, install: &mut Option<AgentInstall>) {
+    fn agent(&mut self, install: &mut Option<AgentInstall>, built_in: AgentInstall) {
         if install.is_some() {
             return;
         }
-        let (path, built_in) = (path::AGENT_INSTALL, built_in::AGENT_INSTALL);
+        let path = path::AGENT_INSTALL;
         self.field(path, install, |defaults| defaults.agent.install, built_in);
         let is_allowed = |other: &&AgentInstall| who_forbids(**other, self.levels).is_none();
         let other = AgentInstall::ALL.iter().find(is_allowed);
@@ -829,6 +829,10 @@ pub(crate) fn fill(
     asker: Asker,
     levels: &[Level<'_>],
 ) -> Completed {
+    let portable = spec.portable_arm64();
+    if portable {
+        spec.arch.get_or_insert(berth_types::Arch::Aarch64);
+    }
     let VmSpec {
         cpu:
             CpuSpec {
@@ -875,9 +879,25 @@ pub(crate) fn fill(
         fill.cut(path::CPU_WEIGHT, weight, CutBy::Grant, cpu_weight);
     }
     fill.limited(path::MEMORY, mib, built_in::MEMORY, |most| most.memory_mib);
-    fill.field(path::NICS, nics, |_| None, built_in::nics());
-    fill.agent(install);
-    let strategy = built_in::RUN_STRATEGY;
+    let interfaces = if portable {
+        BTreeMap::new()
+    } else {
+        built_in::nics()
+    };
+    fill.field(path::NICS, nics, |_| None, interfaces);
+    fill.agent(
+        install,
+        if portable {
+            AgentInstall::Off
+        } else {
+            built_in::AGENT_INSTALL
+        },
+    );
+    let strategy = if portable {
+        RunStrategy::Manual
+    } else {
+        built_in::RUN_STRATEGY
+    };
     fill.field(path::RUN_STRATEGY, run_strategy, |_| None, strategy);
     fill.field(
         path::GRACEFUL,

@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct PlacementSpec {
+    /// Fixed when the VM is made. ARM64 Linux v1 expects an EFI fallback loader and virtio drivers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<VmProfile>,
     pub target: PlacementTarget,
     pub require: PlacementRequire,
     pub prefer: PlacementPrefer,
@@ -21,6 +24,16 @@ pub enum PlacementTarget {
     Node(Name),
     /// Any node of this node pool.
     Pool(Name),
+}
+
+berth_types::keyed_enum!(VmProfile {
+    Arm64LinuxV1 => "arm64-linux-v1",
+});
+
+impl crate::VmSpec {
+    pub fn portable_arm64(&self) -> bool {
+        self.placement.profile == Some(VmProfile::Arm64LinuxV1)
+    }
 }
 
 /// A node that misses any of these is never chosen.

@@ -413,6 +413,47 @@ fn guest(cloud_init: &CloudInitSpec, issues: &mut Issues) {
 }
 
 fn placement(spec: &VmSpec, placement: &PlacementSpec, issues: &mut Issues) {
+    if spec.portable_arm64() {
+        let mut conflict = |field, why| {
+            issues.add(
+                field,
+                code::CONFLICT,
+                format!("arm64-linux-v1 requires {why}"),
+            )
+        };
+        for (field, arch) in [
+            ("arch", spec.arch),
+            ("placement.require.arch", placement.require.arch),
+        ] {
+            if arch.is_some_and(|arch| arch != berth_types::Arch::Aarch64) {
+                conflict(field, "aarch64");
+            }
+        }
+        if spec.firmware.kind != crate::FirmwareKind::Uefi {
+            conflict("firmware.kind", "UEFI and an EFI fallback loader");
+        }
+        if spec.cpu.nested == Some(true) {
+            conflict("cpu.nested", "nesting off");
+        }
+        if !matches!(spec.cpu.model, None | Some(CpuModel::Host)) {
+            conflict("cpu.model", "the host CPU");
+        }
+        for cap in [
+            Cap::SmbiosIdentity,
+            Cap::VmGenId,
+            Cap::Nested,
+            Cap::CpuModels,
+            Cap::DirectKernel,
+        ] {
+            if placement.require.capabilities.contains(&cap.into()) {
+                issues.add(
+                    "placement.require.capabilities",
+                    code::CONFLICT,
+                    format!("arm64-linux-v1 excludes {cap}"),
+                );
+            }
+        }
+    }
     if placement.require.backend.is_some() && placement.prefer.backend.is_some() {
         issues.add(
             "placement.prefer.backend",

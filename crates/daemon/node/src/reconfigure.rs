@@ -90,6 +90,7 @@ fn hardware(spec: &VmSpec) -> [(&'static str, Value); 7] {
         protected: _,
         placement:
             PlacementSpec {
+                profile: _,
                 target: _,
                 require:
                     PlacementRequire {
@@ -185,6 +186,11 @@ fn check_fixed(from: &Definition, to: &CompleteSpec) -> Result<(), Problem> {
     };
     let never = "cannot change after the VM was made";
     fixed("arch".into(), old.arch == to.arch, never);
+    fixed(
+        "placement.profile".into(),
+        old.placement.profile == to.placement.profile,
+        never,
+    );
     fixed(
         "placement.require.backend".into(),
         old.placement.require.backend == to.placement.require.backend
