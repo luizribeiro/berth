@@ -7,6 +7,8 @@ mod bundle;
 mod config;
 mod console;
 mod cpu;
+#[cfg(target_os = "macos")]
+pub mod darwin;
 mod error;
 mod executor;
 mod facts;

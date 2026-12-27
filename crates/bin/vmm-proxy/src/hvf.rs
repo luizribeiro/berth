@@ -4,7 +4,7 @@ use std::{
     os::{
         fd::{AsRawFd, OwnedFd, RawFd},
         unix::{
-            fs::{MetadataExt, PermissionsExt},
+            fs::PermissionsExt,
             net::UnixListener,
             process::{CommandExt, ExitStatusExt},
         },
@@ -19,21 +19,19 @@ use anyhow::{Context, bail, ensure};
 use berth_backend_qemu::{QemuArgv, QemuHvfLower, QemuTranslate};
 use berth_host::{HostEffects, UserEffects, ctl::CtlClient};
 use berth_hostfx::{
-    Paths, Purpose, StartRecord, check_not_held_down, current_launch, find_volume, finish_run,
-    lock_for_start, prepare_runtime, read_launch, read_start, read_stop_request, runtime,
-    write_start,
+    Paths, Purpose, StartRecord, darwin, find_volume, finish_run, read_launch, read_start,
+    read_stop_request, runtime, write_start,
 };
 use berth_lower::{
     Arg, BundleProgram, LaunchResourceKind, Lower, NativePlan, RenderedLaunch, SlotName,
     SocketFile, native_plan,
 };
-use berth_privd_proto::{ExitRecord, HostMode, StopStep, VolumeFormat};
+use berth_privd_proto::{ExitRecord, StopStep, VolumeFormat};
 use berth_types::{Incarnation, Millis, UnixMillis, VmId, VolumeId};
 use berth_vmm_proto::{ClientRole, StopMode, VmmCommand};
 use rustix::{
-    fs::{Mode, OFlags, open},
     io::{FdFlags, fcntl_setfd},
-    process::{Resource, Rlimit, geteuid, getrlimit, setrlimit},
+    process::{Resource, Rlimit, getrlimit, setrlimit},
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -67,33 +65,17 @@ pub(crate) async fn run_until(
     vm: VmId,
     terminate: impl Future<Output = ()>,
 ) -> anyhow::Result<()> {
-    ensure!(
-        paths.mode() == HostMode::User,
-        "HVF requires a user instance"
-    );
-    let lock = lock_for_start(&paths, &vm)?;
-    check_not_held_down(&paths, &vm)?;
-    let launch = current_launch(&paths, &vm)?.context("no applied launch")?;
-    ensure!(vm == launch.vm, "launch belongs to another VM");
-    let state = paths.vm_state(&vm);
-    let owner = File::from(open(
-        &state,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )?);
-    ensure!(
-        owner.metadata()?.uid() == geteuid().as_raw(),
-        "wrong owner of VM state"
-    );
-    owner.try_lock().context("this VM already has a runner")?;
-    let _vz = lock_vz_identity(&state)?;
-    prepare_runtime(&paths, &vm)?;
+    let darwin::Startup {
+        launch,
+        lock,
+        lease,
+    } = darwin::startup(&paths, &vm, BundleProgram::Qemu)?;
     let start = StartRecord {
         incarnation: Incarnation::new(now()?, rand::random()),
         generation: launch.generation,
     };
     write_start(&paths, &vm, &start)?;
-    let result = launch_guest(&paths, &launch, start, lock, &owner, terminate).await;
+    let result = launch_guest(&paths, &launch, start, lock, lease.directory(), terminate).await;
     if result.is_err() {
         finish_run(
             &paths,
@@ -109,22 +91,6 @@ pub(crate) async fn run_until(
         )?;
     }
     result
-}
-
-// The old VZ helper can briefly outlive its runner during a backend switch.
-pub(crate) fn lock_vz_identity(state: &Path) -> anyhow::Result<Option<File>> {
-    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOFOLLOW;
-    let file = match open(state.join("vz-machine-id"), flags, Mode::empty()) {
-        Err(rustix::io::Errno::NOENT) => return Ok(None),
-        opened => File::from(opened?),
-    };
-    let meta = file.metadata()?;
-    ensure!(
-        meta.is_file() && meta.uid() == geteuid().as_raw() && meta.nlink() == 1,
-        "invalid VZ machine identifier"
-    );
-    file.try_lock().context("VZ still owns this VM")?;
-    Ok(Some(file))
 }
 
 #[derive(Default)]
@@ -163,23 +129,7 @@ fn volume(
         record.vm == Some(vm) && record.purpose == purpose && record.format == VolumeFormat::Raw,
         "volume {id} is not a raw {purpose:?} volume of VM {vm}"
     );
-    let access = if writable {
-        OFlags::RDWR
-    } else {
-        OFlags::RDONLY
-    };
-    let file = File::from(open(
-        &path,
-        access | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
-        Mode::empty(),
-    )?);
-    let meta = file.metadata()?;
-    ensure!(
-        meta.is_file() && meta.uid() == geteuid().as_raw() && meta.nlink() == 1,
-        "invalid HVF volume {}",
-        path.display()
-    );
-    Ok(file)
+    Ok(darwin::owned_file(&path, writable)?)
 }
 
 // Readback covers guest hardware. Host connections and file access must also agree with the resource table.
@@ -352,12 +302,7 @@ fn forbid_core() -> anyhow::Result<()> {
 }
 
 pub fn exec(paths: &Paths, vm: VmId, mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
-    ensure!(
-        paths.mode() == HostMode::User,
-        "HVF requires a user instance"
-    );
-    let _lock = lock_for_start(paths, &vm)?;
-    check_not_held_down(paths, &vm)?;
+    let _lock = darwin::guard_start(paths, &vm)?;
     let incarnation: Incarnation = args.next().context("missing HVF incarnation")?.parse()?;
     let start = read_start(paths, &vm)?.context("no HVF start record")?;
     ensure!(start.incarnation == incarnation, "stale HVF incarnation");

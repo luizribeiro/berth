@@ -4,6 +4,7 @@
 use std::{
     collections::BTreeMap,
     fs::{self, File},
+    os::unix::fs::{PermissionsExt, symlink},
     process::Command,
 };
 
@@ -171,6 +172,110 @@ impl Guest {
         assert!(read_start(&self.paths, &self.vm).unwrap().is_none());
         assert!(read_exit(&self.paths, &self.vm).unwrap().is_none());
         assert!(!self.paths.control_socket(&self.vm).exists());
+    }
+}
+
+#[test]
+fn a_replaced_gate_cannot_bypass_move_or_archive_exclusion() {
+    let guest = Guest::new();
+    let state = guest.paths.vm_state(&guest.vm);
+    let other = guest._root.path().join("other");
+    for gate in [state.join("lock"), guest.paths.archive_file(&guest.vm)] {
+        if !gate.exists() {
+            File::create(&gate).unwrap();
+        }
+        fs::hard_link(&gate, &other).unwrap();
+        for runner in ["vz", "hvf", "hvf-exec"] {
+            guest.denied(runner, "single-link");
+        }
+        fs::remove_file(&gate).unwrap();
+        symlink(&other, &gate).unwrap();
+        for runner in ["vz", "hvf", "hvf-exec"] {
+            guest.denied(runner, "opening");
+        }
+        fs::remove_file(&gate).unwrap();
+        fs::rename(&other, &gate).unwrap();
+    }
+}
+
+#[test]
+fn runners_reject_replaced_state_and_linked_or_busy_identifiers_before_start() {
+    for runner in ["vz", "hvf"] {
+        let guest = Guest::new();
+        let vm = guest.vm;
+        let launch = guest.launch(runner);
+        guest
+            .host()
+            .handle(
+                CoreRequest::Apply {
+                    launch: Box::new(launch),
+                    autostart: None,
+                }
+                .into(),
+            )
+            .unwrap();
+        let state = guest.paths.vm_state(&vm);
+        guest.denied(
+            if runner == "vz" { "hvf" } else { "vz" },
+            "another VM or runner",
+        );
+        let renamed = guest._root.path().join("other");
+        fs::rename(&state, &renamed).unwrap();
+        symlink(&renamed, &state).unwrap();
+        guest.denied(runner, "opening");
+        guest.denied("hvf-exec", "opening");
+        fs::remove_file(&state).unwrap();
+        fs::rename(&renamed, &state).unwrap();
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o770)).unwrap();
+        guest.denied(runner, "write access");
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
+        let id = state.join("vz-machine-id");
+        let vz = File::create(&id).unwrap();
+        vz.lock().unwrap();
+        guest.denied(runner, "VZ still owns");
+        drop(vz);
+        fs::hard_link(&id, &renamed).unwrap();
+        guest.denied(runner, "single-link");
+        fs::remove_file(&id).unwrap();
+        symlink(&renamed, &id).unwrap();
+        guest.denied(runner, "opening");
+        assert_eq!(fs::metadata(&renamed).unwrap().len(), 0);
+    }
+}
+
+#[test]
+fn only_hvf_and_archives_retain_the_identity_while_swift_locks_its_own() {
+    use berth_hostfx::darwin::{VmLease, startup};
+    for runner in ["vz", "hvf"] {
+        let guest = Guest::new();
+        let vm = guest.vm;
+        let paths = &guest.paths;
+        let launch = guest.launch(runner);
+        let program = launch.vmm.program;
+        guest
+            .host()
+            .handle(
+                CoreRequest::Apply {
+                    launch: Box::new(launch),
+                    autostart: None,
+                }
+                .into(),
+            )
+            .unwrap();
+        let id = File::create(paths.vm_state(&vm).join("vz-machine-id")).unwrap();
+        let run = startup(paths, &vm, program).unwrap();
+        let copy = run.lease.directory().try_clone().unwrap();
+        assert_eq!(id.try_lock().is_ok(), runner == "vz");
+        drop(run);
+        id.unlock().unwrap();
+        File::create(paths.archive_file(&vm)).unwrap();
+        assert!(VmLease::archive(paths, &vm).is_err());
+        drop(copy);
+        let archive = VmLease::archive(paths, &vm).unwrap();
+        assert!(id.try_lock().is_err());
+        assert!(hold_down(paths, &vm).is_err());
+        drop(archive);
+        id.try_lock().unwrap();
     }
 }
 

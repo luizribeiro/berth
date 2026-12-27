@@ -7,8 +7,8 @@ use berth_privd_proto::{ActiveState, ArchiveKind, BundleProgram, HostMode};
 use berth_types::{Blake3, MiB, VmId};
 
 use crate::{
-    HostError, Paths, RawUnit, UnitKind, UnitManager, current_launch, error::Context, files,
-    runtime,
+    HostError, Paths, RawUnit, UnitKind, UnitManager, current_launch, darwin::helper_alive,
+    error::Context, files, runtime,
 };
 
 mod archive;
@@ -261,42 +261,7 @@ impl Launchd {
     }
 }
 
-fn helper_alive(state: &Path) -> Result<bool, HostError> {
-    Ok(locked(state, true)? || locked(&state.join("vz-machine-id"), false)?)
-}
-
-fn locked(path: &Path, directory: bool) -> Result<bool, HostError> {
-    use std::fs::{File, TryLockError};
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-    let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
-    let file = match File::options()
-        .read(true)
-        .custom_flags(flags.bits() as i32)
-        .open(path)
-    {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        opened => opened.context("opening", path.display())?,
-    };
-    let meta = file.metadata().context("reading", path.display())?;
-    let expected = if directory {
-        meta.is_dir()
-    } else {
-        meta.is_file() && meta.nlink() == 1
-    };
-    if !expected || meta.uid() != rustix::process::geteuid().as_raw() {
-        return Err(HostError::Invalid(format!(
-            "invalid VM lock at {}",
-            path.display()
-        )));
-    }
-    match file.try_lock() {
-        Ok(()) => Ok(false),
-        Err(TryLockError::WouldBlock) => Ok(true),
-        Err(TryLockError::Error(error)) => Err(error).context("locking", path.display()),
-    }
-}
-
-fn runner(backend: &str, program: BundleProgram) -> Result<&'static str, HostError> {
+pub(crate) fn runner(backend: &str, program: BundleProgram) -> Result<&'static str, HostError> {
     match (backend, program) {
         ("vz", BundleProgram::Vz) => Ok("vz"),
         ("qemu", BundleProgram::Qemu) => Ok("hvf"),

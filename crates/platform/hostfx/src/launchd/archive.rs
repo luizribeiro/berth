@@ -11,7 +11,8 @@ use berth_privd_proto::{ActiveState, ArchiveKind, VolumeFormat};
 use berth_types::VmId;
 use rustix::process::geteuid;
 
-use super::{Job, Launchd, call, check, helper_alive, locked};
+use super::{Job, Launchd, call, check};
+use crate::darwin::{helper_alive, locked, owned_file};
 use crate::{HostError, error::Context, prepare_runtime, read_archive};
 
 impl Launchd {
@@ -20,7 +21,7 @@ impl Launchd {
         // must still block a move if launchd has already lost its job.
         for kind in [ArchiveKind::Read, ArchiveKind::Write] {
             if Self::query(&self.target(Job::Archive(vm, kind)))? == Some(ActiveState::Active)
-                && locked(&self.paths.archive_file(&vm), false)?
+                && locked(owned_file(&self.paths.archive_file(&vm), false))?
             {
                 return Ok(true);
             }

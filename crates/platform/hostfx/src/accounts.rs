@@ -209,6 +209,11 @@ pub fn lock_vm(paths: &Paths, vm: &VmId) -> Result<File, HostError> {
 /// `None` when the VM has no account. Nothing can start or own anything then.
 pub(crate) fn lock_vm_if_known(paths: &Paths, vm: &VmId) -> Result<Option<File>, HostError> {
     let path = paths.vm_lock(vm);
+    #[cfg(target_os = "macos")]
+    let Some(lock) = crate::darwin::optional(crate::darwin::owned_file(&path, false))? else {
+        return Ok(None);
+    };
+    #[cfg(not(target_os = "macos"))]
     let lock = match File::open(&path) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         lock => lock.context("opening", path.display())?,

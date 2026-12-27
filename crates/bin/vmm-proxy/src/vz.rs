@@ -22,14 +22,15 @@ use berth_agent_proto::GUEST_API_PORT;
 use berth_backend_vz::{VzLower, VzPlan};
 use berth_caps::Cap;
 use berth_hostfx::{
-    Paths, Purpose, Ring, StartRecord, check_not_held_down, current_launch, find_volume,
-    finish_run, lock_for_start, prepare_runtime, read_stop_request, runtime, stop_of_run,
-    write_start,
+    Paths, Purpose, Ring, StartRecord, darwin, find_volume, finish_run, read_stop_request, runtime,
+    stop_of_run, write_start,
 };
 use berth_lower::{
     Arg, ControlPlan, Lower, NativePlan, RenderedLaunch, RuntimeView, SocketFile, native_plan,
 };
-use berth_privd_proto::{ExitRecord, HostMode, LaunchResourceKind, StopStep, VolumeFormat};
+#[cfg(test)]
+use berth_privd_proto::HostMode;
+use berth_privd_proto::{BundleProgram, ExitRecord, LaunchResourceKind, StopStep, VolumeFormat};
 use berth_translate::{ChannelId, Codec, CodecError, In, NativeIn, Out, StreamRecipe, Translate};
 use berth_types::{Incarnation, Millis, UnixMillis, VmId};
 use berth_vmm_proto::{
@@ -64,19 +65,12 @@ fn now() -> anyhow::Result<UnixMillis> {
 }
 
 pub async fn run(paths: Paths, vm: VmId) -> anyhow::Result<()> {
-    ensure!(
-        paths.mode() == HostMode::User,
-        "VZ requires a user instance"
-    );
     let terminate = signal(SignalKind::terminate())?;
-    let lock = lock_for_start(&paths, &vm)?;
-    check_not_held_down(&paths, &vm)?;
-    let launch = current_launch(&paths, &vm)?.context("no applied launch")?;
-    ensure!(vm == launch.vm, "launch belongs to another VM");
-    prepare_runtime(&paths, &vm)?;
-    // A second invocation must never share a writable disk, even outside launchd.
-    let owner = File::open(paths.vm_state(&vm))?;
-    owner.try_lock().context("this VM already has a runner")?;
+    let darwin::Startup {
+        launch,
+        lock,
+        lease: _lease,
+    } = darwin::startup(&paths, &vm, BundleProgram::Vz)?;
     let start = StartRecord {
         incarnation: Incarnation::new(now()?, rand::random()),
         generation: launch.generation,
@@ -124,14 +118,7 @@ fn volume_path(paths: &Paths, vm: VmId, resource: &LaunchResourceKind) -> anyhow
 }
 
 fn check_file(path: &Path) -> anyhow::Result<()> {
-    let meta = path
-        .symlink_metadata()
-        .with_context(|| format!("opening {}", path.display()))?;
-    ensure!(
-        meta.is_file() && meta.nlink() == 1 && meta.uid() == rustix::process::geteuid().as_raw(),
-        "{} must be a regular file owned by this user with no other links",
-        path.display()
-    );
+    darwin::owned_file(path, false)?;
     Ok(())
 }
 
@@ -168,7 +155,7 @@ fn remember_identity(state: &Path) -> anyhow::Result<()> {
     {
         Ok(file) => {
             file.sync_all()?;
-            rustix::fs::fsync(File::open(state)?)?;
+            rustix::fs::fsync(darwin::owned_directory(state)?)?;
         }
         Err(error) if error.kind() == ErrorKind::AlreadyExists => check_file(&marker)?,
         Err(error) => return Err(error.into()),

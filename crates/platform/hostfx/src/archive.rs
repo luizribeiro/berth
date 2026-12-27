@@ -95,6 +95,9 @@ pub(crate) fn write(
 /// Keeps the VM down for as long as somebody has the file open.
 pub fn hold_down(paths: &Paths, vm: &VmId) -> Result<File, HostError> {
     let path = paths.archive_file(vm);
+    #[cfg(target_os = "macos")]
+    let file = crate::darwin::owned_file(&path, false)?;
+    #[cfg(not(target_os = "macos"))]
     let file = File::open(&path).context("opening", path.display())?;
     match file.try_lock() {
         Ok(()) => Ok(file),

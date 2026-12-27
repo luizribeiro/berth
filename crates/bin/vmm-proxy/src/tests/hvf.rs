@@ -333,19 +333,3 @@ fn hvf_rejects_changed_disk_and_socket_bindings() {
         assert!(verify(&changed).is_err());
     }
 }
-
-#[test]
-fn hvf_waits_until_vz_has_released_the_machine() {
-    use crate::hvf::lock_vz_identity;
-    let root = tempfile::tempdir().unwrap();
-    let state = root.path();
-    assert!(lock_vz_identity(state).unwrap().is_none());
-    let identity = state.join("vz-machine-id");
-    let vz = File::create(&identity).unwrap();
-    vz.lock().unwrap();
-    assert!(lock_vz_identity(state).is_err());
-    drop(vz);
-    assert!(lock_vz_identity(state).unwrap().is_some());
-    fs::hard_link(&identity, state.join("other")).unwrap();
-    assert!(lock_vz_identity(state).is_err());
-}
