@@ -147,6 +147,7 @@ def test(root):
             time.sleep(0.1)
         arm = nodes["arm"]
         require(arm["id"] == joined["node"], "wrong node identity")
+        require((arm["hostOs"], arm["arch"]) == ("macos", "aarch64"), arm)
         require(arm["guestReach"] == ["all"], "VZ NAT cannot restrict the guest's reach")
         (offer,) = arm["offers"]
         require((offer["backend"], offer["arch"]) == ("vz", "aarch64"), "wrong offer")
@@ -206,16 +207,21 @@ def test(root):
         require("nics.lan.reach" in " ".join(refused["reasons"]), refused)
         print("VZ refused a network restriction it cannot enforce")
 
-        for name, destination, reason in [
-            ("direct", "home", "machine identifier"),
-            ("firmware", "arm", "moving a VM to a VZ node"),
+        for name, destination, reasons in [
+            ("direct", "home", ("machine identifier",)),
+            ("firmware", "arm", (
+                "moving a VM to a VZ node",
+                "macOS transfers require an explicit backend and fresh EFI",
+                "the macOS archive helper is unavailable",
+            )),
         ]:
             before = fleet("vm", "show", name)
             command = ["vm", "move", name, "--to", destination]
             move = fleet(*command, "--dry-run", blocked=True)
             blocker = next((b for b in move["blockers"] if "incompatible backends" in b), "")
             require(not move["complete"] and "vz" in blocker and "fake" in blocker, move)
-            require(any(reason in b for b in move["blockers"]), move)
+            reason = next((r for r in reasons if any(r in b for b in move["blockers"])), None)
+            require(reason is not None, move)
             refusal = fleet(*command, error=True)
             require(blocker in refusal and reason in refusal, refusal)
             after = fleet("vm", "show", name)
