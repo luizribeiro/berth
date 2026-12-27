@@ -315,6 +315,36 @@ mod tests {
     }
 
     #[test]
+    fn moving_the_cursor_only_changes_the_gutter_and_detail_line() {
+        for keys in ["1", "1t", "2", "3", "3t", "4", "4t", "5", "6"] {
+            let mut ui = fixture();
+            for key in keys.chars() {
+                ui.key(Char(key));
+            }
+            let rows = |ui: &Ui| {
+                let mut screen = ui.screen(132, 42);
+                screen.truncate(40);
+                let index = screen
+                    .iter()
+                    .position(|line| line.parts.first().is_some_and(|p| p.text == "▌"))
+                    .unwrap();
+                screen[index].parts[0].text = " ".into();
+                let body: Vec<_> = screen
+                    .into_iter()
+                    .flat_map(|line| line.parts)
+                    .map(|p| (p.text, p.color, p.weight))
+                    .collect();
+                (index, body)
+            };
+            let (first, before) = rows(&ui);
+            ui.key(Down);
+            let (second, after) = rows(&ui);
+            assert_eq!(second, first + 1);
+            assert_eq!(before, after);
+        }
+    }
+
+    #[test]
     fn missing_inventory_counts_against_coverage_even_on_hold() {
         let mut ui = fixture();
         ui.key(Char(' '));

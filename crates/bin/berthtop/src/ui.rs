@@ -1,4 +1,4 @@
-use iocraft::prelude::*;
+use iocraft::prelude::KeyCode;
 use std::sync::Arc;
 
 use crate::{
@@ -383,17 +383,18 @@ impl Ui {
             .saturating_sub(limit / 2)
             .min(rows.len().saturating_sub(limit));
         for (i, row) in rows.iter().enumerate().skip(start).take(limit) {
-            let mut l = table.line(*row, active && i == cursor);
-            if self.browse.tree
-                && matches!(row.item, Item::Vm(_) | Item::Process(..))
-                && !(active && i == cursor)
-            {
-                let more = rows
-                    .get(i + 1)
-                    .is_some_and(|next| next.host.name == row.host.name);
-                l.parts[1] = MixedTextContent::new(if more { "├" } else { "└" }).color(DIM);
-            }
-            lines.push(l);
+            let branch = (self.browse.tree && matches!(row.item, Item::Vm(_) | Item::Process(..)))
+                .then(|| {
+                    if rows
+                        .get(i + 1)
+                        .is_some_and(|next| next.host.name == row.host.name)
+                    {
+                        "├"
+                    } else {
+                        "└"
+                    }
+                });
+            lines.push(table.line(*row, active && i == cursor, branch));
         }
         if rows.is_empty() && limit > 0 {
             let mut l = Line::default();

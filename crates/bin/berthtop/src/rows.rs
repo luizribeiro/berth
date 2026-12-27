@@ -483,15 +483,15 @@ impl Table {
         }
         l
     }
-    pub fn line(&self, row: Row<'_>, selected: bool) -> Line {
+    pub fn line(&self, row: Row<'_>, selected: bool, branch: Option<&str>) -> Line {
         let mut l = Line::default();
         let state = match row.item {
             Item::Vm(g) => &g.phase,
             _ => &row.host.status,
         };
-        l.pad(1);
-        if selected {
-            l.bold(CPU, "▶");
+        l.add(CPU, if selected { "▌" } else { " " });
+        if let Some(branch) = branch {
+            l.add(DIM, branch);
         } else if matches!(row.item, Item::Node | Item::Vm(_)) {
             l.add(status_color(state), "●");
         } else {
@@ -501,14 +501,6 @@ impl Table {
         for &(c, w) in &self.columns {
             c.draw(&mut l, w, row);
             l.pad(1);
-        }
-        if selected {
-            for part in &mut l.parts {
-                part.weight = Weight::Bold;
-                if part.color == Some(DIM) {
-                    part.color = Some(TEXT);
-                }
-            }
         }
         l
     }
