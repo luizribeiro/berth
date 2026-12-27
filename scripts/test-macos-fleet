@@ -23,11 +23,14 @@ def node(root, name, backend):
         port = sock.getsockname()[1]
     (state / "node.toml").write_text(f'name = "{name}"\nlisten.iroh = "127.0.0.1:{port}"\n')
 
-    def cli(*args, data=None, blocked=False, error=False):
+    def cli(*args, data=None, blocked=False, error=False, waiting_for_log=False):
         command = [CLI, "-o", "json", "--timeout", "15s", *args]
         answer = subprocess.run(
             command, env=env, text=True, input=data, capture_output=True, timeout=20
         )
+        if (waiting_for_log and answer.returncode == 1
+                and "the VM has shown nothing on its console since the node booted" in answer.stderr):
+            return None
         if error:
             require(answer.returncode == 1, f"{args} returned {answer.returncode}")
             return answer.stderr
@@ -74,15 +77,31 @@ def remove(fleet, directory, env):
 
 def boot(fleet, node_id):
     fleet("vm", "start", "direct")
-    running = fleet("vm", "show", "direct")["status"]
-    require(running["phase"] == "running" and running["node"]["id"] == node_id, running)
+    machine = fleet("vm", "show", "direct")
+    running = machine["status"]
+    require(running["phase"] == "running" and running["incarnation"]
+            and running["node"]["id"] == node_id, running)
     serial = running["disks"][0]["serial"]
     ready = f"BERTH READY arch=aarch64 serial={serial} mac=none ip=none"
     deadline = time.monotonic() + 20
-    while ready not in fleet("vm", "log", "direct")["text"]:
+    while True:
+        log = fleet("vm", "log", "direct", waiting_for_log=True)
+        if log and log["incarnation"] == running["incarnation"] and ready in log["text"]:
+            break
         require(time.monotonic() < deadline, f"did not see {ready}")
         time.sleep(0.2)
     print(f"Signed fleet request through home saw {ready}")
+    for action, phase in (("pause", "paused"), ("resume", "running")):
+        operation = fleet("vm", action, "direct")
+        require(operation["vm"] == machine["metadata"]["id"]
+                and operation["node"] == node_id and operation["kind"] == action
+                and operation["state"] == "succeeded" and not operation["error"], operation)
+        observed = fleet("vm", "show", "direct")["status"]
+        require(observed["phase"] == phase and observed["desiredPower"] == "running"
+                and not observed["lock"], observed)
+        for key in ("incarnation", "node", "abi", "disks"):
+            require(observed[key] == running[key], observed)
+    print(f"Signed pause and resume preserved run {running['incarnation']}")
     fleet("vm", "stop", "direct", "--grace", "10s")
     stopped = fleet("vm", "show", "direct")["status"]
     require(stopped["phase"] == "stopped" and stopped["lastStop"]["reason"] == "requested", stopped)
