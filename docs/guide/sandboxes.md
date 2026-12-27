@@ -16,7 +16,7 @@ berth vm exec scratch -- cat /etc/os-release
 berth vm show scratch
 ```
 
-Time runs from creation. Closing your terminal or finishing the command inside the VM doesn't end the sandbox. If you omit `--delete-after`, the usual lifetime is an hour. A grant can impose a shorter lifetime.
+Time runs from creation. Closing your terminal or finishing the command inside the VM doesn't end the sandbox. If you omit `--delete-after`, the usual lifetime is an hour. The [permissions given to a guest](/docs/grants/) can impose a shorter lifetime when it requests a sandbox.
 
 ## Save the result
 
@@ -25,6 +25,8 @@ Redirect output on the host to keep it after the sandbox expires.
 ```sh
 berth vm exec scratch -- uname -a > scratch-kernel.txt
 ```
+
+After saving your work, you can end the sandbox early with `berth vm delete scratch`.
 
 A sandbox reaches the internet by default. To work offline, pass `--network none` at creation. The [guest agent](/docs/guest-agent/) still works, though Debian may spend two minutes waiting for a network card during boot.
 

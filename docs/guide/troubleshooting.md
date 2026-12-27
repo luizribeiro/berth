@@ -15,7 +15,7 @@ systemctl --user show-environment > /dev/null
 berthd user status
 ```
 
-A local node requires x86_64 Linux, access to KVM and a working systemd session. If `/dev/kvm` is missing, check whether virtualization is enabled on the host. Inside another VM, the outer host must expose nested virtualization. If the device exists, check whether your current account can read and write it.
+A local node requires x86_64 Linux, access to KVM and a working systemd session. If `/dev/kvm` is missing, check whether virtualization is enabled on the host. Inside another VM, the outer host must expose [nested virtualization](/docs/grants/) so a guest can run VMs of its own. If the device exists, check whether your current account can read and write it.
 
 For the default instance, try starting the daemon and then inspect the journal.
 
@@ -35,7 +35,11 @@ berth context list
 
 If that instance has your VM, set `export BERTH_INSTANCE=default` and unset `BERTH_CONTEXT` in that shell. For a fleet, name the context explicitly, for example `berth --context home vm list`.
 
+If the right fleet still looks empty, check `berth whoami` and your [permissions](/docs/access/). Check `berth node list` for unreachable hosts. Test [the relay path](/docs/architecture/#how-machines-find-each-other) if direct connections fail.
+
 ## A VM runs but SSH doesn't work
+
+Use the name of your running VM in place of `web`.
 
 ```sh
 berth vm show web
@@ -64,8 +68,8 @@ berth storage list
 berth vm create probe --image debian-13 --cpus 2 --memory 2G --disk 10G --dry-run
 ```
 
-Use an image name from `berth image list`. The preview reports placement without creating a guest. Check the available space in the requested pool, the node's resource limits and whether an existing forward already uses the host port.
+Use an image name from `berth image list`. Check that the [entry node can supply the image](/docs/fleet/#choose-where-a-vm-runs) or the selected host already has it. Any existing volumes must be on that host. Read [the plan](/docs/placement/#read-a-plan) for each node's rejection reason. The preview reports placement without creating a guest. Check the available space in the requested pool, the node's resource limits and whether an existing forward already uses the host port.
 
 ## A command timed out
 
-Check `berth vm list` and `berth vm show` with the VM's name. The operation may have succeeded even if the client didn't hear back. If a create command printed a VM ID for retry, repeat the same command with `--id` and that ID so the client can find the original VM.
+Start with `berth op list`. Use the [operation ID](/docs/operations/) to inspect progress or a lock. Check `berth vm list` and `berth vm show` with the VM's name. The operation may have succeeded even if the client didn't hear back. If a create command printed a VM ID for retry, repeat the same command with `--id` and that ID so the client can find the original VM.

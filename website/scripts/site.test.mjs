@@ -54,3 +54,49 @@ test('internal links, fragments and local assets resolve in the built site', () 
     }
     assert.deepEqual([...errors], [])
 })
+
+test('the Next links reach every guide after its prerequisites', () => {
+    const trail = []
+    let route = '/docs/'
+    while (route) {
+        assert.ok(!trail.includes(route), 'Next links loop at ' + route)
+        trail.push(route)
+        const page = parse(readFileSync(new URL(route.slice(1) + 'index.html', output), 'utf8'))
+        const navigation = new Map()
+        function inspect(node) {
+            if (node.tagName === 'a') {
+                const attr = (key) => node.attrs.find(({ name }) => name === key)?.value
+                const rel = attr('rel')
+                if (rel === 'prev' || rel === 'next') navigation.set(rel, attr('href'))
+            }
+            node.childNodes?.forEach(inspect)
+        }
+        inspect(page)
+        // The standalone endpoint explorer has no Starlight navigation.
+        if (route !== '/docs/reference/api/')
+            assert.equal(navigation.get('prev'), trail.at(-2), route)
+        route = navigation.get('next')
+    }
+    assert.equal(trail.at(-1), '/docs/reference/api/')
+
+    const guides = new URL('../../docs/guide/', import.meta.url)
+    for (const path of globSync('**/*.md', { cwd: guides })) {
+        const url = '/docs/' + path.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '/')
+        assert.ok(trail.includes(url), 'missing guide ' + url)
+    }
+
+    for (const sequence of [
+        ['start', 'virtual-machines', 'storage', 'guest-agent', 'networking', 'sandboxes'],
+        ['virtual-machines', 'operations', 'recovery'],
+        ['fleet', 'architecture', 'recovery', 'appliance'],
+        ['fleet', 'access', 'placement', 'grants', 'declarative', 'nixos'],
+        ['operations', 'api', 'reference/cli', 'reference/manifest', 'reference/nixos'],
+    ]) {
+        let previous = 0
+        for (const slug of sequence) {
+            const index = trail.indexOf('/docs/' + slug + '/')
+            assert.ok(index > previous, slug + ' must follow ' + trail[previous])
+            previous = index
+        }
+    }
+})

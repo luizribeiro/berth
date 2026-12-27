@@ -3,13 +3,13 @@ title: Your first virtual machine
 description: Boot Debian, log in over SSH, and keep the disk between runs, all from a Linux user account.
 ---
 
-You'll run a Debian VM named `web` on your own machine. You'll see how to keep its disk between runs and how to delete it when you're done.
+You'll run Debian inside a **virtual machine (VM)** named `web`. Your computer is the **host** and Debian is the **guest**. You'll see how to keep its disk between runs and how to delete it when you're done.
 
-Roost's current builds use the names `berth` for the CLI and `berthd` for the daemon. The commands here use those names so you can run them today.
+Roost ships two programs. You give commands to `berth`, the command-line interface (CLI). The background service, `berthd`, is the daemon that carries them out. A host running the daemon is a **node**.
 
 ## Check your host
 
-You need x86_64 Linux with systemd, [Nix](https://nixos.org/download/) with [flakes enabled](https://wiki.nixos.org/wiki/Flakes), and read and write access to KVM. Check from the account you'll use to run VMs.
+Use x86_64 Linux with systemd to run the service. Linux provides hardware virtualization through **KVM**, which your user must be able to access. The [Nix package manager](https://nixos.org/download/) builds the tools from the project's package definition, called a [flake](https://wiki.nixos.org/wiki/Flakes). Enable flakes before continuing. Check from the account you'll use to run VMs.
 
 ```sh
 uname -m
@@ -29,7 +29,9 @@ nix shell github:luizribeiro/berth#berth-dist github:luizribeiro/berth#berth-nod
 
 ## Start a node
 
-If you already opened a shell on the installation page, continue here.
+If you opened a shell on the installation page, continue here. Run these commands on the computer that will host the VMs. `berthd user up` starts the background service and `berth` sends it commands.
+
+A **user instance** runs the daemon under your account. We'll call this one `default`. A **context** is a saved connection to a group of nodes. Clear any context selected in this shell, then point the CLI at the local instance.
 
 ```sh
 unset BERTH_CONTEXT
@@ -38,11 +40,11 @@ berthd user up
 berth vm list
 ```
 
-The variable points the CLI at the daemon in your user session. A fresh node has no VMs yet.
+A fresh node has no VMs yet. Keep this shell open for the rest of the guide.
 
 ## Get a Debian image
 
-The node checks the download against the SHA-256 digest and saves it under the name `debian-13`. You can reuse this image for other VMs.
+An **image** supplies the starting contents of a new disk. Download Debian under the name `debian-13`. The SHA-256 digest is a fingerprint that the node checks against the downloaded file. You can reuse this image for other VMs.
 
 ```sh
 berth image pull debian-13 \
@@ -52,7 +54,9 @@ berth image pull debian-13 \
 
 ## Boot and log in
 
-Use the path to your SSH **public** key. If you don't have a key pair yet, run `ssh-keygen -t ed25519` first.
+Give `web` two virtual CPUs (vCPUs), 2 GiB of memory and a 10 GiB **root disk**, the disk Debian boots from. On first boot, a program called **cloud-init** creates the guest account `me` and sets up login. It also installs the [guest agent](/docs/guest-agent/), a program inside Debian that lets Roost reach its SSH service.
+
+SSH opens a shell on another computer using a pair of keys. Use the path to your SSH **public** key. Keep the private key on the computer you log in from. If you don't have a key pair yet, run `ssh-keygen -t ed25519` first.
 
 ```sh
 berth vm create web --image debian-13 --cpus 2 --memory 2G --disk 10G \
@@ -60,7 +64,7 @@ berth vm create web --image debian-13 --cpus 2 --memory 2G --disk 10G \
 berth vm ssh web
 ```
 
-The first login can take a moment while Debian sets up the `me` account and starts the [guest agent](/docs/guest-agent/). In the guest, write a file and return to the host.
+The first login can take a moment while the guest agent starts. In the guest, write a file and return to the host.
 
 ```sh
 echo 'Hello from Debian' > ~/hello
@@ -69,23 +73,29 @@ exit
 
 ## Stop and start it again
 
+Run these commands on the host. `vm exec` asks the guest agent to run a single command inside Debian.
+
 ```sh
 berth vm stop web
 berth vm start web
 berth vm exec web -- cat /home/me/hello
 ```
 
-You should see `Hello from Debian`. Stopping the VM frees its CPU and memory while keeping its disk.
+You should see `Hello from Debian`. Stopping the VM ends the running guest and preserves its disk. The node still reserves capacity for the next start.
 
 ## Keep it or clean up
 
-To keep the disk for later, run `berth vm stop web`. To use it later, [open a shell](#open-a-shell), [start the node](#start-a-node), then run `berth vm start web`.
+**Keep `web` running if you're following the next guides.** They use it for guest commands and networking. If you delete it, [boot it again from the image](#boot-and-log-in) before those steps.
 
-To **delete the VM and its new disk**, first turn off deletion protection. This leaves your downloaded image in place.
+If you're taking a break, run `berth vm stop web`. When you return, [open a shell](#open-a-shell), [start the node](#start-a-node), then run `berth vm start web`.
+
+### Optional cleanup
+
+A VM without a deletion timer is persistent. It has **deletion protection** by default. When you're finished, turn it off to **delete the VM and its new disk**. This leaves your downloaded image in place.
 
 ```sh
 berth vm set web --protected off
 berth vm delete web
 ```
 
-Next, try a [temporary sandbox](/docs/sandboxes/) or [add a second node](/docs/fleet/).
+Next, [choose how to run the node](/docs/installation/) or [manage another VM](/docs/virtual-machines/).

@@ -3,9 +3,13 @@ title: Run a node on NixOS
 description: Enable the host service, declare a VM in Nix, and inspect the changes applied during a system switch.
 ---
 
-The NixOS module runs Roost as a system service. Each VM gets its own account. You can still create VMs from the CLI alongside the ones you declare in Nix.
+A [manifest](/docs/declarative/) describes the objects Roost manages for you. The NixOS module builds that file from your system configuration and runs Roost as a system service. Each VM gets its own account. You can still create VMs from the CLI alongside the ones you declare in Nix.
 
 ## Enable the node
+
+This example grants one local account full control of the node and caps each new VM at 16 GiB of memory. Check the trusted administrator's numeric user ID with `id -u` as that user and use it in `node.localAdmins` in place of `1000`.
+
+By default the module applies the configuration at boot and on each switch. It also [prunes removed declarations](#review-removals). Switching back to an older system can delete VMs that the older configuration doesn't mention. Check what it manages before switching.
 
 Add `inputs.berth.url = "github:luizribeiro/berth";` to your flake. Include `berth` in the arguments to `outputs` and add these entries to the existing host's `modules` list.
 
@@ -20,11 +24,17 @@ berth.nixosModules.berth
 }
 ```
 
-Replace `1000` with the numeric user ID of a trusted administrator. Check it with `id -u` as that user. Anyone on this list can fully administer the node. The memory limit in this example caps each new VM at 16 GiB.
-
 Switch your NixOS configuration as usual. In a shell with no user instance or fleet context selected, run `berth node list`.
 
+### Connect to other nodes
+
+For [fleet access](/docs/fleet/), use `services.berth.node.name` and `services.berth.node.listen.iroh` to set a stable name and UDP address. `services.berth.openFirewall` opens that port. A local administrator's numeric user ID applies on this host. Fleet users have their own [permissions](/docs/access/).
+
+To join, put the invite outside the Nix store in a file readable by the `berth` user. Set `services.berth.node.fleet.joinTokenFile` to that runtime path as a string. Use `node.fleet.hostHints` for relay addresses when public DNS isn't available. See [NixOS options](/docs/reference/nixos/) for the full list.
+
 ## Declare a VM
+
+The Nix store is readable by other users on the host. Keep private keys, invites and other secrets out of these options, including cloud-init data.
 
 Add the following attributes inside `services.berth`. They declare an image and a VM with two CPUs, 2 GiB of memory and a 10 GiB root disk.
 
@@ -35,23 +45,21 @@ images.debian = {
   format = "qcow2";
 };
 
-vms.builder.spec = {
+vms.nix-builder.spec = {
   cpu.vcpus = 2;
   memory.mib = 2048;
   disks.root = { source.image = "debian"; size = 10; };
 };
 ```
 
-The Nix store is readable by other users on the host. Keep private keys, invites and other secrets out of these options, including cloud-init data.
-
 A switch writes `/etc/berth/manifest.json`. The `berth-converge` service applies it and retries failed changes. Check the result after switching.
 
 ```sh
 journalctl -u berth-converge -b
-berth vm show builder
+berth vm show nix-builder
 ```
 
-A manually stopped VM stays stopped. If a running VM needs a restart to apply a setting, `vms.builder.restart = "apply";` lets the service restart it during the switch.
+A manually stopped VM stays stopped. If a running VM needs a restart to apply a setting, `vms.nix-builder.restart = "apply";` lets the service restart it during the switch.
 
 ## Review removals
 

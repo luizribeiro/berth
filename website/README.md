@@ -4,7 +4,7 @@ From the repository root, enter `nix develop`. The shell supplies Node.js, npm, 
 
 - `just docs-serve` starts Astro on localhost with live updates. Pass `--host 0.0.0.0` to share it on a trusted network.
 - `just docs` builds the static site in `website/dist/`.
-- `just docs-check` builds the site and tests the reference, local links, fragments and assets.
+- `just docs-check` builds the site and tests the reading order, reference, local links, fragments and assets.
 - `npm --prefix website run preview` serves the last build, including Pagefind search.
 
 The first run installs locked dependencies. After pulling a new lockfile, run
@@ -14,8 +14,12 @@ The first run installs locked dependencies. After pulling a new lockfile, run
 
 Write guides in `docs/guide/` at the root of the repository. Set `title` and `description`
 in the Markdown frontmatter. The filename becomes the URL under `/docs/`.
-Add the guide to the sidebar in `website/astro.config.mjs`. The home page, installation
-selector and project pages are under `website/src/pages/`.
+Add the guide to the sidebar in `website/astro.config.mjs`. Introduce the terms and
+setup a reader needs before the first example that uses them. Follow the Next links
+from `/docs/` and check direct links from the installation selector too. When a new
+guide depends on earlier lessons, add the sequence to `website/scripts/site.test.mjs`.
+
+The home page, installation selector and project pages are under `website/src/pages/`.
 
 The build reads the CLI help, manifest schema and evaluated NixOS module into
 `website/.generated/`. Restart the dev server after changing these inputs. The API
