@@ -49,7 +49,7 @@ pub trait Source: Send + Sync {
     async fn block(&self, plan: Move, seen: &str) -> Result<(), Problem>;
     async fn copied(&self, operation: OperationId, content: Blake3) -> Result<(), Problem>;
     async fn surrender(&self, plan: Move, ready: Signed<Ready>) -> Result<(), Problem>;
-    async fn cancel(&self, vm: VmId, to: NodeId) -> Result<Move, Problem>;
+    async fn cancel(&self, vm: VmId, operation: OperationId) -> Result<Move, Problem>;
     async fn release(&self, vm: VmId, operation: OperationId) -> Result<(), Problem>;
     async fn retire(&self, plan: Move) -> Result<(), Problem>;
     async fn delivered(

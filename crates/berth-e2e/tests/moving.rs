@@ -258,3 +258,30 @@ async fn guest_debian_keeps_its_data_and_identity_on_both_trips() {
     assert_eq!(inside(&home, "web", "cat /root/where").await, "attic\n");
     ok(&home, &["vm", "delete", "web", "--force"]).await;
 }
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn cancellation_stops_an_active_transfer_before_releasing_the_source() {
+    let (mut home, _attic, web) = fleet(true).await;
+    ok(&home, &["vm", "stop", "web", "--force"]).await;
+    home.stop_daemon().await.unwrap();
+    home.set_failpoints("move.after_block=pause");
+    home.start_daemon().await.unwrap();
+    let paused = home.state_dir().join("failpoints/move.after_block");
+    let cancel = async {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !paused.exists() {
+            assert!(Instant::now() < deadline, "the host never blocked the VM");
+            sleep(Duration::from_millis(50)).await;
+        }
+        still_locked(&home, &web.metadata.id).await;
+        let args = [&MOVE[..], &["--cancel"]].concat();
+        let reply: MoveReply = read(&home, &args).await;
+        assert!(!reply.complete && reply.blockers.is_empty());
+    };
+    let (output, ()) = tokio::join!(home.berth(&MOVE), cancel);
+    assert!(!output.unwrap().status.success());
+    at(&home, &web, "home").await;
+    ok(&home, &["vm", "start", "web"]).await;
+    ok(&home, &["vm", "delete", "web", "--force"]).await;
+}

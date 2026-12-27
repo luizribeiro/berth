@@ -303,13 +303,13 @@ impl Source for Handle {
         Ok(())
     }
 
-    async fn cancel(&self, vm: VmId, to: NodeId) -> Result<Move, Problem> {
+    async fn cancel(&self, vm: VmId, operation: OperationId) -> Result<Move, Problem> {
         self.decide(move |tx, moves| {
             let Some((plan, Phase::Intent | Phase::Blocked)) = moving::current(tx, vm)? else {
                 return Err(conflict("there is no move left to cancel").into());
             };
-            if plan.to != to {
-                return Err(conflict("another node is the destination of this move").into());
+            if plan.operation != operation {
+                return Err(StoreError::Stale);
             }
             let stored = tx.get::<VmRow>(&vm.to_string())?.ok_or_else(no_vm)?;
             let mut row = stored.record;

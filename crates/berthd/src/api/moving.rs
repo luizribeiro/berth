@@ -23,7 +23,7 @@ use berth_types::{Blake3, NodeId, OperationId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, broadcast};
 use wire::Wire;
 
 #[derive(Serialize, Deserialize)]
@@ -246,9 +246,22 @@ pub(super) async fn run(
         }
         return Err(conflict("the VM is already on that node"));
     }
-    let _guard = call.api.moves.outgoing.try_lock().map_err(|_| busy())?;
+    let transfers = &call.api.moves;
     if request.cancel {
-        let plan = source.cancel(vm, to).await?;
+        let current = deps.store.read(move |tx| moving::current(tx, vm)).await?;
+        let Some((pending, Phase::Intent | Phase::Blocked)) = current else {
+            return Err(conflict("there is no move left to cancel"));
+        };
+        if pending.to != to {
+            return Err(conflict("another node is the destination of this move"));
+        }
+        // The copy may still be reading the disks. Its host block must stay up
+        // until the writer of the decision has stopped driving that operation.
+        let _ = transfers.stop.send(pending.operation);
+        let _guard = tokio::time::timeout(Duration::from_secs(15), transfers.outgoing.lock())
+            .await
+            .map_err(|_| busy())?;
+        let plan = source.cancel(vm, pending.operation).await?;
         source.release(vm, plan.operation).await?;
         if let Err(error) = deliver(deps, source, plan.operation).await {
             tracing::warn!(%vm, %error, "retrying destination cleanup after cancellation");
@@ -256,6 +269,8 @@ pub(super) async fn run(
         return Ok(reply);
     }
 
+    let _guard = transfers.outgoing.try_lock().map_err(|_| busy())?;
+    let mut cancellations = transfers.stop.subscribe();
     let head = call.roster()?.head();
     let outgoing = source.inspect(permit, to, seen).await?;
     let plan = outgoing.plan;
@@ -296,18 +311,35 @@ pub(super) async fn run(
         ));
     }
     source.block(plan.clone(), seen).await?;
-    failpoint!("move.after_block");
-    wire.write(&true).await?;
-    let ready = match wire.answer::<Option<Signed<Ready>>>().await? {
-        Some(ready) => ready,
-        None => {
-            wire.begin_copy();
-            let disks = wire.export(deps, &outgoing.volumes).await?;
-            let digest = content(&definition, disks);
-            source.copied(operation, digest).await?;
-            wire.write(&digest).await?;
-            wire.answer().await?
+    let copy = async {
+        failpoint!("move.after_block");
+        wire.write(&true).await?;
+        let ready = match wire.answer::<Option<Signed<Ready>>>().await? {
+            Some(ready) => ready,
+            None => {
+                wire.begin_copy();
+                let disks = wire.export(deps, &outgoing.volumes).await?;
+                let digest = content(&definition, disks);
+                source.copied(operation, digest).await?;
+                wire.write(&digest).await?;
+                wire.answer().await?
+            }
+        };
+        Ok::<_, Problem>(ready)
+    };
+    let cancelled = async {
+        loop {
+            match cancellations.recv().await {
+                Ok(id) if id == operation => break,
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
         }
+    };
+    let ready = tokio::select! {
+        biased;
+        () = cancelled => return Err(conflict("cancellation requested during the move")),
+        receipt = copy => receipt?,
     };
     if call.roster()?.head() != head || !call.is_live().await {
         return Err(conflict(
@@ -367,15 +399,19 @@ async fn deliver(deps: &Deps, source: &dyn Source, operation: OperationId) -> Re
 
 // A dropped connection must release the stream slot before another writer can use
 // the staging volumes. Each direction is independent so opposite moves can cross.
-#[derive(Default)]
 pub(super) struct Transfers {
+    stop: broadcast::Sender<OperationId>,
     incoming: Mutex<()>,
     outgoing: Arc<Mutex<()>>,
 }
 
 impl Transfers {
     pub fn new(deps: &Deps) -> Self {
-        let transfers = Self::default();
+        let transfers = Self {
+            incoming: Mutex::default(),
+            outgoing: Arc::default(),
+            stop: broadcast::channel(16).0,
+        };
         let guard = Arc::downgrade(&transfers.outgoing);
         let deps = deps.clone();
         tokio::spawn(async move {
