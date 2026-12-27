@@ -66,6 +66,7 @@ impl<N: NativePlan> LaunchPlan<N> {
     /// Drops everything backend-specific. The launcher and berth-privd see only the result. An error
     /// is a mistake in the backend.
     pub fn render(&self, context: &LaunchContext) -> Result<RenderedLaunch, LaunchError> {
+        let caps = self.native.caps();
         let launch = RenderedLaunch {
             v: LAUNCH_VERSION,
             vm: context.vm,
@@ -83,9 +84,8 @@ impl<N: NativePlan> LaunchPlan<N> {
             },
             bringup_timeout: self.bringup_timeout,
             stop: LaunchStop {
-                acpi: self.native.caps().contains(&Cap::AcpiShutdown),
-                // No setting forbids it yet.
-                agent: true,
+                acpi: caps.contains(&Cap::AcpiShutdown),
+                agent: caps.contains(&Cap::VsockChannel),
                 graceful: context.graceful,
                 quit_grace: self.stop.quit_grace,
             },

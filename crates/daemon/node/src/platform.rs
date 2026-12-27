@@ -9,6 +9,7 @@ use std::{
 use berth_api::{CapacityOverride, Problem};
 use berth_backend_fake::FakeLower;
 use berth_backend_qemu::QemuLower;
+use berth_backend_vz::VzLower;
 use berth_caps::{CpuFacts, CpuLabel, HostFacts, Offer, PlatformFacts};
 use berth_fleet_core::{Capacity, Machine};
 use berth_lower::{LaunchContext, Lower, LowerInput, Probe};
@@ -255,11 +256,12 @@ impl Platform {
             },
             memory: raw.memory,
         };
-        if deps.backend != Backend::Fake {
+        if matches!(deps.backend, Backend::Qemu | Backend::CloudHypervisor) {
             check_passt(&raw.programs).await;
         }
         let (offer, backend) = match deps.backend {
             Backend::Fake => on::<FakeLower>(&host, &raw.programs).await?,
+            Backend::Vz => on::<VzLower>(&host, &raw.programs).await?,
             Backend::Qemu => on::<QemuLower>(&host, &raw.programs).await?,
             Backend::CloudHypervisor => {
                 return Err(Problem::not_implemented("the Cloud Hypervisor backend"));

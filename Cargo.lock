@@ -547,6 +547,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-backend-vz"
+version = "0.1.0-rc.1"
+dependencies = [
+ "berth-caps",
+ "berth-lower",
+ "berth-spec",
+ "berth-types",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "berth-backup"
 version = "0.1.0-rc.1"
 dependencies = [
@@ -857,6 +869,7 @@ dependencies = [
  "berth-auth",
  "berth-backend-fake",
  "berth-backend-qemu",
+ "berth-backend-vz",
  "berth-backup",
  "berth-backup-core",
  "berth-caps",

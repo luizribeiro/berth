@@ -32,6 +32,7 @@ crates = [
   "berth-backend-ch",
   "berth-backend-fake",
   "berth-backend-qemu",
+  "berth-backend-vz",
   "berth-client",
   "berth-converge",
   "berth-host",

@@ -1,0 +1,149 @@
+use berth_lower::props;
+use berth_spec::{FirmwareKind, ResolvedVmSpec};
+use berth_types::{ImageFormat, Reach};
+
+use super::*;
+
+const PROBE: &[u8] = br#"{"minMemoryMiB":4,"maxVcpus":64,"maxMemoryMiB":524288,"minVcpus":1}"#;
+
+fn facts() -> PlatformFacts<VzFacts> {
+    let mut host = props::host(Arch::Aarch64);
+    host.cpu.threads = 8;
+    host.kvm = false;
+    VzLower::interpret(&host, PROBE).unwrap()
+}
+
+fn guest() -> ResolvedVmSpec {
+    let mut spec = props::example(Arch::Aarch64);
+    spec.firmware = FirmwareKind::Linux;
+    spec.has.clear();
+    spec.seed = None;
+    for disk in &mut spec.disks {
+        disk.base = None;
+        disk.format = ImageFormat::Raw;
+    }
+    spec.disks[0].read_only = true;
+    spec.nics[0].reach = Reach::All;
+    spec.nics[0].forwards.clear();
+    spec
+}
+
+#[test]
+fn placement_never_promises_unavailable_hardware_or_network_isolation() {
+    let mut facts = facts();
+    assert!(VzLower::interpret(&facts.host, b"{}").is_err());
+    let offer = VzLower::declared(&facts).offer(&facts);
+    assert_eq!(offer.arch, Arch::Aarch64);
+    assert_eq!(offer.limits.max_vcpus, 8);
+    assert_eq!(offer.limits.max_memory, facts.host.memory);
+    for cap in [
+        Cap::BootUefi,
+        Cap::DiskOverlay,
+        Cap::ReachInternet,
+        Cap::ReachLan,
+        Cap::CpuWeight,
+        Cap::GuestShutdownEvent,
+        Cap::VsockChannel,
+    ] {
+        assert!(offer.has(cap).is_err());
+    }
+    let mut spec = guest();
+    offer.refuse(&spec.needs()).into_result().unwrap();
+    spec.arch = Arch::X86_64;
+    let reasons = offer.refuse(&spec.needs()).to_string();
+    assert!(reasons.contains("x86_64") && reasons.contains("aarch64"));
+    spec.arch = Arch::Aarch64;
+    spec.nics[0].reach = Reach::Lan;
+    spec.cpu_model = props::named_cpu();
+    let reasons = offer.refuse(&spec.needs()).to_string();
+    assert!(reasons.contains("reach") && reasons.contains("cpu.model"));
+    facts.host.arch = Arch::X86_64;
+    assert!(VzLower::declared(&facts).effective().is_empty());
+}
+
+#[test]
+fn the_runner_gets_only_raw_volumes_and_the_guest_keeps_its_identity() {
+    let facts = facts();
+    let mut spec = guest();
+    let lower = |spec: &ResolvedVmSpec| {
+        props::audit::<VzLower>(&LowerInput {
+            spec,
+            facts: &facts,
+        })
+        .unwrap()
+    };
+    let plan = lower(&spec).unwrap();
+    let launch = plan.render(&props::context(&spec)).unwrap();
+    assert!(!launch.stop.agent && launch.stop.acpi);
+    assert_eq!(launch.resources.len(), 2);
+    assert!(
+        launch
+            .resources
+            .iter()
+            .all(|r| matches!(r.kind, LaunchResourceKind::Volume { .. }))
+    );
+    assert!(launch.net.is_none() && launch.sidecars.is_empty());
+    let args = plan.native.args();
+    let lit = |s: &str| Arg::Lit(s.to_owned());
+    assert_eq!(
+        args[4..],
+        [
+            lit("--mac"),
+            lit("02:00:00:00:00:01"),
+            lit("--disk"),
+            lit("ONE"),
+            lit("ro"),
+            Arg::Fd(slot_name("disk-0")),
+            lit("--disk"),
+            lit("TWO"),
+            lit("rw"),
+            Arg::Fd(slot_name("disk-1")),
+        ]
+    );
+    spec.identity
+        .disk_serials
+        .insert(spec.disks[0].slot.clone(), "NEW".into());
+    assert_ne!(lower(&spec).unwrap().pin(), plan.pin());
+    spec.firmware = FirmwareKind::Uefi;
+    assert!(lower(&spec).is_none());
+    spec.firmware = FirmwareKind::Linux;
+    spec.seed = Some(spec.nvram);
+    assert!(lower(&spec).is_none());
+}
+
+#[test]
+fn a_serial_number_cannot_end_up_on_another_disk() {
+    let facts = facts();
+    let mut spec = guest();
+    spec.disks[0].read_only = false;
+    let plan = VzLower::lower(&LowerInput {
+        spec: &spec,
+        facts: &facts,
+    })
+    .unwrap();
+    let validate = |resources: &[LaunchResource]| plan.native.validate_resources(resources);
+    let mut resources = plan.resources;
+    validate(&resources).unwrap();
+    assert!(validate(&resources[..1]).is_err());
+    resources.swap(0, 1);
+    assert!(validate(&resources).is_err());
+    resources.swap(0, 1);
+    for change in 0..3 {
+        let mut changed = resources.clone();
+        let LaunchResourceKind::Volume {
+            disk,
+            volume,
+            writable,
+            ..
+        } = &mut changed[0].kind
+        else {
+            panic!()
+        };
+        match change {
+            0 => *disk = spec.disks[1].slot.clone(),
+            1 => *volume = spec.disks[1].volume,
+            _ => *writable = false,
+        }
+        assert!(validate(&changed).is_err());
+    }
+}

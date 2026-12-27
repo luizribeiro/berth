@@ -365,7 +365,9 @@ impl Definition {
 
     /// Every volume that it uses.
     pub fn volumes(&self) -> Vec<OwnVolume> {
-        let made = [Some(self.nvram), self.seed].into_iter().flatten();
+        let nvram =
+            (self.spec.firmware.kind == berth_spec::FirmwareKind::Uefi).then_some(self.nvram);
+        let made = [nvram, self.seed].into_iter().flatten();
         made.map(|id| OwnVolume { id, keep: false })
             .chain(self.disks.values().map(DiskRow::own))
             .collect()

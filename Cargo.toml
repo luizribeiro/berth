@@ -28,6 +28,7 @@ berth-auth = { path = "crates/portable/auth" }
 berth-backend-ch = { path = "crates/backends/ch" }
 berth-backend-fake = { path = "crates/backends/fake" }
 berth-backend-qemu = { path = "crates/backends/qemu" }
+berth-backend-vz = { path = "crates/backends/vz" }
 berth-backup = { path = "crates/daemon/backup" }
 berth-backup-core = { path = "crates/portable/backup-core" }
 berth-caps = { path = "crates/portable/caps" }

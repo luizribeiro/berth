@@ -31,6 +31,7 @@ tokio = { workspace = true, features = [
 tracing.workspace = true
 berth-backend-fake.workspace = true
 berth-backend-qemu.workspace = true
+berth-backend-vz.workspace = true
 berth-caps.workspace = true
 berth-lower.workspace = true
 berth-node-core.workspace = true

@@ -75,6 +75,7 @@ pub struct NodeIdentity {
 pub enum Backend {
     Qemu,
     CloudHypervisor,
+    Vz,
     /// Runs no guests.
     Fake,
 }
