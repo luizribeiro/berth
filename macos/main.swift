@@ -15,6 +15,7 @@ private typealias Config = VZVirtualMachineConfiguration
 
 private struct Limits: Encodable {
     let efi = true
+    let vsock = true
     let minVcpus = Config.minimumAllowedCPUCount
     let maxVcpus = Config.maximumAllowedCPUCount
     let minMemoryMiB = Config.minimumAllowedMemorySize / mib
@@ -104,7 +105,7 @@ private func machine(_ arguments: ArraySlice<String>, parent: pid_t) throws -> M
             guard !requireIdentity else { fail("duplicate \(key)") }
             requireIdentity = true
         case "--kernel", "--initrd", "--vcpus", "--memory-mib", "--cmdline", "--mac",
-            "--machine-id", "--parent-pid", "--efi-variable-store":
+            "--machine-id", "--parent-pid", "--efi-variable-store", "--vsock":
             guard options[key] == nil else { fail("duplicate \(key)") }
             options[key] = next(key)
         case "--disk":
@@ -164,6 +165,9 @@ private func machine(_ arguments: ArraySlice<String>, parent: pid_t) throws -> M
     console.attachment = VZFileHandleSerialPortAttachment(
         fileHandleForReading: .standardInput, fileHandleForWriting: .standardOutput)
     config.serialPorts = [console]
+    if options["--vsock"] != nil {
+        config.socketDevices = [VZVirtioSocketDeviceConfiguration()]
+    }
     if let address = options["--mac"] {
         guard let mac = VZMACAddress(string: address), mac.isUnicastAddress else {
             fail("expected a unicast MAC address")
@@ -177,18 +181,21 @@ private func machine(_ arguments: ArraySlice<String>, parent: pid_t) throws -> M
     let lock = try lockIdentity(required("--machine-id"), requireExisting: requireIdentity, platform: platform)
     config.platform = platform
     try config.validate()
-    return Machine(config, lock: lock)
+    return Machine(config, lock: lock, vsockPath: options["--vsock"])
 }
 
 private final class Machine: NSObject, VZVirtualMachineDelegate {
     private let vm: VZVirtualMachine
     private let identityLock: FileHandle
+    private let vsockPath: String?
+    private var vsock: Vsock?
     private var signals: [DispatchSourceSignal] = []
     private var parent: DispatchSourceProcess?
     private var pendingStop: Int32?
 
-    init(_ config: Config, lock: FileHandle) {
+    init(_ config: Config, lock: FileHandle, vsockPath: String?) {
         identityLock = lock
+        self.vsockPath = vsockPath
         vm = VZVirtualMachine(configuration: config)
         super.init()
         vm.delegate = self
@@ -218,6 +225,12 @@ private final class Machine: NSObject, VZVirtualMachineDelegate {
     private func start() {
         vm.start { result in
             if case let .failure(error) = result { fail("start failed: \(error)") }
+            if let path = self.vsockPath {
+                guard let device = self.vm.socketDevices.first as? VZVirtioSocketDevice
+                else { fail("missing virtio socket device") }
+                do { self.vsock = try Vsock(device: device, path: path) }
+                catch { fail("cannot open vsock bridge at \(path): \(error)") }
+            }
             report("ready")
             if let number = self.pendingStop { self.stop(number) }
         }
