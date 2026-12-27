@@ -216,7 +216,7 @@ impl RenderedLaunch {
             self.vmm.role == ProcessRole::Vmm
                 && matches!(
                     self.vmm.program,
-                    BundleProgram::Qemu | BundleProgram::CloudHypervisor
+                    BundleProgram::Qemu | BundleProgram::CloudHypervisor | BundleProgram::Vz
                 ),
             "the main process is not a VMM",
         )?;

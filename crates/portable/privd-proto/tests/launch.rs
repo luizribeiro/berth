@@ -325,3 +325,20 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn vz_is_an_additional_vmm_only() {
+    let mut vz = launch();
+    vz.backend = "vz".to_owned();
+    vz.vmm.program = BundleProgram::Vz;
+    vz.vmm.argv = vec![lit("{}")];
+    vz.resources.clear();
+    vz.net = None;
+    vz.sidecars.clear();
+    assert_eq!(
+        RenderedLaunch::from_bytes(&vz.to_bytes().unwrap()).unwrap(),
+        vz
+    );
+    assert_eq!(postcard::to_stdvec(&BundleProgram::Vz).unwrap(), [5]);
+    assert!(refusal(|launch| launch.sidecars[0].program = BundleProgram::Vz).contains("sidecar"));
+}

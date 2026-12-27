@@ -104,6 +104,7 @@ pub enum BundleProgram {
     VhostDeviceVsock,
     Passt,
     VmmProxy,
+    Vz,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

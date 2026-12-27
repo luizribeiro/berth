@@ -89,6 +89,7 @@ impl Bundle {
     pub fn program(&self, program: BundleProgram) -> Option<&Path> {
         let programs = &self.programs;
         match program {
+            BundleProgram::Vz => None,
             BundleProgram::Qemu => Some(&programs.qemu),
             BundleProgram::CloudHypervisor => programs.cloud_hypervisor.as_deref(),
             BundleProgram::VhostDeviceVsock => Some(&programs.vhost_device_vsock),
