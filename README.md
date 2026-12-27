@@ -721,8 +721,10 @@ forwarded on the machine's network address, such as
 `--forward 192.0.2.10:8080:80`. Everybody on that network can reach the port.
 
 Automatic backups, backups while a guest runs, graphical consoles,
-device passthrough and the web UI are still pending. Live migration is
-experimental. On [macOS](docs/macos.md#scope) the boot modes, networking,
+device passthrough and the web UI are still pending. For a running guest,
+the [live migration experiment](docs/experiments/live-migration.md) uses
+two local QEMU processes. Fleet moves require a stopped VM.
+On [macOS](docs/macos.md#scope) the boot modes, networking,
 guest tools and disk formats depend on the selected backend and guest.
 
 ## Planned platforms

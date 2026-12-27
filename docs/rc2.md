@@ -162,7 +162,8 @@ from the trusted-guest dogfood tests. Record results for each backend and deploy
 
 After dogfooding, prioritize measured gaps in guest tooling and isolation,
 then storage providers and broader portability. Treat Rosetta, whole-system
-emulation, durable RAM saves and live migration as experiments with separate
+emulation, [durable RAM saves](experiments/sleep-save.md) and
+[live migration](experiments/live-migration.md) as experiments with separate
 evidence. Do not use a successful stopped move as proof of live migration.
 
 ### First VM on Apple Silicon
