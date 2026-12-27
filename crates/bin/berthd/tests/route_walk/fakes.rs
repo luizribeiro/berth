@@ -483,6 +483,21 @@ impl StorageService for Pictures {
         Ok(picture(NodeId::new([0; 16]), called, size, Vec::new()))
     }
 
+    async fn convert_image(
+        &self,
+        permit: &Permit,
+        _request: berth_api::ConvertImage,
+        _options: WriteOptions,
+    ) -> Result<Image, Problem> {
+        permit.require("image.convert")?;
+        Ok(picture(
+            NodeId::new([0; 16]),
+            "converted".parse().unwrap(),
+            512,
+            Vec::new(),
+        ))
+    }
+
     async fn delete_image(&self, _permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
         unsupported()
     }

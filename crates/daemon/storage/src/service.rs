@@ -251,6 +251,24 @@ impl StorageService for Handle {
         self.0.import_image(permit, import, bytes, options).await
     }
 
+    async fn convert_image(
+        &self,
+        permit: &Permit,
+        request: berth_api::ConvertImage,
+        options: WriteOptions,
+    ) -> Result<Image, Problem> {
+        permit.require("image.convert")?;
+        permit.require_also(Privilege::ImageRead)?;
+        let source = Target::image(request.source.clone(), self.0.deps.node.id);
+        permit.require_use(Privilege::ImageRead, &source)?;
+        permit.require_use(Privilege::ImageUse, &source)?;
+        let pool = self.0.world.pool_target(request.storage.clone())?;
+        permit.require_use(Privilege::StorageUse, &pool)?;
+        self.0
+            .convert_image(permit.image_name()?, request, options)
+            .await
+    }
+
     async fn delete_image(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem> {
         permit.require("image.delete")?;
         let options = options.permitted_by(permit);

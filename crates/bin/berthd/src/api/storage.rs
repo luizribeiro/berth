@@ -30,6 +30,7 @@ pub fn add(routes: &mut Routes) {
     routes.add(&ops::IMAGE_PUT, put_image);
     routes.add(&ops::IMAGE_DELETE, delete_image);
     routes.add_raw(&ops::IMAGE_IMPORT, import);
+    routes.add(&ops::IMAGE_CONVERT, convert);
     routes.add_raw(&ops::IMAGE_EXPORT, export);
     routes.add_raw(&ops::IMAGE_CONTENT, content);
     routes.add(&ops::VOLUME_LIST, volumes);
@@ -185,6 +186,29 @@ async fn import(mut call: Call, path: ImagePath, query: ImportQuery) -> Result<R
     let image = serde_json::to_value(image)
         .map_err(|error| Problem::new(berth_api::ProblemCode::Internal, error.to_string()))?;
     Ok(reply::success(call.spec, &image))
+}
+
+async fn convert(
+    call: Call,
+    path: ImagePath,
+    _: berth_api::NoQuery,
+    request: berth_api::ConvertImage,
+) -> Result<Image, Problem> {
+    let destination = call.image(&ImageRef::Name(path.image)).await?;
+    let source = Target::image(request.source.clone(), call.me());
+    let nodes = call.deps().late.fleet()?.node_facts();
+    let pool = Target::storage(request.storage.clone(), call.me(), &nodes);
+    let uses = [
+        (Privilege::ImageRead, source.clone()),
+        (Privilege::ImageUse, source),
+        (Privilege::StorageUse, pool),
+    ];
+    let permit = call.permit(&destination, Also::uses(&uses)).await?;
+    let storage = call.deps().late.storage()?;
+    let image = storage
+        .convert_image(&permit, request, call.write_options()?)
+        .await?;
+    call.with_known_users(image).await
 }
 
 async fn export(call: Call, path: ImagePath, query: ExportQuery) -> Result<Reply, Problem> {

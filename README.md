@@ -161,6 +161,22 @@ changes made inside a VM. It needs both `image.read` and `image.use` on the
 named image. Berth checks the length and SHA-256 digest before creating the
 destination file and refuses to overwrite an existing file.
 
+To keep an independent image in another format on the same node, use a new
+name for each conversion.
+
+```sh
+berth image convert nixos --format raw --as nixos-raw
+berth image convert nixos-raw --format qcow2 --as nixos-sparse --storage fast
+berth image export nixos-sparse nixos-sparse.qcow2
+```
+
+Conversion requires `image.read` and `image.use` on the source, `image.import`
+and `image.read` on the new name, and `storage.use` on the selected pool
+(`default` if omitted). The source must be ready on this node. Berth pins
+its digest, keeps the guest architecture and refuses an existing destination.
+The qcow2 writer omits all-zero data clusters. For qcow2 inputs, the same
+format and temporary space limits apply as for portable disks below.
+
 Inside a guest with the agent `berth` asks the guest's own host, which gives it the
 rights of the VM. Only root and the members of the guest's group `berth-guest` can use it.
 

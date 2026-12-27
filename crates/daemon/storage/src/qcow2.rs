@@ -1,7 +1,9 @@
 //! QEMU opens files that a header names, so an image has to stand alone.
 
 mod expand;
+mod pack;
 pub use expand::expand;
+pub use pack::pack;
 
 /// Every header that berth accepts ends before this.
 pub const MAX_HEADER: usize = 64 << 10;

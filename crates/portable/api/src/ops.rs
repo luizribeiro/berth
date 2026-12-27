@@ -292,6 +292,11 @@ ops! {
         [ImageImport, Image, Never, Local] { success: 201, uses: &[Privilege::StorageUse] }
         "Upload an image";
 
+    IMAGE_CONVERT: "image.convert" Post "/v1/images/{image}/convert"
+        (ImagePath, NoQuery, ConvertImage) -> Image
+        [ImageImport, Image, Never, Local] { success: 201, uses: &[Privilege::ImageRead, Privilege::ImageUse, Privilege::StorageUse] }
+        "Convert a pinned local image into a new name without overwriting anything";
+
     IMAGE_EXPORT: "image.export" Get "/v1/images/{image}/content"
         (ImagePath, ExportQuery, NoBody) -> Bytes
         [ImageRead, Image, Never, Local] { uses: &[Privilege::ImageUse] }

@@ -35,6 +35,16 @@ pub enum Command {
     Show { image: Name },
     /// Save a named image in its original format to a new file. Verifies the SHA-256 digest.
     Export { image: Name, file: PathBuf },
+    /// Convert a ready local image to a new name. Never replaces the original or an existing name.
+    Convert {
+        image: Name,
+        #[arg(long = "as")]
+        destination: Name,
+        #[arg(long, value_enum)]
+        format: FormatArg,
+        #[arg(long, value_name = "POOL")]
+        storage: Option<Name>,
+    },
     /// Upload an image from this device.
     Import {
         image: Name,
@@ -88,7 +98,7 @@ pub struct About {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-enum FormatArg {
+pub enum FormatArg {
     Qcow2,
     Raw,
 }
@@ -159,6 +169,44 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
     match command {
         Command::List => IMAGES.list(app, ListQuery::default()).await,
         Command::Show { image } => IMAGES.show(app, ImagePath { image }, None).await,
+        Command::Convert {
+            image,
+            destination,
+            format,
+            storage,
+        } => {
+            if image == destination {
+                return Err(usage("choose a new name with --as"));
+            }
+            let client = app.client().await?;
+            let original = IMAGES.get(&client, ImagePath { image }, None).await?;
+            if !matches!(original.status.state, ImageState::Ready) {
+                anyhow::bail!(
+                    "image {} is {}",
+                    original.metadata.name,
+                    state(&original.status.state)
+                );
+            }
+            let request = berth_api::ConvertImage {
+                source: original.metadata.name,
+                sha256: original.spec.sha256,
+                format: match format {
+                    FormatArg::Raw => ImageFormat::Raw,
+                    FormatArg::Qcow2 => ImageFormat::Qcow2,
+                },
+                storage: storage.unwrap_or_else(Name::default_storage),
+            };
+            let path = ImagePath { image: destination };
+            let deadline = client
+                .options()
+                .timeout
+                .unwrap_or(Duration::from_secs(3600));
+            let image = client
+                .within(deadline)
+                .call(&ops::IMAGE_CONVERT, path, berth_api::NoQuery {}, request)
+                .await?;
+            print(app, &image, "converted")
+        }
         Command::Export { image, file } => {
             let client = app.client().await?;
             let image = IMAGES.get(&client, ImagePath { image }, None).await?;
