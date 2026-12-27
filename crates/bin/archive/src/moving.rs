@@ -8,10 +8,6 @@ use std::{
 use anyhow::{Context, bail, ensure};
 use berth_backup_core::wire::{self, BLOCK, FromArchive, SparseDisk, ToArchive};
 use berth_types::Blake3;
-use rustix::{
-    fs::{FallocateFlags, fallocate},
-    io::Errno,
-};
 
 use crate::{
     Site,
@@ -59,12 +55,19 @@ pub fn export(source: &dyn Disk, disk: u32, mut stream: &UnixStream) -> anyhow::
 
 // Holes must not retain data from a failed attempt or the firmware template. Keep the
 // original length throughout, so even an interrupted reset leaves a usable staging volume.
-fn clear(file: &File, size: u64) -> anyhow::Result<()> {
-    let flags = FallocateFlags::PUNCH_HOLE | FallocateFlags::KEEP_SIZE;
-    match fallocate(file, flags, 0, size) {
-        Ok(()) => return Ok(()),
-        Err(Errno::INVAL | Errno::OPNOTSUPP | Errno::NOSYS) => {}
-        Err(error) => return Err(error.into()),
+fn clear(file: &File, _size: u64) -> anyhow::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::{
+            fs::{FallocateFlags, fallocate},
+            io::Errno,
+        };
+        let flags = FallocateFlags::PUNCH_HOLE | FallocateFlags::KEEP_SIZE;
+        match fallocate(file, flags, 0, _size) {
+            Ok(()) => return Ok(()),
+            Err(Errno::INVAL | Errno::OPNOTSUPP | Errno::NOSYS) => {}
+            Err(error) => return Err(error.into()),
+        }
     }
     let zero = vec![0; usize::try_from(BLOCK)?];
     scan(&RawDisk::new(file.try_clone()?)?, |part, bytes, _| {
@@ -135,6 +138,17 @@ mod tests {
             &[],
         )?;
         fill(file.try_clone()?, 0, &stream)
+    }
+
+    #[test]
+    fn retry_clears_earlier_data_without_changing_length() {
+        let file = tempfile::tempfile().unwrap();
+        file.write_all_at(b"partial", BLOCK * 2).unwrap();
+        clear(&file, BLOCK * 2 + 7).unwrap();
+        assert_eq!(file.metadata().unwrap().len(), BLOCK * 2 + 7);
+        let mut bytes = [1; 7];
+        file.read_exact_at(&mut bytes, BLOCK * 2).unwrap();
+        assert_eq!(bytes, [0; 7]);
     }
 
     #[test]
