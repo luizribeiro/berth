@@ -6,8 +6,9 @@ mod common;
 
 use std::{path::PathBuf, process::Command, time::Duration};
 
-use berth_api::Vm;
+use berth_api::{NoBody, NoPath, ProjectQuery, Vm, ops};
 use berth_e2e::{Instance, fixture};
+use berth_types::VmId;
 use serde_json::json;
 
 use common::{leaves_nothing, ok, read, spec_file, start};
@@ -67,6 +68,35 @@ impl Guest {
             .find_map(|line| line.strip_prefix("usage_usec "));
         used.unwrap().parse().unwrap()
     }
+
+    async fn check_telemetry(&self, node: &Instance, vm: &Vm) {
+        let id: VmId = vm.metadata.id.parse().unwrap();
+        let client = node.client().await.unwrap();
+        let before = self.used();
+        let sample = client
+            .call(
+                &ops::TELEMETRY_LIST,
+                NoPath {},
+                ProjectQuery::default(),
+                NoBody,
+            )
+            .await
+            .unwrap();
+        let after = self.used();
+        assert_eq!(Some(sample.runs[&id]), vm.status.incarnation);
+        let usage = &sample.vms[&id];
+        let cpu = usage.cpu_usec.unwrap() as f64;
+        assert!(
+            (before..=after).contains(&cpu),
+            "{before} <= {cpu} <= {after}"
+        );
+        if self.group.join("memory.current").exists() {
+            assert!(usage.memory_bytes.is_some_and(|n| n > 0));
+        }
+        if !self.group.join("io.stat").exists() {
+            assert_eq!((usage.read_bytes, usage.write_bytes), (None, None));
+        }
+    }
 }
 
 /// How much more the first one gets than the second.
@@ -101,6 +131,7 @@ async fn guest_debian_gets_more_of_a_busy_cpu_with_a_higher_weight() {
     let changed: Vm = read(&node, &["vm", "show", "first"]).await;
     assert_eq!(changed.status.pending_restart, Vec::<String>::new());
     assert_eq!(changed.status.conditions, []);
+    first.check_telemetry(&node, &changed).await;
     let more = ratio(&first, &second).await;
     assert!((2.0..4.5).contains(&more), "{more} instead of 3");
     ok(&node, &["vm", "set", "first", "--cpu-weight", "100"]).await;
