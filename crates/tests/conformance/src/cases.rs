@@ -20,6 +20,7 @@ use crate::bench::{Bench, Disk, Hardware, LowerOf, Nesting, Shape, Vm, World, of
 mod lifecycle;
 
 pub struct Case {
+    pub contract: bool,
     pub name: &'static str,
     /// Besides what its VM needs. `capability::` cases look at what a backend refuses.
     pub needs: &'static [Cap],
@@ -35,10 +36,18 @@ impl Case {
     pub fn new(name: &'static str, needs: &'static [Cap], run: fn() -> anyhow::Result<()>) -> Self {
         Self {
             name,
+            contract: false,
             needs,
             shows: &[],
             shape: Some(|_| Shape::small()),
             run,
+        }
+    }
+
+    fn contract(self) -> Self {
+        Self {
+            contract: true,
+            ..self
         }
     }
 
@@ -69,10 +78,11 @@ pub const ANSWER: Duration = Duration::from_secs(60);
 
 /// `name [what it needs] on a shape shows [what it proves]`
 macro_rules! catalogue {
-    ($($case:ident [$($cap:ident),*] $(on $shape:ident)? $(shows [$($shown:ident),+])?),+ $(,)?) => {
+    ($($case:ident [$($cap:ident),*] $(as $kind:ident)? $(on $shape:ident)? $(shows [$($shown:ident),+])?),+ $(,)?) => {
         pub fn catalogue<B: Bench>() -> Vec<Case> {
             vec![$(
                 Case::new(stringify!($case), &[$(Cap::$cap),*], $case::<B>)
+                    $(.$kind())?
                     $(.on(Shape::$shape))?
                     $(.shows(&[$(Cap::$shown),+]))?
             ),+]
@@ -116,8 +126,8 @@ catalogue![
     guest_cannot_run_vms [SerialConsole, NestedOff] shows [NestedOff],
     guest_with_a_named_cpu_cannot_run_vms [SerialConsole, NestedOff] on named_cpu,
     nested_guest_can_run_vms [SerialConsole] on nested shows [Nested],
-    no_field_of_a_spec_is_ignored [] shows [BootOrder, CpuModels],
-    more_than_a_limit_is_refused [],
+    no_field_of_a_spec_is_ignored [] as contract shows [BootOrder, CpuModels],
+    more_than_a_limit_is_refused [] as contract,
 ];
 
 pub fn running<B: Bench>() -> anyhow::Result<Vm<B>> {

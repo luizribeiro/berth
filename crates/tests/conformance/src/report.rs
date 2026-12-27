@@ -1,0 +1,84 @@
+use std::{
+    path::Path,
+    sync::{Arc, OnceLock},
+};
+
+use libtest_mimic::{Completion, Failed, Trial};
+use roost_caps::{Cap, Offer};
+use roost_lower::Lower;
+use serde_json::{Value, json};
+
+struct Record {
+    name: String,
+    kind: &'static str,
+    shows: Vec<Cap>,
+    result: Arc<OnceLock<(&'static str, Option<String>)>>,
+}
+
+impl Record {
+    fn json(&self, list: bool) -> Value {
+        let (status, reason) = match self.result.get() {
+            Some((status, why)) => (*status, why.as_deref()),
+            None if list => ("not-run", None),
+            // libtest-mimic catches a panic outside our runner.
+            None => ("failed", Some("test panicked")),
+        };
+        json!({
+            "name": self.name,
+            "kind": self.kind,
+            "shows": self.shows,
+            "status": status,
+            "reason": reason,
+        })
+    }
+}
+
+#[derive(Default)]
+pub struct Report(Vec<Record>);
+
+impl Report {
+    pub fn trial(
+        &mut self,
+        name: impl Into<String>,
+        kind: &'static str,
+        shows: impl Into<Vec<Cap>>,
+        run: impl FnOnce() -> anyhow::Result<Completion> + Send + 'static,
+    ) -> Trial {
+        let name = name.into();
+        let result = Arc::new(OnceLock::new());
+        self.0.push(Record {
+            name: name.clone(),
+            kind,
+            shows: shows.into(),
+            result: result.clone(),
+        });
+        Trial::ignorable_test(name, move || {
+            let outcome = run().map_err(|error| Failed::from(format!("{error:#}")));
+            let _ = result.set(match &outcome {
+                Ok(Completion::Completed) => ("passed", None),
+                Ok(Completion::Ignored { reason }) => ("skipped", reason.clone()),
+                Err(error) => ("failed", error.message().map(str::to_owned)),
+            });
+            outcome
+        })
+        .with_kind(kind)
+    }
+
+    pub fn write<L: Lower>(
+        &self,
+        path: &Path,
+        offer: Option<&Offer>,
+        list: bool,
+    ) -> anyhow::Result<()> {
+        let results: Vec<_> = self.0.iter().map(|entry| entry.json(list)).collect();
+        let report = json!({
+            "backend": L::ID,
+            "accelerator": L::ACCELERATOR,
+            "arch": offer.map(|o| o.arch),
+            "offer": offer,
+            "results": results,
+        });
+        std::fs::write(path, serde_json::to_vec_pretty(&report)?)?;
+        Ok(())
+    }
+}

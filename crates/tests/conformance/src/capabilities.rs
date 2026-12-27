@@ -1,8 +1,8 @@
 //! What a backend declares, it has to prove. What it does not declare, it has to refuse.
 
 use anyhow::{Context, bail, ensure};
-use libtest_mimic::Completion;
-use roost_caps::{Cap, Need, Rejections};
+use libtest_mimic::{Completion, Trial};
+use roost_caps::{Cap, Need, Offer, Rejections};
 use roost_lower::{Lower, LowerInput, props};
 use roost_spec::{CompleteSpec, RunStrategy, VmSpec};
 use roost_types::{DeviceSlot, GiB, Name, Reach};
@@ -11,6 +11,7 @@ use roost_vmm_proto::{AgentCommand, ErrorKind, StopMode, StreamId, StreamKind, V
 use crate::{
     bench::{Bench, LowerOf, Shape, Vm, offer},
     cases::Case,
+    report::Report,
 };
 
 /// These can be requested at placement without being part of the resolved virtual hardware.
@@ -21,20 +22,31 @@ const NEVER_NEEDED: [Cap; 4] = [
     Cap::DiskMaterialize,
 ];
 
-pub fn is_proven_or_refused<B: Bench>(cap: Cap, cases: &[Case]) -> anyhow::Result<Completion> {
-    let offer = offer::<B>()?;
-    if offer.has(cap).is_err() {
-        return is_refused::<B>(cap);
+pub fn trial<B: Bench>(
+    report: &mut Report,
+    cap: Cap,
+    offer: Option<&Offer>,
+    cases: &[Case],
+) -> Trial {
+    let name = format!("capability::{cap}");
+    if offer.is_some_and(|o| o.has(cap).is_err()) {
+        return report.trial(name, "refusal", [cap], move || is_refused::<B>(cap));
     }
-    let mut cases = cases.iter().filter(|case| case.shows.contains(&cap));
-    if cases.any(|case| case.lacks(&offer).is_none()) {
-        return Ok(Completion::Completed);
+    let mapped = cases
+        .iter()
+        .any(|case| case.shows.contains(&cap) && offer.is_none_or(|o| case.lacks(o).is_none()));
+    if !mapped && let Some((_, what)) = B::SHOWN_ELSEWHERE.iter().find(|(shown, _)| *shown == cap) {
+        return report.trial(name, "external", [cap], move || {
+            Ok(Completion::ignored_with(format!("not shown here: {what}")))
+        });
     }
-    let elsewhere = B::SHOWN_ELSEWHERE.iter().find(|(shown, _)| *shown == cap);
-    let (_, what) = elsewhere.with_context(|| {
-        format!("the backend declares {cap}, and no case shows that it is true")
-    })?;
-    Ok(Completion::ignored_with(format!("not shown here: {what}")))
+    report.trial(name, "mapping", [cap], move || {
+        ensure!(
+            mapped,
+            "the backend declares {cap}, and no case shows that it is true"
+        );
+        Ok(Completion::Completed)
+    })
 }
 
 fn names(rejections: &Rejections, cap: Cap) -> bool {

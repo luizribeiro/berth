@@ -9,21 +9,35 @@ mod guest;
 mod namespace;
 mod net;
 mod qemu;
+mod report;
 
 use std::{path::PathBuf, process::ExitCode};
 
 use anyhow::{Context, ensure};
 use clap::{Parser, ValueEnum};
-use libtest_mimic::{Arguments, Completion, Failed, Trial};
-use roost_caps::Cap;
+use libtest_mimic::{Arguments, Completion};
+use roost_caps::{Cap, CapSet};
 
-use crate::{bench::Bench, cases::Case};
+use crate::{
+    bench::{Bench, LowerOf},
+    cases::Case,
+    report::Report,
+};
 
 #[derive(Debug, Parser)]
 struct Cli {
     backend: Backend,
-    /// Run only cases whose name contains this.
+    /// Match test names by substring. Matching a capability also selects its evidence.
     filter: Option<String>,
+    /// Run the cases demonstrating this capability or check its refusal.
+    #[arg(long, conflicts_with = "filter")]
+    cap: Option<Cap>,
+    /// List matching tests without probing the host or running a guest.
+    #[arg(long)]
+    list: bool,
+    /// Write the host offer and individual test results as JSON.
+    #[arg(long)]
+    report: Option<PathBuf>,
     /// Write what was said to QEMU to `<case>.jsonl` in this directory.
     #[arg(long)]
     record: Option<PathBuf>,
@@ -41,86 +55,205 @@ fn main() -> anyhow::Result<ExitCode> {
         return Ok(ended);
     }
     let cli = Cli::parse();
-    let (trials, at_once) = match cli.backend {
-        Backend::Fake => {
-            let mut trials = trials::<fake::FakeBench>(Vec::new, &cli)?;
-            trials.extend(Cap::ALL.iter().map(|&cap| a_lack_is_refused(cap)));
-            (trials, None)
-        }
+    match cli.backend {
+        Backend::Fake => run::<fake::FakeBench>(&cli, Vec::new(), None),
         // More would slow each other down until firmware misses its time.
-        Backend::Qemu => {
-            let trials = trials::<qemu::QemuBench>(qemu::catalogue, &cli)?;
-            (trials, Some(4))
-        }
+        Backend::Qemu => run::<qemu::QemuBench>(&cli, qemu::catalogue(), Some(4)),
         Backend::Ch => {
             eprintln!("roost-conformance: the Cloud Hypervisor backend is not implemented");
-            return Ok(ExitCode::from(2));
+            Ok(ExitCode::from(2))
         }
-    };
-    let arguments = Arguments {
-        filter: cli.filter,
-        test_threads: at_once,
-        ..Arguments::default()
-    };
-    Ok(libtest_mimic::run(&arguments, trials).exit_code())
+    }
 }
 
-/// Each case, and for each capability whether it is proven or refused.
-fn trials<B: Bench>(own: fn() -> Vec<Case>, cli: &Cli) -> anyhow::Result<Vec<Trial>> {
-    let all = move || {
-        let mut cases = cases::catalogue::<B>();
-        cases.extend(own());
-        cases
+fn run<B: Bench>(
+    cli: &Cli,
+    own: Vec<Case>,
+    test_threads: Option<usize>,
+) -> anyhow::Result<ExitCode> {
+    let matches = |name: &str| {
+        cli.filter
+            .as_ref()
+            .is_none_or(|filter| name.contains(filter))
     };
-    let mut wanted = all();
-    if let Some(filter) = &cli.filter {
-        wanted.retain(|case| case.name.contains(filter));
-    }
-    // A case that starts this program again in a namespace has no place there to ask the host.
-    let offer = (wanted.iter().any(|case| case.shape.is_some()))
-        .then(bench::offer::<B>)
-        .transpose()?;
-    let capabilities = Cap::ALL.iter().map(move |&cap| {
-        let name = format!("capability::{cap}");
-        Trial::ignorable_test(name, move || {
-            told(capabilities::is_proven_or_refused::<B>(cap, &all()))
+    let caps: CapSet = Cap::ALL
+        .iter()
+        .copied()
+        .filter(|&cap| {
+            cli.cap.is_none_or(|key| key == cap) && matches(&format!("capability::{cap}"))
         })
+        .collect();
+    let mut cases = cases::catalogue::<B>();
+    cases.extend(own);
+    cases.retain(|case| {
+        (cli.cap.is_none() && matches(case.name)) || case.shows.iter().any(|cap| caps.contains(cap))
     });
-    let cases = wanted.into_iter().map(|case| {
-        let transcript = (cli.record.as_ref()).map(|dir| dir.join(format!("{}.jsonl", case.name)));
+    // A case that starts this program again in a namespace has no place there to ask the host.
+    let probe = !caps.is_empty() || cases.iter().any(|case| case.shape.is_some());
+    let offer = (!cli.list && probe).then(bench::offer::<B>).transpose()?;
+    let mut report = Report::default();
+    let mut trials = Vec::new();
+    for cap in caps {
+        trials.push(capabilities::trial::<B>(
+            &mut report,
+            cap,
+            offer.as_ref(),
+            &cases,
+        ));
+    }
+    for case in cases {
+        let transcript = cli
+            .record
+            .as_ref()
+            .map(|dir| dir.join(format!("{}.jsonl", case.name)));
         let lacks = offer.as_ref().and_then(|offer| case.lacks(offer));
-        Trial::ignorable_test(case.name, move || {
+        let kind = if case.contract {
+            "contract"
+        } else {
+            "scenario"
+        };
+        // The hardware inspection can run even when only some identity features are available.
+        let shows: Vec<_> = case
+            .shows
+            .iter()
+            .copied()
+            .filter(|&cap| offer.as_ref().is_none_or(|o| o.has(cap).is_ok()))
+            .collect();
+        trials.push(report.trial(case.name, kind, shows, move || {
             if let Some(why) = lacks {
                 return Ok(Completion::ignored_with(why));
             }
             if let Some(path) = transcript {
                 qemu::record(path);
             }
-            told((case.run)().map(|()| Completion::Completed))
-        })
-    });
-    Ok(capabilities.chain(cases).collect())
+            (case.run)()?;
+            Ok(Completion::Completed)
+        }));
+    }
+    if matches!(cli.backend, Backend::Fake) && cli.cap.is_none() {
+        for &cap in Cap::ALL {
+            let name = format!("without::{cap}");
+            if matches(&name) {
+                trials.push(report.trial(name, "negative", [cap], move || a_lack_is_refused(cap)));
+            }
+        }
+    }
+    ensure!(
+        !trials.is_empty(),
+        "no matching tests, use --list to see available tests"
+    );
+    let arguments = Arguments {
+        list: cli.list,
+        // An intentionally failed nested trial would print a second, contradictory test result.
+        #[cfg(test)]
+        logfile: Some("/dev/null".into()),
+        test_threads,
+        ..Arguments::default()
+    };
+    let result = libtest_mimic::run(&arguments, trials);
+    if let Some(path) = &cli.report {
+        report.write::<LowerOf<B>>(path, offer.as_ref(), cli.list)?;
+    }
+    Ok(result.exit_code())
 }
 
 /// Shows on the fake what a backend without the capability has to do, and that the refusals above
 /// would notice one that does not.
-fn a_lack_is_refused(cap: Cap) -> Trial {
-    Trial::ignorable_test(format!("without::{cap}"), move || {
-        let result = fake::without(cap, || {
-            let offer = bench::offer::<fake::FakeBench>()?;
-            ensure!(offer.has(cap).is_err(), "the fake still offers {cap}");
-            for case in cases::catalogue::<fake::FakeBench>() {
-                // It may run without it too, and then has to see that it is not there.
-                if case.shows.contains(&cap) && case.lacks(&offer).is_none() {
-                    (case.run)().context(case.name)?;
-                }
+fn a_lack_is_refused(cap: Cap) -> anyhow::Result<Completion> {
+    fake::without(cap, || {
+        let offer = bench::offer::<fake::FakeBench>()?;
+        ensure!(offer.has(cap).is_err(), "the fake still offers {cap}");
+        for case in cases::catalogue::<fake::FakeBench>() {
+            // It may run without it too, and then has to see that it is not there.
+            if case.shows.contains(&cap) && case.lacks(&offer).is_none() {
+                (case.run)().context(case.name)?;
             }
-            capabilities::is_refused::<fake::FakeBench>(cap)
-        });
-        told(result)
+        }
+        capabilities::is_refused::<fake::FakeBench>(cap)
     })
 }
 
-fn told(result: anyhow::Result<Completion>) -> Result<Completion, Failed> {
-    result.map_err(|error| format!("{error:#}").into())
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    use super::*;
+
+    fn results(args: &[&str], own: Vec<Case>, expected: ExitCode) -> Value {
+        let mut cli = Cli::parse_from(
+            ["roost-conformance"]
+                .into_iter()
+                .chain(args.iter().copied()),
+        );
+        let file = tempfile::NamedTempFile::new().unwrap();
+        cli.report = Some(file.path().into());
+        let exit = match cli.backend {
+            Backend::Qemu => run::<qemu::QemuBench>(&cli, qemu::catalogue(), Some(1)),
+            _ => run::<fake::FakeBench>(&cli, own, Some(1)),
+        };
+        assert_eq!(exit.unwrap(), expected);
+        serde_json::from_reader(file).unwrap()
+    }
+
+    #[test]
+    fn both_capability_selectors_include_the_case_even_without_a_host() {
+        let legacy = results(
+            &["qemu", "capability::lifecycle.pause", "--list"],
+            vec![],
+            ExitCode::SUCCESS,
+        );
+        let by_key = results(
+            &["qemu", "--cap", "lifecycle.pause", "--list"],
+            vec![],
+            ExitCode::SUCCESS,
+        );
+        assert_eq!(legacy, by_key);
+        assert!(by_key["offer"].is_null());
+        assert_eq!(by_key["accelerator"], "kvm");
+        let cases = by_key["results"].as_array().unwrap();
+        assert_eq!(cases.len(), 2);
+        assert!(cases.iter().all(|case| case["status"] == "not-run"));
+        assert_eq!(cases[1]["name"], "pause_stops_the_guest");
+    }
+
+    #[test]
+    fn a_mapping_cannot_hide_a_failed_scenario() {
+        let broken =
+            Case::new("broken", &[], || anyhow::bail!("too slow")).shows(&[Cap::CpuWeight]);
+        let report = results(
+            &["fake", "--cap", "cpu.weight"],
+            vec![broken],
+            ExitCode::from(101),
+        );
+        assert_eq!(report["backend"], "fake");
+        assert_eq!(report["arch"], "x86_64");
+        let rows = &report["results"];
+        assert_eq!(rows[0]["kind"], "mapping");
+        assert_eq!(rows[1]["kind"], "scenario");
+        assert_eq!(rows[1]["status"], "failed");
+        assert_eq!(rows[1]["reason"], "too slow");
+    }
+
+    #[test]
+    fn contract_refusal_and_external_results_are_distinct() {
+        for (filter, kind, status) in [
+            ("capability::cpu.weight", "external", "skipped"),
+            ("capability::boot.direct-kernel", "refusal", "passed"),
+            ("without::boot.direct-kernel", "negative", "passed"),
+            ("no_field_of_a_spec_is_ignored", "contract", "passed"),
+        ] {
+            let report = results(&["fake", filter], vec![], ExitCode::SUCCESS);
+            let rows = report["results"].as_array().unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0]["kind"], kind);
+            assert_eq!(rows[0]["status"], status);
+        }
+    }
+
+    #[test]
+    fn unmatched_selectors_fail() {
+        assert!(Cli::try_parse_from(["roost-conformance", "fake", "--cap", "absent"]).is_err());
+        let cli = Cli::parse_from(["roost-conformance", "fake", "absent"]);
+        assert!(run::<fake::FakeBench>(&cli, Vec::new(), None).is_err());
+    }
 }

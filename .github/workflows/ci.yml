@@ -29,7 +29,6 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     outputs:
-      conformance: ${{ steps.plan.outputs.conformance }}
       vm: ${{ steps.plan.outputs.vm }}
       dist: ${{ steps.plan.outputs.dist }}
     steps:
@@ -40,15 +39,12 @@ jobs:
       - id: plan
         shell: bash
         run: |
-          shopt -s nullglob extglob
+          shopt -s nullglob
           tests=(nix/tests/*.nix) tests=("${tests[@]##*/}")
           vm=$(jq --null-input --compact-output '$ARGS.positional' --args -- "${tests[@]%.nix}")
           dist=$(grep -o '^dist-check' justfile || true)
-          # A crate with nothing but its main.rs has no cases yet.
-          cases=(crates/tests/conformance/src/!(main).rs)
-          conformance=${cases:+fake qemu}
-          printf '%s\n' "conformance=$conformance" "vm=$vm" "dist=$dist" >> "$GITHUB_OUTPUT"
-          echo "Conformance: ${conformance:-none yet}. VM tests: $vm. Release checks: ${dist:-none yet}." >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "vm=$vm" "dist=$dist" >> "$GITHUB_OUTPUT"
+          echo "VM tests: $vm. Release checks: ${dist:-none yet}." >> "$GITHUB_STEP_SUMMARY"
 
   lint:
     runs-on: ubuntu-26.04
@@ -89,8 +85,10 @@ jobs:
       - run: .github/each 'just e2e' $(basename --suffix .rs crates/tests/e2e/tests/*.rs)
 
   conformance:
-    needs: plan
-    if: needs.plan.outputs.conformance != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [fake, qemu]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
@@ -99,9 +97,9 @@ jobs:
         with:
           store: true
           cargo-cache: conformance
-      - run: .github/each 'just conformance' $BACKENDS
-        env:
-          BACKENDS: ${{ needs.plan.outputs.conformance }}
+      - run: just conformance ${{ matrix.backend }} --report results.json
+      - if: always() && hashFiles('results.json') != ''
+        run: jq -r -f .github/conformance.jq results.json >> "$GITHUB_STEP_SUMMARY"
 
   nix:
     runs-on: ubuntu-26.04
