@@ -231,8 +231,8 @@ async fn snapshot(
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let (tx, frames) = watch::channel(Arc::new(Fleet {
-        hosts: vec![],
         problem: Some("Connecting…".into()),
+        ..Fleet::default()
     }));
     let (requests, interest) = watch::channel(if args.view == Page::Processes {
         model::Inspection::Fleet
@@ -312,6 +312,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn missing_inventory_counts_against_coverage_even_on_hold() {
+        let mut ui = fixture();
+        ui.key(Char(' '));
+        let mut partial = demo::frame(123);
+        partial.missing = 1;
+        ui.update(Arc::new(partial));
+        assert!(!ui.paused);
+        let mut dashboard: AnyElement = panel(ui.screen(120, 32), 120).into();
+        let screen = dashboard.to_string();
+        assert!(screen.contains("4/6 nodes"));
+        assert_eq!(screen.matches("4/6").count(), 5);
     }
 
     #[test]

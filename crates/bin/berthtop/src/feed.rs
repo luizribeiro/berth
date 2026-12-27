@@ -53,9 +53,11 @@ async fn members(
         {
             // Project operators can have vm.read without fleet.read. The saved addresses
             // are sufficient to ask the nodes what this caller is still allowed to see.
+            let target = node.and_then(|n| n.parse::<NodeId>().ok());
             return Ok(context
                 .nodes
                 .iter()
+                .filter(|address| target.is_none_or(|id| id == address.node))
                 .map(|address| Some(address.node))
                 .collect());
         }
@@ -73,7 +75,7 @@ fn expired(host: &Host) -> bool {
     host.seen.is_none_or(|t| t.elapsed().as_secs() >= 6)
 }
 
-fn fleet(reports: &mut Reports, problem: Option<&str>) -> Fleet {
+fn fleet(reports: &mut Reports, problem: Option<&str>, single_node: bool) -> Fleet {
     let mut hosts = Vec::new();
     let mut errors = Vec::new();
     for report in reports.values_mut() {
@@ -93,6 +95,10 @@ fn fleet(reports: &mut Reports, problem: Option<&str>) -> Fleet {
             _ => {}
         }
     }
+    if single_node {
+        // Without a roster, several addresses may need to answer to resolve one name.
+        errors.truncate(usize::from(hosts.is_empty()));
+    }
     hosts.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     let problem = problem.map(str::to_owned).or_else(|| {
         if !errors.is_empty() {
@@ -107,7 +113,11 @@ fn fleet(reports: &mut Reports, problem: Option<&str>) -> Fleet {
             None
         }
     });
-    Fleet { hosts, problem }
+    Fleet {
+        hosts,
+        missing: errors.len(),
+        problem,
+    }
 }
 
 pub async fn run(
@@ -174,7 +184,7 @@ pub async fn run(
             },
             _ = publish.tick() => {
                 if !reports.is_empty() || problem.is_some() {
-                    output.send_replace(Arc::new(fleet(&mut reports, problem.as_deref())));
+                    output.send_replace(Arc::new(fleet(&mut reports, problem.as_deref(), options.node.is_some())));
                 }
             }
         }
@@ -481,17 +491,27 @@ mod tests {
         }))));
         let (_, hidden) = watch::channel(Some(Ok(None)));
         let mut reports = Reports::from([(None, visible), (Some(NodeId::new([1; 16])), hidden)]);
-        let result = fleet(&mut reports, None);
+        let result = fleet(&mut reports, None, false);
         assert!(result.problem.is_none());
         assert_eq!(result.hosts.len(), 1);
+        assert_eq!(result.total_nodes(), 1);
         let (_, waiting) = watch::channel(None);
         reports.insert(Some(NodeId::new([2; 16])), waiting);
-        assert!(
-            fleet(&mut reports, None)
-                .problem
-                .unwrap()
-                .contains("1 missing inventory")
-        );
+        let result = fleet(&mut reports, None, false);
+        assert_eq!(result.total_nodes(), 2);
+        assert!(result.problem.unwrap().contains("1 missing inventory"));
+        let (_, failed) = watch::channel(Some(Err("timeout".into())));
+        reports.insert(Some(NodeId::new([2; 16])), failed);
+        let result = fleet(&mut reports, None, false);
+        assert_eq!(result.total_nodes(), 2);
+        assert_eq!(result.hosts.len(), 1);
+        let focused = fleet(&mut reports, None, true);
+        assert_eq!(focused.total_nodes(), 1);
+        assert!(focused.problem.is_none());
+        reports.remove(&None);
+        let (_, waiting) = watch::channel(None);
+        reports.insert(Some(NodeId::new([3; 16])), waiting);
+        assert_eq!(fleet(&mut reports, None, true).total_nodes(), 1);
     }
 
     #[test]

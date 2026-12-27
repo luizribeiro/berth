@@ -115,7 +115,7 @@ mod tests {
                 host(1, None, 2, 0),
                 offline,
             ],
-            problem: None,
+            ..Fleet::default()
         });
         assert_eq!(s.cpu.value, Some(25.));
         assert_eq!(s.memory.value, Some(25.));

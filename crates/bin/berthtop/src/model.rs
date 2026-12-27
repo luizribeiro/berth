@@ -3,6 +3,7 @@ use std::{collections::VecDeque, time::Instant};
 #[derive(Default, Clone)]
 pub struct Fleet {
     pub hosts: Vec<Host>,
+    pub missing: usize,
     pub problem: Option<String>,
 }
 
@@ -77,8 +78,13 @@ pub struct Activity {
 }
 
 impl Fleet {
+    pub fn total_nodes(&self) -> usize {
+        self.hosts.len() + self.missing
+    }
+
     pub fn same_visibility(&self, other: &Self) -> bool {
-        self.hosts.len() == other.hosts.len()
+        self.missing == other.missing
+            && self.hosts.len() == other.hosts.len()
             && self.hosts.iter().zip(&other.hosts).all(|(a, b)| {
                 a.name == b.name
                     && a.platform == b.platform

@@ -272,7 +272,7 @@ impl Ui {
             .bold(TEXT, "berth")
             .bold(CPU, "top")
             .pad(2);
-        let total = self.fleet.hosts.len();
+        let total = self.fleet.total_nodes();
         let s = self.history.0.back().cloned().unwrap_or_default();
         let badge = if self.paused {
             "Ⅱ HOLD"
@@ -474,7 +474,7 @@ impl Ui {
                 }
                 lines.extend(charts::render(
                     &self.history,
-                    self.fleet.hosts.len(),
+                    self.fleet.total_nodes(),
                     width,
                     chart_height,
                 ));
