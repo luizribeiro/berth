@@ -11,7 +11,7 @@ use berth_backup_core::wire::{Content, ToArchive};
 use crate::{
     Site,
     disk::{DiskFiles, take},
-    next, threads,
+    moving, next, threads,
 };
 
 struct Target {
@@ -28,14 +28,15 @@ struct Piece {
 }
 
 pub fn run(site: &Site, stream: &UnixStream) -> anyhow::Result<()> {
-    let (
-        ToArchive::Write {
-            door,
-            series,
-            disks,
-        },
-        _,
-    ) = next(stream)?
+    let (command, _) = next(stream)?;
+    if matches!(command, ToArchive::Import) {
+        return moving::import(site, stream);
+    }
+    let ToArchive::Write {
+        door,
+        series,
+        disks,
+    } = command
     else {
         bail!("berthd did not say what to write");
     };

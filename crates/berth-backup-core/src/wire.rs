@@ -49,9 +49,73 @@ pub enum ToArchive {
         disks: Vec<Content>,
     },
     /// The body is a piece.
-    Piece { disk: u32, part: u64 },
+    Piece {
+        disk: u32,
+        part: u64,
+    },
     /// No piece follows.
     End,
+    /// A stopped move goes straight to the other node over an authenticated stream.
+    Export,
+    Import,
+    BeginDisk {
+        size: u64,
+    },
+    VerifyDisk {
+        digest: Blake3,
+    },
+}
+
+/// Fixed boundaries make holes independent of the file system and of the backing image.
+pub const BLOCK: u64 = 1 << 20;
+
+/// The digest commits to the exact byte length and to each nonzero block in order.
+pub struct SparseDisk {
+    size: u64,
+    next: u64,
+    digest: Blake3,
+}
+
+impl SparseDisk {
+    pub fn new(size: u64) -> Self {
+        Self {
+            size,
+            next: 0,
+            digest: Blake3::of(&size.to_be_bytes()),
+        }
+    }
+
+    pub fn length(&self, part: u64) -> io::Result<usize> {
+        let offset = part.checked_mul(BLOCK);
+        let Some(offset) = offset.filter(|at| part >= self.next && *at < self.size) else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "misplaced disk block",
+            ));
+        };
+        usize::try_from((self.size - offset).min(BLOCK)).map_err(io::Error::other)
+    }
+
+    pub fn add(&mut self, part: u64, bytes: &[u8]) -> io::Result<Blake3> {
+        if bytes.len() != self.length(part)? {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "wrong disk block size",
+            ));
+        }
+        let digest = Blake3::of(bytes);
+        let mut link = [0; 72];
+        link[..32].copy_from_slice(self.digest.as_bytes());
+        link[32..40].copy_from_slice(&part.to_be_bytes());
+        link[40..].copy_from_slice(digest.as_bytes());
+        self.digest = Blake3::of(&link);
+        self.next = part + 1;
+        Ok(digest)
+    }
+
+    pub fn digest(&self) -> Blake3 {
+        self.digest
+    }
 }
 
 /// What a disk gets.
@@ -144,6 +208,25 @@ pub fn receive<T: DeserializeOwned>(from: &mut impl Read) -> io::Result<(T, Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sparse_disk_binds_each_block_to_one_position_and_length() {
+        let mut disk = SparseDisk::new(2 * BLOCK + 3);
+        assert!(disk.length(u64::MAX).is_err());
+        assert!(disk.length(3).is_err());
+        assert!(disk.add(2, b"xx").is_err());
+        disk.add(2, b"end").unwrap();
+        assert!(disk.add(2, b"end").is_err());
+        assert!(disk.length(1).is_err());
+        assert_ne!(disk.digest(), SparseDisk::new(2 * BLOCK + 3).digest());
+        assert_ne!(SparseDisk::new(1).digest(), SparseDisk::new(2).digest());
+        let mut first = SparseDisk::new(2 * BLOCK);
+        let mut last = SparseDisk::new(2 * BLOCK);
+        let bytes = vec![1; BLOCK as usize];
+        first.add(0, &bytes).unwrap();
+        last.add(1, &bytes).unwrap();
+        assert_ne!(first.digest(), last.digest());
+    }
 
     #[test]
     fn messages_survive_the_way_and_long_ones_are_refused() {

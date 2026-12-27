@@ -3,6 +3,7 @@
 
 mod disk;
 mod keys;
+mod moving;
 mod nbd;
 #[cfg(feature = "testing")]
 pub mod pretend;

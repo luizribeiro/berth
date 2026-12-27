@@ -15,7 +15,7 @@ use berth_types::Blake3;
 use crate::{
     Site,
     disk::{Content, Disk, DiskFiles, RawDisk, take},
-    next,
+    moving, next,
     qemu::Qemu,
     threads,
 };
@@ -31,10 +31,11 @@ struct Job {
 }
 
 impl Job {
-    fn receive(stream: &UnixStream, disks: usize) -> anyhow::Result<Self> {
+    fn receive(stream: &UnixStream, disks: usize) -> anyhow::Result<Option<Self>> {
         let mut known = vec![HashMap::new(); disks];
         loop {
             match next(stream)?.0 {
+                ToArchive::Export => return Ok(None),
                 ToArchive::Known { disk, parts } => {
                     let known = known.get_mut(disk as usize);
                     known.context("there is no such disk")?.extend(parts);
@@ -43,11 +44,11 @@ impl Job {
                     recipient,
                     digest_key,
                 } => {
-                    return Ok(Self {
+                    return Ok(Some(Self {
                         recipient: Recipients::parse([recipient.as_str()])?,
                         digest_key,
                         known,
-                    });
+                    }));
                 }
                 _ => bail!("berthd did not say what to read"),
             }
@@ -69,14 +70,17 @@ pub fn run(site: &Site, stream: &UnixStream) -> anyhow::Result<()> {
             (DiskFiles::Overlay { .. }, None) => bail!("nothing here reads such a disk"),
         };
         let number = u32::try_from(number)?;
-        Reader {
-            job: &job,
-            known: &job.known[number as usize],
-            stream: Mutex::new(stream),
-            number,
-        }
-        .read(&*disk)
-        .with_context(|| format!("reading disk {number}"))?;
+        let result = match &job {
+            Some(job) => Reader {
+                job,
+                known: &job.known[number as usize],
+                stream: Mutex::new(stream),
+                number,
+            }
+            .read(&*disk),
+            None => moving::export(&*disk, number, stream),
+        };
+        result.with_context(|| format!("reading disk {number}"))?;
     }
     Ok(())
 }
@@ -177,7 +181,7 @@ impl Reader<'_> {
     }
 }
 
-fn is_zero(bytes: &[u8]) -> bool {
+pub(crate) fn is_zero(bytes: &[u8]) -> bool {
     const PAGE: usize = 4096;
     let (pages, rest) = bytes.as_chunks::<PAGE>();
     pages.iter().all(|page| *page == [0; PAGE]) && rest.iter().all(|byte| *byte == 0)
