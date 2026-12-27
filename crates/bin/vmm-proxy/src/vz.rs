@@ -8,31 +8,27 @@ use std::{
         unix::{
             fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
             net::UnixStream as Socket,
-            process::ExitStatusExt,
         },
     },
     path::{Path, PathBuf},
     process::ExitStatus,
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 use anyhow::{Context, bail, ensure};
 use berth_agent_proto::GUEST_API_PORT;
 use berth_backend_vz::{VzLower, VzPlan};
 use berth_caps::Cap;
-use berth_hostfx::{
-    Paths, Purpose, Ring, StartRecord, darwin, find_volume, finish_run, read_stop_request, runtime,
-    stop_of_run, write_start,
-};
+use berth_hostfx::{Paths, Purpose, Ring, StartRecord, darwin, find_volume, runtime};
 use berth_lower::{
     Arg, ControlPlan, Lower, NativePlan, RenderedLaunch, RuntimeView, SocketFile, native_plan,
 };
 #[cfg(test)]
 use berth_privd_proto::HostMode;
-use berth_privd_proto::{BundleProgram, ExitRecord, LaunchResourceKind, StopStep, VolumeFormat};
+use berth_privd_proto::{BundleProgram, LaunchResourceKind, StopStep, VolumeFormat};
 use berth_translate::{ChannelId, Codec, CodecError, In, NativeIn, Out, StreamRecipe, Translate};
-use berth_types::{Incarnation, Millis, UnixMillis, VmId};
+use berth_types::{Millis, VmId};
 use berth_vmm_proto::{
     Ack, BackendError, CmdId, Observed, RunState, StopMode, StreamKind, VmmCommand, VmmEvent,
 };
@@ -55,44 +51,19 @@ use crate::{
     tasks::Task,
 };
 
-fn now() -> anyhow::Result<UnixMillis> {
-    Ok(UnixMillis(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)?
-            .as_millis()
-            .try_into()?,
-    ))
-}
-
 pub async fn run(paths: Paths, vm: VmId) -> anyhow::Result<()> {
     let terminate = signal(SignalKind::terminate())?;
-    let darwin::Startup {
-        launch,
-        lock,
-        lease: _lease,
-    } = darwin::startup(&paths, &vm, BundleProgram::Vz)?;
-    let start = StartRecord {
-        incarnation: Incarnation::new(now()?, rand::random()),
-        generation: launch.generation,
-    };
-    write_start(&paths, &vm, &start)?;
-    let result = launch_guest(&paths, &launch, start, lock, terminate).await;
-    if result.is_err() {
-        finish_run(
-            &paths,
-            &vm,
-            &ExitRecord {
-                incarnation: start.incarnation,
-                code: Some(1),
-                signal: None,
-                oom: false,
-                at: now()?,
-                stop: None,
-            },
-        )?;
-    }
-    let _ = std::fs::remove_file(paths.control_socket(&vm));
-    result
+    crate::darwin::run(
+        &paths,
+        vm,
+        BundleProgram::Vz,
+        async |launch, start, lock, _| {
+            let result = launch_guest(&paths, launch, start, lock, terminate).await;
+            let _ = std::fs::remove_file(paths.control_socket(&vm));
+            result
+        },
+    )
+    .await
 }
 
 fn volume_path(paths: &Paths, vm: VmId, resource: &LaunchResourceKind) -> anyhow::Result<PathBuf> {
@@ -385,18 +356,7 @@ async fn launch_guest(
         let result = wait(&mut child, pid, paths, vm, &mut terminate).await;
         stop.send_replace(true);
         let (status, step) = result?;
-        finish_run(
-            paths,
-            &vm,
-            &ExitRecord {
-                incarnation: start.incarnation,
-                code: status.code(),
-                signal: status.signal(),
-                oom: false,
-                at: now()?,
-                stop: step,
-            },
-        )?;
+        crate::darwin::exited(paths, vm, start, status, step)?;
         ensure!(status.success(), "berth-vz exited with {status}");
         Ok(())
     };
@@ -444,9 +404,8 @@ async fn wait(
         status = child.wait() => return Ok((status?, None)),
         _ = terminate.recv() => {}
     }
-    let stop = stop_of_run(paths, &vm);
-    let grace = read_stop_request(paths, &vm)?.unwrap_or(stop.graceful);
-    let (status, step) = stop_child(child, pid, grace, stop.quit_grace).await?;
+    let stop = crate::darwin::stop_policy(paths, vm)?;
+    let (status, step) = stop_child(child, pid, stop.graceful, stop.quit_grace).await?;
     Ok((status, Some(step)))
 }
 
@@ -574,7 +533,8 @@ mod tests {
     use berth_hostfx::Bundle;
     use berth_lower::{LowerInput, props};
     use berth_privd_proto::PoolId;
-    use berth_types::{Arch, ImageFormat, Name};
+    use berth_types::{Arch, ImageFormat, Incarnation, Name, UnixMillis};
+    use std::os::unix::process::ExitStatusExt;
 
     use super::*;
 

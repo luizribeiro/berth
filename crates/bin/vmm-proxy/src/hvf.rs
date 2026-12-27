@@ -3,31 +3,26 @@ use std::{
     fs::{self, File, Permissions},
     os::{
         fd::{AsRawFd, OwnedFd, RawFd},
-        unix::{
-            fs::PermissionsExt,
-            net::UnixListener,
-            process::{CommandExt, ExitStatusExt},
-        },
+        unix::{fs::PermissionsExt, net::UnixListener, process::CommandExt},
     },
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 use anyhow::{Context, bail, ensure};
 use berth_backend_qemu::{QemuArgv, QemuHvfLower, QemuTranslate};
 use berth_host::{HostEffects, UserEffects, ctl::CtlClient};
 use berth_hostfx::{
-    Paths, Purpose, StartRecord, darwin, find_volume, finish_run, read_launch, read_start,
-    read_stop_request, runtime, write_start,
+    Paths, Purpose, StartRecord, darwin, find_volume, read_launch, read_start, runtime,
 };
 use berth_lower::{
     Arg, BundleProgram, LaunchResourceKind, Lower, NativePlan, RenderedLaunch, SlotName,
     SocketFile, native_plan,
 };
-use berth_privd_proto::{ExitRecord, StopStep, VolumeFormat};
-use berth_types::{Incarnation, Millis, UnixMillis, VmId, VolumeId};
+use berth_privd_proto::{StopStep, VolumeFormat};
+use berth_types::{Incarnation, Millis, VmId, VolumeId};
 use berth_vmm_proto::{ClientRole, StopMode, VmmCommand};
 use rustix::{
     io::{FdFlags, fcntl_setfd},
@@ -43,15 +38,6 @@ use tokio::{
 
 use crate::{PRIVATE_MODE, clock::Clock, hub::Site, serve_backend, vz::remove_socket};
 
-fn now() -> anyhow::Result<UnixMillis> {
-    Ok(UnixMillis(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)?
-            .as_millis()
-            .try_into()?,
-    ))
-}
-
 pub async fn run(paths: Paths, vm: VmId) -> anyhow::Result<()> {
     let mut terminate = signal(SignalKind::terminate())?;
     run_until(paths, vm, async move {
@@ -65,32 +51,15 @@ pub(crate) async fn run_until(
     vm: VmId,
     terminate: impl Future<Output = ()>,
 ) -> anyhow::Result<()> {
-    let darwin::Startup {
-        launch,
-        lock,
-        lease,
-    } = darwin::startup(&paths, &vm, BundleProgram::Qemu)?;
-    let start = StartRecord {
-        incarnation: Incarnation::new(now()?, rand::random()),
-        generation: launch.generation,
-    };
-    write_start(&paths, &vm, &start)?;
-    let result = launch_guest(&paths, &launch, start, lock, lease.directory(), terminate).await;
-    if result.is_err() {
-        finish_run(
-            &paths,
-            &vm,
-            &ExitRecord {
-                incarnation: start.incarnation,
-                code: Some(1),
-                signal: None,
-                oom: false,
-                at: now()?,
-                stop: None,
-            },
-        )?;
-    }
-    result
+    crate::darwin::run(
+        &paths,
+        vm,
+        BundleProgram::Qemu,
+        async |launch, start, lock, owner| {
+            launch_guest(&paths, launch, start, lock, owner, terminate).await
+        },
+    )
+    .await
 }
 
 #[derive(Default)]
@@ -462,15 +431,7 @@ async fn launch_guest(
                 return Err(error);
             }
         };
-        let record = ExitRecord {
-            incarnation: start.incarnation,
-            code: status.code(),
-            signal: status.signal(),
-            oom: false,
-            at: now()?,
-            stop: step,
-        };
-        let result = finish_run(paths, &vm, &record);
+        let result = crate::darwin::exited(paths, vm, start, status, step);
         stop.send_replace(true);
         result?;
         ensure!(status.success(), "QEMU exited with {status}");
@@ -499,31 +460,30 @@ async fn supervise(
     tokio::pin!(terminate);
     tokio::select! {
         status = child.wait() => bail!("QEMU exited during bringup with {}", status?),
-        _ = &mut terminate => return stop_child(child, host, launch).await,
+        _ = &mut terminate => return stop_child(child, host, vm).await,
         result = timeout(Duration::from_millis(launch.bringup_timeout.0), bringup) => {
             result.context("HVF guest bringup timed out")??;
         }
     }
     tokio::select! {
         status = child.wait() => Ok((status?, None)),
-        _ = &mut terminate => stop_child(child, host, launch).await,
+        _ = &mut terminate => stop_child(child, host, vm).await,
     }
 }
 
 async fn stop_child(
     child: &mut Child,
     host: Arc<dyn HostEffects>,
-    launch: &RenderedLaunch,
+    vm: VmId,
 ) -> anyhow::Result<(ExitStatus, Option<StopStep>)> {
-    let vm = launch.vm;
-    let grace = read_stop_request(host.paths(), &vm)?.unwrap_or(launch.stop.graceful);
+    let stop = crate::darwin::stop_policy(host.paths(), vm)?;
     let mut step = StopStep::Quit;
     for (mode, budget) in [
-        (StopMode::Acpi, grace),
-        (StopMode::Quit, launch.stop.quit_grace),
+        (StopMode::Acpi, stop.graceful),
+        (StopMode::Quit, stop.quit_grace),
     ] {
         if matches!(mode, StopMode::Acpi) {
-            if !launch.stop.acpi || budget == Millis(0) {
+            if !stop.acpi || budget == Millis(0) {
                 continue;
             }
             step = StopStep::Asked;

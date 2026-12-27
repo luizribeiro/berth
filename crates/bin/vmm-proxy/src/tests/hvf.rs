@@ -7,8 +7,12 @@ use std::{
 
 use berth_backend_qemu::{QemuFacts, QemuHvfLower};
 use berth_caps::PlatformFacts;
-use berth_hostfx::{Bundle, Executor, MemoryUnits, prepare_user, read_exit};
-use berth_privd_proto::{CoreRequest, PoolId, RenderedLaunch, StopStep, StorageRequest, VolumeOp};
+use berth_hostfx::{
+    Bundle, Executor, MemoryUnits, prepare_user, read_exit, read_start, read_stop_request,
+};
+use berth_privd_proto::{
+    CoreRequest, PoolId, RenderedLaunch, StopStep, StorageRequest, UnitVerb, VolumeOp,
+};
 use berth_types::{GiB, ImageFormat, MiB, Name, RuntimeId, VolumeId};
 use berth_vmm_proto::{PauseReason, StreamKind, VmmCommand};
 use rustix::process::{Resource, getrlimit};
@@ -67,46 +71,31 @@ exec "${0%/*}/qemu" "$@"
     Bundle::load(&path).unwrap()
 }
 
-#[tokio::test]
-#[ignore = "requires an entitled HVF QEMU in BERTH_BUNDLE and BERTH_EFI_DISK from macos/efi-disk"]
-async fn hvf_runs_a_networkless_efi_guest_with_qmp_and_persistent_storage() {
-    let root = tempfile::tempdir_in("/tmp").unwrap();
-    let bundle = Bundle::load(Path::new(&std::env::var_os("BERTH_BUNDLE").unwrap())).unwrap();
-    let probe = QemuHvfLower::PROBE.unwrap();
-    let mut qemu = Command::new(bundle.program(probe.program).unwrap())
-        .args(probe.args)
-        .current_dir(root.path())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    qemu.stdin
-        .take()
-        .unwrap()
-        .write_all(probe.input.as_bytes())
-        .await
-        .unwrap();
-    let output = within(qemu.wait_with_output()).await.unwrap();
-    assert!(output.status.success());
-    let facts = QemuHvfLower::interpret(&props::host(Arch::Aarch64), &output.stdout).unwrap();
-    let parent_limit = getrlimit(Resource::Core);
-    let bundle = check_core_limits(root.path(), &bundle);
-    let (launch, [nvram, esp, data, seed]) = launch(&facts, bundle.id());
+fn prepare(
+    root: &Path,
+    bundle: Bundle,
+    facts: &PlatformFacts<QemuFacts>,
+) -> (
+    Paths,
+    Executor<MemoryUnits>,
+    RenderedLaunch,
+    PoolId,
+    VolumeId,
+) {
+    let (launch, [nvram, esp, data, seed]) = launch(facts, bundle.id());
     let vm = launch.vm;
     let env = BTreeMap::from([
         (
             "XDG_STATE_HOME".to_owned(),
-            root.path().join("state").display().to_string(),
+            root.join("state").display().to_string(),
         ),
         (
             "XDG_RUNTIME_DIR".to_owned(),
-            root.path().join("run").display().to_string(),
+            root.join("run").display().to_string(),
         ),
     ]);
     let paths = Paths::new(HostMode::User, None, &env).unwrap();
     prepare_user(&paths).unwrap();
-    let host = Arc::new(Host(paths.clone()));
     let executor = Executor::new(paths.clone(), bundle, MemoryUnits::default());
     let pool = PoolId(Name::default_storage());
     executor
@@ -157,6 +146,68 @@ async fn hvf_runs_a_networkless_efi_guest_with_qmp_and_persistent_storage() {
             )
             .unwrap();
     }
+    (paths, executor, launch, pool, esp)
+}
+
+fn apply(executor: &Executor<MemoryUnits>, launch: RenderedLaunch) {
+    executor
+        .handle(
+            CoreRequest::Apply {
+                launch: Box::new(launch),
+                autostart: None,
+            }
+            .into(),
+        )
+        .unwrap();
+}
+
+fn update(executor: &Executor<MemoryUnits>, launch: &RenderedLaunch, graceful: Millis) {
+    let mut next = launch.clone();
+    next.generation.0 += 1;
+    next.stop.graceful = graceful;
+    apply(executor, next);
+}
+
+fn request_stop(executor: &Executor<MemoryUnits>, vm: VmId, graceful: Millis) {
+    executor
+        .handle(
+            CoreRequest::Unit {
+                vm,
+                verb: UnitVerb::Stop { graceful },
+            }
+            .into(),
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires an entitled HVF QEMU in BERTH_BUNDLE and BERTH_EFI_DISK from macos/efi-disk"]
+async fn hvf_runs_a_networkless_efi_guest_with_qmp_and_persistent_storage() {
+    let root = tempfile::tempdir_in("/tmp").unwrap();
+    let bundle = Bundle::load(Path::new(&std::env::var_os("BERTH_BUNDLE").unwrap())).unwrap();
+    let probe = QemuHvfLower::PROBE.unwrap();
+    let mut qemu = Command::new(bundle.program(probe.program).unwrap())
+        .args(probe.args)
+        .current_dir(root.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    qemu.stdin
+        .take()
+        .unwrap()
+        .write_all(probe.input.as_bytes())
+        .await
+        .unwrap();
+    let output = within(qemu.wait_with_output()).await.unwrap();
+    assert!(output.status.success());
+    let facts = QemuHvfLower::interpret(&props::host(Arch::Aarch64), &output.stdout).unwrap();
+    let parent_limit = getrlimit(Resource::Core);
+    let bundle = check_core_limits(root.path(), &bundle);
+    let (paths, executor, launch, pool, esp) = prepare(root.path(), bundle, &facts);
+    let host = Arc::new(Host(paths.clone()));
+    let vm = launch.vm;
     {
         let mut src = File::open(std::env::var_os("BERTH_EFI_DISK").unwrap()).unwrap();
         let mut dst = File::options()
@@ -167,16 +218,7 @@ async fn hvf_runs_a_networkless_efi_guest_with_qmp_and_persistent_storage() {
         std::io::copy(&mut src, &mut dst).unwrap();
         dst.sync_all().unwrap();
     }
-    executor
-        .handle(
-            CoreRequest::Apply {
-                launch: Box::new(launch),
-                autostart: None,
-            }
-            .into(),
-        )
-        .unwrap();
-
+    apply(&executor, launch.clone());
     let boot = async |write| {
         let (end, stop) = oneshot::channel();
         let client = async {
@@ -241,6 +283,11 @@ async fn hvf_runs_a_networkless_efi_guest_with_qmp_and_persistent_storage() {
                     break;
                 }
             }
+            if write {
+                update(&executor, &launch, Millis(0));
+            } else {
+                request_stop(&executor, vm, launch.stop.graceful);
+            }
             end.send(()).unwrap();
         };
         let runner = async {
@@ -251,10 +298,14 @@ async fn hvf_runs_a_networkless_efi_guest_with_qmp_and_persistent_storage() {
         within(async { tokio::join!(runner, client) }).await;
         let exit = read_exit(&paths, &vm).unwrap().unwrap();
         assert_eq!(exit.code, Some(0));
-        assert!(matches!(
-            exit.stop,
-            Some(StopStep::Asked | StopStep::GaveUp)
-        ));
+        if write {
+            assert_eq!(exit.stop, Some(StopStep::Quit));
+        } else {
+            assert!(matches!(
+                exit.stop,
+                Some(StopStep::Asked | StopStep::GaveUp)
+            ));
+        }
         for socket in [SocketFile::Qmp, SocketFile::Events, SocketFile::Serial] {
             assert!(!paths.vm_socket(&vm, socket).exists());
         }
@@ -264,12 +315,10 @@ async fn hvf_runs_a_networkless_efi_guest_with_qmp_and_persistent_storage() {
     assert_eq!(getrlimit(Resource::Core), parent_limit);
 }
 
-#[test]
-fn hvf_rejects_changed_disk_and_socket_bindings() {
+fn machine() -> PlatformFacts<QemuFacts> {
     use berth_backend_qemu::QemuMachine;
-    use berth_lower::{Arg, LaunchResourceKind, slot_name};
 
-    let facts = props::facts::<QemuHvfLower>(
+    props::facts::<QemuHvfLower>(
         Arch::Aarch64,
         QemuFacts {
             machines: vec![QemuMachine {
@@ -281,7 +330,93 @@ fn hvf_rejects_changed_disk_and_socket_bindings() {
             cpu_models: None,
             nested_cpu_models: Default::default(),
         },
+    )
+}
+
+#[tokio::test]
+async fn failed_bringup_and_forced_stop_keep_their_own_exit_records() {
+    use crate::darwin;
+    use berth_privd_proto::BundleProgram;
+    use rustix::process::Signal;
+    use std::{os::unix::process::ExitStatusExt, process::ExitStatus};
+
+    let root = tempfile::tempdir_in("/tmp").unwrap();
+    let flash = root.path().join("flash");
+    File::create(&flash).unwrap().set_len(64 << 20).unwrap();
+    let manifest = root.path().join("bundle.toml");
+    fs::write(&manifest, format!(
+        "vz='/usr/bin/false'\nvmm-proxy='/usr/bin/false'\nqemu='/usr/bin/false'\novmf-code={flash:?}\novmf-vars={flash:?}\n"
+    )).unwrap();
+    let bundle = Bundle::load(&manifest).unwrap();
+    let (paths, executor, launch, _, _) = prepare(root.path(), bundle, &machine());
+    let vm = launch.vm;
+    apply(&executor, launch.clone());
+    let error = within(crate::hvf::run_until(
+        paths.clone(),
+        vm,
+        std::future::pending(),
+    ))
+    .await
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("exited during bringup"),
+        "{error:#}"
     );
+    let failed = read_exit(&paths, &vm).unwrap().unwrap();
+    let start = read_start(&paths, &vm).unwrap().unwrap();
+    assert_eq!(failed.incarnation, start.incarnation);
+    assert_eq!(start.generation, launch.generation);
+    assert_eq!(failed.code, Some(1));
+    assert_eq!(failed.stop, None);
+
+    let signal = Signal::KILL.as_raw();
+    let result = darwin::run(
+        &paths,
+        vm,
+        BundleProgram::Qemu,
+        async |_, start, lock, _| {
+            drop(lock);
+            assert_ne!(start.incarnation, failed.incarnation);
+            let mut next = launch.clone();
+            next.generation.0 += 1;
+            next.stop.graceful = Millis(350);
+            next.stop.quit_grace = Millis(20);
+            next.stop.acpi = false;
+            apply(&executor, next);
+            let policy = darwin::stop_policy(&paths, vm)?;
+            assert_eq!(policy.graceful, Millis(350));
+            assert_eq!(policy.quit_grace, launch.stop.quit_grace);
+            assert!(policy.acpi);
+            request_stop(&executor, vm, Millis(0));
+            assert_eq!(darwin::stop_policy(&paths, vm)?.graceful, Millis(0));
+            darwin::exited(
+                &paths,
+                vm,
+                start,
+                ExitStatus::from_raw(signal),
+                Some(StopStep::Kill),
+            )?;
+            anyhow::bail!("forced exit")
+        },
+    )
+    .await;
+    assert_eq!(result.unwrap_err().to_string(), "forced exit");
+    let forced = read_exit(&paths, &vm).unwrap().unwrap();
+    assert_eq!(
+        forced.incarnation,
+        read_start(&paths, &vm).unwrap().unwrap().incarnation
+    );
+    assert_eq!(forced.signal, Some(signal));
+    assert_eq!(forced.code, None);
+    assert_eq!(forced.stop, Some(StopStep::Kill));
+    assert_eq!(read_stop_request(&paths, &vm).unwrap(), None);
+}
+
+#[test]
+fn hvf_rejects_changed_disk_and_socket_bindings() {
+    use berth_lower::{Arg, LaunchResourceKind, slot_name};
+
+    let facts = machine();
     let (original, _) = launch(&facts, RuntimeId::of(b"test"));
     let verify = crate::hvf::validate_bindings;
     verify(&original).unwrap();

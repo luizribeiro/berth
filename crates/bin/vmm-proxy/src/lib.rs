@@ -4,6 +4,8 @@
 mod agent;
 mod clock;
 mod console;
+#[cfg(target_os = "macos")]
+mod darwin;
 mod guest;
 mod hints;
 mod hub;
