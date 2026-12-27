@@ -17,7 +17,7 @@ a feature. A running VM can have an older plan than the current node offers.
 | Hardware reset | Reset immediately in the same VMM. RAM and outstanding writes can be lost. | `berth vm reset` requires `lifecycle.reset`. VZ lacks it. |
 | Restart or power cycle | Stop and start a fresh VMM, applying pending settings. A forced cycle skips graceful shutdown. | `berth vm restart`, optional `--grace` or `--force` |
 | Pause and resume | Stop vCPU execution and resume the same run. RAM, disks, ownership and capacity remain allocated. | `lifecycle.pause` in the proxy. No general CLI pair yet. |
-| Sleep and wake | The guest suspends its own devices and execution. Wake it through the appropriate emulated signal. | QEMU reports guest suspension. End-to-end guest wake is unverified. |
+| Sleep and wake | The guest suspends its own devices and execution. Wake it through the appropriate emulated signal. | QEMU reports guest suspension on some machines. Only the standalone x86 S3 test verified wake. |
 | Guest hibernate | The OS writes memory to its own disk and powers off. The next compatible boot restores that image. | Guest-dependent. Preserve disk, firmware and hardware identity. |
 | Save and restore | Persist CPU, RAM and device state, close the VMM and release RAM. Restore against the exact coupled storage state. | Experimental investigation. A stopped disk snapshot cannot recover running applications. |
 | Discard saved state | Explicitly abandon unsaved work, then allow a cold boot. | Future destructive operation with separate authorization and audit. |
@@ -69,7 +69,7 @@ is a precedent for restoring on the next start.
 
 ### Linux KVM experiment
 
-A standalone x86_64 test ran a Linux 6.18.67 initramfs on QEMU 11.1.2
+A [standalone x86_64 test](experiments/sleep-save.md) ran a Linux 6.18.67 initramfs on QEMU 11.1.2
 with q35, OVMF, one vCPU and 256 MiB. With S3 explicitly enabled, Linux
 entered deep sleep. QEMU emitted `SUSPEND`. The test wrote a local migration
 stream, terminated the original VMM and restored into a fresh process.
@@ -83,14 +83,42 @@ continue preserved the same markers. Neither run had network devices or a
 persistent root disk. Neither establishes safe support for an ordinary
 Berth VM. Do not change an existing VM's sleep hardware silently.
 
+### Apple Silicon experiments
+
+On ferrum, QEMU 11.1.2 with HVF, two virtual CPUs, 512 MiB, no NIC and EL2
+disabled restored a local migration stream into a fresh, paused process.
+After continue, Linux retained the boot ID, a RAM-only marker, the disk
+serial and both CPUs. The disk and EFI hashes matched. With nesting
+enabled, the inner KVM workload failed after restore with KVM exit reason 17 even
+though the RAM check passed. A successful outer guest resume cannot
+qualify a VM running an inner hypervisor.
+
+A separate ferrum sweep passed VZ configuration validation for 31 valid configurations. Actual
+save attempts failed with VZ error 11 (permission denied) even with
+a writable destination and a minimal device set. The original guests
+resumed with their boot ID and RAM marker intact. No file was available
+for a restore. The [probe](../macos/test-vz-save) exercises minimal,
+direct-boot and EFI guests and requires a fresh helper process to verify
+the boot and memory markers.
+
+### When to report support
+
+Do not infer a durable save capability from pause, live migration support
+or successful configuration validation. Require a save followed by restore
+in a new process on the target host, with the same CPU, accelerator, machine
+version, firmware, nested mode and device set. Include a workload check
+for every guest-visible service. Recheck the actual VM before accepting
+an operation. Keep ordinary start and backup restore distinct from resuming
+a saved run. Berth has no public operation that writes a saved run today.
+
 ## Backend evidence and open gates
 
 | Backend | In-memory test | Still to prove |
 | --- | --- | --- |
 | Linux QEMU/KVM x86_64 | `just conformance qemu pause` checks a silent guest during pause and delivery of queued input after resume. Other cases cover reset, quit and full-disk pauses. | Guest sleep followed by save, VMM exit, restore and wake through Berth. |
 | Linux QEMU/KVM ARM64 | ARM lowering tests and emulated boot tests only. | Repeat lifecycle tests on real ARM64 KVM. |
-| macOS QEMU/HVF | The proxy observed paused and running states and the Linux guest completed disk checks. | Repeat with queued input, controller restart and a running nested guest. |
-| macOS VZ | Eight pause cycles, queued input and shutdown while paused on Apple Silicon. Legacy plans reject pause. | The tested machine-state save failed with VZ error 11. Verify supported device sets and restoration separately. |
+| macOS QEMU/HVF | The supervised guest held queued input, survived daemon reattachment while paused, and resumed the same boot and ABI. | Verify actual guest wake and a working inner KVM guest after restore. |
+| macOS VZ | Eight pause cycles, queued input, daemon reattachment and shutdown while paused. Legacy plans reject pause. | Investigate VZ error 11 and require a complete machine-state round trip. |
 
 ## Cross-cutting acceptance tests
 
