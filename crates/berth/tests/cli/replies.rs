@@ -292,6 +292,11 @@ pub fn everything(seen: &Seen) -> Answer {
     let (kind, action) = seen.op.id.rsplit_once('.').unwrap();
     let object = object(kind);
     match (action, object) {
+        ("move", _) => ok(&json!({
+            "vm": VM, "from": NODE, "to": "n_aaaaaaaaaaaaaaaaaaaaaaaaae",
+            "complete": seen.json()["dryRun"] != true && seen.json()["cancel"] != true,
+            "blockers": [],
+        })),
         ("list", Some(object)) => ok(&json!({
             "items": [object],
             "unreachable": [{ "id": NODE, "name": "cellar", "reason": "timed out" }],

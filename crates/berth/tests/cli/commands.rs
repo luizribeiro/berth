@@ -33,6 +33,7 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("vm reset web --no-wait", "vm.reset"),
         ("vm delete web --keep-volumes", "vm.delete"),
         ("vm rename web shop", "vm.rename"),
+        ("vm move web --to cellar", "vm.move"),
         ("vm clone web copy", "vm.clone"),
         ("vm unlock web", "vm.unlock"),
         ("vm log web --previous", "vm.log"),
@@ -202,6 +203,43 @@ async fn no_operation_is_forgotten() {
         .filter(|op| !covered.contains(op))
         .collect();
     assert_eq!(forgotten, Vec::<&str>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_has_one_destination_and_one_action() {
+    let node = Node::start(everything);
+    let args = ["vm", "move", "web", "--project", "lab", "--to", "cellar"];
+    for (flag, dry_run) in [("--dry-run", true), ("--cancel", false)] {
+        node.ok(&[&args[..], &[flag]].concat()).await;
+        let sent = node.last("vm.move");
+        assert_eq!(sent.query("project"), Some("lab"));
+        assert_eq!(
+            sent.json(),
+            json!({ "to": "cellar", "dryRun": dry_run, "cancel": !dry_run })
+        );
+    }
+    node.fails(&[&args[..], &["--dry-run", "--cancel"]].concat(), 2)
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_blocked_move_shows_every_reason_and_fails() {
+    let node = Node::start(|seen| {
+        if seen.op.id == "vm.move" {
+            return ok(&json!({
+                "vm": VM, "from": NODE, "to": NODE, "complete": false,
+                "blockers": ["the guest runs", "the pool is full"],
+            }));
+        }
+        everything(seen)
+    });
+    let args = ["vm", "move", "web", "--to", "cellar", "--dry-run"];
+    let output = node.berth(&args).await;
+    assert_eq!(output.status.code(), Some(1));
+    let text = String::from_utf8(output.stdout).unwrap();
+    for reason in ["the guest runs", "the pool is full"] {
+        assert!(text.contains(reason), "{text}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

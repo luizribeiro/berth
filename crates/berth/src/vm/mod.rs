@@ -15,8 +15,8 @@ mod starting;
 use std::{collections::BTreeMap, time::Duration};
 
 use berth_api::{
-    AgentState, AgentStatus, CloneVm, DeleteVmQuery, ListQuery, NicStatus, NoBody, NoPath, Op,
-    Operation, PowerQuery, ProblemCode, ProjectQuery, RenameVm, Vm, VmPath, ops,
+    AgentState, AgentStatus, CloneVm, DeleteVmQuery, ListQuery, MoveVm, NicStatus, NoBody, NoPath,
+    NodeRef, Op, Operation, PowerQuery, ProblemCode, ProjectQuery, RenameVm, Vm, VmPath, ops,
 };
 use berth_client::{Client, ClientError};
 use berth_spec::{CpuModel, RunStrategy, VmSpec};
@@ -97,6 +97,22 @@ pub enum Command {
         which: Which,
         /// The new name.
         name: Name,
+    },
+    /// Move a stopped VM to another node with its disks and identity.
+    ///
+    /// Repeat the same command to resume an interrupted move. The VM stays stopped.
+    Move {
+        #[command(flatten)]
+        which: Which,
+        /// The name or id of the destination node.
+        #[arg(long)]
+        to: NodeRef,
+        /// Show what prevents the move without reserving resources.
+        #[arg(long, conflicts_with = "cancel")]
+        dry_run: bool,
+        /// Give up before ownership has passed to the destination.
+        #[arg(long)]
+        cancel: bool,
     },
     /// Copy a stopped VM under a new identity.
     ///
@@ -256,6 +272,23 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             };
             delete(app, &which, query, no_wait).await
         }
+        Command::Move {
+            which,
+            to,
+            dry_run,
+            cancel,
+        } => {
+            move_vm(
+                app,
+                which,
+                MoveVm {
+                    to,
+                    dry_run,
+                    cancel,
+                },
+            )
+            .await
+        }
         Command::Clone {
             which,
             name,
@@ -307,6 +340,56 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
         Command::Cp(options) => copy::copy(app, options).await,
         Command::Connect(options) => connect::connect(app, options).await,
     }
+}
+
+async fn move_vm(app: &App, which: Which, request: MoveVm) -> anyhow::Result<()> {
+    let query = ProjectQuery {
+        project: which.project.clone(),
+    };
+    let client = app.client().await?;
+    let client = match app.timeout() {
+        Some(limit) => client.within(limit),
+        None => client,
+    };
+    let (dry_run, cancel) = (request.dry_run, request.cancel);
+    let reply = client
+        .move_vm(which.path(), query, request)
+        .await
+        .inspect_err(|error| {
+            if error.leaves_outcome_open() {
+                output::hint("repeat the same command to continue the move or check its outcome");
+            }
+        })?;
+    let blocked = !reply.blockers.is_empty();
+    if app.is_json() {
+        output::json(&reply)?;
+    } else {
+        let state = if blocked {
+            "blocked"
+        } else if dry_run {
+            "ready to move"
+        } else if cancel {
+            "cancelled"
+        } else if reply.complete {
+            "moved"
+        } else {
+            "incomplete"
+        };
+        output::line(format!(
+            "{} from {} to {}  {state}",
+            reply.vm, reply.from, reply.to
+        ))?;
+        for reason in &reply.blockers {
+            output::line(format!("  {reason}"))?;
+        }
+    }
+    if blocked {
+        return Err(crate::exit::failed());
+    }
+    if !dry_run && !cancel && !reply.complete {
+        anyhow::bail!("the move has not finished, repeat the same command to continue");
+    }
+    Ok(())
 }
 
 impl Power {

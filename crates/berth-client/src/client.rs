@@ -5,10 +5,10 @@ use std::{
 };
 
 use berth_api::{
-    AuthKind, Metadata, NoBody, NoPath, Op, OpScope, OpState, Operation, OperationPath,
-    OperationQuery, PathParams, Payload, PayloadKind, PlanReply, Problem, ProblemCode,
-    ProjectQuery, RosterPage, RosterQuery, Upgrade, VmPath,
-    ops::{OPERATION_GET, ROSTER_GET, VM_LOCATE},
+    AuthKind, Metadata, MoveReply, MoveVm, NoBody, NoPath, Op, OpScope, OpState, Operation,
+    OperationPath, OperationQuery, PathParams, Payload, PayloadKind, PlanReply, Problem,
+    ProblemCode, ProjectQuery, RosterPage, RosterQuery, Upgrade, VmPath,
+    ops::{OPERATION_GET, ROSTER_GET, VM_LOCATE, VM_MOVE},
 };
 use berth_auth::{NodeRef, RequestTarget, Signed, SignerId, SoftwareKey};
 use berth_fleet_core::{ChainStore, Decision, InviteToken, NodeAddr, Roster, VmRecord};
@@ -392,6 +392,35 @@ impl Client {
             Reply::Response(reply) => Ok(EventStream::new(reply.into_body())),
             Reply::Stream(_) => Err(ClientError::Reply("a stream instead of events".into())),
         }
+    }
+
+    /// Repeat the request to resume an interrupted transfer. Its reply waits for the disks.
+    pub async fn move_vm(
+        &self,
+        path: VmPath,
+        query: ProjectQuery,
+        request: MoveVm,
+    ) -> Result<MoveReply, ClientError> {
+        let limit = self.options.timeout.unwrap_or(Duration::from_secs(60 * 60));
+        let asked = Hosted::vm(path.vm.clone(), query.project.clone());
+        let moving = !request.dry_run && !request.cancel;
+        let to = request.to.clone();
+        let reply = self
+            .within(limit)
+            .call(&VM_MOVE, path, query, request)
+            .await?;
+        if matches!(asked, Hosted::Vm(VmRef::Id(id), _) if id != reply.vm)
+            || matches!(to, NodeRef::Id(id) if id != reply.to)
+        {
+            return Err(ClientError::Reply("a different move was answered".into()));
+        }
+        if moving && reply.complete {
+            // Only a signed VM record proves the new owner. Discard stale routing hints alone.
+            let mut known = self.learned();
+            known.hosts.remove(&asked);
+            known.hosts.remove(&Hosted::Vm(VmRef::Id(reply.vm), None));
+        }
+        Ok(reply)
     }
 
     /// The node that holds a VM, in its own words. Fails with `claimed_twice` when two nodes claim
