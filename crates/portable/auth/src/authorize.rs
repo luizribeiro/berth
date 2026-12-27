@@ -177,8 +177,8 @@ pub struct Permit {
     principal: Option<Principal>,
     op: &'static str,
     target: Target,
-    /// What else was allowed on the target itself, besides the privilege of the operation.
-    also: PrivilegeSet,
+    /// A service may need proof for the exact source as well as the destination.
+    uses: Vec<(Privilege, Target)>,
     reason: AllowReason,
 }
 
@@ -189,7 +189,7 @@ impl Permit {
             principal: None,
             op: task.op(),
             target,
-            also: PrivilegeSet::new(),
+            uses: Vec::new(),
             reason: AllowReason::System(task),
         }
     }
@@ -208,7 +208,15 @@ impl Permit {
     /// Refuses a permit that was given without asking for `privilege` on the target. For a service
     /// that sees only in the stored object that a change needs more than its operation does.
     pub fn require_also(&self, privilege: Privilege) -> Result<(), Denied> {
-        if self.also.contains(&privilege) {
+        self.require_use(privilege, &self.target)
+    }
+
+    pub fn require_use(&self, privilege: Privilege, target: &Target) -> Result<(), Denied> {
+        if self
+            .uses
+            .iter()
+            .any(|(right, object)| *right == privilege && object == target)
+        {
             return Ok(());
         }
         Err(Denied::new(
@@ -267,9 +275,12 @@ pub fn authorize(cx: &AuthContext<'_>, req: &AccessRequest<'_>) -> Result<Permit
     };
     check_manager(cx, req, &reason)?;
     limits_are_known(cx, req)?;
-    let on_target = req.uses.iter().filter(|used| used.target == req.target);
     Ok(Permit {
-        also: on_target.map(|used| used.privilege).collect(),
+        uses: req
+            .uses
+            .iter()
+            .map(|used| (used.privilege, used.target.clone()))
+            .collect(),
         ..permit(req.op, req.principal, req.target, reason)
     })
 }
@@ -384,7 +395,7 @@ fn permit(op: &'static str, principal: &Principal, target: &Target, reason: Allo
         principal: Some(principal.clone()),
         op,
         target: target.clone(),
-        also: PrivilegeSet::new(),
+        uses: Vec::new(),
         reason,
     }
 }
@@ -938,6 +949,10 @@ mod tests {
         let keys = Privilege::VmCredentials;
         let permit = ask(vec![(keys, web.clone())]).decide(&world).unwrap();
         assert_eq!(permit.require_also(keys), Ok(()));
+        assert!(permit.require_use(keys, &db).is_err());
+        let permit = ask(vec![(keys, db.clone())]).decide(&world).unwrap();
+        assert_eq!(permit.require_use(keys, &db), Ok(()));
+        assert!(permit.require_use(Privilege::VmExec, &db).is_err());
         // Bob has it, but nobody asked; or it was about another VM.
         for uses in [
             vec![],
