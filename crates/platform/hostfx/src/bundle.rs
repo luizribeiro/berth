@@ -75,6 +75,13 @@ impl crate::Programs {
 
 #[cfg(target_os = "macos")]
 impl Vz {
+    pub fn from_pinned(path: &Path, text: String, runtime: &RuntimeId) -> Result<Self, HostError> {
+        if RuntimeId(Blake3::of(text.as_bytes())) != *runtime {
+            return Err(HostError::Invalid(format!("{} is damaged", path.display())));
+        }
+        Bundle::from_text(path.to_owned(), text)?.vz().cloned()
+    }
+
     pub fn archive_worker(&self) -> Result<PathBuf, HostError> {
         let directory = self
             .vmm_proxy
@@ -207,6 +214,10 @@ impl Bundle {
         let source = path.canonicalize().context("finding", path.display())?;
         let text = files::read_text(&source)?
             .ok_or_else(|| HostError::Missing(source.display().to_string()))?;
+        Self::from_text(source, text)
+    }
+
+    fn from_text(source: PathBuf, text: String) -> Result<Self, HostError> {
         let programs: Programs = toml::from_str(&text)
             .map_err(|error| HostError::Invalid(format!("{}: {error}", source.display())))?;
         let bundle = Self {

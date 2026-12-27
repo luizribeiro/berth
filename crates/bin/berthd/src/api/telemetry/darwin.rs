@@ -13,11 +13,11 @@ use std::{
 
 use berth_api::{HostUsage, VmUsage};
 use berth_hostfx::{
-    Bundle, HostError, Paths, StartRecord,
+    HostError, Paths, StartRecord, Vz,
     darwin::{owned_directory, owned_file},
 };
 use berth_privd_proto::{BundleProgram, ExitRecord, HostMode, MAX_LAUNCH, RenderedLaunch};
-use berth_types::{Generation, VmId};
+use berth_types::{Generation, RuntimeId, VmId};
 use nix::{
     libc,
     sys::socket::{self, AddressFamily, SockFlag, SockType, UnixAddr, sockopt},
@@ -164,6 +164,15 @@ fn peer(path: &Path) -> Option<i32> {
         .filter(|pid| *pid > 1)
 }
 
+const MAX_RUNTIME: usize = 1 << 20;
+
+fn pinned_vz(path: &Path, runtime: &RuntimeId) -> Option<Vz> {
+    // Darwin can canonicalize /dev/fd/N to a nonexistent /dev/fd/<basename>.
+    let file = owned_file(path, false).ok()?;
+    let text = String::from_utf8(contents(file, MAX_RUNTIME)?).ok()?;
+    Vz::from_pinned(path, text, runtime).ok()
+}
+
 fn hvf_usage(paths: &Paths, vm: &VmId) -> Option<VmUsage> {
     if paths.mode() != HostMode::User {
         return None;
@@ -198,13 +207,7 @@ fn hvf_usage(paths: &Paths, vm: &VmId) -> Option<VmUsage> {
         return None;
     }
     owned_directory(&paths.runtimes()).ok()?;
-    let file = owned_file(&paths.runtime_file(&launch.runtime), false).ok()?;
-    // Bundle::load takes a path. Reopening the name could block on a replacement FIFO.
-    let bundle = Bundle::load(Path::new(&format!("/dev/fd/{}", file.as_raw_fd()))).ok()?;
-    if bundle.id() != launch.runtime {
-        return None;
-    }
-    let programs = bundle.vz().ok()?;
+    let programs = pinned_vz(&paths.runtime_file(&launch.runtime), &launch.runtime)?;
     let directory = owned_directory(&paths.vm_private(vm))
         .ok()?
         .metadata()
@@ -417,6 +420,7 @@ fn micros(user: u64, system: u64, numer: u32, denom: u32) -> Option<u64> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use berth_hostfx::Bundle;
     use berth_types::{Incarnation, UnixMillis};
     use std::{
         fs,
@@ -426,6 +430,34 @@ mod tests {
         },
     };
     use tempfile::tempdir_in;
+
+    #[test]
+    fn the_hvf_runtime_must_be_an_owned_file_matching_the_launch() {
+        let dir = tempdir_in("/tmp").unwrap();
+        let path = dir.path().join("runtime.toml");
+        let helper = std::env::current_exe().unwrap();
+        let text = format!(
+            "vz={helper:?}\nvmm-proxy={helper:?}\nqemu={helper:?}\novmf-code={helper:?}\novmf-vars={helper:?}\n"
+        );
+        fs::write(&path, &text).unwrap();
+        let id = Bundle::load(&path).unwrap().id();
+        let programs = pinned_vz(&path, &id).unwrap();
+        assert_eq!(programs.hvf().unwrap().qemu, helper);
+        assert_eq!(programs.vmm_proxy, helper);
+
+        let alias = dir.path().join("alias");
+        symlink(&path, &alias).unwrap();
+        assert!(pinned_vz(&alias, &id).is_none());
+        fs::hard_link(&path, dir.path().join("link")).unwrap();
+        assert!(pinned_vz(&path, &id).is_none());
+        fs::remove_file(dir.path().join("link")).unwrap();
+        fs::write(&path, format!("{text}\n")).unwrap();
+        assert!(pinned_vz(&path, &id).is_none());
+        let oversized = format!("{text}#{}", "x".repeat(MAX_RUNTIME));
+        fs::write(&path, &oversized).unwrap();
+        let id = RuntimeId(berth_types::Blake3::of(oversized.as_bytes()));
+        assert!(pinned_vz(&path, &id).is_none());
+    }
 
     #[test]
     fn counters_widen_before_conversion() {
