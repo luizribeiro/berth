@@ -441,6 +441,9 @@ disk. The node's image size limit also applies to the raw bytes. The finished
 disk can run independently. Berth retains the source image while the VM's
 specification references it.
 
+See [storage and portability](docs/storage-portability.md) for capacity
+planning, growth, conversion limits and offline interchange tests.
+
 ## On a machine of its own
 
 The appliance is an image for a disk: a whole operating system that does nothing but

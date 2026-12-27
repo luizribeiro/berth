@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Exercise offline interchange using only disposable, locally generated test images."""
+
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+BIN = ROOT / "target/debug"
+
+
+def run(*args, env=None):
+    return subprocess.run(
+        args, env=env, check=True, stdout=subprocess.PIPE, text=True, timeout=90
+    ).stdout
+
+
+@contextmanager
+def node(directory):
+    runtime = directory / "run"
+    runtime.mkdir(mode=0o700)
+    env = {
+        "HOME": str(directory),
+        "XDG_STATE_HOME": str(directory / "state"),
+        "XDG_RUNTIME_DIR": str(runtime),
+        "BERTH_INSTANCE": "interop",
+        "PATH": os.environ["PATH"],
+    }
+    daemon = subprocess.Popen([BIN / "berthd", "--backend", "fake"], env=env)
+    try:
+        for _ in range(300):
+            if daemon.poll() is not None:
+                raise RuntimeError("the isolated test node did not start")
+            if (runtime / "berth/interop/api.sock").is_socket():
+                break
+            time.sleep(0.05)
+        else:
+            raise TimeoutError("the isolated test socket did not appear")
+
+        def image(*args):
+            return json.loads(run(BIN / "berth", "-o", "json", "image", *args, env=env))
+
+        yield image
+    finally:
+        daemon.terminate()
+        try:
+            daemon.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            daemon.kill()
+            daemon.wait()
+            raise
+
+
+def exercise(directory, image):
+    source = directory / "source.raw"
+    with source.open("xb") as out:
+        out.write(bytes(range(256)) * 257)
+        out.seek(16 * 1024 * 1024 - 512)
+        out.write(b"last" * 128)
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+
+    for kind in ("vmdk", "vhdx", "vdi"):
+        other = directory / f"disk.{kind}"
+        run("qemu-img", "convert", "-f", "raw", "-O", kind, source, other)
+        for before, after in (("raw", "qcow2"), ("qcow2", "raw")):
+            # No arbitrary inputs. A third-party image can refer to other files.
+            name = f"from-{kind}-{before}"
+            converted = f"to-{kind}-{after}"
+            ready = directory / f"{name}.{before}"
+            result = directory / f"{converted}.{after}"
+            run("qemu-img", "convert", "-f", kind, "-O", before, other, ready)
+            image("import", name, ready, "--arch", "aarch64")
+            saved = image("convert", name, "--format", after, "--as", converted)
+            image("export", converted, result)
+            if saved["spec"]["arch"] != "aarch64" or saved["spec"]["format"] != after:
+                raise RuntimeError(f"wrong metadata for {name}")
+            if saved["status"]["virtualSize"] != source.stat().st_size:
+                raise RuntimeError(f"wrong disk length for {name}")
+            if after == "qcow2":
+                run("qemu-img", "check", "-f", after, result)
+            elif saved["spec"]["sha256"] != digest:
+                raise RuntimeError(f"wrong digest for {name}")
+            run("qemu-img", "compare", "-f", "raw", "-F", after, source, result)
+            print(f"{kind} via {before} to {after} matched the original disk")
+
+
+if __name__ == "__main__":
+    print(run("qemu-img", "--version").splitlines()[0])
+    with tempfile.TemporaryDirectory(prefix="berth-interop-") as temp:
+        with node(Path(temp)) as image:
+            exercise(Path(temp), image)
