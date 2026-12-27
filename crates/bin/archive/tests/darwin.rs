@@ -1,4 +1,5 @@
 #![cfg(target_os = "macos")]
+#![allow(clippy::unwrap_used)]
 
 use std::{
     collections::BTreeMap,
@@ -148,9 +149,136 @@ impl Guest {
 
 #[test]
 fn archive_process_keeps_the_vm_down_and_restores_encrypted_raw_bytes() {
+    let guest = Guest::new();
+    encrypted_round_trip(
+        &guest,
+        |kind| guest.connect(kind),
+        |mut child| assert!(child.wait().unwrap().success()),
+    );
+}
+
+#[test]
+#[ignore = "starts disposable launchd archive jobs, requires BERTH_BUNDLE with a sibling berth-archive"]
+fn launchd_archives_restore_encrypted_raw_bytes() {
+    use berth_hostfx::{Launchd, UnitKind, UnitManager};
+    use berth_privd_proto::RefusalKind;
+    use berth_types::OperationId;
+    let mut guest = Guest::new();
+    let source = PathBuf::from(std::env::var_os("BERTH_BUNDLE").unwrap());
+    guest.bundle = Bundle::load(&source).unwrap();
+    let host = Executor::new(
+        guest.paths.clone(),
+        guest.bundle.clone(),
+        Launchd::new(guest.paths.clone()).unwrap(),
+    );
+    let vm = guest.vm;
+    let units = host.units();
+    struct Cleanup<'a>(&'a Launchd, VmId, &'a Paths);
+    impl Drop for Cleanup<'_> {
+        fn drop(&mut self) {
+            for kind in [UnitKind::Backup, UnitKind::Restore] {
+                let _ = self.0.stop(&kind.name(self.2, &self.1));
+            }
+            let until = Instant::now() + Duration::from_secs(5);
+            while let Err(error) = self.0.forget(&self.1) {
+                if Instant::now() >= until {
+                    if !thread::panicking() {
+                        panic!("archive job cleanup failed: {error}");
+                    }
+                    eprintln!("archive job cleanup failed: {error}");
+                    return;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+    let _cleanup = Cleanup(units, vm, &guest.paths);
+    // A daemon can lose the reply before connecting to the worker.
+    let pending = ArchiveJob {
+        kind: ArchiveKind::Read,
+        volumes: vec![guest.disk],
+    };
+    host.handle(CoreRequest::Archive { vm, job: pending }.into())
+        .unwrap();
+    assert!(guest.paths.archive_socket(&vm).exists());
+    let connect = |kind| {
+        let job = ArchiveJob {
+            kind,
+            volumes: vec![guest.disk],
+        };
+        host.handle(CoreRequest::Archive { vm, job }.into())
+            .unwrap();
+        let unit = match kind {
+            ArchiveKind::Read => UnitKind::Backup,
+            ArchiveKind::Write => UnitKind::Restore,
+        }
+        .name(&guest.paths, &vm);
+        assert!(
+            units
+                .states(&unit)
+                .unwrap()
+                .iter()
+                .any(|state| !state.active.is_down())
+        );
+        for runner in [UnitKind::Vmm, UnitKind::Proxy] {
+            assert!(
+                units
+                    .states(&runner.name(&guest.paths, &vm))
+                    .unwrap()
+                    .iter()
+                    .all(|state| state.active.is_down())
+            );
+        }
+        let operation = OperationId::new(UnixMillis(2), [7; 10]);
+        assert_eq!(
+            host.handle(CoreRequest::BlockMove { vm, operation }.into())
+                .unwrap_err()
+                .kind,
+            RefusalKind::Busy
+        );
+        let other = ArchiveJob {
+            kind: match kind {
+                ArchiveKind::Read => ArchiveKind::Write,
+                ArchiveKind::Write => ArchiveKind::Read,
+            },
+            volumes: vec![guest.disk],
+        };
+        assert_eq!(
+            host.handle(CoreRequest::Archive { vm, job: other }.into())
+                .unwrap_err()
+                .kind,
+            RefusalKind::Busy
+        );
+        let path = guest.paths.archive_socket(&vm);
+        assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o600);
+        let stream = UnixStream::connect(path).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        (unit, stream)
+    };
+    let wait = |unit: String| {
+        let until = Instant::now() + Duration::from_secs(10);
+        while units
+            .states(&unit)
+            .unwrap()
+            .iter()
+            .any(|state| !state.active.is_down())
+        {
+            assert!(Instant::now() < until, "{unit} did not stop");
+            thread::sleep(Duration::from_millis(50));
+        }
+    };
+    encrypted_round_trip(&guest, connect, wait);
+}
+
+fn encrypted_round_trip<T>(
+    guest: &Guest,
+    connect: impl Fn(ArchiveKind) -> (T, UnixStream),
+    wait: impl Fn(T),
+) {
     use rustix::process::{Resource, getrlimit};
     let parent_limit = getrlimit(Resource::Core);
-    let guest = Guest::new();
     let disk = File::options()
         .read(true)
         .write(true)
@@ -158,7 +286,7 @@ fn archive_process_keeps_the_vm_down_and_restores_encrypted_raw_bytes() {
         .unwrap();
     disk.write_all_at(b"saved", 0).unwrap();
     let key = Key::generate();
-    let (mut reader, mut stream) = guest.connect(ArchiveKind::Read);
+    let (reader, mut stream) = connect(ArchiveKind::Read);
     assert!(check_not_held_down(&guest.paths, &guest.vm).is_err());
     guest.denied("darwin-read", "already owns");
     let job = ToArchive::Read {
@@ -184,10 +312,10 @@ fn archive_process_keeps_the_vm_down_and_restores_encrypted_raw_bytes() {
         wire::receive::<FromArchive>(&mut stream).unwrap().0,
         FromArchive::End
     );
-    assert!(reader.wait().unwrap().success());
+    wait(reader);
     check_not_held_down(&guest.paths, &guest.vm).unwrap();
     disk.write_all_at(b"other", 0).unwrap();
-    let (mut writer, mut stream) = guest.connect(ArchiveKind::Write);
+    let (writer, mut stream) = connect(ArchiveKind::Write);
     let door = Key::generate();
     let recipient = Recipients::parse([door.recipient().as_str()]).unwrap();
     let job = ToArchive::Write {
@@ -206,7 +334,7 @@ fn archive_process_keeps_the_vm_down_and_restores_encrypted_raw_bytes() {
         wire::receive::<FromArchive>(&mut stream).unwrap().0,
         FromArchive::End
     );
-    assert!(writer.wait().unwrap().success());
+    wait(writer);
     let mut result = [0; 5];
     disk.read_exact_at(&mut result, 0).unwrap();
     assert_eq!(&result, b"saved");
