@@ -45,7 +45,8 @@ fn asks_who(spec: &OpSpec) -> bool {
 }
 
 fn is_list(spec: &OpSpec) -> bool {
-    spec.id.ends_with(".list") && spec.id != "audit.list" || spec.id == "event.watch"
+    spec.id.ends_with(".list") && !matches!(spec.id, "audit.list" | "vm.snapshot.list")
+        || spec.id == "event.watch"
 }
 
 /// Whether the caller gets past the decision. Whatever the service says then is not its business.
@@ -520,5 +521,54 @@ async fn a_move_even_on_paper_needs_rights_to_the_source_and_to_the_destination(
         );
         let detail = answer.body["detail"].as_str().unwrap();
         assert!(detail.contains(missing.key()), "{missing}: {detail}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_snapshot_needs_the_version_and_the_right_to_use_its_storage() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    for op in [
+        ops::VM_SNAPSHOT_CREATE.spec,
+        ops::VM_SNAPSHOT_RESTORE.spec,
+        ops::VM_SNAPSHOT_DELETE.spec,
+    ] {
+        let missing = world.ask(Caller::Admin, op, world.call(op, &web)).await;
+        assert_eq!(
+            code(&missing.body),
+            Some(ProblemCode::PreconditionFailed),
+            "{}",
+            missing.body
+        );
+        let mut stale = world.call(op, &web);
+        stale
+            .headers_mut()
+            .insert(http::header::IF_MATCH, r#""stale""#.parse().unwrap());
+        let refused = world.ask(Caller::Admin, op, stale).await;
+        assert_eq!(
+            code(&refused.body),
+            Some(ProblemCode::PreconditionFailed),
+            "{}",
+            refused.body
+        );
+    }
+    let mut rights = BuiltinRole::Operator.privileges();
+    rights.remove(&Privilege::StorageUse);
+    let role = berth_auth::RoleSpec {
+        privileges: rights,
+        ..Default::default()
+    };
+    world.fleet.put("keyless", &PolicySpec::Role(role));
+    for op in [ops::VM_SNAPSHOT_CREATE.spec, ops::VM_SNAPSHOT_RESTORE.spec] {
+        let denied = world.ask(Caller::Keyless, op, world.call(op, &web)).await;
+        assert_eq!(denied.status, StatusCode::FORBIDDEN, "{}", denied.body);
+        assert!(
+            denied.body["detail"]
+                .as_str()
+                .unwrap()
+                .contains(Privilege::StorageUse.key()),
+            "{}",
+            denied.body
+        );
     }
 }

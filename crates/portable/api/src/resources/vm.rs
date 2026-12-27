@@ -4,8 +4,8 @@ use berth_caps::{BackendId, CpuLabel};
 use berth_fleet_core::Decision;
 use berth_spec::{AbiPin, VmPhase, VmSpec};
 use berth_types::{
-    Blake3, Generation, GiB, Incarnation, Labels, LoginName, Mac, Name, NodeId, OperationId,
-    Origins, Protocol, Sha256, UnixMillis, VmId, VolumeId,
+    Blake3, Generation, GiB, HowTaken, Incarnation, Labels, LoginName, Mac, Name, NodeId,
+    OperationId, Origins, Protocol, Sha256, UnixMillis, VmId, VolumeId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -379,7 +379,36 @@ pub struct PlanReply {
     pub pins: BTreeMap<Name, Sha256>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotVm {
+    pub name: Name,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VmSnapshots {
+    pub vm: VmId,
+    pub resource_version: String,
+    pub snapshots: Vec<VmSnapshot>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VmSnapshot {
+    /// Only completed copies can be restored. Retry deletion to release a partial copy.
+    pub ready: bool,
+    pub name: Name,
+    pub created_at: UnixMillis,
+    /// Virtual disk capacity in GiB. Actual filesystem usage depends on sparse allocation and cloning.
+    pub size: GiB,
+    pub how: HowTaken,
+    pub backend: String,
+}
+
 json_payload!(
+    SnapshotVm,
+    VmSnapshots,
     CloneVm,
     CreateVm,
     MoveReply,

@@ -16,4 +16,4 @@ pub use saga::{
     Effect, Errand, Rendered, Saga, SagaIn, StepRecord, StepState, host_problem, vmm_problem,
 };
 pub use stop::{QUIT_GRACE, StopLadder, StopRung};
-pub use vm::{Define, OwnVolume, Pause, VmOp, VmSaga};
+pub use vm::{Define, OwnVolume, Pause, SnapshotCopy, VmOp, VmSaga};

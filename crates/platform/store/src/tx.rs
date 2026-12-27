@@ -173,7 +173,7 @@ impl<'a> Tx<'a> {
             .execute(params![
                 R::KIND,
                 key,
-                R::SCHEMA,
+                record.write_schema(),
                 to_int(version)?,
                 encode(record)?
             ])?;

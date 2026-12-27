@@ -573,7 +573,7 @@ impl Node {
                 .as_ref()
                 .and_then(|before| before.definition.abi.as_ref())
                 .is_some_and(|before| before.backend != pin.backend);
-        if switching {
+        if switching || matches!(op, VmOp::SnapshotRestore { .. }) {
             // The original launch must remain usable until the new one is applied.
             volumes.retain(|op| !matches!(op, VolumeOp::Grow { .. }));
         } else {

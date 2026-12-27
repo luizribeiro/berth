@@ -15,6 +15,7 @@ mod reconcile;
 mod reconfigure;
 mod records;
 mod rename;
+mod snapshots;
 mod stream;
 mod switch;
 mod view;

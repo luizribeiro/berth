@@ -1,4 +1,4 @@
-use std::future::Future;
+use std::{collections::BTreeSet, future::Future};
 
 use berth_api::{
     Applied, CloneVm, CreateVm, DeleteVmQuery, List, ListQuery, LogQuery, NoBody, NoPath,
@@ -44,6 +44,10 @@ pub fn add(routes: &mut Routes) {
     });
     routes.add(&ops::VM_UNLOCK, unlock);
     routes.add(&ops::VM_RENAME, rename);
+    routes.add(&ops::VM_SNAPSHOT_LIST, snapshots);
+    routes.add(&ops::VM_SNAPSHOT_CREATE, snapshot);
+    routes.add(&ops::VM_SNAPSHOT_RESTORE, snapshot);
+    routes.add(&ops::VM_SNAPSHOT_DELETE, snapshot);
     routes.add(&ops::VM_MOVE, super::move_auth::move_vm);
     routes.add(&ops::VM_CLONE, clone);
     routes.add(&ops::OPERATION_LIST, operations);
@@ -453,4 +457,62 @@ async fn operation(
     let target = call.operation(path.operation).await?;
     let permit = call.permit(&target, Also::NOTHING).await?;
     call.deps().late.vms()?.operation(&permit).await
+}
+
+async fn snapshots(
+    call: Call,
+    _: VmPath,
+    _: ProjectQuery,
+    _: NoBody,
+) -> Result<berth_api::VmSnapshots, Problem> {
+    let permit = call.permit_found().await?;
+    call.deps().late.vms()?.snapshots(&permit).await
+}
+
+async fn snapshot(
+    call: Call,
+    _: VmPath,
+    _: ProjectQuery,
+    request: berth_api::SnapshotVm,
+) -> Result<Operation, Problem> {
+    let target = call.found()?;
+    call.screen(target).await?;
+    let current = call.current().await?;
+    let mut uses = Vec::new();
+    for &privilege in call.spec.uses {
+        if privilege == Privilege::StorageUse {
+            let spec = settings::of_vm(&current)?.spec;
+            let mut pools: BTreeSet<_> = spec
+                .disks
+                .values()
+                .map(|disk| disk.storage.clone())
+                .collect();
+            if spec.firmware.kind == berth_spec::FirmwareKind::Uefi {
+                pools.insert(Name::default_storage());
+            }
+            let nodes = call.deps().late.fleet()?.node_facts();
+            uses.extend(
+                pools
+                    .into_iter()
+                    .map(|pool| (privilege, Target::storage(pool, call.me(), &nodes))),
+            );
+        } else {
+            uses.push((privilege, target.clone()));
+        }
+    }
+    let permit = call.permit(target, Also::uses(&uses)).await?;
+    let options = call.write_options()?;
+    if options.if_match.is_none() {
+        return Err(Problem::new(
+            ProblemCode::PreconditionFailed,
+            "changing a snapshot requires If-Match with the VM's current resource version",
+        ));
+    }
+    let seen = &current.metadata.resource_version;
+    options.check_version(Some(seen))?;
+    call.deps()
+        .late
+        .vms()?
+        .snapshot(&permit, request, seen)
+        .await
 }

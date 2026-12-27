@@ -56,6 +56,13 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("volume show data", "volume.get"),
         ("volume set data --size 20G", "volume.put"),
         ("volume delete data --dry-run", "volume.delete"),
+        ("vm snapshot list web", "vm.snapshot.list"),
+        ("vm snapshot create web before", "vm.snapshot.create"),
+        (
+            "vm snapshot restore web before --yes",
+            "vm.snapshot.restore",
+        ),
+        ("vm snapshot delete web before --yes", "vm.snapshot.delete"),
         ("vm backup web --stop", "vm.backup"),
         ("backup list", "backup.list"),
         (&format!("backup delete {BACKUP}"), "backup.delete"),

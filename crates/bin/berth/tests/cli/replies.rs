@@ -239,6 +239,18 @@ fn other(op: &str) -> Value {
             "principal": { "localAdmin": { "node": NODE, "uid": 1000, "manifest": null } },
             "node": NODE,
         }),
+        "vm.snapshot.list" => json!({
+            "vm": VM, "resourceVersion": "v9",
+            "snapshots": [{
+                "name": "before", "ready": true, "createdAt": 1_700_000_000_000_u64,
+                "size": 20, "how": "stopped", "backend": "qemu"
+            }],
+        }),
+        "vm.snapshot.create" | "vm.snapshot.restore" | "vm.snapshot.delete" => {
+            let mut reply = operation("succeeded");
+            reply["kind"] = op.trim_start_matches("vm.").replace('.', "-").into();
+            reply
+        }
         "vm.backup" | "vm.restore" => operation("succeeded"),
         "vm.start" | "vm.stop" | "vm.restart" | "vm.reset" | "vm.delete" | "operation.get" => {
             operation("succeeded")

@@ -512,3 +512,49 @@ async fn an_unreadable_record_hides_no_other() {
     let newer = store.read(|tx| tx.list_readable::<Pet>()).await;
     assert!(matches!(newer, Err(StoreError::NewerSchema { .. })));
 }
+
+#[tokio::test]
+async fn an_optional_feature_interlocks_only_the_rows_that_need_it() {
+    #[derive(Serialize, Deserialize)]
+    struct VersionedPet(Pet);
+    impl Record for VersionedPet {
+        const KIND: &'static str = "pet";
+        const SCHEMA: u16 = 3;
+        fn key(&self) -> String {
+            self.0.key()
+        }
+        fn write_schema(&self) -> u16 {
+            if self.0.legs == 4 {
+                Pet::SCHEMA
+            } else {
+                Self::SCHEMA
+            }
+        }
+        fn upgrade(from: u16, record: Value) -> Result<Value, StoreError> {
+            assert_eq!(from, Pet::SCHEMA);
+            Ok(record)
+        }
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(&directory.path().join("db")).unwrap();
+    store
+        .write(|tx| {
+            tx.put(&VersionedPet(pet("old", 4)), Expect::Absent)?;
+            tx.put(&VersionedPet(pet("new", 2)), Expect::Absent)?;
+            assert!(tx.get::<Pet>("old")?.is_some());
+            assert_eq!(tx.list::<VersionedPet>()?.len(), 2);
+            assert!(matches!(
+                tx.get::<Pet>("new"),
+                Err(StoreError::NewerSchema { .. })
+            ));
+            assert!(matches!(
+                tx.put(&pet("new", 4), Expect::Any),
+                Err(StoreError::NewerSchema { .. })
+            ));
+            tx.put(&VersionedPet(pet("new", 4)), Expect::Any)?;
+            assert_eq!(tx.list::<Pet>()?.len(), 2);
+            Ok(())
+        })
+        .await
+        .unwrap();
+}

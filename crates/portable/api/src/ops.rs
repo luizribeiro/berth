@@ -229,6 +229,35 @@ ops! {
         }
         "Give a stopped VM the disks of one of its backups";
 
+    VM_SNAPSHOT_LIST: "vm.snapshot.list" Get "/v1/vms/{vm}/snapshots"
+        (VmPath, ProjectQuery, NoBody) -> VmSnapshots
+        [VmRead, Vm, Never, Host]
+        "List local disk snapshots of one VM";
+
+    VM_SNAPSHOT_CREATE: "vm.snapshot.create" Post "/v1/vms/{vm}/snapshots"
+        (VmPath, ProjectQuery, SnapshotVm) -> Operation
+        [BackupCreate, Vm, Never, Host] {
+            success: 202,
+            uses: &[Privilege::VmCredentials, Privilege::StorageUse]
+        }
+        "Save the disks and EFI variables of a stopped VM on its node";
+
+    VM_SNAPSHOT_RESTORE: "vm.snapshot.restore" Post "/v1/vms/{vm}/snapshots/restore"
+        (VmPath, ProjectQuery, SnapshotVm) -> Operation
+        [BackupRestore, Vm, Never, Host] {
+            success: 202,
+            uses: &[Privilege::VmConfigure, Privilege::VmPower, Privilege::VmCredentials, Privilege::StorageUse]
+        }
+        "Restore the disks and EFI variables of a stopped VM from a local snapshot";
+
+    VM_SNAPSHOT_DELETE: "vm.snapshot.delete" Post "/v1/vms/{vm}/snapshots/delete"
+        (VmPath, ProjectQuery, SnapshotVm) -> Operation
+        [VmConfigure, Vm, Never, Host] {
+            success: 202,
+            uses: &[Privilege::VmCredentials]
+        }
+        "Delete a local disk snapshot of one VM";
+
     VM_MOVE: "vm.move" Post "/v1/vms/{vm}/move"
         (VmPath, ProjectQuery, MoveVm) -> MoveReply
         [VmConfigure, Vm, Never, Host] { uses: MOVE_USES }
