@@ -7,7 +7,7 @@ description: Boot Linux on your own machine, connect to the guest, and keep or d
 
 [Compare Linux and Mac hosts](/docs/backends/) for image support, guest access and networking.
 
-Already have Roost installed? [Check your setup](/docs/installation/) and use `berth vm list` to see your machines.
+Already have Roost installed? [Check your setup](/docs/installation/) and use `roost vm list` to see your machines.
 
 ## Work with a VM
 

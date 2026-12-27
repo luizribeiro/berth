@@ -72,8 +72,8 @@ For nesting, check the specific host. Both Mac backends need hardware and runtim
 After [installation](/docs/installation/), check the guest architectures and limits each backend offers, then check what each storage pool can do.
 
 ```sh
-berth node capabilities
-berth storage capabilities
+roost node capabilities
+roost storage capabilities
 ```
 
-For an existing VM, run `berth vm compatibility NAME` with its name. It checks the VM's actual configuration against the available backends and [other hosts](/docs/portability/).
+For an existing VM, run `roost vm compatibility NAME` with its name. It checks the VM's actual configuration against the available backends and [other hosts](/docs/portability/).

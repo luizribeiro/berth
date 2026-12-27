@@ -10,16 +10,22 @@ import FieldGuide from '../layouts/FieldGuide.astro'
     <h2>Try the current build</h2>
     <p>
         The <a href="/docs/">guides</a> cover version <code>0.1.0-rc.2</code>. Check your installed
-        versions with <code>berth --version</code> and <code>berthd --version</code>. The default
+        versions with <code>roost --version</code> and <code>roostd --version</code>. The default
         branch can differ from the version described here.
     </p>
-    <h2>Pin a revision</h2>
+    <h2>Use a matching checkout</h2>
     <p>
-        To run the same build on more than one machine, copy a full commit ID from the{' '}
-        <a href="https://github.com/luizribeiro/berth/commits/main/">commit history</a>. Use that
-        revision for both the CLI and the node.
+        Unpack the source archive for your version and open a terminal in the extracted folder. If
+        you have a Git revision, you can also <a href="/community/">clone the repository</a>
+        and run <code>git switch --detach REVISION</code> in the new checkout, replacing{' '}
+        <code>REVISION</code> with that commit ID. Check for both packages before opening the shell.
     </p>
-    <pre><code>{'rev=YOUR_COMMIT_ID\nnix shell "github:luizribeiro/berth/$rev#berth-dist" \\\n  "github:luizribeiro/berth/$rev#berth-node-dist"'}</code></pre>
+    <pre><code>{'nix flake show .\nnix shell .#roost-dist .#roost-node-dist'}</code></pre>
+    <p>
+        For a Git checkout, record the full revision with <code>git rev-parse HEAD</code>. Use that
+        same revision on each host. A checkout that only lists <code>berth-dist</code> predates the
+        rename.
+    </p>
     <p>
         Follow <a href="https://github.com/luizribeiro/berth/releases">releases on GitHub</a> for
         published builds and release notes.

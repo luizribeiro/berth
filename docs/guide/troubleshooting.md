@@ -19,8 +19,8 @@ Look for `x86_64`, a readable and writable `/dev/kvm` and a working systemd sess
 Once these checks pass, [open a shell with the node tools](/docs/start/#open-a-shell). Check the default instance, try starting it and read the service log.
 
 ```sh
-berthd user status
-berthd user up
+roostd user status
+roostd user up
 journalctl --user -u berthd-default.service -b
 ```
 
@@ -29,21 +29,21 @@ journalctl --user -u berthd-default.service -b
 Check the local instance explicitly. The system daemon and your user instance have separate VM lists.
 
 ```sh
-berth --instance default vm list
-berth context list
+roost --instance default vm list
+roost context list
 ```
 
-If that instance has your VM, set `export BERTH_INSTANCE=default` and unset `BERTH_CONTEXT` in that shell. For a fleet, select the [saved connection](/docs/connections/) explicitly with `berth --context home vm list`.
+If that instance has your VM, set `export ROOST_INSTANCE=default` and run `unset ROOST_CONTEXT BERTH_CONTEXT` in that shell. For a fleet, select the [saved connection](/docs/connections/) explicitly with `roost --context home vm list`.
 
-If the right fleet still looks empty, check `berth whoami` and your [permissions](/docs/access/). Check `berth node list` for unreachable hosts. Test [the relay path](/docs/architecture/#how-machines-find-each-other) if direct connections fail.
+If the right fleet still looks empty, check `roost whoami` and your [permissions](/docs/access/). Check `roost node list` for unreachable hosts. Test [the relay path](/docs/architecture/#how-machines-find-each-other) if direct connections fail.
 
 ## A VM runs but SSH doesn't work
 
 Use the name of your running VM in place of `web`.
 
 ```sh
-berth vm show web
-berth vm console web
+roost vm show web
+roost vm console web
 ```
 
 Look for a line starting with `berth:` during boot. Leave the console with **Ctrl+]** followed by **.**. Check the [agent status](/docs/guest-agent/#check-whether-its-ready). A working agent can reach the guest's SSH server, but you still need a public key authorized for the user you're logging in as.
@@ -58,20 +58,20 @@ For the default user instance, run this on the host.
 journalctl --user -u 'berth-default-net@*' -b
 ```
 
-For a NixOS system service, run `journalctl -u 'berth-net@*' -b`. If you only need to connect **to** the guest, try `berth vm connect web 8080` before changing what it can reach.
+For a NixOS system service, run `journalctl -u 'berth-net@*' -b`. If you only need to connect **to** the guest, try `roost vm connect web 8080` before changing what it can reach.
 
 ## A node won't accept another VM
 
 ```sh
-berth node list
-berth storage list
-berth vm create probe --image debian-13 --cpus 2 --memory 2G --disk 10G --dry-run
+roost node list
+roost storage list
+roost vm create probe --image debian-13 --cpus 2 --memory 2G --disk 10G --dry-run
 ```
 
-Substitute an image from `berth image list`. The preview reports why a host rejected the VM without creating it. Check disk space, CPU and memory limits, and whether a forwarded port is already in use.
+Substitute an image from `roost image list`. The preview reports why a host rejected the VM without creating it. Check disk space, CPU and memory limits, and whether a forwarded port is already in use.
 
 In a fleet, [read the plan for each host](/docs/placement/#read-a-plan). The [entry node must be able to supply the image](/docs/fleet/#choose-where-a-vm-runs) unless the selected host already has it. Any existing volumes must be on that host.
 
 ## A command timed out
 
-Start with `berth op list`. Use the [operation ID](/docs/operations/) to inspect progress or a lock. Check `berth vm list` and `berth vm show` with the VM's name. The operation may have succeeded even if the client didn't hear back. If a create command printed a VM ID for retry, repeat the same command with `--id` and that ID so the client can find the original VM.
+Start with `roost op list`. Use the [operation ID](/docs/operations/) to inspect progress or a lock. Check `roost vm list` and `roost vm show` with the VM's name. The operation may have succeeded even if the client didn't hear back. If a create command printed a VM ID for retry, repeat the same command with `--id` and that ID so the client can find the original VM.

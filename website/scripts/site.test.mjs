@@ -18,7 +18,10 @@ test('docs include the current reference, search index, and exact OpenAPI docume
         'pagefind/pagefind-entry.json',
     ])
         assert.ok(existsSync(new URL(item, output)), item)
-    const source = process.env.BERTH_SOURCE ?? resolve(import.meta.dirname, '../..')
+    const source =
+        process.env.ROOST_SOURCE ||
+        process.env.BERTH_SOURCE ||
+        resolve(import.meta.dirname, '../..')
     const schema = ['crates/portable/api', 'crates/berth-api']
         .map((dir) => resolve(source, dir, 'openapi.json'))
         .find(existsSync)
@@ -26,7 +29,7 @@ test('docs include the current reference, search index, and exact OpenAPI docume
     const api = readFileSync(schema)
     assert.ok(
         readFileSync(new URL('openapi.json', output)).equals(api),
-        'Built OpenAPI document differs from ' + schema + '. Check BERTH_SOURCE and rebuild.',
+        'Built OpenAPI document differs from ' + schema + '. Check ROOST_SOURCE and rebuild.',
     )
     const { paths } = JSON.parse(api)
     for (const [endpoint, command] of [
@@ -186,6 +189,23 @@ test('shell and JSON examples in the guides parse', () => {
                 const result = spawnSync('sh', ['-n'], { input: example, encoding: 'utf8' })
                 assert.equal(result.status, 0, path + '\n' + example + result.stderr)
             }
+        }
+    }
+})
+
+test('guides select the intended destination even with legacy shell settings', () => {
+    for (const path of globSync('**/*.md', { cwd: guides })) {
+        const source = readFileSync(new URL(path, guides), 'utf8')
+        for (const [, example] of source.matchAll(/^```sh\n([\s\S]*?)^```$/gm)) {
+            const cleared = new Set(
+                [...example.matchAll(/^unset (.+)$/gm)].flatMap(([, vars]) => vars.split(/\s+/)),
+            )
+            for (const name of cleared) {
+                if (name.startsWith('ROOST_'))
+                    assert.ok(cleared.has(name.replace(/^ROOST_/, 'BERTH_')), path + ': ' + name)
+            }
+            if (/^export ROOST_INSTANCE=/m.test(example))
+                assert.ok(cleared.has('ROOST_CONTEXT'), path)
         }
     }
 })

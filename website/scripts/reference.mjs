@@ -12,11 +12,17 @@ import { dirname, join, resolve } from 'node:path'
 
 const website = resolve(import.meta.dirname, '..')
 const output = join(website, '.generated/docs/reference')
-const source = resolve(process.env.BERTH_SOURCE ?? join(website, '..'))
+const source = resolve(process.env.ROOST_SOURCE || process.env.BERTH_SOURCE || join(website, '..'))
 const api = existsSync(join(source, 'crates/portable/api'))
     ? join(source, 'crates/portable/api')
     : join(source, 'crates/berth-api')
-const binary = process.env.BERTH_BIN ?? join(source, 'target/debug/berth')
+const binary = process.env.ROOST_BIN || process.env.BERTH_BIN || join(source, 'target/debug/berth')
+// Older CLIs print local context and instance values in help when they inherit the shell environment.
+const helpFor = (args) => execFileSync(binary, [...args, '--help'], { encoding: 'utf8', env: {} })
+const rootHelp = helpFor([])
+// Cargo's target name can differ from the command advertised by the installed CLI.
+const program = rootHelp.match(/^Usage: (\S+)/m)?.[1]
+if (!program) throw new Error('Missing command name in CLI help')
 const pages = new Map()
 
 function page(route, title, description, sections) {
@@ -53,24 +59,23 @@ const tableRow = (cells) =>
     ' |'
 
 const examples = {
-    'vm create': 'berth vm create web --image debian-13 --cpus 2 --memory 2G --disk 10G',
-    'vm ssh': 'berth vm ssh web',
-    'vm exec': 'berth vm exec web -- uname -a',
-    'vm list': 'berth vm list --output json',
-    'vm connect': 'berth vm connect web 8080',
-    'vm set': 'berth vm set web --cpu-weight 200',
-    'apply diff': 'berth apply diff --file manifest.json',
+    'vm create': 'vm create web --image debian-13 --cpus 2 --memory 2G --disk 10G',
+    'vm ssh': 'vm ssh web',
+    'vm exec': 'vm exec web -- uname -a',
+    'vm list': 'vm list --output json',
+    'vm connect': 'vm connect web 8080',
+    'vm set': 'vm set web --cpu-weight 200',
+    'apply diff': 'apply diff --file manifest.json',
 }
 
 function cli(args = []) {
-    // clap echoes current environment values in long help, including local instance names.
-    const help = execFileSync(binary, [...args, '--help'], { encoding: 'utf8', env: {} })
-    const command = ['berth', ...args].join(' ')
+    const help = args.length ? helpFor(args) : rootHelp
+    const command = [program, ...args].join(' ')
     const route = ['cli', ...args].join('/')
     const [about, rest] = help.trim().split('\n\nUsage: ')
     const intro = args.length
         ? about
-        : 'Use `berth` to manage Roost on this computer or connect to a fleet.'
+        : 'Use ' + code(program) + ' to manage Roost on this computer or connect to a fleet.'
     if (!rest) throw new Error(`Missing usage for ${command}`)
     const [usage, ...groups] = rest.split(/^([A-Z][\w -]+):\n/gm)
     const sections = [
@@ -79,7 +84,7 @@ function cli(args = []) {
         '```text\n' + usage.trim().replaceAll('\n       ', '\n') + '\n```',
     ]
     const example = examples[args.join(' ')]
-    if (example) sections.push('## Example', '```sh\n' + example + '\n```')
+    if (example) sections.push('## Example', '```sh\n' + program + ' ' + example + '\n```')
 
     for (let i = 0; i < groups.length; i += 2) {
         const heading = groups[i]
@@ -102,7 +107,7 @@ function cli(args = []) {
                 [
                     '- ' +
                         link(
-                            parent.length ? code('berth ' + parent.join(' ')) : 'All commands',
+                            parent.length ? code(program + ' ' + parent.join(' ')) : 'All commands',
                             ['cli', ...parent].join('/'),
                         ),
                     '- [Global options and environment variables](/docs/reference/cli/#global-options)',
@@ -121,7 +126,7 @@ function cli(args = []) {
                 const detail = lines
                     .map((line) => line.trim())
                     .join('\n')
-                    .replace(/^\[env: (\w+)=\]$/gm, '**Environment** `$1`')
+                    .replace(/^\[env: (\w+)=?\]$/gm, '**Environment** `$1`')
                     .replace(/^\[default: (.+)\]$/gm, '**Default** `$1`')
                     .replace(/^\[possible values: (.+)\]$/gm, '**Choices** $1')
                 sections.push('### ' + code(signature), detail)
@@ -138,7 +143,7 @@ function cli(args = []) {
                 ...exitCodes.map((line) => tableRow(line.match(/^(\d+) (.+)$/).slice(1))),
             ].join('\n'),
             'After a timeout, check whether the change took effect before you try again. ' +
-                link(code('berth vm exec'), 'cli/vm/exec') +
+                link(code(program + ' vm exec'), 'cli/vm/exec') +
                 ' returns the exit status of the command in the guest.',
         )
     }
@@ -195,7 +200,7 @@ function manifest() {
     page('manifest', 'Manifest fields', schema.description, [
         schema.description,
         'Check a file with ' +
-            link(code('berth apply diff'), 'cli/apply/diff') +
+            link(code(program + ' apply diff'), 'cli/apply/diff') +
             '. Follow a type name to see its fields and accepted values.',
         '## Top-level fields',
         'Each map is a JSON object keyed by [name](/docs/reference/manifest/types/#name). For example, `vms.web` declares a VM named `web`.',
@@ -243,8 +248,13 @@ function nixos() {
         ),
     )
     const groups = Object.groupBy(options, (opt) => opt.name.split('.')[2])
+    const module = options[0].name.split('.')[1]
     const index = [
-        'Import `berth.nixosModules.berth` and set `services.berth.enable = true;`. ' +
+        'Import ' +
+            code(module + '.nixosModules.' + module) +
+            ' and set ' +
+            code('services.' + module + '.enable = true;') +
+            '. ' +
             'These options come from the NixOS module. Replace `<name>` with the name of your object.',
         '## Option groups',
     ]
@@ -265,7 +275,7 @@ function nixos() {
             common.push(...sections)
         } else {
             const route = 'nixos/' + name.toLowerCase()
-            const title = 'services.berth.' + name
+            const title = 'services.' + module + '.' + name
             links.push('- ' + link(code(title), route))
             page(route, title, `NixOS options for ${title}.`, [
                 link('All NixOS options', 'nixos'),

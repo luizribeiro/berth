@@ -12,8 +12,8 @@ On a Mac, [boot an installed disk or a kernel directly](/docs/backends/#get-to-a
 Use the [local user instance](/docs/start/#start-a-node) where you created `web`. If you skipped the download, [pull Debian by URL and digest](/docs/start/#get-a-debian-image) first. The node downloads the file and checks its SHA-256 digest against the one you supplied.
 
 ```sh
-berth image list
-berth -o json image show debian-13
+roost image list
+roost -o json image show debian-13
 ```
 
 Look for `ready` on your node. The list shortens the digest. Compare the full `spec.sha256` with the publisher's value. If verification failed, check the exact release and URL before retrying with the trusted digest.
@@ -25,8 +25,8 @@ To bring your own image, choose a trusted x86_64 Linux cloud image that boots wi
 Replace `./debian.qcow2` with the path on the computer running the CLI. Choose an unused name. If you have a published digest, add `--sha256` and that value to check the file before upload.
 
 ```sh
-berth image import local-debian ./debian.qcow2
-berth -o json image show local-debian
+roost image import local-debian ./debian.qcow2
+roost -o json image show local-debian
 ```
 
 The CLI recognizes `.qcow2`, `.raw` and `.iso`. For other file extensions, supply the actual format with `--format qcow2` or `--format raw`.
@@ -41,28 +41,28 @@ For a trial upgrade, import or pull the new release under a separate name and ch
 
 Export `debian-13` as a standalone raw file to share the original image. To include changes you've made inside `web`, use an [encrypted backup](/docs/backups/).
 
-Check `berth storage capabilities` for `storage.convert` and choose a fresh image name and output path. Allow space for two full copies of the converted image on the host and one on the computer running the CLI.
+Check `roost storage capabilities` for `storage.convert` and choose a fresh image name and output path. Allow space for two full copies of the converted image on the host and one on the computer running the CLI.
 
 ```sh
-berth image convert debian-13 --format raw --as debian-raw
-berth image show debian-raw
-berth image export debian-raw debian.raw
+roost image convert debian-13 --format raw --as debian-raw
+roost image show debian-raw
+roost image export debian-raw debian.raw
 sha256sum debian.raw
 ```
 
 Compare the file's digest with the one printed at export. Conversion also works in the other direction with `--format qcow2`. Neither operation overwrites an existing destination.
 
-When finished, `berth image delete debian-raw` removes the new name from the node. Your exported file and the original `debian-13` image remain.
+When finished, `roost image delete debian-raw` removes the new name from the node. Your exported file and the original `debian-13` image remain.
 
 ## Retire an image
 
 Keep `debian-13` for later guides. Use it to practice checking dependencies without deleting anything.
 
 ```sh
-berth -o json image show debian-13
-berth vm list
-berth volume list
-berth image delete debian-13 --dry-run
+roost -o json image show debian-13
+roost vm list
+roost volume list
+roost image delete debian-13 --dry-run
 ```
 
 Match the IDs in `status.usedBy` to the VM list. You only see VMs you can read. Expect the preview to fail while `web` depends on this image.
@@ -72,14 +72,14 @@ A qcow2 overlay stores only changes and reads unchanged blocks from the image. E
 Stopping a VM or detaching a volume leaves that dependency in place. If you imported `local-debian` just for practice, preview its removal separately.
 
 ```sh
-berth image delete local-debian --dry-run
+roost image delete local-debian --dry-run
 ```
 
 Once the preview succeeds and you're finished with that name, remove it and check the result.
 
 ```sh
-berth image delete local-debian
-berth image list
+roost image delete local-debian
+roost image list
 ```
 
 Several names can share one file. Space may stay in use while another name or disk needs the contents.

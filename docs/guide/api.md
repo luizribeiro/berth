@@ -3,15 +3,15 @@ title: Use the HTTP API
 description: Query a local node, interpret the API reference and handle concurrent changes and errors.
 ---
 
-The CLI sends HTTP requests to `berthd` under `/v1`. You can make the same requests with `curl`.
+The CLI sends HTTP requests to `roostd` under `/v1`. You can make the same requests with `curl`.
 
 ## List your VMs
 
-On the Linux host running the [default user instance](/docs/installation/#run-as-your-own-user), connect over its Unix socket. The hostname `berth` in the URL needs no DNS entry.
+On the Linux host running the [default user instance](/docs/installation/#run-as-your-own-user), connect over its Unix socket. The hostname `roost` in the URL needs no DNS entry.
 
 ```sh
 curl --unix-socket "$XDG_RUNTIME_DIR/berth/default/api.sock" \
-  'http://berth/v1/vms?project=default'
+  'http://roost/v1/vms?project=default'
 ```
 
 Read `items` for the VMs you can see. Check `unreachable` for nodes that didn't answer. An empty list with missing nodes can't tell you whether a particular VM is gone.
@@ -39,13 +39,13 @@ A guest's own requests go through the [guest agent's socket](/docs/grants/#inspe
 An agent marked `ready` can accept commands while your application is still starting. When the application is ready for work, it can signal that separately. For the [runner on `attic`](/docs/grants/#prepare-the-runner), start watching [events](/docs/operations/#watch-changes-and-check-access) on the administrator laptop **before** sending the signal.
 
 ```sh
-berth --context home --via attic events --project default
+roost --context home --via attic events --project default
 ```
 
 In a second terminal on the laptop, [open a CLI shell](/docs/installation/#manage-an-existing-fleet), then [open a shell in the runner](/docs/grants/#ask-for-a-worker-from-inside-the-runner). If the guest has `curl`, run this inside it.
 
 ```sh
-curl --unix-socket /run/berth-guest/api.sock -X POST http://berth/v1/self/ready
+curl --unix-socket /run/berth-guest/api.sock -X POST http://roost/v1/self/ready
 ```
 
 Expect an empty response on success (HTTP 204). Look for `the guest is ready` with the runner's name in the first terminal. Repeating the request during the same run won't produce another event. Use `--since 0` to include earlier events and **Ctrl+C** to stop watching.

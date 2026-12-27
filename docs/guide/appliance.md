@@ -5,19 +5,19 @@ description: Try Roost in QEMU or prepare a dedicated host to join a fleet or st
 
 Manage a dedicated host from another computer with the [Roost CLI](/docs/installation/#manage-an-existing-fleet). The appliance has no interactive login, SSH server or package manager.
 
-Use x86_64 Linux with [Nix](https://nixos.org/download/) and [flakes enabled](https://wiki.nixos.org/wiki/Flakes) for demos, disk images and update builds.
+Use x86_64 Linux with [Nix](https://nixos.org/download/) and [flakes enabled](https://wiki.nixos.org/wiki/Flakes) for demos, disk images and update builds. Run the Nix commands from the [Roost source checkout](/releases/).
 
 ## Try it in QEMU
 
 Your account needs access to `/dev/kvm`.
 
 ```sh
-nix run github:luizribeiro/berth#appliance-vm
+nix run .#appliance-vm
 ```
 
 In another terminal, follow the printed instructions to put the CLI on your path and log in. The demo keeps its disk and keys under `$XDG_STATE_HOME/berth/appliance-vm` between runs. Press Ctrl-C in the first terminal to shut it down.
 
-For a home node, relay and three appliances, run `nix run github:luizribeiro/berth#fleet-demo`. This demo needs 9 GB of memory and a systemd user session. It removes its data when it ends.
+For a home node, relay and three appliances, run `nix run .#fleet-demo`. This demo needs 9 GB of memory and a systemd user session. It removes its data when it ends.
 
 ## Prepare a physical node
 
@@ -26,7 +26,7 @@ Use an x86_64 machine with hardware virtualization, UEFI, wired Ethernet, DHCP a
 On the x86_64 Linux build computer, build the image and locate the raw disk file.
 
 ```sh
-nix build github:luizribeiro/berth#appliance-image
+nix build .#appliance-image
 ls result
 ```
 
@@ -46,8 +46,8 @@ Both examples use `loft`. Reserve a stable DHCP address, substitute it for `192.
 Use the administrator's laptop with the [`home` context](/docs/fleet/#choose-a-connection) and the fleet's private authority key. Verify that `loft` is unused. Issue the invite shortly before booting, substituting your key path.
 
 ```sh
-berth --context home node list
-berth --context home fleet invite node --authority-key /media/primary/authority.pem
+roost --context home node list
+roost --context home fleet invite node --authority-key /media/primary/authority.pem
 ```
 
 Return the authority key to offline storage. Paste the invite into this seed. Keep it private until redeemed. It expires after an hour by default.
@@ -102,14 +102,14 @@ devices.laptop = "DEVICE_PUBLIC_KEY"
 
 Boot from the imaged disk with the seed drive attached. Check the console for the node name, address, fleet ID and any seed errors. Remove the drive after provisioning. Treat it as sensitive even if the appliance erased the file. Once enrolled, the appliance ignores later seeds.
 
-If you joined an existing fleet, run `berth --context home node list` on your laptop and confirm `loft` is online.
+If you joined an existing fleet, run `roost --context home node list` on your laptop and confirm `loft` is online.
 
 For a new fleet, work in the directory with `device.pem`. Replace `ADDRESS` with the complete [fleet address](/docs/connections/#log-in-with-a-registered-key) after `--at` on the console. Login makes `loft-fleet` the current context.
 
 ```sh
-berth login --at ADDRESS --user alice --device-key device.pem --name loft-fleet
-berth --context loft-fleet fleet status
-berth --context loft-fleet node list
+roost login --at ADDRESS --user alice --device-key device.pem --name loft-fleet
+roost --context loft-fleet fleet status
+roost --context loft-fleet node list
 ```
 
 Compare the fleet ID with the console, the authority with your public key and the home node with `loft`. [Prepare a backup authority](/docs/recovery/#prepare-a-second-authority) using your new context.
@@ -121,17 +121,17 @@ The appliance trusts the authorities from its initial enrollment to approve upda
 A system update reboots the node and its VMs. Schedule the interruption and update one host at a time. On an x86_64 Linux administrator computer with Nix and the CLI, use a fleet authority key trusted by that appliance. Substitute `loft-fleet` for `home` if you started a new fleet.
 
 ```sh
-berth --context home --via loft node show loft -o json
-nix build github:luizribeiro/berth#appliance-update --out-link update
-berth --context home node update loft update --authority-key /media/primary/authority.pem
+roost --context home --via loft node show loft -o json
+nix build .#appliance-update --out-link update
+roost --context home node update loft update --authority-key /media/primary/authority.pem
 ```
 
 Wait for `loft` to come back online. Ask the appliance directly with `--via loft` because only that node can report its operating system status.
 
 ```sh
-berth --context home --via loft node show loft -o json
+roost --context home --via loft node show loft -o json
 ```
 
 Compare `status.os` before and after. Check the image version, `rootReadOnly` and the integrity check `verity`, which should report `ok`.
 
-The node falls back if the new system fails startup checks. To return manually to the previous system, run `berth --context home node rollback loft` and check the system again after reboot. Rollback keeps the data in `/var`, including VM disks. It won't undo writes a guest has made.
+The node falls back if the new system fails startup checks. To return manually to the previous system, run `roost --context home node rollback loft` and check the system again after reboot. Rollback keeps the data in `/var`, including VM disks. It won't undo writes a guest has made.

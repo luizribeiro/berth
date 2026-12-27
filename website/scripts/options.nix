@@ -1,6 +1,10 @@
 let
   # A path input would also copy the local Cargo target and node_modules into the store.
-  source = builtins.getEnv "BERTH_SOURCE";
+  source =
+    if builtins.getEnv "ROOST_SOURCE" != "" then
+      builtins.getEnv "ROOST_SOURCE"
+    else
+      builtins.getEnv "BERTH_SOURCE";
   project = builtins.getFlake (
     if source == "" then
       "git+file://${toString ../..}"
@@ -10,13 +14,14 @@ let
       "path:${source}"
   );
   inherit (project.inputs.nixpkgs) lib;
+  module = if project.nixosModules ? roost then "roost" else "berth";
   system = lib.nixosSystem {
     modules = [
-      project.nixosModules.berth
+      project.nixosModules.${module}
       { nixpkgs.hostPlatform = "x86_64-linux"; }
     ];
   };
-  options = lib.optionAttrSetToDocList { inherit (system.options.services) berth; };
+  options = lib.optionAttrSetToDocList (lib.getAttrs [ module ] system.options.services);
 in
 map (
   opt:

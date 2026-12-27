@@ -7,12 +7,12 @@ Every node stores images and disks in a built-in `default` pool under its state 
 
 ## Find the right node
 
-Run these commands on the [local user instance](/docs/start/#start-a-node). From the [fleet laptop](/docs/fleet/#choose-a-connection), replace `berth` with `berth --context home --via attic` throughout to work on `attic`. Make configuration changes on the host itself.
+Run these commands on the [local user instance](/docs/start/#start-a-node). From the [fleet laptop](/docs/fleet/#choose-a-connection), replace `roost` with `roost --context home --via attic` throughout to work on `attic`. Make configuration changes on the host itself.
 
 ```sh
-berth -o json node list
-berth storage list
-berth -o json storage show default
+roost -o json node list
+roost storage list
+roost -o json storage show default
 ```
 
 Match `status.node` on the pool to `status.id` in the node list.
@@ -21,7 +21,7 @@ If `status.problem` reports an error, zero counts can mean the drive is unavaila
 
 ## Put a pool on a separate drive
 
-Choose an unused name such as `fast`. The path is fixed at creation. To try this on the current drive, run `berth storage set fast` and [skip to the volume](#put-a-volume-in-the-pool).
+Choose an unused name such as `fast`. The path is fixed at creation. To try this on the current drive, run `roost storage set fast` and [skip to the volume](#put-a-volume-in-the-pool).
 
 Mount the drive on the node and choose a directory where Roost may create pools. For a user instance, use an existing, private directory you own and can write to, such as `/srv/vms`.
 
@@ -31,12 +31,12 @@ Edit `~/.local/state/berth/default/node.toml` on the host, creating it if needed
 storageRoots = ["/srv/vms"]
 ```
 
-Run `berthd user up` again to load the change. For a [NixOS system service](/docs/nixos/), add the directory to `services.berth.node.storageRoots` in the system configuration and switch to it. Only root may own or write to the storage root and its ancestors. The `berth` service account needs permission to traverse every directory along that path.
+Run `roostd user up` again to load the change. For a [NixOS system service](/docs/nixos/), add the directory to `services.roost.node.storageRoots` in the system configuration and switch to it. Only root may own or write to the storage root and its ancestors. The `berth` service account needs permission to traverse every directory along that path.
 
 Create the pool in a fresh subdirectory of the storage root.
 
 ```sh
-berth storage set fast --path /srv/vms/fast
+roost storage set fast --path /srv/vms/fast
 ```
 
 ## Put a volume in the pool
@@ -44,15 +44,15 @@ berth storage set fast --path /srv/vms/fast
 Check the pool's path and available space. Pick an unused volume name in the `default` project.
 
 ```sh
-berth storage show fast
-berth volume list --project default
+roost storage show fast
+roost volume list --project default
 ```
 
 Create a blank volume and check its `STORAGE` column.
 
 ```sh
-berth volume set trial-disk --storage fast --size 1G
-berth volume list --project default
+roost volume set trial-disk --storage fast --size 1G
+roost volume list --project default
 ```
 
 You can also select `--storage fast` when importing or pulling an [image](/docs/images/). Identical image contents can share one file in the pool where they first arrived.
@@ -64,8 +64,8 @@ You can also select `--storage fast` when importing or pulling an [image](/docs/
 You can't remove `default`. For a custom pool, check the node, path and dependencies.
 
 ```sh
-berth -o json storage show fast
-berth storage delete fast --dry-run
+roost -o json storage show fast
+roost storage delete fast --dry-run
 ```
 
 Expect a refusal naming `trial-disk`. A pool can also hold VM disks, retained volumes and images from several projects. Review each dependency before deleting anything.
@@ -76,22 +76,22 @@ Expect a refusal naming `trial-disk`. A pool can also hold VM disks, retained vo
 Verify that `trial-disk` is in `fast` and `status.attachedTo` is `null`.
 
 ```sh
-berth -o json volume show trial-disk
-berth volume delete trial-disk --dry-run
+roost -o json volume show trial-disk
+roost volume delete trial-disk --dry-run
 ```
 
 If you've finished with it, **delete the volume and its contents**, then check the pool again.
 
 ```sh
-berth volume delete trial-disk
-berth storage delete fast --dry-run
+roost volume delete trial-disk
+roost storage delete fast --dry-run
 ```
 
 Once the preview succeeds, remove the pool and confirm it's gone from this node. The host checks for remaining files during removal. Keep the drive mounted until the command succeeds.
 
 ```sh
-berth storage delete fast
-berth storage list
+roost storage delete fast
+roost storage list
 ```
 
 If nothing else uses the storage root, you can remove its entry from the configuration and reload it.

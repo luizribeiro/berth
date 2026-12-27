@@ -12,15 +12,15 @@ Use an x86_64 Linux computer with the [CLI from Nix](/docs/installation/#manage-
 The [guest agent](/docs/guest-agent/) gives the runner a local socket for limited requests to the host. Check that `spec.guestApi` is enabled on `attic`, as it is by default.
 
 ```sh
-berth --context home -o json node settings attic
+roost --context home -o json node settings attic
 ```
 
 Create the runner and copy only the Linux CLI into it. Keep your device key on your computer.
 
 ```sh
-berth --context home --via attic vm create runner --on attic --image debian-13 --disk 10G
-berth --context home vm exec runner -- sh -c \
-  'cat > /usr/local/bin/berth && chmod 755 /usr/local/bin/berth' < "$(command -v berth)"
+roost --context home --via attic vm create runner --on attic --image debian-13 --disk 10G
+roost --context home vm exec runner -- sh -c \
+  'cat > /usr/local/bin/roost && chmod 755 /usr/local/bin/roost' < "$(command -v roost)"
 ```
 
 Root and members of the guest's `berth-guest` group can use the socket. Anyone with permission to [run commands as root](/docs/guest-agent/#decide-who-can-run-commands) in the runner can use its grant too.
@@ -30,7 +30,7 @@ Root and members of the guest's `berth-guest` group can use the socket. Anyone w
 Bind `jobs` to `runner` for one hour. The `--allow` flags limit the runner to creating and inspecting its own workers in `default`. Each worker can live for ten minutes.
 
 ```sh
-berth --context home --via attic grant create jobs --bind runner --project default \
+roost --context home --via attic grant create jobs --bind runner --project default \
   --allow vm.create --allow vm.read --max-vms 1 --max-ttl 10m --expires 1h \
   --image debian-13 --network user --reach internet \
   --vm-vcpus 1 --vm-memory 1G --vm-disk 10G
@@ -43,13 +43,13 @@ The grant pins the image by digest and restricts workers to the `default` storag
 Open a shell in the guest. The CLI there finds `/run/berth-guest/api.sock` automatically.
 
 ```sh
-berth --context home vm exec --tty runner -- sh
+roost --context home vm exec --tty runner -- sh
 ```
 
 Inside `runner`, check your identity. The socket identifies this VM and its current run without a fleet login.
 
 ```sh
-berth whoami
+roost whoami
 ```
 
 ### Inspect what the guest can do
@@ -57,8 +57,8 @@ berth whoami
 If the runner has `curl`, check its grants and usage. `/v1/self` always refers to the calling VM. The socket works without a network card.
 
 ```sh
-curl --unix-socket /run/berth-guest/api.sock http://berth/v1/self
-curl --unix-socket /run/berth-guest/api.sock http://berth/v1/self/quota
+curl --unix-socket /run/berth-guest/api.sock http://roost/v1/self
+curl --unix-socket /run/berth-guest/api.sock http://roost/v1/self/quota
 ```
 
 The first reply includes the VM's name, identity and expiry. The second lists grants with their limits (`ceilings`), usage and expiry. The example works on `attic`, the home node. A guest with grants on another host can't query its quota there yet. An administrator can still use `grant show`.
@@ -68,9 +68,9 @@ The first reply includes the VM's name, identity and expiry. The second lists gr
 Inside `runner`, request a worker with `--no-wait`. Waiting for completion would require `operation.read`.
 
 ```sh
-berth vm create job-1 --on attic --image debian-13 --delete-after 10m \
+roost vm create job-1 --on attic --image debian-13 --delete-after 10m \
   --cpus 1 --memory 1G --disk 10G --no-wait
-berth vm list
+roost vm list
 exit
 ```
 
@@ -81,16 +81,16 @@ The runner can see `job-1`. It can't see other people's VMs in the project or cr
 Back on your computer, check usage through `attic`. Only the home node reports it. Check for other bindings before removing a shared grant.
 
 ```sh
-berth --context home --via attic grant list
-berth --context home --via attic grant show jobs
-berth --context home vm list --project default
-berth --context home --via attic grant unbind jobs runner
-berth --context home --via attic grant delete jobs
+roost --context home --via attic grant list
+roost --context home --via attic grant show jobs
+roost --context home vm list --project default
+roost --context home --via attic grant unbind jobs runner
+roost --context home --via attic grant delete jobs
 ```
 
 Unbinding, expiry and deletion end access through the grant. Existing workers keep their timers, so Roost deletes `job-1` ten minutes after creation. The runner keeps running. For a different budget, create a replacement grant.
 
-Keep `runner` for [the guest API exercise](/docs/api/#requests-from-inside-a-guest). It can still report readiness after you remove the grant. When you're finished, run `berth --context home vm set runner --protected off`, then `berth --context home vm delete runner` to delete the VM and its disk.
+Keep `runner` for [the guest API exercise](/docs/api/#requests-from-inside-a-guest). It can still report readiness after you remove the grant. When you're finished, run `roost --context home vm set runner --protected off`, then `roost --context home vm delete runner` to delete the VM and its disk.
 
 ## Adjust the limits for a larger build
 

@@ -3,7 +3,7 @@ title: Fleets
 description: Manage VMs across hosts, share access with a team and recover from a host failure.
 ---
 
-With a fleet you can run `berth vm list` on your laptop and see VMs across all your hosts. You can also share a single host with teammates.
+With a fleet you can run `roost vm list` on your laptop and see VMs across all your hosts. You can also share a single host with teammates.
 
 [Set up your first fleet](/docs/fleet/) with two fresh hosts and a laptop. The examples use `attic` and `cellar` for the hosts and `home` for the [connection saved on the laptop](/docs/connections/). You can leave your [first VM](/docs/start/) running separately.
 

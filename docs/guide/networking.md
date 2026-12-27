@@ -14,13 +14,13 @@ Start with [`web`](/docs/start/#boot-and-log-in) running locally. Its [guest age
 In the [host shell with `default` selected](/docs/start/#start-a-node), start a web server inside the guest. Serve an empty directory so you won't expose any files.
 
 ```sh
-berth vm exec web --user me -- sh -c 'cd "$(mktemp -d)" && python3 -m http.server 8080 --bind 127.0.0.1'
+roost vm exec web --user me -- sh -c 'cd "$(mktemp -d)" && python3 -m http.server 8080 --bind 127.0.0.1'
 ```
 
 In a second terminal, [open a shell with the CLI](/docs/start/#open-a-shell) and connect to guest port 8080.
 
 ```sh
-berth --instance default vm connect web 8080
+roost --instance default vm connect web 8080
 ```
 
 The command listens on a free local port and prints the address. Use that address while the command runs. To choose a local port yourself, add `--listen 127.0.0.1:9000` to the command.
@@ -32,11 +32,11 @@ Stop both commands with **Ctrl+C** when you're done.
 Back in the first terminal, create a VM that forwards host port 8080 to guest port 8000. This is part of the VM's configuration and survives a restart. This time the guest server needs to listen on its network card. Run it as the guest user `me` and bind it to all guest interfaces (`0.0.0.0`). The host end of the forward stays on loopback.
 
 ```sh
-berth vm create site --image debian-13 --user me --forward 8080:8000
-berth vm exec site --user me -- sh -c 'cd "$(mktemp -d)" && python3 -m http.server 8000 --bind 0.0.0.0'
+roost vm create site --image debian-13 --user me --forward 8080:8000
+roost vm exec site --user me -- sh -c 'cd "$(mktemp -d)" && python3 -m http.server 8000 --bind 0.0.0.0'
 ```
 
-Open `http://127.0.0.1:8080` **on the node**. If port 8080 is already in use, choose `--forward 8000` at creation to allocate a free host port. Check the result with `berth vm show site`.
+Open `http://127.0.0.1:8080` **on the node**. If port 8080 is already in use, choose `--forward 8000` at creation to allocate a free host port. Check the result with `roost vm show site`.
 
 To expose a port on the LAN, you need [`network.expose`](/docs/access/). Specify an address the node owns, such as `--forward 192.0.2.10:8080:8000`, and configure the host firewall. Anyone who can reach that address and port can reach the service.
 
@@ -47,10 +47,10 @@ Stop the test server with **Ctrl+C**. Removing a forward from the VM's configura
 Compare the requested forwards in `spec.nics` with the ports the host assigned in `status.forwards`. Roost can generate the MAC address for each interface.
 
 ```sh
-berth -o json vm show site
+roost -o json vm show site
 ```
 
-For a single port, `berth vm set site --remove-forward 8000` removes the forward by guest port. To add it back, use `berth vm set site --forward 8080:8000`. Restart the VM after a change. The steps below show the equivalent removal using a file.
+For a single port, `roost vm set site --remove-forward 8000` removes the forward by guest port. To add it back, use `roost vm set site --forward 8080:8000`. Restart the VM after a change. The steps below show the equivalent removal using a file.
 
 In this example `lan` is the name of the card and `port-8000` is the name Roost gave the forward. In a [JSON patch](/docs/virtual-machines/#change-settings), `null` removes just that entry. Save the following as `unpublish.json`.
 
@@ -63,10 +63,10 @@ In this example `lan` is the name of the card and `port-8000` is the name Roost 
 Preview the patch. When it's safe to interrupt the guest, apply it and restart. Check that the forward is gone from both the configuration and the active ports.
 
 ```sh
-berth vm set site --file unpublish.json --dry-run
-berth vm set site --file unpublish.json
-berth vm restart site
-berth -o json vm show site
+roost vm set site --file unpublish.json --dry-run
+roost vm set site --file unpublish.json
+roost vm restart site
+roost -o json vm show site
 ```
 
 On the node, check that nothing is listening on the old port. Substitute the assigned host port if you let Roost choose one. With the Linux `ss` tool, expect just the header.
@@ -95,9 +95,9 @@ Services bound only to the host's `127.0.0.1` or `::1` stay private even with `a
 To restrict an existing VM, change its setting and restart it. This interrupts the guest's work.
 
 ```sh
-berth vm set web --reach internet
-berth vm stop web
-berth vm start web
+roost vm set web --reach internet
+roost vm stop web
+roost vm start web
 ```
 
 The LAN follows the host's route to the internet. A second host interface can require `all`. Public router addresses may still expose services back into a LAN. Address rewriting on a Kubernetes node and VPNs without their own interface can make `lan` broader than expected.

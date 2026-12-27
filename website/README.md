@@ -37,15 +37,19 @@ By default the reference comes from this checkout. These guides cover
 source and binary before building, testing or starting the live site.
 
 ```sh
-export BERTH_SOURCE=/absolute/path/to/source
-export BERTH_BIN="$BERTH_SOURCE/target/debug/berth"
-"$BERTH_BIN" --version
+export ROOST_SOURCE=/absolute/path/to/source
+export ROOST_BIN="$ROOST_SOURCE/target/debug/berth"
+"$ROOST_BIN" --version
 npm --prefix website run build
-npm --prefix website test
+ROOST_DOCS_RELEASE=1 npm --prefix website test
 ```
 
-Use absolute paths. For an unpacked archive, keep build outputs outside the
-archive and set `BERTH_BIN` to that location. Nix copies the entire source
+The release check rejects a reference built with legacy command, environment or
+NixOS option names. Local previews can still use older sources.
+
+Cargo still produces `target/debug/berth`. The installed CLI is `roost`. Use absolute
+paths. For an unpacked archive, keep build outputs outside the
+archive and set `ROOST_BIN` to that location. Nix copies the entire source
 directory for an archive input.
 
 Only the contents of `website/dist/` go to the static host. The configured canonical

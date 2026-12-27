@@ -5,17 +5,17 @@ description: Trace a new VM's settings to their source, set fleet and project li
 
 Give VMs in `lab` a minute to shut down and cap them at one CPU each. A VM can request a different timeout. An explicit CPU request still has to fit the limit.
 
-Use the [`home` context and Debian image on `attic`](/docs/fleet/#choose-where-a-vm-runs) and the [`lab` project](/docs/access/#give-ana-a-project). If you skipped permissions, check that `lab` is free with `berth --context home access project list`, then run `berth --context home access project set lab`.
+Use the [`home` context and Debian image on `attic`](/docs/fleet/#choose-where-a-vm-runs) and the [`lab` project](/docs/access/#give-ana-a-project). If you skipped permissions, check that `lab` is free with `roost --context home access project list`, then run `roost --context home access project set lab`.
 
 ## Trace a setting
 
 Read the settings through `attic` to see what a new VM in `lab` would get there. If Roost reports a concurrent change, check for other edits before retrying.
 
 ```sh
-berth --context home --via attic fleet settings
-berth --context home --via attic access project show lab
-berth --context home --via attic node settings attic
-berth --context home --via attic settings show --project lab --node attic
+roost --context home --via attic fleet settings
+roost --context home --via attic access project show lab
+roost --context home --via attic node settings attic
+roost --context home --via attic settings show --project lab --node attic
 ```
 
 Check `DEFAULT` and `FROM` for [guest agent installation](/docs/guest-agent/) and shutdown time. Roost uses the first value it finds.
@@ -39,17 +39,17 @@ On a system service, the node's `--shutdown-timeout` covers all its VMs together
 Use a test fleet where these values are unset. If you already have a policy, stick to the previews or record the original values to restore later. Preview a three-minute shutdown default and a maximum of four virtual CPUs per VM across the fleet.
 
 ```sh
-berth --context home --via attic fleet settings --stop-timeout 3m --vm-vcpus 4 --dry-run
+roost --context home --via attic fleet settings --stop-timeout 3m --vm-vcpus 4 --dry-run
 ```
 
 Apply the policy. Then give `lab` a one-minute timeout and a stricter limit of one virtual CPU per VM.
 
 ```sh
-berth --context home --via attic fleet settings --stop-timeout 3m --vm-vcpus 4
-berth --context home --via attic access project set lab --stop-timeout 1m
-berth --context home --via attic fleet settings --project lab --vm-vcpus 1
-berth --context home --via attic settings show --project lab --node attic
-berth --context home --via attic settings show --project default --node attic
+roost --context home --via attic fleet settings --stop-timeout 3m --vm-vcpus 4
+roost --context home --via attic access project set lab --stop-timeout 1m
+roost --context home --via attic fleet settings --project lab --vm-vcpus 1
+roost --context home --via attic settings show --project lab --node attic
+roost --context home --via attic settings show --project default --node attic
 ```
 
 Look for `stop.gracefulTimeoutSeconds` from project `lab` and `cpu.vcpus` limited to one. In `default`, expect the fleet values unless a node or project setting takes precedence.
@@ -61,9 +61,9 @@ The project owns the timeout. Both CPU limits belong to the fleet, so project ed
 Try an explicit two-CPU request in `lab`. Expect the plan to fail because it exceeds the project limit. Then leave the CPU count out.
 
 ```sh
-berth --context home --via attic vm create probe --project lab --on attic \
+roost --context home --via attic vm create probe --project lab --on attic \
   --image debian-13 --cpus 2 --dry-run
-berth --context home --via attic vm create probe --project lab --on attic \
+roost --context home --via attic vm create probe --project lab --on attic \
   --image debian-13 --dry-run
 ```
 
@@ -76,11 +76,11 @@ Roost reduces the built-in default of two CPUs to one, so the second request can
 Use `none` to remove a value at the level where you set it. For a fleet that started with these fields unset, clear just the examples and verify the result.
 
 ```sh
-berth --context home --via attic access project set lab --stop-timeout none
-berth --context home --via attic fleet settings --project lab --vm-vcpus none
-berth --context home --via attic fleet settings --stop-timeout none --vm-vcpus none
-berth --context home --via attic fleet settings
-berth --context home --via attic settings show --project lab --node attic
+roost --context home --via attic access project set lab --stop-timeout none
+roost --context home --via attic fleet settings --project lab --vm-vcpus none
+roost --context home --via attic fleet settings --stop-timeout none --vm-vcpus none
+roost --context home --via attic fleet settings
+roost --context home --via attic settings show --project lab --node attic
 ```
 
 Check that the effective values match your first reading. Fleet settings always exist, even when empty.

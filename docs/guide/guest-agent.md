@@ -3,26 +3,26 @@ title: The guest agent
 description: Run commands and reach services without forwarding ports, and decide what to install on an existing system disk.
 ---
 
-With `berth-agent` running inside the guest, you can run commands, update SSH keys and reach services even on a VM created with `--network none`. The agent runs as root and talks to the host over vsock.
+With the Roost agent running inside the guest, you can run commands, update SSH keys and reach services even on a VM created with `--network none`. The agent runs as root and talks to the host over vsock.
 
 ## Check whether it's ready
 
-Use the [`web` VM](/docs/start/#boot-and-log-in) with the local instance selected. Start it with `berth vm start web` if it's stopped. Check the agent line and ask the guest for its kernel version.
+Use the [`web` VM](/docs/start/#boot-and-log-in) with the local instance selected. Start it with `roost vm start web` if it's stopped. Check the agent line and ask the guest for its kernel version.
 
 ```sh
-berth vm show web
-berth vm exec web -- uname -a
+roost vm show web
+roost vm exec web -- uname -a
 ```
 
 On a Linux host, cloud-init installs the agent at first boot from a disk Roost attaches to the VM. No download is needed. Supported cloud-init images include Debian, Ubuntu, Fedora, AlmaLinux, Amazon Linux, openSUSE, Arch and Alpine.
 
-On [Apple silicon](/docs/macos/), both backends can supply cloud-init data. VZ needs the ARM64 agent installed in the guest separately. QEMU/HVF has no agent channel. Use `berth vm console NAME` there.
+On [Apple silicon](/docs/macos/), both backends can supply cloud-init data. VZ needs the ARM64 agent installed in the guest separately. QEMU/HVF has no agent channel. Use `roost vm console NAME` there.
 
 | Agent status | What to do |
 | --- | --- |
 | `ready` | Run commands, SSH in, or [connect to a service](/docs/networking/). |
 | `not there yet` | Wait for boot. Debian and Ubuntu can take two minutes with `--network none`. |
-| `none: the guest has not taken it` | Look for a line beginning with `berth:` in `berth vm console web`. Check whether the image includes cloud-init. |
+| `none: the guest has not taken it` | Look for a line beginning with `berth:` in `roost vm console web`. Check whether the image includes cloud-init. |
 | `none: agent.install is off` | Check the [installation setting](#choose-what-to-install). |
 
 ## Run a command as a guest user
@@ -30,16 +30,16 @@ On [Apple silicon](/docs/macos/), both backends can supply cloud-init data. VZ n
 `vm exec` normally runs as root. Select the guest's `me` account to read the file from the first guide. If you skipped creating `hello`, use `pwd` in place of `cat hello`.
 
 ```sh
-berth vm exec web --user me --cwd /home/me -- cat hello
+roost vm exec web --user me --cwd /home/me -- cat hello
 ```
 
 Arguments after `--` go directly to the program. For shell syntax, run a shell explicitly. Use `--tty` for interactive commands. [`vm exec`](/docs/reference/cli/vm/exec/) returns the command's exit code. Here `--no-wait` means to fail if the guest isn't ready.
 
 ## Change an SSH key
 
-With the guest agent, `berth vm set web --ssh-key eva.pub` can add a trusted public key without a reboot. Substitute your key file. Compare `ssh-keygen -lf eva.pub` with `berth vm exec web -- ssh-keygen -lf /run/berth-guest/ssh/me`. Check `vm show` for a `guestSettings` problem if the new key hasn't arrived.
+With the guest agent, `roost vm set web --ssh-key eva.pub` can add a trusted public key without a reboot. Substitute your key file. Compare `ssh-keygen -lf eva.pub` with `roost vm exec web -- ssh-keygen -lf /run/berth-guest/ssh/me`. Check `vm show` for a `guestSettings` problem if the new key hasn't arrived.
 
-Use `berth vm set web --remove-ssh-key eva.pub` to withdraw that key. A key present at first boot can also remain in the guest's `~/.ssh/authorized_keys`. Remove it there too if you need to revoke access.
+Use `roost vm set web --remove-ssh-key eva.pub` to withdraw that key. A key present at first boot can also remain in the guest's `~/.ssh/authorized_keys`. Remove it there too if you need to revoke access.
 
 ## Supply first-boot instructions
 
@@ -49,7 +49,7 @@ Keep secrets out of this file. Anyone with [`vm.credentials`](/docs/access/) can
 
 ## Choose what to install
 
-Pass `--agent off` to `berth vm create` to skip installation. The VM can still boot. You can use its serial console and [reach services through ports on the host](/docs/networking/#publish-a-port-on-the-node), but `vm exec` needs the agent.
+Pass `--agent off` to `roost vm create` to skip installation. The VM can still boot. You can use its serial console and [reach services through ports on the host](/docs/networking/#publish-a-port-on-the-node), but `vm exec` needs the agent.
 
 Changing the default affects future VMs and leaves installed agents in place. On a shared host, [check which setting applies](/docs/settings/). Roost looks at the VM, project, node and fleet in that order.
 
@@ -59,14 +59,14 @@ Roost normally preserves the guest on an existing volume. It can still use an ag
 
 Setting `--agent on` or supplying cloud-init data such as a user or SSH key can cause cloud-init to treat the disk as a new machine. It can replace SSH host keys, the hostname and network settings. If you want to preserve the system, install the agent manually.
 
-Build packages on a Linux host matching the guest architecture.
+On a Linux host matching the guest architecture, build the packages from the [Roost source checkout](/releases/).
 
 ```sh
-nix build github:luizribeiro/berth#guest-agent-packages
+nix build .#roost-guest-agent-packages
 ls result
 ```
 
-For x86_64 Debian, copy `berth-agent-x86_64.deb` into the guest, then run `apt install ./berth-agent-x86_64.deb` there as root. The packages are unsigned. Use a build you trust. For NixOS guests, see [the guest module](/docs/nixos/#build-a-guest-image).
+Distribution packages keep the `berth-agent` name so existing installations can upgrade in place. For x86_64 Debian, copy `berth-agent-x86_64.deb` into the guest, then run `apt install ./berth-agent-x86_64.deb` there as root. The packages are unsigned. Use a build you trust. For NixOS guests, see [the guest module](/docs/nixos/#build-a-guest-image).
 
 ## Decide who can run commands
 

@@ -23,38 +23,38 @@ The default boot disk is `root`. With installation media on a disk named `cd`, u
 We'll use a blank 20 GiB volume called `data`. You can [grow a volume](#give-a-volume-more-room) later, but you can't shrink it.
 
 ```sh
-berth volume list
+roost volume list
 ```
 
 If the name is free, create the volume.
 
 ```sh
-berth volume set data --size 20G
+roost volume set data --size 20G
 ```
 
 Create a VM with three disks. In `archive=volume:data`, `archive` names the disk in this VM and `data` selects the volume. The VM owns the new `root` and `scratch` disks.
 
 ```sh
-berth vm create files --image debian-13 --disk 10G \
+roost vm create files --image debian-13 --disk 10G \
   --disk archive=volume:data --disk scratch=1G
-berth vm show files
-berth -o json volume show data
-berth vm exec files -- lsblk -o NAME,SIZE,SERIAL,MOUNTPOINTS
+roost vm show files
+roost -o json volume show data
+roost vm exec files -- lsblk -o NAME,SIZE,SERIAL,MOUNTPOINTS
 ```
 
 Match `status.attachedTo` to the ID of `files`. Inside Debian, compare sizes and serial numbers with `vm show` before formatting or mounting anything. Leave both blank disks untouched for this exercise.
 
-To add a new disk to an existing VM, use `berth vm set files --disk extra=5G --dry-run` to preview a blank disk. Leave it unapplied for this exercise.
+To add a new disk to an existing VM, use `roost vm set files --disk extra=5G --dry-run` to preview a blank disk. Leave it unapplied for this exercise.
 
 ## Remove a disk while the VM runs
 
 Removing a disk from the configuration preserves its data. A disk the VM owned becomes a volume. If you mounted the disk, stop writes and unmount it in the guest first. The `--remove-disk` option has the same effect as setting `scratch` to `null` in a [configuration patch](/docs/virtual-machines/#change-settings).
 
 ```sh
-berth volume list
-berth vm set files --remove-disk scratch
-berth vm show files
-berth volume list
+roost volume list
+roost vm set files --remove-disk scratch
+roost vm show files
+roost volume list
 ```
 
 Look for a pending restart. Compare the lists by ID to find the new volume. If `files-scratch` was taken, substitute the new `disk-` name for `files-scratch` throughout this guide, including cleanup.
@@ -62,8 +62,8 @@ Look for a pending restart. Compare the lists by ID to find the new volume. If `
 The running guest can still write to the new volume. Its `VM` column should still show the ID of `files`. When it's safe to interrupt the guest, restart it and check again.
 
 ```sh
-berth vm restart files
-berth -o json volume show files-scratch
+roost vm restart files
+roost -o json volume show files-scratch
 ```
 
 Wait for `status.attachedTo` to be `null` before reusing or deleting the volume.
@@ -73,9 +73,9 @@ Wait for `status.attachedTo` to be `null` before reusing or deleting the volume.
 Delete the practice VM when you're finished with its root disk. The separately created `data` volume survives, as does `files-scratch`.
 
 ```sh
-berth vm set files --protected off
-berth vm delete files
-berth -o json volume show data
+roost vm set files --protected off
+roost vm delete files
+roost -o json volume show data
 ```
 
 Once `status.attachedTo` is `null`, you can use `--disk archive=volume:data` again to attach it to another VM on this host. For a shared setup, [choose the host](/docs/placement/) that holds the volume and stay in the same project.
@@ -85,24 +85,24 @@ Once `status.attachedTo` is `null`, you can use `--disk archive=volume:data` aga
 If you kept [`builds-root`](/docs/virtual-machines/#stop-or-delete-a-vm), check that it's free and on the same node as `data`. Use the name you recorded after deleting `builds`. Skip this section if you didn't keep the disk.
 
 ```sh
-berth -o json volume show builds-root
+roost -o json volume show builds-root
 ```
 
 Use the existing system as `root` and attach `data` alongside it. Leave out `--agent on`, user details and SSH keys. They can cause [cloud-init to reconfigure the existing guest](/docs/guest-agent/#booting-an-existing-volume).
 
 ```sh
-berth vm create restored --disk root=volume:builds-root \
+roost vm create restored --disk root=volume:builds-root \
   --disk archive=volume:data --network none
-berth vm show restored
-berth volume list
+roost vm show restored
+roost volume list
 ```
 
 Both volumes should now show the ID of `restored`. When finished, remove just the VM and confirm that both volumes are free again.
 
 ```sh
-berth vm set restored --protected off
-berth vm delete restored
-berth volume list
+roost vm set restored --protected off
+roost vm delete restored
+roost volume list
 ```
 
 ## Give a volume more room
@@ -110,37 +110,37 @@ berth volume list
 Try expanding an empty volume first. Check that the name `growth-test` is free before continuing.
 
 ```sh
-berth volume list
+roost volume list
 ```
 
 Create a 1 GiB volume, preview doubling its size, then apply the change and delete the practice volume.
 
 ```sh
-berth volume set growth-test --size 1G
-berth volume set growth-test --size 2G --dry-run
-berth volume show growth-test
-berth volume set growth-test --size 2G
-berth volume show growth-test
-berth volume delete growth-test
+roost volume set growth-test --size 1G
+roost volume set growth-test --size 2G --dry-run
+roost volume show growth-test
+roost volume set growth-test --size 2G
+roost volume show growth-test
+roost volume delete growth-test
 ```
 
 The preview leaves the size at 1 GiB. The second change doubles it. **You can't shrink it again.**
 
-For a VM-owned disk, preview the new total size with `berth vm set web --disk root=12G --dry-run`. A running guest may need a restart to see the extra space. You may also need to expand the partition and filesystem inside the guest.
+For a VM-owned disk, preview the new total size with `roost vm set web --disk root=12G --dry-run`. A running guest may need a restart to see the extra space. You may also need to expand the partition and filesystem inside the guest.
 
 ## Delete a volume
 
 **Deleting a volume destroys its contents.** Check its ID and attachment first. Preview deletion of the unused practice disk.
 
 ```sh
-berth volume delete files-scratch --dry-run
+roost volume delete files-scratch --dry-run
 ```
 
 If the preview succeeds and you no longer need the data, delete the volume and check the list.
 
 ```sh
-berth volume delete files-scratch
-berth volume list
+roost volume delete files-scratch
+roost volume list
 ```
 
 Repeat these checks for `data` and `builds-root` if you're finished with them. A retained system disk can keep its [base image](/docs/images/#retire-an-image) in use.

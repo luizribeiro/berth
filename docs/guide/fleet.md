@@ -3,7 +3,7 @@ title: Your first fleet
 description: Connect two Linux hosts and control their VMs from a laptop using single-use invites.
 ---
 
-Start a [user instance named `default`](/docs/installation/#run-as-your-own-user) on two fresh x86_64 Linux hosts named `attic` and `cellar`. If the hosts have different names, check `berth node list` on each one and substitute the names throughout. Keep both sessions open. You'll manage them from a laptop with the [CLI](/docs/installation/#manage-an-existing-fleet).
+Start a [user instance named `default`](/docs/installation/#run-as-your-own-user) on two fresh x86_64 Linux hosts named `attic` and `cellar`. If the hosts have different names, check `roost node list` on each one and substitute the names throughout. Keep both sessions open. You'll manage them from a laptop with the [CLI](/docs/installation/#manage-an-existing-fleet).
 
 ## Give each node an address
 
@@ -15,7 +15,7 @@ On `attic`, add this top-level setting to `~/.local/state/berth/default/node.tom
 listen.iroh = "192.0.2.10:7845"
 ```
 
-Repeat on `cellar` with its own address. Run `berthd user up` again on both hosts to reload the configuration. On NixOS, set `services.berth.node.listen.iroh`.
+Repeat on `cellar` with its own address. Run `roostd user up` again on both hosts to reload the configuration. On NixOS, set `services.roost.node.listen.iroh`.
 
 ## Create the fleet on attic
 
@@ -23,11 +23,11 @@ Claim `attic` as the fleet's first administrator, `alice`. As home node, `attic`
 
 `fleet init` creates two keys. The device key stays on `attic` to sign everyday requests. Store the authority key for adding nodes and recovering the fleet on a protected removable drive that supports mode `600`. Substitute an unused path on that drive for `/media/primary/authority.pem`.
 
-Initialize the local instance, then check the fleet through the saved `home` connection. If `berth context list` already shows `home` on `attic`, pass `--name` with an unused name to `fleet init` and use it for `--context` on that host.
+Initialize the local instance, then check the fleet through the saved `home` connection. If `roost context list` already shows `home` on `attic`, pass `--name` with an unused name to `fleet init` and use it for `--context` on that host.
 
 ```sh
-berth --instance default fleet init --user alice --authority-file /media/primary/authority.pem
-berth --context home fleet status
+roost --instance default fleet init --user alice --authority-file /media/primary/authority.pem
+roost --context home fleet status
 ```
 
 Check the key paths, fleet ID and home node. Record the fleet ID and public authority key so you can verify them on the laptop.
@@ -39,34 +39,35 @@ Only add hosts you trust. Their administrators can read guests' disks and memory
 On `attic`, sign a single-use invite. Anyone with it can join until it expires, by default in one hour.
 
 ```sh
-berth --context home fleet invite node --authority-key /media/primary/authority.pem
+roost --context home fleet invite node --authority-key /media/primary/authority.pem
 ```
 
 Return the authority key to offline storage. Transfer the invite privately and paste it at the prompt on `cellar`.
 
 ```sh
-berth --instance default fleet join -
+roost --instance default fleet join -
 ```
 
 On `attic`, verify that both nodes are online and `attic` is still the home node.
 
 ```sh
-berth --context home node list
-berth --context home node show cellar
+roost --context home node list
+roost --context home node show cellar
 ```
 
 The administrator of `cellar` needs a separate device login to manage the fleet.
 
 ## Log in on a laptop
 
-On `attic`, run `berth --context home fleet invite device` and send the invite privately to your laptop. It gives the laptop Alice's administrator access.
+On `attic`, run `roost --context home fleet invite device` and send the invite privately to your laptop. It gives the laptop Alice's administrator access.
 
 On the laptop, open a [CLI shell](/docs/installation/#manage-an-existing-fleet) and paste the invite when prompted. The fleet knows this device as `laptop`. The context name `home` is local to this computer. If it's taken, use another `--name` here and in later commands.
 
 ```sh
+unset ROOST_INSTANCE ROOST_CONTEXT ROOST_RELAY_ONLY
 unset BERTH_INSTANCE BERTH_CONTEXT BERTH_RELAY_ONLY
-berth login - --device laptop --name home
-berth --context home node list
+roost login - --device laptop --name home
+roost --context home node list
 ```
 
 Compare the fleet ID and authority key with your records from `attic`. You should see both hosts.
@@ -76,17 +77,17 @@ Compare the fleet ID and authority key with your records from `attic`. You shoul
 On the laptop, make `home` the current context and verify that you're signed in as `alice`.
 
 ```sh
-berth context list
-berth context show home
-berth context use home
-berth whoami
+roost context list
+roost context show home
+roost context use home
+roost whoami
 ```
 
 ## Check or cancel an invite
 
-Run `berth fleet invite list` to check recipients and expiry times. Both invites should show `used`. An invite can become `void` if its user or role is deleted.
+Run `roost fleet invite list` to check recipients and expiry times. Both invites should show `used`. An invite can become `void` if its user or role is deleted.
 
-Cancel an open invite with `berth fleet invite revoke INVITE_ID` and check for `revoked`. This fails for a used invite and the member keeps access. If someone else may have used it, [revoke it with the authority key](/docs/recovery/#withdraw-access) to remove that member too.
+Cancel an open invite with `roost fleet invite revoke INVITE_ID` and check for `revoked`. This fails for a used invite and the member keeps access. If someone else may have used it, [revoke it with the authority key](/docs/recovery/#withdraw-access) to remove that member too.
 
 ## Choose where a VM runs
 
@@ -95,11 +96,11 @@ Cancel an open invite with `berth fleet invite revoke INVITE_ID` and check for `
 From the laptop, download Debian on `attic` and compare two plans in the `default` project.
 
 ```sh
-berth --via attic image pull debian-13 \
+roost --via attic image pull debian-13 \
   https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2 \
   --sha256 439392024a2d372cd83d32f115196f3eec70436ae98a5d3adbf3f9232b1b4369
-berth --via attic vm create web-auto --image debian-13 --dry-run
-berth --via attic vm create db --image debian-13 --on attic --dry-run
+roost --via attic vm create web-auto --image debian-13 --dry-run
+roost --via attic vm create db --image debian-13 --on attic --dry-run
 ```
 
 The first plan lets Roost choose a host. The second requires `attic`. Each node stores images locally. As the entry node, `attic` can supply Debian to another eligible host. If your entry node lacks the image, only hosts with their own copy may qualify.

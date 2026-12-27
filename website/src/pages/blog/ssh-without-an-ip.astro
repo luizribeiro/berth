@@ -13,9 +13,9 @@ import FieldGuide from '../../layouts/FieldGuide.astro'
     </p>
     <p>
         With Roost’s guest agent you can skip that question. The CLI knows the VM by name, and the
-        host already has a way to talk to it. Here’s the command using the current CLI.
+        host already has a way to talk to it.
     </p>
-    <pre><code>berth vm ssh web</code></pre>
+    <pre><code>roost vm ssh web</code></pre>
     <h2>One connection inside another</h2>
     <p>
         When the VM starts, the host gives it a virtual socket device. This lets software inside the
@@ -33,7 +33,7 @@ import FieldGuide from '../../layouts/FieldGuide.astro'
         local to the guest. The agent can reach it from there, so you can try the service before
         exposing a port to the rest of the network.
     </p>
-    <pre><code>berth vm connect web 8080</code></pre>
+    <pre><code>roost vm connect web 8080</code></pre>
     <p>
         This distinction matters when you share a fleet. Someone with permission to connect through
         the agent can reach a guest service that only listens on loopback. Keep that in mind when{' '}
@@ -42,7 +42,7 @@ import FieldGuide from '../../layouts/FieldGuide.astro'
     <h2>When the agent is missing</h2>
     <p>
         The VM can still run. Without the agent, you need a forwarded port to reach SSH through
-        Roost. Use <code>berth vm show web</code> to check what the node sees.
+        Roost. Use <code>roost vm show web</code> to check what the node sees.
     </p>
     <p>
         Read the <a href="/docs/guest-agent/">guest agent guide</a> for installation details and

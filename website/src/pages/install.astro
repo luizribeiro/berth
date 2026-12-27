@@ -5,24 +5,23 @@ const options = [
         title: 'Linux',
         description:
             'Run VMs under your own account. You’ll need Nix with flakes enabled, systemd, and access to /dev/kvm on x86_64 Linux.',
-        command:
-            'nix shell github:luizribeiro/berth#berth-dist github:luizribeiro/berth#berth-node-dist',
+        command: 'nix shell .#roost-dist .#roost-node-dist',
         next: 'Start the service and boot Debian',
         href: '/docs/start/#start-a-node',
     },
     {
         title: 'macOS',
         description:
-            'Run ARM64 Linux on an Apple silicon Mac. From the source checkout, open a Nix shell with the CLI and node tools.',
-        command: 'nix shell .#berth-dist .#berth-node-dist',
+            'Run ARM64 Linux on an Apple silicon Mac. Open a Nix shell with the CLI and node tools.',
+        command: 'nix shell .#roost-dist .#roost-node-dist',
         next: 'Set up your Mac',
         href: '/docs/macos/',
     },
     {
         title: 'NixOS',
         description:
-            'On x86_64 NixOS, add this input to your system flake, then import the module to run a host service.',
-        command: 'inputs.berth.url = "github:luizribeiro/berth";',
+            'On x86_64 NixOS, substitute the absolute path to your clean checkout, then import the module to run a host service.',
+        command: 'inputs.roost.url = "path:/absolute/path/to/roost";',
         next: 'Configure your system',
         href: '/docs/nixos/',
     },
@@ -30,7 +29,7 @@ const options = [
         title: 'Appliance',
         description:
             'Try a dedicated host inside a virtual machine. You’ll need x86_64 Linux with hardware virtualization (KVM) and Nix.',
-        command: 'nix run github:luizribeiro/berth#appliance-vm',
+        command: 'nix run .#appliance-vm',
         next: 'Set up the appliance',
         href: '/docs/appliance/',
     },
@@ -38,7 +37,7 @@ const options = [
         title: 'CLI only',
         description:
             'Manage a fleet of hosts from x86_64 or ARM64 Linux or an Apple silicon Mac. Open a Nix shell and log in with a one-time invite from the administrator.',
-        command: 'nix shell github:luizribeiro/berth#berth-dist',
+        command: 'nix shell .#roost-dist',
         next: 'Join an existing fleet',
         href: '/docs/installation/#log-in-with-the-cli',
     },
@@ -57,8 +56,8 @@ const preview = [
     description="Try a VM on your own computer, set up an appliance, or manage an existing fleet."
 >
     <p>
-        Choose where to run Roost or <a href="/docs/backends/">compare Linux and Mac hosts</a>.
-        Today’s builds use the <code>berth</code> package and command names.
+        Choose where to run Roost or <a href="/docs/backends/">compare Linux and Mac hosts</a>. Run
+        the Nix commands from your <a href="/releases/">Roost source checkout</a>.
     </p>
     <section aria-label="Installation methods">
         {options.map((item, i) => (

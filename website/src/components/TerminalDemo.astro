@@ -4,13 +4,13 @@ const sessions = [
         id: 'create',
         label: 'Create a VM',
         lines: [
-            '$ berth vm create web \\',
+            '$ roost vm create web \\',
             '  --image debian-13 \\',
             '  --cpus 2 --memory 2G \\',
             '  --disk 10G --user me \\',
             '  --ssh-key ~/.ssh/id_ed25519.pub',
             '…',
-            '$ berth vm exec web -- nproc',
+            '$ roost vm exec web -- nproc',
             '2',
         ],
         description: 'Give web two virtual CPUs, then ask Debian how many it sees.',
@@ -21,7 +21,7 @@ const sessions = [
         id: 'ssh',
         label: 'Log in',
         lines: [
-            '$ berth vm ssh web',
+            '$ roost vm ssh web',
             '…',
             'me@web:~$ hostname',
             'web',
@@ -36,11 +36,11 @@ const sessions = [
         id: 'fleet',
         label: 'Pick a host',
         lines: [
-            '$ berth vm create db \\',
+            '$ roost vm create db \\',
             '  --image debian-13 --dry-run',
             '…',
             'the VM would run on attic',
-            '$ berth vm create db \\',
+            '$ roost vm create db \\',
             '  --image debian-13 --on attic',
             '…',
         ],
@@ -57,7 +57,6 @@ const sessions = [
             <h2 id="demo-heading">At the terminal</h2>
             <p>
                 Follow a Debian VM named <code>web</code> from first boot to a shell of its own.
-                These examples use <code>berth</code>, the current name of the Roost CLI.
             </p>
         </div>
         <fieldset>
