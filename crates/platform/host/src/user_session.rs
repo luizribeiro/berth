@@ -36,6 +36,9 @@ pub enum UserCommand {
     Up {
         #[arg(long, env = "BERTH_INSTANCE", default_value = "default")]
         instance: InstanceName,
+        #[cfg(target_os = "macos")]
+        #[arg(long, default_value = "vz", value_parser = ["vz", "qemu", "vz,qemu", "qemu,vz"])]
+        backend: String,
     },
     /// Stop berthd. VMs keep running unless asked otherwise.
     Down {
@@ -55,7 +58,7 @@ pub enum UserCommand {
 }
 
 pub fn main(args: UserArgs) -> anyhow::Result<()> {
-    let (UserCommand::Up { instance }
+    let (UserCommand::Up { instance, .. }
     | UserCommand::Down { instance, .. }
     | UserCommand::Status { instance }) = &args.command;
     let paths = Paths::new(HostMode::User, Some(instance), &ProcessEnv)?;
@@ -127,9 +130,9 @@ fn darwin(paths: Paths, command: UserCommand) -> anyhow::Result<()> {
         Ok::<_, anyhow::Error>(Bundle::load(&PathBuf::from(file))?)
     };
     let message = match command {
-        UserCommand::Up { .. } => {
+        UserCommand::Up { backend, .. } => {
             let runtime = bundle()?;
-            let started = units.start_node(&std::env::current_exe()?, &runtime)?;
+            let started = units.start_node(&std::env::current_exe()?, &runtime, &backend)?;
             if let Err(error) = wait_until(ANSWER, || {
                 Ok(connect()?.is_some_and(|stream| ask(stream, ANSWER).is_ok()))
             }) {
