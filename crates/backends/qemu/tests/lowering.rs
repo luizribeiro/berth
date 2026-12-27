@@ -356,6 +356,10 @@ fn change(plan: &QemuArgv, from: &str, to: &str) -> QemuArgv {
 }
 
 fn hvf() -> PlatformFacts<QemuFacts> {
+    hvf_with("")
+}
+
+fn hvf_with(extra: &str) -> PlatformFacts<QemuFacts> {
     let mut host = props::host(Arch::Aarch64);
     host.kvm = false;
     host.weighs_cpus = false;
@@ -365,7 +369,57 @@ fn hvf() -> PlatformFacts<QemuFacts> {
         .chain([r#"{"return":{"running":false,"status":"prelaunch"},"id":"hvf"}"#])
         .collect::<Vec<_>>()
         .join("\n");
-    QemuHvfLower::interpret(&host, probe.as_bytes()).unwrap()
+    QemuHvfLower::interpret(&host, format!("{probe}\n{extra}").as_bytes()).unwrap()
+}
+
+#[test]
+fn hvf_nesting_requires_a_paused_el2_machine_and_an_explicit_request() {
+    let mut spec = arm_guest();
+    spec.nested = true;
+    for answer in [
+        "",
+        r#"{"return":false,"id":"el2"}"#,
+        r#"{"error":{},"id":"el2"}"#,
+        r#"{"return":"true","id":"el2"}"#,
+    ] {
+        let facts = hvf_with(answer);
+        let offer = QemuHvfLower::declared(&facts).offer(&facts);
+        assert!(offer.has(Cap::Nested).unwrap_err().contains("EL2"));
+        let denied = QemuHvfLower::lower(&LowerInput {
+            spec: &spec,
+            facts: &facts,
+        })
+        .unwrap_err();
+        assert!(denied.0.iter().any(|r| r.needs == Need::Cap(Cap::Nested)));
+        assert!(
+            QemuHvfLower::declared(&facts)
+                .effective()
+                .contains(&Cap::NestedOff)
+        );
+    }
+    let facts = hvf_with(r#"{"return":true,"id":"el2"}"#);
+    for nested in [true, false] {
+        spec.nested = nested;
+        let plan = props::audit::<QemuHvfLower>(&LowerInput {
+            spec: &spec,
+            facts: &facts,
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(plan.abi.nested, nested);
+        assert_eq!(QemuHvfLower::readback(&plan.native).unwrap().nested, nested);
+        let option = if nested {
+            "virtualization=on"
+        } else {
+            "virtualization=off"
+        };
+        for wrong in [
+            "virtualization=auto",
+            "virtualization=on,virtualization=off",
+        ] {
+            QemuHvfLower::readback(&change(&plan.native, option, wrong)).unwrap_err();
+        }
+    }
 }
 
 #[test]

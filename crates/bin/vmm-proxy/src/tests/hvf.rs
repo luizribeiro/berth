@@ -278,6 +278,7 @@ fn hvf_rejects_changed_disk_and_socket_bindings() {
             }],
             kvm_present: false,
             hvf: true,
+            hvf_el2: false,
             cpu_models: None,
             nested_cpu_models: Default::default(),
         },

@@ -36,6 +36,7 @@ impl Accelerator {
                 Cap::DiskOverlay,
                 Cap::DiskGrow,
                 Cap::BootOrder,
+                Cap::Nested,
                 Cap::NestedOff,
                 Cap::AcpiShutdown,
                 Cap::Pause,
@@ -94,10 +95,17 @@ pub(crate) fn machine(arch: Arch) -> &'static str {
 /// Every choice in this file that the guest can see is part of it. A VM never starts on another.
 const PLATFORM_REV: u16 = 1;
 
-pub(crate) fn machine_options(arch: Arch, accel: Accelerator) -> &'static [&'static str] {
+pub(crate) fn machine_options(
+    arch: Arch,
+    accel: Accelerator,
+    nested: bool,
+) -> &'static [&'static str] {
     match arch {
         Arch::X86_64 => &["smm=off", "hpet=off", "vmport=off", "dump-guest-core=off"],
         // Darwin QEMU lacks dump-guest-core. The child must inherit a zero core size limit.
+        Arch::Aarch64 if accel == Accelerator::Hvf && nested => {
+            &["virtualization=on", "gic-version=3"]
+        }
         Arch::Aarch64 if accel == Accelerator::Hvf => &["virtualization=off", "gic-version=3"],
         Arch::Aarch64 => &["virtualization=off", "gic-version=3", "dump-guest-core=off"],
     }
@@ -318,6 +326,7 @@ impl Lower for QemuHvfLower {
     const ID: &'static str = QemuLower::ID;
     const ACCELERATOR: Option<&'static str> = Some("hvf");
     const PROBE: Option<Probe> = Some(facts::HVF_PROBE);
+    const EXTENDED_PROBE: Option<Probe> = Some(facts::EL2_PROBE);
     type Facts = QemuFacts;
     type Native = QemuArgv;
 
@@ -328,6 +337,11 @@ impl Lower for QemuHvfLower {
     fn declared(facts: &PlatformFacts<QemuFacts>) -> CapReport {
         let mut report = Accelerator::Hvf.report(facts.limits);
         report.blocked = blocked(facts, Accelerator::Hvf);
+        if !facts.native.hvf_el2 {
+            report.unavailable.insert(Cap::Nested, Unavailability::WrongHost(
+                "QEMU/HVF could not enable ARM EL2 on this host. Disable cpu.nested or select a backend offering it".into()
+            ));
+        }
         report
     }
 
@@ -365,7 +379,7 @@ fn lower(
     };
     let mut argv = Argv(Vec::new(), accel);
     argv.process(spec);
-    argv.board(spec.arch);
+    argv.board(spec.arch, spec.nested);
     argv.cpu(spec, &input.facts.host);
     argv.memory(spec);
     if let Some(uuid) = spec.smbios_uuid() {
@@ -562,7 +576,7 @@ impl Argv {
             );
         }
     }
-    fn board(&mut self, arch: Arch) {
+    fn board(&mut self, arch: Arch, nested: bool) {
         if self.1 == Accelerator::Hvf {
             self.option("-accel", "hvf");
         } else {
@@ -581,7 +595,7 @@ impl Argv {
             format!(
                 "{},memory-backend=ram,pflash0=firmware,pflash1=nvram,{}",
                 machine(arch),
-                machine_options(arch, self.1).join(",")
+                machine_options(arch, self.1, nested).join(",")
             ),
         );
     }
@@ -589,12 +603,12 @@ impl Argv {
     fn cpu(&mut self, spec: &ResolvedVmSpec, host: &HostFacts) {
         let vcpus = spec.vcpus;
         let mut cpu = vec![spec.cpu_model.to_string()];
-        if spec.nested {
+        if spec.nested && spec.arch == Arch::X86_64 {
             cpu.push(nesting(host).to_owned());
         } else if host.arch == Arch::X86_64 {
             cpu.extend(NO_NESTING.map(str::to_owned));
         }
-        if spec.nested || spec.cpu_model != CpuModel::Host {
+        if (spec.nested && spec.arch == Arch::X86_64) || spec.cpu_model != CpuModel::Host {
             cpu.push(ENFORCE.to_owned());
         }
         self.option("-cpu", cpu.join(","));

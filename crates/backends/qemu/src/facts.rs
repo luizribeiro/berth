@@ -17,12 +17,12 @@ pub const PROBE: Probe = Probe {
     input: INPUT,
 };
 
-/// Only a process entitled to use Hypervisor.framework can answer this probe.
-pub const HVF_PROBE: Probe = Probe {
-    program: BundleProgram::Qemu,
-    args: &[
+const fn hvf_args(options: &'static str) -> [&'static str; 15] {
+    [
         "-machine",
         VIRT,
+        "-machine",
+        options,
         "-accel",
         "hvf",
         "-cpu",
@@ -34,7 +34,13 @@ pub const HVF_PROBE: Probe = Probe {
         "-S",
         "-qmp",
         "stdio",
-    ],
+    ]
+}
+
+/// Only a process entitled to use Hypervisor.framework can answer this probe.
+pub const HVF_PROBE: Probe = Probe {
+    program: BundleProgram::Qemu,
+    args: &hvf_args("virtualization=off,gic-version=3"),
     input: concat!(
         r#"{"execute":"qmp_capabilities","id":"negotiate"}"#,
         "\n",
@@ -42,11 +48,18 @@ pub const HVF_PROBE: Probe = Probe {
         "\n",
         r#"{"execute":"query-machines","id":"machines"}"#,
         "\n",
+        r#"{"execute":"qom-get","arguments":{"path":"/machine","property":"virtualization"},"id":"el2"}"#,
+        "\n",
         r#"{"execute":"query-status","id":"hvf"}"#,
         "\n",
         r#"{"execute":"quit","id":"quit"}"#,
         "\n",
     ),
+};
+
+pub const EL2_PROBE: Probe = Probe {
+    args: &hvf_args("virtualization=on,gic-version=3"),
+    ..HVF_PROBE
 };
 
 /// berthd may not open `/dev/kvm` nor make memory executable, as TCG would. qtest runs no guests at all
@@ -94,6 +107,8 @@ pub struct QemuFacts {
     pub machines: Vec<QemuMachine>,
     pub kvm_present: bool,
     pub hvf: bool,
+    #[serde(default)]
+    pub hvf_el2: bool,
     /// The CPU models that are the same on every host, and that this one has every feature of but
     /// those for VMs in the guest. `None` when QEMU could not use KVM and so could not tell.
     pub cpu_models: Option<BTreeSet<String>>,
@@ -230,6 +245,7 @@ pub(crate) fn interpret(
         native: QemuFacts {
             kvm_present: kvm.present,
             hvf: accel == Accelerator::Hvf,
+            hvf_el2: accel == Accelerator::Hvf && answer::<bool>(&answers, "el2").unwrap_or(false),
             machines: machines
                 .into_iter()
                 .filter_map(|machine| {

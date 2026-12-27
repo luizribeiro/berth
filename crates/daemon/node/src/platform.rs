@@ -117,6 +117,12 @@ async fn on<L: Lower>(
 where
     L::Facts: Send + Sync,
 {
+    if let Some(probe) = L::EXTENDED_PROBE
+        && let Ok(answer) = ask_program(&probe, programs).await
+        && let Ok(facts) = L::interpret(host, &answer)
+    {
+        return Ok(Engine::from_facts::<L>(facts));
+    }
     let answer = match &L::PROBE {
         Some(probe) => ask_program(probe, programs).await?,
         None => Vec::new(),
@@ -644,6 +650,35 @@ mod tests {
         assert!(node.launch(&needs, None, &spec, context).is_err());
     }
 
+    const PAUSED_HVF: &str = r#"{"return":{"qemu":{"major":11,"minor":1,"micro":2}},"id":"version"}
+            {"return":[{"name":"virt-11.1"}],"id":"machines"}
+            {"return":{"running":false,"status":"prelaunch"},"id":"hvf"}"#;
+
+    #[tokio::test]
+    async fn hvf_still_works_when_the_machine_cannot_expose_el2() {
+        use berth_backend_qemu::QemuHvfLower;
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let qemu = temp.path().join("qemu");
+        let host = props::host(Arch::Aarch64);
+        let programs = [(BundleProgram::Qemu, qemu.display().to_string())].into();
+        let script = format!(
+            r#"#!/bin/sh
+case "$*" in
+  *virtualization=on*) echo attempted > "$0.attempted"; exit 1 ;;
+  *virtualization=off*) echo '{PAUSED_HVF}' ;;
+  *) exit 1 ;;
+esac
+"#
+        );
+        std::fs::write(&qemu, script).unwrap();
+        std::fs::set_permissions(&qemu, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let engine = on::<QemuHvfLower>(&host, &programs).await.unwrap();
+        assert!(qemu.with_extension("attempted").exists());
+        assert!(engine.offer.has(Cap::Nested).unwrap_err().contains("EL2"));
+        assert!(engine.offer.has(Cap::NestedOff).is_ok());
+    }
+
     #[test]
     fn both_apple_silicon_engines_render_a_portable_efi_guest() {
         use berth_backend_qemu::QemuHvfLower;
@@ -652,11 +687,10 @@ mod tests {
         let host = props::host(Arch::Aarch64);
         let vz =
             br#"{"efi":true,"minMemoryMiB":4,"maxVcpus":64,"maxMemoryMiB":524288,"minVcpus":1}"#;
-        let hvf = br#"{"return":{"qemu":{"major":11,"minor":1,"micro":2}},"id":"version"}
-            {"return":[{"name":"virt-11.1"}],"id":"machines"}
-            {"return":{"running":false,"status":"prelaunch"},"id":"hvf"}"#;
         let vz = Engine::from_facts::<VzLower>(VzLower::interpret(&host, vz).unwrap());
-        let qemu = Engine::from_facts::<QemuHvfLower>(QemuHvfLower::interpret(&host, hvf).unwrap());
+        let qemu = Engine::from_facts::<QemuHvfLower>(
+            QemuHvfLower::interpret(&host, PAUSED_HVF.as_bytes()).unwrap(),
+        );
         let mut node = platform(&host, vec![vz, qemu]);
         let profile = json!({
             "placement":{"profile":"arm64-linux-v1"},
