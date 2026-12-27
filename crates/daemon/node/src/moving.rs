@@ -392,6 +392,7 @@ impl Node {
             forwards: Vec::new(),
         };
         let row = VmRow {
+            snapshots: BTreeMap::new(),
             id: plan.vm,
             name: source.name,
             project: source.project,

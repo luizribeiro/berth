@@ -70,6 +70,10 @@ fn restrictions(
         super::platform::lacks_archive(&node.deps.backends),
         "this Mac cannot export VM disks for a move",
     );
+    reject(
+        !row.snapshots.is_empty(),
+        "delete local snapshots before moving the VM",
+    );
     reject(row.chain.is_child(), "a child VM cannot move");
     reject(row.expires_at().is_some(), "a temporary VM cannot move");
     reject(

@@ -35,6 +35,8 @@ const LAST_CHANCE: Millis = Millis(60_000);
 #[serde(rename_all = "camelCase")]
 pub struct VmRow {
     pub id: VmId,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub snapshots: BTreeMap<Name, crate::snapshots::Snapshot>,
     pub name: Name,
     pub project: UniqueName,
     pub labels: Labels,
@@ -426,7 +428,28 @@ impl Definition {
 impl Record for VmRow {
     const KIND: &'static str = "vm";
     // A new capability does not raise it: an earlier release keeps what it does not know.
-    const SCHEMA: u16 = 9;
+    const SCHEMA: u16 = 10;
+
+    fn write_schema(&self) -> u16 {
+        if self.snapshots.is_empty() {
+            9
+        } else {
+            Self::SCHEMA
+        }
+    }
+
+    fn upgrade(
+        from: u16,
+        row: serde_json::Value,
+    ) -> Result<serde_json::Value, berth_store::StoreError> {
+        if from != 9 {
+            return Err(berth_store::StoreError::Corrupt(format!(
+                "cannot upgrade {} schema {from}",
+                Self::KIND
+            )));
+        }
+        Ok(row)
+    }
 
     fn key(&self) -> String {
         self.id.to_string()
@@ -617,6 +640,25 @@ impl VmRow {
         if done.op.kind() == OpKind::Delete && done.reached("stop", &StepState::Intent) {
             self.desired_power = DesiredPower::Stopped;
         }
+        match &done.op {
+            VmOp::SnapshotCreate { name, .. } => {
+                if done.operation.state == OpState::Succeeded {
+                    if let Some(snapshot) = self.snapshots.get_mut(name) {
+                        snapshot.info.ready = true;
+                    }
+                } else if done.volumes_are_undone() {
+                    self.snapshots.remove(name);
+                }
+            }
+            VmOp::SnapshotDelete { name, .. } if done.operation.state == OpState::Succeeded => {
+                self.snapshots.remove(name);
+            }
+            VmOp::SnapshotRestore { .. } if done.is_done("apply") => {
+                self.had_agent = None;
+                self.agent_user = None;
+            }
+            _ => {}
+        }
         let before = done.before.as_ref();
         let Some(define) = done.op.define() else {
             if let (VmOp::Autostart { .. }, Some(before)) = (&done.op, before)
@@ -644,7 +686,9 @@ impl VmRow {
                         }
                     }
                 }
-                if let (VmOp::Restore { .. }, Some(inherited)) = (&done.op, &mut self.inherited) {
+                if let (VmOp::Restore { .. } | VmOp::SnapshotRestore { .. }, Some(inherited)) =
+                    (&done.op, &mut self.inherited)
+                {
                     // That there was a later run may have come to light since the restore began.
                     inherited.after = self.last_run;
                 }
@@ -691,19 +735,29 @@ impl VmRow {
         if self.must_claim {
             (next.vcpus, next.memory) = (0, MiB(0));
         }
+        let snapshots = self
+            .snapshots
+            .values()
+            .map(|snapshot| snapshot.default_pool);
+        let snapshots = snapshots.fold(GiB(0), GiB::saturating_add);
         let Some(running) = &self.running else {
+            next.disk = next.disk.saturating_add(snapshots);
             return next;
         };
         let has = capacity(&running.spec, &running.disks);
         Capacity {
             vcpus: next.vcpus.max(has.vcpus),
             memory: next.memory.max(has.memory),
-            disk: next.disk.max(has.disk),
+            disk: next.disk.max(has.disk).saturating_add(snapshots),
         }
     }
 
     fn share(&self) -> Share {
-        share_of(&self.definition, self.running.as_ref())
+        let mut share = share_of(&self.definition, self.running.as_ref());
+        for snapshot in self.snapshots.values() {
+            share.disk = share.disk.saturating_add(snapshot.info.size);
+        }
+        share
     }
 
     /// Without `part`, no limit of the project counts, because the VM gets nothing new.
@@ -784,7 +838,10 @@ pub fn holding_of(tx: &Tx<'_>, row: &VmRow) -> Holding {
     // Nobody can end an operation that cannot be read, so nothing comes back.
     let operation = operation.and_then(|id| tx.get::<OperationRow>(&id).ok().flatten());
     if let Some(before) = operation.and_then(|stored| stored.record.before) {
-        let before = share_of(&before.definition, None);
+        let mut before = share_of(&before.definition, None);
+        for snapshot in row.snapshots.values() {
+            before.disk = before.disk.saturating_add(snapshot.info.size);
+        }
         holding.share = holding.share.or_larger(before);
     }
     holding
@@ -859,7 +916,33 @@ pub struct OperationRow {
 impl Record for OperationRow {
     const KIND: &'static str = "operation";
     // It goes up with the one of a VM whenever a definition has another form.
-    const SCHEMA: u16 = 8;
+    const SCHEMA: u16 = 9;
+
+    fn write_schema(&self) -> u16 {
+        if !matches!(
+            self.op,
+            VmOp::SnapshotCreate { .. }
+                | VmOp::SnapshotRestore { .. }
+                | VmOp::SnapshotDelete { .. }
+        ) {
+            8
+        } else {
+            Self::SCHEMA
+        }
+    }
+
+    fn upgrade(
+        from: u16,
+        row: serde_json::Value,
+    ) -> Result<serde_json::Value, berth_store::StoreError> {
+        if from != 8 {
+            return Err(berth_store::StoreError::Corrupt(format!(
+                "cannot upgrade {} schema {from}",
+                Self::KIND
+            )));
+        }
+        Ok(row)
+    }
 
     fn key(&self) -> String {
         self.operation.id.to_string()

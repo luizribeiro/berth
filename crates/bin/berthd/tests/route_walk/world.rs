@@ -689,7 +689,9 @@ impl World {
             "vm.move" => json!({
                 "to": self.attic, "dryRun": true, "switchBackend": {"to": "vz"}
             }),
-            "vm.clone" => json!({ "name": "copy" }),
+            "vm.clone" | "vm.snapshot.create" | "vm.snapshot.restore" | "vm.snapshot.delete" => {
+                json!({ "name": "copy" })
+            }
             "vm.rename" => json!({ "name": "renamed" }),
             "vm.backup" => json!({ "stop": true }),
             "vm.restore" => json!({ "backup": BACKUP, "access": access }),

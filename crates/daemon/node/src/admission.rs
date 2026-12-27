@@ -571,6 +571,7 @@ impl Node {
             hand_overs: Vec::new(),
         };
         Ok(VmRow {
+            snapshots: BTreeMap::new(),
             id,
             name,
             project,
