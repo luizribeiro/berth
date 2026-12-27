@@ -5,8 +5,8 @@ use berth_caps::{
 };
 use berth_lower::{
     Arg, BundleProgram, ControlPlan, LaunchPlan, LaunchProcess, LaunchResource, LaunchResourceKind,
-    Lower, LowerInput, NativePlan, Probe, ProcessRole, ReadError, StopHints, VmmLimits, check,
-    resources, slot_name,
+    Lower, LowerInput, NativePlan, Probe, ProcessRole, ReadError, SocketFile, StopHints, VmmLimits,
+    check, resources, slot_name,
 };
 use berth_spec::{FirmwareAbi, FirmwareKind, GuestAbi};
 use berth_types::{Arch, DeviceSlot, Mac, MiB, Millis, SemVer, VolumeId};
@@ -19,6 +19,8 @@ pub struct VzLower;
 pub struct VzFacts {
     #[serde(default)]
     efi: bool,
+    #[serde(default)]
+    vsock: bool,
     direct_kernel: Option<bool>,
     min_vcpus: u16,
     max_vcpus: u16,
@@ -28,7 +30,7 @@ pub struct VzFacts {
     max_memory: MiB,
 }
 
-fn caps(direct: bool, efi: bool) -> CapSet {
+fn caps(direct: bool, efi: bool, vsock: bool) -> CapSet {
     let mut caps: CapSet = [
         Cap::DiskSerial,
         Cap::StableMac,
@@ -43,6 +45,9 @@ fn caps(direct: bool, efi: bool) -> CapSet {
     }
     if efi {
         caps.extend([Cap::BootUefi, Cap::PersistentNvram]);
+    }
+    if vsock {
+        caps.insert(Cap::VsockChannel);
     }
     caps
 }
@@ -63,6 +68,8 @@ pub struct VzPlan {
     disks: Vec<Disk>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     nvram: Option<VolumeId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    vsock: bool,
 }
 
 impl VzPlan {
@@ -121,6 +128,12 @@ impl VzPlan {
             args.extend([
                 Arg::Lit("--efi-variable-store".into()),
                 Arg::Fd(slot_name("nvram")),
+            ]);
+        }
+        if self.vsock {
+            args.extend([
+                Arg::Lit("--vsock".into()),
+                Arg::RuntimePath(SocketFile::VsockBase),
             ]);
         }
         let mut disks: Vec<_> = self.disks.iter().enumerate().collect();
@@ -200,7 +213,7 @@ impl NativePlan for VzPlan {
     }
 
     fn caps(&self) -> CapSet {
-        caps(!self.is_efi(), self.is_efi())
+        caps(!self.is_efi(), self.is_efi(), self.vsock)
     }
 }
 
@@ -240,7 +253,11 @@ impl Lower for VzLower {
 
     fn declared(facts: &PlatformFacts<VzFacts>) -> CapReport {
         let mut report = CapReport::new(
-            caps(facts.native.direct_kernel.unwrap_or(true), facts.native.efi),
+            caps(
+                facts.native.direct_kernel.unwrap_or(true),
+                facts.native.efi,
+                facts.native.vsock,
+            ),
             facts.limits,
         );
         if facts.native.direct_kernel == Some(false) && !facts.native.efi {
@@ -278,23 +295,10 @@ impl Lower for VzLower {
         if efi && spec.disks.is_empty() {
             errors.push("disks", Need::ConsistentSpec, "VZ EFI requires a boot disk");
         }
-        if spec.seed.is_some() {
-            errors.push(
-                "cloudInit",
-                Need::ConsistentSpec,
-                "vz does not support a cloud-init seed",
-            );
-        }
-        if spec.nics.iter().any(|nic| !nic.forwards.is_empty()) {
-            errors.push(
-                "nics",
-                Need::ConsistentSpec,
-                "VZ NAT does not support port forwarding",
-            );
-        }
         errors.into_result()?;
         let native = VzPlan {
             nvram: efi.then_some(spec.nvram),
+            vsock: limits.vsock,
             vcpus: spec.vcpus,
             memory: spec.memory,
             nic: spec

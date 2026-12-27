@@ -5,25 +5,81 @@ use std::{
 
 use berth_hostfx::{Bundle, Executor, MemoryUnits, prepare_user, read_exit};
 use berth_privd_proto::{CoreRequest, PoolId, StorageRequest, VolumeOp};
-use berth_types::{GiB, ImageFormat, MiB, Name};
-use berth_vmm_proto::{Ack, ErrorKind, StopMode, StreamKind, VmmCommand};
+use berth_types::{ExecRequest, GiB, ImageFormat, MiB, Name, StreamControl};
+use berth_vmm_proto::{Ack, AgentEvent, ErrorKind, ExecDecoder, StopMode, StreamKind, VmmCommand};
 
 use super::*;
 
 #[tokio::test]
 #[ignore = "requires BERTH_BUNDLE with the macos/initrd test guest and a signed VZ helper"]
 async fn a_vz_guest_keeps_its_disk_and_machine_across_runs() {
-    exercise_guest(None).await;
+    exercise_guest(None, false).await;
 }
 
 #[tokio::test]
 #[ignore = "requires BERTH_BUNDLE with a signed VZ helper and BERTH_EFI_DISK from macos/efi-disk"]
 async fn a_vz_efi_guest_keeps_its_variables_and_raw_disks_across_runs() {
     let image = std::env::var_os("BERTH_EFI_DISK").unwrap();
-    exercise_guest(Some(image.into())).await;
+    exercise_guest(Some(image.into()), false).await;
 }
 
-async fn exercise_guest(efi: Option<PathBuf>) {
+#[tokio::test]
+#[ignore = "requires BERTH_BUNDLE with macos/initrd, the ARM64 guest agent and matching vsock modules"]
+async fn a_vz_agent_reports_and_executes_without_a_nic() {
+    exercise_guest(None, true).await;
+}
+
+async fn verify_agent(client: &CtlClient, events: &mut CtlEvents) {
+    let boot = event(events, |event| match event {
+        CtlEvent::Event(VmmEvent::Agent(AgentEvent::Ready { boot_id, .. })) => Some(boot_id),
+        _ => None,
+    })
+    .await;
+    let report = event(events, |event| match event {
+        CtlEvent::Event(VmmEvent::Agent(AgentEvent::Report(report))) => Some(report),
+        _ => None,
+    })
+    .await;
+    assert!(!boot.is_empty());
+    assert_eq!(report.agent.boot_id, boot);
+    assert_eq!(report.arch, Arch::Aarch64);
+    assert!(report.nics.is_empty());
+    let exec = ExecRequest {
+        argv: vec!["/bin/uname".into(), "-m".into()],
+        env: BTreeMap::new(),
+        user: None,
+        cwd: None,
+        pty: None,
+    };
+    let mut stream = client.open_stream(StreamKind::Exec(exec)).await.unwrap();
+    let mut decoder = ExecDecoder::default();
+    let mut output = Vec::new();
+    let mut buffer = [0; 1024];
+    loop {
+        let n = stream.read(&mut buffer).await.unwrap();
+        assert!(n > 0, "guest exec stream ended before exit status");
+        decoder.push(&buffer[..n]);
+        while let Some(frame) = decoder.take().unwrap() {
+            match frame.channel {
+                1 => output.extend_from_slice(&frame.payload),
+                3 => match serde_json::from_slice::<StreamControl>(&frame.payload).unwrap() {
+                    StreamControl::Started { .. } => {}
+                    StreamControl::Exited {
+                        code: Some(0),
+                        signal: None,
+                    } => {
+                        assert_eq!(output, b"aarch64\n");
+                        return;
+                    }
+                    other => panic!("unexpected guest exec status {other:?}"),
+                },
+                channel => panic!("unexpected guest exec channel {channel}"),
+            }
+        }
+    }
+}
+
+async fn exercise_guest(efi: Option<PathBuf>, agent: bool) {
     let root = tempfile::tempdir_in("/tmp").unwrap();
     let bundle = Bundle::load(Path::new(&std::env::var_os("BERTH_BUNDLE").unwrap())).unwrap();
     let runtime = bundle.id();
@@ -100,7 +156,10 @@ async fn exercise_guest(efi: Option<PathBuf>) {
     };
     let facts = berth_backend_vz::VzLower::interpret(
         &props::host(Arch::Aarch64),
-        br#"{"minMemoryMiB":4,"maxVcpus":8,"maxMemoryMiB":8192,"minVcpus":1,"efi":true}"#,
+        &serde_json::to_vec(&serde_json::json!({
+            "minMemoryMiB":4,"maxVcpus":8,"maxMemoryMiB":8192,"minVcpus":1,"efi":true,"vsock":agent
+        }))
+        .unwrap(),
     )
     .unwrap();
     let plan = berth_backend_vz::VzLower::lower(&LowerInput {
@@ -128,6 +187,9 @@ async fn exercise_guest(efi: Option<PathBuf>) {
                 .unwrap();
             let running = observed(&mut events).await;
             assert_eq!(running.run, RunState::Running);
+            if agent {
+                verify_agent(&client, &mut events).await;
+            }
             let err = client
                 .command(VmmCommand::Pause, COMMAND)
                 .await
@@ -201,6 +263,9 @@ async fn exercise_guest(efi: Option<PathBuf>) {
         };
         let runner = async { crate::vz::run(paths.clone(), vm).await.unwrap() };
         let ((), id) = within(async { tokio::join!(runner, client) }).await;
+        let base = paths.vm_socket(&vm, SocketFile::VsockBase);
+        assert!(!base.exists());
+        assert!(!Path::new(&format!("{}_1083", base.display())).exists());
         let exit = read_exit(&paths, &vm).unwrap().unwrap();
         assert_eq!(exit.incarnation, id);
         assert_eq!(exit.code, Some(0));

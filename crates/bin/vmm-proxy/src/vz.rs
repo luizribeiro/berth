@@ -6,7 +6,7 @@ use std::{
     os::{
         fd::OwnedFd,
         unix::{
-            fs::{MetadataExt, OpenOptionsExt},
+            fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
             net::UnixStream as Socket,
             process::ExitStatusExt,
         },
@@ -17,13 +17,17 @@ use std::{
 };
 
 use anyhow::{Context, bail, ensure};
+use berth_agent_proto::GUEST_API_PORT;
 use berth_backend_vz::{VzLower, VzPlan};
+use berth_caps::Cap;
 use berth_hostfx::{
     Paths, Purpose, Ring, StartRecord, check_not_held_down, current_launch, find_volume,
     finish_run, lock_for_start, prepare_runtime, read_stop_request, runtime, stop_of_run,
     write_start,
 };
-use berth_lower::{Arg, ControlPlan, Lower, RenderedLaunch, RuntimeView, SocketFile, native_plan};
+use berth_lower::{
+    Arg, ControlPlan, Lower, NativePlan, RenderedLaunch, RuntimeView, SocketFile, native_plan,
+};
 use berth_privd_proto::{ExitRecord, HostMode, LaunchResourceKind, StopStep, VolumeFormat};
 use berth_translate::{ChannelId, Codec, CodecError, In, NativeIn, Out, StreamRecipe, Translate};
 use berth_types::{Incarnation, Millis, UnixMillis, VmId};
@@ -129,7 +133,7 @@ fn check_file(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn identity(command: &mut Command, state: &Path, efi: bool) -> anyhow::Result<()> {
+fn identity(command: &mut Command, state: &Path, require_flag: bool) -> anyhow::Result<()> {
     let machine = state.join("vz-machine-id");
     command.arg("--machine-id").arg(&machine);
     let marker = state.join("vz-initialized");
@@ -144,7 +148,7 @@ fn identity(command: &mut Command, state: &Path, efi: bool) -> anyhow::Result<()
     }
     check_file(&machine).context("the VM has lost its VZ machine identifier")?;
     // Pinned direct-boot helpers can predate this flag.
-    if efi {
+    if require_flag {
         command.arg("--require-machine-id");
     }
     Ok(())
@@ -178,7 +182,11 @@ fn command(paths: &Paths, launch: &RenderedLaunch, plan: &VzPlan) -> anyhow::Res
     command
         .args(["run", "--parent-pid"])
         .arg(std::process::id().to_string());
-    identity(&mut command, &paths.vm_state(&launch.vm), plan.is_efi())?;
+    identity(
+        &mut command,
+        &paths.vm_state(&launch.vm),
+        plan.is_efi() || plan.caps().contains(&Cap::VsockChannel),
+    )?;
     if !plan.is_efi() {
         let (kernel, initrd) = vz.direct_boot()?;
         command
@@ -191,6 +199,9 @@ fn command(paths: &Paths, launch: &RenderedLaunch, plan: &VzPlan) -> anyhow::Res
         match arg {
             Arg::Lit(text) => {
                 command.arg(text);
+            }
+            Arg::RuntimePath(SocketFile::VsockBase) => {
+                command.arg(paths.vm_socket(&launch.vm, SocketFile::VsockBase));
             }
             Arg::Fd(slot) => {
                 let resource = launch
@@ -206,6 +217,53 @@ fn command(paths: &Paths, launch: &RenderedLaunch, plan: &VzPlan) -> anyhow::Res
     Ok(command)
 }
 
+struct VsockPaths {
+    base: PathBuf,
+    api: PathBuf,
+}
+
+pub(crate) fn remove_socket(path: &Path) -> anyhow::Result<()> {
+    let meta = match path.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    ensure!(
+        meta.file_type().is_socket()
+            && meta.nlink() == 1
+            && meta.uid() == rustix::process::geteuid().as_raw(),
+        "expected an owned socket with one link at {}",
+        path.display()
+    );
+    std::fs::remove_file(path)?;
+    Ok(())
+}
+
+impl VsockPaths {
+    fn prepare(base: PathBuf) -> anyhow::Result<Self> {
+        let api = PathBuf::from(format!("{}_{GUEST_API_PORT}", base.display()));
+        remove_socket(&base)?;
+        remove_socket(&api)?;
+        Ok(Self { base, api })
+    }
+
+    fn listen(&self) -> anyhow::Result<tokio::net::UnixListener> {
+        let listener = tokio::net::UnixListener::bind(&self.api)?;
+        std::fs::set_permissions(&self.api, std::fs::Permissions::from_mode(PRIVATE_MODE))?;
+        Ok(listener)
+    }
+}
+
+impl Drop for VsockPaths {
+    fn drop(&mut self) {
+        for path in [&self.base, &self.api] {
+            if let Err(error) = remove_socket(path) {
+                tracing::warn!(%error, path = %path.display(), "could not remove VZ socket");
+            }
+        }
+    }
+}
+
 async fn launch_guest(
     paths: &Paths,
     launch: &RenderedLaunch,
@@ -215,6 +273,12 @@ async fn launch_guest(
 ) -> anyhow::Result<()> {
     let vm = launch.vm;
     let plan = native_plan::<VzLower>(launch)?;
+    let vsock = plan
+        .caps()
+        .contains(&Cap::VsockChannel)
+        .then(|| VsockPaths::prepare(paths.vm_socket(&vm, SocketFile::VsockBase)))
+        .transpose()?;
+    let api = vsock.as_ref().map(VsockPaths::listen).transpose()?;
     let (serial, guest) = Socket::pair()?;
     serial.set_nonblocking(true)?;
     let ring = Ring::open(&paths.vm_private(&vm), start.incarnation)?;
@@ -270,7 +334,7 @@ async fn launch_guest(
     let (stop, stopped) = watch::channel(false);
     let site = Site {
         control: bind(&paths.control_socket(&vm), PRIVATE_MODE)?,
-        guest: None,
+        guest: api,
         paths: paths.clone(),
         vm,
         clock: Clock::start(),
@@ -437,7 +501,11 @@ impl Translate for Vz {
             StreamKind::Serial { port: 0, .. } => Ok(StreamRecipe::Connect {
                 socket: SocketFile::Serial,
             }),
-            _ => Err(BackendError::refused("VZ provides only serial port 0")),
+            StreamKind::Vsock { port } => Ok(StreamRecipe::HybridVsock {
+                socket: SocketFile::VsockBase,
+                port: *port,
+            }),
+            _ => Err(BackendError::refused("unsupported VZ stream")),
         }
     }
 }
@@ -452,6 +520,31 @@ mod tests {
     use berth_types::{Arch, ImageFormat, Name};
 
     use super::*;
+
+    #[test]
+    fn vsock_only_replaces_its_own_sockets() {
+        use std::os::unix::net::UnixListener;
+
+        let root = tempfile::tempdir_in("/tmp").unwrap();
+        let base = root.path().join("vsock");
+        let api = root.path().join("vsock_1083");
+        fs::write(&base, b"keep").unwrap();
+        assert!(VsockPaths::prepare(base.clone()).is_err());
+        assert_eq!(fs::read(&base).unwrap(), b"keep");
+        fs::remove_file(&base).unwrap();
+        drop(UnixListener::bind(&base).unwrap());
+        std::os::unix::fs::symlink(&base, &api).unwrap();
+        assert!(VsockPaths::prepare(base.clone()).is_err());
+        assert!(api.is_symlink());
+        fs::remove_file(&api).unwrap();
+        drop(UnixListener::bind(&api).unwrap());
+        {
+            let _paths = VsockPaths::prepare(base.clone()).unwrap();
+            drop(UnixListener::bind(&base).unwrap());
+            drop(UnixListener::bind(&api).unwrap());
+        }
+        assert!(!base.exists() && !api.exists());
+    }
 
     #[test]
     fn losing_the_machine_id_never_creates_a_new_guest() {

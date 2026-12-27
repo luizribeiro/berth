@@ -29,6 +29,43 @@ fn guest() -> ResolvedVmSpec {
 }
 
 #[test]
+fn only_usable_guest_transports_are_offered_and_rendered() {
+    let mut facts = facts();
+    let mut spec = guest();
+    let lower = |spec: &ResolvedVmSpec, facts: &PlatformFacts<VzFacts>| {
+        VzLower::lower(&LowerInput { spec, facts })
+    };
+    let legacy = lower(&spec, &facts).unwrap().native;
+    assert!(!legacy.caps().contains(&Cap::VsockChannel));
+    assert!(!serde_json::to_string(&legacy).unwrap().contains("vsock"));
+    facts.native.vsock = true;
+    assert!(
+        VzLower::declared(&facts)
+            .effective()
+            .contains(&Cap::VsockChannel)
+    );
+    let plan = props::audit::<VzLower>(&LowerInput {
+        spec: &spec,
+        facts: &facts,
+    })
+    .unwrap()
+    .unwrap();
+    assert!(plan.native.caps().contains(&Cap::VsockChannel));
+    assert!(plan.native.args().windows(2).any(|pair| pair
+        == [
+            Arg::Lit("--vsock".into()),
+            Arg::RuntimePath(SocketFile::VsockBase)
+        ]));
+    spec.seed = Some(spec.nvram);
+    spec.nics[0].forwards = props::example(Arch::Aarch64).nics.remove(0).forwards;
+    let reasons = lower(&spec, &facts).unwrap_err().0;
+    assert_eq!(reasons.len(), 2);
+    for cap in [Cap::CloudInit, Cap::PortForward] {
+        assert!(reasons.iter().any(|r| r.needs == Need::Cap(cap)));
+    }
+}
+
+#[test]
 fn the_bundle_must_supply_a_boot_method() {
     let mut probe: serde_json::Value = serde_json::from_slice(PROBE).unwrap();
     let host = facts().host;
