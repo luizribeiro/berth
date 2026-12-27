@@ -410,6 +410,35 @@ async fn a_client_that_does_not_read_is_dropped_and_the_others_stay() {
     guest.clean_up().await;
 }
 
+// The final messages from cloud-init can reach the serial port after the test program starts.
+fn take_reply(seen: &mut String) -> Option<String> {
+    while let Some(end) = seen.find('\n') {
+        let line: String = seen.drain(..=end).collect();
+        if let Some((_, message)) = line
+            .strip_prefix('[')
+            .and_then(|rest| rest.split_once("] "))
+            && (message.starts_with("cloud-init[") || message.starts_with("sh["))
+        {
+            continue;
+        }
+        return Some(line);
+    }
+    None
+}
+
+#[test]
+fn the_first_reply_after_cloud_init_keeps_every_key() {
+    let boot = "[    7.864783] cloud-init[542]: +----[SHA256]-----+\n\
+                [    7.866249] sh[783]: Completed socket interaction for boot stage final\n";
+    for keys in ["", "\x1d", ".", "\x1d."] {
+        let mut seen = format!("{boot}got {keys}sti");
+        assert_eq!(take_reply(&mut seen), None);
+        seen += "ll\ngot still\n";
+        assert_eq!(take_reply(&mut seen), Some(format!("got {keys}still\n")));
+        assert_eq!(seen, "got still\n");
+    }
+}
+
 /// The CLI believes that it has a terminal, and keys reach it one by one.
 #[tokio::test]
 #[ignore = "e2e"]
@@ -452,9 +481,18 @@ async fn the_escape_key_leaves_the_console_and_not_the_guest() {
     guest.still_runs().await;
     // The guest saw neither key.
     console.say("still here").await;
-    let between = console.until("got ").await;
-    assert_eq!(between, "got ");
-    console.until("still\n").await;
+    let reply = async {
+        loop {
+            if let Some(line) = take_reply(&mut console.seen) {
+                return line;
+            }
+            console
+                .next()
+                .await
+                .expect("the console closed before the reply");
+        }
+    };
+    assert_eq!(timeout(PATIENCE, reply).await.unwrap(), "got still\n");
     guest.clean_up().await;
 }
 
