@@ -10,12 +10,14 @@ use roost_transport::{Dialer, Listener};
 
 pub use roost_fleet::with_hints;
 
-/// Builds every service and makes them known to each other. Returns where guests come in.
-pub async fn wire(deps: &Deps, dialer: Arc<dyn Dialer>) -> Result<Arc<dyn Listener>, Problem> {
+pub async fn wire(
+    deps: &Deps,
+    dialer: Arc<dyn Dialer>,
+) -> Result<(Services, Arc<dyn Listener>), Problem> {
     let (services, guests, recovery) = services(deps, dialer, std::env::current_exe()).await?;
-    deps.late.fill(services);
+    deps.late.fill(&services);
     recovery.start();
-    Ok(guests)
+    Ok((services, guests))
 }
 
 /// The services, before they know each other, and where guests come in.

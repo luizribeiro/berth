@@ -210,7 +210,7 @@ async fn run(
     let node = deps.node.id;
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
-    let guests = wiring::wire(&deps, network.clone()).await?;
+    let (services, guests) = wiring::wire(&deps, network.clone()).await?;
     let api = Arc::new(Api::new(deps.clone()).await?);
     let service = service_fn(move |request| {
         let api = api.clone();
@@ -265,7 +265,7 @@ async fn run(
     };
     let ((), ended) = tokio::join!(doors, ended);
     network.close().await;
-    if let Err(problem) = deps.late.access()?.flush_audit().await {
+    if let Err(problem) = services.access.flush_audit().await {
         let detail = problem.detail;
         tracing::error!(detail, "the last refusals are not in the audit log");
     }

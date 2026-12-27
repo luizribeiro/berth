@@ -60,6 +60,19 @@ fn volume_ops(world: &World) -> Vec<&'static str> {
 }
 
 #[tokio::test]
+async fn the_directory_does_not_keep_services_alive_after_shutdown() {
+    let world = World::new();
+    let node = world.boot().await;
+    let directory = node.deps.late.clone();
+    let backups = std::sync::Arc::downgrade(&directory.backups().unwrap());
+    drop(node);
+    assert!(backups.upgrade().is_none());
+    let error = directory.backups().err().unwrap();
+    assert_eq!(error.status, 503);
+    assert_eq!(error.detail, "roostd is shutting down");
+}
+
+#[tokio::test]
 #[cfg(target_os = "linux")]
 async fn a_portable_image_is_only_needed_when_its_disk_is_created() {
     let world = World::arm64();

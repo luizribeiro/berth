@@ -399,6 +399,7 @@ pub struct World {
 }
 
 pub struct Node {
+    _services: Services,
     pub deps: Deps,
     pub vms: Arc<dyn VmService>,
     pub admission: Arc<dyn Admission>,
@@ -539,7 +540,7 @@ impl World {
         let node = roost_node::new(deps.clone(), authority, self.image_isolation)
             .await
             .unwrap();
-        deps.late.fill(Services {
+        let services = Services {
             vms: node.vms.clone(),
             admission: node.admission.clone(),
             placement,
@@ -549,8 +550,10 @@ impl World {
             fleet,
             workload: self.workload.clone(),
             dialer: Arc::new(MemoryTransport::default()),
-        });
+        };
+        deps.late.fill(&services);
         Node {
+            _services: services,
             deps,
             vms: node.vms,
             admission: node.admission,

@@ -36,6 +36,7 @@ fn identity(n: u8, name: &str) -> NodeIdentity {
 }
 
 struct Site {
+    _fleet: Arc<TestFleet>,
     host: Arc<FakeEffects>,
     roster: Arc<Roster>,
     vms: Arc<dyn VmService>,
@@ -70,13 +71,14 @@ async fn sites(dir: &Path, arch: Arch, target: Arch) -> Site {
     fleet.add_node("third", 3);
     let roster = fleet.roster();
     deps.late.fill_some(SomeServices {
-        fleet: Some(fleet),
+        fleet: Some(fleet.clone()),
         ..SomeServices::default()
     });
     let services = crate::new(deps, SystemAuthority::for_wiring(), true)
         .await
         .unwrap();
     Site {
+        _fleet: fleet,
         host,
         roster,
         vms: services.vms,

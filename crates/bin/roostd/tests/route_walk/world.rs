@@ -66,6 +66,7 @@ pub const SECRET: &str = "password: secret";
 pub const CONVERGER: u32 = 4_000_000;
 
 pub struct World {
+    _services: roost_service::Services,
     _root: TempDir,
     pub host: Arc<FakeEffects>,
     pub deps: Deps,
@@ -325,11 +326,12 @@ impl World {
         let backups = SomeBackups::default();
         let backed_up = backups.0.clone();
         services.backups = Arc::new(backups);
-        deps.late.fill(services);
+        deps.late.fill(&services);
         recovery.start();
         let api = Arc::new(new_api(deps.clone()).await);
         let attic = fleet.add_node("attic", ATTIC);
         let world = Self {
+            _services: services,
             _root: root,
             host,
             deps,

@@ -1,5 +1,5 @@
 use std::{
-    sync::{Arc, OnceLock},
+    sync::{Arc, OnceLock, Weak},
     time::{Instant, SystemTime},
 };
 
@@ -69,15 +69,15 @@ macro_rules! late {
     ($($field:ident: $service:ty,)*) => {
         #[derive(Default)]
         struct Slots {
-            $($field: OnceLock<Arc<$service>>,)*
+            $($field: OnceLock<Weak<$service>>,)*
             leaving: watch::Sender<bool>,
         }
 
-        /// The other services. They refer to each other, so each is filled in once it exists.
+        /// Services hold this directory themselves. Only the daemon should keep them alive.
         #[derive(Clone, Default)]
         pub struct Late(Arc<Slots>);
 
-        /// Every service, ready to be handed to [`Late::fill`].
+        /// Keep these owners through the final audit flush, after request handling stops.
         pub struct Services {
             $(pub $field: Arc<$service>,)*
         }
@@ -91,9 +91,10 @@ macro_rules! late {
 
         #[cfg(any(test, feature = "testing"))]
         impl Late {
+            /// Test fixtures must retain the owners because services can refer back to this directory.
             pub fn fill_some(&self, services: SomeServices) {
                 $(if let Some(service) = services.$field {
-                    let _ = self.0.$field.set(service);
+                    let _ = self.0.$field.set(Arc::downgrade(&service));
                 })*
             }
         }
@@ -115,14 +116,17 @@ macro_rules! late {
             }
 
             /// Only the first call has an effect.
-            pub fn fill(&self, services: Services) {
-                $(let _ = self.0.$field.set(services.$field);)*
+            pub fn fill(&self, services: &Services) {
+                $(let _ = self.0.$field.set(Arc::downgrade(&services.$field));)*
             }
 
             $(
                 pub fn $field(&self) -> Result<Arc<$service>, Problem> {
-                    self.0.$field.get().cloned().ok_or_else(|| {
+                    let service = self.0.$field.get().ok_or_else(|| {
                         Problem::new(ProblemCode::Unavailable, "roostd is still starting")
+                    })?;
+                    service.upgrade().ok_or_else(|| {
+                        Problem::new(ProblemCode::Unavailable, "roostd is shutting down")
                     })
                 }
             )*
