@@ -6,8 +6,8 @@ repo=$(mktemp -d)
 trap 'rm -rf "$repo"' EXIT
 cd "$repo"
 git init --quiet
-printf '%s\n' '[workspace]' 'members=["crates/*"]' 'resolver="3"' >Cargo.toml
-for name in one one-more two; do
+printf '%s\n' '[workspace]' 'members=["crates/*"]' 'exclude=["crates/tests"]' 'resolver="3"' >Cargo.toml
+for name in one one-more two e2e conformance; do
     mkdir -p "crates/$name/src"
     printf '[package]\nname="roost-%s"\nversion="0.1.0"\nedition="2024"\n' "$name" >"crates/$name/Cargo.toml"
     touch "crates/$name/src/lib.rs"
@@ -22,3 +22,14 @@ echo 'new' >crates/one-more/src/$'a\nb.rs'
 git mv crates/one/src/old.rs crates/two/src/new.rs
 echo modified >crates/two/src/lib.rs
 [[ $("$filter") == 'package(=roost-one) | package(=roost-one-more) | package(=roost-two)' ]]
+
+[[ $("$filter" --dependents) == 'rdeps(=roost-one) | rdeps(=roost-one-more) | rdeps(=roost-two)' ]]
+mkdir -p docs/guide
+touch docs/guide/backend-support.md
+[[ $("$filter") == 'package(=roost-conformance) | package(=roost-one) | package(=roost-one-more) | package(=roost-two)' ]]
+mkdir -p crates/tests
+touch crates/tests/lifecycle.rs
+[[ $("$filter") == 'package(=roost-conformance) | package(=roost-e2e) | package(=roost-one) | package(=roost-one-more) | package(=roost-two)' ]]
+touch Cargo.lock
+[[ $("$filter") == 'all()' ]]
+[[ $("$filter" --dependents) == 'all()' ]]

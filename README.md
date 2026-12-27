@@ -775,10 +775,11 @@ Common tasks are available through [just](https://github.com/casey/just):
 
 After a workspace build, `just fast` reuses the same Cargo features. With no
 arguments it selects packages with staged, unstaged or untracked changes.
+Add `--dependents` to include all packages that depend on them. Workspace
+manifest, lockfile, toolchain or test configuration changes select all packages.
 Pass a nextest filter to override selection, even on a clean checkout.
 Try `just fast -E 'package(=roost-node) & binary(=admission)'` or
-`just fast -E 'test(the_exit_code)'`. Run `just test` for changes to
-workspace configuration or to cover dependents of the edited packages.
+`just fast -E 'test(the_exit_code)'`.
 
 [Backend capabilities](docs/guide/backend-support.md) compares reference
 configurations. Workspace tests check this page for drift. List scenarios

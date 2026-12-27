@@ -36,14 +36,15 @@ test *args:
 fast *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    if (( ! $# )); then
-        filter=$(scripts/changed-tests)
+    if (( ! $# )) || [[ $1 == --dependents ]]; then
+        filter=$(scripts/changed-tests "${1:-}")
+        if (( $# )); then shift; fi
         if [[ -z $filter ]]; then
             echo "No changed packages. Use just fast -E 'test(name)' or just test." >&2
             exit 2
         fi
         echo "Testing changed packages: $filter" >&2
-        set -- -E "$filter"
+        set -- -E "$filter" "$@"
     fi
     exec {{ build_slot }} cargo nextest run --workspace "$@"
 
