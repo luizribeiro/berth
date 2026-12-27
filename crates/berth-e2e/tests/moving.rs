@@ -1,0 +1,260 @@
+//! A stopped VM crosses a fleet and comes back.
+//! fixtures: debian-cloud-image
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::time::Duration;
+
+use berth_api::{List, MoveReply, Vm};
+use berth_e2e::{Instance, InstanceOptions, fixture};
+use berth_spec::VmPhase;
+use serde_json::json;
+use tokio::time::{Instant, sleep};
+
+use common::{fails, inside, ok, read, settled, spec_file};
+
+const MOVE: [&str; 5] = ["vm", "move", "web", "--to", "attic"];
+const CHECK: [&str; 6] = ["vm", "move", "web", "--to", "attic", "--dry-run"];
+
+async fn start(fake: bool, name: &str) -> Instance {
+    Instance::start(InstanceOptions {
+        listen: true,
+        fake,
+        node_name: Some(name.to_owned()),
+        ..InstanceOptions::default()
+    })
+    .await
+    .unwrap()
+}
+
+async fn fleet(fake: bool) -> (Instance, Instance, Vm) {
+    let home = start(fake, "home").await;
+    let attic = start(fake, "attic").await;
+    // The first placement must be deterministic without pinning the VM to its first node.
+    let vm = if fake {
+        let spec = json!({
+            "memory": { "mib": 256 },
+            "disks": { "data": { "source": "blank", "size": 1 } },
+            "nics": { "lan": {} },
+            "protected": false,
+        });
+        let path = spec_file(&home, "web", &spec);
+        read(&home, &["vm", "create", "web", "--file", &path]).await
+    } else {
+        let file = fixture("debian-cloud-image");
+        let import = [
+            "image",
+            "import",
+            "debian",
+            file.to_str().unwrap(),
+            "--format",
+            "qcow2",
+        ];
+        ok(&home, &import).await;
+        let create = [
+            "vm",
+            "create",
+            "web",
+            "--image",
+            "debian",
+            "--memory",
+            "1G",
+            "--protected",
+            "off",
+        ];
+        read(&home, &create).await
+    };
+    home.add_node(&attic).await.unwrap();
+    (home, attic, vm)
+}
+
+async fn at(home: &Instance, original: &Vm, node: &str) {
+    let web = settled(home, "web", VmPhase::Stopped).await;
+    assert_eq!(web.status.node.name.as_str(), node);
+    assert_eq!(web.metadata.id, original.metadata.id);
+    assert_eq!(web.metadata.project_id, original.metadata.project_id);
+    assert_eq!(web.metadata.owner, original.metadata.owner);
+    assert_eq!(web.status.disks, original.status.disks);
+    assert_eq!(web.status.nics.len(), original.status.nics.len());
+    for (here, there) in web.status.nics.iter().zip(&original.status.nics) {
+        assert_eq!((&here.name, here.mac), (&there.name, there.mac));
+    }
+    let list: List<Vm> = read(home, &["vm", "list"]).await;
+    assert!(list.unreachable.is_empty(), "{list:?}");
+    assert_eq!(list.items.len(), 1, "{list:?}");
+    assert_eq!(list.items[0].status.node, web.status.node);
+}
+
+async fn back(home: &Instance, original: &Vm) {
+    let id = &original.metadata.id;
+    let reply: MoveReply = read(home, &["vm", "move", id, "--to", "home"]).await;
+    assert_eq!(reply.vm.to_string(), *id);
+    assert!(reply.complete && reply.blockers.is_empty(), "{reply:?}");
+    assert_eq!(reply.to, original.status.node.id);
+    at(home, original, "home").await;
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn a_stopped_vm_can_move_twice_and_return_without_a_second_copy() {
+    let (home, attic, web) = fleet(true).await;
+    let blocked = home
+        .berth(&[&["-o", "json"][..], &CHECK].concat())
+        .await
+        .unwrap();
+    assert_eq!(blocked.status.code(), Some(1), "{blocked:?}");
+    let blocked: MoveReply = serde_json::from_slice(&blocked.stdout).unwrap();
+    assert!(
+        !blocked.complete && !blocked.blockers.is_empty(),
+        "{blocked:?}"
+    );
+    ok(&home, &["vm", "stop", "web", "--force"]).await;
+    let plan: MoveReply = read(&home, &CHECK).await;
+    assert!(!plan.complete && plan.blockers.is_empty(), "{plan:?}");
+    assert_eq!(plan.from, web.status.node.id);
+    assert_ne!(plan.from, plan.to);
+    at(&home, &web, "home").await;
+
+    // Root of another node has no rights over the VM on this one.
+    fails(&attic, &CHECK, 3).await;
+    let moved: MoveReply = read(&home, &MOVE).await;
+    assert_eq!(
+        moved,
+        MoveReply {
+            complete: true,
+            ..plan
+        }
+    );
+    let again: MoveReply = read(&home, &MOVE).await;
+    assert!(again.complete && again.blockers.is_empty(), "{again:?}");
+    assert_eq!(again.vm, moved.vm);
+    at(&home, &web, "attic").await;
+    ok(&home, &["vm", "start", "web"]).await;
+    ok(&home, &["vm", "stop", "web", "--force"]).await;
+    back(&home, &web).await;
+    ok(&home, &["vm", "delete", "web"]).await;
+}
+
+async fn crash(node: &mut Instance, point: &str) {
+    node.stop_daemon().await.unwrap();
+    node.set_failpoints(&format!("move.{point}=abort"));
+    node.start_daemon().await.unwrap();
+}
+
+async fn still_locked(home: &Instance, id: &str) {
+    let web: Vm = read(home, &["vm", "show", id]).await;
+    assert_eq!(web.status.phase, VmPhase::Stopped);
+    let operation = web.status.lock.unwrap().operation.to_string();
+    for args in [
+        &["vm", "start", id][..],
+        &["vm", "unlock", id],
+        &["vm", "set", id, "--label", "probe=yes"],
+    ] {
+        let reason = fails(home, args, 1).await;
+        assert!(reason.contains(&operation), "{args:?}: {reason}");
+    }
+}
+
+async fn resume(home: &Instance, to: &str, cancel: bool) {
+    let mut args = vec!["vm", "move", "web", "--to", to];
+    if cancel {
+        args.push("--cancel");
+    }
+    let deadline = Instant::now() + Duration::from_secs(90);
+    loop {
+        let output = home
+            .berth(&[&["-o", "json", "--timeout", "15s"][..], &args].concat())
+            .await
+            .unwrap();
+        if output.status.success() {
+            let reply: MoveReply = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(reply.complete, !cancel, "{reply:?}");
+            assert!(reply.blockers.is_empty(), "{reply:?}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "{args:?}: {output:?}");
+        sleep(Duration::from_millis(500)).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn a_move_survives_either_daemon_and_can_only_be_cancelled_before_surrender() {
+    for (point, source, cancel) in [
+        ("after_block", true, true),
+        ("after_reserve", false, false),
+        ("after_verified", false, true),
+        ("after_verified", false, false),
+        ("after_surrender", true, false),
+        ("after_activate", false, false),
+    ] {
+        let (mut home, mut attic, web) = fleet(true).await;
+        ok(&home, &["vm", "stop", "web", "--force"]).await;
+        let plan: MoveReply = read(&home, &CHECK).await;
+        crash(if source { &mut home } else { &mut attic }, point).await;
+        let args = [&["--timeout", "20s"][..], &MOVE].concat();
+        let output = home.berth(&args).await.unwrap();
+        let dead = if source { &mut home } else { &mut attic };
+        let revived = dead.revive().await;
+        assert!(revived.is_ok(), "{point}: {revived:?} {output:?}");
+        if matches!(point, "after_block" | "after_verified") {
+            still_locked(&home, &web.metadata.id).await;
+        }
+        if point == "after_verified" && !cancel {
+            // Receiving another copy would trip the same failpoint again.
+            crash(&mut attic, point).await;
+        }
+        if point == "after_block" {
+            attic.stop_daemon().await.unwrap();
+            ok(&home, &["node", "remove", "attic"]).await;
+            resume(&home, &plan.to.to_string(), cancel).await;
+        } else {
+            resume(&home, "attic", cancel).await;
+        }
+        if matches!(point, "after_surrender" | "after_activate") {
+            let args = [&MOVE[..], &["--cancel"]].concat();
+            let reply = home.berth(&args).await.unwrap();
+            assert!(!reply.status.success(), "{point}: {reply:?}");
+        }
+        at(&home, &web, if cancel { "home" } else { "attic" }).await;
+        if point == "after_activate" {
+            // Only the original node knows when it has recovered the missing receipt.
+            resume(&home, "home", false).await;
+            at(&home, &web, "home").await;
+        }
+        ok(&home, &["vm", "start", "web"]).await;
+        ok(&home, &["vm", "delete", "web", "--force"]).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn guest_debian_keeps_its_data_and_identity_on_both_trips() {
+    let (home, _attic, web) = fleet(false).await;
+    // A new set of UEFI variables could boot the same disk and report the same UUID.
+    let variable = "/sys/firmware/efi/efivars/BerthMoveTest-a109e13a-7c7c-42ac-b128-c488179a9eb4";
+    let write = format!(
+        r"set -e
+        printf '\x07\x00\x00\x00berth' > {variable}
+        head -c 20000000 /dev/urandom > /root/data
+        sha256sum /root/data {variable} > /root/sum
+        sync"
+    );
+    inside(&home, "web", &write).await;
+    let check = "set -e; sha256sum --quiet --check /root/sum; cat /etc/machine-id /sys/class/dmi/id/product_uuid";
+    let identity = inside(&home, "web", check).await;
+    ok(&home, &["vm", "stop", "web"]).await;
+    let moved: MoveReply = read(&home, &MOVE).await;
+    assert!(moved.complete, "{moved:?}");
+    at(&home, &web, "attic").await;
+    ok(&home, &["vm", "start", "web"]).await;
+    assert_eq!(inside(&home, "web", check).await, identity);
+    inside(&home, "web", "echo attic > /root/where; sync").await;
+    ok(&home, &["vm", "stop", "web"]).await;
+    back(&home, &web).await;
+    ok(&home, &["vm", "start", "web"]).await;
+    assert_eq!(inside(&home, "web", check).await, identity);
+    assert_eq!(inside(&home, "web", "cat /root/where").await, "attic\n");
+    ok(&home, &["vm", "delete", "web", "--force"]).await;
+}
