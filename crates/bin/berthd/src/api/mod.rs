@@ -23,6 +23,7 @@ mod routes;
 mod settings;
 mod storage;
 mod streams;
+mod telemetry;
 mod vms;
 
 use std::{
@@ -64,6 +65,7 @@ pub struct Api {
     budget: Arc<Budget>,
     manifest: ManifestFile,
     moves: moving::Transfers,
+    telemetry: telemetry::Sampler,
 }
 
 fn handlers() -> Routes {
@@ -74,6 +76,7 @@ fn handlers() -> Routes {
     create::add(&mut routes);
     streams::add(&mut routes);
     events::add(&mut routes);
+    telemetry::add(&mut routes);
     storage::add(&mut routes);
     nodes::add(&mut routes);
     fleet::add(&mut routes);
@@ -92,6 +95,7 @@ impl Api {
             replay: Mutex::default(),
             budget: Arc::default(),
             moves: moving::Transfers::new(&deps),
+            telemetry: telemetry::Sampler::default(),
             manifest: ManifestFile::new(&deps),
             routes: handlers(),
             deps,

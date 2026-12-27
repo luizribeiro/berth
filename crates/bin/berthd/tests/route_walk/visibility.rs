@@ -694,3 +694,28 @@ async fn a_repeated_request_shows_no_more_than_a_look() {
         maker(&[]);
     }
 }
+
+#[tokio::test]
+async fn shared_host_samples_are_filtered_for_every_caller_and_project() {
+    let world = World::new().await;
+    let vm = world.vm("probe").await;
+    let spec = berth_api::ops::TELEMETRY_LIST.spec;
+    for (caller, project, host, visible) in [
+        (Caller::Root, "lab", true, true),
+        (Caller::ForeignOperator, "lab", false, false),
+        (Caller::Viewer, "yard", true, false),
+        (Caller::Viewer, "lab", true, true),
+    ] {
+        let path = format!("/v1/telemetry?project={project}");
+        let answer = world
+            .ask(
+                caller,
+                spec,
+                request("GET", &path, &serde_json::Value::Null),
+            )
+            .await;
+        assert_eq!(answer.status, http::StatusCode::OK);
+        assert_eq!(answer.body["host"].is_object(), host);
+        assert_eq!(answer.body["vms"][&vm.metadata.id].is_object(), visible);
+    }
+}

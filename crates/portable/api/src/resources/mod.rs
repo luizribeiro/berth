@@ -5,6 +5,7 @@ mod node;
 mod operation;
 mod settings;
 mod storage;
+mod telemetry;
 mod vm;
 mod workload;
 
@@ -26,6 +27,7 @@ pub use node::*;
 pub use operation::*;
 pub use settings::*;
 pub use storage::*;
+pub use telemetry::*;
 pub use vm::*;
 pub use workload::*;
 

@@ -3093,6 +3093,84 @@
         ],
         "type": "object"
       },
+      "HostUsage": {
+        "properties": {
+          "cpuBusy": {
+            "default": null,
+            "description": "Cumulative busy ticks across CPUs, in the same units as cpuTotal.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "cpuTotal": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "memoryTotalBytes": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "memoryUsedBytes": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "readBytes": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "rxBytes": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "txBytes": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "writeBytes": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "HowTaken": {
         "anyOf": [
           {
@@ -3849,6 +3927,12 @@
           "createdAt"
         ],
         "type": "object"
+      },
+      "Millis": {
+        "description": "A duration, or a point on the caller's monotonic clock.",
+        "format": "uint64",
+        "minimum": 0,
+        "type": "integer"
       },
       "MissingCapability": {
         "properties": {
@@ -7575,6 +7659,41 @@
           }
         ]
       },
+      "Telemetry": {
+        "description": "Counters from one node. Unavailable counters are absent or null. Compare only\nsuccessive samples of the same node and discard differences across resets.",
+        "properties": {
+          "host": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostUsage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Requires node.read independently of access to the node's VMs."
+          },
+          "node": {
+            "$ref": "#/components/schemas/NodeId"
+          },
+          "sampledAt": {
+            "$ref": "#/components/schemas/Millis",
+            "description": "From this daemon's monotonic clock."
+          },
+          "vms": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/VmUsage"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "node",
+          "sampledAt",
+          "vms"
+        ],
+        "type": "object"
+      },
       "TokenId": {
         "pattern": "^t_[a-z2-7]{26}$",
         "type": "string"
@@ -8576,6 +8695,48 @@
           "conditions",
           "missing"
         ],
+        "type": "object"
+      },
+      "VmUsage": {
+        "description": "Resource charges on the host. Memory includes VMM overhead.",
+        "properties": {
+          "cpuUsec": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "memoryBytes": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "readBytes": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "writeBytes": {
+            "default": null,
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "VolumeId": {
@@ -14811,6 +14972,49 @@
         "x-berth-uses": [
           "storage.read"
         ]
+      }
+    },
+    "/v1/telemetry": {
+      "get": {
+        "operationId": "telemetry.list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "default": null,
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Telemetry"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Sample local VMs visible to the caller and, with node.read, the host",
+        "tags": [
+          "telemetry"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "vm.read",
+        "x-berth-runs-on": "any",
+        "x-berth-target": "vm"
       }
     },
     "/v1/version": {
