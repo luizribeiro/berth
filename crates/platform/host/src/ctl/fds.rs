@@ -45,8 +45,8 @@ struct Queue {
 }
 
 impl Closer {
-    // Darwin can finish a lingering close immediately, even when the peer never reads.
-    #[cfg(all(test, target_os = "macos"))]
+    // A real close can finish before the test samples the queue.
+    #[cfg(test)]
     pub(super) fn stall(&self) -> mpsc::UnboundedReceiver<OwnedFd> {
         let (fds, receiver) = mpsc::unbounded_channel();
         let waiting = watch::Sender::new(0);

@@ -32,6 +32,7 @@ use tokio::{
 use super::{blocking::Happening, *};
 use crate::{FakeEffects, HostEffects};
 
+const FLOOD: usize = 253;
 const SOON: Duration = Duration::from_secs(10);
 const COMMAND: Millis = Millis(10_000);
 
@@ -443,7 +444,7 @@ fn send_fds_with(
     fds: &[BorrowedFd<'_>],
     flags: SendFlags,
 ) -> rustix::io::Result<usize> {
-    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(253))];
+    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(FLOOD))];
     let mut control = SendAncillaryBuffer::new(&mut space);
     assert!(control.push(SendAncillaryMessage::ScmRights(fds)));
     sendmsg(to, &[IoSlice::new(b"x")], &mut control, flags)
@@ -475,7 +476,7 @@ async fn no_descriptor_stalls_the_runtime() {
     let (socket, _peer) = lingering();
     send_fds(
         &ours,
-        &[&[ours.as_fd(); 252][..], &[socket.as_fd()]].concat(),
+        &[&[ours.as_fd(); FLOOD - 1][..], &[socket.as_fd()]].concat(),
     );
     drop(socket);
     let read = async {
@@ -527,22 +528,15 @@ async fn an_urgent_byte_does_not_stall_the_runtime() {
     assert!(start.elapsed() < LINGER);
 }
 
-fn open_files() -> usize {
-    std::fs::read_dir(if cfg!(target_os = "macos") {
-        "/dev/fd"
-    } else {
-        "/proc/self/fd"
-    })
-    .unwrap()
-    .count()
-}
-
 /// Sends as many descriptors as fit, the first of which takes long to close. Returns what must stay
 /// open for that.
 fn flood(to: impl AsFd) -> TcpStream {
     let (socket, peer) = lingering();
     let file = tempfile::tempfile().unwrap();
-    send_fds(to, &[&[socket.as_fd()][..], &[file.as_fd(); 252]].concat());
+    send_fds(
+        to,
+        &[&[socket.as_fd()][..], &[file.as_fd(); FLOOD - 1]].concat(),
+    );
     peer
 }
 
@@ -586,9 +580,7 @@ fn a_new_client_of_a_vm_waits_for_what_the_last_one_left() {
 #[tokio::test]
 async fn the_streams_of_a_vm_are_limited_together() {
     let closer = Closer::default();
-    #[cfg(target_os = "macos")]
-    let _held = closer.stall();
-    let before = open_files();
+    let pending = closer.stall();
     let mut kept = Vec::new();
     for number in 0..3 {
         let (ours, theirs) = UnixStream::pair().unwrap();
@@ -601,15 +593,15 @@ async fn the_streams_of_a_vm_are_limited_together() {
         assert_eq!(read.await.is_ok(), number == 0);
         kept.push((ours, stream, peer));
     }
-    let waiting = open_files() - before - 3 * kept.len();
-    assert!(waiting < 300, "{waiting}");
+    let waiting = pending.len();
+    assert!((FLOOD..300).contains(&waiting), "{waiting}");
 }
 
 #[tokio::test]
 async fn a_proxy_that_never_says_hello_is_limited_over_all_attempts() {
     let stage = Stage::new().await;
-    let before = open_files();
     let closer = Closer::default();
+    let pending = closer.stall();
     let mut kept = Vec::new();
     for _ in 0..2 {
         let connect = CtlClient::connect_with(
@@ -629,8 +621,9 @@ async fn a_proxy_that_never_says_hello_is_limited_over_all_attempts() {
             () = hostile => {}
         }
     }
-    let waiting = open_files() - before - 2 * kept.len();
-    assert!(waiting < 300, "{waiting}");
+    assert_eq!(kept.len(), 1);
+    let waiting = pending.len();
+    assert!((FLOOD..300).contains(&waiting), "{waiting}");
 }
 
 #[tokio::test]
