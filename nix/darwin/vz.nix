@@ -21,8 +21,15 @@ stdenv.mkDerivation {
   buildInputs = [ (darwinMinVersionHook "13.0") ];
   buildPhase = ''
     runHook preBuild
-    swiftc -module-name BerthVz -module-cache-path "$TMPDIR/modules" \
-      -O *.swift -o berth-vz
+    # Swift can propagate a newer SDK than the default one in stdenv.
+    flags=()
+    ${lib.optionalString (lib.versionAtLeast (swift.version or "0") "6.0") ''
+      if [ "''${NIX_APPLE_SDK_VERSION:-0}" -ge 150000 ]; then
+        flags+=(-D BERTH_VZ_NESTED)
+      fi
+    ''}
+    swiftc -target arm64-apple-macos13 -module-name BerthVz -module-cache-path "$TMPDIR/modules" \
+      "''${flags[@]}" -O *.swift -o berth-vz
     runHook postBuild
   '';
   installPhase = ''
