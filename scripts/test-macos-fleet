@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Exercise enrollment and placement on a disposable, loopback-only fleet."""
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+import time
+
+BIN = Path(os.environ.get("BERTH_BIN_DIR", Path(__file__).resolve().parents[1] / "target/debug"))
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+@contextmanager
+def node(root, name, backend):
+    home = root / name
+    state = home / "state" / "berth" / name
+    state.mkdir(parents=True)
+    env = {
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        "HOME": str(home),
+        "XDG_CONFIG_HOME": str(home / "config"),
+        "XDG_RUNTIME_DIR": str(root),
+        "XDG_STATE_HOME": str(home / "state"),
+        "BERTH_INSTANCE": name,
+    }
+    if backend == "vz":
+        env["BERTH_BUNDLE"] = str(Path(os.environ["BERTH_BUNDLE"]).resolve())
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    (state / "node.toml").write_text(f'name = "{name}"\nlisten.iroh = "127.0.0.1:{port}"\n')
+
+    def cli(*args, data=None, blocked=False, error=False):
+        command = [BIN / "berth", "-o", "json", "--timeout", "15s", *args]
+        answer = subprocess.run(
+            command, env=env, text=True, input=data, capture_output=True, timeout=20
+        )
+        if error:
+            require(answer.returncode == 1, f"{args} returned {answer.returncode}")
+            return answer.stderr
+        expected = 1 if blocked else 0
+        if answer.returncode != expected or not answer.stdout:
+            raise RuntimeError(f"{args} returned {answer.returncode}: {answer.stderr}")
+        return json.loads(answer.stdout)
+
+    with (home / "log").open("w") as log, subprocess.Popen(
+        [BIN / "berthd", "--backend", backend], stderr=log, env=env
+    ) as child:
+        try:
+            for _ in range(150):
+                if child.poll() is not None:
+                    raise RuntimeError(f"cannot start {name}")
+                if (root / "berth" / name / "api.sock").exists():
+                    cli("version")
+                    break
+                time.sleep(0.1)
+            else:
+                raise RuntimeError(f"timed out starting {name}")
+            yield cli
+        except Exception:
+            print((home / "log").read_text()[-1200:])
+            raise
+        finally:
+            child.terminate()
+            try:
+                child.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                child.kill()
+
+
+def test(root):
+    with node(root, "home", "fake") as home, node(root, "arm", "vz") as guest_node:
+        claim = home("fleet", "init", "--user", "test", "--device", "laptop")
+        token = home("fleet", "invite", "node")["token"]
+        joined = guest_node("fleet", "join", "-", "--name", "arm", data=token)
+        require(joined["id"] == claim["fleet"], "node joined the wrong fleet")
+
+        def fleet(*args, **kwargs):
+            return home("--context", claim["context"], "--via", "home", *args, **kwargs)
+
+        # Membership and a node's live offer arrive independently.
+        deadline = time.monotonic() + 15
+        while True:
+            nodes = {n["metadata"]["name"]: n["status"] for n in fleet("node", "list")["items"]}
+            if nodes.get("arm", {}).get("online") and nodes["arm"]["offers"]:
+                break
+            require(time.monotonic() < deadline, "no live offer from VZ node")
+            time.sleep(0.1)
+        arm = nodes["arm"]
+        require(arm["id"] == joined["node"], "wrong node identity")
+        require(arm["guestReach"] == ["all"], "VZ NAT cannot restrict the guest's reach")
+        (offer,) = arm["offers"]
+        require((offer["backend"], offer["arch"]) == ("vz", "aarch64"), "wrong offer")
+        caps = set(offer["caps"])
+        needed = {"boot.direct-kernel", "console.serial", "abi.disk-serial"}
+        require(needed <= caps, f"missing capabilities: {needed - caps}")
+        unsupported = {"boot.uefi", "cpu.nested", "guest-channel.vsock"}
+        require(caps.isdisjoint(unsupported), f"false offer: {caps & unsupported}")
+        print(f"Joined {arm['id']} with {offer['backend']} on {offer['arch']}")
+
+        base = {
+            "arch": "aarch64",
+            "memory": {"mib": 512},
+            "disks": {"data": {"source": "blank", "size": 1}},
+            "nics": {},
+            "runStrategy": "halted",
+        }
+        linux = dict(base, firmware={"kind": "linux"})
+
+        def plan(spec, blocked=False):
+            return fleet(
+                "vm", "create", "--file", "-", "--dry-run", data=json.dumps(spec), blocked=blocked
+            )["decision"]
+
+        for spec, name, target, backend in [
+            (linux, "direct", "arm", "vz"),
+            (base, "firmware", "home", "fake"),
+        ]:
+            decision = plan(spec)
+            require([n["name"] for n in decision["chosen"]] == [target], decision)
+            (rejected,) = decision["rejected"]
+            require("firmware.kind" in " ".join(rejected["reasons"]), rejected)
+            vm = fleet("vm", "create", name, "--file", "-", data=json.dumps(spec))["status"]
+            require(vm["node"]["name"] == target and vm["abi"]["backend"] == backend, vm)
+            require(vm["phase"] == "stopped" and vm["incarnation"] is None, vm)
+            print(f"Automatically placed {name} on {target} ({backend})")
+
+        denied = plan(dict(linux, arch="x86_64"), blocked=True)
+        require(not denied["chosen"] and len(denied["rejected"]) == 2, denied)
+        for rejection in denied["rejected"]:
+            reason = " ".join(rejection["reasons"])
+            require("x86_64" in reason and "aarch64" in reason, reason)
+        print("Both nodes refused x86_64")
+
+        denied = plan(dict(linux, nics={"lan": {"reach": "lan"}}), blocked=True)
+        refused = next(n for n in denied["rejected"] if n["name"] == "arm")
+        require("nics.lan.reach" in " ".join(refused["reasons"]), refused)
+        print("VZ refused a network restriction it cannot enforce")
+
+        for name, destination, reason in [
+            ("direct", "home", "machine identifier"),
+            ("firmware", "arm", "moving a VM to a VZ node"),
+        ]:
+            before = fleet("vm", "show", name)
+            command = ["vm", "move", name, "--to", destination]
+            move = fleet(*command, "--dry-run", blocked=True)
+            blocker = next((b for b in move["blockers"] if "incompatible backends" in b), "")
+            require(not move["complete"] and "vz" in blocker and "fake" in blocker, move)
+            require(any(reason in b for b in move["blockers"]), move)
+            refusal = fleet(*command, error=True)
+            require(blocker in refusal and reason in refusal, refusal)
+            after = fleet("vm", "show", name)
+            require(after["metadata"]["id"] == before["metadata"]["id"], after)
+            for key in ["node", "abi", "disks"]:
+                require(after["status"][key] == before["status"][key], after)
+            require(after["status"]["phase"] == "stopped" and not after["status"]["lock"], after)
+            print(f"Move blocked for {name}: {blocker}")
+
+
+if __name__ == "__main__":
+    if not os.environ.get("BERTH_BUNDLE"):
+        raise SystemExit("Set BERTH_BUNDLE to the absolute path of a trusted VZ bundle")
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        test(Path(directory))
