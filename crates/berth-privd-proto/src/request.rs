@@ -1,4 +1,6 @@
-use berth_types::{Autostart, GiB, ImageFormat, MiB, Millis, Name, Sha256, VmId, VolumeId};
+use berth_types::{
+    Autostart, GiB, ImageFormat, MiB, Millis, Name, OperationId, Sha256, VmId, VolumeId,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::RenderedLaunch;
@@ -78,6 +80,16 @@ pub enum CoreRequest {
     Archive {
         vm: VmId,
         job: ArchiveJob,
+    },
+    /// The source must prevent starts across reboots before surrendering the VM.
+    BlockMove {
+        vm: VmId,
+        operation: OperationId,
+    },
+    /// Cancellation or a return can release only the block of that departure.
+    ReleaseMove {
+        vm: VmId,
+        operation: OperationId,
     },
 }
 

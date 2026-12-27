@@ -13,8 +13,8 @@ use berth_privd_proto::{
     StorageRequest, UnitState, UnitVerb, VolumeFormat, VolumeOp, VolumeReply, encode,
 };
 use berth_types::{
-    Arch, Autostart, Blake3, Generation, GiB, ImageFormat, Incarnation, MiB, Millis, Protocol,
-    Reach, RuntimeId, Sha256, UnixMillis, VmId, VolumeId,
+    Arch, Autostart, Blake3, Generation, GiB, ImageFormat, Incarnation, MiB, Millis, OperationId,
+    Protocol, Reach, RuntimeId, Sha256, UnixMillis, VmId, VolumeId,
 };
 use serde::Serialize;
 
@@ -101,6 +101,8 @@ fn name(request: &HostRequest) -> &'static str {
             CoreRequest::SetMemoryLimit { .. } => "set memory limit",
             CoreRequest::ConsoleLog { .. } => "console log",
             CoreRequest::Archive { .. } => "archive",
+            CoreRequest::BlockMove { .. } => "block move",
+            CoreRequest::ReleaseMove { .. } => "release move",
         },
         HostRequest::Storage(request) => match request {
             StorageRequest::Hello { .. } => "hello of the storage",
@@ -125,13 +127,14 @@ fn name(request: &HostRequest) -> &'static str {
     }
 }
 
-const REQUESTS: usize = 34;
+const REQUESTS: usize = 36;
 
 fn requests() -> Vec<HostRequest> {
     let (vm, id, size) = (vm(), volume(2), GiB(9));
     let unit = |verb| CoreRequest::Unit { vm, verb };
     let digest = Sha256::of(b"image");
     let autostart = Some(Autostart { order: 1 });
+    let operation = OperationId::new(UnixMillis(6), [6; 10]);
     let core = [
         CoreRequest::Hello { proto: PROTO },
         CoreRequest::Facts,
@@ -167,6 +170,8 @@ fn requests() -> Vec<HostRequest> {
                 volumes: vec![volume(1)],
             },
         },
+        CoreRequest::BlockMove { vm, operation },
+        CoreRequest::ReleaseMove { vm, operation },
     ];
     let storage = [
         StorageRequest::Hello { proto: PROTO },

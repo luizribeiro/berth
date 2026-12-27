@@ -94,6 +94,12 @@ fn describe_core(request: &CoreRequest) -> String {
             let autostart = autostart.map_or_else(|| "no".into(), |a| a.order.to_string());
             format!("set-autostart vm={vm} autostart={autostart}")
         }
+        CoreRequest::BlockMove { vm, operation } => {
+            format!("block-move vm={vm} operation={operation}")
+        }
+        CoreRequest::ReleaseMove { vm, operation } => {
+            format!("release-move vm={vm} operation={operation}")
+        }
         CoreRequest::SetShutdownLimit { limit } => format!("set-shutdown-limit ms={limit}"),
         CoreRequest::SetMemoryLimit { limit } => {
             let limit = limit.map_or_else(|| "none".into(), |limit| limit.to_string());

@@ -146,6 +146,14 @@ impl<U: UnitManager> Executor<U> {
                 before,
             )?)),
             CoreRequest::Archive { vm, job } => self.archive(&vm, &job),
+            CoreRequest::BlockMove { vm, operation } => {
+                self.block_move(&vm, operation)?;
+                Ok(HostReply::Done)
+            }
+            CoreRequest::ReleaseMove { vm, operation } => {
+                self.release_move(&vm, operation)?;
+                Ok(HostReply::Done)
+            }
         }
     }
 

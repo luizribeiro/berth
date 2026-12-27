@@ -12,7 +12,7 @@ use berth_hostfx::{Bundle, MemoryUnits, Paths, prepare_user};
 use berth_privd_proto::{
     AdmitImage, HostMode, HostReply, MAX_FRAME, PROTO, PoolId, UnitVerb, VolumeOp,
 };
-use berth_types::{GiB, ImageFormat, Millis, Sha256, UnixMillis, VmId, VolumeId};
+use berth_types::{GiB, ImageFormat, Millis, OperationId, Sha256, UnixMillis, VmId, VolumeId};
 use proptest::prelude::*;
 use tempfile::TempDir;
 
@@ -212,6 +212,41 @@ fn each_instance_serves_its_own_half() {
 }
 
 #[test]
+fn a_move_block_survives_a_lost_connection_and_a_late_release() {
+    let privd = Privd::start(Half::Core, me(), PATIENT);
+    let vm = vm();
+    let first = OperationId::new(UnixMillis(1), [1; 10]);
+    let next = OperationId::new(UnixMillis(2), [2; 10]);
+    let block = |operation| CoreRequest::BlockMove { vm, operation };
+    let release = |operation| CoreRequest::ReleaseMove { vm, operation };
+    let mut client = privd.greeted(CORE);
+    client.call(CoreRequest::AllocateUid { vm }).unwrap();
+    assert_eq!(client.call(block(first)), Ok(HostReply::Done));
+    drop(client);
+
+    let mut client = privd.greeted(CORE);
+    assert_eq!(client.call(block(first)), Ok(HostReply::Done));
+    assert_eq!(client.refused(block(next)), RefusalKind::Busy);
+    assert_eq!(client.refused(release(next)), RefusalKind::Busy);
+    assert_eq!(client.call(release(first)), Ok(HostReply::Done));
+    assert_eq!(client.call(release(first)), Ok(HostReply::Done));
+    client.call(block(next)).unwrap();
+    assert_eq!(client.refused(release(first)), RefusalKind::Busy);
+    assert_eq!(
+        client.refused(CoreRequest::Forget { vm }),
+        RefusalKind::Busy
+    );
+    client.call(release(next)).unwrap();
+    client.call(CoreRequest::Forget { vm }).unwrap();
+    privd
+        .log
+        .wait_for(&format!("block-move vm={vm} operation={first}"));
+    privd
+        .log
+        .wait_for(&format!("release-move vm={vm} operation={next}"));
+}
+
+#[test]
 fn nothing_happens_before_a_hello_of_the_right_version() {
     let privd = Privd::start(Half::Core, me(), PATIENT);
     let mut client = privd.connect();
@@ -371,7 +406,18 @@ fn the_log_has_every_request_and_no_secret() {
 
 #[test]
 fn a_request_that_changes_something_is_never_a_debug_line() {
-    let changes: [HostRequest; 7] = [
+    let operation = OperationId::new(UnixMillis(3), [3; 10]);
+    let changes: [HostRequest; 9] = [
+        CoreRequest::BlockMove {
+            vm: vm(),
+            operation,
+        }
+        .into(),
+        CoreRequest::ReleaseMove {
+            vm: vm(),
+            operation,
+        }
+        .into(),
         CoreRequest::AllocateUid { vm: vm() }.into(),
         CoreRequest::Forget { vm: vm() }.into(),
         CoreRequest::Relay { run: true }.into(),

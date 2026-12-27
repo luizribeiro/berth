@@ -2,21 +2,22 @@
 
 use berth_privd_proto::{
     AdmitImage, ArchiveJob, ArchiveKind, CoreRequest, FrameBuffer, FrameError, HostMode,
-    HostRefusal, HostReply, HostRequest, HostResult, MAX_FRAME, MAX_SEED, PoolId, RefusalKind,
-    StorageRequest, UnitVerb, VolumeOp, encode,
+    HostRefusal, HostReply, HostRequest, HostResult, MAX_FRAME, MAX_SEED, PROTO, PoolId,
+    RefusalKind, StorageRequest, UnitVerb, VolumeOp, encode,
 };
-use berth_types::{GiB, ImageFormat, MiB, Millis, Sha256, UnixMillis, VmId, VolumeId};
+use berth_types::{GiB, ImageFormat, MiB, Millis, OperationId, Sha256, UnixMillis, VmId, VolumeId};
 use proptest::prelude::*;
 
 fn requests() -> Vec<HostRequest> {
     let vm = VmId::new(UnixMillis(1), [1; 10]);
     let id = VolumeId::new(UnixMillis(2), [2; 10]);
     let pool = PoolId("default".parse().unwrap());
+    let operation = OperationId::new(UnixMillis(6), [6; 10]);
     let verb = UnitVerb::Stop {
         graceful: Millis(5),
     };
     vec![
-        CoreRequest::Hello { proto: 1 }.into(),
+        CoreRequest::Hello { proto: PROTO }.into(),
         CoreRequest::AllocateUid { vm }.into(),
         CoreRequest::Unit { vm, verb }.into(),
         CoreRequest::Relay { run: true }.into(),
@@ -38,6 +39,8 @@ fn requests() -> Vec<HostRequest> {
             },
         }
         .into(),
+        CoreRequest::BlockMove { vm, operation }.into(),
+        CoreRequest::ReleaseMove { vm, operation }.into(),
         StorageRequest::PutPool {
             pool: pool.clone(),
             path: Some("/srv/vms".into()),
@@ -90,7 +93,7 @@ fn frames_survive_any_split_of_the_stream() {
 fn replies_and_refusals_round_trip() {
     let results: [HostResult; 3] = [
         Ok(HostReply::Hello {
-            proto: 1,
+            proto: PROTO,
             mode: HostMode::System,
             version: "0.1.0".into(),
         }),

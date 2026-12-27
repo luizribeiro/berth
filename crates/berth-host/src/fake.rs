@@ -290,7 +290,7 @@ mod tests {
     use std::path::Path;
 
     use berth_privd_proto::{HostMode, RefusalKind, UnitState};
-    use berth_types::Generation;
+    use berth_types::{Generation, OperationId};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
@@ -309,6 +309,56 @@ mod tests {
             HostReply::Units(mut units) => units.pop(),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn a_move_blocks_starts_until_the_matching_release_after_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let host = fake(root.path());
+        let vm = VmId::new(UnixMillis(1), [1; 10]);
+        let operation = OperationId::new(UnixMillis(2), [2; 10]);
+        let other = OperationId::new(UnixMillis(3), [3; 10]);
+        let block = CoreRequest::BlockMove { vm, operation };
+        let release = |operation| HostRequest::from(CoreRequest::ReleaseMove { vm, operation });
+        let start = || {
+            HostRequest::from(CoreRequest::Unit {
+                vm,
+                verb: UnitVerb::Start,
+            })
+        };
+        host.call(CoreRequest::AllocateUid { vm }.into())
+            .await
+            .unwrap();
+        let launch = Box::new(crate::test_launch(vm, host.executor().bundle().id()));
+        host.call(
+            CoreRequest::Apply {
+                launch,
+                autostart: None,
+            }
+            .into(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(host.call(block.clone().into()).await, Ok(HostReply::Done));
+        drop(host);
+
+        let host = fake(root.path());
+        assert_eq!(
+            host.call(release(other)).await.unwrap_err().kind,
+            RefusalKind::Busy
+        );
+        assert_eq!(
+            host.call(start()).await.unwrap_err().kind,
+            RefusalKind::Busy
+        );
+        assert!(host.connect_ctl(vm).await.is_err());
+        assert_eq!(host.call(release(operation)).await, Ok(HostReply::Done));
+        host.call(start()).await.unwrap();
+        assert_eq!(state(&host).await.unwrap().vmm, ActiveState::Active);
+        assert_eq!(
+            host.call(block.into()).await.unwrap_err().kind,
+            RefusalKind::Busy
+        );
     }
 
     #[tokio::test]
