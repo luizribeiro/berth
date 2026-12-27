@@ -293,9 +293,13 @@ impl World {
         let deps = deps(host.clone(), config);
         let fleet = TestFleet::new(&deps);
         let guest = Arc::new(OneGuest::default());
-        let (mut services, _) = services(&deps, Arc::new(MemoryTransport::default()))
-            .await
-            .unwrap();
+        let (mut services, _, recovery) = services(
+            &deps,
+            Arc::new(MemoryTransport::default()),
+            Ok(env!("CARGO_BIN_EXE_berthd").into()),
+        )
+        .await
+        .unwrap();
         let streams = watch::Sender::new(0);
         let managers = Managers::default();
         let rival = Rival::default();
@@ -318,6 +322,7 @@ impl World {
         let backed_up = backups.0.clone();
         services.backups = Arc::new(backups);
         deps.late.fill(services);
+        recovery.start();
         let api = Arc::new(Api::new(deps.clone()).await.unwrap());
         let attic = fleet.add_node("attic", ATTIC);
         let world = Self {

@@ -394,6 +394,7 @@ pub struct World {
     pub workload: Arc<Workload>,
     /// The file `node.toml`, for the next start of berthd.
     pub config: NodeConfig,
+    pub image_isolation: bool,
     key: Arc<SoftwareKey>,
 }
 
@@ -491,6 +492,7 @@ impl World {
             clock,
             workload: Arc::default(),
             config: NodeConfig::default(),
+            image_isolation: true,
             key,
         }
     }
@@ -534,7 +536,9 @@ impl World {
         placement: Arc<dyn PlacementService>,
     ) -> Node {
         let authority = SystemAuthority::for_wiring();
-        let node = berth_node::new(deps.clone(), authority).await.unwrap();
+        let node = berth_node::new(deps.clone(), authority, self.image_isolation)
+            .await
+            .unwrap();
         deps.late.fill(Services {
             vms: node.vms.clone(),
             admission: node.admission.clone(),

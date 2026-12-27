@@ -164,6 +164,30 @@ pub fn check_raw(start: &[u8], file: u64) -> Result<u64, String> {
     Ok(file)
 }
 
+pub fn probe_image() -> [u8; 2048] {
+    let mut image = [0; 2048];
+    let fields: [(usize, &[u8]); 11] = [
+        (0, MAGIC),
+        (4, &VERSION.to_be_bytes()),
+        (20, &9u32.to_be_bytes()),
+        (24, &SECTOR.to_be_bytes()),
+        (36, &1u32.to_be_bytes()),
+        (40, &512u64.to_be_bytes()),
+        (48, &1024u64.to_be_bytes()),
+        (56, &1u32.to_be_bytes()),
+        (96, &4u32.to_be_bytes()),
+        (100, &MIN_HEADER.to_be_bytes()),
+        (1024, &1536u64.to_be_bytes()),
+    ];
+    for (at, bytes) in fields {
+        image[at..at + bytes.len()].copy_from_slice(bytes);
+    }
+    for count in image[1536..1544].as_chunks_mut::<2>().0 {
+        *count = 1u16.to_be_bytes();
+    }
+    image
+}
+
 #[cfg(test)]
 pub mod tests {
     use proptest::prelude::*;

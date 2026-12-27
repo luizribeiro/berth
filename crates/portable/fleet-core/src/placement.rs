@@ -273,6 +273,18 @@ pub fn decide(
                         if unsupported.is_empty() {
                             unsupported.extend(refused.0.into_iter().map(FieldError::from));
                         }
+                        if !requirements.images.is_empty()
+                            && facts.offers.iter().any(|offer| {
+                                offer
+                                    .lacking
+                                    .contains_key(AdvertFacts::IMAGE_ISOLATION_LACK)
+                            })
+                        {
+                            unsupported.push(FieldError::unsupported(
+                                "disks",
+                                "image isolation is unavailable on this node",
+                            ));
+                        }
                         unsupported.extend(over);
                         if reasons.is_empty() && unsupported.is_empty() {
                             let scored =
@@ -619,6 +631,38 @@ mod tests {
                 .iter()
                 .any(|why| why.contains("joined as x86_64"))
         );
+    }
+
+    #[test]
+    fn known_unavailable_image_isolation_excludes_only_fresh_image_placement() {
+        let lab = lab();
+        let mut unready = candidate(ATTIC);
+        for offer in &mut unready.facts.as_mut().unwrap().offers {
+            offer.lacking.insert(
+                AdvertFacts::IMAGE_ISOLATION_LACK.into(),
+                "unavailable".into(),
+            );
+        }
+        let candidates = [unready, candidate(CELLAR)];
+        let place = placement(json!({}));
+        let fresh = decide(&needs(), &place, &candidates, lab.roster());
+        assert_eq!(chosen(&fresh), ["cellar"]);
+        assert!(
+            fresh.rejected[0]
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("image isolation is unavailable"))
+        );
+
+        let attached = requirements(
+            &spec(json!({
+                "disks": { "root": { "source": { "volume": "kept" } } },
+                "placement": { "require": { "capabilities": ["disk.overlay"] } },
+            })),
+            &BTreeMap::new(),
+        );
+        let existing = decide(&attached, &place, &candidates, lab.roster());
+        assert_eq!(chosen(&existing), ["attic", "cellar"]);
     }
 
     #[test]

@@ -26,8 +26,7 @@ use tokio::sync::Semaphore;
 
 use crate::{
     fetch::Fetcher,
-    inspect::{ChildInspector, Inspector},
-    internal,
+    inspect::{ImageInspector, Inspector},
     pull::Pulls,
     seed, staging,
     turns::Turns,
@@ -37,7 +36,7 @@ use crate::{
 
 const DOWNLOADS: usize = 4;
 /// Copies from other nodes do not wait for servers that a user chose.
-const COPIES: usize = 4;
+pub(crate) const COPIES: usize = 4;
 const UPLOADS: usize = 8;
 const SWEEP_EVERY: Duration = Duration::from_secs(3600);
 
@@ -63,33 +62,20 @@ pub struct Storage {
 /// Lets a download outlive the request that began it.
 pub struct Handle(pub Arc<Storage>);
 
-pub fn new(deps: Deps) -> Arc<dyn StorageService> {
-    let inspector = std::env::current_exe().map(|program| ChildInspector { program });
-    let inspector: Box<dyn Inspector> = match inspector {
-        Ok(inspector) => Box::new(inspector),
-        Err(error) => Box::new(NoInspector(error.to_string())),
-    };
+pub fn new(deps: Deps, inspector: ImageInspector) -> (Arc<dyn StorageService>, Recovery) {
     let world = Box::new(Services(deps.clone()));
-    let storage = Storage::new(deps, world, inspector, &[]);
+    let storage = Storage::new(deps, world, Box::new(inspector), &[]);
     storage.clean();
-    tokio::spawn(run(Arc::downgrade(&storage)));
-    Arc::new(Handle(storage))
+    let recovery = Recovery(Arc::downgrade(&storage));
+    (Arc::new(Handle(storage)), recovery)
 }
 
-struct NoInspector(String);
+pub struct Recovery(Weak<Storage>);
 
-#[async_trait]
-impl Inspector for NoInspector {
-    fn check_available(&self) -> Result<(), Problem> {
-        Err(internal(format!("the path of berthd: {}", self.0)))
-    }
-
-    async fn inspect(
-        &self,
-        _image: std::fs::File,
-        _format: berth_types::ImageFormat,
-    ) -> Result<u64, Problem> {
-        Err(internal(format!("the path of berthd: {}", self.0)))
+impl Recovery {
+    /// Resuming a pull needs the other services to be wired first.
+    pub fn start(self) {
+        tokio::spawn(run(self.0));
     }
 }
 

@@ -12,8 +12,8 @@ use std::{
 };
 
 use berth_api::{
-    CreateVm, DeleteQuery, DeleteVmQuery, Image, ImagePath, ImageState, ImportQuery, List,
-    ListQuery, NoBody, NoPath, NoQuery, OpState, Operation, PlanReply, PlanRequest, Problem,
+    ConvertImage, CreateVm, DeleteQuery, DeleteVmQuery, Image, ImagePath, ImageState, ImportQuery,
+    List, ListQuery, NoBody, NoPath, NoQuery, OpState, Operation, PlanReply, PlanRequest, Problem,
     ProblemCode, ProjectQuery, Vm, VmPath, Volume, ops,
 };
 use berth_client::{Client, ClientError, Upload};
@@ -242,6 +242,58 @@ async fn hostile_images_are_refused() {
         assert!(!problem.detail.is_empty(), "{what}");
     }
     nothing_is_left(&node, &client).await;
+}
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn a_sparse_raw_image_round_trips_through_qcow2() {
+    const CLUSTER: usize = 1 << 18;
+    let mut raw = vec![0; 4 * CLUSTER + 512];
+    put(&mut raw, (1 << 16) - 2, b"header");
+    put(&mut raw, CLUSTER - 3, b"boundary");
+    raw[4 * CLUSTER + 500..].copy_from_slice(b"end of image");
+
+    let (_node, client) = start(true).await;
+    let upload = Upload::new(Cursor::new(raw.clone())).await.unwrap();
+    let query = ImportQuery {
+        format: Some(ImageFormat::Raw),
+        ..query(upload.sha256())
+    };
+    let original = client
+        .upload(&ops::IMAGE_IMPORT, image_path("original"), query, upload)
+        .await
+        .unwrap();
+
+    let convert = async |source: &Image, destination: &str, format| {
+        let request = ConvertImage {
+            source: source.metadata.name.clone(),
+            sha256: source.spec.sha256,
+            format,
+            storage: Name::default_storage(),
+        };
+        client
+            .call(
+                &ops::IMAGE_CONVERT,
+                image_path(destination),
+                NoQuery {},
+                request,
+            )
+            .await
+            .unwrap()
+    };
+    let packed = convert(&original, "packed", ImageFormat::Qcow2).await;
+    assert_eq!(packed.spec.format, ImageFormat::Qcow2);
+    assert_eq!(packed.status.virtual_size, raw.len() as u64);
+    let unpacked = convert(&packed, "unpacked", ImageFormat::Raw).await;
+    assert_eq!(unpacked.spec, original.spec);
+
+    let directory = tempfile::tempdir().unwrap();
+    let exported = directory.path().join("unpacked.raw");
+    client.export_image(&unpacked, &exported).await.unwrap();
+    assert!(
+        std::fs::read(exported).unwrap() == raw,
+        "round trip changed the RAW bytes"
+    );
 }
 
 fn create(vm: &str, mut spec: serde_json::Value, plan: &PlanReply) -> CreateVm {

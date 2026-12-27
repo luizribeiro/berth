@@ -73,7 +73,7 @@ async fn sites(dir: &Path, arch: Arch, target: Arch) -> Site {
         fleet: Some(fleet),
         ..SomeServices::default()
     });
-    let services = crate::new(deps, SystemAuthority::for_wiring())
+    let services = crate::new(deps, SystemAuthority::for_wiring(), true)
         .await
         .unwrap();
     Site {

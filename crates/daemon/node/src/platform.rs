@@ -39,6 +39,7 @@ use crate::{Node, internal, records::Definition};
 
 /// passt ends at once when it is told to.
 const LINGER: Duration = Duration::from_secs(5);
+pub(crate) const IMAGE_ISOLATION_UNAVAILABLE: &str = "image isolation is unavailable on this node";
 
 /// Every backend draws on the same host capacity and the same immutable runtime bundle.
 pub struct Platform {
@@ -56,6 +57,7 @@ pub struct Platform {
     pub guest_agent: Option<PathBuf>,
     /// When the host was asked for all this.
     pub since: UnixMillis,
+    pub image_isolation: bool,
     engines: Vec<Engine>,
 }
 
@@ -308,7 +310,7 @@ fn offered(machine: Machine, disk: GiB, settings: &CapacityOverride) -> Capacity
 }
 
 impl Platform {
-    pub async fn detect(deps: &Deps) -> Result<Self, Problem> {
+    pub async fn detect(deps: &Deps, image_isolation: bool) -> Result<Self, Problem> {
         // Every node has this pool. Nothing changes when it is there already.
         let pool = PoolId(Name::default_storage());
         ask(deps, StorageRequest::PutPool { pool, path: None }).await?;
@@ -344,8 +346,20 @@ impl Platform {
         for &backend in &deps.backends {
             let mut engine = Engine::probe(backend, &host, &raw.programs).await?;
             // Image admission requires a confined inspector. The backend only receives a raw disk.
-            if cfg!(target_os = "linux") && engine.offer.blocked.is_empty() {
+            if image_isolation && engine.offer.blocked.is_empty() {
                 engine.offer.caps.insert(Cap::DiskMaterialize);
+            }
+            if !image_isolation {
+                engine.offer.caps.remove(&Cap::DiskMaterialize);
+                for key in [
+                    Cap::DiskMaterialize.key(),
+                    berth_fleet_core::AdvertFacts::IMAGE_ISOLATION_LACK,
+                ] {
+                    engine
+                        .offer
+                        .lacking
+                        .insert(key.into(), IMAGE_ISOLATION_UNAVAILABLE.into());
+                }
             }
             if engines
                 .iter()
@@ -370,6 +384,7 @@ impl Platform {
             runtime: raw.runtime,
             guest_agent: raw.guest_agent.map(PathBuf::from),
             since: deps.clock.now(),
+            image_isolation,
         })
     }
 
@@ -597,6 +612,7 @@ mod tests {
             runtime: RuntimeId::of(b"bundle"),
             guest_agent: None,
             since: UnixMillis(1),
+            image_isolation: true,
             engines,
         }
     }

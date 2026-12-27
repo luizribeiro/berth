@@ -33,12 +33,19 @@ enum Command {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command.unwrap_or(Command::Run(cli.run)) {
-        Command::Run(args) => run::main(args),
-        Command::User(args) => user_session::main(args),
-        Command::InspectImage(args) => inspect::main(args),
+        Command::Run(args) => run::main(args).map(|()| ExitCode::SUCCESS),
+        Command::User(args) => user_session::main(args).map(|()| ExitCode::SUCCESS),
+        Command::InspectImage(args) => {
+            // SAFETY: CLI dispatch precedes daemon startup, and parsing the arguments
+            // leaves no live descriptor owners beyond stdio.
+            #[allow(unsafe_code)]
+            unsafe {
+                inspect::main(args)
+            }
+        }
     };
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(error) => {
             eprintln!("roostd: {error:#}");
             ExitCode::from(2)

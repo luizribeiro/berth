@@ -18,7 +18,7 @@ mod turns;
 mod volumes;
 mod world;
 
-pub use service::new;
+pub use service::{Recovery, new};
 
 use berth_api::{Problem, ProblemCode};
 

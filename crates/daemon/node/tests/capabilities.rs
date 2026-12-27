@@ -553,6 +553,46 @@ async fn a_volume_that_lies_on_an_image_needs_what_an_image_does() {
     patch.await.unwrap();
 }
 
+#[tokio::test]
+async fn unavailable_image_isolation_refuses_new_overlays_but_still_boots_them() {
+    let mut world = World::new();
+    let node = world.boot().await;
+    let digest = world.storage.add_image("debian", 1);
+    let spec = json!({
+        "disks": { "root": { "source": { "image": format!("sha256:{digest}") } } },
+        "runStrategy": "manual",
+    });
+    let existing = id(&node.create("existing", spec.clone()).await);
+    drop(node);
+
+    world.image_isolation = false;
+    let node = world.boot().await;
+    let vm = node.new_id();
+    let request = create("fresh", spec);
+    let ReserveReply::Refuse(refusal) = node.reserve(vm, &request).await.unwrap() else {
+        panic!("an unavailable worker must prevent reservation");
+    };
+    assert_eq!(refusal.class, RefusalClass::Unsupported);
+    assert_eq!(refusal.unsupported[0].path, "disks.root.source");
+    assert!(
+        refusal.unsupported[0]
+            .message
+            .contains("image isolation is unavailable")
+    );
+    let advert = node.admission.advert().await.unwrap();
+    let facts = advert.peek_unverified().unwrap().facts().unwrap();
+    let offer = &facts.offers[0];
+    assert!(offer.caps.contains(&Cap::DiskOverlay));
+    assert!(!offer.caps.contains(&Cap::DiskMaterialize));
+    assert_eq!(
+        offer.lacking["disk.materialize"],
+        "image isolation is unavailable on this node"
+    );
+    node.try_power(existing, PowerVerb::Start, false)
+        .await
+        .unwrap();
+}
+
 /// Only a VMM may write down how large a disk on an image is. The host makes any other file longer.
 #[tokio::test]
 async fn a_disk_on_an_image_grows_only_with_a_vmm_that_can_do_that() {

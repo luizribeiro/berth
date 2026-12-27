@@ -72,6 +72,7 @@ berth-access = { workspace = true, features = ["testing"] }
 berth-age.workspace = true
 berth-client.workspace = true
 berth-forms.workspace = true
+berth-sandbox.workspace = true
 berth-service = { workspace = true, features = ["testing"] }
 berth-store = { workspace = true, features = ["testing"] }
 tempfile.workspace = true

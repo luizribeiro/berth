@@ -22,7 +22,7 @@ use berth_types::{
 use crate::{
     Node, internal,
     operations::no_vm,
-    platform::ForHost,
+    platform::{ForHost, IMAGE_ISOLATION_UNAVAILABLE},
     records::{
         AgentSetup, Base, Definition, DiskRow, Made, OperationRow, RunningAs, VmRow, addresses,
         needs,
@@ -385,6 +385,15 @@ impl Node {
                         let message = "the request does not say which content the name stands for";
                         unprocessable(format!("pins.{image}"), code::REQUIRED, message)
                     })?;
+                    if !self.platform.image_isolation {
+                        return Err(Problem::unsupported(vec![FieldError::unsupported(
+                            format!("disks.{name}.source"),
+                            IMAGE_ISOLATION_UNAVAILABLE,
+                        )])
+                        .with_hint(
+                            "choose a node with working image isolation or use a blank volume",
+                        ));
+                    }
                     if spec.portable_arm64() {
                         DiskRow {
                             made: Made::Materialize(digest),

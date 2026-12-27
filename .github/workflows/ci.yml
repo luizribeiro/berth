@@ -145,6 +145,9 @@ jobs:
         with:
           cargo-cache: client
       - run: cargo nextest run --package berth --package berthtop --package berth-client --package berth-converge
+      - run: >-
+          cargo nextest run --package berth-sandbox --package berth-storage
+          -E 'test(=unimplemented_host_refuses) | test(=tests::images::unavailable_inspection_blocks_images_before_a_transfer_or_write)'
 
   # The packages for other systems. There is only room to cache QEMU, so they take long.
   packages:

@@ -21,7 +21,12 @@ fn invalid(text: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, text.into())
 }
 
-pub fn expand(mut image: &File, expected: Sha256, mut out: impl Write) -> io::Result<Sha256> {
+pub fn expand(
+    mut image: &File,
+    length: u64,
+    expected: Sha256,
+    mut out: impl Write,
+) -> io::Result<Sha256> {
     let mut start = vec![0; MAX_HEADER];
     let mut hash = sha2::Sha256::new();
     loop {
@@ -34,7 +39,6 @@ pub fn expand(mut image: &File, expected: Sha256, mut out: impl Write) -> io::Re
     if Sha256::new(hash.finalize().into()) != expected {
         return Err(invalid("the image does not match its digest"));
     }
-    let length = image.metadata()?.len();
     start.truncate(length.min(MAX_HEADER as u64) as usize);
     image.read_exact_at(&mut start, 0)?;
     let mut remaining = check(&start, length).map_err(invalid)?;
@@ -149,7 +153,7 @@ mod tests {
         file.write_all(bytes)?;
         file.rewind()?;
         let mut out = Vec::new();
-        let digest = expand(&file, expected, &mut out)?;
+        let digest = expand(&file, bytes.len() as u64, expected, &mut out)?;
         assert_eq!(digest, Sha256::of(&out));
         Ok(out)
     }

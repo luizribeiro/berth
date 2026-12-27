@@ -48,8 +48,12 @@ pub struct NodeServices {
 
 /// Counts what the VMs of this node hold, and looks after them from then on. `authority` lets the
 /// node act on its own: it ends VMs whose time is up, and restarts others.
-pub async fn new(deps: Deps, authority: SystemAuthority) -> Result<NodeServices, Problem> {
-    let platform = Platform::detect(&deps).await?;
+pub async fn new(
+    deps: Deps,
+    authority: SystemAuthority,
+    image_isolation: bool,
+) -> Result<NodeServices, Problem> {
+    let platform = Platform::detect(&deps, image_isolation).await?;
     let vms = (deps.store).read(|tx| {
         let (vms, _) = tx.list_readable::<VmRow>()?;
         let held = vms

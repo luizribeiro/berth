@@ -187,6 +187,7 @@ pub struct Declared {
     pub format: ImageFormat,
     pub arch: Option<Arch>,
     pub pool: PoolId,
+    pub expected_virtual_size: Option<u64>,
 }
 
 fn changed(name: &Name) -> Problem {
@@ -237,10 +238,14 @@ impl Storage {
         stored: &Versioned<ImageRow>,
         content: Option<&ContentRow>,
         vms: &[Vm],
+        track_pull: bool,
     ) -> Image {
         let row = &stored.record;
         let content = content.filter(|_| row.proven);
-        let state = match (content, self.pulls.state(&row.name), &row.failure) {
+        let pull = track_pull
+            .then(|| self.pulls.state(&row.name, stored.version))
+            .flatten();
+        let state = match (content, pull, &row.failure) {
             (Some(_), _, _) => ImageState::Ready,
             (None, Some(state), _) => state,
             (None, None, Some(reason)) => ImageState::Failed {
@@ -298,19 +303,19 @@ impl Storage {
         let contents: BTreeMap<_, _> = contents.collect();
         let views = rows.iter().map(|row| {
             let content = contents.get(&row.record.spec.sha256);
-            self.image_view(row, content, &vms)
+            self.image_view(row, content, &vms, true)
         });
         Ok(views.collect())
     }
 
-    async fn show(&self, row: &Versioned<ImageRow>) -> Result<Image, Problem> {
+    async fn show(&self, row: &Versioned<ImageRow>, track_pull: bool) -> Result<Image, Problem> {
         let content = self.content(&row.record.spec.sha256).await?;
-        Ok(self.image_view(row, content.as_ref(), &self.vms().await?))
+        Ok(self.image_view(row, content.as_ref(), &self.vms().await?, track_pull))
     }
 
     pub async fn image(&self, permit: &Permit) -> Result<Image, Problem> {
         let row = objects::get(&self.deps.store, permit.image_name()?.to_string()).await?;
-        self.show(&row).await
+        self.show(&row, true).await
     }
 
     /// Whether the caller may use this content under some name already.
@@ -398,7 +403,9 @@ impl Storage {
         }
         Ok(Applied {
             changed: applied.changed,
-            object: self.show(&applied.object).await?,
+            object: self
+                .show(&applied.object, !dry_run || !applied.changed)
+                .await?,
         })
     }
 
@@ -411,8 +418,11 @@ impl Storage {
         let next =
             move |_: &Tx<'_>, current: Option<&ImageRow>| Ok(change.apply(current, &write, now));
         let key = name.to_string();
+        let dry_run = options.dry_run;
         let applied = objects::put(&self.deps.store, key, options, now, next).await?;
-        self.pulls.look_again(&name);
+        if !dry_run {
+            self.pulls.look_again(&name);
+        }
         Ok(applied)
     }
 
@@ -468,13 +478,11 @@ impl Storage {
             format,
             arch: content.arch,
             pool,
+            expected_virtual_size: Some(size),
         };
         // Concurrent creations can finish converting the same image together.
         let _turn = self.contents.take(converted).await;
         let admitted = self.admit(staged, declared).await?;
-        if admitted.virtual_size != content.virtual_size {
-            return Err(internal("the converted image has the wrong size"));
-        }
         self.note_use(&admitted).await?;
         Ok(converted)
     }
@@ -535,7 +543,7 @@ impl Storage {
             Ok(change.apply(None, &write, now))
         };
         let applied = objects::put(&self.deps.store, name.to_string(), options, now, next).await?;
-        self.show(&applied.object).await
+        self.show(&applied.object, true).await
     }
 
     /// Verifies staged content and adds it, unless it is here already. The caller has the turn for
@@ -550,16 +558,25 @@ impl Storage {
             format,
             arch,
             pool,
+            expected_virtual_size,
         } = declared;
+        let check_size = |actual| {
+            if expected_virtual_size.is_some_and(|expected| expected != actual) {
+                return Err(internal("the converted image has the wrong size"));
+            }
+            Ok(())
+        };
         let size = staged.finish(&digest).await?;
         if let Some(existing) = self.content(&digest).await? {
             return if existing.format == format {
+                check_size(existing.virtual_size)?;
                 Ok(existing)
             } else {
                 Err(other_format(existing.format))
             };
         }
         let virtual_size = self.inspector.inspect(staged.open()?, format).await?;
+        check_size(virtual_size)?;
         let request = StorageRequest::AdmitImage(AdmitImage {
             pool: pool.clone(),
             staged: staged.name.clone(),
@@ -614,6 +631,7 @@ impl Storage {
             format: import.format,
             arch: None,
             pool,
+            expected_virtual_size: None,
         };
         self.admit(staged, declared).await?;
         let change = Change {
@@ -629,7 +647,7 @@ impl Storage {
             proven: true,
             anywhere: false,
         };
-        self.show(&self.write_image(change, options).await?.object)
+        self.show(&self.write_image(change, options).await?.object, true)
             .await
     }
 
@@ -867,6 +885,7 @@ impl Storage {
             format: facts.format,
             arch: facts.arch,
             pool,
+            expected_virtual_size: None,
         };
         let _turn = self.contents.take(digest).await;
         Ok(self.admit(staged, declared).await?.facts(None))

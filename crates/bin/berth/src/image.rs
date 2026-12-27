@@ -2,8 +2,8 @@ use std::{path::PathBuf, time::Duration};
 
 use anyhow::Context as _;
 use berth_api::{
-    Image, ImagePath, ImageSpec, ImageState, ImageStatus, ImportQuery, ListQuery, NoBody, Problem,
-    ProblemCode, ProjectQuery, PutRequest, ops,
+    Image, ImagePath, ImageSpec, ImageState, ImageStatus, ImportQuery, ListQuery, NoBody,
+    ProjectQuery, PutRequest, ops,
 };
 use berth_client::{Client, ClientError, Upload};
 use berth_types::{Arch, ImageFormat, Name, Sha256};
@@ -316,21 +316,21 @@ async fn ready(
     client: &Client,
     path: &ImagePath,
     mut image: Image,
-) -> Result<Image, ClientError> {
+) -> anyhow::Result<Image> {
     let deadline = Instant::now() + app.patience(Duration::ZERO);
     let mut progress = Progress::new();
     loop {
         match &image.status.state {
             ImageState::Ready => return Ok(image),
             ImageState::Failed { reason } => {
-                return Err(Problem::new(ProblemCode::Unprocessable, reason).into());
+                anyhow::bail!("image pull failed: {reason}");
             }
             other => {
                 progress.show(&state(other));
             }
         }
         if Instant::now() >= deadline {
-            return Err(ClientError::Timeout);
+            return Err(ClientError::Timeout.into());
         }
         sleep_until(deadline.min(Instant::now() + Duration::from_millis(500))).await;
         let query = ProjectQuery::default();
@@ -340,7 +340,7 @@ async fn ready(
         {
             Ok(latest) => image = latest,
             Err(error) if error.is_transient() => {}
-            Err(error) => return Err(error),
+            Err(error) => return Err(error.into()),
         }
     }
 }

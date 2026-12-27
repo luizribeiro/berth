@@ -146,6 +146,9 @@ fn some_names<S: Serializer>(
 }
 
 impl AdvertFacts {
+    /// A node-wide refusal recorded in the existing offer reason map.
+    pub const IMAGE_ISOLATION_LACK: &str = "storage.image-isolation";
+
     pub fn host_problem(&self, roster: berth_types::Arch) -> Option<String> {
         let arch = self.host_arch.filter(|arch| *arch != roster)?;
         Some(format!(

@@ -11,6 +11,15 @@ use crate::qcow2::tests as qcow2;
 
 const DAY: u64 = 24 * 3_600_000;
 
+struct FixedInspector(Result<u64, Problem>);
+
+#[async_trait]
+impl crate::inspect::Inspector for FixedInspector {
+    async fn inspect(&self, _image: std::fs::File, _format: ImageFormat) -> Result<u64, Problem> {
+        self.0.clone()
+    }
+}
+
 impl Fixture {
     /// What is left of berthd after a crash.
     fn restart(&mut self) {
@@ -179,10 +188,8 @@ const DISK: u64 = 10 << 30;
 #[tokio::test]
 async fn unavailable_inspection_blocks_images_before_a_transfer_or_write() {
     let mut node = Fixture::new().await;
-    Arc::get_mut(&mut node.service.0).unwrap().inspector =
-        Box::new(crate::inspect::ChildInspector {
-            program: std::env::current_exe().unwrap(),
-        });
+    let inspector = crate::inspect::ImageInspector::probe(std::env::current_exe()).await;
+    Arc::get_mut(&mut node.service.0).unwrap().inspector = Box::new(inspector);
     let refused = |problem: Problem| {
         assert_eq!(problem.code, ProblemCode::NotImplemented);
         assert!(problem.detail.contains("image inspection on macOS"));
@@ -212,6 +219,23 @@ async fn unavailable_inspection_blocks_images_before_a_transfer_or_write() {
     refused(copied.unwrap_err());
     assert!(node.service.0.image_rows().await.unwrap().is_empty());
     assert_eq!(node.server.requests(), 0);
+    assert_eq!((node.files("staging"), node.files("images")), (0, 0));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_missing_worker_has_an_actionable_refusal_without_its_path() {
+    let mut node = Fixture::new().await;
+    let path = node.directory.path().join("private-worker-path");
+    let inspector = crate::inspect::ImageInspector::probe(Ok(path)).await;
+    Arc::get_mut(&mut node.service.0).unwrap().inspector = Box::new(inspector);
+    let problem = node.import("debian", &qcow2(1)).await.unwrap_err();
+    assert_eq!(problem.code, ProblemCode::Unavailable);
+    assert_eq!(
+        problem.detail,
+        "image isolation is unavailable on this node"
+    );
+    assert!(problem.hint.unwrap().contains("use a blank volume"));
     assert_eq!((node.files("staging"), node.files("images")), (0, 0));
 }
 
@@ -861,6 +885,130 @@ async fn a_failed_download_says_why_and_can_be_repeated() {
 }
 
 #[tokio::test]
+async fn a_worker_timeout_leaves_a_pull_eligible_for_startup_recovery() {
+    let mut node = Fixture::new().await;
+    let timeout = Problem::new(ProblemCode::Timeout, "inspecting the image took too long");
+    Arc::get_mut(&mut node.service.0).unwrap().inspector = Box::new(FixedInspector(Err(timeout)));
+    let content = qcow2(1);
+    let url = node.server.serve("debian", &content);
+    node.put(0, "debian", spec(Some(url), &content))
+        .await
+        .unwrap();
+    assert_eq!(
+        node.ensure("debian", &content).await.unwrap_err().code,
+        ProblemCode::Timeout
+    );
+    assert_eq!(
+        node.settled("debian").await,
+        ImageState::Failed {
+            reason: "inspecting the image took too long".to_owned(),
+        }
+    );
+    assert_eq!((node.files("staging"), node.files("images")), (0, 0));
+
+    let saved = node
+        .service
+        .0
+        .image_row(&name("debian"))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut previous = saved.record.clone();
+    previous.proven = true;
+    previous.failure = Some("a previous download failed".to_owned());
+    let version = saved.version;
+    node.store
+        .write(move |tx| tx.put(&previous, berth_store::Expect::Version(version)))
+        .await
+        .unwrap();
+    assert_eq!(
+        node.ensure("debian", &content).await.unwrap_err().code,
+        ProblemCode::Timeout
+    );
+    let unchanged = node
+        .service
+        .0
+        .image_row(&name("debian"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(unchanged.record.proven);
+    assert_eq!(
+        unchanged.record.failure.as_deref(),
+        Some("a previous download failed")
+    );
+
+    node.store
+        .write(move |tx| {
+            tx.put(
+                &saved.record,
+                berth_store::Expect::Version(unchanged.version),
+            )
+        })
+        .await
+        .unwrap();
+    node.restart();
+    assert_eq!(
+        node.image("debian").await.unwrap().status.state,
+        ImageState::Pending
+    );
+    node.service.0.resume_images().await.unwrap();
+    assert_eq!(node.settled("debian").await, ImageState::Ready);
+}
+
+#[tokio::test]
+async fn a_pull_waiter_sees_a_worker_failure_and_can_retry_the_same_image() {
+    use std::sync::atomic::AtomicBool;
+
+    struct Once(AtomicBool);
+
+    #[async_trait]
+    impl crate::inspect::Inspector for Once {
+        async fn inspect(&self, image: std::fs::File, format: ImageFormat) -> Result<u64, Problem> {
+            if self.0.swap(false, Ordering::Relaxed) {
+                return Err(Problem::new(
+                    ProblemCode::Unavailable,
+                    "image isolation is unavailable on this node",
+                )
+                .with_hint("ask the node administrator to check the sandbox"));
+            }
+            crate::inspect::Inspector::inspect(&InProcess, image, format).await
+        }
+    }
+
+    let mut node = Fixture::new().await;
+    Arc::get_mut(&mut node.service.0).unwrap().inspector = Box::new(Once(AtomicBool::new(true)));
+    let content = qcow2(1);
+    let image = spec(Some(node.server.serve("debian", &content)), &content);
+    node.put(0, "debian", image.clone()).await.unwrap();
+    assert_eq!(node.settled("debian").await, ImageState::Failed {
+        reason: "image isolation is unavailable on this node (ask the node administrator to check the sandbox)".to_owned(),
+    });
+    let row = node
+        .service
+        .0
+        .image_row(&name("debian"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(row.record.failure.is_none());
+    let mut preview = image.clone();
+    preview.sha256 = Sha256::of(b"another image");
+    let dry = WriteOptions {
+        dry_run: true,
+        ..WriteOptions::default()
+    };
+    let (_, previewed) = node.put_with(0, "debian", preview, dry).await.unwrap();
+    assert_eq!(previewed.status.state, ImageState::Pending);
+    assert!(matches!(
+        node.image("debian").await.unwrap().status.state,
+        ImageState::Failed { .. }
+    ));
+    node.put(0, "debian", image).await.unwrap();
+    assert_eq!(node.settled("debian").await, ImageState::Ready);
+}
+
+#[tokio::test]
 async fn new_root_certificates_count_without_a_restart() {
     // The environment of a test cannot change while others run, so it is that of a child.
     const VARIABLE: &str = "SSL_CERT_FILE";
@@ -1179,6 +1327,36 @@ fn conversion(image: &Image, format: ImageFormat) -> berth_api::ConvertImage {
         format,
         storage: Name::default_storage(),
     }
+}
+
+#[tokio::test]
+async fn a_conversion_with_the_wrong_virtual_size_is_never_published() {
+    let mut node = Fixture::new().await;
+    let raw = [1; 512];
+    let upload = ImportImage {
+        format: ImageFormat::Raw,
+        ..upload(&raw)
+    };
+    let original = node.import_as(0, "linux", &raw, upload).await.unwrap();
+    let files = node.files("images");
+    Arc::get_mut(&mut node.service.0).unwrap().inspector = Box::new(FixedInspector(Ok(1024)));
+    let request = conversion(&original, ImageFormat::Qcow2);
+    let permit = conversion_permit(&request.source, "packed", None);
+    let problem = node
+        .service
+        .convert_image(&permit, request, WriteOptions::default())
+        .await
+        .unwrap_err();
+    assert!(problem.detail.contains("wrong size"));
+    assert!(
+        node.service
+            .0
+            .image_row(&name("packed"))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!((node.files("staging"), node.files("images")), (0, files));
 }
 
 #[tokio::test]
