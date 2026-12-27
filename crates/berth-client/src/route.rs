@@ -4,7 +4,7 @@ use berth_api::RosterPage;
 use berth_auth::RequestTarget;
 use berth_fleet_core::{ChainStore, NodeAddr, NodeRecord, Roster, RosterError};
 use berth_transport::Connection;
-use berth_types::{Epoch, FleetId, NodeId};
+use berth_types::{Epoch, FleetId, NodeId, VmId};
 
 use crate::{ClientError, Context, RequestSigner, draft::Hosted};
 
@@ -23,6 +23,8 @@ pub(crate) enum Route {
 pub(crate) struct Learned {
     pub(crate) entry: Option<NodeAddr>,
     pub(crate) home: Option<NodeId>,
+    // Routing hints can come from redirects. Only signed records establish a change of owner.
+    pub(crate) owners: BTreeMap<VmId, (FleetId, NodeId, Epoch)>,
     pub(crate) hosts: BTreeMap<Hosted, NodeId>,
     pub(crate) roster: Option<Arc<Roster>>,
     /// The newest change that this device has seen. A survey also hears older rosters, and none of
@@ -40,6 +42,13 @@ impl Learned {
             self.hosts.clear();
         }
         self.hosts.insert(hosted, node);
+    }
+
+    pub(crate) fn remember_owner(&mut self, vm: VmId, fleet: FleetId, node: NodeId, epoch: Epoch) {
+        if self.owners.len() >= MAX_HOSTS && !self.owners.contains_key(&vm) {
+            self.owners.pop_first();
+        }
+        self.owners.insert(vm, (fleet, node, epoch));
     }
 
     /// The home node, and what this device has verified about `node`.
@@ -162,7 +171,11 @@ mod tests {
             let hosted = Hosted::Operation(OperationId::new(UnixMillis(n), [0; 10]));
             learned.remember(hosted.clone(), NodeId::new([1; 16]));
             assert!(learned.hosts.contains_key(&hosted));
+            let vm = VmId::new(UnixMillis(n), [0; 10]);
+            learned.remember_owner(vm, FleetId::new([2; 16]), NodeId::new([1; 16]), Epoch(1));
+            assert!(learned.owners.contains_key(&vm));
         }
         assert!(learned.hosts.len() <= MAX_HOSTS);
+        assert_eq!(learned.owners.len(), MAX_HOSTS);
     }
 }

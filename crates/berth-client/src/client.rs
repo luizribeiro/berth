@@ -417,11 +417,25 @@ impl Client {
         }
         let by_id = Hosted::Vm(VmRef::Id(record.vm), None);
         let mut learned = self.learned();
-        // A VM never moves, and its id is never used again.
-        if let Some(other) = learned
+        if let Some(&(fleet, other, epoch)) = learned.owners.get(&record.vm) {
+            if fleet != record.fleet || record.epoch < epoch {
+                return Err(ClientError::Reply(
+                    "the VM record is stale or from another fleet".into(),
+                ));
+            }
+            if other == record.node && record.epoch > epoch && !record.received_from(other, epoch) {
+                return Err(ClientError::Reply(
+                    "the VM record does not prove its return to this node".into(),
+                ));
+            }
+            if other != record.node && !record.received_from(other, epoch) {
+                let nodes = format!("{other} and {} claim VM {}", record.node, record.vm);
+                return Err(Problem::new(ProblemCode::ClaimedTwice, nodes).into());
+            }
+        } else if let Some(other) = learned
             .hosts
             .get(&by_id)
-            .filter(|node| **node != record.node)
+            .filter(|node| **node != record.node && !record.received_from(**node, Epoch(0)))
         {
             let nodes = format!("{other} and {} claim VM {}", record.node, record.vm);
             return Err(Problem::new(ProblemCode::ClaimedTwice, nodes).into());
@@ -429,6 +443,7 @@ impl Client {
         learned.remember(by_id, record.node);
         let as_asked = Hosted::vm(vm.clone(), Some(project.clone()));
         learned.remember(as_asked, record.node);
+        learned.remember_owner(record.vm, record.fleet, record.node, record.epoch);
         drop(learned);
         Ok(signed)
     }
@@ -698,8 +713,10 @@ impl Client {
                     && scope == OpScope::Host
                     && matches!(problem.code, ProblemCode::NotFound | ProblemCode::Forbidden)
             }
-            // The home may have moved. A VM does not move, so its host is just down.
-            ClientError::Dial(_) if failed.remembered => scope == OpScope::Home,
+            // Operations stay where they ran even when their VM has moved.
+            ClientError::Dial(_) if failed.remembered => {
+                scope == OpScope::Home || matches!(draft.hosted, Some(Hosted::Vm(..)))
+            }
             ClientError::Dial(_) => self.options.node.is_none(),
             _ => false,
         };

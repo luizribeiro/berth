@@ -2,15 +2,18 @@
 
 use std::time::Duration;
 
-use berth_api::{DeleteVmQuery, NoBody, OpState, ProblemCode, ops::VM_DELETE};
+use berth_api::{
+    DeleteVmQuery, NoBody, OpState, ProblemCode, ProjectQuery,
+    ops::{VM_DELETE, VM_GET},
+};
 use berth_auth::Signed;
 use berth_client::ClientError;
-use berth_fleet_core::VmRecord;
-use berth_types::{FleetId, Name, VmRef};
+use berth_fleet_core::{HandOver, VmRecord};
+use berth_types::{Blake3, Epoch, FleetId, Name, VmRef};
 
 use crate::{
     fleet::{Answer, Fleet, misdirected, name, node, node_key, ok, problem, status},
-    objects::{by_name, code, operation, record, record_in, vm_id},
+    objects::{by_id, by_name, code, operation, record, record_in, vm_id},
 };
 
 async fn locate(answer: Answer, vm: &VmRef) -> Result<VmRecord, ClientError> {
@@ -62,6 +65,90 @@ async fn a_second_node_that_claims_a_known_vm_is_not_believed() {
     client.locate(&vm, &project).await.unwrap();
     let error = client.locate(&vm, &project).await.unwrap_err();
     assert_eq!(code(&error), Some(ProblemCode::ClaimedTwice));
+}
+
+#[tokio::test]
+async fn a_client_follows_a_signed_move_and_refuses_a_stale_claim() {
+    let fleet = Fleet::default();
+    let id = vm_id(1);
+    let old = record(id, node(2), 2);
+    let mut moved = record(id, node(3), 3).peek_unverified().unwrap();
+    moved.epoch = Epoch(2);
+    let step = HandOver {
+        fleet: moved.fleet,
+        vm: id,
+        from: node(2),
+        to: node(3),
+        epoch: moved.epoch,
+        content: Blake3::of(b"disks"),
+        at: moved.at,
+    };
+    let claim = |signer| {
+        let mut claim = moved.clone();
+        claim
+            .hand_overs
+            .push(Signed::sign(&step, &node_key(signer)).unwrap());
+        ok(&Signed::sign(&claim, &node_key(3)).unwrap())
+    };
+    fleet.start_with(1, [ok(&old), claim(3), claim(2), ok(&old), claim(2)]);
+    let old_op = |state| operation(1, id, node(2), state);
+    let done = old_op(OpState::Succeeded);
+    fleet.start_with(2, [ok(&done), ok(&done)]);
+    let current = crate::objects::vm(id, &name("web"), node(3));
+    fleet.start_with(3, [ok(&current), ok(&current)]);
+    let client = fleet.client([1, 2, 3]);
+    let (vm, project) = (VmRef::Id(id), Name::default_project());
+    client.locate(&vm, &project).await.unwrap();
+    let error = client.locate(&vm, &project).await.unwrap_err();
+    assert_eq!(code(&error), Some(ProblemCode::ClaimedTwice));
+    client.locate(&vm, &project).await.unwrap();
+    assert!(client.locate(&vm, &project).await.is_err());
+    let hinted = fleet.client([1, 2, 3]);
+    for (device, needs_proof) in [(&client, false), (&hinted, true)] {
+        device
+            .wait(&old_op(OpState::Running), Duration::from_secs(5))
+            .await
+            .unwrap();
+        if needs_proof {
+            device.locate(&vm, &project).await.unwrap();
+        }
+        device
+            .call(&VM_GET, by_id(1), ProjectQuery::default(), NoBody)
+            .await
+            .unwrap();
+        assert_eq!(fleet.trace().last().unwrap().0, node(3));
+    }
+}
+
+#[tokio::test]
+async fn a_higher_epoch_on_the_same_node_needs_a_round_trip() {
+    let fleet = Fleet::default();
+    let id = vm_id(1);
+    let old = record(id, node(2), 2);
+    let mut back = old.peek_unverified().unwrap();
+    back.epoch = Epoch(3);
+    let unsupported = Signed::sign(&back, &node_key(2)).unwrap();
+    for (from, to, epoch) in [(2, 3, 2), (3, 2, 3)] {
+        let step = HandOver {
+            fleet: back.fleet,
+            vm: id,
+            from: node(from),
+            to: node(to),
+            epoch: Epoch(epoch),
+            content: Blake3::of(b"disks"),
+            at: back.at,
+        };
+        back.hand_overs
+            .push(Signed::sign(&step, &node_key(from)).unwrap());
+    }
+    let proven = Signed::sign(&back, &node_key(2)).unwrap();
+    fleet.start_with(1, [ok(&old), ok(&unsupported), ok(&proven), ok(&old)]);
+    let client = fleet.client([1]);
+    let (vm, project) = (VmRef::Id(id), Name::default_project());
+    client.locate(&vm, &project).await.unwrap();
+    assert!(client.locate(&vm, &project).await.is_err());
+    client.locate(&vm, &project).await.unwrap();
+    assert!(client.locate(&vm, &project).await.is_err());
 }
 
 #[tokio::test]

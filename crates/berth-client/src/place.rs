@@ -147,7 +147,10 @@ pub(crate) fn learn(learned: &mut Learned, draft: &Draft, node: NodeId, reply: &
         return;
     };
     learned.remember(Hosted::Operation(operation.id), operation.node);
-    if let Some(vm) = operation.vm {
+    // Reading a historical operation must not move the VM back to the node where it ran.
+    if let Some(vm) = operation.vm
+        && !learned.owners.contains_key(&vm)
+    {
         learned.remember(Hosted::Vm(VmRef::Id(vm), None), operation.node);
     }
 }
