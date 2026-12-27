@@ -17,6 +17,11 @@ test-threads = 2
 filter = "binary(guest_isolation) | binary(=macos)"
 test-group = "one-lab"
 
+# Two offline Debian boots can each wait for networkd before the console proof.
+[[profile.e2e.overrides]]
+filter = "binary(=macos) & (test(=image_worker::vz_pulls_and_boots_pinned_debian) | test(=image_worker::hvf_imports_and_boots_pinned_debian))"
+slow-timeout = { period = "120s", terminate-after = 10 }
+
 # Starting long crash sweeps and network timeouts early lets the shorter tests use idle slots.
 [[profile.local.overrides]]
 filter = 'package(=berth-node) & (binary(=backups) | binary(=recovery)) & (test(survives) | test(a_restore_))'

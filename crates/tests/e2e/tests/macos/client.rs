@@ -15,7 +15,7 @@ pub(super) fn wait_for<T>(observe: impl FnMut() -> Option<T>) -> T {
 }
 
 #[track_caller]
-fn wait_until<T>(end: Instant, mut observe: impl FnMut() -> Option<T>) -> T {
+pub(super) fn wait_until<T>(end: Instant, mut observe: impl FnMut() -> Option<T>) -> T {
     loop {
         if let Some(value) = observe() {
             return value;
@@ -47,6 +47,15 @@ fn read(mut pipe: impl Read) -> Vec<u8> {
 
 #[track_caller]
 pub(super) fn run(cmd: &mut Command, input: Option<&str>) -> Output {
+    run_with_timeout(cmd, input, Duration::from_secs(75))
+}
+
+#[track_caller]
+pub(super) fn run_with_timeout(
+    cmd: &mut Command,
+    input: Option<&str>,
+    timeout: Duration,
+) -> Output {
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -65,7 +74,7 @@ pub(super) fn run(cmd: &mut Command, input: Option<&str>) -> Output {
         });
         let out = scope.spawn(|| read(stdout));
         let err = scope.spawn(|| read(stderr));
-        let end = Instant::now() + Duration::from_secs(75);
+        let end = Instant::now() + timeout;
         let status = loop {
             if let Some(status) = child.try_wait().unwrap() {
                 break status;

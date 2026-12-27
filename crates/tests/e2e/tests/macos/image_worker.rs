@@ -1,0 +1,224 @@
+use super::client::{run_with_timeout, wait_until};
+use super::markers::{Guest, log, marker};
+use super::*;
+use berth_api::{Image, ImageState, Vm};
+use berth_types::{Arch, ImageFormat, Sha256};
+
+const DEBIAN_URL: &str = concat!(
+    "https://cloud.debian.org/images/cloud/trixie/20261217-2695/",
+    "debian-13-genericcloud-arm64-20261217-2695.qcow2"
+);
+const QCOW_SHA: &str = "8027754de5a5838fbc511e142a4f9727e9477e77e61c531e52e29d6276c34ea9";
+const QCOW_BYTES: u64 = 339_214_336;
+const RAW_SHA: &str = "9a712e9b7dd21f8346583fa1fbf45ddfaecd9d97524b3b1c26db3e9bd876d138";
+const RAW_BYTES: u64 = 3_221_225_472;
+
+// Cloud-init installs the probe once. Each boot reports the result directly to the attached console.
+fn cloud_config(token: &str) -> String {
+    format!(
+        r#"#cloud-config
+write_files:
+  - path: /var/lib/cloud/scripts/per-boot/berth-proof
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      modprobe virtio_console 2>/dev/null || true
+      exec >/dev/hvc0 2>&1
+      set -eu
+      trap 'printf "BERTH_DEBIAN_PROOF_FAILED status=%s\n" "$?"' EXIT
+      test -d /sys/firmware/efi
+      test "$(cloud-id)" = nocloud
+      test "$(uname -m)" = aarch64
+      test "$(. /etc/os-release; printf '%s:%s' "$ID" "$VERSION_ID")" = debian:13
+      test "$(ls /sys/class/net)" = lo
+      boot=$(cat /proc/sys/kernel/random/boot_id)
+      root=$(findmnt -n -o UUID /)
+      test -n "$root"
+      disk=$(lsblk -nro PKNAME "$(findmnt -n -o SOURCE /)")
+      serial=$(cat "/sys/block/$disk/serial")
+      test -n "$serial"
+      file=/var/lib/berth-image-proof-{token}
+      if test -f "$file"; then
+        prior=$(cat "$file")
+        test "$prior" = {token}
+      else
+        prior=fresh
+        printf '%s\n' {token} > "$file"
+        sync
+      fi
+      printf 'BERTH_DEBIAN token=%s boot=%s root=%s serial=%s prior=%s\n' {token} "$boot" "$root" "$serial" "$prior"
+      trap - EXIT
+"#
+    )
+}
+
+fn image_cli(lab: &Lab, args: &[&str]) -> Value {
+    let mut command = lab.command(bin("berth"));
+    command.args(["--timeout", "180s", "-o", "json"]).args(args);
+    serde_json::from_str(&ok(run_with_timeout(
+        &mut command,
+        None,
+        Duration::from_secs(195),
+    )))
+    .unwrap()
+}
+
+fn proof_line<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    text.split_inclusive('\n').find_map(|line| {
+        let line = line.strip_suffix('\n')?;
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        line.split_once(prefix).map(|(_, proof)| proof)
+    })
+}
+
+#[test]
+fn waits_for_a_complete_serial_proof_line() {
+    assert_eq!(
+        proof_line("noise\nBERTH_DEBIAN boot=par", "BERTH_DEBIAN "),
+        None
+    );
+    assert_eq!(
+        proof_line("\x1b[0mBERTH_DEBIAN boot=full\r\nnext", "BERTH_DEBIAN "),
+        Some("boot=full")
+    );
+}
+
+fn debian(backend: &str, pull: bool) {
+    let lab = Lab::new(if pull { "image-pull" } else { "image-import" });
+    lab.up(backend);
+    let daemon = lab.loaded(&lab.state.join("node.plist")).unwrap();
+    let import = (!pull).then(|| fixture("debian-arm64.qcow2"));
+    let source = if let Some(input) = &import {
+        let file = owned_file(input, false);
+        assert_eq!(file.metadata().unwrap().len(), QCOW_BYTES);
+        input.to_str().unwrap()
+    } else {
+        DEBIAN_URL
+    };
+    image_cli(
+        &lab,
+        &[
+            "image",
+            if pull { "pull" } else { "import" },
+            "debian-proof",
+            source,
+            "--format",
+            "qcow2",
+            "--arch",
+            "aarch64",
+            "--sha256",
+            QCOW_SHA,
+        ],
+    );
+    let image: Image = serde_json::from_value(lab.cli(&["image", "show", "debian-proof"])).unwrap();
+    assert!(matches!(image.status.state, ImageState::Ready));
+    assert_eq!(image.spec.sha256, QCOW_SHA.parse::<Sha256>().unwrap());
+    assert_eq!(image.spec.format, ImageFormat::Qcow2);
+    assert_eq!(image.spec.arch, Some(Arch::Aarch64));
+    assert_eq!(image.status.size, QCOW_BYTES);
+    assert_eq!(image.status.virtual_size, RAW_BYTES);
+
+    let token = marker();
+    let config = lab.home.join("image-proof.yaml");
+    fs::write(&config, cloud_config(&token)).unwrap();
+    let created = image_cli(
+        &lab,
+        &[
+            "vm",
+            "create",
+            "debian-proof",
+            "--image",
+            "debian-proof",
+            "--profile",
+            "arm64-linux-v1",
+            "--backend",
+            backend,
+            "--memory",
+            "1G",
+            "--network",
+            "none",
+            "--agent",
+            "off",
+            "--run-strategy",
+            "manual",
+            "--protected",
+            "off",
+            "--user-data",
+            config.to_str().unwrap(),
+        ],
+    );
+    let guest = Guest::fresh(&lab, backend, &created);
+    let root = || {
+        let mut disks = volume_records(&lab.state, &guest.uid)
+            .into_iter()
+            .filter_map(|(kind, path)| (kind == "disk").then_some(path));
+        let path = disks.next().unwrap();
+        assert!(disks.next().is_none());
+        path
+    };
+    let path = root();
+    {
+        let file = owned_file(&path, false);
+        assert_eq!(file.metadata().unwrap().len(), RAW_BYTES);
+        assert_eq!(digest(&file), RAW_SHA);
+    }
+
+    let mut previous = None;
+    let mut prior_boot = None;
+    let mut prior_root = None;
+    let prefix = format!("BERTH_DEBIAN token={token} boot=");
+    for prior in ["fresh", token.as_str()] {
+        let started = lab.cli(&["vm", "start", &guest.uid]);
+        let vm: Vm = serde_json::from_value(lab.wait_running(&guest.uid, &started, None)).unwrap();
+        let incarnation = vm.status.incarnation.unwrap();
+        assert_ne!(previous, Some(incarnation));
+        previous = Some(incarnation);
+        let until = Instant::now() + Duration::from_secs(300);
+        let entry = wait_until(until, || {
+            let output = log(&lab, &guest.uid).filter(|output| output.incarnation == incarnation);
+            let entry = output
+                .as_ref()
+                .and_then(|log| proof_line(&log.text, &prefix))
+                .map(str::to_owned);
+            if entry.is_none() && Instant::now() >= until {
+                let console = output.as_ref().map_or("", |output| output.text.as_str());
+                let tail: Vec<_> = console.lines().rev().take(25).collect();
+                eprintln!(
+                    "{backend} Debian console tail: {}",
+                    tail.into_iter().rev().collect::<Vec<_>>().join("\n")
+                );
+            }
+            entry
+        });
+        let (boot, rest) = entry.split_once(" root=").unwrap();
+        let (root_id, details) = rest.split_once(" serial=").unwrap();
+        let (serial, saved) = details.split_once(" prior=").unwrap();
+        assert_eq!(serial, guest.serial);
+        assert_eq!(uuid::Uuid::parse_str(boot).unwrap().to_string(), boot);
+        assert_eq!(saved, prior);
+        if let Some(first) = prior_boot.replace(boot.to_owned()) {
+            assert_ne!(first, boot);
+        }
+        if let Some(first) = prior_root.replace(root_id.to_owned()) {
+            assert_eq!(first, root_id);
+        }
+        guest.stop();
+        assert_eq!(root(), path);
+    }
+    guest.delete(false);
+    lab.cli(&["image", "delete", "debian-proof"]);
+    lab.down();
+    lab.wait_unloaded(&daemon);
+}
+
+#[test]
+#[ignore = "e2e"]
+fn vz_pulls_and_boots_pinned_debian() {
+    debian("vz", true);
+}
+
+#[test]
+#[ignore = "e2e"]
+fn hvf_imports_and_boots_pinned_debian() {
+    debian("qemu", false);
+}
