@@ -429,7 +429,10 @@ async fn switch_backend(
     let client = app.client().await?;
     let current = which.get(&client).await?;
     // Consent to replace the EFI store applies only to this VM at this version.
-    let writer = client.if_match(&current.metadata.resource_version)?;
+    // A pending switch can take the full 30-second RPC default just to reach its reply.
+    let writer = client
+        .if_match(&current.metadata.resource_version)?
+        .within(app.patience(Duration::ZERO));
     let path = VmPath {
         vm: VmRef::Id(current.metadata.id.parse()?),
     };

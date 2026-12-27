@@ -51,6 +51,7 @@ pub enum Answer {
     /// Accepts the stream and talks on it.
     Stream(Talk),
     HangUp,
+    NoReply,
 }
 
 pub fn ok(body: &impl Serialize) -> Answer {
@@ -232,6 +233,7 @@ async fn handle(
     };
     log.lock().unwrap().push(seen.clone());
     match script(&seen) {
+        Answer::NoReply => std::future::pending().await,
         Answer::HangUp => Err(std::io::Error::other("hung up")),
         Answer::Reply(status, body) => {
             let mut reply = Response::new(Full::new(body));
