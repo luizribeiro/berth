@@ -14,6 +14,7 @@ mod login;
 mod replies;
 mod server;
 mod settings;
+mod snapshot;
 mod stolen;
 mod streams;
 mod system;

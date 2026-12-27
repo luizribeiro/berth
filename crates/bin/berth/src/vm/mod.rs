@@ -9,6 +9,7 @@ mod log;
 mod parts;
 mod session;
 mod set;
+mod snapshot;
 mod spec;
 mod ssh;
 mod starting;
@@ -169,6 +170,12 @@ pub enum Command {
         #[arg(long)]
         no_wait: bool,
     },
+    /// Manage local snapshots of a stopped VM's disks and EFI variables.
+    ///
+    /// Use an independent, unmanaged VM with its own disks. Disable autostart and automatic deletion.
+    /// A snapshot stays on this node. Use `berth vm backup` for encrypted backups.
+    #[command(subcommand)]
+    Snapshot(snapshot::Command),
     /// Back a stopped VM up into a directory of its node.
     ///
     /// The backup has all disks and everything that the VM is. It is always encrypted, and only a
@@ -364,6 +371,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             let vm = client.call(&ops::VM_RENAME, which.path(), query, RenameVm { name });
             print(app, &vm.await?)
         }
+        Command::Snapshot(command) => snapshot::run(app, command).await,
         Command::Backup(options) => backup::make(app, options).await,
         Command::Restore(options) => backup::restore(app, *options).await,
         Command::Unlock(which) => {
