@@ -19,6 +19,7 @@ pub struct VzLower;
 pub struct VzFacts {
     #[serde(default)]
     efi: bool,
+    direct_kernel: Option<bool>,
     min_vcpus: u16,
     max_vcpus: u16,
     #[serde(rename = "minMemoryMiB")]
@@ -206,8 +207,8 @@ impl NativePlan for VzPlan {
 impl Lower for VzLower {
     const ID: &'static str = "vz";
     const PROBE: Option<Probe> = Some(Probe {
-        program: BundleProgram::Vz,
-        args: &["probe"],
+        program: BundleProgram::VmmProxy,
+        args: &["probe-vz"],
         input: "",
     });
     type Native = VzPlan;
@@ -238,7 +239,15 @@ impl Lower for VzLower {
     }
 
     fn declared(facts: &PlatformFacts<VzFacts>) -> CapReport {
-        let mut report = CapReport::new(caps(true, facts.native.efi), facts.limits);
+        let mut report = CapReport::new(
+            caps(facts.native.direct_kernel.unwrap_or(true), facts.native.efi),
+            facts.limits,
+        );
+        if facts.native.direct_kernel == Some(false) && !facts.native.efi {
+            report.blocked.push(Unavailability::MissingProgram(
+                "the VZ helper lacks EFI and the bundle has no kernel and initrd".into(),
+            ));
+        }
         if facts.host.arch != Arch::Aarch64 {
             report.blocked.push(Unavailability::WrongHost(
                 "vz requires Apple Silicon".into(),

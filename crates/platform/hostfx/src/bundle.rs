@@ -28,8 +28,18 @@ enum Programs {
 pub struct Vz {
     pub vz: PathBuf,
     pub vmm_proxy: PathBuf,
-    pub kernel: PathBuf,
-    pub initrd: PathBuf,
+    kernel: Option<PathBuf>,
+    initrd: Option<PathBuf>,
+    qemu: Option<PathBuf>,
+    ovmf_code: Option<PathBuf>,
+    ovmf_vars: Option<PathBuf>,
+}
+
+#[cfg(target_os = "macos")]
+pub struct Hvf<'a> {
+    pub qemu: &'a Path,
+    pub ovmf_code: &'a Path,
+    pub ovmf_vars: &'a Path,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -49,13 +59,44 @@ struct Linux {
 #[cfg(target_os = "macos")]
 impl Vz {
     pub fn direct_boot(&self) -> Result<(&Path, &Path), HostError> {
-        Ok((&self.kernel, &self.initrd))
+        self.kernel
+            .as_deref()
+            .zip(self.initrd.as_deref())
+            .ok_or_else(|| {
+                HostError::Invalid(
+                    "direct Linux boot needs both kernel and initrd in the bundle".into(),
+                )
+            })
+    }
+
+    pub fn hvf(&self) -> Result<Hvf<'_>, HostError> {
+        match (&self.qemu, &self.ovmf_code, &self.ovmf_vars) {
+            (Some(qemu), Some(ovmf_code), Some(ovmf_vars)) => Ok(Hvf {
+                qemu,
+                ovmf_code,
+                ovmf_vars,
+            }),
+            _ => Err(HostError::Invalid(
+                "QEMU/HVF needs qemu, ovmf-code and ovmf-vars in the bundle".into(),
+            )),
+        }
+    }
+
+    fn files(&self) -> impl Iterator<Item = &Path> {
+        [&self.vz, &self.vmm_proxy]
+            .into_iter()
+            .chain(&self.kernel)
+            .chain(&self.initrd)
+            .chain(&self.qemu)
+            .chain(&self.ovmf_code)
+            .chain(&self.ovmf_vars)
+            .map(PathBuf::as_path)
     }
 
     pub fn check(&self) -> Result<(), HostError> {
         use rustix::fs::{Access, access};
         use std::os::unix::fs::FileExt;
-        for path in [&self.vz, &self.vmm_proxy, &self.initrd, &self.kernel] {
+        for path in self.files() {
             if !path.is_file() {
                 return Err(HostError::Invalid(format!(
                     "{} must be a regular file",
@@ -63,18 +104,33 @@ impl Vz {
                 )));
             }
         }
-        for program in [&self.vz, &self.vmm_proxy] {
+        for program in [&self.vz, &self.vmm_proxy].into_iter().chain(&self.qemu) {
             access(program, Access::EXEC_OK).context("executing", program.display())?;
         }
-        access(&self.initrd, Access::READ_OK).context("reading", self.initrd.display())?;
-        let mut magic = [0; 4];
-        std::fs::File::open(&self.kernel)
-            .and_then(|file| file.read_exact_at(&mut magic, 56))
-            .context("checking ARM64 Linux Image", self.kernel.display())?;
-        if &magic != b"ARMd" {
-            return Err(HostError::Invalid(
-                "VZ needs an uncompressed ARM64 Linux Image".into(),
-            ));
+        if self.kernel.is_some() || self.initrd.is_some() {
+            let (kernel, initrd) = self.direct_boot()?;
+            access(initrd, Access::READ_OK).context("reading", initrd.display())?;
+            let mut magic = [0; 4];
+            std::fs::File::open(kernel)
+                .and_then(|file| file.read_exact_at(&mut magic, 56))
+                .context("checking ARM64 Linux Image", kernel.display())?;
+            if &magic != b"ARMd" {
+                return Err(HostError::Invalid(
+                    "VZ needs an uncompressed ARM64 Linux Image".into(),
+                ));
+            }
+        }
+        if self.qemu.is_some() || self.ovmf_code.is_some() || self.ovmf_vars.is_some() {
+            let hvf = self.hvf()?;
+            for path in [hvf.ovmf_code, hvf.ovmf_vars] {
+                access(path, Access::READ_OK).context("reading", path.display())?;
+                if path.metadata().context("reading", path.display())?.len() != 64 << 20 {
+                    return Err(HostError::Invalid(format!(
+                        "QEMU/HVF requires a 64 MiB flash image at {}",
+                        path.display()
+                    )));
+                }
+            }
         }
         Ok(())
     }
@@ -112,7 +168,7 @@ impl Bundle {
         match &self.programs {
             Programs::Vz(vz) => Ok(vz),
             _ => Err(HostError::Invalid(
-                "VZ needs a bundle with vz, vmm-proxy, kernel and initrd".into(),
+                "VZ needs a bundle with vz and vmm-proxy".into(),
             )),
         }
     }
@@ -130,7 +186,7 @@ impl Bundle {
     fn files(&self) -> Vec<&Path> {
         match &self.programs {
             #[cfg(target_os = "macos")]
-            Programs::Vz(v) => vec![&v.vz, &v.vmm_proxy, &v.kernel, &v.initrd],
+            Programs::Vz(v) => v.files().collect(),
             Programs::Linux(programs) => [
                 &programs.qemu,
                 &programs.vhost_device_vsock,
@@ -168,6 +224,7 @@ impl Bundle {
             return match program {
                 BundleProgram::Vz => Some(&vz.vz),
                 BundleProgram::VmmProxy => Some(&vz.vmm_proxy),
+                BundleProgram::Qemu => vz.hvf().ok().map(|hvf| hvf.qemu),
                 _ => None,
             };
         }
@@ -189,6 +246,10 @@ impl Bundle {
     }
 
     pub fn ovmf_vars(&self) -> Result<&Path, HostError> {
+        #[cfg(target_os = "macos")]
+        if let Programs::Vz(vz) = &self.programs {
+            return Ok(vz.hvf()?.ovmf_vars);
+        }
         Ok(&self.linux()?.ovmf_vars)
     }
 
@@ -257,6 +318,49 @@ mod tests {
         let mut bad = vz.clone();
         bad.vmm_proxy = image;
         assert!(bad.check().is_err());
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn mac_bundles_need_complete_boot_inputs_for_each_enabled_mode() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("bundle.toml");
+        let tool = std::env::current_exe().unwrap();
+        let code = directory.path().join("code.fd");
+        let vars = directory.path().join("vars.fd");
+        let code_file = std::fs::File::create(&code).unwrap();
+        let vars_file = std::fs::File::create(&vars).unwrap();
+        let load = |extra: &str| {
+            std::fs::write(&path, format!("vz={tool:?}\nvmm-proxy={tool:?}\n{extra}")).unwrap();
+            Bundle::load(&path).unwrap()
+        };
+        let efi = load("");
+        efi.vz().unwrap().check().unwrap();
+        assert!(efi.vz().unwrap().direct_boot().is_err());
+        assert!(efi.vz().unwrap().hvf().is_err());
+        assert!(efi.ovmf_vars().is_err());
+        for input in ["kernel", "initrd", "qemu", "ovmf-code", "ovmf-vars"] {
+            assert!(
+                load(&format!("{input}={tool:?}"))
+                    .vz()
+                    .unwrap()
+                    .check()
+                    .is_err()
+            );
+        }
+        let mixed = load(&format!(
+            "qemu={tool:?}\novmf-code={code:?}\novmf-vars={vars:?}"
+        ));
+        let runtime = mixed.vz().unwrap();
+        assert!(runtime.check().is_err());
+        code_file.set_len(64 << 20).unwrap();
+        vars_file.set_len(128 << 10).unwrap();
+        assert!(runtime.check().is_err());
+        vars_file.set_len(64 << 20).unwrap();
+        runtime.check().unwrap();
+        assert_eq!(runtime.hvf().unwrap().ovmf_code, code);
+        assert_eq!(mixed.ovmf_vars().unwrap(), vars);
+        assert_eq!(mixed.program(BundleProgram::Qemu), Some(tool.as_path()));
     }
 
     #[test]
