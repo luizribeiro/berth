@@ -9,6 +9,7 @@ mod coordinator;
 mod evidence;
 mod hello;
 mod invite;
+mod moving;
 mod passive;
 mod placement;
 mod record;
@@ -35,6 +36,7 @@ pub use coordinator::{
 pub use evidence::{CallerEvidence, EvidenceUse, VerifiedCaller, verify_evidence};
 pub use hello::{HelloAudience, HelloSigner, MAX_HELLO_LIFETIME, PeerHello};
 pub use invite::{InviteAccept, InviteGrant, InviteKind, InviteToken, SecretBytes};
+pub use moving::MoveReservation;
 pub use placement::{
     Candidate, Capacity, Decision, ImageFacts, Machine, RejectedNode, Requirements, ScoredNode,
     decide, requirements, unsuitable,

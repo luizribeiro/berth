@@ -112,7 +112,7 @@ impl SignedPayload for HandOver {
 impl HandOver {
     /// Whether the node that had the VM signed it. Its id says which key it has, so this holds also
     /// once the node is gone from the fleet. A stolen key can take VMs away from its own node only.
-    fn checked(signed: &Signed<Self>) -> Option<Self> {
+    pub(crate) fn checked(signed: &Signed<Self>) -> Option<Self> {
         let key = signed.claimed_key();
         let this = signed.verify(key).ok()?.into_inner();
         (this.from == NodeId::from_digest(&key.digest())).then_some(this)
@@ -131,16 +131,23 @@ impl VmRecord {
         if (self.fleet, self.vm) != (other.fleet, other.vm) || self.node == other.node {
             return false;
         }
-        let signed = other.hand_overs.iter().filter_map(HandOver::checked);
+        other.received_from(self.node, self.epoch)
+    }
+
+    /// A client can remember the last verified owner and epoch without caching whole signed records.
+    pub fn received_from(&self, mut node: NodeId, mut epoch: Epoch) -> bool {
+        if epoch >= self.epoch {
+            return false;
+        }
+        let signed = self.hand_overs.iter().filter_map(HandOver::checked);
         let steps: Vec<_> = signed
             .filter(|step| (step.fleet, step.vm) == (self.fleet, self.vm))
             .collect();
-        let (mut node, mut epoch) = (self.node, self.epoch);
-        while (node, epoch) != (other.node, other.epoch) {
+        while (node, epoch) != (self.node, self.epoch) {
             let own = steps.iter().filter(|step| step.from == node);
             let last = own.max_by_key(|step| step.epoch);
             // Epochs only rise, so this ends.
-            let Some(step) = last.filter(|step| step.epoch > epoch) else {
+            let Some(step) = last.filter(|step| step.epoch > epoch && step.from != step.to) else {
                 return false;
             };
             (node, epoch) = (step.to, step.epoch);
