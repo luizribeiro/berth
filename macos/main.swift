@@ -14,20 +14,30 @@ private let mib: UInt64 = 1024 * 1024
 private typealias Config = VZVirtualMachineConfiguration
 
 private struct Limits: Encodable {
+    let efi = true
     let minVcpus = Config.minimumAllowedCPUCount
     let maxVcpus = Config.maximumAllowedCPUCount
     let minMemoryMiB = Config.minimumAllowedMemorySize / mib
     let maxMemoryMiB = Config.maximumAllowedMemorySize / mib
 }
 
-private func lockIdentity(_ path: String, platform: VZGenericPlatformConfiguration) throws -> FileHandle {
+private func stateFile(_ fd: Int32, _ name: String, _ path: String) -> FileHandle {
+    guard fd >= 0 else { fail("cannot lock \(name) \(path): \(String(cString: strerror(errno)))") }
+    var info = stat()
+    guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+        info.st_nlink == 1, info.st_uid == geteuid()
+    else { fail("expected an owned, regular, single-link file for \(name) at \(path)") }
+    return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+}
+
+private func lockIdentity(_ path: String, requireExisting: Bool,
+                         platform: VZGenericPlatformConfiguration) throws -> FileHandle {
     // A replacement runner can start while the previous helper is still stopping.
     let flags = O_EXLOCK | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW
-    var fd = open(path, flags | O_WRONLY | O_CREAT | O_EXCL, 0o600)
+    var fd = requireExisting ? -1 : open(path, flags | O_WRONLY | O_CREAT | O_EXCL, 0o600)
     let fresh = fd >= 0
-    if fd < 0 && errno == EEXIST { fd = open(path, flags | O_RDONLY) }
-    guard fd >= 0 else { fail("cannot lock machine identifier \(path): \(String(cString: strerror(errno)))") }
-    let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    if requireExisting || (!fresh && errno == EEXIST) { fd = open(path, flags | O_RDONLY) }
+    let file = stateFile(fd, "machine identifier", path)
     if fresh {
         platform.machineIdentifier = VZGenericMachineIdentifier()
         try file.write(contentsOf: platform.machineIdentifier.dataRepresentation)
@@ -41,9 +51,48 @@ private func lockIdentity(_ path: String, platform: VZGenericPlatformConfigurati
     return file
 }
 
+private func efiTemplate() throws -> Data {
+    let files = FileManager.default
+    let dir = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try files.createDirectory(at: dir, withIntermediateDirectories: false,
+                              attributes: [.posixPermissions: 0o700])
+    defer { try? files.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("variables")
+    _ = try VZEFIVariableStore(creatingVariableStoreAt: url, options: [])
+    let data = try Data(contentsOf: url)
+    guard data.count >= 56, data[40..<44] == Data("_FVH".utf8) else {
+        throw NSError(domain: "berth-vz", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: "unsupported VZ EFI firmware volume format"
+        ])
+    }
+    return data
+}
+
+private func efiLoader(_ path: String) throws -> VZEFIBootLoader {
+    guard path.hasPrefix("/") else { fail("--efi-variable-store requires an absolute path") }
+    let fd = open(path, O_RDWR | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW)
+    let file = stateFile(fd, "EFI variable store", path)
+    // VZEFIVariableStore(url:) accepts even a zero-filled volume. Compare the firmware
+    // volume and variable store headers, leaving guest-written variables unrestricted.
+    let template = try efiTemplate()
+    let volumeHeader = Int(template[48]) + 256 * Int(template[49])
+    let header = volumeHeader + 28
+    guard volumeHeader >= 56, header <= template.count else {
+        fail("unsupported VZ EFI variable store layout")
+    }
+    guard try file.seekToEnd() == template.count else { fail("invalid EFI variable store size at \(path)") }
+    try file.seek(toOffset: 0)
+    guard try file.read(upToCount: header) == template.prefix(header)
+    else { fail("invalid EFI variable store header at \(path)") }
+    let boot = VZEFIBootLoader()
+    boot.variableStore = VZEFIVariableStore(url: URL(fileURLWithPath: path))
+    return boot
+}
+
 private func machine(_ arguments: ArraySlice<String>, parent: pid_t) throws -> Machine {
     var args = arguments.makeIterator()
     var options: [String: String] = [:]
+    var requireIdentity = false
     var disks: [VZVirtioBlockDeviceConfiguration] = []
     func next(_ key: String) -> String {
         guard let value = args.next(), !value.isEmpty else { fail("missing value for \(key)") }
@@ -51,7 +100,11 @@ private func machine(_ arguments: ArraySlice<String>, parent: pid_t) throws -> M
     }
     while let key = args.next() {
         switch key {
-        case "--kernel", "--initrd", "--vcpus", "--memory-mib", "--cmdline", "--mac", "--machine-id", "--parent-pid":
+        case "--require-machine-id":
+            guard !requireIdentity else { fail("duplicate \(key)") }
+            requireIdentity = true
+        case "--kernel", "--initrd", "--vcpus", "--memory-mib", "--cmdline", "--mac",
+            "--machine-id", "--parent-pid", "--efi-variable-store":
             guard options[key] == nil else { fail("duplicate \(key)") }
             options[key] = next(key)
         case "--disk":
@@ -88,16 +141,23 @@ private func machine(_ arguments: ArraySlice<String>, parent: pid_t) throws -> M
     let config = Config()
     config.cpuCount = cpus
     config.memorySize = memory * mib
-    let kernel = URL(fileURLWithPath: required("--kernel"))
-    let image = try FileHandle(forReadingFrom: kernel)
-    try image.seek(toOffset: 56)
-    guard try image.read(upToCount: 4) == Data("ARMd".utf8) else {
-        fail("expected an uncompressed ARM64 Linux Image at \(kernel.path)")
+    if let store = options["--efi-variable-store"] {
+        guard options["--kernel"] == nil, options["--initrd"] == nil, options["--cmdline"] == nil
+        else { fail("EFI cannot be combined with --kernel, --initrd or --cmdline") }
+        guard !disks.isEmpty else { fail("EFI requires a boot disk") }
+        config.bootLoader = try efiLoader(store)
+    } else {
+        let kernel = URL(fileURLWithPath: required("--kernel"))
+        let image = try FileHandle(forReadingFrom: kernel)
+        try image.seek(toOffset: 56)
+        guard try image.read(upToCount: 4) == Data("ARMd".utf8) else {
+            fail("expected an uncompressed ARM64 Linux Image at \(kernel.path)")
+        }
+        let boot = VZLinuxBootLoader(kernelURL: kernel)
+        boot.initialRamdiskURL = URL(fileURLWithPath: required("--initrd"))
+        boot.commandLine = options["--cmdline"] ?? "console=hvc0"
+        config.bootLoader = boot
     }
-    let boot = VZLinuxBootLoader(kernelURL: kernel)
-    boot.initialRamdiskURL = URL(fileURLWithPath: required("--initrd"))
-    boot.commandLine = options["--cmdline"] ?? "console=hvc0"
-    config.bootLoader = boot
     config.storageDevices = disks
     config.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
     let console = VZVirtioConsoleDeviceSerialPortConfiguration()
@@ -114,7 +174,7 @@ private func machine(_ arguments: ArraySlice<String>, parent: pid_t) throws -> M
         config.networkDevices = [nic]
     }
     let platform = VZGenericPlatformConfiguration()
-    let lock = try lockIdentity(required("--machine-id"), platform: platform)
+    let lock = try lockIdentity(required("--machine-id"), requireExisting: requireIdentity, platform: platform)
     config.platform = platform
     try config.validate()
     return Machine(config, lock: lock)
@@ -198,11 +258,13 @@ do {
     switch args.first {
     case "probe" where args.count == 1:
         FileHandle.standardOutput.write(try JSONEncoder().encode(Limits()))
+    case "efi-template" where args.count == 1:
+        try FileHandle.standardOutput.write(contentsOf: efiTemplate())
     case "run":
         let parent = getppid()
         try machine(args.dropFirst(), parent: parent).run(parentPID: parent)
     default:
-        fail("expected probe or run")
+        fail("expected probe, efi-template or run")
     }
 } catch {
     fail("\(error)")
