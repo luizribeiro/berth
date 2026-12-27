@@ -23,7 +23,7 @@ let
 in
 pkgs.runCommand "berth-node-closure" { } ''
   # Without hashes and versions.
-  sed --regexp-extended 's|^${builtins.storeDir}/[^-]*-||; s/-[0-9][^-]*(-[0-9]+)?//' ${closure}/store-paths |
+  sed --regexp-extended 's|^${builtins.storeDir}/[^-]*-||; s/-[0-9][^-]*(-rc[.][0-9]+)?(-[0-9]+)?//' ${closure}/store-paths |
     LC_ALL=C sort > found
   if ! diff --unified ${pkgs.writeText "expected" (pkgs.lib.concatLines expected)} found; then
     echo 'a node needs other packages than expected' >&2

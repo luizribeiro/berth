@@ -25,7 +25,8 @@ ends. With `--check` both test a temporary copy of themselves.
 disk of a machine with UEFI and an x86_64 processor, for example from a live system:
 
 ```sh
-dd if=result/berth-appliance_0.1.0.raw of=/dev/DISK bs=4M conv=fsync status=progress
+image=$(nix eval --raw .#appliance-image.file)
+dd if="$image" of=/dev/DISK bs=4M conv=fsync status=progress
 ```
 
 The disk needs at least 8 GB, and the first start uses all of it. The machine gets its addresses with

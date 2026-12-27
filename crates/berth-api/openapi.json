@@ -8482,7 +8482,7 @@
   "info": {
     "description": "Names are unique within a project; `{vm}` also accepts an id. Requests to a node are signed by a device, a token or another node, or come over the node's own socket.",
     "title": "berth",
-    "version": "0.1.0"
+    "version": "0.1.0-rc.1"
   },
   "openapi": "3.1.0",
   "paths": {
