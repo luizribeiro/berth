@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use berth_types::{Millis, NodeId, VmId};
+use berth_types::{Incarnation, Millis, NodeId, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +16,9 @@ pub struct Telemetry {
     pub sampled_at: Millis,
     /// Requires node.read independently of access to the node's VMs.
     pub host: Option<HostUsage>,
+    /// Fence rate calculations across VM restarts between inventory updates.
+    #[serde(default)]
+    pub runs: BTreeMap<VmId, Incarnation>,
     pub vms: BTreeMap<VmId, VmUsage>,
 }
 

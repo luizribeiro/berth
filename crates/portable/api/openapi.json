@@ -7676,6 +7676,14 @@
           "node": {
             "$ref": "#/components/schemas/NodeId"
           },
+          "runs": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Incarnation"
+            },
+            "default": {},
+            "description": "Fence rate calculations across VM restarts between inventory updates.",
+            "type": "object"
+          },
           "sampledAt": {
             "$ref": "#/components/schemas/Millis",
             "description": "From this daemon's monotonic clock."

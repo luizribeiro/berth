@@ -34,13 +34,33 @@ async fn list(call: Call, _: NoPath, query: ProjectQuery, _: NoBody) -> Result<T
     {
         let paths = deps.host.paths().clone();
         let ids: Vec<_> = targets.keys().copied().collect();
-        let (host, vms) = tokio::task::spawn_blocking(move || sample(&paths, &ids))
-            .await
-            .map_err(internal)?;
+        let (host, vms, runs) = tokio::task::spawn_blocking(move || {
+            let run = |id: &berth_types::VmId| {
+                berth_hostfx::read_start(&paths, id)
+                    .ok()
+                    .flatten()
+                    .map(|r| r.incarnation)
+            };
+            let before: Vec<_> = ids.iter().map(run).collect();
+            let (host, mut vms) = sample(&paths, &ids);
+            let mut runs = std::collections::BTreeMap::new();
+            for (id, old) in ids.into_iter().zip(before) {
+                vms.entry(id).or_default();
+                if run(&id) != old {
+                    vms.insert(id, Default::default());
+                } else if let Some(incarnation) = old {
+                    runs.insert(id, incarnation);
+                }
+            }
+            (host, vms, runs)
+        })
+        .await
+        .map_err(internal)?;
         *latest = Some(Telemetry {
             node: call.me(),
             sampled_at: now,
             host: Some(host),
+            runs,
             vms,
         });
     }
@@ -55,5 +75,6 @@ async fn list(call: Call, _: NoPath, query: ProjectQuery, _: NoBody) -> Result<T
             (query.project.is_none() || target.project == query.project) && call.may(target)
         })
     });
+    result.runs.retain(|id, _| result.vms.contains_key(id));
     Ok(result)
 }
