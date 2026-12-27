@@ -15,6 +15,28 @@ the named build and test harness.
 The EFI and HVF work starts at `294fdb0` on `rc/macos-host`. The integration branch
 uses 0.1.0-rc.2 for compatibility testing.
 
+## Rust guest suite
+
+On ferrum the first integrated `berth-e2e` run at `6fb2fdbee` passed
+41 of 42 cases. The Alpine clone booted in both backend orders. VZ and
+HVF each restored encrypted backups and disk plus EFI snapshots. Offline cloud-init, pause and resume,
+nested KVM and all four shutdown escalation cases passed. The signed
+stopped moves used two isolated instances on this Mac. No test jobs or
+scratch directories remained.
+
+The pending switch case held the VM lock so the daemon would return the
+operation ID after its 30-second wait. The CLI's request timed out first,
+even with `--timeout 50s`. The corrected client at `2f3f59fc8` passed the
+checked-in case with `--timeout 50s`. A separate run without that flag
+also passed. Each run took about 38 seconds and verified recovery after restarting the daemon. A shorter
+deadline can still leave the outcome unknown. Inspect the VM before
+retrying a change.
+
+Use [the guest lab](macos-lab.md#run-the-end-to-end-tests) for fixtures
+and selectors. The [portable tests](../../crates/tests/e2e/tests/macos/lab/tests.rs)
+use synthetic launchd records. They check ownership and cleanup without
+requiring an Apple Silicon host.
+
 ## Architecture review
 
 A user instance has one bundle and one state directory. The configured
@@ -196,9 +218,9 @@ one opt-in encrypted APFS test, 21 node backup regressions, 12 archive
 tests and the local Linux compile checks passed. The simulated backend
 retains restore-over. See the [test instructions](macos-lab.md#test-both-efi-backends).
 
-With `--install-with`, the backup test installs its EFI shell fixture
-through a guest and verifies that a VM with the attached volume is
-ineligible. It then backs up an independent clone after the original
+The installed-guest backup cases install the EFI shell fixture
+through a guest and verify that a VM with the attached volume is
+ineligible. They back up an independent clone after the original
 volume is deleted. Explicit `--backend vz` or `--backend qemu` selected
 the matching format on a mixed node without changing its order. VZ
 restored `BLP5QOGUQLZHHC7B` as `JZG7256QXASWYX5X` and HVF restored
