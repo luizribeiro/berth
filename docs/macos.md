@@ -2,7 +2,8 @@
 
 Berth runs as your login user on macOS. One node can run guests on
 Virtualization.framework (VZ) and QEMU with Hypervisor.framework (HVF)
-at the same time. Use trusted guests and a private account. For a managed
+at the same time. [Compare the backends](rc2-parity.md) before choosing
+guest images, networking and storage. Use trusted guests and a private account. For a managed
 instance follow the [nix-darwin guide](nix-darwin.md). The steps below
 start a separate, disposable VZ instance with no guest network.
 

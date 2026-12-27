@@ -8,7 +8,8 @@ what is planned [does not work yet](#what-does-not-work-yet).
 
 For an Apple Silicon Mac, follow the [ARM64 Linux node guide](docs/macos.md)
 and [nix-darwin setup](docs/nix-darwin.md). A user node can run
-Virtualization.framework (VZ) and QEMU/HVF side by side. Check the
+Virtualization.framework (VZ) and QEMU/HVF side by side.
+[Compare the three backends](docs/rc2-parity.md) or check the
 [Mac hardware log](docs/experiments/macos-rc2.md) for the configurations tested so far.
 
 The following Linux example runs berth as your own user, with nothing installed
