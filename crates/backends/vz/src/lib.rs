@@ -23,6 +23,8 @@ pub struct VzFacts {
     vsock: bool,
     #[serde(default)]
     seed: bool,
+    #[serde(default)]
+    pause: bool,
     direct_kernel: Option<bool>,
     min_vcpus: u16,
     max_vcpus: u16,
@@ -32,7 +34,7 @@ pub struct VzFacts {
     max_memory: MiB,
 }
 
-fn caps(direct: bool, efi: bool, vsock: bool, seed: bool) -> CapSet {
+fn caps(direct: bool, efi: bool, vsock: bool, seed: bool, pause: bool) -> CapSet {
     let mut caps: CapSet = [
         Cap::DiskSerial,
         Cap::StableMac,
@@ -53,6 +55,9 @@ fn caps(direct: bool, efi: bool, vsock: bool, seed: bool) -> CapSet {
     }
     if seed {
         caps.insert(Cap::CloudInit);
+    }
+    if pause {
+        caps.insert(Cap::Pause);
     }
     caps
 }
@@ -77,6 +82,8 @@ pub struct VzPlan {
     vsock: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     seed: Option<VolumeId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pause: bool,
 }
 
 impl VzPlan {
@@ -249,6 +256,7 @@ impl NativePlan for VzPlan {
             self.is_efi(),
             self.vsock,
             self.seed.is_some(),
+            self.pause,
         )
     }
 }
@@ -294,6 +302,7 @@ impl Lower for VzLower {
                 facts.native.efi,
                 facts.native.vsock,
                 facts.native.seed,
+                facts.native.pause,
             ),
             facts.limits,
         );
@@ -350,6 +359,7 @@ impl Lower for VzLower {
             nvram: efi.then_some(spec.nvram),
             seed: spec.seed,
             vsock: limits.vsock,
+            pause: limits.pause,
             vcpus: spec.vcpus,
             memory: spec.memory,
             nic: spec

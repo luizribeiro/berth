@@ -4,6 +4,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     io,
+    pin::Pin,
     sync::Arc,
     time::Duration,
 };
@@ -124,7 +125,8 @@ enum Exit {
     Reported,
 }
 
-type Dispatch<T> = Box<dyn Fn(CodecOut<T>) -> CodecIn<T> + Send + Sync>;
+type Reply<T> = Pin<Box<dyn Future<Output = CodecIn<T>> + Send>>;
+type Dispatch<T> = Box<dyn Fn(CodecOut<T>) -> Reply<T> + Send + Sync>;
 
 pub struct Direct<T: Translate> {
     pub console: Console,
@@ -528,6 +530,10 @@ where
             serial,
             event,
         } = notice;
+        if self.dispatch.is_some() {
+            self.feed(Input::Native(channel, event));
+            return false;
+        }
         let link = self.links.get(&channel);
         if link.is_none_or(|link| link.serial != serial) {
             return false;
@@ -678,7 +684,18 @@ where
             }
             EndpointOut::Native { channel, msg } => {
                 if let Some(dispatch) = &self.dispatch {
-                    return Some(Input::Native(channel, NativeEvent::Message(dispatch(msg))));
+                    let reply = dispatch(msg);
+                    let native = self.native.clone();
+                    self.tasks.spawn(async move {
+                        let _ = native
+                            .send(NativeNotice {
+                                channel,
+                                serial: 0,
+                                event: NativeEvent::Message(reply.await),
+                            })
+                            .await;
+                    });
+                    return None;
                 }
                 let sent = self.links.get(&channel).is_none_or(|link| link.send(msg));
                 if !sent {

@@ -1,6 +1,9 @@
 //! It runs as the account of the VM and gets its files from berth-launch, so it can do no more than
 //! the VM's own VMM. berthd also starts it to make keys and to encrypt.
 
+#[cfg(target_os = "macos")]
+mod darwin;
+
 use std::{
     ffi::OsString,
     io::Write as _,
@@ -71,6 +74,19 @@ fn disks(work: Work, args: &[&str]) -> Option<Task> {
 }
 
 fn run(args: &[OsString]) -> anyhow::Result<()> {
+    #[cfg(target_os = "macos")]
+    darwin::forbid_core()?;
+    #[cfg(target_os = "macos")]
+    if let [action, vm] = args
+        && let Some("darwin-read" | "darwin-write") = action.to_str()
+    {
+        let work = if action == "darwin-read" {
+            Work::Read
+        } else {
+            Work::Write
+        };
+        return darwin::run(work, vm.to_str().context("invalid VM id")?.parse()?);
+    }
     match parse(args).ok_or_else(|| anyhow!(USAGE))? {
         Task::Disks(work, site) => wait_and_serve(work, &site),
         Task::Keys(task) => {

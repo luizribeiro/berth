@@ -17,6 +17,7 @@ private struct Limits: Encodable {
     let efi = true
     let vsock = true
     let seed = true
+    let pause = true
     let minVcpus = Config.minimumAllowedCPUCount
     let maxVcpus = Config.maximumAllowedCPUCount
     let minMemoryMiB = Config.minimumAllowedMemorySize / mib
@@ -106,7 +107,7 @@ private func machine(_ arguments: ArraySlice<String>, parent: pid_t) throws -> M
             guard !requireIdentity else { fail("duplicate \(key)") }
             requireIdentity = true
         case "--kernel", "--initrd", "--vcpus", "--memory-mib", "--cmdline", "--mac",
-            "--machine-id", "--parent-pid", "--efi-variable-store", "--vsock":
+            "--machine-id", "--parent-pid", "--efi-variable-store", "--vsock", "--control-fd":
             guard options[key] == nil else { fail("duplicate \(key)") }
             options[key] = next(key)
         case "--disk":
@@ -182,7 +183,13 @@ private func machine(_ arguments: ArraySlice<String>, parent: pid_t) throws -> M
     let lock = try lockIdentity(required("--machine-id"), requireExisting: requireIdentity, platform: platform)
     config.platform = platform
     try config.validate()
-    return Machine(config, lock: lock, vsockPath: options["--vsock"])
+    let machine = Machine(config, lock: lock, vsockPath: options["--vsock"])
+    if let control = options["--control-fd"] {
+        guard let fd = Int32(control), fd >= 3, fcntl(fd, F_SETFL, O_NONBLOCK) == 0
+        else { fail("invalid control descriptor") }
+        machine.control(fd)
+    }
+    return machine
 }
 
 private final class Machine: NSObject, VZVirtualMachineDelegate {
@@ -193,6 +200,8 @@ private final class Machine: NSObject, VZVirtualMachineDelegate {
     private var signals: [DispatchSourceSignal] = []
     private var parent: DispatchSourceProcess?
     private var pendingStop: Int32?
+    private var commands: DispatchSourceRead?
+    private var transitioning = false
 
     init(_ config: Config, lock: FileHandle, vsockPath: String?) {
         identityLock = lock
@@ -200,6 +209,50 @@ private final class Machine: NSObject, VZVirtualMachineDelegate {
         vm = VZVirtualMachine(configuration: config)
         super.init()
         vm.delegate = self
+    }
+
+    func control(_ fd: Int32) {
+        signal(SIGPIPE, SIG_IGN)
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
+        source.setCancelHandler { close(fd) }
+        source.setEventHandler {
+            var byte: UInt8 = 0
+            let n = recv(fd, &byte, 1, 0)
+            if n < 0 && (errno == EINTR || errno == EAGAIN) { return }
+            guard n == 1 else {
+                source.cancel()
+                self.stop(SIGTERM)
+                return
+            }
+            self.transition(byte, fd: fd)
+        }
+        source.resume()
+        commands = source
+    }
+
+    private func transition(_ byte: UInt8, fd: Int32) {
+        let pause = byte == UInt8(ascii: "P")
+        func reply(_ success: Bool) {
+            guard self.commands?.isCancelled == false else { return }
+            var result = success ? byte : UInt8(ascii: "!")
+            if send(fd, &result, 1, 0) != 1 { self.stop(SIGTERM) }
+        }
+        guard !transitioning, pendingStop == nil,
+            (pause && vm.canPause) || (byte == UInt8(ascii: "R") && vm.canResume)
+        else { reply(false); return }
+        transitioning = true
+        let complete: (Result<Void, Error>) -> Void = { result in
+            self.transitioning = false
+            if case let .failure(error) = result {
+                report("VZ transition failed: \(error)")
+                reply(false)
+            } else {
+                reply(self.pendingStop == nil && self.vm.state == (pause ? .paused : .running))
+            }
+            if let number = self.pendingStop { self.stop(number) }
+        }
+        if pause { vm.pause(completionHandler: complete) }
+        else { vm.resume(completionHandler: complete) }
     }
 
     func run(parentPID: pid_t) -> Never {
@@ -238,14 +291,26 @@ private final class Machine: NSObject, VZVirtualMachineDelegate {
     }
 
     private func stop(_ number: Int32) {
-        if vm.state == .starting || vm.state == .stopped {
-            if pendingStop != SIGTERM { pendingStop = number }
-        } else if number == SIGTERM {
+        if pendingStop != SIGTERM { pendingStop = number }
+        if transitioning || vm.state == .starting || vm.state == .stopped { return }
+        if pendingStop == SIGTERM {
             if vm.canStop {
                 vm.stop { error in
                     if let error { fail("stop failed: \(error)") }
                     exit(0)
                 }
+            }
+        } else if vm.canResume {
+            // A paused guest cannot handle its power button.
+            transitioning = true
+            vm.resume { result in
+                self.transitioning = false
+                if case let .failure(error) = result {
+                    report("cannot resume to stop: \(error)")
+                    if self.pendingStop == SIGTERM { self.stop(SIGTERM) }
+                    return
+                }
+                self.stop(SIGUSR1)
             }
         } else {
             do { try vm.requestStop() }

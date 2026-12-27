@@ -31,6 +31,11 @@ tempfile = { workspace = true, optional = true }
 zeroize.workspace = true
 zstd.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+berth-hostfx.workspace = true
+berth-privd-proto.workspace = true
+rustix = { workspace = true, features = ["process"] }
+
 [dev-dependencies]
 tempfile.workspace = true
 
