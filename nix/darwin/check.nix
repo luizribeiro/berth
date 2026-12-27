@@ -1,5 +1,20 @@
-{ lib, pkgs }:
+{
+  lib,
+  pkgs,
+  linux ? null,
+}:
 let
+  declarations = {
+    node.name = "studio";
+    node.limits.vm.memoryMib = 4096;
+    node.storageRoots = [ "/srv/guests" ];
+    volumes.data.spec.size = 8;
+    vms.web.spec = {
+      placement.profile = "arm64-linux-v1";
+      cpu.vcpus = 2;
+    };
+    prune = false;
+  };
   settings = {
     enable = true;
     instance = "sample";
@@ -16,11 +31,28 @@ let
   evaluate =
     values:
     (lib.evalModules {
-      specialArgs = { inherit pkgs; };
+      specialArgs.pkgs =
+        if linux == null then
+          pkgs
+        else
+          pkgs
+          // {
+            stdenv.hostPlatform = {
+              system = "aarch64-darwin";
+              isDarwin = true;
+            };
+          };
       modules = [
-        (import ./module.nix { berth-node = pkgs.emptyDirectory; })
+        (import ./module.nix {
+          berth-node = pkgs.emptyDirectory;
+          berth = pkgs.writeShellScriptBin "berth" "exit 1";
+        })
         {
           options = {
+            environment.systemPackages = lib.mkOption {
+              type = lib.types.listOf lib.types.package;
+              default = [ ];
+            };
             assertions = lib.mkOption {
               type = lib.types.listOf lib.types.attrs;
               default = [ ];
@@ -36,6 +68,11 @@ let
     }).config;
   valid = cfg: lib.all (test: test.assertion) cfg.assertions;
   direct = evaluate settings;
+  declared = evaluate (settings // declarations);
+  converge = cfg: cfg.launchd.user.agents.berth-converge.serviceConfig;
+  apply = (converge declared).ProgramArguments;
+  manifest = declared.services.berth.node.manifest;
+  node = (agent declared).environment.BERTH_NODE_CONFIG;
   efi = removeAttrs settings [
     "kernel"
     "initrd"
@@ -65,6 +102,36 @@ assert lib.all valid [
   single
   reversed
 ];
+assert valid declared;
+assert builtins.elem "--prune" (converge direct).ProgramArguments;
+assert (converge direct).Umask == 63 && (agent direct).serviceConfig.Umask == 63;
+assert
+  direct.launchd.user.agents.berth-converge.environment.STATE_DIRECTORY
+  == "${settings.stateHome}/berth/sample/converge";
+assert rejected { runtimeDir = settings.stateHome; };
+assert rejected { stateHome = "${settings.runtimeDir}/persistent"; };
+assert
+  lib.tail apply == [
+    "--instance"
+    "sample"
+    "apply"
+    "--file"
+    manifest
+    "--manager"
+    "nix"
+    "--timeout"
+    "15m"
+    "--require-node-manifest"
+  ];
+assert (converge declared).KeepAlive.SuccessfulExit == false;
+assert rejected { node.localAdmins = [ 501 ]; };
+assert rejected {
+  node.fleet.joinTokenFile = "/run/invite";
+  users.ana.spec = { };
+};
+assert
+  linux == null
+  || manifest == toString (linux declarations).environment.etc."berth/manifest.json".source;
 assert lib.last (args direct) == "vz";
 assert lib.last (args mixed) == "qemu,vz";
 assert lib.last (args reversed) == "vz,qemu";
@@ -93,5 +160,8 @@ pkgs.runCommand "berth-darwin-module" { } ''
   grep -Fx 'qemu = "/tools/qemu-system-aarch64"' ${bundle mixed}
   grep -Fx 'ovmf-code = "/images/code"' ${bundle mixed}
   grep -Fx 'ovmf-vars = "/images/vars"' ${bundle mixed}
+  grep -F 'memoryMib = 4096' ${node}
+  grep -F 'manifest = "${manifest}"' ${node}
+  grep -F 'arm64-linux-v1' ${manifest}
   touch "$out"
 ''

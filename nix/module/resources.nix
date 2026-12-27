@@ -1,5 +1,3 @@
-# Objects declared in Nix. The options are generated from the API's schema, and end up in a
-# manifest that `berth apply` compares with the API whenever it changes.
 {
   config,
   lib,
@@ -7,54 +5,14 @@
   ...
 }:
 let
-  inherit (lib) mkOption types;
   cfg = config.services.berth;
-
-  generated = import ../generated/options.nix { inherit lib; };
-  kinds = removeAttrs generated.options [
-    "version"
-    "signedChanges"
-  ];
-  manifest = lib.mapAttrs (name: _: cfg.${name}) kinds // {
-    version = generated.options.version.default;
-    inherit (cfg.fleet) signedChanges;
-  };
-
+  inherit (import ./render.nix { inherit lib pkgs cfg; }) manifestFile applyArgs;
   user = "berth-converge";
-  # The daemon takes only the changes that this file asks for, whoever sends them.
-  path = "/etc/berth/manifest.json";
-  joined = cfg.node.fleet.joinTokenFile != null;
-  isEmpty = value: value == null || value == { } || value == [ ];
-  misplaced = lib.filter (name: !isEmpty cfg.${name}) generated.fleetWide;
 in
 {
-  options.services.berth = kinds // {
-    fleet = { inherit (generated.options) signedChanges; };
-    prune = mkOption {
-      type = types.bool;
-      default = true;
-      description = ''
-        Whether to remove what was declared once and is not any more. What was made in another way is
-        never touched.
-      '';
-    };
-  };
-
   config = lib.mkIf cfg.enable {
-    assertions = [
-      {
-        assertion = joined -> misplaced == [ ];
-        message = ''
-          This node joins another node's fleet, so ${
-            lib.concatMapStringsSep ", " (name: "services.berth.${name}") misplaced
-          } must be set on the home node of that fleet.
-        '';
-      }
-    ];
-
-    environment.etc."berth/manifest.json".source =
-      pkgs.writers.writeJSON "berth-manifest.json" manifest;
-    services.berth.node.manifest = path;
+    environment.etc."berth/manifest.json".source = manifestFile;
+    services.berth.node.manifest = "/etc/berth/manifest.json";
 
     users = {
       users.${user} = {
@@ -76,20 +34,7 @@ in
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
-        ExecStart = lib.escapeShellArgs (
-          [
-            (lib.getExe cfg.clientPackage)
-            "apply"
-            "--file"
-            path
-            "--manager"
-            "nix"
-            # For one image or one VM.
-            "--timeout"
-            "15m"
-          ]
-          ++ lib.optional cfg.prune "--prune"
-        );
+        ExecStart = lib.escapeShellArgs ([ (lib.getExe cfg.clientPackage) ] ++ applyArgs);
         Restart = "on-failure";
         RestartSec = "2s";
         RestartSteps = 8;
