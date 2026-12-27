@@ -214,3 +214,22 @@ fn rescan_workers_after_fallback_bootout() {
     assert_eq!(jobs.unloaded.borrow().len(), 2);
     assert!(jobs.live.borrow().is_empty());
 }
+
+#[test]
+fn child_environment_contains_only_the_disposable_instance() {
+    let jobs = Jobs::new();
+    let lab = &jobs.lab;
+    let program = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("env"))
+        .find(|path| path.is_absolute() && path.is_file())
+        .unwrap();
+    let values = ok(run(&mut lab.command(program), None));
+    let actual: BTreeMap<_, _> = values
+        .lines()
+        .map(|line| {
+            let (name, value) = line.split_once('=').unwrap();
+            (name.to_owned(), value.to_owned())
+        })
+        .collect();
+    assert!(actual == lab.env, "unexpected child environment");
+}

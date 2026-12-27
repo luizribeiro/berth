@@ -73,14 +73,7 @@ async fn fleet(fake: bool) -> (Instance, Instance, Vm) {
 async fn at(home: &Instance, original: &Vm, node: &str) {
     let web = settled(home, "web", VmPhase::Stopped).await;
     assert_eq!(web.status.node.name.as_str(), node);
-    assert_eq!(web.metadata.id, original.metadata.id);
-    assert_eq!(web.metadata.project_id, original.metadata.project_id);
-    assert_eq!(web.metadata.owner, original.metadata.owner);
-    assert_eq!(web.status.disks, original.status.disks);
-    assert_eq!(web.status.nics.len(), original.status.nics.len());
-    for (here, there) in web.status.nics.iter().zip(&original.status.nics) {
-        assert_eq!((&here.name, here.mac), (&there.name, there.mac));
-    }
+    berth_e2e::assert_vm_identity(original, &web);
     let list: List<Vm> = read(home, &["vm", "list"]).await;
     assert!(list.unreachable.is_empty(), "{list:?}");
     assert_eq!(list.items.len(), 1, "{list:?}");

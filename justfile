@@ -49,7 +49,7 @@ fast *args:
 
 [doc("Test the Mac guest harness on any host without starting launchd jobs")]
 test-macos-helpers:
-    python3 -B scripts/macos/test-helpers
+    {{ build_slot }} cargo nextest run -p berth-e2e --test macos
 
 lint:
     {{ build_slot }} cargo clippy --workspace --all-targets -- --deny warnings
@@ -115,29 +115,36 @@ conformance backend *filter: test-bins (fixtures 'berth-bundle')
     BERTH_BIN_DIR="{{ justfile_directory() }}/target/debug" \
         {{ if backend == 'fake' { '' } else { vm_slot } }} "{{ justfile_directory() }}/target/debug/berth-conformance" {{ backend }} {{ filter }}
 
-# Run crates/tests/e2e/tests/<file>.rs. Its `//! fixtures:` line names the flake packages it needs.
+# Run an end-to-end suite. Linux tests declare their flake inputs on a `//! fixtures:` line.
 [positional-arguments]
 e2e file *args:
     #!/usr/bin/env bash
     set -euo pipefail
     file=$1
     shift
-    source="crates/tests/e2e/tests/$file.rs"
-    [[ -f $source ]] || { echo "no such test: $source" >&2; exit 2; }
-    # Private destinations prevent concurrent workspace builds from replacing test binaries.
-    build=$(cargo metadata --format-version=1 --no-deps | jq -er .build_directory)
-    mkdir -p "$build"
-    products=$(mktemp -d "$build/e2e-bin.XXXXXX")
-    trap 'rm -rf "$products"' EXIT
-    CARGO_BUILD_BUILD_DIR="$build" {{ build_slot }} cargo build --workspace --bins \
-        --target-dir "$products" --features berthd/failpoints,berth/failpoints
-    export BERTH_BIN_DIR="$products/debug" BERTH_FIXTURES="{{ fixture_dir }}"
+    if [[ $file == macos ]]; then
+        [[ $(uname -sm) == 'Darwin arm64' ]] || { echo "macos tests need Apple Silicon" >&2; exit 2; }
+        for key in BERTH_BIN_DIR BERTH_FIXTURES BERTH_BUNDLE; do
+            [[ ${!key:-} == /* ]] || { echo "Set $key to an absolute path (docs/experiments/macos-lab.md)" >&2; exit 2; }
+        done
+    else
+        source="crates/tests/e2e/tests/$file.rs"
+        [[ -f $source ]] || { echo "no such test: $source" >&2; exit 2; }
+        # Private destinations prevent concurrent workspace builds from replacing test binaries.
+        build=$(cargo metadata --format-version=1 --no-deps | jq -er .build_directory)
+        mkdir -p "$build"
+        products=$(mktemp -d "$build/e2e-bin.XXXXXX")
+        trap 'rm -rf "$products"' EXIT
+        CARGO_BUILD_BUILD_DIR="$build" {{ build_slot }} cargo build --workspace --bins \
+            --target-dir "$products" --features berthd/failpoints,berth/failpoints
+        export BERTH_BIN_DIR="$products/debug" BERTH_FIXTURES="{{ fixture_dir }}"
 
-    fixtures=$(sed -n 's|^//! fixtures: *||p' "$source")
-    if [[ $fixtures != none ]]; then
-        "{{ just_executable() }}" fixtures berth-bundle $fixtures
-        BERTH_BUNDLE="$(readlink -f "$BERTH_FIXTURES/berth-bundle")"
-        export BERTH_BUNDLE
+        fixtures=$(sed -n 's|^//! fixtures: *||p' "$source")
+        if [[ $fixtures != none ]]; then
+            "{{ just_executable() }}" fixtures berth-bundle $fixtures
+            BERTH_BUNDLE="$(readlink -f "$BERTH_FIXTURES/berth-bundle")"
+            export BERTH_BUNDLE
+        fi
     fi
     run=(cargo nextest run --profile e2e -p berth-e2e --test "$file" --run-ignored only)
     # Compile before taking a VM slot, which must not wait for a compiler.

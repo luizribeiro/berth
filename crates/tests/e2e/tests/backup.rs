@@ -81,10 +81,7 @@ async fn make_key(node: &Instance) -> String {
     let nobody = fails(node, &init, 1).await;
     assert!(nobody.contains("nobody confirmed"), "{nobody}");
     let text = fs::read_to_string(&sheet).unwrap();
-    let mut words = text.split_whitespace();
-    let key = words.find(|word| word.starts_with("AGE-SECRET-KEY-PQ-1"));
-    let key = key.unwrap();
-    let end = &key[key.len() - 8..];
+    let end = berth_e2e::confirmation(&text);
     let made = node.berth_answered(&init, end).await.unwrap();
     let stderr = String::from_utf8(made.stderr).unwrap();
     assert!(made.status.success(), "{stderr}");

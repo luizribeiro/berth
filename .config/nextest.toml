@@ -14,7 +14,7 @@ test-threads = 2
 # Each of these runs three VMs and more. A test that waited for its turn by itself would be ended
 # for taking too long.
 [[profile.e2e.overrides]]
-filter = "binary(guest_isolation)"
+filter = "binary(guest_isolation) | binary(=macos)"
 test-group = "one-lab"
 
 # Starting long crash sweeps and network timeouts early lets the shorter tests use idle slots.

@@ -75,9 +75,7 @@ async fn guest_debian_can_restore_the_same_snapshot_twice() {
         let restore = ["vm", "snapshot", "restore", "web", "saved", "--yes"];
         ok(&node, &restore).await;
         let restored = settled(&node, "web", VmPhase::Stopped).await;
-        assert_eq!(restored.metadata.id, web.metadata.id);
-        assert_eq!(restored.metadata.owner, web.metadata.owner);
-        assert_eq!(restored.status.disks, web.status.disks);
+        berth_e2e::assert_vm_identity(&web, &restored);
         ok(&node, &["vm", "start", "web"]).await;
         assert_eq!(inside(&node, "web", &check).await, original);
     }

@@ -16,7 +16,7 @@ berth-fleet-core.workspace = true
 berth-spec.workspace = true
 berth-types.workspace = true
 rand.workspace = true
-rustix = { workspace = true, features = ["process"] }
+rustix = { workspace = true, features = ["event", "fs", "process"] }
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
@@ -35,6 +35,8 @@ assert_cmd.workspace = true
 berth-transport.workspace = true
 berth-transport-iroh.workspace = true
 futures-util.workspace = true
+plist.workspace = true
+sha2.workspace = true
 uuid.workspace = true
 
 [lints]
