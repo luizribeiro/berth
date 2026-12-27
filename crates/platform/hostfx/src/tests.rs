@@ -1248,6 +1248,72 @@ fn only_plain_staged_files_become_images() {
 }
 
 #[test]
+fn raw_image_admission_preserves_sparse_bytes_on_a_new_inode() {
+    use std::io::Read;
+
+    const MIB: usize = 1 << 20;
+    let host = Host::new(HostMode::System);
+    let staging = host.paths().staging(&pool());
+    let size = 4 * MIB + 512;
+    let hole = tempfile::tempfile_in(&staging).unwrap();
+    hole.set_len(size as u64).unwrap();
+    let supports_sparse = hole.metadata().unwrap().blocks() * 512 < size as u64 / 2;
+    let empty = vec![0; size];
+    let mut mixed = empty.clone();
+    mixed[MIB - 2..MIB + 2].copy_from_slice(b"edge");
+    mixed[3 * MIB + 17..3 * MIB + 21].copy_from_slice(b"data");
+
+    for (name, content) in [("zero", empty), ("mixed", mixed)] {
+        let path = staging.join(name);
+        std::fs::write(&path, &content).unwrap();
+        let mut source = File::open(&path).unwrap();
+        let source_meta = source.metadata().unwrap();
+        let digest = Sha256::of(&content);
+        let request = |sha256| {
+            StorageRequest::AdmitImage(AdmitImage {
+                pool: pool(),
+                staged: name.parse().unwrap(),
+                sha256,
+                format: ImageFormat::Raw,
+                virtual_size: size as u64,
+            })
+        };
+
+        let wrong = Sha256::of(name.as_bytes());
+        assert_eq!(host.refused(request(wrong)), RefusalKind::DigestMismatch);
+        let wrong_path = host.paths().image(&pool(), &wrong);
+        assert!(!wrong_path.exists());
+        assert!(!crate::files::temporary(&wrong_path).unwrap().exists());
+        assert!(path.exists());
+
+        host.ok(request(digest));
+        assert!(!path.exists());
+        let (published, record) = crate::find_image(host.paths(), &digest).unwrap().unwrap();
+        assert_eq!(record.format, ImageFormat::Raw);
+        assert_eq!(record.virtual_size, size as u64);
+        let output = std::fs::read(&published).unwrap();
+        assert_eq!(output, content);
+        assert_eq!(Sha256::of(&output), digest);
+        let published_meta = published.metadata().unwrap();
+        assert_eq!(published_meta.len(), size as u64);
+        assert_ne!(published_meta.ino(), source_meta.ino());
+        assert_eq!(published_meta.mode() & 0o777, 0o440);
+        let mut unchanged = Vec::new();
+        source.read_to_end(&mut unchanged).unwrap();
+        assert_eq!(unchanged, content);
+
+        let allocated = published_meta.blocks() * 512;
+        if supports_sparse {
+            assert!(allocated < size as u64 / 2);
+        }
+        eprintln!(
+            "admitted {name} RAW: {size} logical bytes, {} staged and {allocated} admitted allocated bytes",
+            source_meta.blocks() * 512
+        );
+    }
+}
+
+#[test]
 fn materialization_makes_a_verified_independent_raw_disk() {
     use std::os::unix::fs::FileExt;
 

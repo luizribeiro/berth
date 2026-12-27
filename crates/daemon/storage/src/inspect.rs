@@ -444,7 +444,7 @@ async fn expanded(
         if reading_image {
             let bytes = &buffer[..count];
             match &mut output {
-                Expansion::Stage(staged) => staged.write_local(bytes).await?,
+                Expansion::Stage(staged) => staged.write_expanded_raw(bytes).await?,
                 Expansion::Probe if bytes.iter().any(|byte| *byte != 0) => {
                     return Err(internal("image isolation check expanded unexpected bytes"));
                 }
@@ -509,7 +509,7 @@ impl Inspector for InProcess {
             .len();
         let raw = qcow2::expand(&image, length, digest, &mut bytes).map_err(|_| cannot_expand())?;
         assert_eq!(size, bytes.len() as u64);
-        staged.write_local(&bytes).await?;
+        staged.write_expanded_raw(&bytes).await?;
         Ok(raw)
     }
 }

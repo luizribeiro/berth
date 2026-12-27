@@ -1010,7 +1010,7 @@ impl<U: UnitManager> Executor<U> {
         let target = files::create_new(&temporary, 0o440)?;
         self.ownership
             .give(&target, for_daemon(accounts::daemon(paths)?), &temporary)?;
-        let digest = copy_and_hash(&source, &target)
+        let digest = copy_and_hash(&source, &target, image.format)
             .and_then(|digest| target.sync_all().map(|()| digest))
             .context("copying", image.staged.as_str());
         let failure = match digest {
@@ -1134,16 +1134,26 @@ fn open_volume(path: &Path, access: Access) -> Result<File, HostError> {
     files::open_beneath(directory, name, access)
 }
 
-fn copy_and_hash(mut source: &File, mut target: &File) -> io::Result<Sha256> {
+fn copy_and_hash(mut source: &File, mut target: &File, format: ImageFormat) -> io::Result<Sha256> {
     let mut hash = sha2::Sha256::new();
     let mut buffer = vec![0; COPY_BUFFER];
+    let mut offset = 0;
     loop {
         let read = source.read(&mut buffer)?;
         if read == 0 {
+            if format == ImageFormat::Raw {
+                target.set_len(offset)?;
+            }
             return Ok(Sha256::new(hash.finalize().into()));
         }
-        hash.update(&buffer[..read]);
-        target.write_all(&buffer[..read])?;
+        let bytes = &buffer[..read];
+        hash.update(bytes);
+        if format == ImageFormat::Raw {
+            write_sparse_blocks(target, offset, bytes)?;
+            offset += read as u64;
+        } else {
+            target.write_all(bytes)?;
+        }
     }
 }
 
@@ -1307,12 +1317,28 @@ fn copy_without_extents(
         let count = (length - offset).min(COPY_BUFFER as u64) as usize;
         let chunk = &mut buffer[..count];
         source.read_exact_at(chunk, offset)?;
-        for block in chunk.chunks(64 << 10) {
-            if block.iter().any(|&byte| byte != 0) {
-                target.write_all_at(block, offset)?;
+        write_sparse_blocks(target, offset, chunk)?;
+        offset += count as u64;
+    }
+    Ok(())
+}
+
+/// The target range must be fresh or zeroed because zero blocks are skipped.
+fn write_sparse_blocks(target: &File, offset: u64, bytes: &[u8]) -> io::Result<()> {
+    use std::os::unix::fs::FileExt;
+    const BLOCK: usize = 64 << 10;
+    let mut run = 0;
+    for (index, block) in bytes.chunks(BLOCK).enumerate() {
+        if block.iter().all(|&byte| byte == 0) {
+            let start = index * BLOCK;
+            if run < start {
+                target.write_all_at(&bytes[run..start], offset + run as u64)?;
             }
-            offset += block.len() as u64;
+            run = start + block.len();
         }
+    }
+    if run < bytes.len() {
+        target.write_all_at(&bytes[run..], offset + run as u64)?;
     }
     Ok(())
 }

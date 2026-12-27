@@ -2,6 +2,7 @@
 
 use std::{
     fs::File,
+    io::SeekFrom,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -13,7 +14,10 @@ use std::{
 use berth_api::{ImageState, Problem, ProblemCode};
 use berth_types::{GiB, Name, Sha256};
 use sha2::Digest as _;
-use tokio::{io::AsyncWriteExt, time::Instant};
+use tokio::{
+    io::{AsyncSeekExt, AsyncWriteExt},
+    time::Instant,
+};
 
 use crate::internal;
 
@@ -54,6 +58,7 @@ pub struct Staged {
     hash: sha2::Sha256,
     transfer: Arc<Transfer>,
     size: u64,
+    written_end: u64,
     most: GiB,
     space_checked_at: u64,
     began: Instant,
@@ -92,6 +97,7 @@ impl Staged {
             hash: sha2::Sha256::new(),
             transfer,
             size: 0,
+            written_end: 0,
             most,
             space_checked_at: 0,
             began: now,
@@ -101,7 +107,7 @@ impl Staged {
         Ok(staged)
     }
 
-    /// The content is there twice while it is admitted.
+    /// Reserve space for both logical copies even when a filesystem stores holes.
     fn check_space(&self, expected: u64) -> Result<(), Problem> {
         let stat =
             rustix::fs::statvfs(&self.path.directory).map_err(|error| unwritable(error.into()))?;
@@ -147,14 +153,20 @@ impl Staged {
     /// A bounded local conversion can spend minutes between writes verifying its source
     /// or scanning holes. Its output rate says nothing about its progress.
     pub async fn write_local(&mut self, bytes: &[u8]) -> Result<(), Problem> {
-        self.append(bytes, false).await
+        self.append(bytes, false, false).await
+    }
+
+    pub async fn write_expanded_raw(&mut self, bytes: &[u8]) -> Result<(), Problem> {
+        let zero = bytes.iter().all(|&byte| byte == 0);
+        self.append(bytes, false, zero).await
     }
 
     pub async fn write(&mut self, bytes: &[u8]) -> Result<(), Problem> {
-        self.append(bytes, true).await
+        self.append(bytes, true, false).await
     }
 
-    async fn append(&mut self, bytes: &[u8], check_pace: bool) -> Result<(), Problem> {
+    async fn append(&mut self, bytes: &[u8], check_pace: bool, hole: bool) -> Result<(), Problem> {
+        let start = self.size;
         self.size = self.size.saturating_add(bytes.len() as u64);
         self.check_size(self.size)?;
         if check_pace {
@@ -165,7 +177,17 @@ impl Staged {
             self.check_space(self.size)?;
         }
         self.hash.update(bytes);
-        self.file.write_all(bytes).await.map_err(unwritable)?;
+        if !hole && !bytes.is_empty() {
+            // Consecutive zero buffers need only one seek when data resumes.
+            if start != self.written_end {
+                self.file
+                    .seek(SeekFrom::Start(start))
+                    .await
+                    .map_err(unwritable)?;
+            }
+            self.file.write_all(bytes).await.map_err(unwritable)?;
+            self.written_end = self.size;
+        }
         self.transfer.received.store(self.size, Ordering::Relaxed);
         Ok(())
     }
@@ -181,6 +203,9 @@ impl Staged {
         if digest != *expected {
             let detail = format!("the content has the digest {digest} and not {expected}");
             return Err(Problem::new(ProblemCode::Unprocessable, detail));
+        }
+        if self.written_end != self.size {
+            self.file.set_len(self.size).await.map_err(unwritable)?;
         }
         // Inspection and host admission must see the same bytes that were hashed.
         drop(self.file);
@@ -305,6 +330,74 @@ mod tests {
         tokio::time::advance(PACE_EVERY).await;
         image.write_local(b"two").await.unwrap();
         assert_eq!(image.finish(&Sha256::of(b"onetwo")).await.unwrap().size, 6);
+    }
+
+    #[tokio::test]
+    async fn expanded_raw_holes_keep_the_logical_bytes_and_progress() {
+        use std::{io::Read, os::unix::fs::MetadataExt};
+
+        const CHUNK: usize = 64 << 10;
+        // Some filesystems allocate across short gaps between writes.
+        const SPAN: usize = 17 << 20;
+        let directory = tempfile::tempdir().unwrap();
+        let hole = tempfile::tempfile_in(directory.path()).unwrap();
+        let len = 8 * CHUNK + 512;
+        hole.set_len(len as u64).unwrap();
+        let supports_sparse = hole.metadata().unwrap().blocks() * 512 < len as u64 / 2;
+
+        let empty = vec![0; len];
+        let mut mixed = vec![0; 2 * SPAN + 512];
+        mixed[2 * CHUNK - 2..2 * CHUNK + 2].copy_from_slice(b"edge");
+        mixed[SPAN + 17..SPAN + 21].copy_from_slice(b"data");
+        for (kind, expected) in [("zero", empty), ("mixed", mixed)] {
+            let mut image = staged(directory.path()).await;
+            let mut size = 0;
+            for chunk in expected.chunks(CHUNK) {
+                image.write_expanded_raw(chunk).await.unwrap();
+                size += chunk.len() as u64;
+                assert_eq!(
+                    image.transfer.state(),
+                    ImageState::Downloading { received: size }
+                );
+            }
+            image.write_local(&[]).await.unwrap();
+            let digest = Sha256::of(&expected);
+            assert_eq!(image.digest(), digest);
+            let image = image.finish(&digest).await.unwrap();
+            assert_eq!(image.size, expected.len() as u64);
+            let mut input = image.open().unwrap();
+            let metadata = input.metadata().unwrap();
+            let mut read = Vec::new();
+            input.read_to_end(&mut read).unwrap();
+            assert_eq!(read, expected);
+            assert_eq!(Sha256::of(&read), digest);
+            assert_eq!(metadata.len(), size);
+            let allocated = metadata.blocks() * 512;
+            if supports_sparse {
+                assert!(allocated < size / 2);
+            }
+            eprintln!("staged {kind} RAW: {size} logical bytes, {allocated} allocated bytes");
+        }
+        assert_eq!(count(directory.path()), 0);
+    }
+
+    #[tokio::test]
+    async fn expanded_raw_holes_obey_quota_and_failed_verification_cleans_up() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut image = Staged::create(directory.path().to_owned(), Arc::default(), GiB(0))
+            .await
+            .unwrap();
+        assert_eq!(
+            image.write_expanded_raw(&[0; 512]).await.unwrap_err().code,
+            ProblemCode::TooLarge
+        );
+        drop(image);
+
+        let mut image = staged(directory.path()).await;
+        image.write_expanded_raw(&[0; 512]).await.unwrap();
+        let problem = image.finish(&Sha256::of(b"wrong")).await.err().unwrap();
+        assert_eq!(problem.code, ProblemCode::Unprocessable);
+        assert_eq!(count(directory.path()), 0);
     }
 
     #[tokio::test]
