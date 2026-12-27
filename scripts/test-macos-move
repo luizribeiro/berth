@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -B
 """Round-trip a disposable ARM64 EFI disk between two signed loopback nodes."""
 import argparse
 from contextlib import ExitStack, contextmanager
@@ -7,56 +7,26 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import plistlib
-import re
-import runpy
 import socket
 import subprocess
 import tempfile
 import time
 from uuid import UUID
 
-node = runpy.run_path(str(Path(__file__).with_name("test-macos-node")))
-require, run, wait_for = (node[name] for name in ("require", "run", "wait_for"))
-BIN = Path(os.environ.get("BERTH_BIN_DIR", node["NODE"].parent)).resolve(strict=True)
+from macos_test import (
+    BIN, CLI, NODE, alpine_boot, cleanup, environment, job, kill_node, loaded,
+    owned_file, read_owned, require, run, seed_efi, state_dir, storage, wait_for,
+    wait_unloaded,
+)
+
 BACKEND = {"apple": "vz", "hvf": "qemu"}
-
-
-def job(path, env):
-    with node["owned_file"](path) as fd:
-        plist = plistlib.loads(os.read(fd, 8192))
-    for key in ["BERTH_INSTANCE", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"]:
-        require(plist["EnvironmentVariables"][key] == env[key], path)
-    if path.stem in ("runner", "node"):
-        return node["target"](path)
-    require(path.stem in ("backup", "restore"), path)
-    label = plist["Label"]
-    suffix = f".{path.stem}.{UUID(path.parent.name)}"
-    require(re.fullmatch(r"org\.berth\.vz\.[a-f0-9]{64}" + re.escape(suffix), label), label)
-    return f"user/{os.getuid()}/{label}"
-
-
-def loaded(path, env):
-    target = job(path, env)
-    info = run(env, "launchctl", "print", target, ok=False)
-    if info.returncode == 113:
-        return None
-    origin = re.search(r"^\tpath = (.+)$", info.stdout, re.MULTILINE)
-    require(not info.returncode and origin and Path(origin[1]).resolve() == path.resolve(), target)
-    return target
 
 
 @contextmanager
 def start(root, name):
-    home = root / name
-    state = home / "s/berth" / name
+    env = environment(root / name, name, runtime=root)
+    state = state_dir(env)
     state.mkdir(parents=True)
-    env = {
-        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(home),
-        "XDG_CONFIG_HOME": str(home / "config"), "XDG_STATE_HOME": str(home / "s"),
-        "XDG_RUNTIME_DIR": str(root), "BERTH_INSTANCE": name,
-        "BERTH_BUNDLE": str(Path(os.environ["BERTH_BUNDLE"]).resolve(strict=True)),
-    }
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -64,7 +34,7 @@ def start(root, name):
 
     def cli(*args, data=None, blocked=False, error=False, optional=False, retry_locked=False):
         limit = 5 if optional else 120
-        cmd = [BIN / "berth", "-o", "json", "--timeout", f"{limit}s", *args]
+        cmd = [CLI, "-o", "json", "--timeout", f"{limit}s", *args]
         result = subprocess.run(cmd, env=env, text=True, input=data, capture_output=True, timeout=limit + 10)
         if optional and result.returncode:
             return None
@@ -77,8 +47,8 @@ def start(root, name):
         return json.loads(result.stdout)
 
     try:
-        run(env, BIN / "berthd", "user", "up", "--backend", BACKEND[name])
-        require(loaded(state / "node.plist", env), "node is not supervised")
+        run(env, NODE, "user", "up", "--backend", BACKEND[name])
+        require(loaded(env, state / "node.plist"), "node is not supervised")
         (local,) = cli("node", "list")["items"]
         status = local["status"]
         require(status["hostConfig"]["listen"] == f"127.0.0.1:{port}", "unexpected listener")
@@ -86,43 +56,18 @@ def start(root, name):
         require(not cli("fleet", "relay", "list")["items"], "unexpected relay")
         yield cli, state, env
     finally:
-        try:
-            run(env, BIN / "berthd", "user", "down", "--stop-vms", ok=False)
-        finally:
-            for path in [state / "node.plist", *state.glob("vm/*/*.plist")]:
-                if not path.exists():
-                    continue
-                target = loaded(path, env)
-                if target:
-                    run(env, "launchctl", "bootout", target, ok=False)
-                    wait_for(lambda: run(env, "launchctl", "print", target, ok=False).returncode == 113)
+        cleanup(env)
 
 
-def storage(state, uid, backend):
-    found = {}
-    for record in (state / "pools/default/volumes").glob("*.toml"):
-        with node["owned_file"](record) as fd:
-            text = os.read(fd, 4096).decode()
-        if f'vm = "{uid}"\n' not in text:
-            continue
-        match = re.search(r'^purpose = "(disk|nvram)"$', text, re.MULTILINE)
-        if not match:
-            continue
-        kind = match[1]
-        require(kind not in found and 'format = "raw"' in text, text)
-        expected = 1 << 30 if kind == "disk" else (128 << 10 if backend == "vz" else 64 << 20)
-        digest = hashlib.sha256()
-        with node["owned_file"](record.with_suffix("")) as fd:
-            require(os.fstat(fd).st_size == expected, record)
-            while data := os.read(fd, 1 << 20):
-                digest.update(data)
-        found[kind] = (record.stem, digest.hexdigest())
-    require(set(found) == {"disk", "nvram"}, found)
-    return found
+def disk_digest(fd):
+    digest = hashlib.sha256()
+    while data := os.read(fd, 1 << 20):
+        digest.update(data)
+    return digest.hexdigest()
 
 
 def fenced(peer, directory):
-    with node["owned_file"](directory / "move") as fd:
+    with owned_file(directory / "move") as fd:
         operation = os.read(fd, 64).decode().strip()
     require(str(UUID(operation)) == operation, operation)
     _, _, env = peer
@@ -145,7 +90,7 @@ def interrupt(peers, dirs, a, b, command):
     require(not any(volumes.glob(".*.new")), "a previous volume is still staging")
     expected = 128 << 10 if BACKEND[b] == "vz" else 64 << 20
     # The staging volumes must take this lock to publish their names on a return.
-    with node["owned_file"](dirs[b] / "lock") as guard:
+    with owned_file(dirs[b] / "lock") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
         with subprocess.Popen(command, env=peers["apple"][2], text=True,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
@@ -158,16 +103,14 @@ def interrupt(peers, dirs, a, b, command):
                     for path in volumes.glob(".*.new"):
                         name = path.name[1:-4]
                         require(str(UUID(name)) == name, path)
-                        with node["owned_file"](path) as fd:
+                        with owned_file(path) as fd:
                             if os.fstat(fd).st_size == expected:
                                 return True
                     return False
                 wait_for(blocked)
                 operation = fenced(peers[a], dirs[a])
-                target = loaded(state / "node.plist", env)
-                require(target, "destination node not loaded")
                 print("Interrupting destination while EFI storage is staging", operation, flush=True)
-                run(env, "launchctl", "kill", "SIGKILL", target)
+                kill_node(env)
                 child.communicate(timeout=30)
                 require(child.returncode, "interrupted move succeeded")
             finally:
@@ -181,10 +124,9 @@ def interrupt(peers, dirs, a, b, command):
 
 
 def machine_digest(directory):
-    with node["owned_file"](directory / "vz-machine-id") as fd:
-        info = os.read(fd, 4096)
-        require(info and len(info) == os.fstat(fd).st_size, "invalid VZ machine identifier")
-        return hashlib.sha256(info).hexdigest()
+    info = read_owned(directory / "vz-machine-id")
+    require(info, "invalid VZ machine identifier")
+    return hashlib.sha256(info).hexdigest()
 
 
 def test(root, image, first, blocked, recover):
@@ -235,33 +177,27 @@ def test(root, image, first, blocked, recover):
             require(status["abi"]["backend"] == BACKEND[name] and status["disks"][0]["serial"] == serial, status)
             return current
 
+        def vm(*args, **kwargs):
+            return fleet("vm", *args, **kwargs)
+
         def boot(name, previous):
             check(name)
-            old = fleet("vm", "log", uid, optional=True)
-            fleet("vm", "start", uid)
-            def marker():
-                record = fleet("vm", "log", uid, optional=True)
-                if not record or old and record["incarnation"] == old["incarnation"]:
-                    return None
-                return re.search(r"BERTH_ALPINE=3\.25\.1 ARCH=aarch64 EFI=1 CONSOLE=/dev/hvc0 SERIAL=(\S+) PRIOR=(\S+) SAVED=(\S+)", record["text"])
-            found = wait_for(marker)
-            disk, prior, saved = found.groups()
-            require(disk == serial and prior == previous and str(UUID(saved)) == saved and saved != prior, found[0])
-            print(name, found[0], flush=True)
-            wait_for(lambda: fleet("vm", "show", uid)["status"]["phase"] == "stopped")
-            fleet("vm", "stop", uid, "--grace", "10s")
+            saved = alpine_boot(vm, uid, name, serial, previous)
             check(name)
             return saved
 
+        def volumes(name):
+            return storage(peers[name][1], uid, BACKEND[name], disk_digest)
+
         current = check(first)
         require(not current["status"].get("incarnation") and not current["status"].get("lastStop"), current)
-        node["seed_efi"](peers[first][1], uid, image, alpine=True)
+        seed_efi(peers[first][1], uid, image, alpine=True)
         saved = boot(first, "fresh")
         identity = machine_digest(dirs["apple"]) if first == "apple" else None
 
         for a, b in [(first, other), (other, first)]:
             check(a)
-            original = storage(peers[a][1], uid, BACKEND[a])
+            original = volumes(a)
             args = ["vm", "move", uid, "--to", b]
             exact = fleet(*args, "--dry-run", blocked=True)
             require(any("incompatible backends" in reason for reason in exact["blockers"]), exact)
@@ -276,7 +212,7 @@ def test(root, image, first, blocked, recover):
             require(not result.get("unavailable") and not result["complete"], result)
             print("Dry run", result, flush=True)
             require(check(a)["metadata"]["resourceVersion"] == before, "dry run modified VM")
-            require(storage(peers[a][1], uid, BACKEND[a]) == original, "preview changed storage")
+            require(volumes(a) == original, "preview changed storage")
             if blocked:
                 reason = "the macOS archive helper is unavailable"
                 require(reason in result["blockers"], result)
@@ -284,12 +220,12 @@ def test(root, image, first, blocked, recover):
                 require(reason in error, error)
                 require(check(a)["metadata"]["resourceVersion"] == before, "refusal modified VM")
                 require(not (dirs[a] / "move").exists() and not dirs[b].exists(), "reserved or fenced")
-                require(storage(peers[a][1], uid, BACKEND[a]) == original, "refusal changed storage")
+                require(volumes(a) == original, "refusal changed storage")
                 print("Portable move denied with no fence or reservation", flush=True)
                 break
             require(not result["blockers"], result)
             if recover and b == first:
-                command = [BIN / "berth", "-o", "json", "--timeout", "10s", *context, *args, "--reset-efi"]
+                command = [CLI, "-o", "json", "--timeout", "10s", *context, *args, "--reset-efi"]
                 operation = interrupt(peers, dirs, a, b, command)
                 wait_for(offers)
                 # A dead receiver can leave the source waiting for its 180 s move-stream timeout.
@@ -312,12 +248,12 @@ def test(root, image, first, blocked, recover):
             print("Retired source refused boot", fenced(peers[a], dirs[a]), flush=True)
             require(not (dirs[b] / "move").exists(), "returned VM is still fenced")
             check(b)
-            received = storage(peers[b][1], uid, BACKEND[b])
+            received = volumes(b)
             require(received["disk"][1] == original["disk"][1], "disk contents changed during transfer")
             require(received["nvram"][0] != original["nvram"][0], "old EFI store inherited")
             print("Disk SHA256", received["disk"][1], "fresh EFI", received["nvram"][0], flush=True)
             require(fleet(*args, "--reset-efi") == moved, "retry changed the move result")
-            require(storage(peers[b][1], uid, BACKEND[b]) == received, "retry changed storage")
+            require(volumes(b) == received, "retry changed storage")
             saved = boot(b, saved)
             if b == "apple" and identity is None:
                 identity = machine_digest(dirs["apple"])
@@ -325,11 +261,11 @@ def test(root, image, first, blocked, recover):
             require(machine_digest(dirs["apple"]) == identity, "VZ machine identity changed")
             print("VZ machine identifier SHA256", identity, flush=True)
         env = peers[first][2]
-        jobs = [job(path, env) for path in dirs[first].glob("*.plist")]
+        jobs = [job(env, path) for path in dirs[first].glob("*.plist")]
         fleet("vm", "delete", uid)
         require(not dirs[first].exists(), "active VM was not deleted")
         for target in jobs:
-            require(run(env, "launchctl", "print", target, ok=False).returncode == 113, target)
+            wait_unloaded(env, target)
         print("Verified", uid, serial, flush=True)
 
 if __name__ == "__main__":

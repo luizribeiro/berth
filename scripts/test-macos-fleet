@@ -1,45 +1,30 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -B
 """Run the macos/initrd fixture through a disposable, loopback-only fleet."""
 from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
-import plistlib
 import socket
 import subprocess
 import tempfile
 import time
 
-BIN = Path(os.environ.get("BERTH_BIN_DIR", Path(__file__).resolve().parents[1] / "target/debug"))
-
-
-def require(condition, message):
-    if not condition:
-        raise RuntimeError(message)
+from macos_test import CLI, NODE, cleanup, environment, job, require, state_dir, wait_unloaded
 
 
 @contextmanager
 def node(root, name, backend):
     home = root / name
-    state = home / "state" / "berth" / name
+    env = environment(home, name, runtime=root, bundle=(backend == "vz"))
+    state = state_dir(env)
     state.mkdir(parents=True)
-    env = {
-        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
-        "HOME": str(home),
-        "XDG_CONFIG_HOME": str(home / "config"),
-        "XDG_RUNTIME_DIR": str(root),
-        "XDG_STATE_HOME": str(home / "state"),
-        "BERTH_INSTANCE": name,
-    }
-    if backend == "vz":
-        env["BERTH_BUNDLE"] = str(Path(os.environ["BERTH_BUNDLE"]).resolve())
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     (state / "node.toml").write_text(f'name = "{name}"\nlisten.iroh = "127.0.0.1:{port}"\n')
 
     def cli(*args, data=None, blocked=False, error=False):
-        command = [BIN / "berth", "-o", "json", "--timeout", "15s", *args]
+        command = [CLI, "-o", "json", "--timeout", "15s", *args]
         answer = subprocess.run(
             command, env=env, text=True, input=data, capture_output=True, timeout=20
         )
@@ -52,7 +37,7 @@ def node(root, name, backend):
         return json.loads(answer.stdout)
 
     with (home / "log").open("w") as log, subprocess.Popen(
-        [BIN / "berthd", "--backend", backend], stderr=log, env=env
+        [NODE, "--backend", backend], stderr=log, env=env
     ) as child:
         try:
             for _ in range(150):
@@ -64,7 +49,7 @@ def node(root, name, backend):
                 time.sleep(0.1)
             else:
                 raise RuntimeError(f"timed out starting {name}")
-            yield cli
+            yield cli, env
         except Exception:
             print((home / "log").read_text()[-1200:])
             raise
@@ -74,37 +59,17 @@ def node(root, name, backend):
                 child.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 child.kill()
+                child.wait(timeout=5)
+            cleanup(env, daemon=False)
 
 
-def job_for(plist):
-    with plist.open("rb") as f:
-        label = plistlib.load(f)["Label"]
-    require(label.startswith("org.berth.vz.") and label.endswith("." + plist.parent.name), label)
-    return f"user/{os.getuid()}/{label}"
-
-
-def require_unloaded(job):
-    status = subprocess.run(["/bin/launchctl", "print", job], capture_output=True, timeout=10)
-    if status.returncode != 113:
-        subprocess.run(["/bin/launchctl", "bootout", job], check=True, timeout=10)
-        raise RuntimeError(f"delete left {job} loaded")
-
-
-def check_jobs(root):
-    # A timed-out start can still create its job while the daemons shut down.
-    for plist in root.glob("arm/state/berth/arm/vm/*/runner.plist"):
-        require_unloaded(job_for(plist))
-
-
-def remove(fleet, directory):
+def remove(fleet, directory, env):
     plist = directory / "runner.plist"
-    job = job_for(plist) if plist.exists() else None
-    try:
-        fleet("vm", "delete", directory.name, "--force")
-        require(not directory.exists(), f"VM state left behind at {directory}")
-    finally:
-        if job:
-            require_unloaded(job)
+    target = job(env, plist) if plist.exists() else None
+    fleet("vm", "delete", directory.name, "--force")
+    require(not directory.exists(), f"VM state left behind at {directory}")
+    if target:
+        wait_unloaded(env, target)
 
 
 def boot(fleet, node_id):
@@ -126,9 +91,8 @@ def boot(fleet, node_id):
 
 def test(root):
     with ExitStack() as stack:
-        stack.callback(check_jobs, root)
-        home = stack.enter_context(node(root, "home", "fake"))
-        guest_node = stack.enter_context(node(root, "arm", "vz"))
+        home, home_env = stack.enter_context(node(root, "home", "fake"))
+        guest_node, guest_env = stack.enter_context(node(root, "arm", "vz"))
         claim = home("fleet", "init", "--user", "test", "--device", "laptop")
         token = home("fleet", "invite", "node")["token"]
         joined = guest_node("fleet", "join", "-", "--name", "arm", data=token)
@@ -186,8 +150,9 @@ def test(root):
             (rejected,) = decision["rejected"]
             require(field in " ".join(rejected["reasons"]), rejected)
             created = fleet("vm", "create", name, "--file", "-", data=json.dumps(spec))
-            directory = root / target / "state/berth" / target / "vm" / created["metadata"]["id"]
-            stack.callback(remove, fleet, directory)
+            env = guest_env if target == "arm" else home_env
+            directory = state_dir(env) / "vm" / created["metadata"]["id"]
+            stack.callback(remove, fleet, directory, env)
             vm = created["status"]
             require(vm["node"]["name"] == target and vm["abi"]["backend"] == backend, vm)
             require(vm["phase"] == "stopped" and vm["incarnation"] is None, vm)

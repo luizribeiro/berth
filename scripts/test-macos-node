@@ -1,26 +1,25 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -B
 """Exercise a disposable macos/initrd guest through launchd and the node API."""
 import argparse
 from contextlib import contextmanager
-import fcntl
 import ipaddress
 import json
 import os
 from pathlib import Path
-import plistlib
 import re
 import secrets
 import select
 import socket
-import stat
 import subprocess
 import tempfile
 import time
 from uuid import UUID
 
-ROOT = Path(__file__).resolve().parents[1]
-NODE = ROOT / "target/debug/berthd"
-CLI = ROOT / "target/debug/berth"
+from macos_test import (
+    CLI, NODE, cleanup, environment, job, kill_node, read_owned, require, run,
+    seed_efi, state_dir, wait_for, wait_unloaded,
+)
+
 SPEC = {
     "arch": "aarch64",
     "memory": {"mib": 512},
@@ -29,37 +28,6 @@ SPEC = {
     "runStrategy": "manual",
 }
 EFI_VAR = "/sys/firmware/efi/efivars/Berth-910a1156-49d4-42e7-b02b-75229bc19b13"
-
-
-def require(ok, message):
-    if not ok:
-        raise RuntimeError(message)
-
-
-def wait_for(check):
-    until = time.monotonic() + 35
-    while time.monotonic() < until:
-        result = check()
-        if result:
-            return result
-        time.sleep(0.2)
-    raise TimeoutError(check)
-
-
-def run(env, *args, data=None, ok=True):
-    result = subprocess.run(args, env=env, input=data, text=True, capture_output=True, timeout=40)
-    if ok and result.returncode:
-        raise RuntimeError(f"{args} failed: {result.stderr} {result.stdout[-500:]}")
-    return result
-
-
-def target(path):
-    with owned_file(path) as fd, os.fdopen(fd, "rb", closefd=False) as f:
-        label = plistlib.load(f)["Label"]
-    require(path.name in ("node.plist", "runner.plist"), path)
-    suffix = "" if path.name == "node.plist" else r"\." + str(UUID(path.parent.name))
-    require(re.fullmatch(r"org\.berth\.vz\.[0-9a-f]{64}" + suffix, label), label)
-    return f"user/{os.getuid()}/{label}"
 
 
 @contextmanager
@@ -105,60 +73,9 @@ def tcp(send, address):
     print(f"Verified guest TCP at {address}")
 
 
-@contextmanager
-def owned_file(path, flags=os.O_RDONLY):
-    fd = os.open(path, flags | os.O_NONBLOCK | os.O_NOFOLLOW)
-    try:
-        info = os.fstat(fd)
-        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1, path)
-        yield fd
-    finally:
-        os.close(fd)
-
-
-def seed_efi(state, uid, image, alpine=False):
-    # The VM lock excludes a concurrent start while the raw disk is being seeded.
-    volumes = state / "pools/default/volumes"
-    lock = state / "vm" / uid / "lock"
-    for path in [volumes, lock]:
-        require(path.resolve(strict=True) == state.resolve(strict=True) / path.relative_to(state), path)
-    with owned_file(lock) as guard, owned_file(image) as source:
-        fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        require(os.fstat(guard).st_nlink == 1, lock)
-        size = os.fstat(source).st_size
-        if alpine:
-            require(size == 256 << 20 and os.pread(source, 8, 512) == b"EFI PART"
-                    and os.pread(source, 2, (97 << 20) + 1080) == b"\x53\xef",
-                    "expected a disposable scripts/make-arm-fixture disk")
-        else:
-            require(size == 97 << 20 and os.pread(source, 8, (1 << 20) + 3) == b"BERTH   ",
-                    "expected a disposable macos/efi-disk fixture")
-        disks = []
-        for record in volumes.glob("*.toml"):
-            with owned_file(record) as fd:
-                content = os.read(fd, 4096).decode()
-                require(len(content) == os.fstat(fd).st_size, record)
-            if content == f'v = 1\nvm = "{uid}"\npurpose = "disk"\nformat = "raw"\n':
-                disks.append(record.with_suffix(""))
-        require(len(disks) == 1, f"expected one fresh raw disk for {uid}, found {disks}")
-        with owned_file(disks[0], os.O_RDWR) as disk:
-            info = os.fstat(disk)
-            require(info.st_size == 1 << 30 and info.st_blocks == 0, "expected a blank 1 GiB disk")
-            for offset in range(0, size, 1 << 20):
-                chunk = os.pread(source, 1 << 20, offset)
-                require(len(chunk) == 1 << 20 and os.pwrite(disk, chunk, offset) == len(chunk),
-                        "short EFI fixture copy")
-            os.fsync(disk)
-
-
 def test(root, backend, efi):
-    env = {
-        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(root),
-        "XDG_CONFIG_HOME": str(root / "config"), "XDG_STATE_HOME": str(root / "s"),
-        "XDG_RUNTIME_DIR": str(root / "r"), "BERTH_INSTANCE": "test",
-        "BERTH_BUNDLE": str(Path(os.environ["BERTH_BUNDLE"]).resolve(strict=True)),
-    }
-    state = root / "s/berth/test"
+    env = environment(root)
+    state = state_dir(env)
     order = os.environ.get("BERTH_BACKENDS", backend)
     require(order in ("vz", "qemu", "vz,qemu", "qemu,vz") and backend in order.split(","), order)
     up = ["up"] if order == "vz" else ["up", "--backend", order]
@@ -206,7 +123,7 @@ def test(root, backend, efi):
             for instance in [env, second_node]:
                 run(instance, CLI, "node", "list")
         finally:
-            run(second_node, NODE, "user", "down")
+            cleanup(second_node)
         print("Conflicting and crossed instances refused with both daemons still online")
         machine = vm("create", "arm", "-f", "-", "--protected", "off", data=json.dumps(spec))
         uid = machine["metadata"]["id"]
@@ -229,7 +146,7 @@ def test(root, backend, efi):
         else:
             require(not original["nics"] and mac == ip == "none", original)
         machine_id = directory / "vz-machine-id" if backend == "vz" else None
-        identity = machine_id.read_bytes() if machine_id else uid
+        identity = read_owned(machine_id) if machine_id else uid
         require(identity and original["incarnation"], original)
         print(f"Running {uid} on {backend}, serial {serial}, MAC {mac}")
         if backend == "vz":
@@ -254,9 +171,8 @@ def test(root, backend, efi):
             send(f"echo {nonce} | dd of=/dev/vda bs=1M seek={offset} conv=notrunc && sync && echo SAVED", "SAVED")
             if networked:
                 tcp(send, ip)
-        node = target(state / "node.plist")
-        job = target(directory / "runner.plist")
-        run(env, "launchctl", "kill", "SIGKILL", node)
+        runner = job(env, directory / "runner.plist")
+        kill_node(env)
         wait_for(online)
         require(current()["incarnation"] == original["incarnation"], "readoption changed VM run")
         print("launchd recovered berthd with the same running VM")
@@ -266,7 +182,7 @@ def test(root, backend, efi):
             require(observed[:2] == (serial, mac), observed)
             require(vm("show", "arm")["metadata"]["id"] == uid, "VM identity changed")
             if machine_id:
-                require(machine_id.read_bytes() == identity, "VZ identity changed")
+                require(read_owned(machine_id) == identity, "VZ identity changed")
             with console(env) as send:
                 if efi:
                     send(f"test -e {EFI_VAR} || mount -t efivarfs efivarfs /sys/firmware/efi/efivars; "
@@ -303,7 +219,7 @@ def test(root, backend, efi):
         require(current()["phase"] == "stopped", "forced stop failed")
         run(env, CLI, "vm", "delete", "arm")
         require(not directory.exists(), "VM state left behind")
-        wait_for(lambda: run(env, "launchctl", "print", job, ok=False).returncode == 113)
+        wait_unloaded(env, runner)
         print("Forced stop, delete and launchd cleanup verified")
     except Exception:
         for log in [state / "node.log", *state.glob("vm/*/runner.log")]:
@@ -311,15 +227,7 @@ def test(root, backend, efi):
                 print(log.read_text(errors="replace")[-1500:])
         raise
     finally:
-        try:
-            result = run(env, NODE, "user", "down", ok=False)
-            require(result.returncode in (0, 113), result.stderr)
-        finally:
-            for plist in [*root.glob("*/berth/test/node.plist"), *state.glob("vm/*/runner.plist")]:
-                job = target(plist)
-                if run(env, "launchctl", "print", job, ok=False).returncode != 113:
-                    run(env, "launchctl", "bootout", job, ok=False)
-                    wait_for(lambda: run(env, "launchctl", "print", job, ok=False).returncode == 113)
+        cleanup(env)
 
 
 if __name__ == "__main__":

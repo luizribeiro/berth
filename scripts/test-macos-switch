@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S python3 -B
 """Switch a disposable Alpine EFI guest between VZ and HVF on one private node."""
 
 import argparse
@@ -6,33 +6,34 @@ import fcntl
 import json
 import os
 from pathlib import Path
-import re
-import runpy
 import subprocess
 import tempfile
 from uuid import UUID
 
-node = runpy.run_path(str(Path(__file__).with_name("test-macos-node")))
-require, run, wait_for = (node[name] for name in ("require", "run", "wait_for"))
-CLI, NODE = node["CLI"], node["NODE"]
+from macos_test import (
+    CLI, NODE, alpine_boot, cleanup, environment, kill_node, owned_file, require,
+    run, seed_efi, state_dir, storage, wait_for,
+)
+
+
+def file_identity(fd):
+    info = os.fstat(fd)
+    return info.st_ino, info.st_size, info.st_mtime_ns
 
 
 def test(root, image, first, interrupt, pending_reply):
-    env = {
-        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(root),
-        "XDG_CONFIG_HOME": str(root / "config"), "XDG_STATE_HOME": str(root / "s"),
-        "XDG_RUNTIME_DIR": str(root / "r"), "BERTH_INSTANCE": "test",
-        "BERTH_BUNDLE": str(Path(os.environ["BERTH_BUNDLE"]).resolve(strict=True)),
-    }
-    state = root / "s/berth/test"
+    env = environment(root)
+    state = state_dir(env)
     other = "qemu" if first == "vz" else "vz"
 
-    def cli(*args, data=None):
-        result = run(env, CLI, "--timeout", "30s", "-o", "json", *args, data=data)
+    def cli(*args, data=None, optional=False):
+        result = run(env, CLI, "--timeout", "30s", "-o", "json", *args, data=data, ok=not optional)
+        if optional and result.returncode:
+            return None
         return json.loads(result.stdout)
 
-    def vm(*args, data=None):
-        return cli("vm", *args, data=data)
+    def vm(*args, **kwargs):
+        return cli("vm", *args, **kwargs)
 
     def show():
         return vm("show", "arm")
@@ -54,50 +55,11 @@ def test(root, image, first, interrupt, pending_reply):
         return current
 
     def volumes(backend):
-        found = {}
-        for record in (state / "pools/default/volumes").glob("*.toml"):
-            with node["owned_file"](record) as fd:
-                text = os.read(fd, 4096).decode()
-            if f'vm = "{uid}"\n' not in text:
-                continue
-            purpose = re.search(r'^purpose = "(disk|nvram)"$', text, re.MULTILINE)
-            if not purpose:
-                continue
-            kind = purpose[1]
-            with node["owned_file"](record.with_suffix("")) as fd:
-                info = os.fstat(fd)
-            require(kind not in found, f"duplicate {kind} in {record}")
-            found[kind] = (record.stem, info.st_ino, info.st_size, info.st_mtime_ns)
-        require(set(found) == {"disk", "nvram"}, found)
-        require(found["nvram"][2] == (128 << 10 if backend == "vz" else 64 << 20), found)
-        return found
+        return storage(state, uid, backend, file_identity)
 
     def boot(backend, prior):
-        old = run(env, CLI, "-o", "json", "vm", "log", "arm", ok=False)
-        last = json.loads(old.stdout)["incarnation"] if not old.returncode else None
-        vm("start", "arm")
-
-        def marker():
-            out = run(env, CLI, "-o", "json", "vm", "log", "arm", ok=False)
-            if out.returncode:
-                return None
-            log = json.loads(out.stdout)
-            if log["incarnation"] == last:
-                return None
-            return re.search(r"BERTH_ALPINE=(\S+) ARCH=aarch64 EFI=1 CONSOLE=(\S+) "
-                             r"SERIAL=(\S+) PRIOR=(\S+) SAVED=(\S+)", log["text"])
-
         try:
-            found = wait_for(marker)
-            release, console, disk, previous, saved = found.groups()
-            require(release == "3.25.1" and console == "/dev/hvc0", found[0])
-            require(disk == serial and previous == prior and saved != prior, found[0])
-            require(str(UUID(saved)) == saved, saved)
-            print(f"{backend} {found[0]}", flush=True)
-            wait_for(stop)
-            # A guest poweroff leaves the desired power unchanged.
-            vm("stop", "arm", "--grace", "10s")
-            wait_for(stop)
+            saved = alpine_boot(vm, "arm", backend, serial, prior)
         except Exception:
             print(show()["status"])
             print(run(env, CLI, "vm", "log", "arm", ok=False).stdout[-3000:])
@@ -108,7 +70,7 @@ def test(root, image, first, interrupt, pending_reply):
     def recover(args):
         # New variables are published under this lock. A restart here leaves the
         # old launch intact and an unfinished reconfiguration in the journal.
-        with node["owned_file"](directory / "lock") as guard:
+        with owned_file(directory / "lock") as guard:
             fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with subprocess.Popen(
                 [CLI, "-o", "json", "--timeout", "50s", "vm", *args, "--reset-efi"],
@@ -123,8 +85,7 @@ def test(root, image, first, interrupt, pending_reply):
                     again = run(env, CLI, "vm", *args, "--reset-efi", ok=False)
                     require(again.returncode and operation in again.stderr, again)
                     print(f"Interrupted pending operation {operation}", flush=True)
-                    job = node["target"](state / "node.plist")
-                    run(env, "launchctl", "kill", "SIGKILL", job)
+                    kill_node(env)
                     if not pending_reply:
                         change.communicate(timeout=8)
                         require(change.returncode, "interrupted client reported success")
@@ -154,11 +115,11 @@ def test(root, image, first, interrupt, pending_reply):
         require(initial["spec"]["runStrategy"] == "manual" and stop()
                 and not initial["status"].get("incarnation")
                 and not initial["status"].get("lastStop"), initial)
-        node["seed_efi"](state, uid, image, alpine=True)
+        seed_efi(state, uid, image, alpine=True)
         saved = boot(first, "fresh")
         for source, destination in [(first, other), (other, first)]:
             before = check(source)
-            storage = volumes(source)
+            before_storage = volumes(source)
             report = vm("compatibility", "arm")
             require(report["vm"] == uid and report["currentBackend"] == source
                     and not report["unreachable"] and len(report["checks"]) == 1, report)
@@ -172,7 +133,7 @@ def test(root, image, first, interrupt, pending_reply):
             require(preview["changed"] and preview["object"]["status"]["abi"]["backend"] == destination, preview)
             after = check(source)
             require(before["metadata"]["resourceVersion"] == after["metadata"]["resourceVersion"], after)
-            require(storage == volumes(source), "preview changed storage")
+            require(before_storage == volumes(source), "preview changed storage")
             print(f"Dry run {source} -> {destination} preserved the original VM", flush=True)
             if interrupt and source == first:
                 recover(args)
@@ -182,8 +143,8 @@ def test(root, image, first, interrupt, pending_reply):
             wait_for(stop)
             check(destination)
             updated = volumes(destination)
-            require(storage["disk"] == updated["disk"] and storage["nvram"][0] != updated["nvram"][0],
-                    (storage, updated))
+            require(before_storage["disk"] == updated["disk"] and before_storage["nvram"][0] != updated["nvram"][0],
+                    (before_storage, updated))
             require(not vm(*args, "--reset-efi")["changed"], "switch retry was not idempotent")
             require(updated == volumes(destination), "retry changed storage")
             saved = boot(destination, saved)
@@ -196,16 +157,7 @@ def test(root, image, first, interrupt, pending_reply):
                 print(log.read_text(errors="replace")[-1600:])
         raise
     finally:
-        try:
-            run(env, NODE, "user", "down", "--stop-vms", ok=False)
-        finally:
-            for path in [state / "node.plist", *state.glob("vm/*/runner.plist")]:
-                if not path.exists():
-                    continue
-                target = node["target"](path)
-                if run(env, "launchctl", "print", target, ok=False).returncode != 113:
-                    run(env, "launchctl", "bootout", target, ok=False)
-                    wait_for(lambda: run(env, "launchctl", "print", target, ok=False).returncode == 113)
+        cleanup(env)
 
 
 if __name__ == "__main__":
