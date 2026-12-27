@@ -24,7 +24,8 @@ use berth_privd_proto::{
     StorageRequest, VolumeFormat, VolumeOp,
 };
 use berth_types::{
-    Blake3, Generation, GiB, Mac, MiB, Millis, Name, Protocol, Reach, UnixMillis, VmId, VolumeId,
+    Blake3, Generation, GiB, Mac, MiB, Millis, Name, OperationId, Protocol, Reach, UnixMillis,
+    VmId, VolumeId,
 };
 use rustix::io::{FdFlags, fcntl_setfd};
 use tempfile::TempDir;
@@ -334,6 +335,20 @@ fn every_start_has_a_name_of_its_own() {
     let (first, second) = (start(), start());
     assert_eq!(first.generation, Generation(1));
     assert_ne!(first.incarnation, second.incarnation);
+}
+
+#[test]
+fn a_move_also_blocks_roles_started_outside_the_executor() {
+    let host = Host::new();
+    host.apply();
+    let operation = OperationId::new(UnixMillis(1), [1; 10]);
+    host.executor.block_move(&VM, operation).unwrap();
+    for role in ["vmm", "proxy", "net"] {
+        host.fails(role, REFUSED, &format!("move {operation} blocks VM"));
+    }
+    assert_eq!(read_start(host.paths(), &VM).unwrap(), None);
+    host.executor.release_move(&VM, operation).unwrap();
+    host.succeeds("vmm");
 }
 
 #[test]

@@ -19,7 +19,7 @@ use std::{
 
 use anyhow::{Context, anyhow, bail};
 use berth_hostfx::{
-    Bundle, HostError, Paths, ProcessEnv, current_launch, prepare_runtime, runtime,
+    Bundle, HostError, Paths, ProcessEnv, current_launch, lock_for_start, prepare_runtime, runtime,
 };
 use berth_privd_proto::{ArchiveKind, BundleProgram, LaunchError, RenderedLaunch};
 use berth_types::VmId;
@@ -101,12 +101,22 @@ fn run(args: &[OsString]) -> anyhow::Result<()> {
     if let Role::Archive(kind) = role {
         return archive::run(&paths, &vm, kind);
     }
+    let lock = lock_for_start(&paths, &vm).map_err(|error| match error {
+        HostError::Busy(reason) => refused(reason),
+        error => error.into(),
+    })?;
     let launcher = Launcher::load(paths, vm)?;
     prepare_runtime(&launcher.paths, &launcher.vm)?;
     match role {
-        Role::Vmm => vmm::run(&launcher),
-        Role::Net => net::run(&launcher),
-        Role::Proxy | Role::Archive(_) => launcher.proxy(),
+        Role::Vmm => vmm::run(&launcher, lock),
+        Role::Net => {
+            drop(lock);
+            net::run(&launcher)
+        }
+        Role::Proxy | Role::Archive(_) => {
+            drop(lock);
+            launcher.proxy()
+        }
     }
 }
 

@@ -18,7 +18,7 @@ use berth_privd_proto::{
 };
 use berth_types::{
     Autostart, Blake3, DeviceSlot, Generation, GiB, ImageFormat, Incarnation, MiB, Millis, Name,
-    RuntimeId, Sha256, UnixMillis, VmId, VolumeId,
+    OperationId, RuntimeId, Sha256, UnixMillis, VmId, VolumeId,
 };
 use tempfile::TempDir;
 
@@ -1794,6 +1794,128 @@ fn a_volume_is_not_given_to_a_vm_that_was_just_forgotten() {
     assert_eq!(result.unwrap_err().kind, RefusalKind::Missing);
     let (_, record) = crate::find_volume(host.paths(), &id(91)).unwrap().unwrap();
     assert_eq!(record.unwrap().vm, None);
+}
+
+#[test]
+fn a_move_needs_every_unit_down_and_only_its_owner_can_release_it() {
+    let host = Host::new(HostMode::User);
+    let vm = vm(1);
+    let operation = OperationId::new(UnixMillis(1), [1; 10]);
+    let other = OperationId::new(UnixMillis(2), [2; 10]);
+    let block = |id| host.executor.block_move(&vm, id);
+    let release = |id| host.executor.release_move(&vm, id);
+    assert_eq!(block(operation).unwrap_err().kind, RefusalKind::Missing);
+    host.ok(CoreRequest::AllocateUid { vm });
+    for kind in UnitKind::ALL {
+        let unit = kind.name(host.paths(), &vm);
+        host.executor.units().start(&unit).unwrap();
+        for state in [
+            ActiveState::Activating,
+            ActiveState::Active,
+            ActiveState::Deactivating,
+        ] {
+            host.executor.units().set(&unit, state);
+            assert_eq!(block(operation).unwrap_err().kind, RefusalKind::Busy);
+            assert!(!host.paths().move_block(&vm).exists());
+        }
+        host.executor.units().set(&unit, ActiveState::Failed);
+    }
+    block(operation).unwrap();
+    block(operation).unwrap();
+    assert_eq!(block(other).unwrap_err().kind, RefusalKind::Busy);
+    assert_eq!(host.refused(CoreRequest::Forget { vm }), RefusalKind::Busy);
+    assert_eq!(release(other).unwrap_err().kind, RefusalKind::Busy);
+    assert!(crate::lock_for_start(host.paths(), &vm).is_err());
+    release(operation).unwrap();
+    release(operation).unwrap();
+    block(other).unwrap();
+    assert_eq!(release(operation).unwrap_err().kind, RefusalKind::Busy);
+    assert!(crate::lock_for_start(host.paths(), &vm).is_err());
+    release(other).unwrap();
+    host.ok(CoreRequest::Forget { vm });
+}
+
+#[test]
+fn a_move_survives_a_reboot_and_replaying_the_launch_file() {
+    let host = Host::new(HostMode::System);
+    let apply = |n| CoreRequest::Apply {
+        launch: host.launch(n, 1),
+        autostart: Some(Autostart { order: n.into() }),
+    };
+    for n in [1, 2] {
+        host.define(n);
+        host.ok(apply(n));
+    }
+    let operation = OperationId::new(UnixMillis(1), [1; 10]);
+    host.executor.block_move(&vm(1), operation).unwrap();
+    host.ok(apply(1));
+    host.ok(CoreRequest::SetAutostart {
+        vm: vm(1),
+        autostart: Some(Autostart { order: 0 }),
+    });
+    let rebooted = executor(
+        HostMode::System,
+        host.root.path(),
+        host.executor.bundle().clone(),
+    );
+    let mut boot = Vec::new();
+    rebooted
+        .autostart(|id, result| {
+            result.unwrap();
+            boot.push(*id);
+        })
+        .unwrap();
+    assert_eq!(boot, [vm(2)]);
+    let start = || rebooted.handle(host.unit(1, UnitVerb::Start).into());
+    assert_eq!(start().unwrap_err().kind, RefusalKind::Busy);
+    assert!(rebooted.is_down(&vm(1)).unwrap());
+    rebooted.release_move(&vm(1), operation).unwrap();
+    start().unwrap();
+    assert!(!rebooted.is_down(&vm(1)).unwrap());
+}
+
+#[test]
+fn a_waiting_start_checks_the_move_after_taking_the_lock() {
+    let host = Host::new(HostMode::System);
+    host.define(1);
+    host.ok(host.apply(host.launch(1, 1)));
+    host.ok(host.unit(
+        1,
+        UnitVerb::Stop {
+            graceful: Millis(1),
+        },
+    ));
+    let operation = OperationId::new(UnixMillis(1), [1; 10]);
+    let result = host.call_while_locked(1, host.unit(1, UnitVerb::Start), || {
+        let path = host.paths().move_block(&vm(1));
+        std::fs::write(path, format!("{operation}\n")).unwrap();
+    });
+    assert_eq!(result.unwrap_err().kind, RefusalKind::Busy);
+    assert!(host.paths().stopped_file(&vm(1)).exists());
+    assert!(host.executor.is_down(&vm(1)).unwrap());
+}
+
+#[test]
+fn a_damaged_move_block_keeps_the_vm_down() {
+    let host = Host::new(HostMode::User);
+    let vm = vm(1);
+    host.ok(CoreRequest::AllocateUid { vm });
+    let operation = OperationId::new(UnixMillis(1), [1; 10]);
+    let blocked = || {
+        assert!(crate::lock_for_start(host.paths(), &vm).is_err());
+        assert!(host.executor.block_move(&vm, operation).is_err());
+        assert!(host.executor.release_move(&vm, operation).is_err());
+        assert_eq!(
+            host.refused(CoreRequest::Forget { vm }),
+            RefusalKind::Invalid
+        );
+    };
+    let path = host.paths().move_block(&vm);
+    std::fs::write(&path, b"damaged").unwrap();
+    blocked();
+    std::fs::remove_file(&path).unwrap();
+    symlink("missing", &path).unwrap();
+    blocked();
 }
 
 #[test]

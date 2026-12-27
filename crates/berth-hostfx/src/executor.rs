@@ -9,7 +9,7 @@ use berth_types::{Autostart, Generation, MiB, Millis, VmId};
 use crate::{
     Bundle, Env, HostError, Paths, Systemctl, UnitKind, UnitManager,
     accounts::{self, Ownership, me},
-    archive, console, facts, files, memory, records,
+    archive, console, facts, files, memory, moving, records,
     render::{drop_ins, loosen, relay_unit, remove_vm_units, vms_slice},
     runtimes,
     shutdown::{self, MAX_SHUTDOWN},
@@ -314,7 +314,7 @@ impl<U: UnitManager> Executor<U> {
 
     /// `None` for a VM that does not start with the host, or that somebody stopped.
     fn autostart_order(&self, vm: &VmId) -> Result<Option<u16>, HostError> {
-        if self.paths.stopped_file(vm).exists() {
+        if self.paths.stopped_file(vm).exists() || moving::pending(&self.paths, vm)?.is_some() {
             return Ok(None);
         }
         let path = self.paths.autostart_file(vm);
@@ -440,7 +440,7 @@ impl<U: UnitManager> Executor<U> {
     /// Returns the unit once its start is queued.
     fn start(&self, vm: &VmId) -> Result<String, HostRefusal> {
         // Until systemd knows of the start, the VM is down and its volumes may change hands.
-        let _lock = accounts::lock_vm(&self.paths, vm)?;
+        let _lock = moving::lock_for_start(&self.paths, vm)?;
         accounts::check_alone(&self.paths, vm)?;
         self.check_not_archived(vm)?;
         let unit = self.prepare_start(vm)?;
@@ -627,6 +627,7 @@ impl<U: UnitManager> Executor<U> {
         }
         // From here until the account is free, nothing may be given to it.
         let _lock = accounts::lock_vm_if_known(&self.paths, vm)?;
+        moving::check(&self.paths, vm)?;
         if let Some(volume) = self.volume_of(vm)? {
             return Err(refuse(
                 RefusalKind::Busy,

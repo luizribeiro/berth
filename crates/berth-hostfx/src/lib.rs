@@ -12,6 +12,7 @@ mod executor;
 mod facts;
 mod files;
 mod memory;
+mod moving;
 mod paths;
 mod qcow2;
 mod records;
@@ -30,6 +31,7 @@ pub use config::storage_roots;
 pub use console::Ring;
 pub use error::HostError;
 pub use executor::Executor;
+pub use moving::lock_for_start;
 pub use paths::{Env, INSTANCE_VAR, MODE_VAR, Paths, ProcessEnv};
 pub use records::{
     StartRecord, StopNote, exit_from_systemd, finish_run, read_exit, read_start, read_stop_request,
