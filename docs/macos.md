@@ -6,6 +6,19 @@ at the same time. Use trusted guests and a private account. For a managed
 instance follow the [nix-darwin guide](nix-darwin.md). The steps below
 start a separate, disposable VZ instance with no guest network.
 
+## Can I boot a distribution from the packaged CLI?
+
+A fresh RC2 installation needs a runtime bundle, a private runtime
+directory and trusted guest inputs. The [nix-darwin module](nix-darwin.md)
+can generate the bundle and configure the user jobs. Neither installation
+method supplies a bootable distribution. Native image import is disabled.
+
+The shortest smoke test below boots a temporary Linux root. For evidence
+of a persistent ARM64 installation, see the [Alpine guest installer](experiments/macos-lab.md#install-a-persistent-alpine-guest).
+That lab uses disposable VMs and deletes them. It tests a persistent disk
+across boots and backend switches. It does not leave a VM for daily use.
+See the [first VM priorities](rc2.md#first-vm-on-apple-silicon).
+
 ## Install and check the packages
 
 Use a fresh terminal in a clean Git checkout at the agreed revision.

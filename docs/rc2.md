@@ -131,3 +131,27 @@ After dogfooding, prioritize measured gaps in guest tooling and isolation,
 then storage providers and broader portability. Treat Rosetta, whole-system
 emulation, durable RAM saves and live migration as experiments with separate
 evidence. Do not use a successful stopped move as proof of live migration.
+
+### First VM on Apple Silicon
+
+RC2 packages the client, daemon, worker, proxy and signed VZ helper.
+[nix-darwin](nix-darwin.md) can generate a runtime bundle from configured
+inputs. [Standalone setup](macos.md) still requires explicit paths. The
+Alpine guest installer exercises a persistent root in a disposable lab.
+
+Prioritize these two steps after RC2.
+
+1. Let the standalone client and daemon find the same private, short
+   runtime path and the installed helper bundle automatically. Preserve
+   explicit instance, path and bundle overrides. Check ownership and
+   isolation before opening an existing instance.
+2. Support a simple verified ARM64 distribution pull or import. Check the
+   trusted digest, architecture, disk format, capacity and EFI boot path.
+   Keep image handling isolated, reject unsafe backing references and
+   remove incomplete downloads on failure.
+
+Verify the complete path on a clean login with packaged binaries. A user
+should be able to start a node, create a named guest, reach a console and
+read back a file after a cold restart without preparing XDG variables,
+a bundle, a kernel, an initramfs or a VM manifest. Keep the guest and
+its disk available after the test for normal use.
