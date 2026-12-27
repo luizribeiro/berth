@@ -363,6 +363,61 @@ async fn a_name_that_moved_no_longer_fits_the_pin() {
 }
 
 #[tokio::test]
+async fn export_requires_a_permit_for_the_name_and_its_current_digest() {
+    let node = Fixture::new().await;
+    let content = qcow2(1);
+    let digest = node.import("debian", &content).await.unwrap().spec.sha256;
+    let other = node.import("fedora", &qcow2(2)).await.unwrap().spec.sha256;
+    let image = name("debian");
+    let target = node
+        .service
+        .image_target(&ImageRef::Name(image.clone()))
+        .await
+        .unwrap();
+    let uses = [berth_auth::Use {
+        privilege: Privilege::ImageUse,
+        target: &target,
+    }];
+    let request = AccessRequest {
+        op: "image.export",
+        privilege: Privilege::ImageRead,
+        guest: GuestExposure::Never,
+        principal: &user(0),
+        target: &target,
+        uses: &uses,
+        demand: None,
+        grant: None,
+        manager: None,
+    };
+    let export = with_policy(|context| authorize(context, &request)).unwrap();
+    let read = permit(0, "image.get", &target);
+    let without_use = permit(0, "image.export", &target);
+    let mut opened = node
+        .service
+        .open_content(&export, &digest, Some(&image))
+        .await
+        .unwrap();
+    let mut bytes = Vec::new();
+    opened.bytes.read_to_end(&mut bytes).await.unwrap();
+    assert_eq!(bytes, content);
+    for (permission, pin, named, code) in [
+        (&read, digest, Some(&image), ProblemCode::Forbidden),
+        (&without_use, digest, Some(&image), ProblemCode::Forbidden),
+        (&export, digest, None, ProblemCode::Forbidden),
+        (
+            &export,
+            other,
+            Some(&name("fedora")),
+            ProblemCode::Forbidden,
+        ),
+        (&export, other, Some(&image), ProblemCode::PinMismatch),
+    ] {
+        let refused = node.service.open_content(permission, &pin, named).await;
+        assert_eq!(refused.err().unwrap().code, code);
+    }
+}
+
+#[tokio::test]
 async fn another_node_gets_only_what_it_can_name() {
     let node = Fixture::new().await;
     let content = qcow2(1);

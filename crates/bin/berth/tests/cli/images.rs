@@ -13,6 +13,76 @@ use crate::{
 
 const URL: &str = "https://example.org/debian.raw";
 
+fn exporting(bytes: &'static [u8], race: Option<std::path::PathBuf>) -> Node {
+    let digest = Sha256::of(b"content");
+    Node::start(move |seen| match seen.op.id {
+        "image.get" => {
+            let mut image = crate::replies::object("image").unwrap();
+            image["spec"]["sha256"] = json!(digest);
+            image["status"]["size"] = json!(7);
+            ok(&image)
+        }
+        "image.export" => {
+            if let Some(path) = &race {
+                std::fs::write(path, b"preserve").unwrap();
+            }
+            let facts = json!({
+                "format": "qcow2", "digest": digest, "arch": null,
+                "size": 7, "virtualSize": 1 << 30,
+            });
+            Answer::Image(facts, bytes.into())
+        }
+        _ => everything(seen),
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn export_pins_the_name_and_never_overwrites_a_file() {
+    let node = exporting(b"content", None);
+    let path = node.path("copy.qcow2");
+    let args = ["image", "export", "debian-13", path.to_str().unwrap()];
+    let report = node.json(&args).await;
+    let digest = Sha256::of(b"content").to_string();
+    assert_eq!(report["spec"]["sha256"], digest);
+    let request = node.last("image.export");
+    assert_eq!(request.path, "/v1/images/debian-13/content");
+    assert_eq!(request.query("sha256"), Some(digest.as_str()));
+    assert_eq!(std::fs::read(&path).unwrap(), b"content");
+    std::fs::write(&path, b"preserve").unwrap();
+    assert!(node.fails(&args, 1).await.contains("already exists"));
+    assert_eq!(std::fs::read(&path).unwrap(), b"preserve");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_created_during_export_wins() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("copy.qcow2");
+    let node = exporting(b"content", Some(path.clone()));
+    let args = ["image", "export", "debian-13", path.to_str().unwrap()];
+    node.fails(&args, 1).await;
+    assert_eq!(std::fs::read(path).unwrap(), b"preserve");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn export_leaves_no_file_on_a_wrong_size_or_digest() {
+    for bytes in [b"short".as_slice(), b"too long", b"changed"] {
+        let node = exporting(bytes, None);
+        let dir = node.path("out");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("copy.qcow2");
+        let args = ["image", "export", "debian-13", path.to_str().unwrap()];
+        let error = node.fails(&args, 1).await;
+        let why = if bytes.len() == 7 {
+            "digest"
+        } else {
+            "headers"
+        };
+        assert!(error.contains(why), "{error}");
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 0);
+    }
+}
+
 fn pull(more: &[&'static str]) -> Vec<&'static str> {
     let digest = crate::replies::DIGEST;
     let args = ["image", "pull", "debian-13", URL, "--sha256", digest];

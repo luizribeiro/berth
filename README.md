@@ -156,6 +156,11 @@ berth vm create box --image nixos --cpus 1 --memory 1G --disk 8G \
 A NixOS guest of your own gets it from the module `berth-guest`, with
 `services.berth-guest.enable = true`.
 
+`berth image export nixos copy.qcow2` saves the original image, without the
+changes made inside a VM. It needs both `image.read` and `image.use` on the
+named image. Berth checks the length and SHA-256 digest before creating the
+destination file and refuses to overwrite an existing file.
+
 Inside a guest with the agent `berth` asks the guest's own host, which gives it the
 rights of the VM. Only root and the members of the guest's group `berth-guest` can use it.
 

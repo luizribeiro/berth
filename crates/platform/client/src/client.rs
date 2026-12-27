@@ -5,10 +5,10 @@ use std::{
 };
 
 use berth_api::{
-    AuthKind, Metadata, MoveReply, MoveVm, NoBody, NoPath, Op, OpScope, OpState, Operation,
-    OperationPath, OperationQuery, PathParams, Payload, PayloadKind, PlanReply, Problem,
-    ProblemCode, ProjectQuery, RosterPage, RosterQuery, Upgrade, VmPath,
-    ops::{OPERATION_GET, ROSTER_GET, VM_LOCATE, VM_MOVE},
+    AuthKind, ExportQuery, Image, ImagePath, Metadata, MoveReply, MoveVm, NoBody, NoPath, Op,
+    OpScope, OpState, Operation, OperationPath, OperationQuery, PathParams, Payload, PayloadKind,
+    PlanReply, Problem, ProblemCode, ProjectQuery, RosterPage, RosterQuery, Upgrade, VmPath,
+    ops::{IMAGE_EXPORT, OPERATION_GET, ROSTER_GET, VM_LOCATE, VM_MOVE},
 };
 use berth_auth::{NodeRef, RequestTarget, Signed, SignerId, SoftwareKey};
 use berth_fleet_core::{ChainStore, Decision, InviteToken, NodeAddr, Roster, VmRecord};
@@ -352,6 +352,25 @@ impl Client {
         let mut draft = Draft::new(op, &path, &query, Content::Upload(body))?;
         let (node, reply) = self.execute(&mut draft).await?;
         decode(&self.collect(&mut draft, node, reply).await?)
+    }
+
+    /// Downloads the original bytes to a new file only after verifying them against image.get.
+    pub async fn export_image(&self, image: &Image, file: &Path) -> Result<(), ClientError> {
+        let source = match self.shared.route {
+            Route::Channel(_) => self.clone(),
+            Route::Fleet { .. } => self.at(&NodeRef::Id(image.status.node)).await?,
+        };
+        let path = ImagePath {
+            image: image.metadata.name.clone(),
+        };
+        let query = ExportQuery {
+            sha256: image.spec.sha256,
+        };
+        let mut draft = Draft::new(&IMAGE_EXPORT, &path, &query, Content::Empty)?;
+        let Reply::Response(reply) = source.open(&mut draft).await? else {
+            return Err(ClientError::Reply("a stream instead of image bytes".into()));
+        };
+        crate::download::save(reply, self.timeout(), image, file).await
     }
 
     pub async fn stream<P, Q>(

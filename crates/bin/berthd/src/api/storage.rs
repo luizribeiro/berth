@@ -1,9 +1,9 @@
 use std::{io, time::Duration};
 
 use berth_api::{
-    Applied, ContentQuery, DeleteQuery, DigestPath, FieldError, Image, ImagePath, ImageSpec,
-    ImportQuery, List, ListQuery, NoBody, NoPath, PoolPath, Problem, ProjectQuery, PutQuery,
-    PutRequest, StoragePool, StoragePoolSpec, Volume, VolumePath, VolumeSpec, ops,
+    Applied, ContentQuery, DeleteQuery, DigestPath, ExportQuery, FieldError, Image, ImagePath,
+    ImageSpec, ImportQuery, List, ListQuery, NoBody, NoPath, PoolPath, Problem, ProjectQuery,
+    PutQuery, PutRequest, StoragePool, StoragePoolSpec, Volume, VolumePath, VolumeSpec, ops,
 };
 use berth_auth::{Permit, Privilege, Target};
 use berth_service::{BoxRead, ImportImage, WriteOptions, any_image};
@@ -30,6 +30,7 @@ pub fn add(routes: &mut Routes) {
     routes.add(&ops::IMAGE_PUT, put_image);
     routes.add(&ops::IMAGE_DELETE, delete_image);
     routes.add_raw(&ops::IMAGE_IMPORT, import);
+    routes.add_raw(&ops::IMAGE_EXPORT, export);
     routes.add_raw(&ops::IMAGE_CONTENT, content);
     routes.add(&ops::VOLUME_LIST, volumes);
     routes.add(&ops::VOLUME_GET, volume);
@@ -184,6 +185,18 @@ async fn import(mut call: Call, path: ImagePath, query: ImportQuery) -> Result<R
     let image = serde_json::to_value(image)
         .map_err(|error| Problem::new(berth_api::ProblemCode::Internal, error.to_string()))?;
     Ok(reply::success(call.spec, &image))
+}
+
+async fn export(call: Call, path: ImagePath, query: ExportQuery) -> Result<Reply, Problem> {
+    let target = call.image(&ImageRef::Name(path.image.clone())).await?;
+    let uses = [(Privilege::ImageUse, target.clone())];
+    let permit = call.permit(&target, Also::uses(&uses)).await?;
+    let storage = call.deps().late.storage()?;
+    reply::image(
+        storage
+            .open_content(&permit, &query.sha256, Some(&path.image))
+            .await?,
+    )
 }
 
 async fn content(call: Call, path: DigestPath, query: ContentQuery) -> Result<Reply, Problem> {

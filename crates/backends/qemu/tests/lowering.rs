@@ -390,13 +390,21 @@ fn hvf_uses_only_inherited_files_and_a_virtio_console() {
     QemuLower::readback(&plan.native).unwrap_err();
     insta::assert_snapshot!("golden_hvf", render(&plan));
     let mut spec = with_disk(spec, "data", QCOW2);
-    spec.seed = Some(volume(3));
     props::audit::<QemuHvfLower>(&LowerInput {
         facts: &facts,
         spec: &spec,
     })
     .unwrap()
     .unwrap();
+    spec.seed = Some(volume(3));
+    assert!(
+        props::audit::<QemuHvfLower>(&LowerInput {
+            facts: &facts,
+            spec: &spec,
+        })
+        .unwrap()
+        .is_none()
+    );
 }
 
 #[test]

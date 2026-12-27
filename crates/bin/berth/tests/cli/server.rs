@@ -47,6 +47,7 @@ type Talk = Box<dyn FnOnce(ApiStream) -> Pin<Box<dyn Future<Output = ()> + Send>
 
 pub enum Answer {
     Reply(u16, Bytes),
+    Image(Value, Bytes),
     /// Accepts the stream and talks on it.
     Stream(Talk),
     HangUp,
@@ -235,6 +236,14 @@ async fn handle(
         Answer::Reply(status, body) => {
             let mut reply = Response::new(Full::new(body));
             *reply.status_mut() = status.try_into().unwrap();
+            Ok(reply)
+        }
+        Answer::Image(facts, bytes) => {
+            let mut reply = Response::new(Full::new(bytes));
+            reply.headers_mut().insert(
+                berth_api::IMAGE_FACTS_HEADER,
+                facts.to_string().parse().unwrap(),
+            );
             Ok(reply)
         }
         Answer::Stream(talk) => {

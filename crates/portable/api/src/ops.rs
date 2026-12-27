@@ -290,6 +290,11 @@ ops! {
         [ImageImport, Image, Never, Local] { success: 201, uses: &[Privilege::StorageUse] }
         "Upload an image";
 
+    IMAGE_EXPORT: "image.export" Get "/v1/images/{image}/content"
+        (ImagePath, ExportQuery, NoBody) -> Bytes
+        [ImageRead, Image, Never, Local] { uses: &[Privilege::ImageUse] }
+        "Download a named image at its expected digest";
+
     IMAGE_CONTENT: "image.content" Get "/v1/images/by-digest/{sha256}/content"
         (DigestPath, ContentQuery, NoBody) -> Bytes
         [NodeRpc, Image, Never, Local] { node_only: true }

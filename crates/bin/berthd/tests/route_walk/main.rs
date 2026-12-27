@@ -79,7 +79,11 @@ fn passes(caller: Caller, spec: &OpSpec) -> bool {
     // The requests of the walk change who gets into the guest, where they can.
     let lets_in = spec.uses.contains(&Privilege::VmCredentials);
     // Whoever has a copy of a disk sees everything on it.
-    let may_copy = spec.id != "vm.clone" || may_view(Privilege::VmConfigure);
+    let may_copy = match spec.id {
+        "vm.clone" => may_view(Privilege::VmConfigure),
+        "image.export" => may_view(Privilege::ImageUse),
+        _ => true,
+    };
     match caller {
         Caller::Root | Caller::Admin => true,
         Caller::Viewer

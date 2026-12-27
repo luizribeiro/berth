@@ -4,6 +4,7 @@
 mod client;
 mod clock;
 mod context;
+mod download;
 mod draft;
 mod error;
 mod events;

@@ -7,16 +7,16 @@ use std::{
 
 use async_trait::async_trait;
 use berth_api::{
-    Applied, Image, ImageSpec, Problem, PutRequest, StoragePool, StoragePoolSpec, Vm, Volume,
-    VolumeSpec,
+    Applied, Image, ImageSpec, Problem, ProblemCode, PutRequest, StoragePool, StoragePoolSpec, Vm,
+    Volume, VolumeSpec,
 };
-use berth_auth::{Permit, Principal, Target};
+use berth_auth::{Permit, Principal, Privilege, Target};
 use berth_fleet_core::ImageFacts;
 use berth_ops::host_problem;
 use berth_privd_proto::{HostReply, HostRequest, PoolId, RefusalKind};
 use berth_service::{
-    BoxRead, Deps, ImageContent, ImageSource, ImportImage, KeptVolume, StorageService, VolumeBase,
-    WriteOptions, projects::ProjectsAfterJoin,
+    About, BoxRead, Deps, ImageContent, ImageSource, ImportImage, KeptVolume, StorageService,
+    VolumeBase, WriteOptions, projects::ProjectsAfterJoin,
 };
 use berth_spec::{CloudInitSpec, GuestIdentity, ImageRef};
 use berth_store::{Expect, Record as _, StoreError, Tx, Versioned};
@@ -277,8 +277,18 @@ impl StorageService for Handle {
         digest: &Sha256,
         name: Option<&Name>,
     ) -> Result<ImageContent, Problem> {
-        // A node reads its next system from an image too.
-        (permit.require("node.system")).or_else(|_| permit.require("image.content"))?;
+        if permit.op() == "image.export" {
+            permit.require_also(Privilege::ImageUse)?;
+            if name != Some(permit.image_name()?) {
+                return Err(Problem::new(
+                    ProblemCode::Forbidden,
+                    "the permit is for another image",
+                ));
+            }
+        } else {
+            // A node reads its next system from an image too.
+            (permit.require("node.system")).or_else(|_| permit.require("image.content"))?;
+        }
         self.0.open_content(digest, name).await
     }
 

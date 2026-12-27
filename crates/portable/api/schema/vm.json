@@ -226,7 +226,9 @@
         "guest-channel.vsock",
         "lifecycle.readopt",
         "stop.cause.guest",
-        "stop.cause.panic"
+        "stop.cause.panic",
+        "boot.cloud-init",
+        "net.forward"
       ]
     },
     "Ceilings": {
@@ -789,6 +791,17 @@
             "strategy": "balanced"
           }
         },
+        "profile": {
+          "description": "Fixed when the VM is made. ARM64 Linux v1 expects an EFI fallback loader and virtio drivers.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VmProfile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "require": {
           "$ref": "#/$defs/PlacementRequire",
           "default": {
@@ -987,6 +1000,12 @@
       "enum": [
         "balanced",
         "pack"
+      ]
+    },
+    "VmProfile": {
+      "type": "string",
+      "enum": [
+        "arm64-linux-v1"
       ]
     }
   }

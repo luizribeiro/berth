@@ -345,6 +345,12 @@ pub fn offered(offer: &Offer) -> Result<ResolvedVmSpec, Rejections> {
     spec.nested = offer.has(Cap::NestedOff).is_err();
     for nic in &mut spec.nics {
         nic.reach = reach(offer);
+        if offer.has(Cap::PortForward).is_err() {
+            nic.forwards.clear();
+        }
+    }
+    if offer.has(Cap::CloudInit).is_err() {
+        spec.seed = None;
     }
     let limits = &offer.limits;
     spec.vcpus = spec.vcpus.min(limits.max_vcpus);

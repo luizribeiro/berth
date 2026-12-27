@@ -182,6 +182,9 @@ fn query(op: &OpSpec) -> Vec<Value> {
     let mut settings = SchemaSettings::draft2020_12();
     settings.inline_subschemas = true;
     let schema = (op.query_schema)(&mut settings.into_generator());
+    let required = schema
+        .as_ref()
+        .and_then(|schema| schema.get("required")?.as_array());
     let fields = schema
         .as_ref()
         .and_then(|schema| schema.get("properties")?.as_object());
@@ -194,6 +197,9 @@ fn query(op: &OpSpec) -> Vec<Value> {
                 .as_object_mut()
                 .and_then(|field| field.remove("description"));
             let mut parameter = json!({ "name": name, "in": "query", "schema": field });
+            if required.is_some_and(|names| names.iter().any(|field| field == name)) {
+                parameter["required"] = json!(true);
+            }
             if let Some(description) = description {
                 parameter["description"] = description;
             }

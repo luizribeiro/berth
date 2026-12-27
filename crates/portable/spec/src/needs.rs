@@ -36,8 +36,7 @@ impl CompleteSpec {
                 },
             disks,
             nics: _,
-            // A disk like any other to the backend.
-            cloud_init: _,
+            cloud_init,
             agent: AgentSpec { install: _ },
             run_strategy: _,
             // Without a power button, whoever stops the VM is asked to force it.
@@ -53,6 +52,7 @@ impl CompleteSpec {
             protected: _,
             placement:
                 PlacementSpec {
+                    profile: _,
                     target: _,
                     require:
                         PlacementRequire {
@@ -81,6 +81,9 @@ impl CompleteSpec {
             nested: self.nested(),
             firmware: *kind,
         });
+        if cloud_init.is_some() {
+            needs.ask(Cap::CloudInit, "cloudInit");
+        }
         needs.backend.clone_from(backend);
         needs.prefer_backend.clone_from(prefer_backend);
         for (name, disk) in disks {
@@ -115,10 +118,9 @@ impl CompleteSpec {
                 mac: _,
                 // Has a default, and is asked for with it.
                 reach: _,
-                // Carried by a process of berth's own.
-                forwards: _,
+                forwards,
             } = nic;
-            add_nic(&mut needs, name.as_str(), nic.reach());
+            add_nic(&mut needs, name.as_str(), nic.reach(), !forwards.is_empty());
         }
         match self.run_strategy() {
             // Without `GuestPanicEvent` a VM that crashed stays off, and its status says so. Without
@@ -132,6 +134,18 @@ impl CompleteSpec {
         if self.installs_agent() {
             // Without it nobody hears the agent, and the VM works as one that has none.
             needs.wish(Cap::VsockChannel, "agent.install");
+        }
+        if self.portable_arm64() {
+            // A guest that observes one of these identities can bind its installation to it.
+            for cap in [Cap::SmbiosIdentity, Cap::VmGenId] {
+                needs.wishes.remove(&cap);
+            }
+            needs.ask(Cap::PersistentNvram, "firmware.kind");
+            needs.ask(Cap::SerialConsole, "placement.profile");
+            if self.installs_agent() {
+                needs.ask(Cap::VsockChannel, "agent.install");
+                needs.ask(Cap::CloudInit, "agent.install");
+            }
         }
         for key in capabilities {
             needs.ask_key(key, "placement.require.capabilities");
@@ -156,7 +170,7 @@ impl ResolvedVmSpec {
             firmware,
             nvram: _,
             // Comes on top of every limit.
-            seed: _,
+            seed,
             disks,
             nics,
             has,
@@ -170,6 +184,9 @@ impl ResolvedVmSpec {
             nested: *nested,
             firmware: *firmware,
         });
+        if seed.is_some() {
+            needs.ask(Cap::CloudInit, "cloudInit");
+        }
         // Whether it is more than that follows from where the disks come from, which nobody sees here
         // any more. `has` knows it.
         if *firmware == FirmwareKind::Uefi {
@@ -197,9 +214,9 @@ impl ResolvedVmSpec {
             let ResolvedNic {
                 slot,
                 reach,
-                forwards: _,
+                forwards,
             } = nic;
-            add_nic(&mut needs, name_of(slot), *reach);
+            add_nic(&mut needs, name_of(slot), *reach, !forwards.is_empty());
         }
         needs.keep(has);
         needs
@@ -288,7 +305,10 @@ fn add_disk(needs: &mut Needs, name: &str, ordered: bool, is_overlay: bool) {
     }
 }
 
-fn add_nic(needs: &mut Needs, name: &str, reach: Reach) {
+fn add_nic(needs: &mut Needs, name: &str, reach: Reach, forwarded: bool) {
+    if forwarded {
+        needs.ask(Cap::PortForward, format!("nics.{name}.forwards"));
+    }
     needs.nics = needs.nics.saturating_add(1);
     needs.ask(Cap::StableMac, format!("nics.{name}"));
     let limit = match reach {
@@ -335,9 +355,51 @@ mod tests {
             "lan": { "forwards": { "ssh": { "guestPort": 22 } } }
         }))
         .unwrap();
-        let errors = crate::validate(&spec).unwrap_err();
-        assert!(errors.iter().any(|error| error.path == "cloudInit"));
-        assert!(errors.iter().any(|error| error.path == "nics.lan.forwards"));
+        crate::validate(&spec).unwrap();
+        let extra = CompleteSpec::built_in(spec).needs();
+        assert_eq!(extra.caps[&Cap::CloudInit], "cloudInit");
+        assert_eq!(extra.caps[&Cap::PortForward], "nics.lan.forwards");
+    }
+
+    #[test]
+    fn portable_arm_linux_is_offline_by_default_and_asks_for_no_backend_specific_identity() {
+        let portable = json!({"placement":{"profile":"arm64-linux-v1"}});
+        let complete = CompleteSpec::built_in(serde_json::from_value(portable.clone()).unwrap());
+        assert!(complete.portable_arm64());
+        assert!(complete.nics().is_empty());
+        assert!(!complete.installs_agent());
+        let agent =
+            needs(json!({"placement":{"profile":"arm64-linux-v1"}, "agent":{"install":"on"}}));
+        assert_eq!(agent.caps[&Cap::VsockChannel], "agent.install");
+        assert_eq!(agent.caps[&Cap::CloudInit], "agent.install");
+        assert_eq!(complete.run_strategy(), RunStrategy::Manual);
+        let required = complete.needs();
+        assert_eq!(required.arch, Some(Arch::Aarch64));
+        for cap in [
+            Cap::SerialConsole,
+            Cap::PersistentNvram,
+            Cap::BootUefi,
+            Cap::NestedOff,
+        ] {
+            assert!(required.caps.contains_key(&cap));
+        }
+        for cap in [Cap::SmbiosIdentity, Cap::VmGenId, Cap::VsockChannel] {
+            assert!(!required.wishes.contains_key(&cap));
+        }
+        for (patch, path) in [
+            (json!({"arch":"x86_64"}), "arch"),
+            (json!({"cpu":{"nested":true}}), "cpu.nested"),
+            (json!({"firmware":{"kind":"linux"}}), "firmware.kind"),
+            (
+                json!({"placement":{"require":{"capabilities":["identity.vmgenid"]}}}),
+                "placement.require.capabilities",
+            ),
+        ] {
+            let mut spec = portable.clone();
+            crate::merge(&mut spec, patch);
+            let errors = crate::validate(&serde_json::from_value(spec).unwrap()).unwrap_err();
+            assert!(errors.iter().any(|e| e.path == path));
+        }
     }
 
     #[test]
