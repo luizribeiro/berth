@@ -146,7 +146,7 @@ async fn without_berth(node: &Instance, store: &Path, backup: &Backup, sheet: &s
     fs::write(here.path().join("restore.sh"), helper.stdout).unwrap();
     let arguments = command
         .trim()
-        .strip_prefix("berth backup helper | sh -s -- KEYFILE ")
+        .strip_prefix("roost backup helper | sh -s -- KEYFILE ")
         .unwrap();
     let ran = Command::new("sh")
         .args([

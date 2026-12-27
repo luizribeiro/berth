@@ -15,7 +15,7 @@ use berth_types::VmId;
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(name = "berth-vmctl", version, about)]
+#[command(name = "roost-vmctl", bin_name = "roost-vmctl", version, about)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -41,7 +41,7 @@ fn main() -> ExitCode {
     match run(Cli::parse().command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("berth-vmctl: {error:#}");
+            eprintln!("roost-vmctl: {error:#}");
             ExitCode::FAILURE
         }
     }

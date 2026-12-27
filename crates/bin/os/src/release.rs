@@ -78,7 +78,7 @@ fn check_age(release: &SystemRelease, known: Known<'_>) -> anyhow::Result<()> {
         };
         bail!(
             "the system {what}, so it may have holes that are closed here; \
-             `berth node update --older` lets this node take it"
+             `roost node update --older` lets this node take it"
         );
     }
     Ok(())

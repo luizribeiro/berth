@@ -155,7 +155,7 @@ impl Shared {
             match verdict {
                 Verdict::Refuse(packet) => {
                     if let Some(line) = refusals.note(packet.target(), self.rules.reach, places) {
-                        eprintln!("berth-launch: {line}");
+                        eprintln!("roost-launch: {line}");
                     }
                     if has_room {
                         refuse(frame, &packet, &mut answers);
@@ -248,7 +248,7 @@ pub fn run(
         let _ends = EndsTogether;
         let result = other.to_guest(from_passt);
         // It closes its side when it ends.
-        eprintln!("berth-launch: passt ended: {result:?}, {:?}", child.wait());
+        eprintln!("roost-launch: passt ended: {result:?}, {:?}", child.wait());
     };
     thread::Builder::new().spawn(to_guest)?;
     loop {
@@ -260,7 +260,7 @@ pub fn run(
             Ok(End::NewResolvers) => {
                 bail!("the host has other resolvers now, so passt starts again")
             }
-            Err(error) => eprintln!("berth-launch: the VMM hung up: {error}"),
+            Err(error) => eprintln!("roost-launch: the VMM hung up: {error}"),
         }
         *shared.client() = None;
     }

@@ -45,14 +45,14 @@ pub fn run(paths: &Paths, vm: VmId) -> anyhow::Result<()> {
 fn prepare(paths: &Paths, vm: &VmId) -> (LaunchStop, Option<Millis>, Option<StopNote>) {
     let mut stop = stop_of_run(paths, vm);
     let asked = read_stop_request(paths, vm).unwrap_or_else(|error| {
-        eprintln!("berth-vmctl: cannot tell how long the stop may take: {error}");
+        eprintln!("roost-vmctl: cannot tell how long the stop may take: {error}");
         None
     });
     if let Some(asked) = asked {
         stop.graceful = asked;
     }
     let note = StopNote::open(paths, vm)
-        .inspect_err(|error| eprintln!("berth-vmctl: cannot note how the VM stops: {error}"));
+        .inspect_err(|error| eprintln!("roost-vmctl: cannot note how the VM stops: {error}"));
     (stop, asked, note.ok())
 }
 
@@ -102,7 +102,7 @@ impl<H: Fn() -> Option<Millis>> Vmm for Running<H> {
 
     fn note(&mut self, step: StopStep) {
         if let Some(Err(error)) = self.note.as_mut().map(|note| note.note(step)) {
-            eprintln!("berth-vmctl: cannot note how the VM stops: {error}");
+            eprintln!("roost-vmctl: cannot note how the VM stops: {error}");
         }
     }
 

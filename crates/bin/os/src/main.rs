@@ -15,7 +15,7 @@ use std::{
 use anyhow::{Context as _, bail};
 use berth_types::UnixMillis;
 
-const USAGE: &str = "usage: berth-os seed FILE DIRECTORY | berth-os release KEYS NEWEST \
+const USAGE: &str = "usage: roost-os seed FILE DIRECTORY | roost-os release KEYS NEWEST \
                      SOURCES NODE < RELEASE";
 
 fn main() -> ExitCode {

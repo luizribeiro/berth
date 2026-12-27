@@ -24,7 +24,7 @@ use berth_hostfx::{
 use berth_privd_proto::{ArchiveKind, BundleProgram, LaunchError, RenderedLaunch};
 use berth_types::VmId;
 
-const USAGE: &str = "usage: berth-launch --role vmm|net|proxy|backup|restore <vm>";
+const USAGE: &str = "usage: roost-launch --role vmm|net|proxy|backup|restore <vm>";
 
 /// `EX_CONFIG`: starting again would not help.
 const REFUSED: u8 = 78;
@@ -67,7 +67,7 @@ fn main() -> ExitCode {
         Ok(()) => return ExitCode::SUCCESS,
         Err(error) => error,
     };
-    eprintln!("berth-launch: {error:#}");
+    eprintln!("roost-launch: {error:#}");
     ExitCode::from(if is_refusal(&error) { REFUSED } else { FAILED })
 }
 

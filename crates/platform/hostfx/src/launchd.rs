@@ -184,7 +184,7 @@ impl Launchd {
         if self.node_state()?.is_some() {
             if files::read_text(&file)?.as_deref() != Some(job.as_str()) {
                 return Err(HostError::Busy(
-                    "this launchd instance has different settings; run berthd user down before changing them".into(),
+                    "this launchd instance has different settings; run roostd user down before changing them".into(),
                 ));
             }
             retain()?;

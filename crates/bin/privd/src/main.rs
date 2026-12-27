@@ -23,7 +23,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("berth-privd: {error:#}");
+            eprintln!("roost-privd: {error:#}");
             ExitCode::from(2)
         }
     }
@@ -49,7 +49,7 @@ fn half(mut args: impl Iterator<Item = String>) -> anyhow::Result<Half> {
     match (args.next().as_deref(), args.next().as_deref(), args.next()) {
         (Some("--instance"), Some("core"), None) => Ok(Half::Core),
         (Some("--instance"), Some("storage"), None) => Ok(Half::Storage),
-        _ => bail!("usage: berth-privd --instance core|storage"),
+        _ => bail!("usage: roost-privd --instance core|storage"),
     }
 }
 
@@ -57,7 +57,7 @@ fn half(mut args: impl Iterator<Item = String>) -> anyhow::Result<Half> {
 fn inherited_listener() -> anyhow::Result<UnixListener> {
     let mut descriptors = sd_notify::listen_fds()?;
     let (Some(fd), None) = (descriptors.next(), descriptors.next()) else {
-        bail!("berth-privd is started by its socket unit, with exactly one socket");
+        bail!("roost-privd is started by its socket unit, with exactly one socket");
     };
     // SAFETY: systemd opened this descriptor for us, and nothing else in this process uses it.
     #[allow(unsafe_code)]

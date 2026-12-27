@@ -13,7 +13,7 @@ const QUIET: &str = "iroh_relay=error";
 ///
 /// berthd starts it and writes its files. It holds no key and never asks berthd anything.
 #[derive(Parser)]
-#[command(name = "berth-relay", version)]
+#[command(name = "roost-relay", bin_name = "roost-relay", version)]
 struct Args {
     /// Read again whenever it changes.
     #[arg(long)]
@@ -35,7 +35,7 @@ async fn main() -> ExitCode {
     match run(args).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("berth-relay: {error:#}");
+            eprintln!("roost-relay: {error:#}");
             ExitCode::FAILURE
         }
     }

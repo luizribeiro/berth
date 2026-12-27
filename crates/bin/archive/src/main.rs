@@ -20,8 +20,8 @@ use berth_archive::{DiskFiles, KeyTask, Site, Work, serve};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use sd_notify::NotifyState;
 
-const USAGE: &str = "usage: berth-archive read|write <directory> <qemu> <disk>...
-       berth-archive new-key | new-series <recipient>... | seal <recipient>";
+const USAGE: &str = "usage: roost-archive read|write <directory> <qemu> <disk>...
+       roost-archive new-key | new-series <recipient>... | seal <recipient>";
 
 /// The socket on which berthd connects.
 const LISTENER: RawFd = 3;
@@ -39,7 +39,7 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("berth-archive: {error:#}");
+            eprintln!("roost-archive: {error:#}");
             ExitCode::FAILURE
         }
     }

@@ -436,7 +436,7 @@ async fn a_vm_that_the_ledger_does_not_know_is_named_and_kept() {
     assert_eq!(code(outcome), ProblemCode::Conflict);
     let hint = problem.hint.as_deref().unwrap();
     let web = bench.node.id("/v1/vms/web");
-    assert!(hint.contains(&format!("berth vm delete {web}")), "{hint}");
+    assert!(hint.contains(&format!("roost vm delete {web}")), "{hint}");
     assert_eq!(bench.node.writes(), ["DELETE /v1/access/grants/runner"]);
 }
 
@@ -467,7 +467,7 @@ async fn what_an_earlier_project_left_behind_is_named_and_kept() {
         panic!("{report}");
     };
     assert_eq!((&vm[..], &volume[..]), ("vms.web", "volumes.data"));
-    let command = format!("berth vm delete {} ", bench.node.id(&left[0]));
+    let command = format!("roost vm delete {} ", bench.node.id(&left[0]));
     assert!(vm_hint.contains(&command), "{vm_hint}");
     let command = format!("berth volume delete {} ", bench.node.id(&left[1]));
     assert!(volume_hint.contains(&command), "{volume_hint}");

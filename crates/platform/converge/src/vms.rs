@@ -207,7 +207,7 @@ impl Run<'_> {
                     ),
                 };
                 let problem = Problem::new(ProblemCode::Conflict, detail);
-                let hint = format!("see `berth vm show {name}`, and then `berth vm start {name}`");
+                let hint = format!("see `roost vm show {name}`, and then `roost vm start {name}`");
                 (Outcome::Failed(problem.with_hint(hint)), None)
             }
             _ if !waits && fields.is_empty() => (Outcome::Unchanged, None),
@@ -359,7 +359,7 @@ impl Run<'_> {
             if !self.is_mine(Reach::Node, metadata) {
                 continue;
             }
-            let command = format!("berth vm delete {id} --override-manager");
+            let command = format!("roost vm delete {id} --override-manager");
             let outcome = match self.is_left_behind_vm(metadata, &vms).await {
                 Ok(true) => Ok(left_behind(&command)),
                 Ok(false) => {
