@@ -119,7 +119,7 @@ def test(root, backend, image):
     state = state_dir(env)
     spec = {
         "arch": "aarch64", "cpu": {"vcpus": 2}, "memory": {"mib": 512},
-        "firmware": {"kind": "linux" if backend == "vz" else "uefi"},
+        "firmware": {"kind": "uefi" if image else "linux"},
         "disks": {"root": {"source": "blank", "size": 1}}, "nics": {},
         "agent": {"install": "off"}, "runStrategy": "manual",
     }
@@ -143,7 +143,11 @@ def test(root, backend, image):
         return status["phase"] == phase
 
     def ready():
-        log = vm("log")
+        result = run(env, CLI, "-o", "json", "vm", "log", "arm", ok=False)
+        if result.returncode:
+            require("shown nothing on its console" in result.stderr, result.stderr)
+            return False
+        log = json.loads(result.stdout)
         return (log["incarnation"] == incarnation and
                 f"BERTH READY arch=aarch64 serial={serial} mac=none ip=none" in log["text"])
 
@@ -155,7 +159,7 @@ def test(root, backend, image):
         directory = state / "vm" / uid
         plist = directory / "runner.plist"
         path = root / "r/berth/test/vm" / uid / "io/ctl.sock"
-        if backend == "qemu":
+        if image:
             before = vm("show")
             status = before["status"]
             require(before["metadata"]["id"] == uid and before["spec"]["runStrategy"] == "manual"
@@ -202,8 +206,25 @@ def test(root, backend, image):
         wait_for(ready)
         wait_for(lambda: verify("running"))
         with console(env) as write:
-            write(f"{smp} && test ! -e /tmp/nonce && echo NEW-BOOT", "NEW-BOOT")
+            write(f"{smp} && test ! -e /tmp/nonce && printf 'NEW-%s\\n' BOOT", "NEW-BOOT")
         print(f"{backend} restart created {incarnation} with identical ABI and serial", flush=True)
+        count = vm("log")["text"].count("BERTH READY")
+        with console(env) as write:
+            write("cat /proc/sys/kernel/random/boot_id >/tmp/boot && "
+                  f"echo {nonce} >>/tmp/boot && dd if=/tmp/boot of=/dev/vda bs=1M seek=133 "
+                  "conv=notrunc && sync && echo SYNCED-$(tail -1 /tmp/boot)", f"SYNCED-{nonce}")
+            write("test -c /dev/hvc0 && printf 'GUEST-%s\\n' REBOOT && /bin/busybox reboot -f",
+                  "GUEST-REBOOT")
+        wait_for(lambda: vm("log")["text"].count("BERTH READY") > count)
+        require(verify("running"), "guest reboot replaced the VMM")
+        with console(env) as write:
+            write(f"{smp} && test ! -e /tmp/boot && "
+                  "dd if=/dev/vda bs=1M skip=133 count=1 2>/dev/null | head -n 2 >/tmp/prior && "
+                  'test "$(head -1 /tmp/prior | wc -c)" -eq 37 && '
+                  'test "$(wc -c </proc/sys/kernel/random/boot_id)" -eq 37 && '
+                  'test "$(head -1 /tmp/prior)" != "$(cat /proc/sys/kernel/random/boot_id)" && '
+                  'echo REBOOTED-$(tail -1 /tmp/prior)', f"REBOOTED-{nonce}")
+        print(f"{backend} guest reboot kept {incarnation}, disk and ABI, changed Linux boot ID", flush=True)
         vm("stop", "--force")
         run(env, CLI, "vm", "delete", "arm")
         wait_unloaded(env, runner)
@@ -220,10 +241,10 @@ def test(root, backend, image):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=("vz", "qemu"), required=True)
-    parser.add_argument("--efi-disk", type=Path, help="macos/efi-disk image for QEMU/HVF")
+    parser.add_argument("--efi-disk", type=Path, help="macos/efi-disk image for EFI boot")
     args = parser.parse_args()
-    if (args.backend == "qemu") != bool(args.efi_disk):
-        parser.error("use --efi-disk only and always for qemu")
+    if args.backend == "qemu" and not args.efi_disk:
+        parser.error("QEMU/HVF requires --efi-disk")
     os.umask(0o077)
     with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
         test(Path(tmp), args.backend, args.efi_disk)
