@@ -49,6 +49,7 @@ pub use records::{
 };
 pub use render::{
     Programs, daemon_unit, install_units, relay_unit, remove_units, render_tmpfiles, render_units,
+    vms_slice,
 };
 pub use runtimes::{current_launch, keep_programs, read_launch, runtime, stop_of_run};
 pub use shutdown::limit_stops;

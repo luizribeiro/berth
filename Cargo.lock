@@ -1312,6 +1312,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "iroh",
+ "nix",
  "rand",
  "rustix",
  "sd-notify",

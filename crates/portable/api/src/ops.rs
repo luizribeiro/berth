@@ -386,6 +386,11 @@ ops! {
         [StorageModify, Storage, Never, Local] { success: 204 }
         "Delete a storage pool";
 
+    TELEMETRY_LIST: "telemetry.list" Get "/v1/telemetry"
+        (NoPath, ProjectQuery, NoBody) -> Telemetry
+        [VmRead, Vm, Never, Local]
+        "Sample local VMs visible to the caller and, with node.read, the host";
+
     NODE_LIST: "node.list" Get "/v1/nodes"
         (NoPath, ListQuery, NoBody) -> List<Node>
         [NodeRead, Node, Never, Fanout]

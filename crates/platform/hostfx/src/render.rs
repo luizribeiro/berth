@@ -79,7 +79,7 @@ pub fn daemon_unit(paths: &Paths) -> String {
 /// without a dash: otherwise its slice could lie in that of another one, and end with it.
 ///
 /// Those of a user share one. They limit nothing, and systemd never ends a slice by itself.
-pub(crate) fn vms_slice(paths: &Paths) -> String {
+pub fn vms_slice(paths: &Paths) -> String {
     match (paths.mode(), paths.instance()) {
         (HostMode::System, Some(instance)) => {
             format!("berth_{}-vms.slice", instance.as_str().replace('-', "_"))
