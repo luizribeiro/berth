@@ -168,6 +168,14 @@ a saved run. Berth has no public operation that writes a saved run today.
 | macOS QEMU/HVF | The supervised guest held queued input, survived daemon reattachment while paused, and resumed the same boot and ABI. | Verify actual guest wake and a working inner KVM guest after restore. |
 | macOS VZ | Eight pause cycles, queued input, daemon reattachment and shutdown while paused. Legacy plans reject pause. | Investigate VZ error 11 and require a complete machine-state round trip. |
 
+On Linux x86_64, the RC2 daemon reattached to a running RC1 proxy and
+refused both guarded operations until a stop and start. With the new
+proxy, a Debian guest kept its boot ID and RAM marker across a public
+pause, daemon restart and resume. A full VM restart kept the disk marker
+and replaced the boot ID and RAM. On ferrum, both packaged backends ran
+a fresh inner KVM workload after in-memory resume. The failure with nested
+HVF above occurred after restoring memory from a file.
+
 ## Cross-cutting acceptance tests
 
 - **Transitions** — Test repeated requests, stale VM versions, timeouts, races
