@@ -45,7 +45,7 @@ jobs:
           vm=$(jq --null-input --compact-output '$ARGS.positional' --args -- "${tests[@]%.nix}")
           dist=$(grep -o '^dist-check' justfile || true)
           # A crate with nothing but its main.rs has no cases yet.
-          cases=(crates/berth-conformance/src/!(main).rs)
+          cases=(crates/tests/conformance/src/!(main).rs)
           conformance=${cases:+fake qemu}
           printf '%s\n' "conformance=$conformance" "vm=$vm" "dist=$dist" >> "$GITHUB_OUTPUT"
           echo "Conformance: ${conformance:-none yet}. VM tests: $vm. Release checks: ${dist:-none yet}." >> "$GITHUB_STEP_SUMMARY"
@@ -84,7 +84,7 @@ jobs:
         with:
           store: true
           cargo-cache: e2e
-      - run: .github/each 'just e2e' $(basename --suffix .rs crates/berth-e2e/tests/*.rs)
+      - run: .github/each 'just e2e' $(basename --suffix .rs crates/tests/e2e/tests/*.rs)
 
   conformance:
     needs: plan

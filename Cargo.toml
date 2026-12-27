@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*", "xtask"]
+members = ["crates/*/*", "xtask"]
 resolver = "3"
 
 [workspace.package]
@@ -19,41 +19,41 @@ unimplemented = "warn"
 unwrap_used = "warn"
 
 [workspace.dependencies]
-berth-access = { path = "crates/berth-access" }
-berth-age = { path = "crates/berth-age" }
-berth-agent-proto = { path = "crates/berth-agent-proto" }
-berth-api = { path = "crates/berth-api" }
-berth-archive = { path = "crates/berth-archive" }
-berth-auth = { path = "crates/berth-auth" }
-berth-backend-ch = { path = "crates/berth-backend-ch" }
-berth-backend-fake = { path = "crates/berth-backend-fake" }
-berth-backend-qemu = { path = "crates/berth-backend-qemu" }
-berth-backup = { path = "crates/berth-backup" }
-berth-backup-core = { path = "crates/berth-backup-core" }
-berth-caps = { path = "crates/berth-caps" }
-berth-client = { path = "crates/berth-client" }
-berth-converge = { path = "crates/berth-converge" }
-berth-fleet = { path = "crates/berth-fleet" }
-berth-fleet-core = { path = "crates/berth-fleet-core" }
-berth-forms = { path = "crates/berth-forms" }
-berth-host = { path = "crates/berth-host" }
-berth-hostfx = { path = "crates/berth-hostfx" }
-berth-lower = { path = "crates/berth-lower" }
-berth-node = { path = "crates/berth-node" }
-berth-node-core = { path = "crates/berth-node-core" }
-berth-ops = { path = "crates/berth-ops" }
-berth-privd-proto = { path = "crates/berth-privd-proto" }
-berth-relay = { path = "crates/berth-relay" }
-berth-service = { path = "crates/berth-service" }
-berth-spec = { path = "crates/berth-spec" }
-berth-storage = { path = "crates/berth-storage" }
-berth-store = { path = "crates/berth-store" }
-berth-translate = { path = "crates/berth-translate" }
-berth-transport = { path = "crates/berth-transport" }
-berth-transport-iroh = { path = "crates/berth-transport-iroh" }
-berth-types = { path = "crates/berth-types" }
-berth-vmm-proto = { path = "crates/berth-vmm-proto" }
-berth-workload = { path = "crates/berth-workload" }
+berth-access = { path = "crates/daemon/access" }
+berth-age = { path = "crates/platform/age" }
+berth-agent-proto = { path = "crates/portable/agent-proto" }
+berth-api = { path = "crates/portable/api" }
+berth-archive = { path = "crates/bin/archive" }
+berth-auth = { path = "crates/portable/auth" }
+berth-backend-ch = { path = "crates/backends/ch" }
+berth-backend-fake = { path = "crates/backends/fake" }
+berth-backend-qemu = { path = "crates/backends/qemu" }
+berth-backup = { path = "crates/daemon/backup" }
+berth-backup-core = { path = "crates/portable/backup-core" }
+berth-caps = { path = "crates/portable/caps" }
+berth-client = { path = "crates/platform/client" }
+berth-converge = { path = "crates/platform/converge" }
+berth-fleet = { path = "crates/daemon/fleet" }
+berth-fleet-core = { path = "crates/portable/fleet-core" }
+berth-forms = { path = "crates/portable/forms" }
+berth-host = { path = "crates/platform/host" }
+berth-hostfx = { path = "crates/platform/hostfx" }
+berth-lower = { path = "crates/portable/lower" }
+berth-node = { path = "crates/daemon/node" }
+berth-node-core = { path = "crates/portable/node-core" }
+berth-ops = { path = "crates/portable/ops" }
+berth-privd-proto = { path = "crates/portable/privd-proto" }
+berth-relay = { path = "crates/bin/relay" }
+berth-service = { path = "crates/daemon/service" }
+berth-spec = { path = "crates/portable/spec" }
+berth-storage = { path = "crates/daemon/storage" }
+berth-store = { path = "crates/platform/store" }
+berth-translate = { path = "crates/portable/translate" }
+berth-transport = { path = "crates/platform/transport" }
+berth-transport-iroh = { path = "crates/platform/transport-iroh" }
+berth-types = { path = "crates/portable/types" }
+berth-vmm-proto = { path = "crates/portable/vmm-proto" }
+berth-workload = { path = "crates/daemon/workload" }
 
 age = { version = "0.13.0", default-features = false }
 anyhow = "1.0.105"

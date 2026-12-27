@@ -135,7 +135,7 @@ lib.throwIfNot (wrong == [ ]) (lib.concatStringsSep "\n" wrong) (
         consumer.packages.x86_64-linux.manifest
       ];
       inherit (consumer.packages.x86_64-linux) vm;
-      schemas = ../../crates/berth-api/schema;
+      schemas = ../../crates/portable/api/schema;
       limited =
         (configOf {
           services.berth.node.limits = {

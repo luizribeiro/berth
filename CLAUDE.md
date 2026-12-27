@@ -27,7 +27,7 @@ new advisories only show up after `nix flake update advisory-db`.
 
 ## Workspace conventions
 
-- New crates go under `crates/` and inherit workspace metadata
+- New crates go under [the appropriate group](crates/README.md) and inherit workspace metadata
   (`version.workspace = true`, etc.) and lints (`[lints] workspace = true`).
   They also need a layer in `xtask/layers.toml`; crates in the `portable` layer
   must build for `wasm32-unknown-unknown`, so they take the clock and

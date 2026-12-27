@@ -117,7 +117,7 @@ name = "system authority"
 # Only the method, so an alias of the type does not hide a use.
 text = "for_wiring"
 allow = [
-  "crates/berth-auth",
-  "crates/berth-node/tests",
-  "crates/berthd/src/wiring.rs",
+  "crates/portable/auth",
+  "crates/daemon/node/tests",
+  "crates/bin/berthd/src/wiring.rs",
 ]

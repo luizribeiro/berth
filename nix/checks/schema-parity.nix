@@ -3,7 +3,7 @@
 { pkgs, berth }:
 let
   inherit (pkgs) lib;
-  schema = lib.importJSON ../../crates/berth-api/schema/manifest.json;
+  schema = lib.importJSON ../../crates/portable/api/schema/manifest.json;
 
   inherit
     (import (pkgs.path + "/nixos/lib/eval-config.nix") {

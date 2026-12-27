@@ -20,8 +20,8 @@ use serde_json::Value;
 use crate::{declared, options};
 
 /// Holds nothing but generated files, so others in it are deleted.
-const SCHEMA_DIR: &str = "crates/berth-api/schema";
-const OPENAPI: &str = "crates/berth-api/openapi.json";
+const SCHEMA_DIR: &str = "crates/portable/api/schema";
+const OPENAPI: &str = "crates/portable/api/openapi.json";
 const OPTIONS: &str = "nix/generated/options.nix";
 
 /// Contents by path, relative to the repository.

@@ -143,7 +143,7 @@ let
           file_info = executable;
         }
         {
-          src = ../../../crates/berth-agent/agent.toml;
+          src = ../../../crates/bin/agent/agent.toml;
           dst = "/etc/berth/agent.toml";
           type = "config|noreplace";
           file_info = readable;

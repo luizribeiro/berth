@@ -39,7 +39,7 @@ Nothing that was named keeps its name for another meaning: a privilege, a capabi
 
 ## How it is kept
 
-- `crates/*/tests/forms/<name>-<version>.json` has samples of all this, for each version that came out. `berth-forms` checks that
+- `crates/*/*/tests/forms/<name>-<version>.json` has samples of all this, for each version that came out. `berth-forms` checks that
   the code reads them all, that nothing of them gets lost, and that this version writes what its own file says.
 - `just bless` writes the files of the version in `Cargo.toml` again. A difference there is a change of a form, and has to follow
   the table above. The files of versions that are out never change. A sample that the code cannot read any more is never dropped:
@@ -47,7 +47,7 @@ Nothing that was named keeps its name for another meaning: a privilege, a capabi
 - So the first commit after a release raises the version. Until then a changed form would be written into the file of a version that
   others already have.
 - A new row, message or signed object gets a sample. For rows, nodes and the audit log the tests ask for one.
-- `crates/berth-fleet/src/tests/versions.rs` runs a fleet in which one node says more than the others know.
+- `crates/daemon/fleet/src/tests/versions.rs` runs a fleet in which one node says more than the others know.
 
 ## Consequences
 

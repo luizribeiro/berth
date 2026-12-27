@@ -77,11 +77,11 @@ conformance backend *filter: test-bins (fixtures 'berth-bundle')
     BERTH_BIN_DIR="{{ justfile_directory() }}/target/debug" \
         {{ if backend == 'fake' { '' } else { vm_slot } }} "{{ justfile_directory() }}/target/debug/berth-conformance" {{ backend }} {{ filter }}
 
-# Run crates/berth-e2e/tests/<file>.rs. Its `//! fixtures:` line names the flake packages it needs.
+# Run crates/tests/e2e/tests/<file>.rs. Its `//! fixtures:` line names the flake packages it needs.
 e2e file *args: (test-bins '--features' 'berthd/failpoints,berth/failpoints')
     #!/usr/bin/env bash
     set -euo pipefail
-    source="crates/berth-e2e/tests/{{ file }}.rs"
+    source="crates/tests/e2e/tests/{{ file }}.rs"
     [[ -f $source ]] || { echo "no such test: $source" >&2; exit 2; }
     export BERTH_BIN_DIR="$PWD/target/debug" BERTH_FIXTURES="{{ fixture_dir }}"
     "{{ just_executable() }}" fixtures berth-bundle $(sed -n 's|^//! fixtures: *||p' "$source")

@@ -331,7 +331,7 @@ A later run changes what is different in the file by then. Changing such an obje
 needs `--force`. A VM or a volume that leaves the file stays, unless you say `--prune`; see
 [what happens then](docs/nix.md#removing-an-entry).
 
-[The schema of the file](crates/berth-api/schema/manifest.json) names every field, and an
+[The schema of the file](crates/portable/api/schema/manifest.json) names every field, and an
 editor can check the file with it. The spec of a VM in it is also what
 `berth vm create --file` takes, and `berth vm set --file` takes a part of one.
 
@@ -572,11 +572,16 @@ conformance cases and VM tests by itself; a job with nothing to run is skipped.
 
 ## Repository layout
 
+See [the crate guide](crates/README.md) to choose a home for a new package.
+
 ```
 crates/             workspace members
-  berth             the CLI
-  berthd            the daemon; berth-privd is its privileged helper
-  berth-api         every operation and resource of the API
+  backends/         VMM implementations
+  bin/              executables including berth and berthd
+  daemon/           services wired into berthd
+  platform/         host, network, persistence and client libraries
+  portable/         WebAssembly-compatible logic and contracts
+  tests/            integration and conformance suites
 xtask/              dependency rules and generated files
   layers.toml       the layer of every crate
 nix/                flake-parts modules; flake.nix imports every file
