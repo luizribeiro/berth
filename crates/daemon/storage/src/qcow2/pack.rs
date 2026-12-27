@@ -9,8 +9,8 @@ use tokio::{
     io::{AsyncReadExt, AsyncSeekExt},
 };
 
-use super::{MAGIC, MAX_VIRTUAL_SIZE, SECTOR, VERSION};
 use crate::{internal, staging::Staged};
+use berth_image_codec::{MAGIC, MAX_VIRTUAL_SIZE, SECTOR, VERSION};
 
 const BITS: u32 = 18;
 const CLUSTER: u64 = 1 << BITS;

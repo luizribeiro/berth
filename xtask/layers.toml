@@ -13,6 +13,8 @@ crates = [
   "berth-caps",
   "berth-fleet-core",
   "berth-forms",
+  "berth-image-codec",
+  "berth-image-codec-guest",
   "berth-lower",
   "berth-node-core",
   "berth-ops",

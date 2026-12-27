@@ -40,6 +40,7 @@ berth-fleet-core = { path = "crates/portable/fleet-core" }
 berth-forms = { path = "crates/portable/forms" }
 berth-host = { path = "crates/platform/host" }
 berth-hostfx = { path = "crates/platform/hostfx" }
+berth-image-codec = { path = "crates/portable/image-codec" }
 berth-lower = { path = "crates/portable/lower" }
 berth-node = { path = "crates/daemon/node" }
 berth-node-core = { path = "crates/portable/node-core" }

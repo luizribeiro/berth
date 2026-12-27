@@ -848,6 +848,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-image-codec"
+version = "0.1.0-rc.2"
+dependencies = [
+ "berth-types",
+ "miniz_oxide",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.24",
+]
+
+[[package]]
+name = "berth-image-codec-guest"
+version = "0.1.0-rc.2"
+dependencies = [
+ "berth-image-codec",
+]
+
+[[package]]
 name = "berth-launch"
 version = "0.1.0-rc.2"
 dependencies = [
@@ -1087,6 +1107,7 @@ dependencies = [
  "berth-forms",
  "berth-host",
  "berth-hostfx",
+ "berth-image-codec",
  "berth-ops",
  "berth-privd-proto",
  "berth-sandbox",
@@ -1096,7 +1117,6 @@ dependencies = [
  "berth-types",
  "clap",
  "insta",
- "miniz_oxide",
  "proptest",
  "rand",
  "rcgen",

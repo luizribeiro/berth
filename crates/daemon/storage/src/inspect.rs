@@ -11,12 +11,15 @@ use std::{
 
 use async_trait::async_trait;
 use berth_api::{Problem, ProblemCode};
+use berth_image_codec::{
+    MAX_HEADER, inspect_prefix,
+    worker_v1::{REFUSED, Report},
+};
 use berth_sandbox::{
     ManagedWorker, MemoryLimit, Requirements, RunError, Sandbox, WorkerCommand, WorkerLimits,
     WorkerMode, WorkerRun, enter_worker,
 };
 use berth_types::{ImageFormat, Sha256};
-use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 
 use crate::{internal, qcow2, service::COPIES, staging::Staged};
@@ -26,7 +29,6 @@ const EXPANSION: Duration = Duration::from_secs(1800);
 const PROBE_TIME: Duration = Duration::from_secs(10);
 const MAX_REPORT: u64 = 4 << 10;
 const MAX_MEMORY: u64 = 64 << 20;
-const REFUSED: u8 = 3;
 // An inspection needs a slot even when every conversion is using one.
 const WORKERS: NonZeroUsize = NonZeroUsize::new(COPIES + 1).expect("at least one worker");
 
@@ -50,13 +52,6 @@ pub const fn format_key(format: ImageFormat) -> &'static str {
         ImageFormat::Qcow2 => "qcow2",
         ImageFormat::Raw => "raw",
     }
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
-enum Report {
-    Accepted { virtual_size: u64 },
-    Refused { reason: String },
 }
 
 const fn worker_limits(expand: bool) -> WorkerLimits {
@@ -105,16 +100,12 @@ pub unsafe fn main(args: InspectArgs) -> anyhow::Result<ExitCode> {
 
 fn inspect(image: &File, length: u64, format: ImageFormat) -> io::Result<Report> {
     let mut start = Vec::new();
-    image
-        .take(qcow2::MAX_HEADER as u64)
-        .read_to_end(&mut start)?;
-    let checked = match format {
-        ImageFormat::Qcow2 => qcow2::check(&start, length),
-        ImageFormat::Raw => qcow2::check_raw(&start, length),
-    };
-    Ok(match checked {
+    image.take(MAX_HEADER as u64).read_to_end(&mut start)?;
+    Ok(match inspect_prefix(&start, length, format) {
         Ok(virtual_size) => Report::Accepted { virtual_size },
-        Err(reason) => Report::Refused { reason },
+        Err(error) => Report::Refused {
+            reason: error.to_string(),
+        },
     })
 }
 

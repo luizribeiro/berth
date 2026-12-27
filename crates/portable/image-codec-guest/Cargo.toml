@@ -1,0 +1,17 @@
+[package]
+name = "berth-image-codec-guest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Bundled wasm32 adapter for the checked RAW and QCOW2 codec"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+berth-image-codec.workspace = true
+
+[lints]
+workspace = true

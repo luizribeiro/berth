@@ -12,6 +12,7 @@ async-trait.workspace = true
 berth-api.workspace = true
 berth-auth.workspace = true
 berth-fleet-core.workspace = true
+berth-image-codec.workspace = true
 berth-ops.workspace = true
 berth-sandbox.workspace = true
 berth-service.workspace = true
@@ -34,7 +35,6 @@ anyhow.workspace = true
 berth-privd-proto.workspace = true
 berth-spec.workspace = true
 clap.workspace = true
-miniz_oxide.workspace = true
 rand.workspace = true
 reqwest.workspace = true
 rustix = { workspace = true, features = ["fs", "process", "thread"] }

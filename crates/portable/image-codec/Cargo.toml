@@ -1,0 +1,22 @@
+[package]
+name = "berth-image-codec"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Checked standalone RAW and QCOW2 image decoding"
+
+[dependencies]
+berth-types.workspace = true
+miniz_oxide.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true
