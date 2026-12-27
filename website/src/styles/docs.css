@@ -1,0 +1,97 @@
+@import './fonts.css';
+:root {
+    --sl-font: DM;
+    --sl-font-mono: Mono;
+    --sl-text-body: 1.0625rem;
+    --sl-nav-height: 4.25rem;
+    --sl-color-bg: #101c35;
+    --sl-color-bg-sidebar: #0d172c;
+    --sl-color-bg-nav: #0d172c;
+    --sl-color-text: #d8e4f1;
+    --sl-color-text-accent: #96d7ff;
+    --sl-color-bg-accent: #ffda36;
+    --sl-color-text-invert: #101c35;
+    --sl-color-accent: #ffd526;
+    --sl-color-hairline: #384459;
+}
+:root[data-theme='light'] {
+    --sl-color-hairline: #dadde4;
+    --sl-color-bg: #fffef9;
+    --sl-color-bg-nav: #fffdf5;
+    --sl-color-bg-sidebar: #fffdf5;
+    --sl-color-text: #263450;
+    --sl-color-white: #101c35;
+    --sl-color-text-accent: #005b94;
+    --sl-color-accent: #075584;
+    --sl-color-bg-accent: #ffda36;
+    --sl-color-text-invert: #101c35;
+}
+.site-title {
+    font: 2.7rem/0.92 Pixel;
+    color: var(--sl-color-white);
+    gap: 0.5rem;
+}
+.site-title img {
+    height: 2.35rem;
+}
+h1,
+h2,
+h3 {
+    letter-spacing: -0.025em;
+    overflow-wrap: anywhere;
+}
+.sl-markdown-content a {
+    text-underline-offset: 0.18em;
+}
+.sl-markdown-content :not(pre) > code {
+    overflow-wrap: anywhere;
+}
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:is(:hover, :focus) {
+    color: #101c35;
+    font-weight: 700;
+    background: #ffda36;
+}
+
+.title-wrapper {
+    align-items: center;
+    gap: clamp(1rem, 4vw, 4rem);
+}
+.title-wrapper .site-title {
+    flex-shrink: 0;
+}
+@media (max-width: 36rem) {
+    :root {
+        --sl-nav-gap: 0.5rem;
+        --sl-nav-pad-x: 0.75rem;
+    }
+    .site-title span {
+        position: absolute;
+        clip-path: inset(50%);
+    }
+    .site-title img {
+        height: 2rem;
+    }
+}
+
+.backend-comparison table {
+    display: table;
+    table-layout: fixed;
+    width: 100%;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+.backend-comparison :is(th, td) {
+    padding-inline: 0.35rem;
+}
+.backend-comparison td:first-child {
+    font-weight: 600;
+}
+@media (max-width: 36rem) {
+    .backend-comparison table {
+        font-size: 0.875rem;
+    }
+    .backend-comparison :is(th, td) {
+        padding-inline: 0.2rem;
+    }
+}

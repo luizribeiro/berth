@@ -1,0 +1,33 @@
+---
+import FieldGuide from '../layouts/FieldGuide.astro'
+---
+
+<FieldGuide
+    title="Releases"
+    description="Find the current development build, installation instructions, and release history."
+>
+    <p>Roost is in development. The first stable release is still ahead.</p>
+    <h2>Try the current build</h2>
+    <p>
+        The <a href="/docs/">guides</a> cover version <code>0.1.0-rc.2</code>. Check your installed
+        versions with <code>roost --version</code> and <code>roostd --version</code>. The default
+        branch can differ from the version described here.
+    </p>
+    <h2>Use a matching checkout</h2>
+    <p>
+        Unpack the source archive for your version and open a terminal in the extracted folder. If
+        you have a Git revision, you can also <a href="/community/">clone the repository</a>
+        and run <code>git switch --detach REVISION</code> in the new checkout, replacing{' '}
+        <code>REVISION</code> with that commit ID. Check for both packages before opening the shell.
+    </p>
+    <pre><code>{'nix flake show .\nnix shell .#roost-dist .#roost-node-dist'}</code></pre>
+    <p>
+        For a Git checkout, record the full revision with <code>git rev-parse HEAD</code>. Use that
+        same revision on each host. A checkout that only lists <code>berth-dist</code> predates the
+        rename.
+    </p>
+    <p>
+        Follow <a href="https://github.com/luizribeiro/berth/releases">releases on GitHub</a> for
+        published builds and release notes.
+    </p>
+</FieldGuide>

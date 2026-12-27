@@ -1,0 +1,118 @@
+---
+title: Connections
+description: Choose a local instance or a fleet context, log in with a registered key and set up a relay.
+---
+
+The `home` context on [your laptop](/docs/fleet/#log-in-on-a-laptop) records your user, a reference to your signing key and how to reach the nodes. On a host, you can also connect to its local daemon over a Unix socket.
+
+## Switch destinations
+
+In a new terminal, [open a CLI shell](/docs/installation/#manage-an-existing-fleet) and check the destination before making changes.
+
+```sh
+unset ROOST_CONTEXT ROOST_INSTANCE ROOST_RELAY_ONLY
+unset BERTH_CONTEXT BERTH_INSTANCE BERTH_RELAY_ONLY
+roost context list
+roost context use home
+roost whoami
+roost fleet status
+```
+
+The star marks the current context. Run `roost context use NAME` to switch fleets. Keep `home` for these guides.
+
+On `attic`, compare the identities you get through the local socket and through your fleet login.
+
+```sh
+roost --instance default whoami
+roost --context home whoami
+```
+
+An explicit `--context` or `--instance` overrides the environment. Without either flag, the CLI uses the first available destination in this order.
+
+1. The context named by `ROOST_CONTEXT`.
+2. Inside a guest, the host's [restricted connection](/docs/grants/), if present.
+3. The local user instance named by `ROOST_INSTANCE`.
+4. The current saved context.
+5. The local system daemon.
+
+The CLI and [Roostop](/docs/roostop/) read `BERTH_CONTEXT` and `BERTH_INSTANCE` only when **neither** `ROOST_CONTEXT` nor `ROOST_INSTANCE` is set. For example, setting `ROOST_INSTANCE=default` overrides an old `BERTH_CONTEXT=home`. Relay settings are independent. `ROOST_RELAY_ONLY` takes precedence over `BERTH_RELAY_ONLY`.
+
+## Log in with a registered key
+
+Skip this step on the laptop you already enrolled. Roost saves one context per fleet on each device.
+
+If the fleet already has this device's public key, you can log in with its matching private key and a fleet address. The address identifies the fleet and tells the CLI how to reach one node. It grants no permissions.
+
+Ask a trusted administrator for the output of `roost --context home --via attic fleet address`. Get a fresh address if the node moves. Substitute the full output for `ADDRESS` and use your registered user and key file.
+
+```sh
+roost login --at ADDRESS --user alice --device-key device.pem --name home
+roost --context home whoami
+```
+
+Login stores a copy of the private key. For a new device, [use a device invite](/docs/fleet/#log-in-on-a-laptop) so it gets its own key.
+
+## Set up a relay
+
+If direct UDP connections fail, a relay can carry the encrypted traffic. It can see which endpoints communicate and delay traffic, but has no permission to manage guests.
+
+Start a listener on `attic` and advertise its URL to the fleet. Keep direct access while testing from your laptop.
+
+### Start the listener
+
+Check `roost fleet relay list` and `roost node settings attic` for existing relays before adding one. Point a DNS name at `attic` and allow the laptop and both nodes to reach TCP port 8443. On `attic`, give the relay process read access to a trusted TLS certificate chain for that name and its private key.
+
+On the laptop, use `jq` in a fresh directory. Substitute the address of `attic`, your URL and absolute paths on the host. `--file` replaces all node settings, so edit only `relay` in the latest `spec` and avoid concurrent changes.
+
+```sh
+roost node settings attic -o json | jq '.spec | .relay = {
+  "bind": "192.0.2.10:8443",
+  "url": "https://relay.example.org:8443",
+  "tls": {"files": {
+    "cert": "/etc/berth/relay/fullchain.pem",
+    "key": "/etc/berth/relay/key.pem"
+  }}
+}' > with-relay.json
+roost node settings attic --file with-relay.json --dry-run
+```
+
+Check the preview preserves the other settings. Apply it and check `status.relayProblem` directly on the listener node.
+
+```sh
+roost node settings attic --file with-relay.json
+roost --via attic node show attic -o json
+```
+
+### Advertise and test
+
+Use exactly the same URL as the listener. If clients need help resolving the name, add `--host-hint` with the relay's IP address. Refresh the laptop's context over the direct route with `fleet status`, then force the CLI to use only relays.
+
+```sh
+roost fleet relay set main --node attic --url https://relay.example.org:8443
+roost fleet relay show main
+roost fleet status
+roost --relay-only node list
+```
+
+If `main` is the only relay, a successful list confirms the laptop reached a node through it. `PATH` shows how that node reaches its peers.
+
+### Retire a relay
+
+First verify that all clients and nodes have a direct route or a tested second relay. Disable the listing with `roost fleet relay set main --disabled true`. Refresh contexts with `roost fleet status` and test access again. To restore the listing, set `--disabled false`.
+
+Once the other route works, delete the listing and stop the listener by clearing `relay` in the current settings.
+
+```sh
+roost fleet relay delete main
+roost fleet relay list
+roost node settings attic -o json | jq '.spec | .relay = null' > without-relay.json
+roost node settings attic --file without-relay.json
+roost node settings attic
+roost node list
+```
+
+Check that `main` is gone, the relay setting is clear and both nodes still answer. Close the unused firewall port.
+
+## Leave a fleet on this computer
+
+Keep `home` for now. `roost logout home` deletes the local context and its managed device key. Separate key files survive, including any original you supplied at login. Add `--revoke` to have the fleet reject the key too. For a missing computer, [revoke from another device](/docs/recovery/#withdraw-access).

@@ -1,0 +1,46 @@
+---
+import { sections, sectionFor } from '../sections.mjs'
+const active = sectionFor(Astro.url.pathname)
+---
+
+<nav aria-label="Documentation sections">
+    {sections.map((section) => (
+        <a href={section.link} aria-current={section === active ? 'location' : undefined}>
+            {section.label}
+        </a>
+    ))}
+</nav>
+
+<style>
+    nav {
+        display: flex;
+        gap: clamp(0.85rem, 2vw, 1.8rem);
+        align-items: center;
+        font:
+            600 1rem/1.3 DM,
+            sans-serif;
+        color: var(--sl-color-white, white);
+    }
+    a {
+        padding-block: 0.6rem;
+        color: inherit;
+        text-decoration: none;
+        opacity: 0.78;
+    }
+    a:hover,
+    a[aria-current] {
+        opacity: 1;
+        box-shadow: inset 0 -0.22rem #ffda36;
+    }
+    @media (max-width: 36rem) {
+        nav {
+            font-size: 0.875rem;
+            gap: 0.7rem;
+        }
+    }
+    @media print {
+        nav {
+            display: none;
+        }
+    }
+</style>

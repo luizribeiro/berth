@@ -1,0 +1,91 @@
+---
+import '../../../styles/fonts.css'
+import DocsSections from '../../../components/DocsSections.astro'
+---
+
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <title>HTTP API | Roost</title>
+        <link rel="icon" href="/roost.svg" />
+    </head>
+    <body>
+        <header>
+            <a href="/">
+                <img src="/roost.svg" alt="" />
+                Roost
+            </a>
+            <DocsSections />
+            <a href="/openapi.json" download>
+                OpenAPI JSON
+            </a>
+        </header>
+        <div id="api">
+            <p>Loading the HTTP API…</p>
+        </div>
+        <script>
+            import { createApiReference } from '@scalar/api-reference'
+            import '@scalar/api-reference/style.css'
+            createApiReference('#api', {
+                url: '/openapi.json',
+                withDefaultFonts: false,
+                hideClientButton: true,
+                hideTestRequestButton: true,
+                telemetry: false,
+                showDeveloperTools: 'never',
+            })
+        </script>
+    </body>
+</html>
+
+<style>
+    body {
+        margin: 0;
+        --scalar-font: DM, sans-serif;
+        --scalar-font-code: Mono, monospace;
+    }
+    header {
+        display: flex;
+        padding: 0.6rem 4%;
+        gap: 1.5rem;
+        align-items: center;
+        background: #101c35;
+    }
+    header a {
+        color: white;
+        text-decoration: none;
+        font:
+            600 1rem DM,
+            sans-serif;
+    }
+    header a:hover {
+        text-decoration: underline;
+    }
+    header a:first-child {
+        display: flex;
+        gap: 0.5rem;
+        align-items: center;
+        font: 2.35rem Pixel;
+    }
+    header a[download] {
+        margin-left: auto;
+    }
+    header img {
+        width: 2rem;
+    }
+    @media (max-width: 38rem) {
+        header {
+            gap: 0.25rem 1rem;
+            flex-wrap: wrap;
+        }
+        header :global(nav) {
+            order: 1;
+            flex-basis: 100%;
+        }
+        header a {
+            font-size: 0.875rem;
+        }
+    }
+</style>

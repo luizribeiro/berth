@@ -1,0 +1,55 @@
+---
+import FieldGuide from '../layouts/FieldGuide.astro'
+---
+
+<FieldGuide
+    title="Roadmap"
+    icon="fleet"
+    description="Where Roost works today, its limitations, and other platforms under consideration."
+>
+    <p>
+        Roost runs Linux guests on x86_64 Linux hosts and{' '}
+        <a href="/docs/macos/">Apple silicon Macs</a>. You can manage one host or a whole fleet from
+        the same CLI.
+    </p>
+    <h2>What works today</h2>
+    <p>
+        Start with a <a href="/docs/start/">Debian VM</a>, give it a{' '}
+        <a href="/docs/storage/">persistent disk</a>, or run a build in a{' '}
+        <a href="/docs/sandboxes/">disposable sandbox</a>. A fleet can{' '}
+        <a href="/docs/fleet/">choose a host</a> for you. Projects let you{' '}
+        <a href="/docs/access/">share access</a> with other people.
+    </p>
+    <p>
+        You can pause a running VM, <a href="/docs/snapshots/">roll back an upgrade</a>, make an{' '}
+        <a href="/docs/backups/">encrypted backup</a> or{' '}
+        <a href="/docs/portability/">move a stopped VM</a> to a compatible node.
+    </p>
+    <h2>Limits to plan around</h2>
+    <ul>
+        <li>
+            Each VM lives on one node. Plan for downtime during a move. Roost doesn't keep an
+            automatic replica on another host.
+        </li>
+        <li>
+            The Linux quickstart uses UEFI. The console is serial, and hardware passthrough is
+            unavailable.
+        </li>
+        <li>
+            VMs can reach one another through forwarded ports. Private networks between guests are
+            still ahead.
+        </li>
+        <li>
+            The CLI, HTTP API and NixOS module manage machines today. A web management interface is
+            planned.
+        </li>
+    </ul>
+    <h2>More hosts</h2>
+    <p>
+        The project aims to support Cloud Hypervisor on Linux and an appliance for Raspberry Pi 4
+        and 5. There are no target release dates for these yet.
+    </p>
+    <p>
+        Have a use case in mind? <a href="/community/">Visit the community page</a>.
+    </p>
+</FieldGuide>
