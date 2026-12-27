@@ -184,7 +184,7 @@ fn qcow2(n: u8) -> Vec<u8> {
 
 const DISK: u64 = 10 << 30;
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "wasmi-image-worker")))]
 #[tokio::test]
 async fn unavailable_inspection_blocks_images_before_a_transfer_or_write() {
     let mut node = Fixture::new().await;
@@ -222,7 +222,14 @@ async fn unavailable_inspection_blocks_images_before_a_transfer_or_write() {
     assert_eq!((node.files("staging"), node.files("images")), (0, 0));
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    all(
+        target_os = "macos",
+        target_arch = "aarch64",
+        feature = "wasmi-image-worker"
+    )
+))]
 #[tokio::test]
 async fn a_missing_worker_has_an_actionable_refusal_without_its_path() {
     let mut node = Fixture::new().await;

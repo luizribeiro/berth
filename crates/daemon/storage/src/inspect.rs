@@ -13,22 +13,27 @@ use async_trait::async_trait;
 use berth_api::{Problem, ProblemCode};
 use berth_image_codec::{
     MAX_HEADER, inspect_prefix,
-    worker_v1::{REFUSED, Report},
+    worker_v1::{LINUX_DATA_BYTES, REFUSED, RESOURCE, Report},
 };
 use berth_sandbox::{
-    ManagedWorker, MemoryLimit, Requirements, RunError, Sandbox, WorkerCommand, WorkerLimits,
-    WorkerMode, WorkerRun, enter_worker,
+    ManagedWorker, MemoryLimit, RunError, Sandbox, WorkerLimits, WorkerMode, WorkerRun,
+    enter_worker,
 };
+#[cfg(not(feature = "wasmi-image-worker"))]
+use berth_sandbox::{Requirements, WorkerCommand};
 use berth_types::{ImageFormat, Sha256};
 use tokio::time::timeout;
 
 use crate::{internal, qcow2, service::COPIES, staging::Staged};
 
+#[cfg(feature = "wasmi-image-worker")]
+mod interpreted;
+
+#[cfg(not(feature = "wasmi-image-worker"))]
 const PATIENCE: Duration = Duration::from_secs(30);
 const EXPANSION: Duration = Duration::from_secs(1800);
 const PROBE_TIME: Duration = Duration::from_secs(10);
 const MAX_REPORT: u64 = 4 << 10;
-const MAX_MEMORY: u64 = 64 << 20;
 // An inspection needs a slot even when every conversion is using one.
 const WORKERS: NonZeroUsize = NonZeroUsize::new(COPIES + 1).expect("at least one worker");
 
@@ -57,7 +62,7 @@ pub const fn format_key(format: ImageFormat) -> &'static str {
 const fn worker_limits(expand: bool) -> WorkerLimits {
     WorkerLimits {
         cpu_seconds: if expand { EXPANSION.as_secs() } else { 5 },
-        memory: MemoryLimit::DataBytes(MAX_MEMORY),
+        memory: MemoryLimit::DataBytes(LINUX_DATA_BYTES.get()),
     }
 }
 
@@ -137,14 +142,22 @@ impl ImageInspector {
     }
 
     async fn prepare(program: io::Result<PathBuf>) -> Result<ChildInspector, Problem> {
-        if cfg!(target_os = "macos") {
+        if cfg!(target_os = "macos")
+            && !cfg!(all(feature = "wasmi-image-worker", target_arch = "aarch64"))
+        {
             return Err(Problem::not_implemented("image inspection on macOS")
                 .with_hint("use a blank raw volume"));
         }
         let prepare = async {
+            let program =
+                program.map_err(|error| internal(format!("the path of berthd: {error}")))?;
+            #[cfg(feature = "wasmi-image-worker")]
+            let program = tokio::task::spawn_blocking(move || packaged_helper(&program))
+                .await
+                .map_err(|error| internal(format!("resolving the image worker: {error}")))?
+                .map_err(|error| internal(format!("opening the packaged image worker: {error}")))?;
             let inspector = ChildInspector {
-                program: program
-                    .map_err(|error| internal(format!("the path of berthd: {error}")))?,
+                program,
                 sandbox: Sandbox::new(WORKERS),
             };
             inspector.probe().await?;
@@ -203,12 +216,38 @@ struct ChildInspector {
     sandbox: Sandbox,
 }
 
+#[derive(Clone, Copy)]
+struct ExpansionRequest {
+    digest: Sha256,
+    size: u64,
+}
+
 impl ChildInspector {
+    #[cfg(feature = "wasmi-image-worker")]
     async fn start(
         &self,
         image: File,
         format: ImageFormat,
-        expand: Option<Sha256>,
+        expand: Option<ExpansionRequest>,
+        max_stdout: u64,
+    ) -> Result<WorkerRun, Problem> {
+        interpreted::start(
+            &self.sandbox,
+            &self.program,
+            image,
+            format,
+            expand,
+            max_stdout,
+        )
+        .await
+    }
+
+    #[cfg(not(feature = "wasmi-image-worker"))]
+    async fn start(
+        &self,
+        image: File,
+        format: ImageFormat,
+        expand: Option<ExpansionRequest>,
         max_stdout: u64,
     ) -> Result<WorkerRun, Problem> {
         let expanding = expand.is_some();
@@ -217,8 +256,8 @@ impl ChildInspector {
             "--format".to_owned(),
             format_key(format).to_owned(),
         ];
-        if let Some(digest) = expand {
-            args.extend(["--expand".to_owned(), digest.to_string()]);
+        if let Some(expand) = expand {
+            args.extend(["--expand".to_owned(), expand.digest.to_string()]);
         }
         let action = if expanding { "expanding" } else { "inspecting" };
         let command = WorkerCommand::new(&self.program, args)
@@ -256,19 +295,21 @@ impl ChildInspector {
             .await
             .map_err(|error| worker_problem("inspecting", error))?;
         if !status.success() {
-            return Err(internal(format!(
-                "inspecting the image: worker ended with {status}"
-            )));
+            return Err(resource_failure(status).unwrap_or_else(|| {
+                internal(format!("inspecting the image: worker ended with {status}"))
+            }));
         }
         serde_json::from_slice(&printed)
             .map_err(|error| internal(format!("reading the image inspection report: {error}")))
     }
 
     async fn expand(&self, image: File, digest: Sha256, size: u64) -> Result<WorkerRun, Problem> {
-        let budget = size
+        let expand = ExpansionRequest { digest, size };
+        let budget = expand
+            .size
             .checked_add(32)
             .ok_or_else(|| internal("expanded image size overflows"))?;
-        self.start(image, ImageFormat::Qcow2, Some(digest), budget)
+        self.start(image, ImageFormat::Qcow2, Some(expand), budget)
             .await
     }
 
@@ -292,6 +333,18 @@ impl ChildInspector {
         }
         Ok(())
     }
+}
+
+#[cfg(any(feature = "wasmi-image-worker", test))]
+fn packaged_helper(program: &std::path::Path) -> io::Result<PathBuf> {
+    let helper = program.canonicalize()?.with_file_name("berth-image-worker");
+    if helper.canonicalize()? != helper || !helper.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "expected the packaged sibling image worker",
+        ));
+    }
+    Ok(helper)
 }
 
 fn probe_file(bytes: &[u8]) -> io::Result<File> {
@@ -328,9 +381,24 @@ fn expansion_failed(status: ExitStatus) -> Problem {
     if status.code() == Some(i32::from(REFUSED)) {
         return cannot_expand();
     }
-    internal(format!(
-        "expanding the image: incomplete output or worker exited with {status}"
-    ))
+    resource_failure(status).unwrap_or_else(|| {
+        internal(format!(
+            "expanding the image: incomplete output or worker exited with {status}"
+        ))
+    })
+}
+
+fn resource_failure(status: ExitStatus) -> Option<Problem> {
+    (cfg!(feature = "wasmi-image-worker") && status.code() == Some(i32::from(RESOURCE))).then(
+        || Problem {
+            title: "Image exceeds this node's sandbox budget".into(),
+            ..Problem::new(
+                ProblemCode::NoCapacity,
+                "the image worker exhausted its resource budget",
+            )
+            .with_hint("import a verified RAW image or convert it on another capable node")
+        },
+    )
 }
 
 fn cannot_expand() -> Problem {
@@ -443,5 +511,75 @@ impl Inspector for InProcess {
         assert_eq!(size, bytes.len() as u64);
         staged.write_local(&bytes).await?;
         Ok(raw)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::symlink};
+
+    #[cfg(feature = "wasmi-image-worker")]
+    #[tokio::test]
+    #[ignore = "requires the private daemon and image worker installed together"]
+    async fn the_packaged_interpreter_passes_the_startup_probe() {
+        let daemon = std::env::var_os("BERTH_WASMI_PACKAGED_DAEMON")
+            .expect("set BERTH_WASMI_PACKAGED_DAEMON to the opt-in berthd executable");
+        let inspector = ImageInspector::probe(Ok(daemon.into())).await;
+        assert!(inspector.available(), "{:?}", inspector.check_available());
+    }
+
+    #[cfg(feature = "wasmi-image-worker")]
+    #[test]
+    fn expansion_keeps_resource_and_codec_failures_distinct() {
+        use berth_image_codec::worker_v1::FAILED;
+        use std::os::unix::process::ExitStatusExt;
+
+        for (exit, code) in [
+            (REFUSED, ProblemCode::Unprocessable),
+            (RESOURCE, ProblemCode::NoCapacity),
+            (FAILED, ProblemCode::Internal),
+        ] {
+            let status = ExitStatus::from_raw(i32::from(exit) << 8);
+            let problem = expansion_failed(status);
+            assert_eq!(problem.code, code);
+            if exit == RESOURCE {
+                assert_eq!(problem.status, 503);
+                assert_eq!(problem.title, "Image exceeds this node's sandbox budget");
+                assert_eq!(
+                    problem.hint.as_deref(),
+                    Some("import a verified RAW image or convert it on another capable node")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_interpreter_must_be_a_canonical_sibling_of_the_daemon() {
+        let location = tempfile::tempdir().unwrap();
+        let package = location.path().join("package");
+        fs::create_dir(&package).unwrap();
+        let daemon = package.join("berthd");
+        fs::write(&daemon, []).unwrap();
+        let alias = location.path().join("berthd");
+        symlink(&daemon, &alias).unwrap();
+
+        assert_eq!(
+            packaged_helper(&alias).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        let helper = package.join("berth-image-worker");
+        fs::write(&helper, []).unwrap();
+        assert_eq!(
+            packaged_helper(&alias).unwrap(),
+            helper.canonicalize().unwrap()
+        );
+
+        fs::remove_file(&helper).unwrap();
+        symlink(&alias, &helper).unwrap();
+        assert_eq!(
+            packaged_helper(&alias).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
     }
 }

@@ -12,6 +12,8 @@ use std::{
 pub use run::{RunError, Sandbox, WorkerRun};
 use rustix::fs::{FileType, OFlags, fcntl_getfl, fstat};
 
+#[cfg(feature = "wasmi-image-worker")]
+mod interpreted;
 #[cfg_attr(
     all(
         target_os = "linux",
@@ -32,6 +34,36 @@ use rustix::fs::{FileType, OFlags, fcntl_getfl, fstat};
 )]
 mod platform;
 mod run;
+
+#[cfg(feature = "wasmi-image-worker")]
+pub use interpreted::{
+    InterpretedLimits, InterpretedRequirements, ManagedInterpreted, enter_interpreted,
+};
+
+#[derive(Clone, Copy)]
+enum WorkerProfile {
+    Native(WorkerLimits),
+    #[cfg(feature = "wasmi-image-worker")]
+    Interpreted(InterpretedLimits),
+}
+
+impl WorkerProfile {
+    fn validate(self) -> Result<(), SetupError> {
+        match self {
+            Self::Native(limits) => limits.validate(),
+            #[cfg(feature = "wasmi-image-worker")]
+            Self::Interpreted(limits) => limits.validate(),
+        }
+    }
+
+    fn magic(self) -> [u8; 4] {
+        match self {
+            Self::Native(_) => MAGIC,
+            #[cfg(feature = "wasmi-image-worker")]
+            Self::Interpreted(_) => interpreted::MAGIC,
+        }
+    }
+}
 
 /// A packaged executable with a trusted worker entry point.
 #[derive(Clone)]
@@ -56,18 +88,27 @@ impl WorkerCommand {
         })
     }
 
-    fn command(&self, limits: WorkerLimits) -> io::Result<Command> {
+    fn command(&self, profile: WorkerProfile) -> io::Result<Command> {
         use std::process::Stdio;
 
         let mut command = Command::new(&self.program);
         command
             .args(&self.args)
-            .arg(format!("--sandbox-worker={}", limits.encode()))
             .env_clear()
             .current_dir("/")
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        platform::configure_launch(&mut command)?;
+        match profile {
+            WorkerProfile::Native(limits) => {
+                command.arg(format!("--sandbox-worker={}", limits.encode()));
+                platform::configure_launch(&mut command)?;
+            }
+            #[cfg(feature = "wasmi-image-worker")]
+            WorkerProfile::Interpreted(limits) => {
+                command.arg(format!("--sandbox-interpreted={}", limits.encode()));
+                interpreted::configure_launch(&mut command)?;
+            }
+        }
         Ok(command)
     }
 }
@@ -193,7 +234,7 @@ const MAGIC: [u8; 4] = [b'B', b'R', b'W', VERSION];
 const PREFIX_LEN: usize = 9;
 
 impl SetupError {
-    fn prefix(result: &Result<WorkerInput, Self>) -> [u8; PREFIX_LEN] {
+    fn prefix<T>(magic: [u8; 4], result: &Result<T, Self>) -> [u8; PREFIX_LEN] {
         let (kind, errno) = match result {
             Ok(_) => (0, 0),
             Err(Self::Unsupported) => (1, 0),
@@ -203,15 +244,15 @@ impl SetupError {
             Err(_) => (5, 0),
         };
         let mut prefix = [0; PREFIX_LEN];
-        prefix[..4].copy_from_slice(&MAGIC);
+        prefix[..4].copy_from_slice(&magic);
         prefix[4] = kind;
         prefix[5..].copy_from_slice(&errno.to_be_bytes());
         prefix
     }
 
-    fn check_prefix(prefix: [u8; PREFIX_LEN]) -> Result<(), Self> {
+    fn check_prefix(magic: [u8; 4], prefix: [u8; PREFIX_LEN]) -> Result<(), Self> {
         let [a, b, c, version, kind, e0, e1, e2, e3] = prefix;
-        if [a, b, c, version] != MAGIC {
+        if [a, b, c, version] != magic {
             return Err(Self::Protocol);
         }
         match (kind, i32::from_be_bytes([e0, e1, e2, e3])) {
@@ -248,10 +289,12 @@ fn input_length(file: &File, read_only: bool) -> Result<u64, SetupError> {
 /// # Safety
 ///
 /// Call only once during single-threaded startup of the cooperating executable.
-/// The process must have valid standard descriptors and no live owners or
-/// borrows of other descriptors, including in native libraries. The platform can close all such descriptors
-/// and lower process-wide limits. The caller must exit on error before reading
-/// any untrusted input.
+/// The process must have valid standard descriptors and no other owner of stdin.
+/// There must be no live owners or borrows of descriptors above stderr,
+/// including in native libraries, and no signal handlers that touch descriptors
+/// during setup. The platform can take ownership of stdin, close all extra
+/// descriptors, and lower process-wide limits. The caller must exit on error
+/// before reading any untrusted input.
 #[allow(unsafe_code)]
 pub unsafe fn enter_worker(
     mode: WorkerMode,
@@ -270,7 +313,7 @@ pub unsafe fn enter_worker(
     };
     if matches!(mode, WorkerMode::Managed(_)) {
         let mut output = io::stdout().lock();
-        output.write_all(&SetupError::prefix(&result))?;
+        output.write_all(&SetupError::prefix(MAGIC, &result))?;
         output.flush()?;
     }
     result

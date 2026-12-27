@@ -65,6 +65,7 @@ zeroize.workspace = true
 nix = { workspace = true, features = ["socket"] }
 
 [features]
+wasmi-image-worker = ["berth-storage/wasmi-image-worker"]
 failpoints = ["berth-service/failpoints", "dep:berth-archive"]
 
 [dev-dependencies]

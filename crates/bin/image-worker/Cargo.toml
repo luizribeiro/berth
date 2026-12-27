@@ -1,0 +1,49 @@
+[package]
+name = "berth-image-worker"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Cooperating worker for interpreted RAW and QCOW2 inspection and expansion"
+
+[[bin]]
+name = "berth-image-worker"
+path = "src/main.rs"
+required-features = ["wasmi-image-worker"]
+
+[features]
+wasmi-image-worker = [
+  "dep:anyhow",
+  "dep:berth-image-codec",
+  "dep:berth-sandbox",
+  "dep:berth-types",
+  "dep:clap",
+  "dep:serde_json",
+  "dep:sha2",
+  "dep:wasmi",
+  "berth-sandbox/wasmi-image-worker",
+]
+
+[dependencies]
+anyhow = { workspace = true, optional = true }
+berth-image-codec = { workspace = true, optional = true }
+berth-sandbox = { workspace = true, optional = true }
+berth-types = { workspace = true, optional = true }
+clap = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+wasmi = { version = "=2.0.6", default-features = false, features = [
+  "auto-dispatch",
+  "std",
+  "validate",
+], optional = true }
+
+[dev-dependencies]
+miniz_oxide.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt", "time"] }
+wat = "=1.257.1"
+
+[lints]
+workspace = true

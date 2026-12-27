@@ -12,10 +12,12 @@ use std::{
 use berth_sandbox::{
     MemoryLimit, Requirements, RunError, Sandbox, SetupError, WorkerCommand, WorkerLimits,
 };
+#[cfg(not(feature = "wasmi-image-worker"))]
 use berth_storage::inspect::ImageInspector;
 
 const BERTHD: &str = env!("CARGO_BIN_EXE_berthd");
 
+#[cfg(not(feature = "wasmi-image-worker"))]
 #[tokio::test]
 async fn the_image_worker_passes_the_startup_probe() {
     let inspector = ImageInspector::probe(Ok(BERTHD.into())).await;

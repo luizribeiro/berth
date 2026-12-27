@@ -12,6 +12,7 @@ use crate::{MAX_HEADER, abi_v1::valid_virtual_size};
 pub const REFUSED: u8 = 3;
 pub const RESOURCE: u8 = 4;
 pub const FAILED: u8 = 5;
+pub const LINUX_DATA_BYTES: NonZeroU64 = NonZeroU64::new(64 << 20).expect("positive data limit");
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -22,6 +23,7 @@ pub enum Report {
 
 pub struct Policy {
     pub cpu_seconds: NonZeroU64,
+    pub linux_data_bytes: NonZeroU64,
     pub native_address_space_headroom: NonZeroU64,
     pub linear_memory_pages: NonZeroU32,
     pub fuel: NonZeroU64,
@@ -36,6 +38,7 @@ pub const fn policy(expanding: bool) -> Policy {
     };
     Policy {
         cpu_seconds: NonZeroU64::new(cpu_seconds).expect("positive CPU budget"),
+        linux_data_bytes: LINUX_DATA_BYTES,
         native_address_space_headroom: NonZeroU64::new(128 << 20).expect("positive headroom"),
         linear_memory_pages: NonZeroU32::new(256).expect("positive page limit"),
         fuel: NonZeroU64::new(fuel).expect("positive instruction budget"),

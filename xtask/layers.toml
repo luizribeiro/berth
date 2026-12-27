@@ -67,6 +67,7 @@ peers = false
 crates = [
   "berth",
   "berth-agent",
+  "berth-image-worker",
   "berth-launch",
   "berth-os",
   "berth-privd",

@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 description = "Confinement and supervision for cooperating host workers"
 
+[features]
+wasmi-image-worker = ["dep:libc"]
+
 [dependencies]
 rustix = { workspace = true, features = ["fs", "stdio"] }
 thiserror.workspace = true
@@ -15,6 +18,9 @@ tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 [target.'cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
 libc.workspace = true
 rustix = { workspace = true, features = ["process", "thread"] }
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+libc = { workspace = true, optional = true }
 
 [dev-dependencies]
 libtest-mimic.workspace = true
