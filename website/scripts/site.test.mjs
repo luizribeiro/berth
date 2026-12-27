@@ -88,6 +88,7 @@ const sections = {
         'guest-agent',
         'networking',
         'sandboxes',
+        'roostop',
         'operations',
         'declarative',
         'troubleshooting',

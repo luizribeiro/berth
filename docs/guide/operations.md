@@ -5,6 +5,8 @@ description: Check a change in progress, recover from a timeout and find out why
 
 If you close the terminal during a VM start, stop or deletion, you can still check how it went.
 
+For a live view of recent operations, press **6** in [Roostop](/docs/roostop/).
+
 ## See what the node is doing
 
 On the [local instance](/docs/start/#start-a-node), run `berth vm show web`. Match its ID to the `VM` column in `berth op list`. Each start gets a new operation `ID`.

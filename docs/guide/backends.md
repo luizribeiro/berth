@@ -53,6 +53,20 @@ On a Mac, [switching backends](/docs/macos/#switch-an-installed-guest-between-ba
 
 For nesting, check the specific host. Both Mac backends need hardware and runtime support. The portable ARM64 profile excludes nesting.
 
+## Monitoring
+
+[Roostop](/docs/roostop/) shows CPU, memory and network usage for reporting hosts. Linux also reports host disk I/O.
+
+<div class="backend-comparison">
+
+| Reading | Linux KVM | Mac VZ | Mac HVF |
+| --- | --- | --- | --- |
+| VM CPU and memory | Control group | Unavailable | QEMU process |
+| VM disk I/O | If reported | Unavailable | QEMU process |
+| Guest processes | Agent | Preinstalled agent | No |
+
+</div>
+
 ## Check your machine
 
 After [installation](/docs/installation/), check the guest architectures and limits each backend offers, then check what each storage pool can do.

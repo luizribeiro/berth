@@ -12,6 +12,7 @@ Already have Roost installed? [Check your setup](/docs/installation/) and use `b
 ## Work with a VM
 
 - [Resize, clone or delete a VM](/docs/virtual-machines/).
+- [Find a busy VM with Roostop](/docs/roostop/).
 - [Import your own image](/docs/images/) or [keep a data disk between VMs](/docs/storage/).
 - [Run a command in the guest](/docs/guest-agent/) or [connect to a web server](/docs/networking/).
 - [Run a build in a temporary sandbox](/docs/sandboxes/) or [save a repeatable setup in JSON](/docs/declarative/).

@@ -7,7 +7,7 @@ The CLI sends HTTP requests to `berthd` under `/v1`. You can make the same reque
 
 ## List your VMs
 
-On the host running the [default user instance](/docs/installation/#run-as-your-own-user), connect over its Unix socket. The hostname `berth` in the URL needs no DNS entry.
+On the Linux host running the [default user instance](/docs/installation/#run-as-your-own-user), connect over its Unix socket. The hostname `berth` in the URL needs no DNS entry.
 
 ```sh
 curl --unix-socket "$XDG_RUNTIME_DIR/berth/default/api.sock" \
@@ -17,6 +17,12 @@ curl --unix-socket "$XDG_RUNTIME_DIR/berth/default/api.sock" \
 Read `items` for the VMs you can see. Check `unreachable` for nodes that didn't answer. An empty list with missing nodes can't tell you whether a particular VM is gone.
 
 The system service uses `/run/berth/api.sock`. Local requests identify you through your operating system account. On a remote fleet connection, the CLI signs requests with a device or token key. Inside a VM, the [guest API](/docs/grants/) exposes a restricted set of requests through `/run/berth-guest/api.sock`.
+
+## Read usage and guest processes
+
+[Roostop](/docs/roostop/) reads `GET /v1/telemetry` from each node. Results include the local VMs you can read and host measurements if you have `node.read`. Add `?project=default` to filter the VMs. A missing counter means the node couldn't supply that reading.
+
+`GET /v1/vms/{vm}/processes` requests a bounded sample from the guest agent. It requires `vm.process.read`. The guest supplies process names and usage figures. Command-line arguments are omitted.
 
 ## Requests from inside a guest
 

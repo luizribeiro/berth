@@ -7,6 +7,8 @@ description: Look up CLI flags, daemon commands, VM settings, manifest fields, N
 
 Browse [`berth` commands](/docs/reference/cli/) or jump to [`vm create`](/docs/reference/cli/vm/create/), [`vm set`](/docs/reference/cli/vm/set/) or [`apply diff`](/docs/reference/cli/apply/diff/). The command pages come from the CLI's built-in help. Run `berth vm create --help` to check your installed version.
 
+For the terminal dashboard, see [Roostop](/docs/roostop/) or run `berthtop --help`.
+
 For the service itself, see [`berthd` commands](/docs/daemon/).
 
 ## Configuration

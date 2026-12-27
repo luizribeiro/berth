@@ -17,4 +17,6 @@ With a fleet you can run `berth vm list` on your laptop and see VMs across all y
 
 ## Operate a fleet
 
+[Watch the fleet in Roostop](/docs/roostop/#watch-a-fleet) to compare host load and inspect busy VMs.
+
 See [how nodes coordinate](/docs/architecture/) and [what to do if a host goes offline](/docs/recovery/). To deploy a host from configuration, use [NixOS](/docs/nixos/) or [build an appliance](/docs/appliance/).
