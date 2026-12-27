@@ -73,13 +73,9 @@ impl Listener for UnixTransport {
     async fn accept(&self) -> Option<Incoming> {
         loop {
             let accepted = self.listener.accept().await;
-            match accepted.and_then(|(stream, _)| Ok((stream.peer_cred()?, stream))) {
-                Ok((credentials, stream)) => {
-                    return Some(Incoming {
-                        io: Box::new(stream),
-                        peer: identity(credentials),
-                    });
-                }
+            match accepted.and_then(|(stream, _)| incoming(stream)) {
+                Ok(Some(client)) => return Some(client),
+                Ok(None) => continue,
                 Err(error) => {
                     tracing::warn!(%error, "cannot accept a local connection");
                     // Running out of file descriptors fails at once and would spin.
@@ -88,6 +84,22 @@ impl Listener for UnixTransport {
             }
         }
     }
+}
+
+fn incoming(stream: UnixStream) -> io::Result<Option<Incoming>> {
+    let credentials = stream.peer_cred();
+    // Darwin loses the peer credentials if a liveness probe closes before accept.
+    #[cfg(target_os = "macos")]
+    if credentials
+        .as_ref()
+        .is_err_and(|error| error.kind() == io::ErrorKind::NotConnected)
+    {
+        return Ok(None);
+    }
+    Ok(Some(Incoming {
+        io: Box::new(stream),
+        peer: identity(credentials?),
+    }))
 }
 
 fn identity(credentials: UCred) -> PeerIdentity {
@@ -171,6 +183,16 @@ mod tests {
         (dir, path)
     }
 
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_disconnected_probe_is_skipped() {
+        let (_dir, path) = socket();
+        let listener = UnixTransport::bind(&path, 0o600).unwrap();
+        drop(StdUnixStream::connect(&path).unwrap());
+        let (probe, _) = listener.listener.accept().await.unwrap();
+        assert!(incoming(probe).unwrap().is_none());
+    }
+
     #[tokio::test]
     async fn both_ends_learn_who_the_kernel_says_the_other_is() {
         let (dir, path) = socket();
@@ -178,9 +200,8 @@ mod tests {
         let connection = UnixDialer::new(&path).dial(&addr(1)).await.unwrap();
         let mut stream = connection.open().await.unwrap();
         stream.write_all(b"hi").await.unwrap();
-        drop(stream);
-
         let mut incoming = listener.accept().await.unwrap();
+        drop(stream);
         let mut text = String::new();
         incoming.io.read_to_string(&mut text).await.unwrap();
         assert_eq!(text, "hi");
@@ -199,13 +220,8 @@ mod tests {
         let listener = UnixTransport::bind(&path, 0o600).unwrap();
         let connection = UnixDialer::new(&path).dial(&addr(1)).await.unwrap();
         for byte in [1, 2] {
-            connection
-                .open()
-                .await
-                .unwrap()
-                .write_u8(byte)
-                .await
-                .unwrap();
+            let mut stream = connection.open().await.unwrap();
+            stream.write_u8(byte).await.unwrap();
             let mut incoming = listener.accept().await.unwrap();
             assert_eq!(incoming.io.read_u8().await.unwrap(), byte);
         }
