@@ -1,5 +1,6 @@
 //! One table of operations drives the router, the client, the OpenAPI document and the Nix options.
 
+mod changes;
 mod lenient;
 mod manifest;
 mod op;
@@ -12,6 +13,7 @@ mod resources;
 mod stream;
 mod validate;
 
+pub use changes::changed_fields;
 pub use manifest::{
     Declaration, KeyEntry, Manifest, ManifestEntry, ManifestImage, ManifestImageSource, OnRemove,
     RestartPolicy, VmEntry, VolumeEntry,

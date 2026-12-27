@@ -116,29 +116,8 @@ pub(crate) fn document(labels: &Labels, spec: &impl Serialize) -> Value {
 
 /// The paths at which two documents differ.
 pub(crate) fn differences(before: &Value, after: &Value) -> Vec<String> {
-    fn walk(path: &str, before: &Value, after: &Value, found: &mut Vec<String>) {
-        let (Value::Object(old), Value::Object(new)) = (before, after) else {
-            if before != after {
-                found.push(path.to_owned());
-            }
-            return;
-        };
-        let names = old
-            .keys()
-            .chain(new.keys().filter(|name| !old.contains_key(*name)));
-        for name in names {
-            let get = |fields: &serde_json::Map<_, _>| fields.get(name).cloned();
-            let at = if path.is_empty() {
-                name.clone()
-            } else {
-                format!("{path}.{name}")
-            };
-            let (old, new) = (get(old).unwrap_or_default(), get(new).unwrap_or_default());
-            walk(&at, &old, &new, found);
-        }
-    }
     let mut found = Vec::new();
-    walk("", before, after, &mut found);
+    roost_api::changed_fields(before, after, "", &mut found);
     found.sort();
     found
 }

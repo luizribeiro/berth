@@ -126,7 +126,7 @@ pub fn hardware_changes(
 ) -> Vec<String> {
     let mut paths = Vec::new();
     for ((field, from), (_, to)) in hardware(from.0).into_iter().zip(hardware(to.0)) {
-        differences(&from, &to, field.to_owned(), &mut paths);
+        roost_api::changed_fields(&from, &to, field, &mut paths);
     }
     if !extras(from).is_subset(&to.1.caps) || !extras(to).is_subset(&from.1.caps) {
         paths.push("placement.require.capabilities".to_owned());
@@ -142,33 +142,11 @@ fn extras((spec, has): (&CompleteSpec, &Granted)) -> CapSet {
     wishes.filter(|cap| has.caps.contains(cap)).collect()
 }
 
-fn differences(from: &Value, to: &Value, path: String, paths: &mut Vec<String>) {
-    match (from, to) {
-        (Value::Object(from), Value::Object(to)) => {
-            let added = to.keys().filter(|key| !from.contains_key(*key));
-            for key in from.keys().chain(added) {
-                let field = |object: &serde_json::Map<_, _>| object.get(key).cloned();
-                let (from, to) = (field(from), field(to));
-                let path = format!("{path}.{key}");
-                differences(
-                    &from.unwrap_or_default(),
-                    &to.unwrap_or_default(),
-                    path,
-                    paths,
-                );
-            }
-        }
-        _ if from != to => paths.push(path),
-        _ => {}
-    }
-}
-
 /// What a VM has of a change that its host refused.
 fn kept_fields(old: &CompleteSpec, after: &CompleteSpec) -> Vec<String> {
     let mut paths = Vec::new();
-    differences(&json!(old), &json!(after), String::new(), &mut paths);
-    let fields = paths.iter().map(|path| path.trim_start_matches('.'));
-    fields.map(str::to_owned).collect()
+    roost_api::changed_fields(&json!(old), &json!(after), "", &mut paths);
+    paths
 }
 
 /// What cannot change without making another VM of it.
