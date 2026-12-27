@@ -8,6 +8,7 @@ use std::{
     io::Write,
     net::{Ipv4Addr, TcpListener},
     path::PathBuf,
+    sync::Arc,
     time::Duration,
 };
 
@@ -16,14 +17,20 @@ use berth_api::{
     StopReason, Verdict, Vm,
 };
 use berth_auth::{AllowReason, SystemTask};
-use berth_fleet_core::ReserveReply;
-use berth_host::HostEffects;
+use berth_fleet_core::{ReserveReply, Roster};
+use berth_host::{FakeEffects, HostEffects};
 use berth_privd_proto::{CoreRequest, HostRefusal, HostRequest, PoolId, RefusalKind, UnitVerb};
 use berth_service::{
-    Clock as _, DeleteOptions, PowerOptions, PowerVerb, StorageService as _, WriteOptions,
+    Clock as _, DeleteOptions, FleetService as _, NodeIdentity, PowerOptions, PowerVerb,
+    StorageService as _, WriteOptions,
+    moving::{Move, Moves, Phase, lookup, pending_release, released},
+    testing::key,
 };
 use berth_spec::VmPhase;
-use berth_types::{GiB, Millis, ObjectId, OperationId, UniqueName, VmId, VmRef};
+use berth_store::{Store, StoreError, Tx};
+use berth_types::{
+    Blake3, GiB, Millis, ObjectId, OperationId, ReservationId, UniqueName, VmId, VmRef,
+};
 use serde_json::{Value, json};
 
 use common::{Cut, Node, World, berthd, create, id, killed_everywhere, name};
@@ -286,6 +293,138 @@ fn a_delete_survives_a_crash_at_any_point() {
         },
     );
     assert!(kills > 3, "{kills}");
+}
+
+struct MoveJournal {
+    path: PathBuf,
+    node: NodeIdentity,
+    roster: Arc<Roster>,
+}
+
+impl MoveJournal {
+    // Each step must be possible from only the state that survived the last crash.
+    fn run<R: Send + 'static>(
+        &self,
+        apply: impl FnOnce(Moves<'_>, &mut Tx<'_>) -> Result<R, StoreError> + Send + 'static,
+    ) -> R {
+        let node = self.node.clone();
+        let roster = self.roster.clone();
+        let store = Store::open(&self.path).unwrap();
+        berthd(store.write(move |tx| {
+            let moves = Moves {
+                node: &node,
+                roster: &roster,
+            };
+            apply(moves, tx)
+        }))
+        .unwrap()
+    }
+}
+
+#[test]
+fn after_a_crash_only_a_cancelled_move_releases_its_own_host_block() {
+    let world = World::new();
+    let (vm, record, from, to, roster) = berthd(async {
+        let (node, fleet) = world.boot_in_fleet().await;
+        let vm = id(&node.create("web", json!({})).await);
+        node.power(vm, PowerVerb::Stop).await;
+        let record = node.vms.records().await.unwrap().pop().unwrap();
+        let to = NodeIdentity {
+            id: fleet.add_node("shed", 2),
+            name: name("shed"),
+            signer: Arc::new(key(2)),
+            transport_key: [2; 32],
+        };
+        (vm, record, node.deps.node, to, fleet.roster())
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let journal = |node: NodeIdentity| MoveJournal {
+        path: dir.path().join(node.name.as_str()),
+        node,
+        roster: roster.clone(),
+    };
+    let now = world.clock.now();
+    let source = journal(from);
+    let target = journal(to);
+    let plan = |operation| Move {
+        operation,
+        vm,
+        from: source.node.id,
+        to: target.node.id,
+        source: record.clone(),
+    };
+    let host = || FakeEffects::new(world.host.paths().clone()).unwrap();
+    let block = |operation| HostRequest::from(CoreRequest::BlockMove { vm, operation });
+    let release = |operation| HostRequest::from(CoreRequest::ReleaseMove { vm, operation });
+    let unit = |verb| HostRequest::from(CoreRequest::Unit { vm, verb });
+    let old = OperationId::new(now, [1; 10]);
+    let next = OperationId::new(now, [2; 10]);
+    let first = plan(old);
+    source.run(move |moves, tx| moves.begin(tx, first));
+    berthd(host().call(block(old))).unwrap();
+
+    // Even an unacknowledged block can persist on the host.
+    source.run(move |moves, tx| moves.cancel(tx, old));
+    let pending = || source.run(move |_, tx| pending_release(tx, vm)).unwrap();
+    let token = pending();
+    assert_eq!(token, old);
+    let refused = |request| {
+        assert_eq!(
+            berthd(host().call(request)).unwrap_err().kind,
+            RefusalKind::Busy
+        )
+    };
+    refused(release(next));
+    refused(unit(UnitVerb::Start));
+    berthd(host().call(release(token))).unwrap();
+
+    // A lost release reply must be safe to retry after both processes restart.
+    let token = pending();
+    berthd(host().call(release(token))).unwrap();
+    let signed = record.clone();
+    source.run(move |moves, tx| {
+        assert!(moves.may_start(tx, &signed).is_err());
+        released(tx, vm, token)?;
+        moves.may_start(tx, &signed)
+    });
+    {
+        let restarted = host();
+        let stop = UnitVerb::Stop {
+            graceful: Millis(0),
+        };
+        berthd(restarted.call(unit(UnitVerb::Start))).unwrap();
+        assert!(berthd(restarted.connect_ctl(vm)).is_ok());
+        berthd(restarted.call(unit(stop))).unwrap();
+    }
+
+    let second = plan(next);
+    let copy = second.clone();
+    source.run(move |moves, tx| moves.begin(tx, second));
+    berthd(host().call(block(next))).unwrap();
+    source.run(move |moves, tx| moves.blocked(tx, vm, next));
+    let reservation = ReservationId::new(now, [3; 10]);
+    let content = Blake3::of(b"verified disks and definition");
+    target.run(move |moves, tx| moves.reserve(tx, copy, reservation));
+    target.run(move |moves, tx| {
+        moves.verified(tx, next, reservation, content, Blake3::of(b"target spec"))
+    });
+    let (_, Phase::Verified(ready)) = target.run(move |_, tx| lookup(tx, next)).unwrap() else {
+        panic!("the target must retain its signed receipt")
+    };
+    source.run(move |moves, tx| moves.surrender(tx, next, content, ready, now));
+
+    source.run(move |moves, tx| {
+        assert!(matches!(
+            lookup(tx, next)?,
+            Some((_, Phase::Surrendered { .. }))
+        ));
+        assert!(matches!(moves.cancel(tx, next), Err(StoreError::Stale)));
+        assert_eq!(pending_release(tx, vm)?, None);
+        assert!(moves.may_start(tx, &record).is_err());
+        Ok(())
+    });
+    refused(release(old));
+    refused(unit(UnitVerb::Start));
 }
 
 #[test]
