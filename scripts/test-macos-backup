@@ -34,6 +34,18 @@ def register(env, sheet):
     require(not result.returncode, "test recovery key registration failed")
 
 
+def check_manifest(manifest, envelope, backup, backend):
+    require(manifest["backup"] == backup["id"] and manifest["vm"] == backup["vm"]
+            and manifest["node"] == backup["madeBy"] and manifest["series"]["id"] == envelope.parent.name,
+            "unexpected backup identity")
+    firmware, size = ("uefi.vz-efi", 128 << 10) if backend == "vz" else ("uefi.arm-virt-pflash", 64 << 20)
+    require(manifest["disks"] == {"root": {"size": 1 << 30}, firmware: {"size": size}}
+            and not manifest["leftOut"], "wrong disk or EFI layout")
+    expected = {"root.list", f"{firmware}.list", "vm.json.age"}
+    require(set(manifest["files"]) == expected, "unexpected signed backup file set")
+    print(f"Signed EFI layout {firmware} ({size} bytes)", flush=True)
+
+
 def without_worker(env, root, missing):
     path = root / ("berthd" if missing == "daemon" else "berth-vmm-proxy")
     shutil.copyfile(BIN / path.name, path)
@@ -203,6 +215,8 @@ def test(root, image, backend, missing, busybox=None, sha256=None):
                 and not backup["leftOut"] and backup["madeBy"] == backup["node"]
                 and backup["origin"] == "member" and backup["disks"] == {"root": 1 << 30}, backup)
         envelope, = vault.rglob("key.age")
+        signed = cli("backup", "open", vault, backup["id"], "--key", sheet)["manifest"]
+        check_manifest(signed, envelope, backup, backend)
         with owned_file(envelope) as fd:
             require(os.read(fd, 22).startswith(b"age-encryption.org/v1"), "missing encrypted envelope")
         print(f"Encrypted backup {backup['id']} for stopped {source}", flush=True)
