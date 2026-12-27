@@ -193,6 +193,7 @@ fn sites() -> (tempfile::TempDir, Site, Site, Move) {
         hand_overs: Vec::new(),
     };
     let plan = Move {
+        switch_backend: None,
         operation: operation(1),
         vm,
         from: home.id,
@@ -201,6 +202,31 @@ fn sites() -> (tempfile::TempDir, Site, Site, Move) {
     };
     let (home, attic) = (site(home), site(attic));
     (dir, home, attic, plan)
+}
+
+#[tokio::test]
+async fn a_portable_move_cannot_resume_with_a_different_backend() {
+    let (_dir, home, attic, strict) = sites();
+    let old = serde_json::to_value(&strict).unwrap();
+    assert!(old.get("switch_backend").is_none());
+    assert_eq!(serde_json::from_value::<Move>(old).unwrap(), strict);
+    let mut plan = strict.clone();
+    plan.switch_backend = Some(berth_api::SwitchBackend {
+        to: "vz".parse().unwrap(),
+        reset_efi: false,
+    });
+    assert!(home.begin(&plan).await.is_err());
+    assert!(attic.reserve(&plan, id(2)).await.is_err());
+    plan.switch_backend.as_mut().unwrap().reset_efi = true;
+    for _ in 0..2 {
+        home.begin(&plan).await.unwrap();
+        attic.reserve(&plan, id(2)).await.unwrap();
+    }
+    assert!(home.begin(&strict).await.is_err());
+    assert!(attic.reserve(&strict, id(2)).await.is_err());
+    plan.switch_backend.as_mut().unwrap().to = "qemu".parse().unwrap();
+    assert!(home.begin(&plan).await.is_err());
+    assert!(attic.reserve(&plan, id(2)).await.is_err());
 }
 
 #[tokio::test]
@@ -356,6 +382,7 @@ async fn returning_to_a_previous_owner_does_not_reactivate_an_earlier_copy() {
     let step = home.give(op, &ready, NOW).await.unwrap();
     let receipt = attic.activate(op, &step).await.unwrap().unwrap();
     let mut back = Move {
+        switch_backend: None,
         operation: operation(2),
         vm,
         from: plan.to,

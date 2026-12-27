@@ -30,6 +30,9 @@ pub struct Volumes {
     pub vm: VmId,
     pub disks: BTreeMap<Name, (VolumeId, GiB)>,
     pub nvram: VolumeId,
+    /// Only a caller-approved firmware reset omits the source EFI volume.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fresh_efi_for: Option<berth_caps::BackendId>,
 }
 
 fn invalid(reason: impl Into<String>) -> io::Error {
@@ -48,9 +51,20 @@ fn problem(error: io::Error) -> Problem {
 }
 
 impl Volumes {
+    fn count(&self) -> u32 {
+        self.disks.len() as u32 + u32::from(self.fresh_efi_for.is_none())
+    }
+
     fn layout(&self) -> io::Result<Blake3> {
         let mut ids = BTreeSet::from([self.nvram]);
-        let mut layout = format!("berth/move/1/{}/", self.vm).into_bytes();
+        let mut layout = match &self.fresh_efi_for {
+            Some(_) if self.disks.is_empty() => {
+                return Err(invalid("a fresh EFI store needs a boot disk"));
+            }
+            Some(target) => format!("berth/move/2/{}/fresh-efi/{target}/", self.vm),
+            None => format!("berth/move/1/{}/", self.vm),
+        }
+        .into_bytes();
         for (name, (id, size)) in &self.disks {
             if !ids.insert(*id) {
                 return Err(invalid("the same volume was named twice"));
@@ -62,7 +76,6 @@ impl Volumes {
             layout.push(0);
             layout.extend(size.0.to_be_bytes());
         }
-        // The firmware always follows the named disks, even on VMs without disks.
         Ok(Blake3::of(&layout))
     }
 
@@ -92,7 +105,9 @@ impl Archive {
         let ids = volumes.disks.values().map(|(id, _)| *id);
         let job = ArchiveJob {
             kind,
-            volumes: ids.chain([volumes.nvram]).collect(),
+            volumes: ids
+                .chain(volumes.fresh_efi_for.is_none().then_some(volumes.nvram))
+                .collect(),
         };
         let request = CoreRequest::Archive { vm, job };
         let reply = host
@@ -158,7 +173,7 @@ async fn export(
     let mut archive = Archive::open(host, volumes, ArchiveKind::Read).await?;
     output.write_all(digest.as_bytes()).await?;
     let mut next = archive.next().await?;
-    for number in 0..=volumes.disks.len() as u32 {
+    for number in 0..volumes.count() {
         let (FromArchive::Disk { disk, size }, body) = next else {
             return Err(invalid("missing disk"));
         };
@@ -213,7 +228,7 @@ async fn import(
     }
     let mut archive = Archive::open(host, volumes, ArchiveKind::Write).await?;
     let mut buffer = vec![0; wire::BLOCK as usize];
-    for disk in 0..=volumes.disks.len() as u32 {
+    for disk in 0..volumes.count() {
         let size = input.read_u64().await?;
         volumes.check_size(disk, size)?;
         archive.tell(&ToArchive::BeginDisk { size }, &[]).await?;

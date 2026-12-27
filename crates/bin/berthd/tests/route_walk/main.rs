@@ -476,6 +476,26 @@ async fn a_move_even_on_paper_needs_rights_to_the_source_and_to_the_destination(
         .await;
     assert_eq!(code(&invalid.body), Some(ProblemCode::Invalid));
 
+    let mut switch = serde_json::json!({"to":world.attic,"switchBackend":{"to":"vz"}});
+    for cancel in [true, false] {
+        switch["cancel"] = cancel.into();
+        let reply = world
+            .ask(Caller::Admin, spec, request("POST", &path, &switch))
+            .await;
+        assert_eq!(code(&reply.body), Some(ProblemCode::Invalid));
+    }
+    switch["dryRun"] = true.into();
+    let denied = world
+        .ask(Caller::Keyless, spec, request("POST", &path, &switch))
+        .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN, "{}", denied.body);
+    assert!(
+        denied.body["detail"]
+            .as_str()
+            .unwrap()
+            .contains(Privilege::VmCredentials.key())
+    );
+
     for missing in [
         Privilege::VmPower,
         Privilege::VmCreate,

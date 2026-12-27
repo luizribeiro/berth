@@ -14,7 +14,7 @@ use berth_privd_proto::{
     ActiveState, ArchiveKind, CoreRequest, ExitRecord, HostRefusal, HostReply, HostRequest,
     HostResult, StopStep, UnitVerb,
 };
-use berth_types::{Incarnation, MiB, Millis, UnixMillis, VmId};
+use berth_types::{Arch, Incarnation, MiB, Millis, UnixMillis, VmId};
 use tokio::{net::UnixStream, sync::mpsc};
 use zeroize::Zeroizing;
 
@@ -28,6 +28,7 @@ const MEMORY: MiB = MiB(64 * 1024);
 /// Real files and pretended units: everything but the VMs themselves behaves as in user mode. For
 /// tests and `--backend fake`.
 pub struct FakeEffects {
+    arch: Option<Arch>,
     local: Local<MemoryUnits>,
     state: Mutex<State>,
     proxies: mpsc::UnboundedSender<(VmId, UnixStream)>,
@@ -67,6 +68,7 @@ impl FakeEffects {
         let bundle = Bundle::placeholder(&paths.daemon())?;
         let (proxies, accepted) = mpsc::unbounded_channel();
         Ok(Self {
+            arch: None,
             local: Local::new(Executor::new(paths, bundle, MemoryUnits::default())),
             state: Mutex::default(),
             proxies,
@@ -79,6 +81,12 @@ impl FakeEffects {
     #[must_use]
     pub fn with_clock(mut self, clock: impl Fn() -> UnixMillis + Send + Sync + 'static) -> Self {
         self.clock = Box::new(clock);
+        self
+    }
+
+    #[must_use]
+    pub fn with_arch(mut self, arch: Arch) -> Self {
+        self.arch = Some(arch);
         self
     }
 
@@ -235,6 +243,7 @@ impl HostEffects for FakeEffects {
         let HostRequest::Core(CoreRequest::Unit { vm, verb }) = request else {
             let mut reply = self.local.call(request).await?;
             if let HostReply::Facts(facts) = &mut reply {
+                facts.arch = self.arch.unwrap_or(facts.arch);
                 facts.cpu_threads = CPU_THREADS;
                 facts.memory = MEMORY;
             }

@@ -117,6 +117,7 @@ const CLONE_USES: &[Privilege] = &[
 ];
 
 const MOVE_USES: &[Privilege] = &[
+    Privilege::VmCredentials,
     Privilege::VmPower,
     Privilege::VmCreate,
     Privilege::NodeTarget,

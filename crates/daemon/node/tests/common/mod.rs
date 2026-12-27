@@ -97,7 +97,6 @@ impl Clock for TestClock {
 
 /// A host on which berthd can be cut off in the middle of a call.
 pub struct TestHost {
-    arm64: AtomicBool,
     pub fail_after_publish: AtomicBool,
     pub fake: FakeEffects,
     cut: Mutex<Option<Cut>>,
@@ -335,9 +334,6 @@ impl HostEffects for TestHost {
             ));
         }
         if let HostReply::Facts(facts) = &mut reply {
-            if self.arm64.load(Ordering::Relaxed) {
-                facts.arch = Arch::Aarch64;
-            }
             facts.runtime = self.update.lock().unwrap().unwrap_or(facts.runtime);
             facts.guest_agent = self.guest_agent.lock().unwrap().clone();
             for cap in self.lacks.lock().unwrap().iter() {
@@ -430,12 +426,14 @@ pub fn report(login: &str) -> GuestReport {
 
 impl World {
     pub fn arm64() -> Self {
-        let world = Self::new();
-        world.host.arm64.store(true, Ordering::Relaxed);
-        world
+        Self::with_arch(Arch::Aarch64)
     }
 
     pub fn new() -> Self {
+        Self::with_arch(Arch::X86_64)
+    }
+
+    fn with_arch(arch: Arch) -> Self {
         let root = tempfile::Builder::new()
             .prefix("berth-test-")
             .tempdir_in("/tmp")
@@ -446,9 +444,11 @@ impl World {
         let clock = Arc::<TestClock>::default();
         let of_host = clock.clone();
         let host = Arc::new(TestHost {
-            arm64: AtomicBool::new(false),
             fail_after_publish: AtomicBool::new(false),
-            fake: (FakeEffects::new(paths).unwrap()).with_clock(move || of_host.now()),
+            fake: FakeEffects::new(paths)
+                .unwrap()
+                .with_arch(arch)
+                .with_clock(move || of_host.now()),
             cut: Mutex::default(),
             hangs: Notify::new(),
             holds: Mutex::default(),

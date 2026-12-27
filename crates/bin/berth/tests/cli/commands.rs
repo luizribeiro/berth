@@ -345,8 +345,47 @@ async fn a_move_has_one_destination_and_one_action() {
             json!({ "to": "cellar", "dryRun": dry_run, "cancel": !dry_run })
         );
     }
+    for (flag, reset) in [("--dry-run", false), ("--reset-efi", true)] {
+        node.ok(&[&args[..], &["--backend", "vz", flag]].concat())
+            .await;
+        let sent = node.last("vm.move");
+        assert_eq!(
+            sent.json(),
+            json!({
+                "to":"cellar", "cancel":false, "dryRun": !reset,
+                "switchBackend":{"to":"vz","resetEfi":reset}
+            })
+        );
+    }
+    for invalid in [
+        vec!["--backend", "qemu"],
+        vec!["--reset-efi"],
+        vec!["--cancel", "--backend", "vz"],
+        vec!["--dry-run", "--backend", "vz", "--reset-efi"],
+    ] {
+        node.fails(&[&args[..], &invalid[..]].concat(), 2).await;
+    }
     node.fails(&[&args[..], &["--dry-run", "--cancel"]].concat(), 2)
         .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_destination_is_not_a_positive_compatibility_result() {
+    let node = Node::start(|_| {
+        ok(&json!({
+            "vm": VM, "from": NODE, "to": NODE, "complete": false,
+            "unavailable": true, "blockers": [],
+        }))
+    });
+    let output = node
+        .berth(&["vm", "move", "web", "--to", "cellar", "--dry-run"])
+        .await;
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("unknown")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

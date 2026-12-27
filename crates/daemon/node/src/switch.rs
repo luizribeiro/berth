@@ -20,6 +20,34 @@ fn conflict(detail: &str) -> Problem {
     Problem::new(ProblemCode::Conflict, detail)
 }
 
+pub fn portable_efi(spec: &berth_spec::CompleteSpec) -> Result<(), Problem> {
+    if !spec.portable_arm64() || spec.firmware.kind != FirmwareKind::Uefi {
+        return Err(unprocessable(
+            "placement.profile",
+            code::CONFLICT,
+            "only VMs created with the arm64-linux-v1 profile and EFI can switch backends",
+        ));
+    }
+    if spec.disks.is_empty() {
+        return Err(conflict("a VM needs a boot disk to switch backends"));
+    }
+    Ok(())
+}
+
+pub fn retarget(next: &mut crate::records::Definition, to: BackendId) -> Result<(), Problem> {
+    let generation = next
+        .generation
+        .0
+        .checked_add(1)
+        .ok_or_else(|| conflict("the VM generation is exhausted"))?;
+    let placement = next.spec.placement_mut();
+    placement.require.backend = Some(to);
+    placement.prefer.backend = None;
+    next.abi = None;
+    next.generation = Generation(generation);
+    Ok(())
+}
+
 impl Node {
     pub async fn switch_backend(
         self: &Arc<Self>,
@@ -62,13 +90,7 @@ impl Node {
                 "disable autostart so the host cannot start the VM during the switch",
             ));
         }
-        if !old.spec().portable_arm64() || old.spec().firmware.kind != FirmwareKind::Uefi {
-            return Err(unprocessable(
-                "placement.profile",
-                code::CONFLICT,
-                "only VMs created with the arm64-linux-v1 profile and EFI can switch backends",
-            ));
-        }
+        portable_efi(old.spec())?;
         if old.running.is_some()
             || !old.definition.applied
             || old.definition.unchecked.is_some()
@@ -112,14 +134,10 @@ impl Node {
         let mut row = old.clone();
         let launch = row.next_launch();
         let next = &mut row.definition;
-        let placement = next.spec.placement_mut();
-        placement.require.backend = Some(switch.to);
-        placement.prefer.backend = None;
-        next.abi = None;
+        retarget(next, switch.to)?;
         next.nvram = self.new_volume();
         next.nvram_from = None;
         next.launch = launch;
-        next.generation = Generation(old.definition.generation.0 + 1);
         next.runtime = self.platform.runtime;
         next.applied = false;
         next.abi = Some(self.check_hardware(vm, &row.name, next, None)?);

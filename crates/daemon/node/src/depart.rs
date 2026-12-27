@@ -154,9 +154,18 @@ fn require_locked(row: &VmRow, plan: &Move) -> Result<(), StoreError> {
 
 #[async_trait]
 impl Source for Handle {
-    async fn inspect(&self, permit: &Permit, to: NodeId, seen: &str) -> Result<Outgoing, Problem> {
+    async fn inspect(
+        &self,
+        permit: &Permit,
+        to: NodeId,
+        seen: &str,
+        switch_backend: Option<berth_api::SwitchBackend>,
+    ) -> Result<Outgoing, Problem> {
         permit.require("vm.move")?;
         permit.require_also(Privilege::VmPower)?;
+        if switch_backend.is_some() {
+            permit.require_also(Privilege::VmCredentials)?;
+        }
         let vm = permit.vm_id()?;
         let expected = version(seen)?;
         let fleet = self.deps.late.fleet()?;
@@ -172,7 +181,13 @@ impl Source for Handle {
                 let row = stored.record;
                 let roster = fleet.roster();
                 let mut blockers = restrictions(tx, &row, &roster, &local)?;
+                if switch_backend.is_some()
+                    && let Err(problem) = super::switch::portable_efi(row.spec())
+                {
+                    blockers.push(problem.detail);
+                }
                 let mut plan = Move {
+                    switch_backend,
                     operation: OperationId::new(local.deps.clock.now(), rand::random()),
                     vm,
                     from: local.deps.node.id,
@@ -181,9 +196,12 @@ impl Source for Handle {
                 };
                 if let Some((saved, Phase::Blocked | Phase::Intent)) = moving::current(tx, vm)? {
                     require_locked(&row, &saved)?;
-                    if saved.to != to || saved.source != plan.source {
+                    if saved.to != to
+                        || saved.source != plan.source
+                        || saved.switch_backend != plan.switch_backend
+                    {
                         return Err(conflict(
-                            "resume or cancel the pending move to its original destination",
+                            "resume or cancel the pending move to its original destination and backend",
                         )
                         .into());
                     }
@@ -210,6 +228,7 @@ impl Source for Handle {
                     vm,
                     disks,
                     nvram: row.definition.nvram,
+                    fresh_efi_for: plan.switch_backend.as_ref().map(|switch| switch.to.clone()),
                 };
                 Ok(Outgoing {
                     plan,
@@ -238,6 +257,9 @@ impl Source for Handle {
             }
             if let Some(reason) = restrictions(tx, &row, moves.roster, &local)?.first() {
                 return Err(conflict(reason).into());
+            }
+            if plan.switch_backend.is_some() {
+                super::switch::portable_efi(row.spec())?;
             }
             moves.begin(tx, plan.clone())?;
             if row.lock.is_some() {

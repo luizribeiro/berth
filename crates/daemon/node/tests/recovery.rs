@@ -348,6 +348,7 @@ fn after_a_crash_only_a_cancelled_move_releases_its_own_host_block() {
     let source = journal(from);
     let target = journal(to);
     let plan = |operation| Move {
+        switch_backend: None,
         operation,
         vm,
         from: source.node.id,
@@ -1440,6 +1441,50 @@ async fn switch_request(node: &Node, vm: VmId) -> (berth_auth::Permit, PatchVm, 
         ..WriteOptions::default()
     };
     (permit, patch, options)
+}
+
+#[tokio::test]
+async fn a_portable_move_omits_the_efi_store_only_with_credential_access() {
+    use berth_auth::{Privilege, Signer as _};
+    let world = World::arm64();
+    let node = world.boot().await;
+    let vm = portable(&node).await;
+    let before = node.definition(vm).await;
+    let seen = node.vm(vm).await.metadata.resource_version;
+    let target = berth_types::NodeId::from_digest(&key(7).public().digest());
+    let source = node.vms.source().unwrap();
+    let permit = node.on_with("vm.move", vm, &[Privilege::VmPower]).await;
+    let switch = Some(berth_api::SwitchBackend {
+        to: "fake".parse().unwrap(),
+        reset_efi: true,
+    });
+    assert!(
+        source
+            .inspect(&permit, target, &seen, switch.clone())
+            .await
+            .is_err()
+    );
+    let strict = source.inspect(&permit, target, &seen, None).await.unwrap();
+    assert!(strict.volumes.fresh_efi_for.is_none());
+    let permit = node
+        .on_with(
+            "vm.move",
+            vm,
+            &[Privilege::VmPower, Privilege::VmCredentials],
+        )
+        .await;
+    let outgoing = source
+        .inspect(&permit, target, &seen, switch.clone())
+        .await
+        .unwrap();
+    assert!(outgoing.blockers.is_empty(), "{:?}", outgoing.blockers);
+    assert_eq!(
+        outgoing.volumes.fresh_efi_for.as_ref().unwrap().as_str(),
+        "fake"
+    );
+    assert_eq!(outgoing.plan.switch_backend, switch);
+    assert_eq!(outgoing.volumes.disks, strict.volumes.disks);
+    assert_eq!(node.definition(vm).await, before);
 }
 
 #[tokio::test]

@@ -54,7 +54,12 @@ impl Site {
         Self {
             _home: home,
             host,
-            volumes: Volumes { vm, disks, nvram },
+            volumes: Volumes {
+                vm,
+                disks,
+                nvram,
+                fresh_efi_for: None,
+            },
         }
     }
 
@@ -150,4 +155,26 @@ async fn another_layout_or_firmware_cannot_receive_the_vm() {
         .unwrap_err();
     assert_eq!(error.code, ProblemCode::Conflict);
     assert!(error.detail.contains("512 bytes"), "{error:?}");
+}
+
+#[tokio::test]
+async fn an_interrupted_portable_copy_never_imports_the_sources_efi_variables() {
+    let mut source = Site::new(2).await;
+    let mut target = Site::new(4).await;
+    source.volumes.fresh_efi_for = Some("vz".parse().unwrap());
+    source.firmware().write_all_at(&[87], 0).unwrap();
+    target.firmware().write_all_at(&[93], 0).unwrap();
+    source.disk().write_all_at(&[42], 0).unwrap();
+    let (bytes, digest) = source.send().await;
+    assert!(target.receive(&bytes).await.is_err());
+    target.volumes.fresh_efi_for = Some("qemu".parse().unwrap());
+    assert!(target.receive(&bytes).await.is_err());
+    target.volumes.fresh_efi_for = source.volumes.fresh_efi_for.clone();
+    assert!(target.receive(&bytes[..bytes.len() - 1]).await.is_err());
+    target.disk().write_all_at(&[58], 1 << 26).unwrap();
+    assert_eq!(target.receive(&bytes).await.unwrap(), digest);
+    assert_eq!(mark(&target.disk(), 0), 42);
+    assert_eq!(mark(&target.disk(), 1 << 26), 0);
+    assert_eq!(mark(&target.firmware(), 0), 93);
+    assert_eq!(mark(&source.firmware(), 0), 87);
 }

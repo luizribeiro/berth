@@ -21,6 +21,8 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Move {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch_backend: Option<berth_api::SwitchBackend>,
     pub operation: OperationId,
     pub vm: VmId,
     pub from: NodeId,
@@ -243,6 +245,15 @@ impl Journal {
 impl Move {
     fn check(&self, roster: &Roster) -> Result<VmRecord> {
         let record = own_record(roster, &self.source)?;
+        if self
+            .switch_backend
+            .as_ref()
+            .is_some_and(|switch| !switch.reset_efi)
+        {
+            return Err(conflict(
+                "switching backends requires confirmation to replace the EFI variables",
+            ));
+        }
         if (record.vm, record.node) != (self.vm, self.from)
             || self.from == self.to
             || roster.node(&self.to).is_none()

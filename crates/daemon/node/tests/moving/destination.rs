@@ -9,7 +9,7 @@ use berth_service::{
     testing::{TestFleet, key},
 };
 use berth_store::Store;
-use berth_types::{Epoch, Millis, NodeId, VmId};
+use berth_types::{Arch, Epoch, Millis, NodeId, VmId};
 
 use super::*;
 
@@ -46,11 +46,15 @@ async fn boot(dir: &Path) -> Site {
     with_source(dir, berth_types::Arch::X86_64).await
 }
 
-async fn with_source(dir: &Path, arch: berth_types::Arch) -> Site {
+async fn with_source(dir: &Path, arch: Arch) -> Site {
+    sites(dir, arch, Arch::X86_64).await
+}
+
+async fn sites(dir: &Path, arch: Arch, target: Arch) -> Site {
     let home = dir.to_str().unwrap().to_owned();
     let env = ["HOME", "XDG_RUNTIME_DIR"].map(|key| (key.to_owned(), home.clone()));
     let paths = Paths::new(HostMode::User, None, &BTreeMap::from(env)).unwrap();
-    let host = Arc::new(FakeEffects::new(paths).unwrap());
+    let host = Arc::new(FakeEffects::new(paths).unwrap().with_arch(target));
     let store = Store::open(&dir.join("incoming.db")).unwrap();
     let deps = Deps {
         store: store.clone(),
@@ -61,7 +65,7 @@ async fn with_source(dir: &Path, arch: berth_types::Arch) -> Site {
         late: Late::default(),
         backends: vec![Backend::Fake],
     };
-    let fleet = TestFleet::new(&deps);
+    let fleet = TestFleet::with_node_arch(deps.node.clone(), deps.clock.clone(), target);
     fleet.add_node_with_arch("away", 2, arch);
     fleet.add_node("third", 3);
     let roster = fleet.roster();
@@ -119,6 +123,7 @@ impl Site {
         };
         row.signed = Signed::sign(&source, &key(2)).unwrap();
         let plan = Move {
+            switch_backend: None,
             operation: OperationId::new(NOW, [1; 10]),
             vm: row.id,
             from: from.id,
@@ -269,6 +274,7 @@ async fn a_staged_vm_survives_restarts_and_only_the_exact_handoff_publishes_it()
     let next = OperationId::new(NOW, [4; 10]);
     let roster = site.roster.clone();
     let onward = Move {
+        switch_backend: None,
         operation: next,
         vm,
         from: roster.home(),
@@ -460,4 +466,106 @@ async fn an_implicit_cpu_and_the_backend_pin_block_incompatible_moves() {
         request,
         berth_privd_proto::HostRequest::Core(CoreRequest::AllocateUid { .. })
     )));
+}
+
+#[tokio::test]
+async fn portable_arrival_requires_the_exact_target_and_keeps_its_efi_store_on_resume() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let site = sites(dir.path(), Arch::Aarch64, Arch::Aarch64).await;
+    let (mut plan, mut row) = site.plan();
+    let to = "fake".parse().unwrap();
+    plan.switch_backend = Some(berth_api::SwitchBackend {
+        to,
+        reset_efi: false,
+    });
+    let destination = site.destination();
+    assert!(
+        !destination
+            .check(plan.clone(), portable(&row).unwrap())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let spec = serde_json::json!({
+        "placement":{"profile":"arm64-linux-v1","require":{"backend":"vz"}},
+        "disks":{"data":{"size":1,"source":"blank"}},
+        "runStrategy":"manual"
+    });
+    let spec = CompleteSpec::built_in(serde_json::from_value(spec).unwrap());
+    row.definition.identity = mint(None, &spec, &mut rand::rng());
+    row.definition.has = Granted {
+        caps: spec.needs().caps.into_keys().collect(),
+        ..Granted::default()
+    };
+    row.definition.abi.as_mut().unwrap().backend = "vz".into();
+    row.definition.seed = None;
+    row.definition.origins.clear();
+    row.definition.spec = spec;
+    let mut source = plan.source.peek_unverified().unwrap();
+    source.spec_hash = recorded_hash(&row.digest_key, row.spec());
+    plan.source = Signed::sign(&source, &key(2)).unwrap();
+    let value = portable(&row).unwrap();
+    let reasons = destination
+        .check(plan.clone(), value.clone())
+        .await
+        .unwrap();
+    assert!(reasons.is_empty(), "{reasons:?}");
+    assert!(
+        destination
+            .reserve(plan.clone(), value.clone())
+            .await
+            .is_err()
+    );
+    let mut strict = plan.clone();
+    strict.switch_backend = None;
+    assert!(
+        destination
+            .reserve(strict.clone(), value.clone())
+            .await
+            .is_err()
+    );
+    plan.switch_backend.as_mut().unwrap().reset_efi = true;
+    let mut unknown = value.clone();
+    unknown["has"]
+        .as_array_mut()
+        .unwrap()
+        .push("identity.future".into());
+    assert!(destination.reserve(plan.clone(), unknown).await.is_err());
+    let staged = destination
+        .reserve(plan.clone(), value.clone())
+        .await
+        .unwrap();
+    assert_ne!(staged.volumes.nvram, row.definition.nvram);
+    assert_eq!(
+        staged.volumes.fresh_efi_for.as_ref().unwrap().as_str(),
+        "fake"
+    );
+    drop(site);
+    let site = sites(dir.path(), Arch::Aarch64, Arch::Aarch64).await;
+    let destination = site.destination();
+    assert!(destination.reserve(strict, value.clone()).await.is_err());
+    let resumed = destination
+        .reserve(plan.clone(), value.clone())
+        .await
+        .unwrap();
+    assert_eq!(staged.volumes, resumed.volumes);
+    let ready = destination
+        .verified(plan.operation, Blake3::of(b"copy"))
+        .await
+        .unwrap();
+    let retry = destination.reserve(plan.clone(), value).await.unwrap();
+    assert_eq!(retry.ready, Some(ready));
+    let saved = site
+        .store
+        .read(move |tx| Incoming::load(tx, &plan))
+        .await
+        .unwrap()
+        .row;
+    assert_eq!(saved.definition.identity, row.definition.identity);
+    assert_eq!(saved.definition.has, row.definition.has);
+    assert_eq!(saved.definition.abi.unwrap().backend, "fake");
+    assert_eq!(saved.chain, source.chain);
+    assert_eq!(saved.project, source.project);
+    assert_eq!(saved.desired_power, DesiredPower::Stopped);
+    assert!(site.vms.records().await.unwrap().is_empty());
 }
