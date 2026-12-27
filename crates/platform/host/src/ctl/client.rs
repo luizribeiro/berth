@@ -270,6 +270,9 @@ impl CtlClient {
 
 fn random() -> io::Result<u64> {
     let mut bytes = [0; 8];
+    #[cfg(target_os = "macos")]
+    io::Read::read_exact(&mut std::fs::File::open("/dev/urandom")?, &mut bytes)?;
+    #[cfg(not(target_os = "macos"))]
     rustix::rand::getrandom(&mut bytes, rustix::rand::GetRandomFlags::empty())?;
     Ok(u64::from_ne_bytes(bytes))
 }

@@ -20,8 +20,7 @@ use berth_vmm_proto::{
 };
 use proptest::{collection::vec, prelude::*, test_runner::TestRunner};
 use rustix::net::{
-    SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg,
-    sockopt::{set_socket_linger, set_socket_oobinline},
+    SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg, sockopt::set_socket_linger,
 };
 use tempfile::TempDir;
 use tokio::{
@@ -367,10 +366,14 @@ async fn too_many_commands_are_refused() {
         let client = client.clone();
         commands.spawn(async move { client.command(VmmCommand::Probe, COMMAND).await });
     }
+    // A Darwin socket can fill before all requests are pending.
+    let mut ids = Vec::new();
+    for _ in 0..MAX_PENDING {
+        ids.push(proxy.command().await.0);
+    }
     let refused = commands.join_next().await.unwrap().unwrap().unwrap_err();
     assert!(matches!(refused.kind, ErrorKind::ResourceExhausted(_)));
-    for _ in 0..MAX_PENDING {
-        let (id, _) = proxy.command().await;
+    for id in ids {
         proxy.ack(id).await;
     }
     while let Some(result) = commands.join_next().await {
@@ -506,6 +509,7 @@ async fn no_descriptor_stalls_the_runtime() {
 
 /// A read leaves out an urgent byte, and the kernel closes what came with it in the thread that reads.
 /// The proxy cannot bring that about, whatever it does to its own end.
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn an_urgent_byte_does_not_stall_the_runtime() {
     let start = Instant::now();
@@ -514,7 +518,7 @@ async fn an_urgent_byte_does_not_stall_the_runtime() {
     let open = client.open_stream(StreamKind::Connect { port: 1 });
     let (stream, ours) = tokio::join!(open, stage.open(&mut proxy));
     let mut stream = stream.unwrap();
-    set_socket_oobinline(&ours, false).unwrap();
+    rustix::net::sockopt::set_socket_oobinline(&ours, false).unwrap();
     let (socket, _peer) = lingering();
     send_fds_with(&ours, &[socket.as_fd()], SendFlags::OOB).unwrap();
     drop(socket);
@@ -524,7 +528,13 @@ async fn an_urgent_byte_does_not_stall_the_runtime() {
 }
 
 fn open_files() -> usize {
-    std::fs::read_dir("/proc/self/fd").unwrap().count()
+    std::fs::read_dir(if cfg!(target_os = "macos") {
+        "/dev/fd"
+    } else {
+        "/proc/self/fd"
+    })
+    .unwrap()
+    .count()
 }
 
 /// Sends as many descriptors as fit, the first of which takes long to close. Returns what must stay
@@ -539,7 +549,13 @@ fn flood(to: impl AsFd) -> TcpStream {
 #[tokio::test]
 async fn a_proxy_is_left_alone_while_its_descriptors_close() {
     let stage = Stage::new().await;
-    let (_client, _events, mut proxy) = stage.connect().await;
+    let closer = Closer::default();
+    #[cfg(target_os = "macos")]
+    let _held = closer.stall();
+    let connect =
+        CtlClient::connect_with(stage.host.clone(), stage.vm, ClientRole::Controller, closer);
+    let (connected, mut proxy) = tokio::join!(connect, stage.serve());
+    let (_client, _events) = connected.unwrap();
     let _peer = flood(&proxy.raw);
     proxy.dropped().await;
     let again = timeout(Duration::from_secs(1), stage.host.accept_ctl()).await;
@@ -551,7 +567,16 @@ fn a_new_client_of_a_vm_waits_for_what_the_last_one_left() {
     let vm = |number| VmId::new(UnixMillis(1), [number; 10]);
     let closers = Closers::default();
     let (socket, _peer) = lingering();
-    closers.of(vm(1)).close(socket.into());
+    #[cfg(target_os = "macos")]
+    let (closer, _held) = {
+        let closer = closers.of(vm(1));
+        let held = closer.stall();
+        (closer, held)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let closer = closers.of(vm(1));
+    closer.close(socket.into());
+    drop(closer);
     let file = || tempfile::tempfile().unwrap().into();
     (0..32).for_each(|_| closers.of(vm(1)).close(file()));
     assert!(closers.of(vm(1)).is_full());
@@ -561,6 +586,8 @@ fn a_new_client_of_a_vm_waits_for_what_the_last_one_left() {
 #[tokio::test]
 async fn the_streams_of_a_vm_are_limited_together() {
     let closer = Closer::default();
+    #[cfg(target_os = "macos")]
+    let _held = closer.stall();
     let before = open_files();
     let mut kept = Vec::new();
     for number in 0..3 {
@@ -839,7 +866,7 @@ fn no_bytes_break_the_client() {
         let _ = proxy.writer.write_frame(&bytes).await;
         if fds > 0 {
             let fds = vec![proxy.raw.as_fd(); fds];
-            let _ = send_fds_with(&proxy.raw, &fds, SendFlags::NOSIGNAL);
+            let _ = send_fds_with(&proxy.raw, &fds, SendFlags::empty());
         }
         drop(proxy);
         // A driver that panicked would end the events without this.

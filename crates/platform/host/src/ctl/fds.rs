@@ -45,6 +45,15 @@ struct Queue {
 }
 
 impl Closer {
+    // Darwin can finish a lingering close immediately, even when the peer never reads.
+    #[cfg(all(test, target_os = "macos"))]
+    pub(super) fn stall(&self) -> mpsc::UnboundedReceiver<OwnedFd> {
+        let (fds, receiver) = mpsc::unbounded_channel();
+        let waiting = watch::Sender::new(0);
+        self.0.set(Queue { fds, waiting }).expect("a fresh closer");
+        receiver
+    }
+
     /// Whether too much waits to read anything more.
     pub(super) fn is_full(&self) -> bool {
         let queue = self.0.get();
@@ -143,17 +152,24 @@ impl Socket {
     pub fn receive(&self, buffer: &mut [u8]) -> io::Result<usize> {
         let mut space = [MaybeUninit::uninit(); cmsg_space!(ScmRights(MOST))];
         let mut control = RecvAncillaryBuffer::new(&mut space);
+        let flags = RecvFlags::DONTWAIT;
+        #[cfg(not(target_os = "macos"))]
+        let flags = flags | RecvFlags::CMSG_CLOEXEC;
         let message = recvmsg(
             self.stream()?,
             &mut [IoSliceMut::new(buffer)],
             &mut control,
-            RecvFlags::CMSG_CLOEXEC | RecvFlags::DONTWAIT,
+            flags,
         )?;
         let mut is_clean = true;
         for part in control.drain() {
             is_clean = false;
             if let RecvAncillaryMessage::ScmRights(fds) = part {
-                fds.for_each(|fd| self.closer.close(fd));
+                fds.for_each(|fd| {
+                    #[cfg(target_os = "macos")]
+                    let _ = rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::CLOEXEC);
+                    self.closer.close(fd);
+                });
             }
         }
         match is_clean {

@@ -97,7 +97,9 @@ impl FrameWriter {
         let mut rest = frame;
         while !rest.is_empty() {
             let stream = self.socket.stream()?;
-            let flags = SendFlags::NOSIGNAL | SendFlags::DONTWAIT;
+            let flags = SendFlags::DONTWAIT;
+            #[cfg(not(target_os = "macos"))]
+            let flags = flags | SendFlags::NOSIGNAL;
             let sent = stream
                 .async_io(Interest::WRITABLE, || Ok(send(stream, rest, flags)?))
                 .await?;
