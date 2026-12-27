@@ -356,6 +356,8 @@ pub fn exec(paths: &Paths, vm: VmId, mut args: impl Iterator<Item = String>) -> 
         paths.mode() == HostMode::User,
         "HVF requires a user instance"
     );
+    let _lock = lock_for_start(paths, &vm)?;
+    check_not_held_down(paths, &vm)?;
     let incarnation: Incarnation = args.next().context("missing HVF incarnation")?.parse()?;
     let start = read_start(paths, &vm)?.context("no HVF start record")?;
     ensure!(start.incarnation == incarnation, "stale HVF incarnation");
