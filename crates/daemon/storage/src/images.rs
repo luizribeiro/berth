@@ -365,6 +365,9 @@ impl Storage {
         options: WriteOptions,
     ) -> Result<Applied<Image>, Problem> {
         let name = permit.image_name()?.clone();
+        if !options.release {
+            self.inspector.check_available()?;
+        }
         // Until the name is on record, nobody would know that it needs the content.
         let _turn = self.contents.take(put.spec.sha256).await;
         let current = self.image_row(&name).await?;
@@ -477,6 +480,7 @@ impl Storage {
         options: WriteOptions,
     ) -> Result<Image, Problem> {
         let name = permit.image_name()?.clone();
+        self.inspector.check_available()?;
         // Before the content arrives, because that may take long.
         objects::check(self.image_row(&name).await?.as_ref(), &options)?;
         let pool = self.known_pool(&import.storage).await?;
@@ -645,6 +649,7 @@ impl Storage {
         storage: &Name,
         sources: &[ImageSource],
     ) -> Result<ImageFacts, Problem> {
+        self.inspector.check_available()?;
         let name = match image {
             ImageRef::Name(name) => {
                 let row = self.image_row(name).await?;

@@ -109,6 +109,10 @@ fn inspect(image: &File, format: ImageFormat) -> io::Result<Report> {
 /// Finds out the size of the disk in an image, or why nobody should use the image.
 #[async_trait]
 pub trait Inspector: Send + Sync {
+    fn check_available(&self) -> Result<(), Problem> {
+        Ok(())
+    }
+
     async fn inspect(&self, image: File, format: ImageFormat) -> Result<u64, Problem>;
 }
 
@@ -141,12 +145,16 @@ impl ChildInspector {
 
 #[async_trait]
 impl Inspector for ChildInspector {
-    async fn inspect(&self, image: File, format: ImageFormat) -> Result<u64, Problem> {
+    fn check_available(&self) -> Result<(), Problem> {
         if cfg!(target_os = "macos") {
-            return Err(Problem::not_implemented(
-                "image inspection on macOS, use a blank raw volume",
-            ));
+            return Err(Problem::not_implemented("image inspection on macOS")
+                .with_hint("use a blank raw volume"));
         }
+        Ok(())
+    }
+
+    async fn inspect(&self, image: File, format: ImageFormat) -> Result<u64, Problem> {
+        self.check_available()?;
         let report = timeout(PATIENCE, self.run(image, format)).await;
         let report = report.unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()));
         accepted(report.map_err(|error| internal(format!("inspecting the image: {error}")))?)

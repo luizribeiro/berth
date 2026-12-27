@@ -213,6 +213,7 @@ impl Storage {
     pub async fn resume_images(self: &Arc<Self>) -> Result<(), Problem> {
         for row in self.image_rows().await?.into_iter().map(|row| row.record) {
             if !row.proven && row.failure.is_none() && row.spec.url.is_some() {
+                self.inspector.check_available()?;
                 self.pull(&row.name);
             }
         }

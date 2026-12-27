@@ -175,6 +175,46 @@ fn qcow2(n: u8) -> Vec<u8> {
 
 const DISK: u64 = 10 << 30;
 
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn unavailable_inspection_blocks_images_before_a_transfer_or_write() {
+    let mut node = Fixture::new().await;
+    Arc::get_mut(&mut node.service.0).unwrap().inspector =
+        Box::new(crate::inspect::ChildInspector {
+            program: std::env::current_exe().unwrap(),
+        });
+    let refused = |problem: Problem| {
+        assert_eq!(problem.code, ProblemCode::NotImplemented);
+        assert!(problem.detail.contains("image inspection on macOS"));
+        assert_eq!(problem.hint.as_deref(), Some("use a blank raw volume"));
+    };
+    let content = qcow2(1);
+    let url = node.server.serve("image", &content);
+    refused(
+        node.put(0, "fetch", spec(Some(url), &content))
+            .await
+            .unwrap_err(),
+    );
+    refused(
+        node.import_as(0, "upload", b"wrong digest", upload(&content))
+            .await
+            .unwrap_err(),
+    );
+    let copied = node
+        .service
+        .ensure_image(
+            &ImageRef::Name(name("copy")),
+            Sha256::of(&content),
+            &Name::default_storage(),
+            &[ImageSource::Node(PEER)],
+        )
+        .await;
+    refused(copied.unwrap_err());
+    assert!(node.service.0.image_rows().await.unwrap().is_empty());
+    assert_eq!(node.server.requests(), 0);
+    assert_eq!((node.files("staging"), node.files("images")), (0, 0));
+}
+
 #[tokio::test]
 async fn an_image_can_be_deleted_on_a_full_disk() {
     let node = Fixture::new().await;
