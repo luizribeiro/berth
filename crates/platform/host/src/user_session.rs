@@ -37,8 +37,8 @@ pub enum UserCommand {
         #[arg(long, env = "BERTH_INSTANCE", default_value = "default")]
         instance: InstanceName,
         #[cfg(target_os = "macos")]
-        #[arg(long, default_value = "vz", value_parser = ["vz", "qemu", "vz,qemu", "qemu,vz"])]
-        backend: String,
+        #[command(flatten)]
+        backend: crate::BackendArgs<true>,
     },
     /// Stop berthd. VMs keep running unless asked otherwise.
     Down {
@@ -88,17 +88,29 @@ pub fn main(args: UserArgs) -> anyhow::Result<()> {
 
 #[cfg(target_os = "macos")]
 fn darwin(paths: Paths, command: UserCommand) -> anyhow::Result<()> {
-    use berth_hostfx::{Bundle, Launchd, prepare_user};
+    use berth_hostfx::{BackendSelection, Bundle, Launchd, prepare_user};
     use std::path::PathBuf;
-    if matches!(command, UserCommand::Down { purge: true, .. }) {
-        bail!("--purge is unavailable on macOS. Delete individual VMs with berth vm delete");
+    enum Action {
+        Up(BackendSelection),
+        Down { stop_vms: bool },
+        Status,
     }
-    let up = matches!(command, UserCommand::Up { .. });
-    if up {
-        prepare_user(&paths)?;
-    } else if !paths.state().try_exists()? {
-        return say(&mut std::io::stdout().lock(), "berthd is down\n");
-    }
+
+    let action = match command {
+        UserCommand::Up { backend, .. } => {
+            let selection = BackendSelection::new(HostMode::User, backend.order)?;
+            prepare_user(&paths)?;
+            Action::Up(selection)
+        }
+        UserCommand::Down { purge: true, .. } => {
+            bail!("--purge is unavailable on macOS. Delete individual VMs with berth vm delete");
+        }
+        _ if !paths.state().try_exists()? => {
+            return say(&mut std::io::stdout().lock(), "berthd is down\n");
+        }
+        UserCommand::Down { stop_vms, .. } => Action::Down { stop_vms },
+        UserCommand::Status { .. } => Action::Status,
+    };
     let units = Launchd::new(paths.clone())?;
     let connect = || -> anyhow::Result<Option<UnixStream>> {
         use nix::sys::socket::{getsockopt, sockopt::LocalPeerPid};
@@ -129,8 +141,8 @@ fn darwin(paths: Paths, command: UserCommand) -> anyhow::Result<()> {
             std::env::var_os("BERTH_BUNDLE").context("set BERTH_BUNDLE to a macOS runtime file")?;
         Ok::<_, anyhow::Error>(Bundle::load(&PathBuf::from(file))?)
     };
-    let message = match command {
-        UserCommand::Up { backend, .. } => {
+    let message = match action {
+        Action::Up(backend) => {
             let runtime = bundle()?;
             let started = units.start_node(&std::env::current_exe()?, &runtime, &backend)?;
             if let Err(error) = wait_until(ANSWER, || {
@@ -151,7 +163,7 @@ fn darwin(paths: Paths, command: UserCommand) -> anyhow::Result<()> {
                 paths.state().display()
             )
         }
-        UserCommand::Down { stop_vms, .. } => {
+        Action::Down { stop_vms } => {
             let runtime = stop_vms.then(bundle).transpose()?;
             units.stop_node()?;
             wait_until(ANSWER, || match UnixStream::connect(paths.api_socket()) {
@@ -170,7 +182,7 @@ fn darwin(paths: Paths, command: UserCommand) -> anyhow::Result<()> {
             }
             "berthd is down\n".to_owned()
         }
-        UserCommand::Status { .. } => {
+        Action::Status => {
             let state = units.node_state()?.unwrap_or(ActiveState::Inactive);
             format!("berthd (launchd): {}\n", describe(state))
         }

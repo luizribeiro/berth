@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, convert::Infallible, path::Path, sync::Arc};
 use anyhow::{Context, bail};
 use berth_auth::Signer as _;
 use berth_host::{FakeEffects, HostEffects, PrivdClient, UserEffects};
-use berth_hostfx::{Bundle, Paths, ProcessEnv, prepare_user};
+use berth_hostfx::{BackendSelection, Bundle, Paths, ProcessEnv, prepare_user};
 #[cfg(not(target_os = "macos"))]
 use berth_hostfx::{Executor, Systemctl};
 use berth_privd_proto::HostMode;
@@ -28,42 +28,14 @@ pub struct RunArgs {
     /// Separates daemons of the same user. System mode has only one.
     #[arg(long, env = "BERTH_INSTANCE")]
     pub instance: Option<InstanceName>,
-    /// Repeat or use a comma-separated list. Earlier backends win a tie.
-    #[arg(long = "backend", value_enum, value_delimiter = ',', default_value = DEFAULT_BACKEND)]
-    pub backends: Vec<BackendArg>,
+    #[command(flatten)]
+    pub backend: berth_host::BackendArgs,
 }
-
-const DEFAULT_BACKEND: &str = if cfg!(target_os = "macos") {
-    "vz"
-} else {
-    "qemu"
-};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Mode {
     User,
     System,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-pub enum BackendArg {
-    /// Direct ARM64 Linux boot with Virtualization.framework on Apple Silicon.
-    Vz,
-    Qemu,
-    Ch,
-    /// Runs no guests. For tests.
-    Fake,
-}
-
-impl From<BackendArg> for Backend {
-    fn from(backend: BackendArg) -> Self {
-        match backend {
-            BackendArg::Vz => Self::Vz,
-            BackendArg::Qemu => Self::Qemu,
-            BackendArg::Ch => Self::CloudHypervisor,
-            BackendArg::Fake => Self::Fake,
-        }
-    }
 }
 
 /// The usual limit is far below the maximum for the sake of old programs that use `select`. A console,
@@ -92,45 +64,12 @@ fn log_filter(level: Option<LogLevel>, by_hand: Option<&str>) -> EnvFilter {
         .parse_lossy(by_hand.unwrap_or(&of_file))
 }
 
-fn enabled(mode: HostMode, args: Vec<BackendArg>) -> anyhow::Result<Vec<Backend>> {
-    if args.is_empty() {
-        bail!("enable at least one backend");
-    }
-    if args.len() > 1 && args.contains(&BackendArg::Fake) {
-        bail!("the fake backend uses a simulated host and must run alone");
-    }
-    let mut backends = Vec::new();
-    for arg in args {
-        let backend = Backend::from(arg);
-        if backends.contains(&backend) {
-            bail!("each backend may be enabled only once");
-        }
-        match backend {
-            Backend::Vz
-                if !cfg!(all(target_os = "macos", target_arch = "aarch64"))
-                    || mode != HostMode::User =>
-            {
-                bail!("vz requires Apple Silicon macOS in user mode")
-            }
-            Backend::Qemu
-                if cfg!(target_os = "macos")
-                    && (!cfg!(target_arch = "aarch64") || mode != HostMode::User) =>
-            {
-                bail!("QEMU on macOS requires Apple Silicon in user mode")
-            }
-            Backend::CloudHypervisor => bail!("the Cloud Hypervisor backend is not implemented"),
-            _ => backends.push(backend),
-        }
-    }
-    Ok(backends)
-}
-
 pub fn main(args: RunArgs) -> anyhow::Result<()> {
     let mode = match args.mode {
         Mode::User => HostMode::User,
         Mode::System => HostMode::System,
     };
-    let backends = enabled(mode, args.backends)?;
+    let backends = BackendSelection::new(mode, args.backend.order)?.into_backends();
     let paths = Paths::new(mode, args.instance.as_ref(), &ProcessEnv)?;
     let config = if paths.requires_node_config() {
         NodeConfig::load_required(&paths.node_config())
@@ -348,30 +287,6 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-
-    #[test]
-    fn invalid_backend_combinations_are_refused_before_opening_a_host() {
-        use BackendArg::{Fake, Qemu};
-        for backends in [vec![], vec![Fake, Qemu], vec![Qemu, Fake], vec![Qemu, Qemu]] {
-            assert!(enabled(HostMode::User, backends).is_err());
-        }
-        assert_eq!(
-            enabled(HostMode::User, vec![Fake]).unwrap(),
-            [Backend::Fake]
-        );
-    }
-
-    #[test]
-    fn vz_requires_an_apple_silicon_user_session() {
-        let pair = || vec![BackendArg::Qemu, BackendArg::Vz];
-        assert!(enabled(HostMode::System, pair()).is_err());
-        let user = enabled(HostMode::User, pair());
-        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-            assert_eq!(user.unwrap(), [Backend::Qemu, Backend::Vz]);
-        } else {
-            assert!(user.is_err());
-        }
-    }
 
     #[test]
     fn a_lost_database_is_not_replaced_while_there_are_vms() {

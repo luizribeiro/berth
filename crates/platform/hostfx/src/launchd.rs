@@ -159,22 +159,15 @@ impl Launchd {
         &self,
         daemon: &Path,
         bundle: &crate::Bundle,
-        backends: &str,
+        backends: &crate::BackendSelection,
     ) -> Result<bool, HostError> {
         let runtime = bundle.vz()?;
         runtime.check()?;
-        match backends {
-            "vz" => {}
-            "qemu" | "qemu,vz" | "vz,qemu" => {
-                runtime.hvf()?;
-            }
-            _ => {
-                return Err(HostError::Invalid(format!(
-                    "invalid macOS backends: {backends}"
-                )));
-            }
+        let order = backends.supervised()?;
+        if backends.contains(crate::Backend::Qemu) {
+            runtime.hvf()?;
         }
-        let (file, job) = self.plist(None, daemon, Some(bundle.source()), backends)?;
+        let (file, job) = self.plist(None, daemon, Some(bundle.source()), &order)?;
         // A concurrent bootstrap must not overwrite the plist of the job that wins.
         let state = std::fs::File::open(self.paths.state())
             .context("opening", self.paths.state().display())?;
