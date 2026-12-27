@@ -76,6 +76,7 @@ test('internal links, fragments and local assets resolve in the built site', () 
 
 const sections = {
     '/docs/': [
+        'backends',
         'start',
         'installation',
         'macos',

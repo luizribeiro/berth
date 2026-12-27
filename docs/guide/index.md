@@ -5,6 +5,8 @@ description: Boot Linux on your own machine, connect to the guest, and keep or d
 
 [Boot Debian on Linux](/docs/start/) or [run Linux on an Apple silicon Mac](/docs/macos/). On Linux you'll use the same VM, `web`, throughout these guides. On a Mac you'll boot an ARM64 guest and open its console.
 
+[Compare Linux and Mac hosts](/docs/backends/) for image support, guest access and networking.
+
 Already have Roost installed? [Check your setup](/docs/installation/) and use `berth vm list` to see your machines.
 
 ## Work with a VM

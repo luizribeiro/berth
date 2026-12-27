@@ -5,6 +5,8 @@ description: Set outbound access for a VM and connect to a guest service from th
 
 Use `vm connect` for a temporary TCP connection on your laptop. Use `--forward` for a fixed port on the VM's host. You can [limit outbound access](#limit-outbound-access) independently.
 
+These examples use Linux. On a [Mac](/docs/backends/), VZ supports `vm connect` through a guest agent even offline. Neither Mac backend supports host port forwards.
+
 ## Reach a guest service from your laptop
 
 Start with [`web`](/docs/start/#boot-and-log-in) running locally. Its [guest agent](/docs/guest-agent/) can reach services on the guest's loopback interface even when the VM has no network card.

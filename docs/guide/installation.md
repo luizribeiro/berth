@@ -5,6 +5,8 @@ description: Choose a Linux or macOS host, a NixOS service, a dedicated applianc
 
 To run VMs locally, install both `berthd` and the `berth` CLI. To manage a remote host, you only need the CLI.
 
+Choosing between Linux and a Mac? [Compare the three backends](/docs/backends/) before installing.
+
 If you've followed [Your first virtual machine](/docs/start/), you're ready to [work with VMs](/docs/virtual-machines/).
 
 | What you have | Where to start |
@@ -58,7 +60,7 @@ Ask [a fleet administrator](/docs/fleet/#log-in-on-a-laptop) to send you a singl
 
 ## Check the local service
 
-On the host, run `berthd user status` to check the default user instance. Its socket is at `$XDG_RUNTIME_DIR/berth/default/api.sock`. The system service uses `/run/berth/api.sock`. See [daemon commands](/docs/daemon/) for other instances and foreground use.
+On the host, run `berthd user status` to check the default user instance. On Linux its socket is at `$XDG_RUNTIME_DIR/berth/default/api.sock`. On [macOS](/docs/macos/#use-an-existing-efi-volume) the service and CLI discover a private runtime directory automatically. The system service uses `/run/berth/api.sock`. See [daemon commands](/docs/daemon/) for other instances and foreground use.
 
 ## Shut down a user instance
 

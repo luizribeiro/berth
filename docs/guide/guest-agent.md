@@ -14,7 +14,9 @@ berth vm show web
 berth vm exec web -- uname -a
 ```
 
-On first boot, cloud-init installs the agent from a disk Roost attaches to the VM. No download is needed. Supported cloud-init images include Debian, Ubuntu, Fedora, AlmaLinux, Amazon Linux, openSUSE, Arch and Alpine.
+On a Linux host, cloud-init installs the agent at first boot from a disk Roost attaches to the VM. No download is needed. Supported cloud-init images include Debian, Ubuntu, Fedora, AlmaLinux, Amazon Linux, openSUSE, Arch and Alpine.
+
+On [Apple silicon](/docs/macos/), both backends can supply cloud-init data. VZ needs the ARM64 agent installed in the guest separately. QEMU/HVF has no agent channel. Use `berth vm console NAME` there.
 
 | Agent status | What to do |
 | --- | --- |

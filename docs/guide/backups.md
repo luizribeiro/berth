@@ -130,6 +130,8 @@ Use a VM that boots from EFI. The [Mac walkthrough](/docs/macos/) boots directly
 - Check `berth storage capabilities` for raw storage in the default pool and every pool the VM uses.
 - Use independent raw disks owned by the VM. A blank disk provisioned by the guest qualifies. An image-backed disk on the `arm64-linux-v1` profile needs a full copy with no backing file. Attached volumes and overlays are ineligible.
 
+Keep `berth-archive` alongside both `berthd` and the VM's original `berth-vmm-proxy`. The daemon and proxy each need access to the helper.
+
 Use a private APFS backup directory on a separate physical drive. Set the backup root in your Mac instance's `node.toml` and restart the node with its original backend selection. Check your helper with `shasum -a 256`. The Mac can't determine whether two directories share a disk. Verify the physical drive yourself before accepting that risk with `--same-disk`.
 
 Boot the VM once with the current runtime to apply pending changes. Stop it explicitly and check the stop reason with `vm show` before running `vm backup`. Restore to a new VM with `--as` on the original node in the same fleet. Select `--backend vz` or `--backend qemu` to match the saved EFI layout. The Mac doesn't support `--stop` during backup or `--over` during restore.

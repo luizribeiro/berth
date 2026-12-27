@@ -11,6 +11,7 @@ export const sections = [
         {
             label: 'Getting started',
             items: [
+                guide('Choose a host', 'backends'),
                 guide('Your first VM', 'start'),
                 guide('Installation', 'installation'),
                 guide('Linux on a Mac', 'macos'),

@@ -73,3 +73,25 @@ h3 {
         height: 2rem;
     }
 }
+
+.backend-comparison table {
+    display: table;
+    table-layout: fixed;
+    width: 100%;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+.backend-comparison :is(th, td) {
+    padding-inline: 0.35rem;
+}
+.backend-comparison td:first-child {
+    font-weight: 600;
+}
+@media (max-width: 36rem) {
+    .backend-comparison table {
+        font-size: 0.875rem;
+    }
+    .backend-comparison :is(th, td) {
+        padding-inline: 0.2rem;
+    }
+}

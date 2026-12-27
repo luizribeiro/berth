@@ -3,7 +3,9 @@ title: Images
 description: Verify a downloaded or uploaded image, choose an exact version and check which disks still need it.
 ---
 
-You can boot several VMs from the same Debian download. Each writes to its own disk. Before you replace or delete the image, check which disks still depend on it.
+On Linux you can boot several VMs from the same Debian download. Each writes to its own disk. Before you replace or delete the image, check which disks still depend on it.
+
+On a Mac, [boot an installed disk or a kernel directly](/docs/backends/#get-to-a-shell). The Mac host can't import or pull images, including raw files.
 
 ## Check the Debian image
 

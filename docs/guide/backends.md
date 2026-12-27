@@ -1,0 +1,65 @@
+---
+title: Choose a host
+description: Compare Linux with KVM and Apple silicon Macs with VZ or QEMU for booting, connecting to and moving Linux VMs.
+---
+
+For a Debian VM you can download and SSH into, [use QEMU/KVM on x86_64 Linux](/docs/start/). On an Apple silicon Mac, [start with Apple's Virtualization framework (VZ)](/docs/macos/) for a Linux console. Choose QEMU with Hypervisor framework (HVF) on a Mac if you need boot order controls or a hardware reset.
+
+If you only want to manage VMs on another computer, [install the client](/docs/installation/#manage-an-existing-fleet). The host that runs the VM determines which features you can use.
+
+## Get to a shell
+
+<div class="backend-comparison">
+
+| Task | Linux KVM | Mac VZ | Mac HVF |
+| --- | --- | --- | --- |
+| First boot | Debian cloud image | ARM64 kernel and initramfs | Installed ARM64 EFI disk |
+| Boot from EFI | Yes | Yes | Yes |
+| Pull or import | Raw or qcow2 | No | No |
+| Cloud-init | Yes | Yes | Yes |
+| Serial console | Yes | Yes | Yes |
+| `vm ssh` | Agent or SSH forward | Unverified | No |
+| `vm exec` and `vm connect` | [Guest agent](/docs/guest-agent/) | Preinstalled agent | No |
+| Outbound access | Offline, internet, LAN or all | Offline or full NAT | Offline |
+| Forward ports | Yes | No | No |
+
+</div>
+
+Both Mac backends can [boot an installed Linux volume](/docs/macos/#boot-an-installed-system). The Mac host can't inspect files for [image import or download](/docs/images/), even if they're already raw. The [Mac example](/docs/macos/#boot-linux-and-open-the-console) boots into memory, so restarting it discards files written to the temporary root filesystem.
+
+On a Mac, supply your own cloud-init capable guest. Only VZ has an agent channel. With [VZ networking](/docs/macos/#choose-a-backend-for-other-guests), the guest can reach the host and LAN.
+
+## Storage and lifecycle
+
+<div class="backend-comparison">
+
+| Task | Linux KVM | Mac VZ | Mac HVF |
+| --- | --- | --- | --- |
+| Host service | systemd | launchd | launchd |
+| Host boot | System mode | No | No |
+| Pause and resume | Yes | Yes | Yes |
+| Hardware reset | Yes | No | Yes |
+| CPU weight | With host support | No | No |
+| Disks | Raw or qcow2 | Raw | Raw |
+| Grow a disk | Live if available | Stop first | Stop first |
+| [Snapshots](/docs/snapshots/) | Stopped | Stopped | Stopped |
+| Backup | `--stop` | Stop first | Stop first |
+| [Restore](/docs/backups/) | New or in place | New VZ VM | New HVF VM |
+| [Move a VM](/docs/portability/) | Compatible KVM host | Portable EFI | Portable EFI |
+
+</div>
+
+On a Mac, [switching backends](/docs/macos/#switch-an-installed-guest-between-backends) or [moving a VM](/docs/portability/#move-a-portable-arm64-guest) requires a portable EFI guest, an explicit destination backend and a fresh EFI store. Transfers between VZ and HVF were tested with two instances on one Mac. Physical host-to-host transfers still need verification.
+
+For nesting, check the specific host. Both Mac backends need hardware and runtime support. The portable ARM64 profile excludes nesting.
+
+## Check your machine
+
+After [installation](/docs/installation/), check the guest architectures and limits each backend offers, then check what each storage pool can do.
+
+```sh
+berth node capabilities
+berth storage capabilities
+```
+
+For an existing VM, run `berth vm compatibility NAME` with its name. It checks the VM's actual configuration against the available backends and [other hosts](/docs/portability/).

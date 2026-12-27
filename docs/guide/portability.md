@@ -38,6 +38,34 @@ Confirm the host is `cellar`, the VM ID and disk serials match, and any forwarde
 
 To go back, stop `traveler`, preview the move to `attic` and repeat it without `--dry-run`. When finished, [delete the test VM](/docs/start/#optional-cleanup) using `--context home` and the name `traveler`.
 
+## Move a portable ARM64 guest
+
+For a move involving a Mac, use a VM created with [`--profile arm64-linux-v1`](/docs/macos/#switch-an-installed-guest-between-backends). Use independent raw disks owned by the VM. On each Mac, run the node under launchd and keep `berth-archive` alongside the VM proxy. Check that the guest can boot from `EFI/BOOT/BOOTAA64.EFI`. The preview can't verify the guest's loader.
+
+In a fleet with two Mac nodes, start with the [installed VZ guest](/docs/macos/#boot-an-installed-system) on the first Mac. Its boot volume is attached separately. Stop the guest, clone it so the copy owns its disks, and boot the copy once. Use an unused name for the clone.
+
+```sh
+berth --context home vm stop portable
+berth --context home vm clone portable traveler-arm
+berth --context home vm start traveler-arm
+berth --context home vm console traveler-arm
+```
+
+Check that Linux boots, then leave the console with **Ctrl+]** followed by **.**. Stop the clone and preview moving it to QEMU on the second Mac, `studio`.
+
+```sh
+berth --context home vm stop traveler-arm
+berth --context home vm move traveler-arm --to studio --backend qemu --dry-run
+```
+
+**The move replaces EFI variables and loses custom boot entries.** If the preview succeeds and you've checked the fallback loader, confirm with `--reset-efi`.
+
+```sh
+berth --context home vm move traveler-arm --to studio --backend qemu --reset-efi
+berth --context home vm show traveler-arm
+berth --context home vm start traveler-arm
+```
+
 ## If a move is interrupted
 
 Closing the terminal leaves the operation running. Repeat the same move to continue. Before the source gives up ownership, `berth --context home vm move traveler --to cellar --cancel` can keep the VM on `attic`.
