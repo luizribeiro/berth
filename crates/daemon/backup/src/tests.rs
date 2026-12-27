@@ -34,6 +34,9 @@ use berth_types::{
     UniqueName, UnixMillis, VmId, VolumeId,
 };
 
+#[cfg(target_os = "macos")]
+mod darwin;
+
 const NOW: u64 = 1_790_000_000_000;
 const DAY: u64 = 24 * 60 * 60 * 1_000;
 const MIB: usize = 1 << 20;
@@ -68,7 +71,7 @@ fn name(text: &str) -> Name {
 struct Node {
     directory: tempfile::TempDir,
     deps: Deps,
-    host: Arc<FakeEffects>,
+    host: Arc<dyn HostEffects>,
     clock: Arc<TestClock>,
     fleet: Arc<TestFleet>,
     service: Arc<dyn BackupService>,
@@ -92,11 +95,23 @@ impl Node {
 
     /// The first node of a fleet, whose key is the one of the fleet as well.
     async fn of_fleet(key: u8, change: impl FnOnce(&mut BackupRoot)) -> Self {
-        let directory = tempfile::tempdir().unwrap();
+        Self::with_host(key, change, tempfile::tempdir().unwrap(), |paths| {
+            let host = Arc::new(FakeEffects::new(paths).unwrap());
+            host.play_archive(Pretend);
+            host
+        })
+        .await
+    }
+
+    async fn with_host(
+        key: u8,
+        change: impl FnOnce(&mut BackupRoot),
+        directory: tempfile::TempDir,
+        host: impl FnOnce(Paths) -> Arc<dyn HostEffects>,
+    ) -> Self {
         let env = TestEnv(directory.path().to_owned());
         let paths = Paths::new(HostMode::User, Some(&"test".parse().unwrap()), &env).unwrap();
-        let host = Arc::new(FakeEffects::new(paths).unwrap());
-        host.play_archive(Pretend);
+        let host = host(paths);
         let clock = Arc::new(TestClock(AtomicU64::new(NOW)));
         let signer = SoftwareKey::from_secret(&[key; 32]).unwrap();
         let store = directory.path().join("vault");
@@ -357,8 +372,17 @@ impl Node {
         backup: BackupId,
         door: String,
     ) -> Result<BTreeMap<Name, VolumeId>, Problem> {
-        let id = || VolumeId::new(UnixMillis(NOW), rand::random());
         let vm = VmId::new(UnixMillis(NOW), rand::random());
+        self.fill_vm(backup, door, vm).await
+    }
+
+    async fn fill_vm(
+        &self,
+        backup: BackupId,
+        door: String,
+        vm: VmId,
+    ) -> Result<BTreeMap<Name, VolumeId>, Problem> {
+        let id = || VolumeId::new(UnixMillis(NOW), rand::random());
         let disks: BTreeMap<_, _> = self.disks.keys().map(|disk| (disk.clone(), id())).collect();
         let nvram = id();
         self.make_volumes(vm, &disks, nvram).await;
