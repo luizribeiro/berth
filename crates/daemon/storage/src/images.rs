@@ -18,6 +18,7 @@ use berth_service::{About, BoxRead, ImageContent, ImageSource, ImportImage, Writ
 use berth_spec::{DiskSource, ImageRef, code};
 use berth_store::{Expect, Record, StoreError, Tx, Versioned};
 use berth_types::{Arch, ImageFormat, Labels, Name, NodeId, Sha256, UnixMillis, VmId};
+use rustix::fs::OFlags;
 use serde::{Deserialize, Serialize};
 use tokio::{io::AsyncReadExt, time::timeout};
 
@@ -447,12 +448,37 @@ impl Storage {
         let _slot = self.copying.acquire().await;
         let pool = self.known_pool(storage).await?;
         let digest = content.digest;
+        let file = {
+            let _turn = self.contents.take(digest).await;
+            let current = self
+                .content(&digest)
+                .await?
+                .ok_or_else(|| objects::missing(Kind::Image))?;
+            if (current.format, current.size, current.virtual_size)
+                != (content.format, content.size, content.virtual_size)
+            {
+                return Err(StoreError::Stale.into());
+            }
+            let path = self.deps.host.paths().image(&PoolId(current.pool), &digest);
+            let file = tokio::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
+                .open(path)
+                .await
+                .map_err(|error| internal(format!("opening an image: {error}")))?;
+            let metadata = file
+                .metadata()
+                .await
+                .map_err(|error| internal(format!("reading image metadata: {error}")))?;
+            if !metadata.is_file() || metadata.len() != current.size {
+                return Err(internal(
+                    "the image file does not match its recorded size and type",
+                ));
+            }
+            // Removal may unlink this inode once we hold the descriptor.
+            file
+        };
         let mut staged = self.stage(&pool, Arc::default()).await?;
-        let source = PoolId(content.pool);
-        let path = self.deps.host.paths().image(&source, &digest);
-        let file = tokio::fs::File::open(path)
-            .await
-            .map_err(|error| internal(format!("opening an image: {error}")))?;
         let size = content.virtual_size;
         let (converted, format) = match content.format {
             ImageFormat::Qcow2 => {
@@ -548,11 +574,7 @@ impl Storage {
 
     /// Verifies staged content and adds it, unless it is here already. The caller has the turn for
     /// its digest.
-    pub async fn admit(
-        &self,
-        mut staged: Staged,
-        declared: Declared,
-    ) -> Result<ContentRow, Problem> {
+    pub async fn admit(&self, staged: Staged, declared: Declared) -> Result<ContentRow, Problem> {
         let Declared {
             digest,
             format,
@@ -566,7 +588,7 @@ impl Storage {
             }
             Ok(())
         };
-        let size = staged.finish(&digest).await?;
+        let staged = staged.finish(&digest).await?;
         if let Some(existing) = self.content(&digest).await? {
             return if existing.format == format {
                 check_size(existing.virtual_size)?;
@@ -579,7 +601,7 @@ impl Storage {
         check_size(virtual_size)?;
         let request = StorageRequest::AdmitImage(AdmitImage {
             pool: pool.clone(),
-            staged: staged.name.clone(),
+            staged: staged.name().clone(),
             sha256: digest,
             format,
             virtual_size,
@@ -590,7 +612,7 @@ impl Storage {
             digest,
             format,
             arch,
-            size,
+            size: staged.size,
             virtual_size,
             pool: pool.0,
             imported_at: now,

@@ -49,9 +49,7 @@ impl Transfer {
 
 /// A file in the staging directory of a pool, removed when dropped.
 pub struct Staged {
-    /// For the request to admit it.
-    pub name: Name,
-    directory: PathBuf,
+    path: StagingPath,
     file: tokio::fs::File,
     hash: sha2::Sha256,
     transfer: Arc<Transfer>,
@@ -61,6 +59,17 @@ pub struct Staged {
     began: Instant,
     /// When the pace was looked at last, and the size then.
     paced: (Instant, u64),
+}
+
+/// A verified staging file whose writer has been closed.
+pub struct VerifiedStage {
+    path: StagingPath,
+    pub size: u64,
+}
+
+struct StagingPath {
+    directory: PathBuf,
+    name: Name,
 }
 
 impl Staged {
@@ -79,8 +88,7 @@ impl Staged {
         let now = Instant::now();
         let staged = Self {
             file: file.map_err(unwritable)?,
-            name,
-            directory,
+            path: StagingPath { directory, name },
             hash: sha2::Sha256::new(),
             transfer,
             size: 0,
@@ -96,7 +104,7 @@ impl Staged {
     /// The content is there twice while it is admitted.
     fn check_space(&self, expected: u64) -> Result<(), Problem> {
         let stat =
-            rustix::fs::statvfs(&self.directory).map_err(|error| unwritable(error.into()))?;
+            rustix::fs::statvfs(&self.path.directory).map_err(|error| unwritable(error.into()))?;
         let free = stat.f_bavail.saturating_mul(stat.f_frsize);
         let total = expected.max(self.size);
         let needed = (total - self.size)
@@ -166,31 +174,43 @@ impl Staged {
         Sha256::new(self.hash.clone().finalize().into())
     }
 
-    /// Returns the size of the content once all of it is known to be what `expected` says.
-    pub async fn finish(&mut self, expected: &Sha256) -> Result<u64, Problem> {
+    pub async fn finish(mut self, expected: &Sha256) -> Result<VerifiedStage, Problem> {
         self.transfer.arrived.store(true, Ordering::Relaxed);
         self.file.flush().await.map_err(unwritable)?;
-        let digest = Sha256::new(std::mem::take(&mut self.hash).finalize().into());
+        let digest = Sha256::new(self.hash.finalize().into());
         if digest != *expected {
             let detail = format!("the content has the digest {digest} and not {expected}");
             return Err(Problem::new(ProblemCode::Unprocessable, detail));
         }
-        Ok(self.size)
+        // Inspection and host admission must see the same bytes that were hashed.
+        drop(self.file);
+        Ok(VerifiedStage {
+            path: self.path,
+            size: self.size,
+        })
+    }
+}
+
+impl VerifiedStage {
+    pub fn name(&self) -> &Name {
+        &self.path.name
     }
 
     pub fn open(&self) -> Result<File, Problem> {
-        File::open(self.path()).map_err(unwritable)
+        File::open(self.path.file()).map_err(unwritable)
     }
+}
 
-    fn path(&self) -> PathBuf {
+impl StagingPath {
+    fn file(&self) -> PathBuf {
         self.directory.join(self.name.as_str())
     }
 }
 
-impl Drop for Staged {
+impl Drop for StagingPath {
     fn drop(&mut self) {
         // Whoever admits the file removes it already.
-        let _ = std::fs::remove_file(self.path());
+        let _ = std::fs::remove_file(self.file());
     }
 }
 
@@ -237,12 +257,26 @@ mod tests {
         image.write(b"two").await.unwrap();
         let arriving = ImageState::Downloading { received: 6 };
         assert_eq!(image.transfer.state(), arriving);
-        assert_eq!(image.finish(&Sha256::of(b"onetwo")).await, Ok(6));
-        assert_eq!(image.transfer.state(), ImageState::Verifying);
+        let transfer = Arc::clone(&image.transfer);
+        let verified = image.finish(&Sha256::of(b"onetwo")).await.unwrap();
+        assert_eq!(verified.size, 6);
+        assert_eq!(transfer.state(), ImageState::Verifying);
+        let input = verified.open().unwrap();
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut &input, &mut bytes).unwrap();
+        assert_eq!(bytes, b"onetwo");
+        let flags = rustix::fs::fcntl_getfl(&input).unwrap();
+        assert_eq!(
+            flags & rustix::fs::OFlags::ACCMODE,
+            rustix::fs::OFlags::RDONLY
+        );
+        assert_eq!(count(directory.path()), 1);
+        drop(verified);
+        assert_eq!(count(directory.path()), 0);
 
         let mut image = staged(directory.path()).await;
         image.write(b"one").await.unwrap();
-        let problem = image.finish(&Sha256::of(b"onetwo")).await.unwrap_err();
+        let problem = image.finish(&Sha256::of(b"onetwo")).await.err().unwrap();
         assert_eq!(problem.status, 422);
     }
 
@@ -270,7 +304,7 @@ mod tests {
         image.write_local(b"one").await.unwrap();
         tokio::time::advance(PACE_EVERY).await;
         image.write_local(b"two").await.unwrap();
-        assert_eq!(image.finish(&Sha256::of(b"onetwo")).await, Ok(6));
+        assert_eq!(image.finish(&Sha256::of(b"onetwo")).await.unwrap().size, 6);
     }
 
     #[tokio::test]

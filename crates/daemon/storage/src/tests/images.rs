@@ -1266,6 +1266,65 @@ async fn expansion_creates_only_an_unnamed_verified_cache_entry() {
 }
 
 #[tokio::test]
+async fn conversion_keeps_the_source_open_without_holding_its_turn() {
+    use crate::{
+        inspect::{InProcess, Inspector},
+        staging::Staged,
+    };
+    use tokio::{sync::Notify, time::timeout};
+
+    #[derive(Default)]
+    struct PauseExpansion {
+        started: Arc<Notify>,
+        removed: Arc<Notify>,
+    }
+
+    #[async_trait]
+    impl Inspector for PauseExpansion {
+        async fn inspect(&self, image: std::fs::File, format: ImageFormat) -> Result<u64, Problem> {
+            InProcess.inspect(image, format).await
+        }
+
+        async fn expand(
+            &self,
+            image: std::fs::File,
+            digest: Sha256,
+            size: u64,
+            staged: &mut Staged,
+        ) -> Result<Sha256, Problem> {
+            self.started.notify_one();
+            self.removed.notified().await;
+            InProcess.expand(image, digest, size, staged).await
+        }
+    }
+
+    let mut node = Fixture::new().await;
+    let mut image = qcow2(1);
+    qcow2::put(&mut image, 24, &512u64.to_be_bytes());
+    node.import("source", &image).await.unwrap();
+    let pin = Sha256::of(&image);
+    let pause = PauseExpansion::default();
+    let (started, removed) = (pause.started.clone(), pause.removed.clone());
+    Arc::get_mut(&mut node.service.0).unwrap().inspector = Box::new(pause);
+
+    let pool = Name::default_storage();
+    let convert = node.service.0.raw_image(pin, &pool);
+    let delete = async {
+        started.notified().await;
+        node.delete("source").await.unwrap();
+        assert!(node.service.0.content(&pin).await.unwrap().is_none());
+        removed.notify_one();
+    };
+    let (converted, ()) = timeout(Duration::from_secs(10), async {
+        tokio::join!(convert, delete)
+    })
+    .await
+    .expect("deletion must not wait for expansion");
+    assert_eq!(converted.unwrap(), Sha256::of(&[0; 512]));
+    assert_eq!((node.files("images"), node.files("staging")), (2, 0));
+}
+
+#[tokio::test]
 async fn invalid_cluster_tables_never_publish_a_partial_raw_image() {
     let node = Fixture::new().await;
     let mut image = qcow2(1);
