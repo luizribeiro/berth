@@ -118,6 +118,19 @@ let
         };
       };
     };
+    BackupKeySpec = submodule {
+      options = {
+        project = mkOption {
+          type = nullOr types.Name;
+          default = null;
+          description = "Opens only the backups of this project.";
+        };
+        recipient = mkOption {
+          type = str;
+          description = "Begins with `age1pq1`.";
+        };
+      };
+    };
     Cap = enum [
       "boot.uefi"
       "nvram.persistent"
@@ -323,6 +336,26 @@ let
         };
         spec = mkOption {
           type = types.AclSpec;
+        };
+      };
+    };
+    DeclaredBackupKeySpec = submodule {
+      options = {
+        adopt = mkOption {
+          type = bool;
+          default = false;
+          description = "Take over an object that exists already and has no manager.";
+        };
+        labels = mkOption {
+          type = mapOf {
+            names = "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$";
+            values = types.LabelValue;
+          };
+          default = { };
+        };
+        spec = mkOption {
+          type = types.BackupKeySpec;
+          description = "The public half of a key that opens backups. The other half never reaches a node.";
         };
       };
     };
@@ -977,6 +1010,10 @@ let
       "vm.connect"
       "vm.delete"
       "vm.unlock"
+      "backup.read"
+      "backup.create"
+      "backup.restore"
+      "backup.delete"
       "volume.read"
       "volume.create"
       "volume.use"
@@ -1462,6 +1499,7 @@ in
   # Only the home node of a fleet can apply these.
   fleetWide = [
     "acl"
+    "backupKeys"
     "devices"
     "fleetSettings"
     "grants"
@@ -1481,6 +1519,14 @@ in
         values = types.DeclaredAclSpec;
       };
       default = { };
+    };
+    backupKeys = mkOption {
+      type = mapOf {
+        names = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$";
+        values = types.DeclaredBackupKeySpec;
+      };
+      default = { };
+      description = "Who can open the backups that are made from now on. Only public halves.";
     };
     devices = mkOption {
       type = mapOf {

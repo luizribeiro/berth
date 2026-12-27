@@ -14,6 +14,17 @@
         }
       }
     },
+    "backupKeys": {
+      "description": "Who can open the backups that are made from now on. Only public halves.",
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+          "$ref": "#/$defs/DeclaredBackupKeySpec"
+        }
+      }
+    },
     "devices": {
       "type": "object",
       "additionalProperties": false,
@@ -336,6 +347,31 @@
         }
       },
       "additionalProperties": false
+    },
+    "BackupKeySpec": {
+      "description": "The public half of a key that opens backups. The other half never reaches a node.",
+      "type": "object",
+      "properties": {
+        "project": {
+          "description": "Opens only the backups of this project.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Name"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recipient": {
+          "description": "Begins with `age1pq1`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "recipient"
+      ]
     },
     "Cap": {
       "type": "string",
@@ -660,6 +696,33 @@
         },
         "spec": {
           "$ref": "#/$defs/AclSpec"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spec"
+      ]
+    },
+    "DeclaredBackupKeySpec": {
+      "type": "object",
+      "properties": {
+        "adopt": {
+          "description": "Take over an object that exists already and has no manager.",
+          "type": "boolean",
+          "default": false
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
+              "$ref": "#/$defs/LabelValue"
+            }
+          }
+        },
+        "spec": {
+          "$ref": "#/$defs/BackupKeySpec"
         }
       },
       "additionalProperties": false,
@@ -1823,6 +1886,10 @@
         "vm.connect",
         "vm.delete",
         "vm.unlock",
+        "backup.read",
+        "backup.create",
+        "backup.restore",
+        "backup.delete",
         "volume.read",
         "volume.create",
         "volume.use",

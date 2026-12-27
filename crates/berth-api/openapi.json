@@ -412,6 +412,22 @@
         ],
         "type": "object"
       },
+      "AppliedBackupKeySpecResource": {
+        "description": "The result of a write, or of a dry run.",
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          },
+          "object": {
+            "$ref": "#/components/schemas/BackupKeySpecResource"
+          }
+        },
+        "required": [
+          "changed",
+          "object"
+        ],
+        "type": "object"
+      },
       "AppliedDeviceSpecResource": {
         "description": "The result of a write, or of a dry run.",
         "properties": {
@@ -848,6 +864,333 @@
       "BackendId": {
         "pattern": "^[a-z0-9-]{1,32}$",
         "type": "string"
+      },
+      "Backup": {
+        "description": "A backup, as far as the node that has it can know. What the VM was, only a recovery key opens.",
+        "properties": {
+          "bytes": {
+            "description": "How much room it took, besides what earlier ones had taken already.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "disks": {
+            "additionalProperties": false,
+            "description": "How large each disk is, in bytes.",
+            "patternProperties": {
+              "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "fleet": {
+            "$ref": "#/components/schemas/FleetId"
+          },
+          "how": {
+            "$ref": "#/components/schemas/HowTaken"
+          },
+          "id": {
+            "$ref": "#/components/schemas/BackupId"
+          },
+          "leftOut": {
+            "items": {
+              "$ref": "#/components/schemas/LeftOut"
+            },
+            "type": "array"
+          },
+          "madeBy": {
+            "$ref": "#/components/schemas/NodeId",
+            "description": "The node that made it, and signed it."
+          },
+          "node": {
+            "$ref": "#/components/schemas/NodeId",
+            "description": "The node that has it."
+          },
+          "number": {
+            "description": "Counts the backups that this VM has in the same place. The clock can be wrong.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/BackupOrigin"
+          },
+          "problem": {
+            "description": "Why it cannot be restored.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Name"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "root": {
+            "$ref": "#/components/schemas/Name",
+            "description": "Which of its `backupRoots` it is in."
+          },
+          "staysUntil": {
+            "$ref": "#/components/schemas/UnixMillis",
+            "description": "Nobody can delete it earlier."
+          },
+          "takenAt": {
+            "$ref": "#/components/schemas/UnixMillis"
+          },
+          "vm": {
+            "$ref": "#/components/schemas/VmId"
+          },
+          "vmName": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Name"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only if this node made it, because the backup does not say it to everybody."
+          }
+        },
+        "required": [
+          "id",
+          "node",
+          "root",
+          "vm",
+          "madeBy",
+          "origin",
+          "fleet",
+          "takenAt",
+          "how",
+          "disks",
+          "leftOut",
+          "number",
+          "bytes",
+          "staysUntil"
+        ],
+        "type": "object"
+      },
+      "BackupAccess": {
+        "additionalProperties": false,
+        "description": "The key of a backup, for the node that restores it. From then on no other backup gets this key.",
+        "properties": {
+          "door": {
+            "description": "The recipient in [`OpenedBackup::door`].",
+            "type": "string"
+          },
+          "force": {
+            "default": false,
+            "description": "Also a backup that no node of this fleet made while it was in it. Anybody who can write to\nthe disk may have put it there.",
+            "type": "boolean"
+          },
+          "key": {
+            "$ref": "#/components/schemas/Bytes64",
+            "description": "What was in [`OpenedBackup::key`], encrypted to it."
+          }
+        },
+        "required": [
+          "door",
+          "key"
+        ],
+        "type": "object"
+      },
+      "BackupId": {
+        "format": "uuid",
+        "type": "string"
+      },
+      "BackupKeySpec": {
+        "additionalProperties": false,
+        "description": "The public half of a key that opens backups. The other half never reaches a node.",
+        "properties": {
+          "project": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Name"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Opens only the backups of this project."
+          },
+          "recipient": {
+            "description": "Begins with `age1pq1`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "recipient"
+        ],
+        "type": "object"
+      },
+      "BackupKeySpecResource": {
+        "description": "The shape of everything the API stores: what was asked for, and what is.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/Kind"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/Metadata"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/BackupKeySpec"
+          },
+          "status": {
+            "$ref": "#/components/schemas/NoStatus"
+          }
+        },
+        "required": [
+          "kind",
+          "metadata",
+          "spec",
+          "status"
+        ],
+        "type": "object"
+      },
+      "BackupKeySpecResourceList": {
+        "description": "Always says which nodes did not answer, so a short list is never mistaken for a full one.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BackupKeySpecResource"
+            },
+            "type": "array"
+          },
+          "unreachable": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/UnreachableNode"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "BackupList": {
+        "description": "Always says which nodes did not answer, so a short list is never mistaken for a full one.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Backup"
+            },
+            "type": "array"
+          },
+          "unreachable": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/UnreachableNode"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "BackupOrigin": {
+        "anyOf": [
+          {
+            "enum": [
+              "member",
+              "former",
+              "afterRemoval",
+              "stranger",
+              "otherFleet",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "BackupRoot": {
+        "additionalProperties": false,
+        "description": "A directory of a node in which it keeps backups. Whoever owns the machine says how much of it they\nmay take, and for how long nobody deletes one.",
+        "properties": {
+          "minAgeDays": {
+            "default": 14,
+            "description": "Nobody can delete a younger backup over the API.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          },
+          "perVm": {
+            "default": 3,
+            "description": "How much the backups of one VM may take: this many times the size of its disks. So no guest\ntakes the room of the others.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sizeGib": {
+            "description": "How much all backups in it may take together. When it is full, there are no new ones, and\nnothing is deleted for them.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "BackupVm": {
+        "additionalProperties": false,
+        "properties": {
+          "gracefulSeconds": {
+            "default": null,
+            "description": "How long the guest may take to shut down, instead of what the VM says.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "root": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Name"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Which of the `backupRoots` of the VM's node gets it. Not needed if there is one."
+          },
+          "sameDisk": {
+            "default": false,
+            "description": "Also into a place on the same disk as the VM, where both are lost together.",
+            "type": "boolean"
+          },
+          "stop": {
+            "default": false,
+            "description": "Stop the VM if it runs, and start it again.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
       },
       "Blake3": {
         "pattern": "^[0-9a-f]{64}$",
@@ -2615,6 +2958,17 @@
       "HostConfigView": {
         "description": "What the node's own configuration file says. It bounds what the API can do, so the API can only\nshow it.",
         "properties": {
+          "backupRoots": {
+            "additionalProperties": false,
+            "default": {},
+            "description": "Where the node keeps backups.",
+            "patternProperties": {
+              "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+                "$ref": "#/components/schemas/BackupRoot"
+              }
+            },
+            "type": "object"
+          },
           "fleetAdmins": {
             "items": {
               "$ref": "#/components/schemas/Name"
@@ -2699,6 +3053,21 @@
           "hostHints"
         ],
         "type": "object"
+      },
+      "HowTaken": {
+        "anyOf": [
+          {
+            "enum": [
+              "stopped",
+              "powerCut",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ]
       },
       "ImageFormat": {
         "enum": [
@@ -3137,6 +3506,7 @@
               "token",
               "device",
               "relay",
+              "backupKey",
               "node",
               "nodeSettings",
               "fleetSettings",
@@ -3192,6 +3562,22 @@
         "required": [
           "request",
           "demand"
+        ],
+        "type": "object"
+      },
+      "LeftOut": {
+        "description": "Something of the VM that is not in the backup.",
+        "properties": {
+          "what": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "what",
+          "why"
         ],
         "type": "object"
       },
@@ -4003,6 +4389,8 @@
               "delete",
               "clone",
               "reconfigure",
+              "backup",
+              "restore",
               "unknown"
             ],
             "type": "string"
@@ -4028,9 +4416,54 @@
           }
         ]
       },
+      "OpenedBackup": {
+        "description": "Whoever has a recovery key can now read what the VM was, and let the node restore it.",
+        "properties": {
+          "backup": {
+            "$ref": "#/components/schemas/Backup"
+          },
+          "definition": {
+            "$ref": "#/components/schemas/Bytes64"
+          },
+          "door": {
+            "$ref": "#/components/schemas/SignedToken",
+            "description": "To whom the key of the backup may be encrypted, signed by the node."
+          },
+          "key": {
+            "$ref": "#/components/schemas/Bytes64"
+          },
+          "manifest": {
+            "$ref": "#/components/schemas/Bytes64",
+            "description": "The files of these names."
+          },
+          "signature": {
+            "$ref": "#/components/schemas/Bytes64"
+          }
+        },
+        "required": [
+          "backup",
+          "manifest",
+          "signature",
+          "key",
+          "definition",
+          "door"
+        ],
+        "type": "object"
+      },
       "Operation": {
         "description": "Something that takes a while. The VM's host owns it.",
         "properties": {
+          "backup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BackupId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The backup that it makes or restores."
+          },
           "createdAt": {
             "$ref": "#/components/schemas/UnixMillis"
           },
@@ -4764,6 +5197,10 @@
           "vm.connect",
           "vm.delete",
           "vm.unlock",
+          "backup.read",
+          "backup.create",
+          "backup.restore",
+          "backup.delete",
           "volume.read",
           "volume.create",
           "volume.use",
@@ -5050,6 +5487,29 @@
           },
           "spec": {
             "$ref": "#/components/schemas/AclSpec"
+          }
+        },
+        "required": [
+          "spec"
+        ],
+        "type": "object"
+      },
+      "PutBackupKeySpec": {
+        "additionalProperties": false,
+        "description": "Creates or replaces an object. Its name and project come from the URL.",
+        "properties": {
+          "labels": {
+            "additionalProperties": false,
+            "default": {},
+            "patternProperties": {
+              "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
+                "$ref": "#/components/schemas/LabelValue"
+              }
+            },
+            "type": "object"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/BackupKeySpec"
           }
         },
         "required": [
@@ -5875,6 +6335,75 @@
         ],
         "type": "object"
       },
+      "RestoreBackup": {
+        "additionalProperties": false,
+        "description": "Makes a VM with the disks of a backup. It is not started.",
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/BackupAccess"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VmId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "identity": {
+            "$ref": "#/components/schemas/SavedIdentity",
+            "description": "Only the device positions carry over. The new VM gets fresh addresses and serial numbers."
+          },
+          "labels": {
+            "additionalProperties": false,
+            "default": {},
+            "patternProperties": {
+              "^[A-Za-z0-9]([A-Za-z0-9._/-]{0,61}[A-Za-z0-9])?$": {
+                "$ref": "#/components/schemas/LabelValue"
+              }
+            },
+            "type": "object"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Name"
+          },
+          "project": {
+            "$ref": "#/components/schemas/Name",
+            "default": "default"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/VmSpec",
+            "description": "Its disks are those of the backup, and each says `blank` for its source."
+          }
+        },
+        "required": [
+          "name",
+          "spec",
+          "identity",
+          "access"
+        ],
+        "type": "object"
+      },
+      "RestoreVm": {
+        "additionalProperties": false,
+        "description": "Puts the disks of a backup in the place of those that a stopped VM has. Everything else of the VM\nstays as it is, and its present disks become volumes.",
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/BackupAccess"
+          },
+          "backup": {
+            "$ref": "#/components/schemas/BackupId"
+          }
+        },
+        "required": [
+          "backup",
+          "access"
+        ],
+        "type": "object"
+      },
       "RevokedKey": {
         "description": "What `key.revoke` did.",
         "properties": {
@@ -6080,6 +6609,55 @@
             "type": "string"
           }
         ]
+      },
+      "SavedIdentity": {
+        "description": "What the guest knows of its hardware, in the form that is stored and sent.",
+        "properties": {
+          "diskSerials": {
+            "additionalProperties": false,
+            "patternProperties": {
+              "^[a-z0-9-]{1,72}$": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "macs": {
+            "additionalProperties": false,
+            "patternProperties": {
+              "^[a-z0-9-]{1,72}$": {
+                "$ref": "#/components/schemas/Mac"
+              }
+            },
+            "type": "object"
+          },
+          "ports": {
+            "additionalProperties": false,
+            "patternProperties": {
+              "^[a-z0-9-]{1,72}$": {
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "smbiosUuid": {
+            "type": "string"
+          },
+          "vmgenid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "smbiosUuid",
+          "vmgenid",
+          "macs",
+          "diskSerials",
+          "ports"
+        ],
+        "type": "object"
       },
       "ScopePath": {
         "pattern": "^/(|images|access|fleet|(projects|pools|storage|nodes|vms|images|volumes)/[a-z0-9_-]+)$",
@@ -10348,6 +10926,351 @@
         "x-berth-target": "audit"
       }
     },
+    "/v1/backup-keys": {
+      "get": {
+        "operationId": "backup.key.list",
+        "parameters": [
+          {
+            "description": "Answer for this node only, without asking the others.",
+            "in": "query",
+            "name": "local",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "default": null,
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupKeySpecResourceList"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "List the recovery keys, as far as the fleet knows them",
+        "tags": [
+          "backup"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "fleet.read",
+        "x-berth-runs-on": "any",
+        "x-berth-target": "fleet"
+      }
+    },
+    "/v1/backup-keys/{name}": {
+      "delete": {
+        "operationId": "backup.key.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Name"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dryRun",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Delete an object of another manager.",
+            "in": "query",
+            "name": "force",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "default": null,
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Whoever manages the object, such as `nix`",
+            "in": "header",
+            "name": "berth-manager",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Refuse if the object has another version",
+            "in": "header",
+            "name": "if-match",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Take back a recovery key; it still opens earlier backups",
+        "tags": [
+          "backup"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "fleet.modify",
+        "x-berth-runs-on": "home",
+        "x-berth-target": "fleet"
+      },
+      "get": {
+        "operationId": "backup.key.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupKeySpecResource"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Show the public half of a recovery key",
+        "tags": [
+          "backup"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "fleet.read",
+        "x-berth-runs-on": "any",
+        "x-berth-target": "fleet"
+      },
+      "put": {
+        "operationId": "backup.key.put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Name"
+            }
+          },
+          {
+            "description": "Take over an object that has no manager.",
+            "in": "query",
+            "name": "adopt",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Return the result without storing it.",
+            "in": "query",
+            "name": "dryRun",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Take over an object of another manager.",
+            "in": "query",
+            "name": "force",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "default": null,
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Give the object up: only its manager is removed.",
+            "in": "query",
+            "name": "release",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Whoever manages the object, such as `nix`",
+            "in": "header",
+            "name": "berth-manager",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Refuse if the object has another version",
+            "in": "header",
+            "name": "if-match",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutBackupKeySpec"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppliedBackupKeySpecResource"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Create or replace a recovery key; later backups open with it",
+        "tags": [
+          "backup"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "fleet.modify",
+        "x-berth-runs-on": "home",
+        "x-berth-target": "fleet",
+        "x-berth-uses": [
+          "fleet.read"
+        ]
+      }
+    },
+    "/v1/backups": {
+      "get": {
+        "operationId": "backup.list",
+        "parameters": [
+          {
+            "description": "Answer for this node only, without asking the others.",
+            "in": "query",
+            "name": "local",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "default": null,
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Only those of this VM.",
+            "in": "query",
+            "name": "vm",
+            "schema": {
+              "default": null,
+              "format": "uuid",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupList"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "List backups",
+        "tags": [
+          "backup"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "backup.read",
+        "x-berth-runs-on": "all",
+        "x-berth-target": "backup"
+      }
+    },
     "/v1/events": {
       "get": {
         "operationId": "event.watch",
@@ -12473,6 +13396,167 @@
         ]
       }
     },
+    "/v1/nodes/{node}/backups/{backup}": {
+      "delete": {
+        "operationId": "backup.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/NodeRef"
+            }
+          },
+          {
+            "in": "path",
+            "name": "backup",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/BackupId"
+            }
+          },
+          {
+            "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
+            "in": "header",
+            "name": "berth-manager",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Delete a backup that is old enough",
+        "tags": [
+          "backup"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "backup.delete",
+        "x-berth-runs-on": "host",
+        "x-berth-target": "backup"
+      }
+    },
+    "/v1/nodes/{node}/backups/{backup}/open": {
+      "post": {
+        "operationId": "backup.open",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/NodeRef"
+            }
+          },
+          {
+            "in": "path",
+            "name": "backup",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/BackupId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenedBackup"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Get what a recovery key opens, and where to send the key of the backup",
+        "tags": [
+          "backup"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "backup.restore",
+        "x-berth-runs-on": "host",
+        "x-berth-target": "backup"
+      }
+    },
+    "/v1/nodes/{node}/backups/{backup}/restore": {
+      "post": {
+        "operationId": "backup.restore",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/NodeRef"
+            }
+          },
+          {
+            "in": "path",
+            "name": "backup",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/BackupId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreBackup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VmCreated"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Make another VM with the disks of a backup",
+        "tags": [
+          "backup"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "backup.restore",
+        "x-berth-runs-on": "host",
+        "x-berth-target": "backup",
+        "x-berth-uses": [
+          "vm.configure",
+          "vm.credentials",
+          "vm.create",
+          "storage.use",
+          "network.use",
+          "network.expose",
+          "vm.nest"
+        ]
+      }
+    },
     "/v1/nodes/{node}/settings": {
       "get": {
         "operationId": "node.settings.get",
@@ -13815,6 +14899,70 @@
         ]
       }
     },
+    "/v1/vms/{vm}/backup": {
+      "post": {
+        "operationId": "vm.backup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vm",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/VmRef"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "default": null,
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupVm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Back up a stopped VM into a directory of its node",
+        "tags": [
+          "vm"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "backup.create",
+        "x-berth-runs-on": "host",
+        "x-berth-target": "vm",
+        "x-berth-uses": [
+          "vm.power"
+        ]
+      }
+    },
     "/v1/vms/{vm}/clone": {
       "post": {
         "operationId": "vm.clone",
@@ -14381,6 +15529,71 @@
         "x-berth-privilege": "vm.power",
         "x-berth-runs-on": "host",
         "x-berth-target": "vm"
+      }
+    },
+    "/v1/vms/{vm}/restore": {
+      "post": {
+        "operationId": "vm.restore",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vm",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/VmRef"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "default": null,
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreVm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Give a stopped VM the disks of one of its backups",
+        "tags": [
+          "vm"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "backup.restore",
+        "x-berth-runs-on": "host",
+        "x-berth-target": "vm",
+        "x-berth-uses": [
+          "vm.configure",
+          "vm.credentials"
+        ]
       }
     },
     "/v1/vms/{vm}/start": {
