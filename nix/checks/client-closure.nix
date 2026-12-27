@@ -16,10 +16,13 @@ pkgs.runCommand "berth-client-closure" { } ''
     cat names
     exit 1
   fi
-  if ${pkgs.binutils-unwrapped}/bin/readelf --program-headers ${client}/bin/berth | grep INTERP; then
-    echo 'the client is not one static program'
-    exit 1
-  fi
-  ${client}/bin/berth --version
+  for name in berth berthtop; do
+    program=${client}/bin/$name
+    if ${pkgs.binutils-unwrapped}/bin/readelf --program-headers "$program" | grep INTERP; then
+      echo "$name is not statically linked"
+      exit 1
+    fi
+    "$program" --version | grep -Fx "$name ${client.version}"
+  done
   echo "$size" > $out
 ''

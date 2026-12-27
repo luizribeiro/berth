@@ -86,6 +86,7 @@ hyper-util = { version = "0.1.22", default-features = false, features = [
   "tokio",
 ] }
 insta = { version = "1.49.0", default-features = false, features = ["json"] }
+iocraft = "0.9.7"
 iroh = { version = "=1.7.0", default-features = false, features = [
   "tls-ring-ml-kem",
 ] }
@@ -149,6 +150,7 @@ tower = { version = "0.5.3", default-features = false }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 uuid = { version = "1.30.0", default-features = false, features = ["serde"] }
+unicode-width = "0.2.2"
 zeroize = { version = "1.9.2", features = ["derive"] }
 zstd = { version = "0.14.6", default-features = false }
 

@@ -144,7 +144,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cargo-cache: client
-      - run: cargo nextest run --package berth --package berth-client --package berth-converge
+      - run: cargo nextest run --package berth --package berthtop --package berth-client --package berth-converge
 
   # The packages for other systems. There is only room to cache QEMU, so they take long.
   packages:

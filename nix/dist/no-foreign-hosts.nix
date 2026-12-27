@@ -6,6 +6,7 @@
 let
   names = [
     "berth"
+    "berthtop"
     "berthd"
     "berth-archive"
   ]
@@ -31,6 +32,7 @@ pkgs.runCommand "berth-no-foreign-hosts" { inherit client node; } ''
   for name in ${pkgs.lib.escapeShellArgs names}; do
     grep -qE "/bin/$name$" files || { echo "$name is not here to be checked"; exit 1; }
   done
+  "$client/bin/berthtop" --version | grep -Fx "berthtop ${client.version}"
   # The relay's own page links to https://iroh.computer/, which nothing ever opens.
   mapfile -t programs < files
   code=0

@@ -5,14 +5,14 @@ if [[ $# != 3 || $(/usr/bin/uname -sm) != 'Darwin arm64' ]]; then
   echo 'Run on Apple Silicon with CLIENT_PACKAGE NODE_PACKAGE EXPECTED_VERSION' >&2
   exit 2
 fi
-client=$1/bin/berth
+client=$1/bin
 node=$2/bin
 version=$3
-for program in "$client" "$node"/{berthd,berth-vmm-proxy,berth-archive,berth-vz}; do
+for program in "$client"/{berth,berthtop} "$node"/{berthd,berth-vmm-proxy,berth-archive,berth-vz}; do
   [[ -x "$program" ]] || { echo "Missing executable $program" >&2; exit 1; }
   /usr/bin/codesign --verify --strict "$program"
 done
-for program in "$client" "$node/berthd"; do
+for program in "$client"/{berth,berthtop} "$node/berthd"; do
   actual=$("$program" --version)
   [[ $actual == "${program##*/} $version" ]] || {
     echo "$program reported $actual, expected version $version" >&2

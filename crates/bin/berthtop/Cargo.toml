@@ -1,0 +1,29 @@
+[package]
+name = "berthtop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Live terminal dashboard for a Berth fleet"
+
+[dependencies]
+anyhow.workspace = true
+berth-api.workspace = true
+berth-auth.workspace = true
+berth-client.workspace = true
+berth-transport.workspace = true
+berth-types.workspace = true
+clap.workspace = true
+futures-util.workspace = true
+iocraft.workspace = true
+tokio = { workspace = true, features = [
+  "macros",
+  "rt-multi-thread",
+  "sync",
+  "time",
+] }
+unicode-width.workspace = true
+
+[lints]
+workspace = true

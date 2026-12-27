@@ -69,6 +69,7 @@ crates = [
   "berth-vmctl",
   "berth-vmm-proxy",
   "berthd",
+  "berthtop",
 ]
 
 [[layer]]
@@ -79,7 +80,7 @@ crates = ["berth-conformance", "berth-e2e", "xtask"]
 # A laptop that only talks to a fleet must not need anything of a hypervisor.
 [[closure]]
 name = "client"
-roots = ["berth", "berth-client", "berth-converge"]
+roots = ["berth", "berthtop", "berth-client", "berth-converge"]
 workspace = [
   "berth-age",
   "berth-api",

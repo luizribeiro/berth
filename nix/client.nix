@@ -10,11 +10,14 @@
     }:
     let
       craneLib = (inputs.crane.mkLib pkgs).overrideToolchain rustToolchain;
-      crates = [ "berth" ];
+      crates = [
+        "berth"
+        "berthtop"
+      ];
       cc = pkgs.pkgsStatic.stdenv.cc;
       target = pkgs.pkgsStatic.stdenv.hostPlatform.rust.rustcTarget;
       variable = lib.replaceStrings [ "-" ] [ "_" ] target;
-      # One file that runs on any Linux.
+      # Each binary must run on any Linux.
       static = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         CARGO_BUILD_TARGET = target;
         "CC_${variable}" = "${cc}/bin/${cc.targetPrefix}cc";
@@ -32,11 +35,13 @@
             pname = "berth-static";
             CARGO_PROFILE = profile;
             inherit src version;
-            cargoExtraArgs = "--locked --package berth";
+            cargoExtraArgs = "--locked " + lib.concatMapStringsSep " " (name: "--package ${name}") crates;
             strictDeps = true;
             doCheck = false;
             env = static;
           };
+          # The two static programs share a 60 MiB closure budget.
+          stripAllList = lib.optionals pkgs.stdenv.hostPlatform.isLinux [ "bin" ];
           nativeBuildInputs = [ pkgs.installShellFiles ];
           postInstall = ''
             installShellCompletion --cmd berth \

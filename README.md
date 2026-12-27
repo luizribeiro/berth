@@ -70,6 +70,39 @@ berthd user down --stop-vms --purge
 
 `berth --help` shows what else there is.
 
+## Watch the fleet
+
+`berthtop` opens a read-only terminal dashboard using the same login, context
+and local instance as `berth`. Try it without a node with `berthtop --demo`.
+
+```sh
+berthtop
+berthtop --node attic
+berthtop --project lab --view vms
+berthtop --vm web --view processes
+berthtop --once
+```
+
+Press `1` through `6` for the overview, nodes, VMs, processes, storage and
+recent operations. Use the arrow keys and Enter to go from a node to its
+VMs and from a VM to its processes. Search with `/`, group by host with
+`t`, and sort by CPU, memory, I/O or name with `c`, `m`, `i` or `n`.
+Space freezes the display, Escape goes back, `?` shows the keys and `q` quits.
+Redirecting output prints a single snapshot.
+
+The graphs show measured host usage across reporting nodes. The fraction
+under a graph counts the nodes contributing to it. A dash means a reading
+is unavailable. Older nodes can still show inventory. CPU across nodes is
+weighted by threads. For a VM or process, 100% is one busy thread. VM
+memory includes what the hypervisor uses. ALLOC is the configured RAM.
+Disk and network rates are bytes per second. Linux VM disk rates depend
+on the host exposing cgroup I/O counters.
+
+The process view asks [the guest agent](docs/guest-agent.md) for a bounded
+sample only while the view is open. It requires `vm.process.read` on the
+VM in addition to the right to see it. The numbers come from the guest.
+A guest without a supporting agent still has its host measurements.
+
 ## Power and memory
 
 `berth vm pause web` holds a running VM in memory. Check its phase with
@@ -668,7 +701,7 @@ berth will be managed through a web UI, an HTTP API, a CLI and Nix.
 
 The flake builds the programs in two ways:
 
-- `berth-dist` (the CLI) and `berth-node-dist` (everything a node runs) are the
+- `berth-dist` (the CLI and `berthtop`) and `berth-node-dist` (everything a node runs) are the
   ones to install.
 - `berth` and `berth-node` are for tests. They build faster, but still contain
   the addresses of public relays that berth never uses.
