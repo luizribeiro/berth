@@ -84,6 +84,13 @@ impl Network {
                     match self.bind(&fleet, &deps.clock).await {
                         Ok(transport) => drop(self.transport.send_replace(Some(transport.into()))),
                         Err(error) if self.listen.is_some() => {
+                            if let DialError::Io(cause) = &error
+                                && let Some(errno) = cause.raw_os_error()
+                            {
+                                let _ = sd_notify::notify(&[sd_notify::NotifyState::Errno(
+                                    errno.unsigned_abs(),
+                                )]);
+                            }
                             return Err(error).context("listening for other nodes");
                         }
                         Err(error) => {

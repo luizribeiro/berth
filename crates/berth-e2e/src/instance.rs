@@ -3,7 +3,7 @@ use std::{
     fs::{self, DirBuilder, File},
     io,
     net::{Ipv4Addr, TcpListener, UdpSocket},
-    os::unix::fs::DirBuilderExt,
+    os::unix::{fs::DirBuilderExt, net::UnixDatagram},
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     sync::atomic::{AtomicU32, Ordering},
@@ -11,11 +11,13 @@ use std::{
 };
 
 use anyhow::{Context, bail, ensure};
-use berth_api::{NoBody, NoPath, NoQuery, ops::VERSION_GET};
 use berth_auth::SoftwareKey;
 use berth_client::Client;
 use berth_types::InstanceName;
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::{
+    io::Errno,
+    process::{Pid, Signal, kill_process},
+};
 use tempfile::TempDir;
 use tokio::{
     sync::OnceCell,
@@ -26,6 +28,8 @@ use crate::{bin, bundle, client_env::berth};
 
 /// Many times what it takes on a machine that has nothing else to do.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(60);
+
+const LISTEN_ATTEMPTS: usize = 3;
 
 #[derive(Clone, Debug, Default)]
 pub struct InstanceOptions {
@@ -96,6 +100,35 @@ impl Instance {
 
     /// `config` is added to the node's `node.toml`.
     pub async fn start_with(options: InstanceOptions, config: &str) -> anyhow::Result<Self> {
+        Self::start_with_port(options, config, free_udp_port).await
+    }
+
+    /// A test can propose an occupied port to force a collision on the first attempt.
+    pub async fn start_with_port(
+        options: InstanceOptions,
+        config: &str,
+        mut free_port: impl FnMut() -> io::Result<u16>,
+    ) -> anyhow::Result<Self> {
+        if !options.listen {
+            return Self::start_once(options, config, None).await;
+        }
+        // The initial signed roster uses this port. If another socket takes it before berthd can
+        // listen, the next attempt needs a fresh state directory.
+        for _ in 1..LISTEN_ATTEMPTS {
+            let attempt = Self::start_once(options.clone(), config, Some(free_port()?)).await;
+            match attempt {
+                Err(error) if error.downcast_ref::<Errno>() == Some(&Errno::ADDRINUSE) => {}
+                result => return result,
+            }
+        }
+        Self::start_once(options, config, Some(free_port()?)).await
+    }
+
+    async fn start_once(
+        options: InstanceOptions,
+        config: &str,
+        port: Option<u16>,
+    ) -> anyhow::Result<Self> {
         let (name, root) = new_root()?;
         let mut private = DirBuilder::new();
         private.recursive(true).mode(0o700);
@@ -107,8 +140,7 @@ impl Instance {
         if let Some(node) = &options.node_name {
             text += &format!("name = {node:?}\n");
         }
-        if options.listen {
-            let port = free_udp_port()?;
+        if let Some(port) = port {
             text += &format!("listen.iroh = \"127.0.0.1:{port}\"\n");
         }
         fs::write(state.join("node.toml"), text + config)?;
@@ -229,6 +261,11 @@ impl Instance {
             .create(true)
             .append(true)
             .open(self.log_file())?;
+        // The Unix API can answer before the configured UDP listener binds.
+        let notify = tempfile::tempdir_in(self.root.path())?;
+        let notify_path = notify.path().join("ready");
+        let ready = UnixDatagram::bind(&notify_path)?;
+        ready.set_nonblocking(true)?;
         let backend = if self.options.fake { "fake" } else { "qemu" };
         let guests: Option<OsString> = (!self.options.fake).then(|| bundle().into());
         let daemon = Command::new(bin("berthd"))
@@ -237,6 +274,7 @@ impl Instance {
             .env("HOME", self.root.path())
             .env("XDG_STATE_HOME", self.root.path().join("state"))
             .env("XDG_RUNTIME_DIR", &self.runtime_home)
+            .env("NOTIFY_SOCKET", &notify_path)
             .envs(nix_directory().map(|directory| ("PATH", directory)))
             .env("BERTH_FAILPOINTS", &self.failpoints)
             .envs(guests.map(|bundle| ("BERTH_BUNDLE", bundle)))
@@ -247,19 +285,37 @@ impl Instance {
             .context("starting berthd")?;
         self.daemon = Some(daemon);
         let deadline = Instant::now() + PATIENCE;
+        let occupied = format!("ERRNO={}", Errno::ADDRINUSE.raw_os_error());
+        let mut collision = false;
         loop {
-            if let Some(status) = self.daemon()?.try_wait()? {
-                self.daemon = None;
-                bail!("berthd ended with {status}\n{}", self.log());
+            // A listener error can still be queued when we first notice the daemon has exited.
+            let status = self.daemon()?.try_wait()?;
+            let mut message = [0; 128];
+            match ready.recv(&mut message) {
+                Ok(len) => {
+                    for field in message[..len].split(|byte| *byte == b'\n') {
+                        if field == b"READY=1" && status.is_none() {
+                            return Ok(());
+                        }
+                        if field == occupied.as_bytes() {
+                            collision = true;
+                        }
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                Err(error) => return Err(error.into()),
             }
-            if let Ok(client) = self.client().await
-                && let Ok(_) = (client.call(&VERSION_GET, NoPath {}, NoQuery {}, NoBody)).await
-            {
-                return Ok(());
+            if let Some(status) = status {
+                self.daemon = None;
+                let message = format!("berthd ended with {status}\n{}", self.log());
+                if collision {
+                    return Err(Errno::ADDRINUSE).context(message);
+                }
+                bail!(message);
             }
             ensure!(
                 Instant::now() < deadline,
-                "berthd does not answer\n{}",
+                "berthd is not ready\n{}",
                 self.log()
             );
             sleep(Duration::from_millis(20)).await;

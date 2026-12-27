@@ -3,7 +3,11 @@
 //! passes on to another.
 #![allow(clippy::unwrap_used)]
 
-use std::time::Duration;
+use std::{
+    io,
+    net::{Ipv4Addr, UdpSocket},
+    time::Duration,
+};
 
 use berth_api::{
     AuditQuery, AuditRecord, ConsoleQuery, CreateVm, DeleteQuery, DeleteVmQuery, EffectiveQuery,
@@ -21,6 +25,41 @@ use tokio::time::{Instant, sleep, timeout};
 /// How long a node may take to hear of a change. The design says that a stream is checked every
 /// five seconds.
 const NEWS: Duration = Duration::from_secs(30);
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn a_taken_udp_port_is_replaced_in_the_roster() -> anyhow::Result<()> {
+    let taken = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let taken_addr = taken.local_addr()?;
+    let options = InstanceOptions {
+        fake: true,
+        listen: true,
+        ..Default::default()
+    };
+    let mut attempts = 0;
+    let node = Instance::start_with_port(options, "", || {
+        attempts += 1;
+        if attempts == 1 {
+            Ok(taken_addr.port())
+        } else {
+            Ok(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?
+                .local_addr()?
+                .port())
+        }
+    })
+    .await?;
+    assert!(attempts > 1);
+
+    let roster = node.client().await?.roster().await?;
+    let own = roster
+        .node(&roster.home())
+        .expect("the node is in its fleet");
+    assert_eq!(own.addrs.len(), 1);
+    assert_ne!(own.addrs[0], taken_addr);
+    let bind = UdpSocket::bind(own.addrs[0]).expect_err("the daemon has bound the roster's port");
+    assert_eq!(bind.kind(), io::ErrorKind::AddrInUse);
+    Ok(())
+}
 
 struct Fleet {
     home: Instance,

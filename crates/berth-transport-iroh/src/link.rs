@@ -11,7 +11,7 @@ use berth_types::{Millis, UnixMillis};
 use iroh::{
     Endpoint, NetReportConfig, RelayConfig, RelayMap, RelayMode, RelayProtocolVersion, RelayUrl,
     SecretKey, Watcher,
-    endpoint::{PortmapperConfig, QuicTransportConfig, RelayStatus, VarInt, presets},
+    endpoint::{BindError, PortmapperConfig, QuicTransportConfig, RelayStatus, VarInt, presets},
 };
 use tokio::{sync::Notify, time::timeout};
 
@@ -128,7 +128,10 @@ impl Link {
                 .map_err(|error| config(&error))?;
         }
         Ok(Self {
-            endpoint: builder.bind().await.map_err(|error| config(&error))?,
+            endpoint: builder.bind().await.map_err(|error| match error {
+                BindError::Sockets { source, .. } => DialError::Io(source),
+                error => config(&error),
+            })?,
             relays: tokens.into(),
         })
     }
