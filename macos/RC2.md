@@ -1,7 +1,7 @@
 # RC2 on Apple Silicon
 
-The EFI and HVF work starts at `294fdb0` on `rc/macos-host`. The source version
-stays at 0.1.0-rc.1 until release preparation. See [the setup guide](README.md)
+The EFI and HVF work starts at `294fdb0` on `rc/macos-host`. The integration branch
+uses 0.1.0-rc.2 for compatibility testing. See [the setup guide](README.md)
 for the direct Linux fixture. This log separates experiments from the features
 available through the node.
 

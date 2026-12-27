@@ -1,0 +1,71 @@
+[
+  {
+    "title": "backupRoot",
+    "schema": 1,
+    "value": {
+      "name": "vault",
+      "path": "/mnt/backups"
+    }
+  },
+  {
+    "title": "backupSeries",
+    "schema": 1,
+    "value": {
+      "digestKey": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "key": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "label": "db",
+      "readers": [
+        "abababababababababababababababababababababababababababababababab"
+      ],
+      "recipient": "age1pq1example",
+      "root": "vault",
+      "series": "01a2a71c-9d00-7505-8505-050505050505",
+      "vm": "01a2a126-bc00-7303-8303-030303030303"
+    }
+  },
+  {
+    "title": "backedUpVm",
+    "schema": 1,
+    "value": {
+      "name": "db",
+      "project": {
+        "id": "o_aqcaibaeaqcaibaeaqcaibaeaq",
+        "name": "default"
+      },
+      "vm": "01a2a126-bc00-7303-8303-030303030303"
+    }
+  }
+]

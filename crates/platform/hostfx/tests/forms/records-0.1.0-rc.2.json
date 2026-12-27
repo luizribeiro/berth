@@ -1,0 +1,58 @@
+[
+  {
+    "title": "volume",
+    "value": {
+      "format": {
+        "overlay": {
+          "base": "0303030303030303030303030303030303030303030303030303030303030303",
+          "size": 5
+        }
+      },
+      "purpose": "disk",
+      "v": 1,
+      "vm": "00000000-0001-7101-8101-010101010101"
+    }
+  },
+  {
+    "title": "volume",
+    "value": {
+      "format": "raw",
+      "purpose": "nvram",
+      "v": 1,
+      "vm": "00000000-0001-7101-8101-010101010101"
+    }
+  },
+  {
+    "title": "volume",
+    "value": {
+      "format": "raw",
+      "purpose": "seed",
+      "v": 1,
+      "vm": "00000000-0001-7101-8101-010101010101"
+    }
+  },
+  {
+    "title": "volume",
+    "value": {
+      "format": "raw",
+      "purpose": "disk",
+      "v": 1
+    }
+  },
+  {
+    "title": "image",
+    "value": {
+      "format": "raw",
+      "v": 1,
+      "virtual-size": 1073741824
+    }
+  },
+  {
+    "title": "image",
+    "value": {
+      "format": "qcow2",
+      "v": 1,
+      "virtual-size": 1073741824
+    }
+  }
+]

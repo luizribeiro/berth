@@ -1,0 +1,13 @@
+[
+  {
+    "title": "high-water",
+    "value": {
+      "epoch": 1,
+      "fleet": "f_a4dqobyha4dqobyha4dqobyha4",
+      "seq": 300,
+      "tombstones": [
+        "fff0439e17a0c4771f0aea484a3662f0597c9b2c0f5f804068dce180f926bb9e"
+      ]
+    }
+  }
+]

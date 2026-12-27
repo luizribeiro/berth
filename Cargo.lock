@@ -337,7 +337,7 @@ checksum = "efbd3e1070bbdf4cd88a75264e18e8a26f7cb5c6949eadf0ceb85fb159cf08f8"
 
 [[package]]
 name = "berth"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -376,7 +376,7 @@ dependencies = [
 
 [[package]]
 name = "berth-access"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "async-trait",
  "berth-api",
@@ -400,7 +400,7 @@ dependencies = [
 
 [[package]]
 name = "berth-age"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "age",
  "thiserror 2.0.24",
@@ -409,7 +409,7 @@ dependencies = [
 
 [[package]]
 name = "berth-agent"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
  "berth-agent-proto",
@@ -425,7 +425,7 @@ dependencies = [
 
 [[package]]
 name = "berth-agent-proto"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "berth-forms",
  "berth-types",
@@ -438,7 +438,7 @@ dependencies = [
 
 [[package]]
 name = "berth-api"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "berth-auth",
  "berth-backup-core",
@@ -457,7 +457,7 @@ dependencies = [
 
 [[package]]
 name = "berth-archive"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
  "berth-age",
@@ -476,7 +476,7 @@ dependencies = [
 
 [[package]]
 name = "berth-auth"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "berth-forms",
  "berth-types",
@@ -496,7 +496,7 @@ dependencies = [
 
 [[package]]
 name = "berth-backend-ch"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "berth-caps",
  "berth-lower",
@@ -514,7 +514,7 @@ dependencies = [
 
 [[package]]
 name = "berth-backend-fake"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "berth-caps",
  "berth-lower",
@@ -529,7 +529,7 @@ dependencies = [
 
 [[package]]
 name = "berth-backend-qemu"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "berth-backend-qemu",
  "berth-caps",
@@ -548,7 +548,7 @@ dependencies = [
 
 [[package]]
 name = "berth-backend-vz"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "berth-caps",
  "berth-lower",
@@ -560,7 +560,7 @@ dependencies = [
 
 [[package]]
 name = "berth-backup"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "async-trait",
  "berth-age",
@@ -591,7 +591,7 @@ dependencies = [
 
 [[package]]
 name = "berth-backup-core"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "berth-auth",
  "berth-caps",
@@ -611,7 +611,7 @@ dependencies = [
 
 [[package]]
 name = "berth-caps"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "berth-types",
  "proptest",
@@ -622,7 +622,7 @@ dependencies = [
 
 [[package]]
 name = "berth-client"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "async-trait",
  "berth-api",
@@ -654,7 +654,7 @@ dependencies = [
 
 [[package]]
 name = "berth-conformance"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
  "berth-backend-fake",
@@ -677,7 +677,7 @@ dependencies = [
 
 [[package]]
 name = "berth-converge"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "berth-api",
  "berth-auth",
@@ -701,7 +701,7 @@ dependencies = [
 
 [[package]]
 name = "berth-e2e"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -725,7 +725,7 @@ dependencies = [
 
 [[package]]
 name = "berth-fleet"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "async-trait",
  "berth-api",
@@ -762,7 +762,7 @@ dependencies = [
 
 [[package]]
 name = "berth-fleet-core"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "berth-auth",
  "berth-caps",
@@ -781,7 +781,7 @@ dependencies = [
 
 [[package]]
 name = "berth-forms"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -790,7 +790,7 @@ dependencies = [
 
 [[package]]
 name = "berth-host"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -812,7 +812,7 @@ dependencies = [
 
 [[package]]
 name = "berth-hostfx"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "berth-forms",
  "berth-privd-proto",
@@ -831,7 +831,7 @@ dependencies = [
 
 [[package]]
 name = "berth-launch"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
  "berth-hostfx",
@@ -845,7 +845,7 @@ dependencies = [
 
 [[package]]
 name = "berth-lower"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "berth-caps",
  "berth-privd-proto",
@@ -859,7 +859,7 @@ dependencies = [
 
 [[package]]
 name = "berth-node"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -902,7 +902,7 @@ dependencies = [
 
 [[package]]
 name = "berth-node-core"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "berth-fleet-core",
  "berth-privd-proto",
@@ -915,7 +915,7 @@ dependencies = [
 
 [[package]]
 name = "berth-ops"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "berth-api",
  "berth-fleet-core",
@@ -930,7 +930,7 @@ dependencies = [
 
 [[package]]
 name = "berth-os"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
  "berth-auth",
@@ -945,7 +945,7 @@ dependencies = [
 
 [[package]]
 name = "berth-privd"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
  "berth-hostfx",
@@ -959,7 +959,7 @@ dependencies = [
 
 [[package]]
 name = "berth-privd-proto"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "berth-types",
  "insta",
@@ -971,7 +971,7 @@ dependencies = [
 
 [[package]]
 name = "berth-relay"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
  "berth-api",
@@ -1000,7 +1000,7 @@ dependencies = [
 
 [[package]]
 name = "berth-service"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "async-trait",
  "berth-api",
@@ -1029,7 +1029,7 @@ dependencies = [
 
 [[package]]
 name = "berth-spec"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "berth-auth",
  "berth-caps",
@@ -1046,7 +1046,7 @@ dependencies = [
 
 [[package]]
 name = "berth-storage"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1081,7 +1081,7 @@ dependencies = [
 
 [[package]]
 name = "berth-store"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "berth-api",
  "berth-types",
@@ -1098,7 +1098,7 @@ dependencies = [
 
 [[package]]
 name = "berth-translate"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "berth-caps",
  "berth-lower",
@@ -1112,7 +1112,7 @@ dependencies = [
 
 [[package]]
 name = "berth-transport"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "async-trait",
  "berth-api",
@@ -1140,7 +1140,7 @@ dependencies = [
 
 [[package]]
 name = "berth-transport-iroh"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "async-trait",
  "berth-auth",
@@ -1159,7 +1159,7 @@ dependencies = [
 
 [[package]]
 name = "berth-types"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "blake3",
  "data-encoding",
@@ -1175,7 +1175,7 @@ dependencies = [
 
 [[package]]
 name = "berth-vmctl"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
  "berth-host",
@@ -1191,7 +1191,7 @@ dependencies = [
 
 [[package]]
 name = "berth-vmm-proto"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "berth-caps",
  "berth-forms",
@@ -1204,7 +1204,7 @@ dependencies = [
 
 [[package]]
 name = "berth-vmm-proxy"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1240,7 +1240,7 @@ dependencies = [
 
 [[package]]
 name = "berth-workload"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "async-trait",
  "berth-api",
@@ -1268,7 +1268,7 @@ dependencies = [
 
 [[package]]
 name = "berthd"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6540,7 +6540,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "anyhow",
  "berth-api",

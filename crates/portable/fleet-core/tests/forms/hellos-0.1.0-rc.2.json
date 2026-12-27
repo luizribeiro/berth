@@ -1,0 +1,16 @@
+[
+  {
+    "title": "berth/peer-hello/v1 device to a node",
+    "value": {
+      "digest": "0d8954205cfdf038ae8cc353eaf3b188d5772bb873674227534143394b23ca5f",
+      "signed": "ZBAHBwcHBwcHBwcHBwcHBwcHCAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgBEEDY0iX0GA75KnZ72OiKQvAAHGRfdDNvZ2l3Y21ya2dzNWxqNDdrcjZqaXRleXWAiXohA500aqvhRm21AGdJrlJR91kSojNrUCJUDynx29yY6jI2QND0DJ1vHctQLHOWcvg5Uy3bC4Lzr8xBHkWaCOhd6JM8DZUMR2f2ZykvboUURFxpAxTWQ2-ouhimUIykmY99um4"
+    }
+  },
+  {
+    "title": "berth/peer-hello/v1 invite to a relay",
+    "value": {
+      "digest": "119a79a11f0d5974424f32ff648eee0e0b01767d4eccf0a21ae1aae618e55c2b",
+      "signed": "iwIQBwcHBwcHBwcHBwcHBwcHBwgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIABVodHRwczovL3JlbGF5LmV4YW1wbGUBWxAHBwcHBwcHBwcHBwcHBwcHEBl2RlStV6y0z24HltcMxCQAAQRzaXRlBWF0dGljAQRyYWNrASEDKy_YLNf0W4mZReolUSkxCh2K5l32fiZNzSuVruSYc7aAiXohA500aqvhRm21AGdJrlJR91kSojNrUCJUDynx29yY6jI2QOHzPC01-xx6lP_eh_7C_XroCSYijpnv7XHwKTfRlHL8ENKUQ5DXXnbt4P5m9cEc59nYiEo5EkKi7dNSlY1AesiAiXohA500aqvhRm21AGdJrlJR91kSojNrUCJUDynx29yY6jI2QCOvN1Gq3BipPORAgBhy9851x6c01yOB7GJmf0WNgBPzT12vUmBDkOFfRS3M5VYFVsL0soR5McDo009Gnu2J6kw"
+    }
+  }
+]
