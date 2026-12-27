@@ -220,7 +220,7 @@ fn cannot_expand() -> Problem {
         "cannot expand the verified qcow2 image into a raw disk",
     )
     .with_hint(
-        "use a standalone, clean qcow2 v3 image with standard L2 entries, or import a raw image",
+        "use a standalone, clean qcow2 v3 image with standard L2 entries and no compression or DEFLATE, or import a raw image. Zstandard expansion is unavailable",
     )
 }
 

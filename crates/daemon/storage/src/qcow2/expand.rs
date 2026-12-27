@@ -50,7 +50,9 @@ pub fn expand(mut image: &File, expected: Sha256, mut out: impl Write) -> io::Re
     let cluster = 1u64 << bits;
     let mut second = vec![0; cluster as usize];
     let mut data = vec![0; cluster as usize];
-    let zstd = features & COMPRESSION != 0;
+    if features & COMPRESSION != 0 {
+        return Err(invalid("Zstandard qcow2 expansion is unavailable"));
+    }
     let mut hash = sha2::Sha256::new();
     for index in 0..remaining.div_ceil(cluster * (cluster / 8)) {
         let mut entry = [0; 8];
@@ -65,7 +67,7 @@ pub fn expand(mut image: &File, expected: Sha256, mut out: impl Write) -> io::Re
         for &entry in second.as_chunks::<8>().0 {
             let entry = u64::from_be_bytes(entry);
             if entry & COMPRESSED != 0 {
-                decompress(image, entry, bits, zstd, &mut data)?;
+                decompress(image, entry, bits, &mut data)?;
             } else if entry == 0 || entry & ZERO != 0 {
                 if entry & !ZERO != 0 {
                     let offset = address(entry & !ZERO, cluster)?;
@@ -98,9 +100,9 @@ fn address(entry: u64, cluster: u64) -> io::Result<u64> {
     Ok(offset)
 }
 
-fn decompress(image: &File, entry: u64, bits: u32, zstd: bool, data: &mut [u8]) -> io::Result<()> {
+fn decompress(image: &File, entry: u64, bits: u32, data: &mut [u8]) -> io::Result<()> {
     // The count includes the sector containing the first byte. Two clusters
-    // can share a sector, so bytes after the first frame belong to neither decoder.
+    // can share a sector, so the decoder stops at the end of the DEFLATE stream.
     let shift = 62 - (bits - 8);
     let offset = entry & ((1 << shift) - 1);
     if entry & COPIED != 0 || offset < 1 << bits {
@@ -109,19 +111,13 @@ fn decompress(image: &File, entry: u64, bits: u32, zstd: bool, data: &mut [u8]) 
     let sectors = ((entry & !COMPRESSED) >> shift) + 1;
     let mut packed = vec![0; (sectors * SECTOR - offset % SECTOR) as usize];
     image.read_exact_at(&mut packed, offset)?;
-    let count = if zstd {
-        let end = zstd::zstd_safe::find_frame_compressed_size(&packed)
-            .map_err(|_| invalid("invalid zstd frame"))?;
-        zstd::bulk::decompress_to_buffer(&packed[..end], data)?
-    } else {
-        miniz_oxide::inflate::decompress_slice_iter_to_slice(
-            data,
-            std::iter::once(packed.as_slice()),
-            false,
-            false,
-        )
-        .map_err(|_| invalid("invalid DEFLATE stream"))?
-    };
+    let count = miniz_oxide::inflate::decompress_slice_iter_to_slice(
+        data,
+        std::iter::once(packed.as_slice()),
+        false,
+        false,
+    )
+    .map_err(|_| invalid("invalid DEFLATE stream"))?;
     if count != data.len() {
         return Err(invalid("a compressed cluster has the wrong size"));
     }
@@ -185,16 +181,22 @@ mod tests {
             &miniz_oxide::deflate::compress_to_vec(&data, 6),
         );
         assert_eq!(decode(&bytes, Sha256::of(&bytes)).unwrap(), data);
-        put(&mut bytes, 72, &COMPRESSION.to_be_bytes());
-        bytes[104] = 1;
-        put(&mut bytes, offset, &zstd::bulk::compress(&data, 3).unwrap());
-        assert_eq!(decode(&bytes, Sha256::of(&bytes)).unwrap(), data);
         put(
             &mut bytes,
             offset,
-            &zstd::bulk::compress(&data[..512], 3).unwrap(),
+            &miniz_oxide::deflate::compress_to_vec(&data[..512], 6),
         );
         assert!(decode(&bytes, Sha256::of(&bytes)).is_err());
+    }
+
+    #[test]
+    fn zstandard_can_still_be_admitted_but_not_expanded() {
+        let mut bytes = disk(CLUSTER);
+        put(&mut bytes, 72, &COMPRESSION.to_be_bytes());
+        bytes[104] = 1;
+        assert_eq!(check(&bytes, bytes.len() as u64), Ok(CLUSTER as u64));
+        let error = decode(&bytes, Sha256::of(&bytes)).unwrap_err();
+        assert!(error.to_string().contains("Zstandard"));
     }
 
     #[test]
