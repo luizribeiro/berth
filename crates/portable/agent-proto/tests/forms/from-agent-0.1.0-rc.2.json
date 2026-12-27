@@ -57,6 +57,28 @@
     }
   },
   {
+    "title": "processes",
+    "value": {
+      "c": {
+        "boot_id": "boot",
+        "processes": [
+          {
+            "cpuUsec": 2000,
+            "name": "init",
+            "pid": 2,
+            "ppid": 1,
+            "rssBytes": 4096,
+            "startTicks": 10,
+            "uid": 0
+          }
+        ],
+        "truncated": false,
+        "uptime_ms": 5200
+      },
+      "t": "processes"
+    }
+  },
+  {
     "title": "error",
     "value": {
       "c": {

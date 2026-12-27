@@ -14,7 +14,7 @@
         "incarnation": "01a2aab6-3e80-7202-8202-020202020202",
         "proto": {
           "major": 2,
-          "minor": 1
+          "minor": 2
         },
         "vm": "01a2aab6-3e80-7101-8101-010101010101"
       },
@@ -62,6 +62,36 @@
               "block_written_bytes": 0
             },
             "t": "stats"
+          }
+        }
+      },
+      "t": "ack"
+    }
+  },
+  {
+    "title": "ack",
+    "value": {
+      "c": {
+        "id": 7,
+        "result": {
+          "Ok": {
+            "c": {
+              "boot_id": "boot",
+              "processes": [
+                {
+                  "cpuUsec": 2000,
+                  "name": "init",
+                  "pid": 2,
+                  "ppid": 1,
+                  "rssBytes": 4096,
+                  "startTicks": 10,
+                  "uid": 0
+                }
+              ],
+              "truncated": false,
+              "uptime_ms": 5200
+            },
+            "t": "processes"
           }
         }
       },

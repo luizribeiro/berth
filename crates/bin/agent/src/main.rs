@@ -7,6 +7,7 @@ mod exec;
 mod guest_api;
 mod login;
 mod metadata;
+mod processes;
 mod renewal;
 mod report;
 mod rules;

@@ -26,6 +26,7 @@ pub fn add(routes: &mut Routes) {
     routes.add(&ops::VM_LIST, list);
     routes.add(&ops::VM_GET, get);
     routes.add(&ops::VM_LOG, log);
+    routes.add(&ops::VM_PROCESSES, processes);
     routes.add(&ops::VM_LOCATE, locate);
     routes.add(&ops::VM_PUT, put);
     routes.add(&ops::VM_PATCH, patch);
@@ -115,6 +116,16 @@ async fn get(call: Call, _: VmPath, _: ProjectQuery, _: NoBody) -> Result<Vm, Pr
     let permit = call.permit_found().await?;
     let vm = call.deps().late.vms()?.get(&permit).await?;
     Ok(redacted(&call, vm, permit.target()))
+}
+
+async fn processes(
+    call: Call,
+    _: VmPath,
+    _: ProjectQuery,
+    _: NoBody,
+) -> Result<berth_api::VmProcesses, Problem> {
+    let permit = call.permit_found().await?;
+    call.deps().late.vms()?.processes(&permit).await
 }
 
 async fn log(call: Call, _: VmPath, query: LogQuery, _: NoBody) -> Result<VmLog, Problem> {

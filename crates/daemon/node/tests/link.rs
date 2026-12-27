@@ -65,6 +65,101 @@ async fn connected(world: &World, vm: VmId) -> Proxy {
 }
 
 #[tokio::test]
+async fn process_samples_need_their_own_permit_and_identify_the_run() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (vm, mut proxy) = linked(&world, &node).await;
+    let read = node.on("vm.get", vm).await;
+    assert!(node.vms.processes(&read).await.is_err());
+    let exec = node.on("vm.exec", vm).await;
+    assert!(node.vms.processes(&exec).await.is_err());
+    let permit = node.on("vm.processes", vm).await;
+    assert!(node.vms.processes(&permit).await.is_err());
+    proxy
+        .tell(VmmEvent::Agent(AgentEvent::ready("1.0", "boot")))
+        .await;
+    let metadata = answer(&mut proxy, Ok(Ack::Done)).await;
+    assert!(matches!(
+        metadata,
+        VmmCommand::Agent(AgentCommand::SetMetadata(_))
+    ));
+    let mut old = permit.target().clone();
+    old.incarnation = Some(Incarnation::new(berth_types::UnixMillis(1), [1; 10]));
+    let previous = node.permit("vm.processes", &old);
+    assert_eq!(
+        node.vms.processes(&previous).await.unwrap_err().code,
+        ProblemCode::Conflict
+    );
+    let reply = Ack::Processes(berth_types::ProcessSnapshot {
+        boot_id: "boot".into(),
+        uptime_ms: 1500,
+        truncated: true,
+        processes: vec![berth_types::GuestProcess {
+            pid: 9,
+            ppid: 1,
+            uid: 1000,
+            name: "private-task".into(),
+            start_ticks: 42,
+            cpu_usec: 2000,
+            rss_bytes: 4096,
+        }],
+    });
+    let look = world.host.hold_a_look().await;
+    let before = world.host.fake.requests().len();
+    let (result, command) =
+        tokio::join!(node.vms.processes(&permit), answer(&mut proxy, Ok(reply)));
+    assert_eq!(world.host.fake.requests().len(), before);
+    look.open.notify_one();
+    assert_eq!(command, VmmCommand::Agent(AgentCommand::Processes));
+    let result = result.unwrap();
+    assert_eq!(
+        Some(result.incarnation),
+        node.vm(vm).await.status.incarnation
+    );
+    assert_eq!(result.uptime_ms, 1500);
+    assert_eq!(result.boot_id, "boot");
+    assert!(result.truncated);
+    assert_eq!(result.processes[0].name, "private-task");
+    let status = node.vms.get(&read).await.unwrap();
+    assert!(
+        !serde_json::to_string(&status)
+            .unwrap()
+            .contains("private-task")
+    );
+    assert!(
+        !serde_json::to_string(&node.audit().await)
+            .unwrap()
+            .contains("private-task")
+    );
+}
+
+#[tokio::test]
+async fn a_live_older_proxy_is_never_asked_for_processes() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({"runStrategy":"manual"})).await);
+    start(&node, vm).await;
+    let mut version = PROTO;
+    version.minor = 1;
+    let caps = berth_caps::Cap::ALL.iter().copied().collect();
+    let mut proxy = Proxy::with_version(&world, vm, caps, version).await;
+    assert!(matches!(proxy.next().await, ToBackend::GuestPolicy(_)));
+    proxy
+        .tell(VmmEvent::Agent(AgentEvent::ready("1.0", "boot")))
+        .await;
+    let metadata = answer(&mut proxy, Ok(Ack::Done)).await;
+    assert!(matches!(
+        metadata,
+        VmmCommand::Agent(AgentCommand::SetMetadata(_))
+    ));
+    let permit = node.on("vm.processes", vm).await;
+    assert_eq!(
+        node.vms.processes(&permit).await.unwrap_err().code,
+        ProblemCode::Unsupported
+    );
+}
+
+#[tokio::test]
 async fn a_guest_is_served_as_the_run_that_its_proxy_belongs_to() {
     let world = World::new();
     let node = world.boot().await;

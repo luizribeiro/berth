@@ -3,14 +3,17 @@ use std::{
     time::Duration,
 };
 
-use berth_api::{AgentState, Problem, ProblemCode, StreamChannel, VmLog};
+use berth_api::{AgentState, Problem, ProblemCode, StreamChannel, VmLog, VmProcesses};
 use berth_caps::Cap;
 use berth_ops::vmm_problem;
 use berth_privd_proto::{ActiveState, CoreRequest, HostReply, UnitState};
 use berth_service::{StreamFrame, StreamRequest, VmStream};
 use berth_spec::FieldError;
-use berth_types::{Protocol, StreamControl, VmId};
-use berth_vmm_proto::{ErrorKind, ExecDecoder, MAX_EXEC_PAYLOAD, StreamKind, encode_exec};
+use berth_types::{Millis, Protocol, StreamControl, VmId};
+use berth_vmm_proto::{
+    Ack, AgentCommand, ErrorKind, ExecDecoder, MAX_EXEC_PAYLOAD, StreamKind, VmmCommand,
+    encode_exec,
+};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf},
     net::TcpStream,
@@ -58,6 +61,35 @@ impl Node {
             }
             _ => Err(unexpected()),
         }
+    }
+
+    pub async fn processes(
+        &self,
+        vm: VmId,
+        incarnation: berth_types::Incarnation,
+    ) -> Result<VmProcesses, Problem> {
+        let client = self.process_client(vm, incarnation)?;
+        let ask = VmmCommand::Agent(AgentCommand::Processes);
+        let answer = client
+            .command(ask, Millis(3000))
+            .await
+            .map_err(vmm_problem)?;
+        let Ack::Processes(snapshot) = answer else {
+            return Err(Problem::new(
+                ProblemCode::Unavailable,
+                "no process snapshot from the guest agent",
+            ));
+        };
+        if client.hello().incarnation != incarnation {
+            return Err(Problem::new(ProblemCode::Conflict, "the VM has restarted"));
+        }
+        Ok(VmProcesses {
+            boot_id: snapshot.boot_id,
+            incarnation,
+            uptime_ms: snapshot.uptime_ms,
+            truncated: snapshot.truncated,
+            processes: snapshot.processes,
+        })
     }
 
     pub async fn open(&self, vm: VmId, request: StreamRequest) -> Result<VmStream, Problem> {

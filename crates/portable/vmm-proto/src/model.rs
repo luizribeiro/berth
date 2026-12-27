@@ -106,6 +106,7 @@ enum Answer {
     BroughtUp,
     Stream,
     Stats,
+    Processes,
     /// The first answer went to a client that is gone, so any answer to the command will do.
     AnyTo(VmmCommand),
 }
@@ -126,7 +127,8 @@ impl Answer {
             | (Self::NoChange | Self::DoneOrNoChange, Ok(Ack::NoChange))
             | (Self::BroughtUp, Ok(Ack::BroughtUp))
             | (Self::Stream, Ok(Ack::Stream(_)))
-            | (Self::Stats, Ok(Ack::Stats(_))) => true,
+            | (Self::Stats, Ok(Ack::Stats(_)))
+            | (Self::Processes, Ok(Ack::Processes(_))) => true,
             (Self::AnyTo(command), Ok(ack)) => {
                 Self::to(command).accepts(&Ok(ack.clone())) || *ack == Ack::NoChange
             }
@@ -141,6 +143,7 @@ impl Answer {
             VmmCommand::Bringup => Self::BroughtUp,
             VmmCommand::OpenStream { .. } => Self::Stream,
             VmmCommand::QueryStats => Self::Stats,
+            VmmCommand::Agent(AgentCommand::Processes) => Self::Processes,
             // The endpoint knows whether there was anything to press, grow, cancel or close.
             VmmCommand::Stop(StopMode::Acpi)
             | VmmCommand::GrowDisk { .. }

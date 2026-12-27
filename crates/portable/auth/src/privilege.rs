@@ -16,6 +16,7 @@ berth_types::keyed_enum!(Privilege {
     VmPower => "vm.power",
     VmConsole => "vm.console",
     VmExec => "vm.exec",
+    VmProcessRead => "vm.process.read",
     VmConnect => "vm.connect",
     VmDelete => "vm.delete",
     VmUnlock => "vm.unlock",
@@ -105,7 +106,12 @@ impl Privilege {
     pub fn has_limits(self) -> bool {
         matches!(
             self,
-            Self::VmCreate | Self::VmConfigure | Self::VmExec | Self::VmConnect | Self::VmConsole
+            Self::VmCreate
+                | Self::VmConfigure
+                | Self::VmExec
+                | Self::VmProcessRead
+                | Self::VmConnect
+                | Self::VmConsole
         )
     }
 
@@ -230,6 +236,7 @@ mod tests {
             missing_from(BuiltinRole::Operator),
             [
                 "vm.nest",
+                "vm.process.read",
                 "vm.unlock",
                 "backup.delete",
                 "storage.modify",

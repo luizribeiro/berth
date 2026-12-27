@@ -18,7 +18,7 @@ mod units;
 pub use digest::{Blake3, Bytes64, RuntimeId, Sha256};
 pub use error::ParseError;
 pub use exec::{ExecRequest, PtySize, StreamChannel, StreamControl};
-pub use guest::{AgentHello, GuestMetadata, GuestReport, NicReport};
+pub use guest::{AgentHello, GuestMetadata, GuestProcess, GuestReport, NicReport, ProcessSnapshot};
 pub use ids::{
     BackupId, DeviceId, FleetId, Incarnation, InviteId, LeaseId, NodeId, ObjectId, OperationId,
     ReservationId, SeriesId, TokenId, UniqueName, VmId, VmRef, VolumeId, VolumeRef,

@@ -53,6 +53,7 @@ const SPACE_AGAIN: Millis = Millis(30_000);
 
 pub struct Link {
     run: Incarnation,
+    launch: Generation,
     since: UnixMillis,
     /// `None` until the proxy has said hello.
     client: watch::Receiver<Option<CtlClient>>,
@@ -279,6 +280,7 @@ impl Node {
         });
         let link = Link {
             run,
+            launch: unit.generation,
             since: self.deps.clock.now(),
             client,
             greeted,
@@ -336,6 +338,47 @@ impl Node {
         for (client, run) in changed {
             allow(&client, run, may_ask).await;
         }
+    }
+
+    /// The permit already names the run observed by the unit manager. Asking for
+    /// every unit again per guest would repeat an expensive scan for each poll.
+    pub fn process_client(&self, vm: VmId, run: Incarnation) -> Result<CtlClient, Problem> {
+        let unavailable = || {
+            Problem::new(
+                berth_api::ProblemCode::Unavailable,
+                "the guest agent is not ready",
+            )
+        };
+        let state = self.state();
+        let link = state.links.get(&vm).ok_or_else(unavailable)?;
+        if let Some((reason, _)) = &link.pause {
+            return Err(Problem::new(
+                berth_api::ProblemCode::Conflict,
+                pause::explain_pause(reason),
+            ));
+        }
+        if link.lost || link.waiting_for_observation || link.agent.state != AgentState::Ready {
+            return Err(unavailable());
+        }
+        let client = link.client.borrow().clone().ok_or_else(unavailable)?;
+        let hello = client.hello();
+        if link.run != run
+            || hello.incarnation != run
+            || hello.vm != vm
+            || hello.generation != link.launch
+        {
+            return Err(Problem::new(
+                berth_api::ProblemCode::Conflict,
+                "the VM has restarted",
+            ));
+        }
+        if !hello.proto.processes() {
+            return Err(Problem::unsupported(vec![FieldError::unsupported(
+                "",
+                "this VM runs an older proxy, stop and start it before inspecting processes",
+            )]));
+        }
+        Ok(client)
     }
 
     pub async fn client(&self, vm: VmId) -> Result<CtlClient, BackendError> {

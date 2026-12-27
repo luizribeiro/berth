@@ -183,6 +183,8 @@ pub trait VmService: Send + Sync {
     async fn stream(&self, permit: &Permit, request: StreamRequest) -> Result<VmStream, Problem>;
     /// What the serial console has shown, also of a VM that is stopped.
     async fn log(&self, permit: &Permit, previous: bool) -> Result<VmLog, Problem>;
+
+    async fn processes(&self, permit: &Permit) -> Result<berth_api::VmProcesses, Problem>;
     /// Lets the VM that uses the volume have it in its new size. Without one, this only says whether
     /// the VMs of this node could ever. The caller has authorized the growth.
     async fn grow_volume(&self, growth: Growth, dry_run: bool) -> Result<(), Problem>;

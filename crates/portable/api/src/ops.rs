@@ -291,6 +291,11 @@ ops! {
         [VmConsole, Vm, Granted, Host]
         "Read what the serial console has shown, also of a VM that is stopped";
 
+    VM_PROCESSES: "vm.processes" Get "/v1/vms/{vm}/processes"
+        (VmPath, ProjectQuery, NoBody) -> VmProcesses
+        [VmProcessRead, Vm, Never, Host]
+        "Inspect processes reported by the guest agent";
+
     VM_EXEC: "vm.exec" Get "/v1/vms/{vm}/exec"
         (VmPath, ExecQuery, NoBody) -> Upgrade
         [VmExec, Vm, Granted, Host] { success: 101 }

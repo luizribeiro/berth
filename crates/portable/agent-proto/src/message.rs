@@ -1,5 +1,5 @@
 //! On the control connection the agent first says `Hello`, then answers every request with one
-//! `Done`, `Report` or `Error`, in order. Once it has answered the host's `Hello`, `Ready` may come
+//! `Done`, `Report`, `Processes` or `Error`, in order. After the host's `Hello`, `Ready` may come
 //! at any time. On a stream connection the host sends one [`StreamOpen`] and the agent one
 //! [`StreamAnswer`]; after that both send data frames, and [`berth_types::StreamControl`] as JSON
 //! frames.
@@ -36,6 +36,7 @@ pub enum ToAgent {
         reboot: bool,
     },
     Report,
+    Processes,
     Metadata(GuestMetadata),
     #[serde(other, deserialize_with = "ignored")]
     Unknown,
@@ -49,6 +50,7 @@ pub enum FromAgent {
     Ready,
     Done,
     Report(Box<GuestReport>),
+    Processes(berth_types::ProcessSnapshot),
     Error(AgentError),
     #[serde(other, deserialize_with = "ignored")]
     Unknown,

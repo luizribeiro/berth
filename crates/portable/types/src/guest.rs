@@ -47,3 +47,68 @@ pub struct NicReport {
     pub mac: Mac,
     pub addresses: Vec<String>,
 }
+
+/// A guest can have enough processes to exceed a control frame.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessSnapshot {
+    #[serde(deserialize_with = "boot_id")]
+    pub boot_id: String,
+    pub uptime_ms: u64,
+    pub truncated: bool,
+    #[serde(deserialize_with = "bounded_processes")]
+    pub processes: Vec<GuestProcess>,
+}
+
+impl ProcessSnapshot {
+    pub const MAX: usize = 1024;
+}
+
+fn boot_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let id = String::deserialize(d)?;
+    if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return Err(serde::de::Error::custom("invalid boot id"));
+    }
+    Ok(id)
+}
+
+fn bounded_processes<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<GuestProcess>, D::Error> {
+    let processes = Vec::<GuestProcess>::deserialize(d)?;
+    if processes.len() > ProcessSnapshot::MAX {
+        return Err(serde::de::Error::custom("too many guest processes"));
+    }
+    Ok(processes)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct GuestProcess {
+    pub pid: u32,
+    pub ppid: u32,
+    pub uid: u32,
+    #[serde(deserialize_with = "process_name")]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
+    pub name: String,
+    /// Together with the PID, identifies a process during this boot.
+    pub start_ticks: u64,
+    pub cpu_usec: u64,
+    pub rss_bytes: u64,
+}
+
+/// A guest controls both the name and its encoding, even when its kernel limits comm to 16 bytes.
+fn process_name<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(String::deserialize(d)?
+        .chars()
+        .take(32)
+        .map(|ch| {
+            if ch.is_ascii_graphic() || ch == ' ' {
+                ch
+            } else {
+                '?'
+            }
+        })
+        .collect())
+}

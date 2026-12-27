@@ -47,7 +47,7 @@ pub fn gather() -> GuestReport {
     }
 }
 
-fn uptime_ms(uptime: &str) -> u64 {
+pub(crate) fn uptime_ms(uptime: &str) -> u64 {
     let seconds = uptime.split(' ').next().and_then(|up| up.parse().ok());
     seconds.map_or(0, |seconds: f64| (seconds * 1000.0) as u64)
 }

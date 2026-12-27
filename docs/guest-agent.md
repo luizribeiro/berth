@@ -111,6 +111,16 @@ has done that, unless the entry says `defer`. It keeps out users of berth, not
 whoever has the host's disks, and it counts for what comes through the agent: a port
 that berth forwards to the machine's network is open to them as before.
 
+The `vm.process.read` privilege lets someone ask the agent for process names, user
+and process IDs, CPU time and resident memory. Only the built-in admin role has
+it by default. A custom role can have it without `vm.exec`. The agent omits
+command arguments and environment variables, but names can still reveal what
+you run. A sample contains up to 1,024 processes and says if more were present.
+Guests with an older agent may lack this feature.
+
+To turn off these requests, set `enable = false` under `[processes]` in
+`/etc/berth/agent.toml`. Disabling `[report]` also prevents these requests.
+
 Inside the guest nobody gains anything: the agent answers to nobody but the
 host. The socket in `/run/berth-guest` is for members of the group `berth-guest`,
 which has none at first.
