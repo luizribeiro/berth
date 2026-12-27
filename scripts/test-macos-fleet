@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Exercise enrollment and placement on a disposable, loopback-only fleet."""
-from contextlib import contextmanager
+"""Run the macos/initrd fixture through a disposable, loopback-only fleet."""
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
+import plistlib
 import socket
 import subprocess
 import tempfile
@@ -75,8 +76,59 @@ def node(root, name, backend):
                 child.kill()
 
 
+def job_for(plist):
+    with plist.open("rb") as f:
+        label = plistlib.load(f)["Label"]
+    require(label.startswith("org.berth.vz.") and label.endswith("." + plist.parent.name), label)
+    return f"user/{os.getuid()}/{label}"
+
+
+def require_unloaded(job):
+    status = subprocess.run(["/bin/launchctl", "print", job], capture_output=True, timeout=10)
+    if status.returncode != 113:
+        subprocess.run(["/bin/launchctl", "bootout", job], check=True, timeout=10)
+        raise RuntimeError(f"delete left {job} loaded")
+
+
+def check_jobs(root):
+    # A timed-out start can still create its job while the daemons shut down.
+    for plist in root.glob("arm/state/berth/arm/vm/*/runner.plist"):
+        require_unloaded(job_for(plist))
+
+
+def remove(fleet, directory):
+    plist = directory / "runner.plist"
+    job = job_for(plist) if plist.exists() else None
+    try:
+        fleet("vm", "delete", directory.name, "--force")
+        require(not directory.exists(), f"VM state left behind at {directory}")
+    finally:
+        if job:
+            require_unloaded(job)
+
+
+def boot(fleet, node_id):
+    fleet("vm", "start", "direct")
+    running = fleet("vm", "show", "direct")["status"]
+    require(running["phase"] == "running" and running["node"]["id"] == node_id, running)
+    serial = running["disks"][0]["serial"]
+    ready = f"BERTH READY arch=aarch64 serial={serial} mac=none ip=none"
+    deadline = time.monotonic() + 20
+    while ready not in fleet("vm", "log", "direct")["text"]:
+        require(time.monotonic() < deadline, f"did not see {ready}")
+        time.sleep(0.2)
+    print(f"Signed fleet request through home saw {ready}")
+    fleet("vm", "stop", "direct", "--grace", "10s")
+    stopped = fleet("vm", "show", "direct")["status"]
+    require(stopped["phase"] == "stopped" and stopped["lastStop"]["reason"] == "requested", stopped)
+    require("BERTH POWER BUTTON" in fleet("vm", "log", "direct")["text"], "forced stop")
+
+
 def test(root):
-    with node(root, "home", "fake") as home, node(root, "arm", "vz") as guest_node:
+    with ExitStack() as stack:
+        stack.callback(check_jobs, root)
+        home = stack.enter_context(node(root, "home", "fake"))
+        guest_node = stack.enter_context(node(root, "arm", "vz"))
         claim = home("fleet", "init", "--user", "test", "--device", "laptop")
         token = home("fleet", "invite", "node")["token"]
         joined = guest_node("fleet", "join", "-", "--name", "arm", data=token)
@@ -111,8 +163,9 @@ def test(root):
             "disks": {"data": {"source": "blank", "size": 1}},
             "nics": {},
             "runStrategy": "halted",
+            "protected": False,
         }
-        linux = dict(base, firmware={"kind": "linux"})
+        linux = dict(base, firmware={"kind": "linux"}, runStrategy="manual")
 
         def plan(spec, blocked=False):
             return fleet(
@@ -127,10 +180,15 @@ def test(root):
             require([n["name"] for n in decision["chosen"]] == [target], decision)
             (rejected,) = decision["rejected"]
             require("firmware.kind" in " ".join(rejected["reasons"]), rejected)
-            vm = fleet("vm", "create", name, "--file", "-", data=json.dumps(spec))["status"]
+            created = fleet("vm", "create", name, "--file", "-", data=json.dumps(spec))
+            directory = root / target / "state/berth" / target / "vm" / created["metadata"]["id"]
+            stack.callback(remove, fleet, directory)
+            vm = created["status"]
             require(vm["node"]["name"] == target and vm["abi"]["backend"] == backend, vm)
             require(vm["phase"] == "stopped" and vm["incarnation"] is None, vm)
             print(f"Automatically placed {name} on {target} ({backend})")
+
+        boot(fleet, arm["id"])
 
         denied = plan(dict(linux, arch="x86_64"), blocked=True)
         require(not denied["chosen"] and len(denied["rejected"]) == 2, denied)
