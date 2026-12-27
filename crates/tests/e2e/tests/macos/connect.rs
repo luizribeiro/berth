@@ -90,9 +90,9 @@ fn exchange(lab: &Lab) {
     println!("Three TCP sessions via {listen} to guest loopback port 30000");
 }
 
-#[test]
+#[tokio::test]
 #[ignore = "e2e"]
-fn tcp_over_vsock_respects_guest_policy_without_a_nic() {
+async fn tcp_over_vsock_respects_guest_policy_without_a_nic() {
     let lab = guest();
     lab.up("vz");
     let spec = json!({
@@ -155,6 +155,11 @@ fn tcp_over_vsock_respects_guest_policy_without_a_nic() {
     assert!(error.contains("reach port 30000"), "{error}");
     assert!(error.contains("/etc/berth/agent.toml"), "{error}");
     println!("{}", error.trim());
+    berth_e2e::check_guest_copy("arm", async |args| {
+        Ok(run(lab.command(bin("berth")).args(args), None))
+    })
+    .await
+    .unwrap();
     let after = lab.cli(&["vm", "show", "arm"]);
     assert_eq!(after["metadata"]["id"], uid);
     assert_eq!(after["status"]["incarnation"], incarnation);

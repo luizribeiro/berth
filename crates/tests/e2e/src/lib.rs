@@ -13,6 +13,38 @@ pub use fleet::Member;
 pub use guests::BOOT_ID;
 pub use instance::{Instance, InstanceOptions};
 
+pub async fn check_guest_copy(
+    vm: &str,
+    run: impl AsyncFn(&[&str]) -> anyhow::Result<std::process::Output>,
+) -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("source");
+    let copy = dir.path().join("copy");
+    let file = "/tmp/berth-roundtrip.bin";
+    let remote = format!("{vm}:{file}");
+    // Cross stream frame boundaries with binary data and a short final write.
+    let mut bytes: Vec<_> = (0..32_768u32).flat_map(u32::to_le_bytes).collect();
+    bytes.push(0xff);
+    std::fs::write(&source, &bytes)?;
+    let checked = async |args: &[&str]| -> anyhow::Result<Vec<u8>> {
+        let output = run(args).await?;
+        anyhow::ensure!(
+            output.status.success(),
+            "{args:?} failed with {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(output.stdout)
+    };
+    let source = source.to_str().expect("UTF-8 test path");
+    checked(&["vm", "cp", source, &remote]).await?;
+    let read = checked(&["vm", "exec", vm, "--no-stdin", "--", "cat", file]).await?;
+    anyhow::ensure!(read == bytes, "guest read different uploaded bytes");
+    checked(&["vm", "cp", &remote, copy.to_str().expect("UTF-8 test path")]).await?;
+    anyhow::ensure!(std::fs::read(copy)? == bytes, "downloaded bytes differ");
+    Ok(())
+}
+
 pub fn assert_vm_identity(original: &berth_api::Vm, current: &berth_api::Vm) {
     assert_eq!(current.metadata.id, original.metadata.id);
     assert_eq!(current.metadata.project_id, original.metadata.project_id);

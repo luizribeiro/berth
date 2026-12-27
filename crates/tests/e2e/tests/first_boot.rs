@@ -59,6 +59,9 @@ async fn gets_the_agent(image: &str, network: &str) {
     assert_eq!(ok(&node, &id).await, "root\n");
     let missing = fails(&node, &["vm", "exec", "web", "no-such-program"], 127).await;
     assert!(missing.contains("cannot run no-such-program"), "{missing}");
+    berth_e2e::check_guest_copy("web", async |args| node.berth(args).await)
+        .await
+        .unwrap();
     copies_files(&node).await;
     let identity = format!("--ssh-arg=-i{key}");
     let ssh = [
