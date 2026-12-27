@@ -13,6 +13,8 @@ mod sockets;
 mod tasks;
 #[cfg(test)]
 mod tests;
+#[cfg(target_os = "macos")]
+pub mod vz;
 
 use std::{
     io,
@@ -72,7 +74,7 @@ async fn serve_runs(
     let guest = format!("{}_{GUEST_API_PORT}", base.display());
     let site = Site {
         control: bind(&control, CONTROL_MODE)?,
-        guest: bind(guest.as_ref(), PRIVATE_MODE)?,
+        guest: Some(bind(guest.as_ref(), PRIVATE_MODE)?),
         clock: Clock::start(),
         stop: stop.clone(),
         paths,
@@ -200,7 +202,7 @@ where
         incarnation: start.incarnation,
         epoch: epoch()?,
     };
-    Ok(Hub::<T>::run(site, plan, control, runtime, start, waiting).await)
+    Ok(Hub::<T>::run(site, plan, control, runtime, start, waiting, None).await)
 }
 
 /// Higher than any that an earlier proxy of this VM has used: a client does not attach a thousand

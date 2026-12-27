@@ -1211,6 +1211,7 @@ dependencies = [
  "berth-api",
  "berth-backend-fake",
  "berth-backend-qemu",
+ "berth-backend-vz",
  "berth-caps",
  "berth-host",
  "berth-hostfx",

@@ -76,7 +76,7 @@ pub struct Site {
     pub paths: Paths,
     pub vm: VmId,
     pub control: UnixListener,
-    pub guest: UnixListener,
+    pub guest: Option<UnixListener>,
     pub clock: Clock,
     /// Set once the proxy has to end.
     pub stop: watch::Receiver<bool>,
@@ -124,7 +124,15 @@ enum Exit {
     Reported,
 }
 
+type Dispatch<T> = Box<dyn Fn(CodecOut<T>) -> CodecIn<T> + Send + Sync>;
+
+pub struct Direct<T: Translate> {
+    pub console: Console,
+    pub dispatch: Dispatch<T>,
+}
+
 pub struct Hub<'a, T: Translate> {
+    dispatch: Option<Dispatch<T>>,
     site: &'a Site,
     endpoint: Endpoint<T>,
     start: StartRecord,
@@ -171,6 +179,7 @@ where
         runtime: RuntimeView,
         start: StartRecord,
         waiting: Option<UnixStream>,
+        direct: Option<Direct<T>>,
     ) -> End {
         let (notices, mut inbox) = mpsc::channel(MAX_NOTICES);
         let (native, mut native_inbox) = mpsc::channel(MAX_NOTICES);
@@ -185,6 +194,7 @@ where
         let policy = watch::Sender::new(None);
         let door = Door::new(policy.subscribe(), site.clock, notices.clone());
         let mut hub = Self {
+            dispatch: None,
             site,
             endpoint,
             start,
@@ -209,9 +219,15 @@ where
             native,
             tasks: JoinSet::new(),
         };
-        hub.open_console(plan);
-        for channel in hub.channels() {
-            hub.link(channel, Millis(0));
+        if let Some(direct) = direct {
+            hub.console = Some(direct.console);
+            hub.dispatch = Some(direct.dispatch);
+            hub.feed(Input::Native(ChannelId::Control, NativeEvent::Connected));
+        } else {
+            hub.open_console(plan);
+            for channel in hub.channels() {
+                hub.link(channel, Millis(0));
+            }
         }
         if let Some(client) = waiting {
             hub.accept(client);
@@ -271,7 +287,7 @@ where
                         next_look = Instant::now();
                     }
                 }
-                guest = self.site.guest.accept() => match guest {
+                guest = accept_guest(self.site.guest.as_ref()) => match guest {
                     Ok((guest, _)) => self.guest(guest),
                     Err(error) => self.cannot_accept(&error).await,
                 },
@@ -658,6 +674,9 @@ where
                 }
             }
             EndpointOut::Native { channel, msg } => {
+                if let Some(dispatch) = &self.dispatch {
+                    return Some(Input::Native(channel, NativeEvent::Message(dispatch(msg))));
+                }
                 let sent = self.links.get(&channel).is_none_or(|link| link.send(msg));
                 if !sent {
                     self.links.remove(&channel);
@@ -750,6 +769,15 @@ where
 async fn until(alarm: Option<Instant>) {
     match alarm {
         Some(alarm) => sleep_until(alarm).await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn accept_guest(
+    listener: Option<&UnixListener>,
+) -> io::Result<(UnixStream, tokio::net::unix::SocketAddr)> {
+    match listener {
+        Some(listener) => listener.accept().await,
         None => std::future::pending().await,
     }
 }

@@ -15,8 +15,11 @@ fn main() -> anyhow::Result<()> {
         .with_ansi(std::io::stderr().is_terminal())
         .without_time()
         .init();
-    let vm: VmId = std::env::args()
-        .nth(1)
+    let mut args = std::env::args().skip(1).peekable();
+    #[cfg(target_os = "macos")]
+    let vz = args.next_if(|arg| arg == "vz").is_some();
+    let vm: VmId = args
+        .next()
         .context("the first argument must be the id of a VM")?
         .parse()
         .context("the first argument must be the id of a VM")?;
@@ -25,6 +28,10 @@ fn main() -> anyhow::Result<()> {
         .enable_all()
         .build()?;
     runtime.block_on(async {
+        #[cfg(target_os = "macos")]
+        if vz {
+            return berth_vmm_proxy::vz::run(paths, vm).await;
+        }
         let (stop, stopped) = watch::channel(false);
         let mut terminate = signal(SignalKind::terminate())?;
         tokio::spawn(async move {

@@ -67,13 +67,31 @@ impl Console {
         ring: Ring,
         connected: watch::Sender<bool>,
     ) -> (Self, impl Future<Output = ()> + Send) {
+        let (console, input) = Self::channel(ring);
+        let link = link(socket, Arc::clone(&console.shared), input, connected);
+        (console, link)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn direct(
+        serial: UnixStream,
+        ring: Ring,
+    ) -> (Self, impl Future<Output = io::Error> + Send) {
+        let (console, mut input) = Self::channel(ring);
+        let shared = Arc::clone(&console.shared);
+        (
+            console,
+            async move { carry(serial, &shared, &mut input).await },
+        )
+    }
+
+    fn channel(ring: Ring) -> (Self, mpsc::Receiver<Vec<u8>>) {
         let (typed, input) = mpsc::channel(MAX_TYPED);
         let shared = Arc::new(Shared {
             end: watch::Sender::new(ring.end()),
             ring: Mutex::new(ring),
         });
-        let link = link(socket, Arc::clone(&shared), input, connected);
-        (Self { shared, typed }, link)
+        (Self { shared, typed }, input)
     }
 
     /// Serves a stream that begins with up to `replay` bytes of the past, once its client comes.

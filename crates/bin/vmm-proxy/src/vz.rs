@@ -1,0 +1,421 @@
+//! launchd supervises one proxy per VM. Its child alone needs the virtualization entitlement.
+
+use std::{
+    fs::File,
+    os::{
+        fd::OwnedFd,
+        unix::{net::UnixStream as Socket, process::ExitStatusExt},
+    },
+    path::PathBuf,
+    process::ExitStatus,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use anyhow::{Context, bail, ensure};
+use berth_backend_vz::{VzLower, VzPlan};
+use berth_hostfx::{
+    Paths, Purpose, Ring, StartRecord, check_not_held_down, current_launch, find_volume,
+    finish_run, lock_for_start, prepare_runtime, read_stop_request, runtime, stop_of_run,
+    write_start,
+};
+use berth_lower::{Arg, ControlPlan, Lower, RenderedLaunch, RuntimeView, SocketFile, native_plan};
+use berth_privd_proto::{ExitRecord, HostMode, LaunchResourceKind, StopStep, VolumeFormat};
+use berth_translate::{ChannelId, Codec, CodecError, In, NativeIn, Out, StreamRecipe, Translate};
+use berth_types::{Incarnation, Millis, UnixMillis, VmId};
+use berth_vmm_proto::{
+    Ack, BackendError, CmdId, Observed, RunState, StopMode, StreamKind, VmmCommand, VmmEvent,
+};
+use rustix::process::{Pid, Signal, kill_process};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    net::UnixStream,
+    process::{Child, Command},
+    signal::unix::{Signal as Notification, SignalKind, signal},
+    sync::watch,
+    time::timeout,
+};
+
+use crate::{
+    PRIVATE_MODE, bind,
+    clock::Clock,
+    console::Console,
+    epoch,
+    hub::{Direct, Hub, Site},
+    tasks::Task,
+};
+
+fn now() -> anyhow::Result<UnixMillis> {
+    Ok(UnixMillis(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)?
+            .as_millis()
+            .try_into()?,
+    ))
+}
+
+pub async fn run(paths: Paths, vm: VmId) -> anyhow::Result<()> {
+    ensure!(
+        paths.mode() == HostMode::User,
+        "VZ requires a user instance"
+    );
+    let terminate = signal(SignalKind::terminate())?;
+    let lock = lock_for_start(&paths, &vm)?;
+    check_not_held_down(&paths, &vm)?;
+    let launch = current_launch(&paths, &vm)?.context("no applied launch")?;
+    ensure!(vm == launch.vm, "launch belongs to another VM");
+    prepare_runtime(&paths, &vm)?;
+    // A second invocation must never share a writable disk, even outside launchd.
+    let owner = File::open(paths.vm_state(&vm))?;
+    owner.try_lock().context("this VM already has a runner")?;
+    let start = StartRecord {
+        incarnation: Incarnation::new(now()?, rand::random()),
+        generation: launch.generation,
+    };
+    write_start(&paths, &vm, &start)?;
+    let result = launch_guest(&paths, &launch, start, lock, terminate).await;
+    if result.is_err() {
+        finish_run(
+            &paths,
+            &vm,
+            &ExitRecord {
+                incarnation: start.incarnation,
+                code: Some(1),
+                signal: None,
+                oom: false,
+                at: now()?,
+                stop: None,
+            },
+        )?;
+    }
+    let _ = std::fs::remove_file(paths.control_socket(&vm));
+    result
+}
+
+fn volume_path(paths: &Paths, vm: VmId, resource: &LaunchResourceKind) -> anyhow::Result<PathBuf> {
+    let LaunchResourceKind::Volume {
+        volume,
+        format: VolumeFormat::Raw,
+        ..
+    } = resource
+    else {
+        bail!("VZ requires raw disk volumes");
+    };
+    let Some((path, Some(record))) = find_volume(paths, volume)? else {
+        bail!("missing volume {volume}");
+    };
+    ensure!(
+        record.vm == Some(vm)
+            && record.purpose == Purpose::Disk
+            && record.format == VolumeFormat::Raw,
+        "volume {volume} is not a raw disk of VM {vm}"
+    );
+    ensure!(
+        path.symlink_metadata()?.is_file(),
+        "volume {volume} is not a file"
+    );
+    Ok(path)
+}
+
+fn command(paths: &Paths, launch: &RenderedLaunch, plan: &VzPlan) -> anyhow::Result<Command> {
+    plan.validate_resources(&launch.resources)?;
+    let bundle = runtime(paths, launch)?;
+    let vz = bundle.vz()?;
+    let mut command = Command::new(&vz.vz);
+    command
+        .args(["run", "--kernel"])
+        .arg(&vz.kernel)
+        .arg("--initrd")
+        .arg(&vz.initrd)
+        .arg("--parent-pid")
+        .arg(std::process::id().to_string())
+        .arg("--machine-id")
+        .arg(paths.vm_state(&launch.vm).join("vz-machine-id"));
+    for arg in plan.args() {
+        match arg {
+            Arg::Lit(text) => {
+                command.arg(text);
+            }
+            Arg::Fd(slot) => {
+                let resource = launch
+                    .resources
+                    .iter()
+                    .find(|res| res.slot == slot)
+                    .with_context(|| format!("no disk for {slot}"))?;
+                command.arg(volume_path(paths, launch.vm, &resource.kind)?);
+            }
+            _ => bail!("invalid argument for VZ"),
+        }
+    }
+    Ok(command)
+}
+
+async fn launch_guest(
+    paths: &Paths,
+    launch: &RenderedLaunch,
+    start: StartRecord,
+    lock: File,
+    mut terminate: Notification,
+) -> anyhow::Result<()> {
+    let vm = launch.vm;
+    let plan = native_plan::<VzLower>(launch)?;
+    let (serial, guest) = Socket::pair()?;
+    serial.set_nonblocking(true)?;
+    let ring = Ring::open(&paths.vm_private(&vm), start.incarnation)?;
+    let (console, carry) = Console::direct(UnixStream::from_std(serial)?, ring);
+    let _serial = Task::adopt(&tokio::spawn(carry));
+    let mut child = command(paths, launch, &plan)?
+        .stdin(OwnedFd::from(guest.try_clone()?))
+        .stdout(OwnedFd::from(guest))
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .context("starting berth-vz")?;
+    let pid = Pid::from_raw(child.id().context("missing VZ pid")?.try_into()?)
+        .context("invalid VZ pid")?;
+    let stderr = child.stderr.take().context("missing VZ status pipe")?;
+    let mut lines = BufReader::new(stderr).lines();
+    let ready = async {
+        while let Some(line) = lines.next_line().await? {
+            if line == "ready" {
+                return Ok(());
+            }
+            tracing::warn!("{line}");
+        }
+        bail!("berth-vz exited before ready");
+    };
+    tokio::select! {
+        result = timeout(Duration::from_millis(launch.bringup_timeout.0), ready) => {
+            result.context("timed out starting berth-vz")??;
+        }
+        _ = terminate.recv() => bail!("stopped while starting berth-vz"),
+    }
+    drop(lock);
+    let _diagnostics = Task::spawn(async move {
+        while let Ok(Some(line)) = lines.next_line().await {
+            tracing::warn!("{line}");
+        }
+    });
+
+    let runtime = RuntimeView {
+        vm,
+        generation: start.generation,
+        incarnation: start.incarnation,
+        epoch: epoch()?,
+    };
+    let (stop, stopped) = watch::channel(false);
+    let site = Site {
+        control: bind(&paths.control_socket(&vm), PRIVATE_MODE)?,
+        guest: None,
+        paths: paths.clone(),
+        vm,
+        clock: Clock::start(),
+        stop: stopped.clone(),
+    };
+    let direct = Direct {
+        console,
+        dispatch: Box::new(move |(id, mode)| {
+            // Both tasks run on the same thread. A pid can be reused as soon as wait returns.
+            let delivered = !*stopped.borrow() && request(pid, mode).is_ok();
+            (id, mode, delivered)
+        }),
+    };
+    let serve = Hub::<Vz>::run(
+        &site,
+        &plan,
+        ControlPlan::InProcess,
+        runtime,
+        start,
+        None,
+        Some(direct),
+    );
+    let monitor = async {
+        let result = wait(&mut child, pid, paths, vm, &mut terminate).await;
+        stop.send_replace(true);
+        let (status, step) = result?;
+        finish_run(
+            paths,
+            &vm,
+            &ExitRecord {
+                incarnation: start.incarnation,
+                code: status.code(),
+                signal: status.signal(),
+                oom: false,
+                at: now()?,
+                stop: step,
+            },
+        )?;
+        ensure!(status.success(), "berth-vz exited with {status}");
+        Ok(())
+    };
+    let (result, _) = tokio::join!(monitor, serve);
+    result
+}
+
+fn request(pid: Pid, mode: StopMode) -> anyhow::Result<()> {
+    let signal = match mode {
+        StopMode::Acpi => Signal::USR1,
+        StopMode::Quit => Signal::TERM,
+        _ => bail!("unknown VZ stop mode"),
+    };
+    Ok(kill_process(pid, signal)?)
+}
+
+async fn wait(
+    child: &mut Child,
+    pid: Pid,
+    paths: &Paths,
+    vm: VmId,
+    terminate: &mut Notification,
+) -> anyhow::Result<(ExitStatus, Option<StopStep>)> {
+    tokio::select! {
+        status = child.wait() => return Ok((status?, None)),
+        _ = terminate.recv() => {}
+    }
+    let stop = stop_of_run(paths, &vm);
+    let grace = read_stop_request(paths, &vm)?.unwrap_or(stop.graceful);
+    let (status, step) = stop_child(child, pid, grace, stop.quit_grace).await?;
+    Ok((status, Some(step)))
+}
+
+async fn stop_child(
+    child: &mut Child,
+    pid: Pid,
+    grace: Millis,
+    quit: Millis,
+) -> anyhow::Result<(ExitStatus, StopStep)> {
+    let mut step = StopStep::Quit;
+    if grace.0 > 0 {
+        request(pid, StopMode::Acpi)?;
+        if let Ok(status) = timeout(Duration::from_millis(grace.0), child.wait()).await {
+            return Ok((status?, StopStep::Asked));
+        }
+        step = StopStep::GaveUp;
+    }
+    request(pid, StopMode::Quit)?;
+    if let Ok(status) = timeout(Duration::from_millis(quit.0), child.wait()).await {
+        return Ok((status?, step));
+    }
+    child.start_kill()?;
+    Ok((child.wait().await?, StopStep::Kill))
+}
+
+struct Vz(Observed);
+
+#[derive(Default)]
+struct Signals;
+
+type Sent = (CmdId, StopMode);
+type Delivered = (CmdId, StopMode, bool);
+
+impl Codec for Signals {
+    type In = Delivered;
+    type Out = Sent;
+
+    fn decode(&mut self, _: &[u8], _: &mut Vec<Delivered>) -> Result<(), CodecError> {
+        Err(CodecError::Malformed("VZ uses process signals".into()))
+    }
+
+    fn encode(&mut self, _: &Sent, _: &mut Vec<u8>) {}
+}
+
+impl Translate for Vz {
+    type L = VzLower;
+    type Codec = Signals;
+
+    fn attach(plan: &VzPlan, runtime: &RuntimeView) -> Self {
+        let mut observed = Observed::new(RunState::Running, runtime.incarnation);
+        if let Ok(abi) = VzLower::readback(plan) {
+            observed.machine = Some(abi.machine);
+            observed.devices = abi
+                .disk_serials
+                .into_keys()
+                .chain(abi.macs.into_keys())
+                .collect();
+        }
+        Self(observed)
+    }
+
+    fn handle(&mut self, _: Millis, input: In<'_, Delivered>, out: &mut Vec<Out<Sent>>) {
+        let observed = || Out::Event(VmmEvent::Observed(self.0.clone()));
+        match input {
+            In::Native(_, NativeIn::Connected) => out.push(observed()),
+            In::Cmd(id, VmmCommand::Probe) => {
+                out.push(observed());
+                out.push(Out::Ack(id, Ok(Ack::Done)));
+            }
+            In::Cmd(id, VmmCommand::Stop(mode)) => {
+                out.push(Out::Native {
+                    channel: ChannelId::Control,
+                    msg: (id, *mode),
+                });
+            }
+            In::Native(_, NativeIn::Msg(&(id, mode, true))) => {
+                self.0.run = RunState::Stopping { mode };
+                out.push(Out::Event(VmmEvent::State(self.0.run.clone())));
+                if mode == StopMode::Acpi {
+                    out.push(Out::Ack(id, Ok(Ack::Done)));
+                }
+            }
+            In::Native(_, NativeIn::Msg(&(id, _, false))) => {
+                out.push(Out::Ack(id, Err(BackendError::control_lost())));
+            }
+            In::Cmd(id, _) => out.push(Out::Ack(
+                id,
+                Err(BackendError::refused("unsupported VZ command")),
+            )),
+            _ => {}
+        }
+    }
+
+    fn stream(&self, kind: &StreamKind) -> Result<StreamRecipe, BackendError> {
+        match kind {
+            StreamKind::Serial { port: 0, .. } => Ok(StreamRecipe::Connect {
+                socket: SocketFile::Serial,
+            }),
+            _ => Err(BackendError::refused("VZ provides only serial port 0")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_stop_records_the_step_that_ended_the_child() {
+        for (guest, helper, grace, expected) in [
+            ("exit 0", "exit 2", 1000, StopStep::Asked),
+            ("exit 2", "exit 0", 0, StopStep::Quit),
+            ("", "exit 0", 50, StopStep::GaveUp),
+            ("", "", 0, StopStep::Kill),
+        ] {
+            let mut child = Command::new("/bin/sh")
+                .args([
+                    "-c",
+                    r#"trap "$1" USR1; trap "$2" TERM; echo ready; read line"#,
+                    "test",
+                    guest,
+                    helper,
+                ])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            // Child::wait closes stdin, which would end the read before a signal arrives.
+            let _input = child.stdin.take();
+            let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+            assert_eq!(lines.next_line().await.unwrap().as_deref(), Some("ready"));
+            let pid = Pid::from_raw(child.id().unwrap() as i32).unwrap();
+            let (status, step) = stop_child(&mut child, pid, Millis(grace), Millis(1000))
+                .await
+                .unwrap();
+            assert_eq!(step, expected);
+            if expected == StopStep::Kill {
+                assert_eq!(status.signal(), Some(Signal::KILL.as_raw()));
+            } else {
+                assert!(status.success(), "{status}");
+            }
+        }
+    }
+}
