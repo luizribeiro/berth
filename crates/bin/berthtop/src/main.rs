@@ -23,7 +23,12 @@ use tokio::sync::watch;
 use crate::{model::Fleet, rows::Page, style::Line, ui::Ui};
 
 #[derive(Parser)]
-#[command(version, about)]
+#[command(
+    name = "roostop",
+    bin_name = "roostop",
+    version,
+    about = "Live terminal dashboard for a Roost fleet"
+)]
 struct Args {
     /// Select a logged-in fleet.
     #[arg(long)]
@@ -282,12 +287,47 @@ mod tests {
     use unicode_width::UnicodeWidthStr;
 
     #[test]
+    fn both_executable_names_advertise_roostop() {
+        for name in ["roostop", "berthtop"] {
+            let output = |flag| {
+                Args::try_parse_from([name, flag])
+                    .err()
+                    .unwrap()
+                    .to_string()
+            };
+            let help = output("--help");
+            assert!(help.contains("Roost fleet"));
+            assert!(help.contains("Usage: roostop"));
+            assert_eq!(
+                output("--version").trim(),
+                concat!("roostop ", env!("CARGO_PKG_VERSION"))
+            );
+        }
+    }
+
+    #[test]
+    fn roostop_titles_the_dashboard_and_resize_prompt() {
+        let ui = fixture();
+        for (width, height) in [(120, 32), (52, 10), (40, 8)] {
+            let mut dashboard: AnyElement = panel(ui.screen(width, height), width as u16).into();
+            assert!(
+                dashboard
+                    .to_string()
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .contains("Roostop")
+            );
+        }
+    }
+
+    #[test]
     fn explicit_locations_override_environment_and_empty_variables_are_absent() {
-        let args = Args::try_parse_from(["berthtop", "--instance", "test"]).unwrap();
+        let args = Args::try_parse_from(["roostop", "--instance", "test"]).unwrap();
         let (context, instance) = args.place(|_| Some("prod".into())).unwrap();
         assert!(context.is_none());
         assert_eq!(instance.unwrap().as_str(), "test");
-        let args = Args::try_parse_from(["berthtop", "--relay-only"]).unwrap();
+        let args = Args::try_parse_from(["roostop", "--relay-only"]).unwrap();
         assert!(args.relay_only);
         assert_eq!(args.place(|_| Some(String::new())).unwrap(), (None, None));
     }

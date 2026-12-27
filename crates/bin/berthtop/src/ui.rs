@@ -268,10 +268,7 @@ impl Ui {
 
     fn heading(&self, width: usize) -> Line {
         let mut l = Line::default();
-        l.add(CPU, " ▂▅▇ ")
-            .bold(TEXT, "berth")
-            .bold(CPU, "top")
-            .pad(2);
+        l.add(CPU, " ▂▅▇ ").bold(TEXT, "Roostop").pad(2);
         let total = self.fleet.total_nodes();
         let s = self.history.0.back().cloned().unwrap_or_default();
         let badge = if self.paused {
@@ -453,7 +450,7 @@ impl Ui {
     pub fn screen(&self, width: usize, height: usize) -> Vec<Line> {
         if width < 52 || height < 10 {
             let mut line = Line::default();
-            line.add(CPU, " berthtop  ").add(TEXT, "Resize to 52 × 10");
+            line.add(CPU, " Roostop  ").add(TEXT, "Resize to 52 × 10");
             line.clip(width);
             return vec![line];
         }
