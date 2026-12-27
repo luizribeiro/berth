@@ -16,21 +16,18 @@ use std::{
 
 use async_trait::async_trait;
 use roost_api::{
-    Applied, AuditRecord, CloneVm, CreateVm, Image, ImageSpec, ImageState, ImageStatus, Kind,
-    LeaseReply, LeaseRequest, Metadata, OpState, Operation, PatchVm, Problem, ProblemCode,
-    PutRequest, Quota, SelfInfo, SelfMetadata, SettleRequest, StoragePool, StoragePoolSpec,
-    StoragePoolStatus, UnleaseRequest, Vm, VmCreated, Volume, VolumeSpec, VolumeStatus, find,
+    Applied, AuditRecord, CloneVm, CreateVm, Image, ImageSpec, Kind, Metadata, OpState, Operation,
+    PatchVm, Problem, ProblemCode, PutRequest, StoragePool, StoragePoolSpec, StoragePoolStatus, Vm,
+    VmCreated, Volume, VolumeSpec, VolumeStatus, find,
 };
 use roost_archive::pretend::Pretend;
 use roost_auth::{
-    AccessRequest, AuthContext, BodyDigest, ChannelPrincipal, Demand, Lease, MAX_PROOF_LIFETIME,
-    Permit, PolicyKind, Principal, Privilege, RequestProof, RequestTarget, Signed, Signer,
-    SignerId, SoftwareKey, SystemAuthority, Target, Use, WorkloadId, authorize, headers_digest,
+    AccessRequest, AuthContext, BodyDigest, ChannelPrincipal, Demand, MAX_PROOF_LIFETIME, Permit,
+    PolicyKind, Principal, Privilege, RequestProof, RequestTarget, Signed, Signer, SignerId,
+    SoftwareKey, SystemAuthority, Target, Use, authorize, headers_digest,
 };
 use roost_caps::{Cap, CapSet};
-use roost_fleet_core::{
-    CallerEvidence, CommitReply, ImageFacts, ReserveReply, ReserveRequest, VmRecord,
-};
+use roost_fleet_core::{CallerEvidence, CommitReply, ImageFacts, ReserveReply, ReserveRequest};
 use roost_host::{
     FakeEffects, HostEffects,
     ctl::{FrameReader, FrameWriter, read_first, split},
@@ -44,17 +41,17 @@ use roost_service::{
     Admission, Backend, BoxRead, Clock, Deps, FleetService, GuestRefusals, ImageContent,
     ImageSource, ImportImage, KeptVolume, Late, NodeConfig, NodeIdentity, PlacementService,
     PowerOptions, PowerVerb, Services, StorageService, SystemClock, VmService, VolumeBase,
-    WorkloadService, WriteOptions,
+    WriteOptions,
     projects::ProjectsAfterJoin,
-    testing::{TestFleet, TestPlacement},
+    testing::{TestFleet, TestPlacement, TestWorkload, metadata, ready_image},
 };
 use roost_spec::{CloudInitSpec, GuestIdentity, ImageRef, VmPhase};
 use roost_store::{Expect, Record, Store, StoreError, Tx};
 use roost_transport::{BoxIo, MemoryTransport};
 use roost_types::{
-    AgentHello, Arch, Blake3, Bytes64, Epoch, Generation, GiB, GuestMetadata, GuestReport,
-    ImageFormat, Incarnation, Labels, Mac, MiB, Millis, Name, NicReport, NodeId, OperationId,
-    RuntimeId, Sha256, UniqueName, UnixMillis, VmId, VmRef, VolumeId, VolumeRef,
+    AgentHello, Arch, Blake3, Bytes64, Epoch, GiB, GuestMetadata, GuestReport, ImageFormat,
+    Incarnation, Labels, Mac, MiB, Millis, Name, NicReport, NodeId, OperationId, RuntimeId, Sha256,
+    UniqueName, UnixMillis, VmId, VmRef, VolumeId, VolumeRef,
 };
 use roost_vmm_proto::{
     ClientRole, CloseReason, EndpointHello, FromBackend, Hosting, PROTO, ToBackend, VmmEvent,
@@ -1073,7 +1070,7 @@ impl Storage {
         self.host.call(make.into()).await.unwrap();
         self.pools.lock().unwrap().push(StoragePool {
             kind: Kind::StoragePool,
-            metadata: metadata(called.to_owned(), name(called), None),
+            metadata: metadata(called.to_owned(), name(called), UnixMillis(1)),
             spec: StoragePoolSpec::default(),
             status: StoragePoolStatus {
                 node: self.node,
@@ -1123,7 +1120,11 @@ impl Storage {
     ) {
         self.volumes.lock().unwrap().push(Volume {
             kind: Kind::Volume,
-            metadata: metadata(id.to_string(), called, Some(project)),
+            metadata: Metadata {
+                project: Some(project.name),
+                project_id: Some(project.id),
+                ..metadata(id.to_string(), called, UnixMillis(1))
+            },
             spec,
             status: VolumeStatus {
                 id,
@@ -1132,22 +1133,6 @@ impl Storage {
                 allocated: 0,
             },
         });
-    }
-}
-
-fn metadata(id: String, name: Name, project: Option<UniqueName>) -> Metadata {
-    Metadata {
-        id,
-        name,
-        project: project.as_ref().map(|project| project.name.clone()),
-        project_id: project.map(|project| project.id),
-        labels: Labels::default(),
-        generation: Generation(1),
-        resource_version: "1".into(),
-        managed_by: None,
-        created_at: UnixMillis(1),
-        owner: None,
-        partial: false,
     }
 }
 
@@ -1167,24 +1152,10 @@ impl StorageService for Storage {
 
     async fn images(&self, _principal: &Principal) -> Result<Vec<Image>, Problem> {
         let images = self.images.lock().unwrap();
-        let images = images.iter().map(|(name, facts)| Image {
-            kind: Kind::Image,
-            metadata: metadata(facts.digest.to_string(), name.clone(), None),
-            spec: ImageSpec {
-                url: None,
-                sha256: facts.digest,
-                format: facts.format,
-                arch: facts.arch,
-                storage: Name::default_storage(),
-            },
-            status: ImageStatus {
-                state: ImageState::Ready,
-                node: self.node,
-                size: facts.size,
-                virtual_size: facts.virtual_size,
-                imported_at: None,
-                used_by: Vec::new(),
-            },
+        let images = images.iter().map(|(name, facts)| {
+            let mut image = ready_image(self.node, name.clone(), facts, UnixMillis(1));
+            image.metadata.id = facts.digest.to_string();
+            image
         });
         Ok(images.collect())
     }
@@ -1413,77 +1384,27 @@ pub struct Workload {
     pub attached: Mutex<Vec<(VmId, Incarnation, BoxIo)>>,
 }
 
-#[async_trait]
-impl WorkloadService for Workload {
-    async fn attach(&self, vm: VmId, incarnation: Incarnation, conn: BoxIo) {
-        self.attached.lock().unwrap().push((vm, incarnation, conn));
-    }
-
-    async fn identity(&self, _vm: VmId, _incarnation: Incarnation) -> Result<WorkloadId, Problem> {
+impl TestWorkload for Workload {
+    fn unsupported<T>() -> Result<T, Problem> {
         unused()
     }
 
-    async fn refused(&self, refusals: GuestRefusals) -> Result<(), Problem> {
+    fn on_attach(&self, vm: VmId, incarnation: Incarnation, conn: BoxIo) {
+        self.attached.lock().unwrap().push((vm, incarnation, conn));
+    }
+
+    fn on_refused(&self, refusals: GuestRefusals) -> Result<(), Problem> {
         self.refused.lock().unwrap().push(refusals);
         Ok(())
     }
 
-    async fn self_info(&self, _permit: &Permit) -> Result<SelfInfo, Problem> {
-        unused()
-    }
-
-    async fn metadata(&self, _permit: &Permit) -> Result<SelfMetadata, Problem> {
-        unused()
-    }
-
-    async fn quota(&self, _permit: &Permit) -> Result<Quota, Problem> {
-        unused()
-    }
-
-    async fn ready(&self, _permit: &Permit) -> Result<(), Problem> {
-        unused()
-    }
-
-    async fn delete_self(&self, _permit: &Permit) -> Result<Operation, Problem> {
-        unused()
-    }
-
-    async fn lease(
-        &self,
-        _who: &WorkloadId,
-        _grant: Option<&Name>,
-        _demand: &Demand,
-    ) -> Result<Signed<Lease>, Problem> {
-        unused()
-    }
-
-    async fn settle(&self, _record: Signed<VmRecord>) -> Result<(), Problem> {
-        unused()
-    }
-
-    async fn release(&self, vm: VmId) -> Result<(), Problem> {
+    fn on_release(&self, vm: VmId) -> Result<(), Problem> {
         if self.unreachable.lock().unwrap().contains(&vm) {
             let detail = "the home node does not answer";
             return Err(Problem::new(ProblemCode::Unavailable, detail));
         }
         self.released.lock().unwrap().push(vm);
         Ok(())
-    }
-
-    async fn grant_lease(
-        &self,
-        _permit: &Permit,
-        _request: LeaseRequest,
-    ) -> Result<LeaseReply, Problem> {
-        unused()
-    }
-
-    async fn settle_lease(&self, _permit: &Permit, _request: SettleRequest) -> Result<(), Problem> {
-        unused()
-    }
-
-    async fn end_lease(&self, _permit: &Permit, _request: UnleaseRequest) -> Result<(), Problem> {
-        unused()
     }
 }
 

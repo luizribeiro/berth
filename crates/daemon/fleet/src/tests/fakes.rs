@@ -9,8 +9,8 @@ use std::{
 use async_trait::async_trait;
 use roost_api::*;
 use roost_auth::{
-    Demand, KeyDirectory, Lease, OwnerChain, OwnerLink, Permit, Policy, PolicyKind, PolicySpec,
-    Principal, Signed, SignerId, Target, WorkloadId,
+    KeyDirectory, OwnerChain, OwnerLink, Permit, Policy, PolicyKind, PolicySpec, Principal, Signed,
+    SignerId, Target,
 };
 use roost_caps::{Cap, Limits, Offer};
 use roost_fleet_core::{
@@ -266,17 +266,10 @@ impl Fake {
         Resource {
             kind: Kind::Vm,
             metadata: Metadata {
-                id: vm.to_string(),
-                name: guest.create.name.clone(),
                 project: Some(guest.create.project.clone()),
-                project_id: None,
                 labels: guest.create.labels.clone(),
-                generation: Generation(1),
-                resource_version: "1".into(),
                 managed_by: guest.manager.clone(),
-                created_at: now,
-                owner: None,
-                partial: false,
+                ..testing::metadata(vm.to_string(), guest.create.name.clone(), now)
             },
             spec: (*complete(&guest.create)).clone(),
             status: VmStatus {
@@ -670,36 +663,10 @@ impl StorageService for Fake {
     async fn images(&self, _principal: &Principal) -> Result<Vec<Image>, Problem> {
         let images = self.state().images.clone();
         let now = self.deps.clock.now();
-        let view = images.into_iter().map(|(name, facts)| Resource {
-            kind: Kind::Image,
-            metadata: Metadata {
-                id: name.to_string(),
-                name,
-                project: None,
-                project_id: None,
-                labels: Labels::default(),
-                generation: Generation(1),
-                resource_version: "1".into(),
-                managed_by: None,
-                created_at: now,
-                owner: None,
-                partial: false,
-            },
-            spec: ImageSpec {
-                url: None,
-                sha256: facts.digest,
-                format: facts.format,
-                arch: facts.arch,
-                storage: Name::default_storage(),
-            },
-            status: ImageStatus {
-                state: ImageState::Ready,
-                node: self.deps.node.id,
-                size: facts.size,
-                virtual_size: facts.virtual_size,
-                imported_at: Some(now),
-                used_by: Vec::new(),
-            },
+        let view = images.into_iter().map(|(name, facts)| {
+            let mut image = testing::ready_image(self.deps.node.id, name, &facts, now);
+            image.status.imported_at = Some(now);
+            image
         });
         Ok(view.collect())
     }
@@ -950,48 +917,14 @@ impl AccessService for Fake {
     }
 }
 
-#[async_trait]
-impl WorkloadService for Fake {
-    async fn attach(&self, _vm: VmId, _incarnation: Incarnation, _conn: BoxIo) {}
-
-    async fn identity(&self, _vm: VmId, _incarnation: Incarnation) -> Result<WorkloadId, Problem> {
+impl testing::TestWorkload for Fake {
+    fn unsupported<T>() -> Result<T, Problem> {
         unused()
     }
 
-    async fn refused(&self, _refusals: GuestRefusals) -> Result<(), Problem> {
-        unused()
-    }
+    fn on_attach(&self, _vm: VmId, _incarnation: Incarnation, _conn: BoxIo) {}
 
-    async fn self_info(&self, _permit: &Permit) -> Result<SelfInfo, Problem> {
-        unused()
-    }
-
-    async fn metadata(&self, _permit: &Permit) -> Result<SelfMetadata, Problem> {
-        unused()
-    }
-
-    async fn quota(&self, _permit: &Permit) -> Result<Quota, Problem> {
-        unused()
-    }
-
-    async fn ready(&self, _permit: &Permit) -> Result<(), Problem> {
-        unused()
-    }
-
-    async fn delete_self(&self, _permit: &Permit) -> Result<Operation, Problem> {
-        unused()
-    }
-
-    async fn lease(
-        &self,
-        _who: &WorkloadId,
-        _grant: Option<&Name>,
-        _demand: &Demand,
-    ) -> Result<Signed<Lease>, Problem> {
-        unused()
-    }
-
-    async fn settle(&self, record: Signed<VmRecord>) -> Result<(), Problem> {
+    fn on_settle(&self, record: Signed<VmRecord>) -> Result<(), Problem> {
         let vm = record.peek_unverified()?.vm;
         let mut state = self.state();
         if state.unsettled == Some(vm) {
@@ -1001,24 +934,8 @@ impl WorkloadService for Fake {
         Ok(())
     }
 
-    async fn release(&self, vm: VmId) -> Result<(), Problem> {
+    fn on_release(&self, vm: VmId) -> Result<(), Problem> {
         self.state().returned.push(vm);
         Ok(())
-    }
-
-    async fn grant_lease(
-        &self,
-        _permit: &Permit,
-        _request: LeaseRequest,
-    ) -> Result<LeaseReply, Problem> {
-        unused()
-    }
-
-    async fn settle_lease(&self, _permit: &Permit, _request: SettleRequest) -> Result<(), Problem> {
-        unused()
-    }
-
-    async fn end_lease(&self, _permit: &Permit, _request: UnleaseRequest) -> Result<(), Problem> {
-        unused()
     }
 }

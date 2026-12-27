@@ -11,10 +11,10 @@ use std::{
 use async_trait::async_trait;
 use roost_api::{
     Applied, Backup, BackupAccess, BackupVm, CloneVm, Event, EventQuery, Image, ImageSpec,
-    ImageState, ImageStatus, Kind, LeaseReply, LeaseRequest, LocateReply, LocateRequest, Metadata,
-    OpenedBackup, Operation, PatchVm, Problem, ProblemCode, PutRequest, PutVm, Quota,
-    RestoreBackup, SelfInfo, SelfMetadata, SettleRequest, StoragePool, StoragePoolSpec,
-    UnleaseRequest, Vm, VmCreated, VmLog, Volume, VolumeSpec,
+    LeaseReply, LeaseRequest, LocateReply, LocateRequest, OpenedBackup, Operation, PatchVm,
+    Problem, ProblemCode, PutRequest, PutVm, Quota, RestoreBackup, SelfInfo, SelfMetadata,
+    SettleRequest, StoragePool, StoragePoolSpec, UnleaseRequest, Vm, VmCreated, VmLog, Volume,
+    VolumeSpec,
 };
 use roost_auth::{Demand, Lease, Permit, Principal, Signed, Target, WorkloadId};
 use roost_fleet_core::{ImageFacts, VmRecord};
@@ -22,13 +22,14 @@ use roost_service::{
     About, BackupService, BoxRead, DeleteOptions, FillVolumes, Growth, GuestRefusals, ImageContent,
     ImageSource, ImportImage, PowerOptions, PowerVerb, StorageService, StreamRequest, TakeBackup,
     VmService, VmStream, WantedBackup, WorkloadService, WriteOptions, projects::ProjectsAfterJoin,
+    testing::ready_image,
 };
 use roost_spec::{CloudInitSpec, GuestIdentity, ImageRef};
 use roost_store::{StoreError, Tx};
 use roost_transport::BoxIo;
 use roost_types::{
-    BackupId, Generation, GuestMetadata, ImageFormat, Incarnation, Labels, Manager, Name, NodeId,
-    OperationId, Sha256, UniqueName, UnixMillis, VmId, VmRef, VolumeId, VolumeRef,
+    BackupId, GuestMetadata, ImageFormat, Incarnation, Manager, Name, NodeId, OperationId, Sha256,
+    UniqueName, UnixMillis, VmId, VmRef, VolumeId, VolumeRef,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -405,37 +406,16 @@ impl VmService for Echo {
 pub struct Pictures(Mutex<Vec<Image>>);
 
 fn picture(node: NodeId, called: Name, size: u64, used_by: Vec<VmId>) -> Image {
-    Image {
-        kind: Kind::Image,
-        metadata: Metadata {
-            id: called.to_string(),
-            name: called,
-            project: None,
-            project_id: None,
-            labels: Labels::default(),
-            generation: Generation(1),
-            resource_version: "1".to_owned(),
-            managed_by: None,
-            created_at: UnixMillis(0),
-            owner: None,
-            partial: false,
-        },
-        spec: ImageSpec {
-            url: None,
-            sha256: Sha256::new([0; 32]),
-            format: ImageFormat::Raw,
-            arch: None,
-            storage: Name::default_storage(),
-        },
-        status: ImageStatus {
-            state: ImageState::Ready,
-            node,
-            size,
-            virtual_size: size,
-            imported_at: None,
-            used_by,
-        },
-    }
+    let facts = ImageFacts {
+        digest: Sha256::new([0; 32]),
+        format: ImageFormat::Raw,
+        arch: None,
+        size,
+        virtual_size: size,
+    };
+    let mut image = ready_image(node, called, &facts, UnixMillis(0));
+    image.status.used_by = used_by;
+    image
 }
 
 impl Pictures {

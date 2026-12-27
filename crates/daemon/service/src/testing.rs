@@ -1,5 +1,4 @@
-//! A fleet for the tests of other crates. Its roster is a real one, so a test cannot give anybody a
-//! right that the fleet would not.
+//! The test fleet uses a real roster so tests cannot grant rights the fleet would refuse.
 
 use std::{
     collections::BTreeMap,
@@ -12,16 +11,17 @@ use std::{
 use async_trait::async_trait;
 use roost_api::{
     AcceptInvite, AppendChange, Applied, AskProject, ClaimFleet, CreateInvite, CreateVm, Fleet,
-    Invite, JoinFleet, Kind, Metadata, NoStatus, Node, NodeSettings, NodeSettingsObject, NodeSpec,
-    PlanReply, PlanRequest, Problem, ProblemCode, ProjectContents, PutRequest, Relay, RelaySpec,
-    Resource, RosterHead, RosterPage, RosterQuery, RosterSync, VmCreated,
+    Image, ImageSpec, ImageState, ImageStatus, Invite, JoinFleet, Kind, Metadata, NoStatus, Node,
+    NodeSettings, NodeSettingsObject, NodeSpec, PlanReply, PlanRequest, Problem, ProblemCode,
+    ProjectContents, PutRequest, Relay, RelaySpec, Resource, RosterHead, RosterPage, RosterQuery,
+    RosterSync, VmCreated,
 };
 use roost_auth::{
     NodeRef, Nodes, Permit, PolicyKind, PolicyObject, PolicySpec, Principal, Signed, Signer,
     SoftwareKey, Target, VerifyContext,
 };
 use roost_fleet_core::{
-    Assurance, CallerEvidence, ChainStore, CommitReply, Decision, EvidenceUse, Genesis,
+    Assurance, CallerEvidence, ChainStore, CommitReply, Decision, EvidenceUse, Genesis, ImageFacts,
     InviteAccept, InviteGrant, InviteKind, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, NodeRecord,
     Origin, QuoteReply, QuoteRequest, RejectedNode, ReserveReply, ReserveRequest, Roster, RosterOp,
     ScoredNode, VmRecord, unsuitable, verify_evidence,
@@ -37,8 +37,49 @@ use crate::{
     ImageContent, NodeIdentity, PlacementService, WriteOptions,
 };
 
+mod workload;
+pub use workload::TestWorkload;
+
 pub fn key(n: u8) -> SoftwareKey {
     SoftwareKey::from_secret(&[n; 32]).expect("every secret is a key")
+}
+
+pub fn metadata(id: String, name: Name, created_at: UnixMillis) -> Metadata {
+    Metadata {
+        id,
+        name,
+        project: None,
+        project_id: None,
+        labels: Labels::default(),
+        generation: Generation(1),
+        resource_version: "1".into(),
+        managed_by: None,
+        created_at,
+        owner: None,
+        partial: false,
+    }
+}
+
+pub fn ready_image(node: NodeId, name: Name, facts: &ImageFacts, created_at: UnixMillis) -> Image {
+    Image {
+        kind: Kind::Image,
+        metadata: metadata(name.to_string(), name, created_at),
+        spec: ImageSpec {
+            url: None,
+            sha256: facts.digest,
+            format: facts.format,
+            arch: facts.arch,
+            storage: Name::default_storage(),
+        },
+        status: ImageStatus {
+            state: ImageState::Ready,
+            node,
+            size: facts.size,
+            virtual_size: facts.virtual_size,
+            imported_at: None,
+            used_by: Vec::new(),
+        },
+    }
 }
 
 /// The key of the authority, which is on no node.
@@ -426,17 +467,9 @@ impl FleetService for TestFleet {
         permit.require("node.settings.get")?;
         // As if they were in a manifest.
         let metadata = Metadata {
-            id: self.me.id.to_string(),
-            name: self.me.name.clone(),
-            project: None,
-            project_id: None,
-            labels: Labels::default(),
-            generation: Generation(1),
             resource_version: "1-1".to_owned(),
             managed_by: Some("nix".parse().expect("a valid name")),
-            created_at: UnixMillis(0),
-            owner: None,
-            partial: false,
+            ..metadata(self.me.id.to_string(), self.me.name.clone(), UnixMillis(0))
         };
         Ok(Resource {
             kind: Kind::NodeSettings,
