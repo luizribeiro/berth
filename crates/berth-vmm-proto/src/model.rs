@@ -111,6 +111,15 @@ enum Answer {
 }
 
 impl Answer {
+    /// A quit that may still happen after the exit can explain either reply.
+    fn covers(&self, other: &Self) -> bool {
+        self == other
+            || matches!(
+                (self, other),
+                (Self::DoneOrNoChange, Self::Done | Self::NoChange)
+            )
+    }
+
     fn accepts(&self, result: &Result<Ack, BackendError>) -> bool {
         match (self, result) {
             (Self::Done | Self::DoneOrNoChange, Ok(Ack::Done))
@@ -212,7 +221,12 @@ impl ModelState {
             && self.exiting == other.exiting
             && self.blind == other.blind
             && self.pending == other.pending
-            && self.unanswered == other.unanswered
+            && self.unanswered.len() == other.unanswered.len()
+            && other.unanswered.iter().all(|(id, answer)| {
+                self.unanswered
+                    .get(id)
+                    .is_some_and(|own| own.covers(answer))
+            })
             && self.unannounced == other.unannounced
     }
 

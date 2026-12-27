@@ -115,6 +115,34 @@ proptest! {
     }
 }
 
+#[test]
+fn a_guest_panics_while_two_quits_race_after_control_was_lost() {
+    let mut report = common::report();
+    report.relaxations.insert(Relaxation::UnheardExit);
+    let machine = common::machine(Mood::Adversarial {
+        seed: 7_882_811_769_122_985_029,
+    });
+    let log = Campaign::new(machine, &report)
+        .run(&[
+            Act::Command(VmmCommand::Bringup),
+            Act::Wait(Millis(215)),
+            Act::Fault(FaultClass::ControlDrop),
+            Act::Command(VmmCommand::Stop(StopMode::Quit)),
+            Act::Command(VmmCommand::Stop(StopMode::Quit)),
+            Act::Guest(GuestAction::Panic),
+            Act::Command(VmmCommand::Bringup),
+            Act::Command(VmmCommand::Agent(AgentCommand::Shutdown { reboot: false })),
+            Act::Wait(Millis(0)),
+        ])
+        .unwrap();
+    assert!(log.iter().any(|(_, _, event)| matches!(
+        event,
+        VmmEvent::Exited {
+            cause: StopCause::Indistinguishable(_)
+        }
+    )));
+}
+
 fn events(acts: &[Act]) -> Vec<VmmEvent> {
     let campaign = Campaign::new(common::machine(Mood::Nominal), &common::report());
     let log = campaign.run(acts).unwrap();

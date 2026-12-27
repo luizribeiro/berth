@@ -306,6 +306,21 @@ fn quitting_races_with_the_guest() {
 }
 
 #[test]
+fn a_quit_that_alone_explains_the_exit_must_have_taken_effect() {
+    let quit = StopCause::HostRequested {
+        mode: StopMode::Quit,
+    };
+    rejects(
+        &caps(),
+        [
+            send(2, VmmCommand::Stop(StopMode::Quit)),
+            exited(quit),
+            ack(2, Ack::NoChange),
+        ],
+    );
+}
+
+#[test]
 fn a_command_that_timed_out_may_still_happen() {
     let timeout = || {
         [
