@@ -11,6 +11,7 @@ use crate::HostError;
 
 pub const MODE_VAR: &str = "BERTH_MODE";
 pub const INSTANCE_VAR: &str = "BERTH_INSTANCE";
+const CONFIG_VAR: &str = "BERTH_NODE_CONFIG";
 const STATE_VAR: &str = "XDG_STATE_HOME";
 const RUNTIME_VAR: &str = "XDG_RUNTIME_DIR";
 
@@ -44,6 +45,7 @@ pub struct Paths {
     mode: HostMode,
     instance: Option<InstanceName>,
     config: PathBuf,
+    explicit_config: Option<PathBuf>,
     state: PathBuf,
     runtime: PathBuf,
     units: PathBuf,
@@ -109,7 +111,18 @@ impl Paths {
             (MODE_VAR.to_owned(), "user".to_owned()),
             (INSTANCE_VAR.to_owned(), instance.to_string()),
         ];
-        for (name, path) in [(STATE_VAR, &state_home), (RUNTIME_VAR, &runtime_home)] {
+        let explicit_config = env.var(CONFIG_VAR).map(PathBuf::from);
+        if let Some(path) = &explicit_config
+            && !crate::config::is_plain(path)
+        {
+            return Err(HostError::Invalid(format!(
+                "{CONFIG_VAR} must be an absolute path without .."
+            )));
+        }
+        for (name, path) in [(STATE_VAR, &state_home), (RUNTIME_VAR, &runtime_home)]
+            .into_iter()
+            .chain(explicit_config.iter().map(|p| (CONFIG_VAR, p)))
+        {
             let text = path
                 .to_str()
                 .filter(|text| !text.contains(char::is_control))
@@ -120,6 +133,7 @@ impl Paths {
         Ok(Self {
             mode: HostMode::User,
             config: state.clone(),
+            explicit_config,
             gc_roots: state.join("runtimes"),
             state,
             runtime: runtime_home.join("berth").join(instance.as_str()),
@@ -137,6 +151,7 @@ impl Paths {
             mode: HostMode::System,
             instance: instance.cloned(),
             config: Path::new("/etc").join(&name),
+            explicit_config: None,
             state: Path::new("/var/lib").join(&name),
             runtime: Path::new("/run").join(&name),
             units: "/run/systemd/system".into(),
@@ -191,7 +206,13 @@ impl Paths {
     }
 
     pub fn node_config(&self) -> PathBuf {
-        self.config.join("node.toml")
+        self.explicit_config
+            .clone()
+            .unwrap_or_else(|| self.config.join("node.toml"))
+    }
+
+    pub fn requires_node_config(&self) -> bool {
+        self.explicit_config.is_some()
     }
 
     pub fn state(&self) -> &Path {
@@ -440,6 +461,37 @@ mod tests {
 
     fn login() -> BTreeMap<String, String> {
         env(&[("HOME", "/home/me"), ("XDG_RUNTIME_DIR", "/run/user/1000")])
+    }
+
+    #[test]
+    fn explicit_user_configuration_follows_helpers_and_cannot_affect_system_mode() {
+        let mut vars = login();
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("mounted.toml");
+        vars.insert(CONFIG_VAR.into(), file.display().to_string());
+        let paths = Paths::new(HostMode::User, None, &vars).unwrap();
+        let helpers = Paths::from_env(
+            &paths
+                .environment()
+                .iter()
+                .cloned()
+                .collect::<BTreeMap<_, _>>(),
+        )
+        .unwrap();
+        assert_eq!(helpers.node_config(), file);
+        assert!(crate::storage_roots(&helpers).is_err());
+        std::fs::write(&file, r#"storageRoots = ["/srv/disks"]"#).unwrap();
+        assert_eq!(
+            crate::storage_roots(&helpers).unwrap(),
+            [Path::new("/srv/disks")]
+        );
+        let system = Paths::new(HostMode::System, None, &vars).unwrap();
+        assert!(!system.requires_node_config());
+        assert_eq!(system.node_config(), Path::new("/etc/berth/node.toml"));
+        for invalid in ["", "node.toml", "/srv/../node.toml", "/srv/\n"] {
+            vars.insert(CONFIG_VAR.into(), invalid.into());
+            assert!(Paths::new(HostMode::User, None, &vars).is_err());
+        }
     }
 
     #[test]

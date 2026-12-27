@@ -18,7 +18,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 /// In bytes. Longer files are refused before they are parsed.
 pub const MAX_LEN: u64 = 64 << 10;
 
-/// The file `node.toml`. The Nix module writes it in system mode.
+/// The file `node.toml`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct NodeConfig {
@@ -128,6 +128,11 @@ impl NodeConfig {
         Self::parse(&read(path)?)
     }
 
+    /// Losing an explicitly selected file must never lift a node's limits.
+    pub fn load_required(path: &Path) -> Result<Self, ConfigError> {
+        Self::parse(&read_file(fs::File::open(path)?)?)
+    }
+
     /// Shown in the API, so the effect of the file can be compared with a declaration of it.
     pub fn view(&self) -> HostConfigView {
         let text = |path: &PathBuf| path.display().to_string();
@@ -210,6 +215,10 @@ fn read(path: &Path) -> Result<String, ConfigError> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
         file => file?,
     };
+    read_file(file)
+}
+
+fn read_file(file: fs::File) -> Result<String, ConfigError> {
     let mut text = String::new();
     file.take(MAX_LEN + 1).read_to_string(&mut text)?;
     Ok(text)
@@ -340,6 +349,20 @@ mod tests {
                 "hostHints": { "relay.example.net": ["192.0.2.1", "2001:db8::1"] },
             })
         );
+    }
+
+    #[test]
+    fn required_node_config_never_defaults_if_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("node.toml");
+        assert!(NodeConfig::load_required(&file).is_err());
+        fs::write(&file, "limits.vm.vcpus = 2").unwrap();
+        assert_eq!(
+            NodeConfig::load_required(&file).unwrap(),
+            NodeConfig::load(&file).unwrap()
+        );
+        fs::write(&file, "limits.vm.vcpus = 0").unwrap();
+        assert!(NodeConfig::load_required(&file).is_err());
     }
 
     #[test]
