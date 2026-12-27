@@ -81,6 +81,17 @@ impl fmt::Display for Unreadable {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AdvertFacts {
+    /// Roster membership fixes the host architecture. An offer describes a guest.
+    #[serde(
+        deserialize_with = "lenient::or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub host_arch: Option<berth_types::Arch>,
+    #[serde(
+        deserialize_with = "lenient::or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub host_os: Option<String>,
     /// Of berth.
     pub version: String,
     /// What the VMs there may have together.
@@ -135,6 +146,13 @@ fn some_names<S: Serializer>(
 }
 
 impl AdvertFacts {
+    pub fn host_problem(&self, roster: berth_types::Arch) -> Option<String> {
+        let arch = self.host_arch.filter(|arch| *arch != roster)?;
+        Some(format!(
+            "the node now reports {arch} but joined as {roster}. Check the host before rejoining the fleet"
+        ))
+    }
+
     /// Why a node without offers gets no VM.
     pub const NO_OFFERS: &str = "offers nothing that this release of berth can read";
 

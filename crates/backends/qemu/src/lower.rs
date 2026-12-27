@@ -223,6 +223,7 @@ const CAPS: [Cap; 25] = [
 
 impl Lower for QemuLower {
     const ID: &'static str = "qemu";
+    const ACCELERATOR: Option<&'static str> = Some("kvm");
     const PROBE: Option<Probe> = Some(facts::PROBE);
     type Facts = QemuFacts;
     type Native = QemuArgv;
@@ -294,6 +295,7 @@ impl Lower for QemuLower {
 
 impl Lower for QemuHvfLower {
     const ID: &'static str = QemuLower::ID;
+    const ACCELERATOR: Option<&'static str> = Some("hvf");
     const PROBE: Option<Probe> = Some(facts::HVF_PROBE);
     type Facts = QemuFacts;
     type Native = QemuArgv;

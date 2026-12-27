@@ -51,6 +51,9 @@ impl CapReport {
         Offer {
             backend: facts.backend.clone(),
             arch: facts.host.arch,
+            accelerator: None,
+            vmm_version: (facts.vmm_version != berth_types::SemVer::new(0, 0, 0))
+                .then(|| facts.vmm_version.to_string()),
             lacking: lacking.collect(),
             caps,
             conflicts: self.conflicts.clone(),

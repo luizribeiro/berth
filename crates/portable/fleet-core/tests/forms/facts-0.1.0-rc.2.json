@@ -21,6 +21,8 @@
         "memory": 4096,
         "vcpus": 4
       },
+      "hostArch": "x86_64",
+      "hostOs": "linux",
       "imageNames": {
         "debian": "81d93757457f988523814ae0009837ae893f38d3fe123f2c37896f118b4c7804"
       },

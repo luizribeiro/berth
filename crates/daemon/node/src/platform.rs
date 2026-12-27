@@ -130,8 +130,10 @@ impl Engine {
     where
         L::Facts: Send + Sync,
     {
+        let mut offer = L::declared(&facts).offer(&facts);
+        offer.accelerator = L::ACCELERATOR.map(str::to_owned);
         Self {
-            offer: L::declared(&facts).offer(&facts),
+            offer,
             launches: Some(Box::new(On::<L>(facts))),
             memory_max: L::memory_max,
         }
@@ -170,6 +172,8 @@ impl Engine {
                     offer: Offer {
                         backend: id.parse().map_err(|_| internal("invalid backend id"))?,
                         arch: host.arch,
+                        accelerator: L::ACCELERATOR.map(str::to_owned),
+                        vmm_version: None,
                         caps: Default::default(),
                         lacking: Default::default(),
                         conflicts: Vec::new(),

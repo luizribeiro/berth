@@ -58,6 +58,8 @@ pub struct Guest {
 
 fn offer() -> Offer {
     Offer {
+        accelerator: None,
+        vmm_version: None,
         backend: "fake".parse().unwrap(),
         arch: berth_types::Arch::X86_64,
         caps: Cap::ALL.iter().copied().collect(),

@@ -117,12 +117,30 @@ async fn look(near: &TestNode, at: &str) -> NodeStatus {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_offline_only_backend_does_not_offer_unrestricted_networking() {
+    let world = World::fleet(&["berth-1", "berth-2"]).await;
+    world.nodes[1].fake.state().speaks = Some(|facts| {
+        facts["hostArch"] = json!("aarch64");
+        let mut blocked = facts["offers"][0].clone();
+        blocked["blocked"] = json!(["unavailable"]);
+        facts["offers"][0]["limits"]["maxNics"] = json!(0);
+        facts["offers"].as_array_mut().unwrap().push(blocked);
+    });
+    let status = look(&world.nodes[0], "berth-2").await;
+    assert!(status.guest_reach.is_empty());
+    assert!(status.problem.unwrap().contains("joined as x86_64"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_node_is_asked_what_it_can_do_when_somebody_looks_at_it() {
     let world = World::fleet(&["berth-1", "berth-2"]).await;
     let [near, far] = [0, 1].map(|at| &world.nodes[at]);
     far.fake.state().speaks = Some(|facts| {
         facts["cpu"] = json!({ "name": "Cortex-A72", "commonTypes": [], "aes": false });
         facts["virtualMachine"] = json!(true);
+        facts["hostOs"] = json!("linux");
+        facts["offers"][0]["accelerator"] = json!("kvm");
+        facts["offers"][0]["vmmVersion"] = json!("11.1.2");
         let offers = facts["offers"].as_array_mut().unwrap();
         offers.push(json!({ "backend": "later", "power": 11 }));
     });
@@ -132,6 +150,9 @@ async fn a_node_is_asked_what_it_can_do_when_somebody_looks_at_it() {
     assert_eq!(status.cpu.as_ref().unwrap().name, "Cortex-A72");
     assert_eq!(status.virtual_machine, Some(true));
     assert_eq!(status.offers.len(), 1, "{:?}", status.offers);
+    assert_eq!(status.host_os.as_deref(), Some("linux"));
+    assert_eq!(status.offers[0].accelerator.as_deref(), Some("kvm"));
+    assert_eq!(status.offers[0].vmm_version.as_deref(), Some("11.1.2"));
 
     far.fake.state().capacity.vcpus = 3;
     assert_eq!(look().await.capacity.vcpus, 3);

@@ -74,6 +74,8 @@ pub fn node(n: u8) -> NodeId {
 /// Of a backend that can do everything.
 pub fn offer() -> Offer {
     Offer {
+        accelerator: None,
+        vmm_version: None,
         backend: "test".parse().unwrap(),
         arch: Arch::X86_64,
         caps: Cap::ALL.iter().copied().collect(),

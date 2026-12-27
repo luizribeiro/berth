@@ -35,7 +35,14 @@ pub struct NodeStatus {
     pub id: NodeId,
     pub home: bool,
     pub online: bool,
+    /// Host architecture in the fleet roster. Each offer gives a guest architecture.
     pub arch: Arch,
+    #[serde(
+        default,
+        deserialize_with = "lenient::or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub host_os: Option<String>,
     pub kernel: String,
     pub version: String,
     /// What the VMs together may have. Those that are there keep what they have, also if it is more.

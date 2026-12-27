@@ -4188,7 +4188,8 @@
       "NodeStatus": {
         "properties": {
           "arch": {
-            "$ref": "#/components/schemas/Arch"
+            "$ref": "#/components/schemas/Arch",
+            "description": "Host architecture in the fleet roster. Each offer gives a guest architecture."
           },
           "capacity": {
             "$ref": "#/components/schemas/Capacity",
@@ -4229,6 +4230,12 @@
               }
             ],
             "description": "Only from the node itself."
+          },
+          "hostOs": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "id": {
             "$ref": "#/components/schemas/NodeId"
@@ -4356,8 +4363,16 @@
       "Offer": {
         "description": "What a backend can do on one host, as every node of the fleet may know it. Nodes of other releases\nread this, so a field that comes later needs a default, and none ever changes its meaning.",
         "properties": {
+          "accelerator": {
+            "description": "Absent on older nodes and on backends that expose no separate accelerator.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "arch": {
-            "$ref": "#/components/schemas/Arch"
+            "$ref": "#/components/schemas/Arch",
+            "description": "The guest architecture accepted by this backend."
           },
           "backend": {
             "$ref": "#/components/schemas/BackendId"
@@ -4418,6 +4433,12 @@
             },
             "type": "array",
             "uniqueItems": true
+          },
+          "vmmVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [

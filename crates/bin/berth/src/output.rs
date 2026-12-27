@@ -118,7 +118,7 @@ pub fn clean(text: &str) -> Cow<'_, str> {
     clean.into()
 }
 
-fn one_line(text: &str) -> String {
+pub fn one_line(text: &str) -> String {
     clean(text).replace('\n', "\\n")
 }
 

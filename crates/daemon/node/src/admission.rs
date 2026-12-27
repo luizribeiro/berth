@@ -696,6 +696,8 @@ impl Admission for Handle {
             }
             let pools = storage.into_iter();
             let facts = AdvertFacts {
+                host_arch: Some(self.platform.arch),
+                host_os: Some(std::env::consts::OS.to_owned()),
                 version: env!("CARGO_PKG_VERSION").into(),
                 capacity: state.ledger.capacity(),
                 free,

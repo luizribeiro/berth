@@ -65,6 +65,7 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("storage delete fast", "storage.delete"),
         ("node list", "node.list"),
         ("node list --cpu", "node.list"),
+        ("node capabilities", "node.list"),
         ("node show attic", "node.get"),
         ("node set attic --pool slow --no-pool fast", "node.put"),
         ("node settings attic", "node.settings.get"),
@@ -678,6 +679,51 @@ async fn a_vm_with_the_processor_of_its_node_says_which_that_is() {
     // It runs with the old type until it restarts.
     assert_eq!(show("EPYC-v4", cpu).await, "EPYC-v4");
     assert_eq!(show("EPYC-v4", Value::Null).await, "EPYC-v4");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn compare_backend_offers_without_counting_stale_or_blocked_answers() {
+    let mut mac = node_with(|status| {
+        status["hostOs"] = json!("macos");
+        status["arch"] = json!("aarch64");
+        let mut qemu = status["offers"][0].clone();
+        qemu["arch"] = json!("aarch64");
+        qemu["accelerator"] = json!("hvf");
+        qemu["vmmVersion"] = json!("11.1.2");
+        let mut vz = qemu.clone();
+        vz["backend"] = json!("vz");
+        vz["accelerator"] = Value::Null;
+        vz["blocked"] = json!(["missing entitlement"]);
+        status["offers"] = json!([qemu, vz]);
+    });
+    mac["metadata"]["name"] = json!("studio");
+    let mut offline = node_with(|status| status["online"] = json!(false));
+    offline["metadata"]["name"] = json!("old");
+    let mut silent = node_with(|status| status["offers"] = json!([]));
+    silent["metadata"]["name"] = json!("silent");
+    let node = Node::start(move |_| ok(&json!({"items":[mac, offline, silent], "unreachable":[]})));
+    let table = node.ok(&["node", "capabilities"]).await;
+    for (field, expected) in [
+        ("FEATURE", "studio/qemu studio/vz old/qemu silent"),
+        ("state", "reported blocked offline unknown"),
+        ("host OS", "macos macos ? ?"),
+        ("guest arch", "aarch64 aarch64 x86_64 ?"),
+        ("accelerator", "hvf - - ?"),
+        ("cpu.nested ", "yes ? ? ?"),
+        ("boot.uefi ", "no ? ? ?"),
+    ] {
+        let values = line(&table, field)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(values, expected, "{table}");
+    }
+    assert!(table.contains("missing entitlement"));
+    let json = node.json(&["node", "capabilities"]).await;
+    assert_eq!(
+        json["items"][0]["status"]["offers"][0]["vmmVersion"],
+        "11.1.2"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

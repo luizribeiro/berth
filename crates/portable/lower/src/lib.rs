@@ -33,6 +33,7 @@ pub struct Probe {
 
 pub trait Lower: 'static {
     const ID: &'static str;
+    const ACCELERATOR: Option<&'static str> = None;
     /// `None` when the host's facts are enough.
     const PROBE: Option<Probe> = None;
     type Facts: Serialize + DeserializeOwned + Clone + Debug + Eq;
