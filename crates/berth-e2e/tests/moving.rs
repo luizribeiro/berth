@@ -293,3 +293,21 @@ async fn cancellation_stops_an_active_transfer_before_releasing_the_source() {
     ok(&home, &["vm", "start", "web"]).await;
     ok(&home, &["vm", "delete", "web", "--force"]).await;
 }
+
+#[tokio::test]
+#[ignore = "e2e"]
+async fn guest_laptop_moves_a_vm_and_finds_it_on_its_new_node() {
+    let (home, _attic, web) = fleet(false).await;
+    let laptop = home.invite_client("alice", "admin").await.unwrap();
+    let marker = "cat /etc/machine-id";
+    let identity = inside(&home, "web", marker).await;
+    for args in [&["vm", "stop", "web"][..], &CHECK, &MOVE] {
+        let output = laptop.berth(args).await.unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    }
+    at(&home, &web, "attic").await;
+    let output = laptop.berth(&["vm", "start", "web"]).await.unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(inside(&home, "web", marker).await, identity);
+    ok(&home, &["vm", "delete", "web", "--force"]).await;
+}
