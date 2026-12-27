@@ -303,6 +303,7 @@ impl Node {
         let mut last_stop = row.last_stop.clone();
         let told = self.tell_autostart(stored).await;
         let noted = match (&row.lock, up) {
+            (Some(lock), _) if lock.reason == crate::depart::REASON => Ok(()),
             (Some(lock), _) => self.pick_up(lock.operation).await,
             (None, Some(unit)) => self.note_run(stored, unit).await,
             (None, None) => {

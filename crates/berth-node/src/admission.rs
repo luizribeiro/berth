@@ -161,6 +161,7 @@ impl Node {
         let state = self.deps.store.read(move |tx| {
             Ok(match tx.get::<VmRow>(&key)? {
                 Some(stored) => IdState::Known(Box::new(stored.record)),
+                None if berth_service::moving::current(tx, vm)?.is_some() => IdState::Buried,
                 None if tx.get::<Tombstone>(&key)?.is_some() => IdState::Buried,
                 None => IdState::New,
             })
@@ -336,8 +337,17 @@ impl Node {
         &self,
         wanted: BTreeMap<Name, GiB>,
     ) -> Result<Result<(), Refusal>, Problem> {
+        let refusals = self.pool_refusals(wanted).await?;
+        Ok(refusals.into_iter().next().map_or(Ok(()), Err))
+    }
+
+    pub async fn pool_refusals(
+        &self,
+        wanted: BTreeMap<Name, GiB>,
+    ) -> Result<Vec<Refusal>, Problem> {
+        let mut refusals = Vec::new();
         if wanted.is_empty() {
-            return Ok(Ok(()));
+            return Ok(refusals);
         }
         let pools = self.storage().await?;
         for (pool, size) in wanted {
@@ -352,9 +362,9 @@ impl Node {
                 }
                 None => format!("there is no storage pool {pool}"),
             };
-            return Ok(Err(refuse(RefusalClass::Capacity, reason, None)));
+            refusals.push(refuse(RefusalClass::Capacity, reason, None));
         }
-        Ok(Ok(()))
+        Ok(refusals)
     }
 
     /// The answer to a request whose id was used before. It says nothing about the VM of somebody else.
@@ -630,7 +640,11 @@ pub fn store_new(
     row: &VmRow,
     operation: &OperationRow,
 ) -> Result<(), StoreError> {
+    if berth_service::moving::current(tx, row.id)?.is_some() {
+        return Err(StoreError::Exists);
+    }
     check_project(tx, roster.policy(), &row.project, now)?;
+    crate::moving::check_incoming(tx, row)?;
     let (others, _) = tx.list_readable::<VmRow>()?;
     if (others.iter()).any(|other| other.record.is_named(&row.project, &row.name)) {
         return Err(StoreError::Exists);

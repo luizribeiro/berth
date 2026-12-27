@@ -40,6 +40,17 @@
     }
   },
   {
+    "title": "vm_departure 1",
+    "schema": 1,
+    "value": {
+      "content": null,
+      "operation": "01a2b0b6-9e01-7fc1-aa36-1c21737b3fd1",
+      "volumes": [
+        "01a2b0b6-9e01-7fc1-aa36-1c21737b3fd4"
+      ]
+    }
+  },
+  {
     "title": "vm_move blocked",
     "schema": 1,
     "value": {

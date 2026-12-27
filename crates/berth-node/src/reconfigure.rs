@@ -345,7 +345,11 @@ impl Node {
         // Whoever wants to delete the VM on a full disk has to do this first.
         let unprotects = old.spec().protected() && !row.spec().protected();
         let has_new_keys = row.spec().ssh_keys() != old.spec().ssh_keys();
-        if let Some(lock) = old.lock.as_ref().filter(|_| redefined) {
+        if let Some(lock) = old
+            .lock
+            .as_ref()
+            .filter(|lock| redefined || lock.reason == crate::depart::REASON)
+        {
             return Err(locked(lock, self.deps.clock.now()));
         }
         let system = |row: &VmRow| Some(row.definition.system()?.volume);

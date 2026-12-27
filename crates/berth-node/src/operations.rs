@@ -49,6 +49,13 @@ pub fn locked(lock: &LockInfo, now: UnixMillis) -> Problem {
     let LockInfo {
         operation, reason, ..
     } = lock;
+    if reason == crate::depart::REASON {
+        return Problem::new(
+            ProblemCode::Locked,
+            format!("move {operation} holds this VM"),
+        )
+        .with_hint("repeat the move to resume it, or add --cancel before ownership changes");
+    }
     let since = now.0.saturating_sub(lock.since.0) / 1_000;
     let mut detail = format!(
         "a {reason} of the VM has been running for {since} s; `berth op wait {operation}` waits \
@@ -206,6 +213,21 @@ impl Node {
             let mut row = stored.record;
             if let Some(lock) = &row.lock {
                 return Err(locked(lock, node.deps.clock.now()).into());
+            }
+            if berth_service::moving::pending_release(tx, vm)?.is_some() {
+                return Err(Problem::new(
+                    ProblemCode::Locked,
+                    "the host must finish releasing a move",
+                )
+                .into());
+            }
+            if berth_service::moving::current(tx, vm)?.is_some() {
+                let roster = node.deps.late.fleet()?.roster();
+                berth_service::moving::Moves {
+                    node: &node.deps.node,
+                    roster: &roster,
+                }
+                .may_start(tx, &row.signed)?;
             }
             let name = row.name.clone();
             let change = change(&mut row)?;
@@ -455,6 +477,9 @@ impl Node {
         let (Some(lock), Some(graceful)) = (&seen.record.lock, wanted.graceful()) else {
             return Ok(nobody);
         };
+        if lock.reason == crate::depart::REASON {
+            return Err(locked(lock, self.deps.clock.now()));
+        }
         let id = lock.operation;
         let running = self.operation_row(id).await?;
         let Some(gives_up_at) = running.waits_for_guest() else {
@@ -824,6 +849,9 @@ impl Node {
         let Some(lock) = &stored.record.lock else {
             return Ok(stored);
         };
+        if lock.reason == crate::depart::REASON {
+            return Err(locked(lock, self.deps.clock.now()));
+        }
         let _claim = self
             .claim(lock.operation)
             .ok_or_else(|| locked(lock, self.deps.clock.now()))?;

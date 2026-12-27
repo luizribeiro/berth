@@ -972,6 +972,6 @@ mod tests {
 
     #[test]
     fn rows_of_every_version_can_be_read() {
-        berth_forms::check_rows!(VmRow, OperationRow, Tombstone);
+        berth_forms::check_rows!(VmRow, OperationRow, Tombstone, crate::moving::Incoming);
     }
 }

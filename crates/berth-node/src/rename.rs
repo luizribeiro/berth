@@ -74,6 +74,7 @@ impl Node {
         if row.name == *before {
             return Ok(false);
         }
+        crate::moving::check_incoming(tx, row)?;
         let (others, _) = tx.list_readable::<VmRow>()?;
         let mut others = others.iter().map(|other| &other.record);
         let is_taken = others.any(|other| other.is_named(&row.project, &row.name));

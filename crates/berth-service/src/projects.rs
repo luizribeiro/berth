@@ -265,8 +265,9 @@ mod tests {
 
     #[test]
     fn rows_of_every_version_can_be_read() {
+        use crate::moving::depart::Departure;
         use crate::moving::{Current, Issued, Journal, Release};
-        berth_forms::check_rows!(ClosedProject, Current, Issued, Journal, Release);
+        berth_forms::check_rows!(ClosedProject, Current, Issued, Journal, Release, Departure);
     }
 
     fn lab() -> Name {

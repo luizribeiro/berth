@@ -2,6 +2,10 @@
 //! local row in the same transaction. Only send a signed reply after the write commits.
 //! An operation keeps its receipts even when a later move takes its place.
 
+mod destination;
+
+pub use destination::{Destination, Stage};
+
 use berth_api::{Problem, ProblemCode};
 use berth_auth::{Signed, SignedPayload};
 use berth_fleet_core::{HandOver, MoveReservation, Roster, VmRecord};
@@ -10,6 +14,8 @@ use berth_types::{Blake3, Epoch, NodeId, OperationId, ReservationId, UnixMillis,
 use serde::{Deserialize, Serialize};
 
 use crate::{NodeIdentity, own_record};
+
+pub mod depart;
 
 type Result<T> = std::result::Result<T, StoreError>;
 

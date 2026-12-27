@@ -28,8 +28,11 @@ pub struct Services(pub Deps);
 #[async_trait]
 impl Holdings for Services {
     async fn vms(&self, project: &UniqueName) -> Result<u64, Problem> {
-        let mut count = 0;
-        for record in self.0.late.vms()?.records().await? {
+        let vms = self.0.late.vms()?;
+        // Activation replaces a reservation with a VM in one write. Counting it
+        // twice can delay deletion, but missing it would let the project disappear.
+        let mut count = vms.incoming_in(project).await?;
+        for record in vms.records().await? {
             count += u64::from(record.peek_unverified()?.project == *project);
         }
         Ok(count)

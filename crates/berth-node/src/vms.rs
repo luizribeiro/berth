@@ -124,6 +124,9 @@ impl Node {
         let Some(lock) = &row.lock else {
             return Ok(None);
         };
+        if lock.reason == crate::depart::REASON {
+            return Err(crate::operations::locked(lock, self.deps.clock.now()));
+        }
         let running = self.operation_row(lock.operation).await?;
         Ok(matches!(running.op, VmOp::Start { .. }).then_some(running.operation))
     }
@@ -296,11 +299,34 @@ fn plan_power(
 
 #[async_trait]
 impl VmService for Handle {
+    fn destination(&self) -> Result<&dyn berth_service::moving::Destination, Problem> {
+        Ok(self)
+    }
+
+    async fn incoming_in(&self, project: &berth_types::UniqueName) -> Result<u64, Problem> {
+        let project = project.clone();
+        let count = self
+            .deps
+            .store
+            .read(move |tx| {
+                let incoming = tx.list::<crate::moving::Incoming>()?;
+                Ok(incoming
+                    .iter()
+                    .filter(|saved| saved.record.row.project == project)
+                    .count() as u64)
+            })
+            .await?;
+        Ok(count)
+    }
+
     fn join_fleet(
         &self,
         tx: &mut Tx<'_>,
         projects: &mut ProjectsAfterJoin<'_>,
     ) -> Result<(), StoreError> {
+        if !tx.list::<crate::moving::Incoming>()?.is_empty() {
+            return Err(Problem::new(ProblemCode::Conflict, "a VM is moving to this node").into());
+        }
         for Versioned { mut record, .. } in tx.list::<VmRow>()? {
             record.project = projects.of("VM", &record.name, &record.project);
             tx.put(&record, Expect::Any)?;
@@ -310,6 +336,10 @@ impl VmService for Handle {
             tx.put(&record, Expect::Any)?;
         }
         Ok(())
+    }
+
+    fn source(&self) -> Result<&dyn berth_service::moving::depart::Source, Problem> {
+        Ok(self)
     }
 
     async fn list(&self, _principal: &Principal) -> Result<Vec<Vm>, Problem> {

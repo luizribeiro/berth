@@ -4,9 +4,11 @@ mod admission;
 mod agent;
 mod backups;
 mod definition;
+mod depart;
 mod events;
 mod limits;
 mod link;
+mod moving;
 mod operations;
 mod platform;
 mod reconcile;
@@ -51,7 +53,12 @@ pub async fn new(deps: Deps, authority: SystemAuthority) -> Result<NodeServices,
         let held = vms
             .iter()
             .map(|vm| (vm.record.id, holding_of(tx, &vm.record)));
-        Ok(held.collect::<Vec<_>>())
+        let mut held = held.collect::<Vec<_>>();
+        for incoming in tx.list::<moving::Incoming>()? {
+            let row = &incoming.record.row;
+            held.push((row.id, holding_of(tx, row)));
+        }
+        Ok(held)
     });
     let offered = platform.offered(&CapacityOverride::default());
     let PortRange { first, last } = PortRange::FORWARDS;

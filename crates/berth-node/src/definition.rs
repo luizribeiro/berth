@@ -250,7 +250,7 @@ impl Definition {
     }
 
     /// Makes the volumes that are new, and the others as large as they have to be.
-    fn volume_ops(&self, vm: VmId, new: &[OwnVolume]) -> Result<Vec<VolumeOp>, Problem> {
+    pub fn volume_ops(&self, vm: VmId, new: &[OwnVolume]) -> Result<Vec<VolumeOp>, Problem> {
         let is_new = |id: VolumeId| new.iter().any(|own| own.id == id);
         let mut ops = Vec::new();
         if is_new(self.nvram) {
@@ -541,7 +541,19 @@ impl Node {
         &self,
         vm: VmId,
         spec: &CompleteSpec,
+        ports: Vec<HostPort>,
+    ) -> Result<Vec<HostPort>, Problem> {
+        Self::free_ports(spec, ports, |port| {
+            let ledger = &mut self.state().ledger;
+            self.follow_owner(ledger);
+            ledger.reassign_port(&vm, port)
+        })
+    }
+
+    pub fn free_ports(
+        spec: &CompleteSpec,
         mut ports: Vec<HostPort>,
+        mut another: impl FnMut(HostPort) -> Result<HostPort, LedgerError>,
     ) -> Result<Vec<HostPort>, Problem> {
         let first_free = first_free_port();
         for (port, (nic, name, forward)) in ports.iter_mut().zip(spec.forwards()) {
@@ -560,10 +572,7 @@ impl Node {
                     let detail = format!("another program on this host uses the port {port}");
                     return Err(Problem::new(ProblemCode::Conflict, detail));
                 }
-                let ledger = &mut self.state().ledger;
-                self.follow_owner(ledger);
-                let next = ledger.reassign_port(&vm, *port);
-                *port = next.map_err(no_capacity)?;
+                *port = another(*port).map_err(no_capacity)?;
             }
         }
         Ok(ports)

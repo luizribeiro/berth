@@ -8,7 +8,7 @@ use berth_api::{
 use berth_auth::{Permit, Principal, Signed, Target};
 use berth_fleet_core::VmRecord;
 use berth_store::{StoreError, Tx};
-use berth_types::{ExecRequest, GiB, Millis, Name, OperationId, VmId, VmRef, VolumeId};
+use berth_types::{ExecRequest, GiB, Millis, Name, OperationId, UniqueName, VmId, VmRef, VolumeId};
 use bytes::Bytes;
 use tokio::sync::mpsc;
 
@@ -90,6 +90,13 @@ pub struct Growth {
 /// The VMs of this node.
 #[async_trait]
 pub trait VmService: Send + Sync {
+    fn source(&self) -> Result<&dyn crate::moving::depart::Source, Problem> {
+        Err(Problem::new(
+            berth_api::ProblemCode::Unavailable,
+            "this node cannot move VMs",
+        ))
+    }
+
     /// Finds the project of each VM again. Part of the step in which the node joins another fleet,
     /// which [`ProjectsAfterJoin::check`] can still refuse.
     fn join_fleet(
@@ -97,6 +104,13 @@ pub trait VmService: Send + Sync {
         tx: &mut Tx<'_>,
         projects: &mut ProjectsAfterJoin<'_>,
     ) -> Result<(), StoreError>;
+    fn destination(&self) -> Result<&dyn crate::moving::Destination, Problem> {
+        Err(Problem::not_implemented("receiving a stopped VM"))
+    }
+    /// An incoming VM keeps its project alive before its signed ownership is published.
+    async fn incoming_in(&self, _project: &UniqueName) -> Result<u64, Problem> {
+        Ok(0)
+    }
     /// Every VM. The caller authorizes each item.
     async fn list(&self, principal: &Principal) -> Result<Vec<Vm>, Problem>;
     /// Resolves a reference before authorization. `NotFound` must not reach a caller that may not
