@@ -67,6 +67,24 @@ impl Cap {
         self.lack_or(who, why, self.meta().instead)
     }
 
+    pub fn lack_on(self, backend: &crate::BackendId, caps: &CapSet, why: Option<&str>) -> String {
+        let who = format!("the backend {backend}");
+        if !caps.contains(&Self::DirectKernel) || caps.contains(&Self::BootUefi) {
+            return self.lack(&who, why);
+        }
+        let instead = match self {
+            Self::VsockChannel if caps.contains(&Self::SerialConsole) => {
+                Some("use the serial console")
+            }
+            Self::BootUefi | Self::PersistentNvram => {
+                Some("set firmware.kind to linux to boot the node's kernel")
+            }
+            Self::BootOrder => Some("leave out bootOrder"),
+            _ => self.meta().instead,
+        };
+        self.lack_or(&who, why, instead)
+    }
+
     /// The same with another way out.
     pub(crate) fn lack_or(self, who: &str, why: Option<&str>, instead: Option<&str>) -> String {
         let lacks = self.meta().lacks;

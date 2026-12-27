@@ -166,7 +166,7 @@ impl Offer {
 
     /// Whether a VM on this host can use something, and if not, why.
     pub fn has(&self, cap: Cap) -> Result<(), String> {
-        self.check(cap, cap.meta().instead)
+        self.check(cap, None)
     }
 
     /// The same for a VM that has it already. What others can do without it is no way out for this one.
@@ -184,7 +184,10 @@ impl Offer {
             return Err(no_vm(why));
         }
         let why = self.lacking.get(cap.key()).map(String::as_str);
-        Err(cap.lack_or(&format!("the backend {}", self.backend), why, instead))
+        Err(match instead {
+            Some(hint) => cap.lack_or(&format!("the backend {}", self.backend), why, Some(hint)),
+            None => cap.lack_on(&self.backend, &self.caps, why),
+        })
     }
 }
 

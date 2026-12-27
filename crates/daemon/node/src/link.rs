@@ -333,7 +333,7 @@ impl Node {
         let hello = client.and_then(|client| client.as_ref().map(CtlClient::hello));
         let has = match hello {
             Some(hello) if hello.caps.contains(&cap) => Ok(()),
-            Some(hello) => Err(cap.lack(&format!("the backend {}", hello.backend), None)),
+            Some(hello) => Err(cap.lack_on(&hello.backend, &hello.caps, None)),
             None => self.platform.offer.has(cap),
         };
         has.map_err(|why| Problem::unsupported(vec![FieldError::unsupported("", why)]))

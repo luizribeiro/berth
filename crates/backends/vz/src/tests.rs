@@ -36,6 +36,18 @@ fn placement_never_promises_unavailable_hardware_or_network_isolation() {
     assert_eq!(offer.arch, Arch::Aarch64);
     assert_eq!(offer.limits.max_vcpus, 8);
     assert_eq!(offer.limits.max_memory, facts.host.memory);
+    assert!(
+        offer
+            .has(Cap::VsockChannel)
+            .unwrap_err()
+            .contains("serial console")
+    );
+    assert!(
+        offer
+            .has(Cap::BootUefi)
+            .unwrap_err()
+            .contains("firmware.kind to linux")
+    );
     for cap in [
         Cap::BootUefi,
         Cap::DiskOverlay,
