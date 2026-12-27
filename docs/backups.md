@@ -68,6 +68,7 @@ berth backup helper > restore.sh
 sha256sum restore.sh
 ```
 
+On stock macOS use `shasum -a 256 restore.sh` for the checksum.
 Compare all 64 hexadecimal digits with the SHA-256 printed on the sheet. Keep the matching
 script with your recovery materials and a trusted copy of the sheet somewhere independent,
 such as on paper. This lets you recover disks even if you lose the client. When you update
@@ -110,19 +111,32 @@ Use the same RC2 build for the node, archive helpers and client. Check that
 the node has the worker installed beside both the daemon and the selected
 proxy. Use the ARM64 EFI configuration and independent VM-owned raw disks.
 Use raw-capable storage for the default pool and all disk pools. Start with
-a disk declared blank and provisioned by the guest. An image reference
-alone does not prove that the disk has been materialized independently.
+a disk declared blank and provisioned by the guest. An applied
+`arm64-linux-v1` VM can also qualify when its image reference now refers
+to a complete, independent VM-owned disk with no backing file.
 Disable autostart, apply pending changes, boot on the current runtime and
 stop explicitly. Direct kernel boot and attached or overlay disks are
 outside this path. Keep a recovery sheet in a separate safe place.
 
-For a VM named `lab` on VZ with a configured root named `usb`, run each
-step separately. Inspect the stop reason and the backup before continuing.
+Create a separate private APFS backup directory owned by the daemon user
+(mode 0700) outside the storage pools. Configure it as a backup root named
+`usb`. This Mac can restore only backups made by this node in its current
+fleet. Restore to a new VM with `--as`. The Mac refuses `--stop` during
+backup and `--over` during restore.
+
+**Check the physical media first.** Berth cannot determine whether the
+APFS directories share a physical disk. macOS requires `--same-disk`
+even on separate media. This flag accepts the risk of losing both copies
+together. Use it only for disposable data or after independently checking
+that the backup lives on a different physical device.
+
+For a VM named `lab` on VZ, run each step separately. Inspect the stop
+reason and the backup before continuing.
 
 ```sh
 berth vm stop lab
 berth vm show lab
-berth vm backup lab --to usb
+berth vm backup lab --to usb --same-disk
 berth backup list
 berth vm restore lab --backup BACKUP_ID --as copy --backend vz --network none --agent off
 berth vm show copy
@@ -130,16 +144,10 @@ berth vm show copy
 
 Use the actual backup ID. For QEMU/HVF select `--backend qemu`. An
 explicit backend on a new VM must satisfy the original requirements and
-match the saved EFI format. This lets you recover on a node whose
-preferred backend differs from the original. Do not reset EFI to get
+match the saved EFI format. This lets you recover on the same node
+after its preferred backend has changed. Do not reset EFI to get
 past a restore refusal. Check the stopped copy's new identity and boot it
 in isolation to verify the data. The original remains independent.
-
-Use separate physical backup media. macOS may report that the backup and
-pool could share physical storage. `--same-disk` explicitly accepts the
-risk of losing both together. Reserve it for disposable testing.
-macOS requires a stopped source and restore to a new VM with `--as`.
-It refuses `--stop` during backup and `--over` during restore.
 
 ## Get a VM back on Linux
 
