@@ -5,6 +5,7 @@ use std::{
 
 use berth_api::{Problem, ProblemCode};
 use berth_auth::Signer;
+pub use berth_host::Backend;
 use berth_host::HostEffects;
 use berth_store::Store;
 use berth_transport::Dialer;
@@ -69,15 +70,6 @@ pub struct NodeIdentity {
     pub name: Name,
     pub signer: Arc<dyn Signer>,
     pub transport_key: [u8; 32],
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Backend {
-    Qemu,
-    CloudHypervisor,
-    Vz,
-    /// Runs no guests.
-    Fake,
 }
 
 macro_rules! late {

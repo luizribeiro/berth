@@ -135,12 +135,16 @@ impl Vz {
             }
         }
         if self.qemu.is_some() || self.ovmf_code.is_some() || self.ovmf_vars.is_some() {
+            use berth_types::ARM_VIRT_FLASH_BANK_BYTES;
             let hvf = self.hvf()?;
             for path in [hvf.ovmf_code, hvf.ovmf_vars] {
                 access(path, Access::READ_OK).context("reading", path.display())?;
-                if path.metadata().context("reading", path.display())?.len() != 64 << 20 {
+                if path.metadata().context("reading", path.display())?.len()
+                    != ARM_VIRT_FLASH_BANK_BYTES
+                {
                     return Err(HostError::Invalid(format!(
-                        "QEMU/HVF requires a 64 MiB flash image at {}",
+                        "QEMU/HVF requires a {} MiB flash image at {}",
+                        ARM_VIRT_FLASH_BANK_BYTES >> 20,
                         path.display()
                     )));
                 }

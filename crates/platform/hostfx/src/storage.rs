@@ -589,9 +589,9 @@ impl<U: UnitManager> Executor<U> {
             }
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             VolumeOp::CreateVzNvram { id, vm, pool } if self.paths().mode() == HostMode::User => {
+                use berth_types::VZ_EFI_VARIABLE_STORE_BYTES as SIZE;
                 let record = new_record(Some(vm), Purpose::Nvram, VolumeFormat::Raw);
                 let helper = &self.bundle().vz()?.vz;
-                const SIZE: u64 = 128 << 10;
                 self.create(&pool, &id, record, Length::Fixed(SIZE), |mut file| {
                     let output = std::process::Command::new(helper)
                         .arg("efi-template")

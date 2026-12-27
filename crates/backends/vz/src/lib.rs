@@ -9,7 +9,9 @@ use berth_lower::{
     check, resources, slot_name,
 };
 use berth_spec::{FirmwareAbi, FirmwareKind, GuestAbi, SEED_SERIAL};
-use berth_types::{Arch, DeviceSlot, Mac, MiB, Millis, SemVer, VolumeId};
+use berth_types::{
+    Arch, DeviceSlot, Mac, MiB, Millis, SemVer, VZ_EFI_VARIABLE_STORE_BYTES, VolumeId,
+};
 use serde::{Deserialize, Serialize};
 
 pub struct VzLower;
@@ -207,7 +209,11 @@ impl VzPlan {
             vcpus: self.vcpus,
             firmware: FirmwareAbi {
                 code_size: 0,
-                vars_size: if self.is_efi() { 128 << 10 } else { 0 },
+                vars_size: if self.is_efi() {
+                    VZ_EFI_VARIABLE_STORE_BYTES
+                } else {
+                    0
+                },
             },
             // The framework assigns the bus addresses itself.
             pci: Vec::new(),

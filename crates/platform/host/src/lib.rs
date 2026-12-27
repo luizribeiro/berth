@@ -1,5 +1,6 @@
 //! The only two ways to change the host. Nothing above this crate knows which one is in use.
 
+mod backend_args;
 pub mod ctl;
 mod encrypt;
 mod fake;
@@ -13,12 +14,14 @@ pub mod user_session;
 use std::io;
 
 use async_trait::async_trait;
+pub use berth_hostfx::Backend;
 use berth_hostfx::Paths;
 use berth_privd_proto::{HostMode, HostRefusal, HostRequest, HostResult};
 use berth_types::VmId;
 use tokio::net::UnixStream;
 pub use zeroize::Zeroizing;
 
+pub use backend_args::BackendArgs;
 pub use fake::{Archiver, FakeEffects};
 pub use privd_client::PrivdClient;
 pub use user::UserEffects;

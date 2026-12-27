@@ -51,12 +51,12 @@ mod tests {
 
     #[test]
     fn backend_order_survives_both_forms_of_the_flag() {
-        use run::BackendArg::{Qemu, Vz};
+        use berth_host::Backend::{Qemu, Vz};
         let together = Cli::try_parse_from(["berthd", "--backend", "vz,qemu"]).unwrap();
-        assert_eq!(together.run.backends, [Vz, Qemu]);
+        assert_eq!(together.run.backend.order, [Vz, Qemu]);
         let repeated =
             Cli::try_parse_from(["berthd", "--backend", "qemu", "--backend", "vz"]).unwrap();
-        assert_eq!(repeated.run.backends, [Qemu, Vz]);
+        assert_eq!(repeated.run.backend.order, [Qemu, Vz]);
     }
 
     #[test]
@@ -64,7 +64,7 @@ mod tests {
         let args = ["berthd", "--instance", "test", "--backend", "fake"];
         let cli = Cli::try_parse_from(args).unwrap();
         assert!(cli.command.is_none());
-        assert_eq!(cli.run.backends, [run::BackendArg::Fake]);
+        assert_eq!(cli.run.backend.order, [berth_host::Backend::Fake]);
 
         let cli = Cli::try_parse_from(["berthd", "user", "status"]).unwrap();
         assert!(matches!(cli.command, Some(Command::User(_))));
