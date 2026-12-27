@@ -238,3 +238,24 @@ async fn no_guest_changes_who_gets_into_its_children() {
         assert_eq!(put.body["fields"][0]["path"], "spec.privileges");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn even_a_switch_preview_needs_access_to_the_guests_credentials() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let path = format!("/v1/vms/{}?dryRun=true", web.metadata.id);
+    let body = json!({"switchBackend":{"to":"vz"}});
+    let ask = async |caller| {
+        let patch = request("PATCH", &path, &body);
+        world.ask(caller, ops::VM_PATCH.spec, patch).await
+    };
+    assert_refused(&ask(Caller::Keyless).await);
+    let answer = ask(Caller::Admin).await;
+    assert_eq!(
+        code(&answer.body),
+        Some(ProblemCode::Conflict),
+        "{}",
+        answer.body
+    );
+    assert_eq!(web.spec, world.vm_named("web").await.spec);
+}

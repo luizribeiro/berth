@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, net::SocketAddrV4};
 
-use berth_caps::CpuLabel;
+use berth_caps::{BackendId, CpuLabel};
 use berth_fleet_core::Decision;
 use berth_spec::{AbiPin, VmPhase, VmSpec};
 use berth_types::{
@@ -294,6 +294,18 @@ pub struct VmCreated {
 pub struct PatchVm {
     pub labels: Option<Labels>,
     pub spec: Option<serde_json::Value>,
+    /// A stopped VM can switch hardware only in a request of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switch_backend: Option<SwitchBackend>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SwitchBackend {
+    pub to: BackendId,
+    /// EFI variable stores are specific to a firmware implementation.
+    #[serde(default)]
+    pub reset_efi: bool,
 }
 
 /// A stopped VM stays stopped on its new node. Repeat the request to resume a move.

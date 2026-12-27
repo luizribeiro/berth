@@ -452,6 +452,7 @@ async fn a_disk_counts_before_the_host_has_made_it() {
     settings(&fleet, json!({ "limits": { "perNode": { "diskGib": 5 } } }));
     let options = WriteOptions::default();
     let label = PatchVm {
+        switch_backend: None,
         labels: Some(serde_json::from_value(json!({ "tier": "front" })).unwrap()),
         spec: None,
     };

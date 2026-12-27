@@ -344,7 +344,29 @@ impl Node {
                     if is_stop(&request) {
                         self.will_stop(vm).await;
                     }
-                    SagaIn::Host(self.deps.host.call(request).await)
+                    let switching = match &request {
+                        HostRequest::Core(CoreRequest::Apply { launch, .. })
+                            if matches!(row.op, VmOp::Reconfigure { .. }) =>
+                        {
+                            row.before.as_ref().filter(|before| {
+                                before
+                                    .definition
+                                    .abi
+                                    .as_ref()
+                                    .is_some_and(|pin| pin.backend != launch.backend)
+                            })
+                        }
+                        _ => None,
+                    };
+                    let outcome = self.deps.host.call(request).await;
+                    if let (Err(error), Some(before)) = (&outcome, switching)
+                        && self.launch_on_host(vm).await? != Some(before.definition.launch)
+                    {
+                        // The host can fail after publishing the generation. Replay Apply
+                        // until confirmed, since rollback could unlink its live EFI store.
+                        return Err(berth_ops::host_problem(error.clone()));
+                    }
+                    SagaIn::Host(outcome)
                 }
                 Effect::Journal(record) => {
                     self.journal(id, &record).await?;
@@ -359,7 +381,19 @@ impl Node {
                     reached(kind, &record).await;
                     SagaIn::Journaled
                 }
-                Effect::Render(facts) => SagaIn::Rendered(self.render(&row.op, facts).await),
+                Effect::Render(facts) => {
+                    let result = self.render(&row, facts).await;
+                    if let Err(problem) = &result
+                        && matches!(row.op, VmOp::Reconfigure { .. })
+                        && row.reached("apply", &StepState::Intent)
+                        && let Some(before) = &row.before
+                        && self.launch_on_host(vm).await? != Some(before.definition.launch)
+                    {
+                        // A resumed Apply may already have published the new launch.
+                        return Err(problem.clone());
+                    }
+                    SagaIn::Rendered(result)
+                }
                 Effect::EnsureImage(image) => SagaIn::Image(self.ensure_image(vm, &image).await),
                 Effect::Wait(time) => {
                     tokio::time::sleep(Duration::from_millis(time.0)).await;

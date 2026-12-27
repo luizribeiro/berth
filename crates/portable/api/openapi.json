@@ -4819,6 +4819,17 @@
           },
           "spec": {
             "default": null
+          },
+          "switchBackend": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SwitchBackend"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A stopped VM can switch hardware only in a request of its own."
           }
         },
         "type": "object"
@@ -7393,6 +7404,23 @@
             "type": "object"
           }
         ]
+      },
+      "SwitchBackend": {
+        "additionalProperties": false,
+        "properties": {
+          "resetEfi": {
+            "default": false,
+            "description": "EFI variable stores are specific to a firmware implementation.",
+            "type": "boolean"
+          },
+          "to": {
+            "$ref": "#/components/schemas/BackendId"
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "type": "object"
       },
       "SystemAction": {
         "description": "Restarts the node, and with it every VM that runs there.",
@@ -14995,6 +15023,7 @@
         "x-berth-target": "vm",
         "x-berth-uses": [
           "vm.read",
+          "vm.power",
           "vm.credentials",
           "image.use",
           "volume.use",
@@ -15117,6 +15146,7 @@
         "x-berth-target": "vm",
         "x-berth-uses": [
           "vm.read",
+          "vm.power",
           "vm.credentials",
           "image.use",
           "volume.use",

@@ -1017,6 +1017,7 @@ async fn a_project_says_what_its_new_vms_get() {
     let patch = async |spec| {
         let permit = node.on("vm.patch", vm).await;
         let patch = PatchVm {
+            switch_backend: None,
             labels: None,
             spec: Some(spec),
         };

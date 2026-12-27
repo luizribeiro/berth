@@ -93,6 +93,7 @@ const SPEC_USES: &[Privilege] = &[
 
 /// What a changed spec can name, and `vm.credentials` if it changes who gets into the guest.
 const CHANGE_USES: &[Privilege] = &[
+    Privilege::VmPower,
     Privilege::VmCredentials,
     Privilege::ImageUse,
     Privilege::VolumeUse,

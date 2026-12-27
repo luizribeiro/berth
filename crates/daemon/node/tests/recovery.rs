@@ -57,6 +57,7 @@ async fn begin_power(node: &Node, vm: VmId, verb: PowerVerb) -> Operation {
 
 async fn begin_change(node: &Node, vm: VmId, spec: Value) -> Operation {
     let patch = PatchVm {
+        switch_backend: None,
         labels: None,
         spec: Some(spec),
     };
@@ -1148,6 +1149,7 @@ async fn with_a_doubtful_change(world: &World) -> VmId {
     let apply = world.host.hold_next(is_apply);
     let (vms, permit) = (node.vms.clone(), node.on("vm.patch", vm).await);
     let patch = PatchVm {
+        switch_backend: None,
         labels: None,
         spec: Some(json!({ "memory": { "mib": 512 } })),
     };
@@ -1204,6 +1206,7 @@ fn a_change_goes_through_after_one_that_the_host_had_and_refused() {
         }));
         let (vms, permit) = (node.vms.clone(), node.on("vm.patch", vm).await);
         let patch = PatchVm {
+            switch_backend: None,
             labels: None,
             spec: Some(json!({ "memory": { "mib": 512 } })),
         };
@@ -1397,4 +1400,201 @@ fn failed_start(vm: &Vm) -> Option<Condition> {
     let mut conditions = vm.status.conditions.iter();
     let failure = conditions.find(|condition| condition.kind == "start");
     failure.cloned()
+}
+
+async fn portable(node: &Node) -> VmId {
+    let spec = json!({
+        "arch": "aarch64",
+        "placement": {"profile":"arm64-linux-v1"},
+        "runStrategy": "manual",
+        "nics": {},
+        "agent": {"install":"off"},
+        "disks": {"root":{"source":"blank","size":1}}
+    });
+    let vm = id(&node.create("portable", spec).await);
+    // The simulated host has only one backend. Its on-disk guest can still
+    // stand in for one pinned to a backend disabled before the daemon restarted.
+    node.rewrite(vm, |row| row["definition"]["abi"]["backend"] = json!("vz"))
+        .await;
+    vm
+}
+
+async fn switch_request(node: &Node, vm: VmId) -> (berth_auth::Permit, PatchVm, WriteOptions) {
+    use berth_auth::Privilege;
+    let permit = node
+        .on_with(
+            "vm.patch",
+            vm,
+            &[Privilege::VmPower, Privilege::VmCredentials],
+        )
+        .await;
+    let patch = PatchVm {
+        switch_backend: Some(berth_api::SwitchBackend {
+            to: "fake".parse().unwrap(),
+            reset_efi: true,
+        }),
+        ..PatchVm::default()
+    };
+    let options = WriteOptions {
+        if_match: Some(node.vm(vm).await.metadata.resource_version),
+        ..WriteOptions::default()
+    };
+    (permit, patch, options)
+}
+
+#[tokio::test]
+async fn a_switch_replaces_only_the_firmware_store_and_launch_after_confirmation() {
+    let world = World::arm64();
+    let node = world.boot().await;
+    let vm = portable(&node).await;
+    let before = node.definition(vm).await;
+    let old_files = world.leftovers().len();
+    let (permit, patch, options) = switch_request(&node, vm).await;
+    let try_switch = async |request, options| node.vms.patch(&permit, request, options).await;
+    let mut preview = patch.clone();
+    preview.switch_backend.as_mut().unwrap().reset_efi = false;
+    let plan = try_switch(
+        preview.clone(),
+        WriteOptions {
+            dry_run: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(plan.changed);
+    assert_eq!(plan.object.status.abi.unwrap().backend, "fake");
+    assert!(try_switch(preview, options.clone()).await.is_err());
+    let stale = WriteOptions {
+        if_match: Some("0".into()),
+        ..Default::default()
+    };
+    assert!(try_switch(patch.clone(), stale).await.is_err());
+    assert!(
+        try_switch(patch.clone(), WriteOptions::default())
+            .await
+            .is_err()
+    );
+    let mut unavailable = patch.clone();
+    unavailable.switch_backend.as_mut().unwrap().to = "qemu".parse().unwrap();
+    let problem = try_switch(unavailable, options.clone()).await.unwrap_err();
+    assert_eq!(problem.code, ProblemCode::Unsupported);
+    let mut mixed = patch.clone();
+    mixed.spec = Some(json!({"protected": false}));
+    assert!(try_switch(mixed, options.clone()).await.is_err());
+    let denied = node.on("vm.patch", vm).await;
+    assert!(
+        node.vms
+            .patch(&denied, patch.clone(), options.clone())
+            .await
+            .is_err()
+    );
+    assert_eq!(before, node.definition(vm).await);
+    assert_eq!(old_files, world.leftovers().len());
+
+    let done = try_switch(patch, options).await.unwrap();
+    assert!(done.changed);
+    assert_eq!(done.object.status.desired_power, DesiredPower::Stopped);
+    let after = node.definition(vm).await;
+    for key in ["identity", "has", "disks", "forwards", "seed", "agent"] {
+        assert_eq!(before[key], after[key], "{key}");
+    }
+    assert_ne!(after["nvram"], before["nvram"]);
+    assert_eq!(after["abi"]["backend"], "fake");
+    assert_eq!(after["spec"]["placement"]["require"]["backend"], "fake");
+    assert_eq!(old_files, world.leftovers().len());
+    let (_, patch, options) = switch_request(&node, vm).await;
+    assert!(!try_switch(patch.clone(), options).await.unwrap().changed);
+    assert_eq!(after, node.definition(vm).await);
+    node.power(vm, PowerVerb::Start).await;
+    let (_, _, options) = switch_request(&node, vm).await;
+    let problem = try_switch(patch, options).await.unwrap_err();
+    assert_eq!(problem.code, ProblemCode::Conflict);
+}
+
+#[tokio::test]
+async fn a_failed_switch_restores_the_original_firmware_and_pin() {
+    let world = World::arm64();
+    let node = world.boot().await;
+    let vm = portable(&node).await;
+    let before = node.definition(vm).await;
+    let files = world.leftovers().len();
+    world.host.fake.refuse_next(
+        |request| matches!(request, HostRequest::Core(CoreRequest::Apply { .. })),
+        HostRefusal::new(RefusalKind::NoSpace, "the disk is full"),
+    );
+    let (permit, patch, options) = switch_request(&node, vm).await;
+    let refused = node.vms.patch(&permit, patch, options).await.unwrap_err();
+    assert!(refused.detail.contains("disk is full"), "{refused:?}");
+    assert_eq!(before, node.definition(vm).await);
+    assert_eq!(files, world.leftovers().len());
+}
+
+#[test]
+fn a_switch_survives_an_interruption_at_each_host_write() {
+    let kills = killed_everywhere(
+        World::arm64,
+        async |_, node| portable(node).await,
+        async |node, vm| {
+            let (permit, patch, options) = switch_request(node, vm).await;
+            let vms = node.vms.clone();
+            begun_by(node, async move {
+                let _ = vms.patch(&permit, patch, options).await;
+            })
+            .await
+        },
+        async |world, node, vm| {
+            let stopped = node.settled(vm, VmPhase::Stopped).await;
+            assert_eq!(stopped.status.abi.unwrap().backend, "fake");
+            node.power(vm, PowerVerb::Start).await;
+            all_is_well(world, node, vm).await;
+        },
+    );
+    assert!(kills >= 3, "{kills}");
+}
+
+#[tokio::test]
+async fn a_stopped_vm_without_the_portable_profile_keeps_its_pin() {
+    let world = World::arm64();
+    let node = world.boot().await;
+    let vm = id(&node.create("old", json!({"runStrategy":"manual"})).await);
+    let before = node.definition(vm).await;
+    let promotion = json!({"placement": {"profile":"arm64-linux-v1"}});
+    let denied = node
+        .patch(vm, promotion, WriteOptions::default())
+        .await
+        .unwrap_err();
+    assert!(
+        denied.fields.iter().any(|e| e.path == "placement.profile"),
+        "{denied:?}"
+    );
+    let (permit, mut patch, options) = switch_request(&node, vm).await;
+    patch.switch_backend.as_mut().unwrap().to = "vz".parse().unwrap();
+    let blocked = node.vms.patch(&permit, patch, options).await.unwrap_err();
+    assert!(
+        blocked.fields.iter().any(|e| e.path == "placement.profile"),
+        "{blocked:?}"
+    );
+    assert_eq!(before, node.definition(vm).await);
+}
+
+#[tokio::test]
+async fn a_switch_retries_when_the_host_reports_failure_after_publication() {
+    let world = World::arm64();
+    let node = world.boot().await;
+    let vm = portable(&node).await;
+    let before = node.definition(vm).await;
+    let files = world.leftovers().len();
+    world
+        .host
+        .fail_after_publish
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let (permit, patch, options) = switch_request(&node, vm).await;
+    node.vms.patch(&permit, patch, options).await.unwrap();
+    node.settled(vm, VmPhase::Stopped).await;
+    let after = node.definition(vm).await;
+    assert_ne!(before["nvram"], after["nvram"]);
+    assert_eq!(after["abi"]["backend"], "fake");
+    assert_eq!(world.leftovers().len(), files);
+    node.power(vm, PowerVerb::Start).await;
 }

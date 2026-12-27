@@ -393,7 +393,20 @@ impl VmService for Handle {
         options: WriteOptions,
     ) -> Result<Applied<Vm>, Problem> {
         permit.require("vm.patch")?;
-        let PatchVm { labels, spec } = patch;
+        let PatchVm {
+            labels,
+            spec,
+            switch_backend,
+        } = patch;
+        if let Some(switch) = switch_backend {
+            if labels.is_some() || spec.is_some() || options.release || options.adopt {
+                return Err(Problem::new(
+                    ProblemCode::Invalid,
+                    "a backend switch cannot be combined with other changes",
+                ));
+            }
+            return self.switch_backend(permit, switch, options).await;
+        }
         let spec = spec.unwrap_or_else(|| serde_json::json!({}));
         self.write(permit, labels, SpecChange::Patch(&spec), options)
             .await

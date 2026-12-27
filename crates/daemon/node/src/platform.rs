@@ -605,6 +605,54 @@ mod tests {
         assert!(node.launch(&needs, None, &spec, context).is_err());
     }
 
+    #[test]
+    fn both_apple_silicon_engines_render_a_portable_efi_guest() {
+        use berth_backend_qemu::QemuHvfLower;
+        use berth_spec::CompleteSpec;
+
+        let host = props::host(Arch::Aarch64);
+        let vz =
+            br#"{"efi":true,"minMemoryMiB":4,"maxVcpus":64,"maxMemoryMiB":524288,"minVcpus":1}"#;
+        let hvf = br#"{"return":{"qemu":{"major":11,"minor":1,"micro":2}},"id":"version"}
+            {"return":[{"name":"virt-11.1"}],"id":"machines"}
+            {"return":{"running":false,"status":"prelaunch"},"id":"hvf"}"#;
+        let vz = Engine::from_facts::<VzLower>(VzLower::interpret(&host, vz).unwrap());
+        let qemu = Engine::from_facts::<QemuHvfLower>(QemuHvfLower::interpret(&host, hvf).unwrap());
+        let mut node = platform(&host, vec![vz, qemu]);
+        let profile = json!({
+            "placement":{"profile":"arm64-linux-v1"},
+            "runStrategy":"manual",
+            "disks":{"root":{"source":"blank","size":10},"data":{"source":"blank","size":10}}
+        });
+        let mut needs = CompleteSpec::built_in(serde_json::from_value(profile).unwrap()).needs();
+        let mut spec = props::example(host.arch);
+        spec.has = node.select(&needs, None).unwrap().grant(&needs);
+        spec.seed = None;
+        spec.nics.clear();
+        for disk in &mut spec.disks {
+            disk.base = None;
+            disk.format = ImageFormat::Raw;
+        }
+        needs.keep(&spec.has);
+        let context = ForHost {
+            graceful: Millis(60_000),
+            cpu_weight: 100,
+        };
+        let mut pins = Vec::new();
+        for id in [VzLower::ID, QemuHvfLower::ID] {
+            needs.backend = Some(id.parse().unwrap());
+            let (launch, pin) = node.launch(&needs, None, &spec, context).unwrap();
+            assert_eq!(launch.backend, id);
+            pins.push(pin);
+        }
+        needs.backend = None;
+        node.engines.reverse();
+        for pin in pins {
+            let (_, after) = node.launch(&needs, Some(&pin), &spec, context).unwrap();
+            assert_eq!(pin, after);
+        }
+    }
+
     #[tokio::test]
     async fn a_failed_probe_blocks_only_its_own_backend() {
         let host = props::host(Arch::Aarch64);
