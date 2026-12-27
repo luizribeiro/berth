@@ -1,0 +1,351 @@
+use std::{
+    fs::{self, File},
+    os::unix::fs::{PermissionsExt, symlink},
+    path::Path,
+    process::Stdio,
+};
+
+use berth_backend_qemu::{QemuFacts, QemuHvfLower};
+use berth_caps::PlatformFacts;
+use berth_hostfx::{Bundle, Executor, MemoryUnits, prepare_user, read_exit};
+use berth_privd_proto::{CoreRequest, PoolId, RenderedLaunch, StopStep, StorageRequest, VolumeOp};
+use berth_types::{GiB, ImageFormat, MiB, Name, RuntimeId, VolumeId};
+use berth_vmm_proto::{PauseReason, StreamKind, VmmCommand};
+use rustix::process::{Resource, getrlimit};
+use tokio::process::Command;
+
+use super::*;
+
+fn launch(facts: &PlatformFacts<QemuFacts>, runtime: RuntimeId) -> (RenderedLaunch, [VolumeId; 4]) {
+    let mut spec = props::example(Arch::Aarch64);
+    spec.memory = MiB(1024);
+    spec.nics.clear();
+    spec.has.clear();
+    for disk in &mut spec.disks {
+        disk.base = None;
+        disk.format = ImageFormat::Raw;
+        disk.size = GiB(1);
+    }
+    spec.disks[0].read_only = true;
+    let plan = QemuHvfLower::lower(&LowerInput { spec: &spec, facts }).unwrap();
+    let mut context = props::context(&spec);
+    context.runtime = runtime;
+    context.graceful = Millis(5_000);
+    let ids = [
+        spec.nvram,
+        spec.disks[0].volume,
+        spec.disks[1].volume,
+        spec.seed.unwrap(),
+    ];
+    (plan.render(&context).unwrap(), ids)
+}
+
+fn check_core_limits(root: &Path, bundle: &Bundle) -> Bundle {
+    let runtime = bundle.vz().unwrap();
+    let hvf = runtime.hvf().unwrap();
+    let checker = root.join("check-limits");
+    symlink(hvf.qemu, root.join("qemu")).unwrap();
+    fs::write(
+        &checker,
+        r#"#!/bin/sh
+set -eu
+[ "$(ulimit -Sc)" = 0 ] && [ "$(ulimit -Hc)" = 0 ] || exit 72
+exec "${0%/*}/qemu" "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&checker, fs::Permissions::from_mode(0o700)).unwrap();
+    let path = root.join("checked.toml");
+    fs::write(
+        &path,
+        format!(
+            "vz={:?}\nvmm-proxy={:?}\nqemu={checker:?}\novmf-code={:?}\novmf-vars={:?}\n",
+            runtime.vz, runtime.vmm_proxy, hvf.ovmf_code, hvf.ovmf_vars
+        ),
+    )
+    .unwrap();
+    Bundle::load(&path).unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires an entitled HVF QEMU in BERTH_BUNDLE and BERTH_EFI_DISK from macos/efi-disk"]
+async fn hvf_runs_a_networkless_efi_guest_with_qmp_and_persistent_storage() {
+    let root = tempfile::tempdir_in("/tmp").unwrap();
+    let bundle = Bundle::load(Path::new(&std::env::var_os("BERTH_BUNDLE").unwrap())).unwrap();
+    let probe = QemuHvfLower::PROBE.unwrap();
+    let mut qemu = Command::new(bundle.program(probe.program).unwrap())
+        .args(probe.args)
+        .current_dir(root.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    qemu.stdin
+        .take()
+        .unwrap()
+        .write_all(probe.input.as_bytes())
+        .await
+        .unwrap();
+    let output = within(qemu.wait_with_output()).await.unwrap();
+    assert!(output.status.success());
+    let facts = QemuHvfLower::interpret(&props::host(Arch::Aarch64), &output.stdout).unwrap();
+    let parent_limit = getrlimit(Resource::Core);
+    let bundle = check_core_limits(root.path(), &bundle);
+    let (launch, [nvram, esp, data, seed]) = launch(&facts, bundle.id());
+    let vm = launch.vm;
+    let env = BTreeMap::from([
+        (
+            "XDG_STATE_HOME".to_owned(),
+            root.path().join("state").display().to_string(),
+        ),
+        (
+            "XDG_RUNTIME_DIR".to_owned(),
+            root.path().join("run").display().to_string(),
+        ),
+    ]);
+    let paths = Paths::new(HostMode::User, None, &env).unwrap();
+    prepare_user(&paths).unwrap();
+    let host = Arc::new(Host(paths.clone()));
+    let executor = Executor::new(paths.clone(), bundle, MemoryUnits::default());
+    let pool = PoolId(Name::default_storage());
+    executor
+        .handle(CoreRequest::AllocateUid { vm }.into())
+        .unwrap();
+    executor
+        .handle(
+            StorageRequest::PutPool {
+                pool: pool.clone(),
+                path: None,
+            }
+            .into(),
+        )
+        .unwrap();
+    executor
+        .handle(
+            VolumeOp::CreateNvram {
+                id: nvram,
+                vm,
+                pool: pool.clone(),
+            }
+            .into(),
+        )
+        .unwrap();
+    let mut iso = vec![0; 4096];
+    iso[..9].copy_from_slice(b"hvf-seed\n");
+    executor
+        .handle(
+            VolumeOp::WriteSeed {
+                id: seed,
+                vm,
+                pool: pool.clone(),
+                iso,
+            }
+            .into(),
+        )
+        .unwrap();
+    for id in [esp, data] {
+        executor
+            .handle(
+                VolumeOp::CreateBlank {
+                    id,
+                    vm: Some(vm),
+                    pool: pool.clone(),
+                    size: GiB(1),
+                }
+                .into(),
+            )
+            .unwrap();
+    }
+    {
+        let mut src = File::open(std::env::var_os("BERTH_EFI_DISK").unwrap()).unwrap();
+        let mut dst = File::options()
+            .write(true)
+            .open(paths.volume(&pool, &esp))
+            .unwrap();
+        assert!(src.metadata().unwrap().len() <= dst.metadata().unwrap().len());
+        std::io::copy(&mut src, &mut dst).unwrap();
+        dst.sync_all().unwrap();
+    }
+    executor
+        .handle(
+            CoreRequest::Apply {
+                launch: Box::new(launch),
+                autostart: None,
+            }
+            .into(),
+        )
+        .unwrap();
+
+    let boot = async |write| {
+        let (end, stop) = oneshot::channel();
+        let client = async {
+            let (client, mut events) = CtlClient::connect(host.clone(), vm, ClientRole::Controller)
+                .await
+                .unwrap();
+            state(&mut events, &RunState::Running).await;
+            let kind = StreamKind::Serial {
+                port: 0,
+                replay: 1 << 20,
+            };
+            let stream = client.open_stream(kind).await.unwrap();
+            let mut lines = BufReader::new(stream).lines();
+            loop {
+                let line = lines
+                    .next_line()
+                    .await
+                    .unwrap()
+                    .expect("console ended before boot");
+                if line.contains("BERTH READY arch=aarch64 serial=ONE") {
+                    break;
+                }
+            }
+            client.command(VmmCommand::Pause, COMMAND).await.unwrap();
+            state(
+                &mut events,
+                &RunState::Paused {
+                    reason: PauseReason::User,
+                },
+            )
+            .await;
+            client.command(VmmCommand::Resume, COMMAND).await.unwrap();
+            state(&mut events, &RunState::Running).await;
+            let mut stream = lines.into_inner().into_inner();
+            if write {
+                stream
+                    .write_all(b"echo hvf-proof >/dev/vdb; sync\n")
+                    .await
+                    .unwrap();
+            }
+            stream
+                .write_all(
+                    b"test -d /sys/firmware/efi && \
+                test $(cat /sys/block/vda/ro) = 1 && \
+                test $(cat /sys/block/vdb/serial) = TWO && \
+                test $(cat /sys/block/vdc/serial) = berth-seed && \
+                test $(cat /sys/block/vdc/ro) = 1 && \
+                test $(dd if=/dev/vdc bs=9 count=1 2>/dev/null) = hvf-seed && \
+                dd if=/dev/vdb bs=10 count=1 2>/dev/null\n",
+                )
+                .await
+                .unwrap();
+            let mut lines = BufReader::new(stream).lines();
+            loop {
+                if lines
+                    .next_line()
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .contains("hvf-proof")
+                {
+                    break;
+                }
+            }
+            end.send(()).unwrap();
+        };
+        let runner = async {
+            crate::hvf::run_until(paths.clone(), vm, async { stop.await.unwrap() })
+                .await
+                .unwrap();
+        };
+        within(async { tokio::join!(runner, client) }).await;
+        let exit = read_exit(&paths, &vm).unwrap().unwrap();
+        assert_eq!(exit.code, Some(0));
+        assert!(matches!(
+            exit.stop,
+            Some(StopStep::Asked | StopStep::GaveUp)
+        ));
+        for socket in [SocketFile::Qmp, SocketFile::Events, SocketFile::Serial] {
+            assert!(!paths.vm_socket(&vm, socket).exists());
+        }
+        exit.incarnation
+    };
+    assert_ne!(boot(true).await, boot(false).await);
+    assert_eq!(getrlimit(Resource::Core), parent_limit);
+}
+
+#[test]
+fn hvf_rejects_changed_disk_and_socket_bindings() {
+    use berth_backend_qemu::QemuMachine;
+    use berth_lower::{Arg, LaunchResourceKind, slot_name};
+
+    let facts = props::facts::<QemuHvfLower>(
+        Arch::Aarch64,
+        QemuFacts {
+            machines: vec![QemuMachine {
+                name: "virt-11.1".parse().unwrap(),
+                deprecated: false,
+            }],
+            kvm_present: false,
+            hvf: true,
+            cpu_models: None,
+            nested_cpu_models: Default::default(),
+        },
+    );
+    let (original, _) = launch(&facts, RuntimeId::of(b"test"));
+    let verify = crate::hvf::validate_bindings;
+    verify(&original).unwrap();
+
+    let mutate = |flag: &str, change: fn(&mut Vec<Arg>)| {
+        let mut tampered = original.clone();
+        let args = &mut tampered.vmm.argv;
+        let at = args
+            .iter()
+            .position(|arg| arg == &Arg::Lit(flag.into()))
+            .unwrap();
+        let Arg::Joined(parts) = &mut args[at + 1] else {
+            panic!("expected joined argument")
+        };
+        change(parts);
+        assert!(verify(&tampered).is_err(), "accepted changed {flag}");
+    };
+    mutate("-add-fd", |parts| parts[1] = Arg::Fd(slot_name("nvram")));
+    mutate("-chardev", |parts| {
+        parts[0] = Arg::Lit("socket,id=other,fd=".into())
+    });
+    mutate("-blockdev", |parts| {
+        parts[1] = Arg::FdSet(slot_name("disk-0"))
+    });
+    mutate("-blockdev", |parts| {
+        let Arg::Lit(prefix) = &mut parts[0] else {
+            panic!("no blockdev JSON")
+        };
+        *prefix = prefix.replace("/dev/fdset/", "/tmp/");
+    });
+
+    let mut changed = original.clone();
+    changed.vmm.argv.extend([
+        Arg::Lit("-chardev".into()),
+        Arg::Lit("socket,id=extra,path=/tmp/extra".into()),
+    ]);
+    assert!(verify(&changed).is_err());
+    for wrong_slot in [false, true] {
+        let mut changed = original.clone();
+        let LaunchResourceKind::Volume { disk, writable, .. } = &mut changed.resources[2].kind
+        else {
+            panic!("missing volume")
+        };
+        if wrong_slot {
+            *disk = "disk-other".parse().unwrap();
+        } else {
+            *writable = !*writable;
+        }
+        assert!(verify(&changed).is_err());
+    }
+}
+
+#[test]
+fn hvf_waits_until_vz_has_released_the_machine() {
+    use crate::hvf::lock_vz_identity;
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path();
+    assert!(lock_vz_identity(state).unwrap().is_none());
+    let identity = state.join("vz-machine-id");
+    let vz = File::create(&identity).unwrap();
+    vz.lock().unwrap();
+    assert!(lock_vz_identity(state).is_err());
+    drop(vz);
+    assert!(lock_vz_identity(state).unwrap().is_some());
+    fs::hard_link(&identity, state.join("other")).unwrap();
+    assert!(lock_vz_identity(state).is_err());
+}

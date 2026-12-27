@@ -7,6 +7,8 @@ mod console;
 mod guest;
 mod hints;
 mod hub;
+#[cfg(target_os = "macos")]
+pub mod hvf;
 mod native;
 mod session;
 mod sockets;

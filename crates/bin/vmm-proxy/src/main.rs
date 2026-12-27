@@ -25,20 +25,26 @@ fn main() -> anyhow::Result<()> {
         return probe::vz();
     }
     #[cfg(target_os = "macos")]
-    let vz = args.next_if(|arg| arg == "vz").is_some();
+    let backend = args.next_if(|arg| matches!(arg.as_str(), "vz" | "hvf" | "hvf-exec"));
     let vm: VmId = args
         .next()
         .context("the first argument must be the id of a VM")?
         .parse()
         .context("the first argument must be the id of a VM")?;
     let paths = Paths::from_env(&ProcessEnv)?;
+    #[cfg(target_os = "macos")]
+    if backend.as_deref() == Some("hvf-exec") {
+        return berth_vmm_proxy::hvf::exec(&paths, vm, args);
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     runtime.block_on(async {
         #[cfg(target_os = "macos")]
-        if vz {
-            return berth_vmm_proxy::vz::run(paths, vm).await;
+        match backend.as_deref() {
+            Some("vz") => return berth_vmm_proxy::vz::run(paths, vm).await,
+            Some("hvf") => return berth_vmm_proxy::hvf::run(paths, vm).await,
+            _ => {}
         }
         let (stop, stopped) = watch::channel(false);
         let mut terminate = signal(SignalKind::terminate())?;
