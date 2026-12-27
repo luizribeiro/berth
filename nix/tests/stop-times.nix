@@ -11,14 +11,11 @@ in
   nodes.host = {
     imports = [
       roost.nixosModules.roost
-      ./lib/emulator.nix
+      (import ./lib/programs.nix { inherit pkgs roost; })
     ];
 
     services.roost = {
       enable = true;
-      package = roost.packages.roost-node;
-      clientPackage = roost.packages.roost;
-      bundle = import ./lib/bundle.nix { inherit pkgs roost; };
       node.name = "attic";
     };
     environment.etc = {

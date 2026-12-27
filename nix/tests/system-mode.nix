@@ -26,15 +26,11 @@ in
   nodes.host = {
     imports = [
       roost.nixosModules.roost
-      ./lib/emulator.nix
+      (import ./lib/programs.nix { inherit pkgs roost; })
     ];
 
     services.roost = {
       enable = true;
-      # The ones for people to install take much longer to build.
-      package = roost.packages.roost-node;
-      clientPackage = roost.packages.roost;
-      inherit bundle;
       node = {
         name = "attic";
         localAdmins = [ 1000 ];
