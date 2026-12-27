@@ -67,19 +67,32 @@ berthd user down --stop-vms --purge
 
 ## Changing a VM
 
-`berth vm set` gives a VM more, and takes it away again:
+You can add a disk, forward a port and give someone SSH access in one command.
 
 ```sh
 berth vm set web --disk data=50G --forward 8080:80 --ssh-key eva.pub --autostart on
+```
+
+A running VM gets its new disks and ports when it restarts. Autostart at host boot
+requires Berth to run as a system service.
+
+`berth vm set` saves the SSH keys even if the guest is still starting.
+[Berth's agent](#guests-with-berths-agent) applies them without a restart.
+When `berth vm show web` reports the agent as `ready`, delivery can still be in
+progress. Check for a `guestSettings` problem. To confirm delivery for the user
+`me`, look for the fingerprint from `ssh-keygen -lf eva.pub` in the output of
+`berth vm exec web -- ssh-keygen -lf /run/berth-guest/ssh/me`.
+
+To remove the disk, port and key, use the comment on the key or the public key
+file. Berth keeps the removed disk as a volume.
+
+```sh
 berth vm set web --remove-disk data --remove-forward 80 --remove-ssh-key eva@laptop
 ```
 
-A VM that runs gets its disks and ports when it restarts, and the command says so. What
-is on a disk that you take away stays, as a volume. A guest with
-[berth's agent](#guests-with-berths-agent) hears of a new key at once; without it, a guest
-reads its keys only when it boots for the first time. Those of its first boot are also in its
-own `~/.ssh/authorized_keys`, so remove a lost key from that file too. A VM starts with its
-machine only if berth runs as a service of the system.
+Without the agent, the guest reads its keys only when it boots for the first time.
+Those of its first boot are also in its own `~/.ssh/authorized_keys`, so remove a
+lost key from that file too.
 
 For a disk that the VM has, the size is the one to grow to. Nothing makes a disk smaller.
 

@@ -406,6 +406,40 @@ async fn an_agent_that_is_lost_leaves_the_reason_and_no_addresses() {
 }
 
 #[tokio::test]
+async fn the_first_connection_delivers_keys_added_while_the_guest_was_starting() {
+    let world = World::new();
+    world.host.has_guest_agent();
+    let node = world.boot().await;
+    let image = format!("sha256:{}", world.storage.add_image("system", 1));
+    let keys = ["ssh-ed25519 AAAA me", "ssh-ed25519 AAAABBBB eva"];
+    let spec = json!({
+        "runStrategy": "manual",
+        "disks": { "root": { "source": { "image": image }, "size": 1 } },
+        "cloudInit": { "user": "me", "sshAuthorizedKeys": [keys[0]] },
+    });
+    let (vm, mut proxy) = linked_as(&world, &node, spec).await;
+    let change = json!({ "cloudInit": { "sshAuthorizedKeys": keys } });
+    let changed = node
+        .patch(vm, change, WriteOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(changed.object.status.agent.state, AgentState::Starting);
+
+    for (event, state) in [
+        (AgentEvent::connected("1.0"), AgentState::Connected),
+        (AgentEvent::ready("1.0", "boot"), AgentState::Ready),
+    ] {
+        proxy.tell(VmmEvent::Agent(event)).await;
+        let command = answer(&mut proxy, Ok(Ack::Done)).await;
+        let VmmCommand::Agent(AgentCommand::SetMetadata(metadata)) = command else {
+            panic!("{command:?}");
+        };
+        assert_eq!(metadata.ssh_authorized_keys, keys);
+        assert_eq!(node.vm(vm).await.status.agent.state, state);
+    }
+}
+
+#[tokio::test]
 async fn a_guest_hears_at_once_who_may_log_in() {
     let world = World::new();
     let node = world.boot().await;

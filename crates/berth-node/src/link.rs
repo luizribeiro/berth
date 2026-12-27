@@ -698,16 +698,19 @@ async fn follow(
                 node.changed.notify_one();
             }
             CtlEvent::Event(event) => {
-                // An agent says it anew when it was restarted, and the proxy when berthd was. Whoever
-                // logs in to find out why a guest does not get ready needs the keys before that. A
-                // user may only exist once it is.
-                if let VmmEvent::Agent(AgentEvent::Connected { .. } | AgentEvent::Ready { .. }) =
-                    event
-                {
-                    there.notify_one();
-                }
+                // Someone may need to log in before the guest is ready, and the user may
+                // only exist once it is.
+                let introduce = matches!(
+                    event,
+                    VmmEvent::Agent(AgentEvent::Connected { .. } | AgentEvent::Ready { .. })
+                );
+                // A concurrent key change must see the agent by the time the introduction
+                // can read the old keys, or neither will send the new ones.
                 let now = node.deps.clock.now();
                 node.note_link(vm, run, |link| link.note(event, now));
+                if introduce {
+                    there.notify_one();
+                }
             }
             CtlEvent::Guest(connection) => match node.deps.late.workload() {
                 Ok(workload) => {
