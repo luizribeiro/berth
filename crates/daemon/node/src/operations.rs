@@ -577,6 +577,11 @@ impl Node {
         };
         if does_it {
             if is_sooner {
+                if graceful != Millis(0)
+                    && let Some(unit) = self.unit(seen.record.id).await?
+                {
+                    self.check_graceful(&unit, &seen.record.definition, graceful)?;
+                }
                 self.hurry(id, graceful).await?;
             }
             let operation = self.operation_row(id).await?.operation;

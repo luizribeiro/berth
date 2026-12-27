@@ -35,7 +35,7 @@ fn target(paused: bool) -> RunState {
 pub(super) fn explain_pause(reason: &PauseReason) -> &'static str {
     match reason {
         PauseReason::User => "a user paused this VM, use `berth vm resume` to continue",
-        PauseReason::GuestSuspended => "the guest suspended itself, user resume cannot wake it",
+        PauseReason::GuestSuspended => "the guest suspended itself, wait for it to wake",
         PauseReason::IoError(_) => {
             "the VM paused for a disk error, inspect the disks condition and correct the host storage issue"
         }
