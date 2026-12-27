@@ -34,7 +34,7 @@ enum Request {
         step: Signed<HandOver>,
     },
     Discard {
-        plan: Move,
+        plan: Box<Move>,
         cancelled: Signed<Cancellation>,
     },
 }
@@ -120,7 +120,7 @@ async fn respond(call: &Call, from: NodeId, wire: &mut Wire) -> Result<(), Probl
             if plan.from != from || plan.to != call.me() {
                 return Err(conflict("this move belongs to another node"));
             }
-            target.discard(plan, cancelled).await?;
+            target.discard(*plan, cancelled).await?;
             None
         }
     };
@@ -426,7 +426,10 @@ async fn deliver(deps: &Deps, source: &dyn Source, operation: OperationId) -> Re
             if deps.late.fleet()?.roster().node(&to).is_none() {
                 return Ok(());
             }
-            Request::Discard { plan, cancelled }
+            Request::Discard {
+                plan: Box::new(plan),
+                cancelled,
+            }
         }
         Phase::Surrendered {
             confirmed: Some(_), ..
