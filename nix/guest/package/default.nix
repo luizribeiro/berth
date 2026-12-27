@@ -135,10 +135,10 @@ let
       homepage = "https://github.com/luizribeiro/berth";
       license = "MIT OR Apache-2.0";
       section = "admin";
-      description = "Guest agent of berth: shutdown, commands and ports for the host";
+      description = "Roost guest agent for shutdown, commands and ports";
       contents = [
         {
-          src = lib.getExe agent;
+          src = lib.getExe' agent "berth-agent";
           dst = "/usr/bin/berth-agent";
           file_info = executable;
         }

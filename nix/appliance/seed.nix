@@ -9,7 +9,7 @@
 let
   state = config.berth.appliance.stateDirectory;
   claimed = "${state}/claimed";
-  berth = lib.getExe config.services.berth.clientPackage;
+  berth = lib.getExe config.services.roost.clientPackage;
   systemctl = lib.getExe' config.systemd.package "systemctl";
   jq = lib.getExe pkgs.jq;
 
@@ -20,7 +20,7 @@ let
     SEED_GROUP = "berth";
   };
   seed = pkgs.callPackage ./seed-program.nix {
-    berth = config.services.berth.clientPackage;
+    berth = config.services.roost.clientPackage;
     berth-os = config.berth.appliance.package;
     systemd = config.systemd.package;
   };

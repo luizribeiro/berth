@@ -11,7 +11,7 @@
 
   system.forbiddenDependenciesRegexes = lib.mkForce [ "perl" ];
   environment.systemPackages = lib.mkOverride 40 [
-    config.services.berth.clientPackage
+    config.services.roost.clientPackage
     config.systemd.package
     pkgs.bashInteractive
     pkgs.coreutils

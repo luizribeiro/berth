@@ -1,4 +1,4 @@
-{ berth-node-dist, berth-dist }:
+{ roost-node-dist, roost-dist }:
 {
   config,
   lib,
@@ -7,7 +7,7 @@
 }:
 let
   inherit (lib) mkOption types;
-  cfg = config.services.berth;
+  cfg = config.services.roost;
   inherit (import ../module/render.nix { inherit lib pkgs cfg; }) manifestFile nodeConfig applyArgs;
   environment = {
     BERTH_INSTANCE = cfg.instance;
@@ -54,8 +54,9 @@ let
   socket = "${cfg.runtimeDir}/berth/${cfg.instance}/vm/00000000-0000-0000-0000-000000000000/io/archive.sock";
 in
 {
+  key = "berth#darwinModules.berth";
   imports = [ ../module/shared.nix ];
-  options.services.berth = {
+  options.services.roost = {
     instance = mkOption {
       type = types.strMatching "[a-z0-9]([a-z0-9-]{0,22}[a-z0-9])?";
       default = "default";
@@ -68,7 +69,7 @@ in
     runtimeDir = mkOption {
       type = types.nullOr absolute;
       default = null;
-      description = "Short private XDG runtime directory. By default the client and both agents use Berth's private per-user directory.";
+      description = "Short private XDG runtime directory. By default the client and both agents use Roost's private per-user directory.";
     };
     kernel = file "Absolute path to an uncompressed ARM64 Linux Image.";
     initrd = file "Absolute path to the matching Linux initramfs.";
@@ -81,7 +82,7 @@ in
     assertions = [
       {
         assertion = pkgs.stdenv.hostPlatform.system == "aarch64-darwin";
-        message = "services.berth requires Apple Silicon macOS.";
+        message = "services.roost requires Apple Silicon macOS.";
       }
       {
         assertion =
@@ -90,30 +91,30 @@ in
             !(lib.hasPrefix "${cfg.runtimeDir}/" "${cfg.stateHome}/")
             && !(lib.hasPrefix "${cfg.stateHome}/" "${cfg.runtimeDir}/")
           );
-        message = "Use separate, non-overlapping Berth state and runtime directories.";
+        message = "Use separate, non-overlapping Roost state and runtime directories.";
       }
       {
         assertion = cfg.node.localAdmins == [ ];
-        message = "The private launchd socket is accessible only to its owner. Leave services.berth.node.localAdmins empty.";
+        message = "The private launchd socket is accessible only to its owner. Leave services.roost.node.localAdmins empty.";
       }
       {
         assertion = (cfg.kernel != null) == (cfg.initrd != null);
-        message = "Set services.berth.kernel and initrd together for direct Linux boot.";
+        message = "Set services.roost.kernel and initrd together for direct Linux boot.";
       }
       {
         assertion =
           lib.all (path: path != null) qemuFiles || (!want "qemu" && lib.all (path: path == null) qemuFiles);
-        message = "Set services.berth.qemu, ovmfCode and ovmfVars together for QEMU.";
+        message = "Set services.roost.qemu, ovmfCode and ovmfVars together for QEMU.";
       }
       {
         assertion = cfg.runtimeDir == null || builtins.stringLength socket <= 103;
-        message = "Shorten services.berth.runtimeDir or instance to fit Darwin socket paths.";
+        message = "Shorten services.roost.runtimeDir or instance to fit Darwin socket paths.";
       }
     ];
 
-    services.berth = {
-      package = lib.mkDefault berth-node-dist;
-      clientPackage = lib.mkDefault berth-dist;
+    services.roost = {
+      package = lib.mkDefault roost-node-dist;
+      clientPackage = lib.mkDefault roost-dist;
       bundle = lib.mkDefault bundle;
       node.manifest = toString manifestFile;
     };
@@ -142,6 +143,7 @@ in
     launchd.user.agents.berth = {
       environment = environment // {
         BERTH_BUNDLE = toString cfg.bundle;
+        BERTH_MODE = "user";
         BERTH_NODE_CONFIG = toString nodeConfig;
       };
       serviceConfig = {

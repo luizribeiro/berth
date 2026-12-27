@@ -36,7 +36,7 @@ in
       environment.HOME = "/var/empty";
       serviceConfig = sandbox // {
         ExecStart = program "answers" [
-          config.services.berth.clientPackage
+          config.services.roost.clientPackage
           pkgs.coreutils
           pkgs.jq
         ];

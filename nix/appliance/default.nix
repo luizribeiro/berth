@@ -16,7 +16,7 @@ let
   ];
   ignored = lib.filter (option: option.highestPrio < (lib.mkOptionDefault null).priority) (
     lib.collect lib.isOption (
-      lib.recursiveUpdate (removeAttrs options.services.berth chosen) {
+      lib.recursiveUpdate (removeAttrs options.services.roost chosen) {
         # The module sets this one.
         node.manifest = null;
       }
@@ -65,7 +65,7 @@ in
   };
 
   config = {
-    services.berth.enable = true;
+    services.roost.enable = true;
     systemd.services.berth-converge.enable = false;
     assertions = [
       {

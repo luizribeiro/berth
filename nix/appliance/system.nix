@@ -16,7 +16,7 @@ let
       name = "berth-system";
       runtimeInputs = [
         config.berth.appliance.package
-        config.services.berth.clientPackage
+        config.services.roost.clientPackage
         config.systemd.package
         pkgs.coreutils
         pkgs.cryptsetup

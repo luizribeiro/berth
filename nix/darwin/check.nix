@@ -29,11 +29,13 @@ let
     ovmfVars = "/images/vars";
   };
   packages = {
-    berth-node-dist = pkgs.emptyDirectory;
-    berth-dist = pkgs.writeShellScriptBin "berth" "exit 1";
+    roost-node-dist = pkgs.emptyDirectory;
+    roost-dist = pkgs.writeShellScriptBin "roost" "exit 1";
   };
-  evaluate =
-    values:
+  darwinModules =
+    (import ../darwin.nix { self.packages.aarch64-darwin = packages; }).flake.darwinModules;
+  evaluateModules =
+    extraModules:
     (lib.evalModules {
       specialArgs.pkgs =
         if linux == null then
@@ -47,7 +49,6 @@ let
             };
           };
       modules = [
-        (import ./module.nix packages)
         {
           options = {
             environment.systemPackages = lib.mkOption {
@@ -59,20 +60,45 @@ let
               default = [ ];
             };
             launchd.user.agents = lib.mkOption {
-              type = lib.types.attrs;
+              type = lib.types.attrsOf (
+                lib.types.submodule {
+                  config._module.freeformType = lib.types.attrs;
+                  options.serviceConfig = lib.mkOption {
+                    type = lib.types.submodule {
+                      config._module.freeformType = lib.types.attrs;
+                      options.ProgramArguments = lib.mkOption { type = lib.types.listOf lib.types.str; };
+                    };
+                  };
+                }
+              );
               default = { };
             };
           };
-          config.services.berth = values;
         }
-      ];
+      ]
+      ++ extraModules;
     }).config;
+  evaluate =
+    values:
+    evaluateModules [
+      darwinModules.roost
+      { services.roost = values; }
+    ];
+  legacy = evaluateModules [
+    darwinModules.berth
+    { services.berth = settings; }
+  ];
+  dual = evaluateModules [
+    darwinModules.roost
+    darwinModules.berth
+    { services.berth = settings // declarations; }
+  ];
   valid = cfg: lib.all (test: test.assertion) cfg.assertions;
   direct = evaluate settings;
   declared = evaluate (settings // declarations);
   converge = cfg: cfg.launchd.user.agents.berth-converge.serviceConfig;
   apply = (converge declared).ProgramArguments;
-  manifest = declared.services.berth.node.manifest;
+  manifest = declared.services.roost.node.manifest;
   node = (agent declared).environment.BERTH_NODE_CONFIG;
   efi = removeAttrs settings [
     "kernel"
@@ -105,14 +131,18 @@ assert lib.all valid [
   reversed
 ];
 assert valid declared;
+assert legacy.launchd.user.agents == direct.launchd.user.agents;
+assert legacy.services.roost.instance == settings.instance;
+assert dual.launchd.user.agents == declared.launchd.user.agents;
+assert dual.environment.systemPackages == declared.environment.systemPackages;
 assert valid automatic;
 assert !(automatic.launchd.user.agents.berth.environment ? XDG_RUNTIME_DIR);
 assert !(automatic.launchd.user.agents.berth-converge.environment ? XDG_RUNTIME_DIR);
 assert direct.launchd.user.agents.berth.environment.XDG_RUNTIME_DIR == settings.runtimeDir;
 assert direct.launchd.user.agents.berth-converge.environment.XDG_RUNTIME_DIR == settings.runtimeDir;
-assert lib.head (args declared) == "${packages.berth-node-dist}/bin/berthd";
-assert lib.head apply == "${packages.berth-dist}/bin/berth";
-assert declared.environment.systemPackages == [ packages.berth-dist ];
+assert lib.head (args declared) == "${packages.roost-node-dist}/bin/berthd";
+assert lib.head apply == "${packages.roost-dist}/bin/roost";
+assert declared.environment.systemPackages == [ packages.roost-dist ];
 assert builtins.elem "--prune" (converge direct).ProgramArguments;
 assert (converge direct).Umask == 63 && (agent direct).serviceConfig.Umask == 63;
 assert
@@ -147,6 +177,7 @@ assert lib.last (args mixed) == "qemu,vz";
 assert lib.last (args reversed) == "vz,qemu";
 assert lib.last (args single) == "qemu";
 assert (agent direct).environment.BERTH_INSTANCE == settings.instance;
+assert (agent direct).environment.BERTH_MODE == "user";
 assert rejected { backends = [ ]; };
 assert rejected {
   backends = [

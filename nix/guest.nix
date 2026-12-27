@@ -1,17 +1,21 @@
 { self, ... }:
 {
-  flake.nixosModules.berth-guest =
-    { lib, pkgs, ... }:
-    let
-      packages = self.packages.${pkgs.stdenv.hostPlatform.system};
-    in
-    {
-      imports = [ ./guest ];
-      services.berth-guest = {
-        package = lib.mkDefault packages.berth-agent;
-        clientPackage = lib.mkDefault packages.berth;
+  flake.nixosModules = rec {
+    roost-guest =
+      { lib, pkgs, ... }:
+      let
+        packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+      in
+      {
+        key = "berth#nixosModules.berth-guest";
+        imports = [ ./guest ];
+        services.roost-guest = {
+          package = lib.mkDefault packages.roost-agent;
+          clientPackage = lib.mkDefault packages.roost;
+        };
       };
-    };
+    berth-guest = roost-guest;
+  };
 
   perSystem =
     {
@@ -21,9 +25,9 @@
       ...
     }:
     {
-      packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+      packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux rec {
         # Static, so that it can be copied into a guest of any distribution.
-        berth-agent = berthBuild {
+        roost-agent = berthBuild {
           crates = [ "berth-agent" ];
           env = {
             CARGO_BUILD_TARGET = pkgs.pkgsStatic.stdenv.hostPlatform.rust.rustcTarget;
@@ -35,6 +39,7 @@
           };
           postInstall = ''
             agent=$out/bin/berth-agent
+            ln -s berth-agent "$out/bin/roost-agent"
             size=$(stat --format %s "$agent")
             if ((size > 4 * 1024 * 1024)); then
               echo "the agent has grown to $size bytes" >&2
@@ -45,10 +50,12 @@
               exit 1
             fi
           '';
-          meta.mainProgram = "berth-agent";
+          meta.mainProgram = "roost-agent";
         };
 
-        guest-image = self.lib.mkGuestImage { inherit (pkgs.stdenv.hostPlatform) system; };
+        berth-agent = roost-agent;
+        roost-guest-image = self.lib.mkGuestImage { inherit (pkgs.stdenv.hostPlatform) system; };
+        guest-image = roost-guest-image;
       };
     };
 }

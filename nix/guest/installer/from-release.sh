@@ -1,5 +1,5 @@
 # Another place for the same files, as for machines without the internet.
-releases=${BERTH_RELEASES:-https://github.com/luizribeiro/berth/releases/download/v$version}
+releases=${ROOST_RELEASES:-${BERTH_RELEASES:-https://github.com/luizribeiro/berth/releases/download/v$version}}
 sums='
 @sums@'
 # Seconds.
@@ -39,7 +39,7 @@ download() {
     why=$(wget -q -O "$package" "$from" 2>&1)
   fi || {
     why="$from: ${why:-cannot be downloaded}
-$file can also be beside this script, or in another place that BERTH_RELEASES names."
+$file can also be beside this script, or in another place that ROOST_RELEASES names."
     return 1
   }
 }

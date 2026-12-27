@@ -18,9 +18,9 @@
       agentFor =
         arch:
         if arch == hostArch then
-          config.packages.berth-agent
+          config.packages.roost-agent
         else
-          config.packages.berth-agent.override (native: {
+          config.packages.roost-agent.override (native: {
             env =
               let
                 target = "${arch}-unknown-linux-musl";
@@ -40,19 +40,22 @@
           agent = agentFor arch;
           inherit arch version;
         };
-      inherit (config.packages.berth-agent) version;
+      inherit (config.packages.roost-agent) version;
       installer = pkgs.callPackage ./guest/installer { inherit version; };
     in
     {
       packages = lib.optionalAttrs isLinux rec {
-        guest-agent-packages = packagesFor hostArch;
-        guest-agent-setup = installer.setup guest-agent-packages;
-        guest-agent-release = installer.release (
+        roost-guest-agent-packages = packagesFor hostArch;
+        guest-agent-packages = roost-guest-agent-packages;
+        roost-guest-agent-setup = installer.setup roost-guest-agent-packages;
+        guest-agent-setup = roost-guest-agent-setup;
+        roost-guest-agent-release = installer.release (
           map packagesFor [
             "aarch64"
             "x86_64"
           ]
         );
+        guest-agent-release = roost-guest-agent-release;
       };
     };
 }

@@ -6,19 +6,20 @@
   ...
 }:
 let
-  cfg = config.services.berth-guest;
+  cfg = config.services.roost-guest;
   toml = pkgs.formats.toml { };
 in
 {
-  options.services.berth-guest = {
-    enable = lib.mkEnableOption "the berth guest agent";
+  imports = [ (lib.mkAliasOptionModule [ "services" "berth-guest" ] [ "services" "roost-guest" ]) ];
+  options.services.roost-guest = {
+    enable = lib.mkEnableOption "the Roost guest agent";
     package = lib.mkOption {
       type = lib.types.package;
       description = "The guest agent.";
     };
     clientPackage = lib.mkOption {
       type = lib.types.package;
-      description = "The `berth` command, which inside a guest talks to the guest's own host.";
+      description = "The `roost` command, which inside a guest talks to the guest's own host.";
     };
     accept = lib.mkOption {
       inherit (toml) type;
@@ -39,7 +40,7 @@ in
       systemPackages = [ cfg.clientPackage ];
       # The agent takes an empty file for one that somebody is still writing, and allows nothing.
       etc."berth/agent.toml".source = pkgs.concatText "agent.toml" [
-        (pkgs.writeText "agent-head.toml" "# Made from services.berth-guest.accept.\n")
+        (pkgs.writeText "agent-head.toml" "# Made from services.roost-guest.accept.\n")
         (toml.generate "agent-rules.toml" cfg.accept)
       ];
     };
@@ -48,7 +49,8 @@ in
     users.groups.berth-guest = { };
 
     systemd.services.berth-agent = {
-      description = "berth guest agent";
+      aliases = [ "roost-agent.service" ];
+      description = "Roost guest agent";
       wantedBy = [ "multi-user.target" ];
       path = [ config.systemd.package ];
       # A command that the host runs through the agent may be the one that switches the system.

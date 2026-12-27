@@ -30,9 +30,10 @@
         { profile }:
         berthBuild {
           inherit crates profile;
+          pname = "roost";
           env = static;
           cargoArtifacts = craneLib.buildDepsOnly {
-            pname = "berth-static";
+            pname = "roost-static";
             CARGO_PROFILE = profile;
             inherit src version;
             cargoExtraArgs = "--locked " + lib.concatMapStringsSep " " (name: "--package ${name}") crates;
@@ -44,21 +45,28 @@
           stripAllList = lib.optionals pkgs.stdenv.hostPlatform.isLinux [ "bin" ];
           nativeBuildInputs = [ pkgs.installShellFiles ];
           postInstall = ''
-            installShellCompletion --cmd berth \
-              --bash <($out/bin/berth completions bash) \
-              --fish <($out/bin/berth completions fish) \
-              --zsh <($out/bin/berth completions zsh)
+            ln -s berth "$out/bin/roost"
+            ln -s berthtop "$out/bin/roostop"
+            installShellCompletion --cmd roost \
+              --bash <("$out/bin/roost" completions bash) \
+              --fish <("$out/bin/roost" completions fish) \
+              --zsh <("$out/bin/roost" completions zsh)
           '';
-          meta.mainProgram = "berth";
+          meta.mainProgram = "roost";
         };
       # The packages for people to install choose another profile.
-      berth = lib.makeOverridable build { profile = "release"; };
+      roost = lib.makeOverridable build { profile = "release"; };
     in
     {
       packages = {
-        inherit berth;
-        default = berth;
+        inherit roost;
+        berth = roost;
+        default = roost;
       };
-      checks = { inherit berth; };
+      apps.roostop = {
+        type = "app";
+        program = lib.getExe' roost "roostop";
+      };
+      checks.berth = roost;
     };
 }

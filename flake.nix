@@ -1,5 +1,5 @@
 {
-  description = "berth: a Proxmox-inspired virtualization platform";
+  description = "Roost, a Proxmox-inspired virtualization platform";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

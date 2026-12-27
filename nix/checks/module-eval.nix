@@ -20,11 +20,11 @@ let
     }).config;
 
   minimal = {
-    imports = [ berth.nixosModules.berth ];
+    imports = [ berth.nixosModules.roost ];
     nixpkgs.hostPlatform = pkgs.stdenv.hostPlatform.system;
     system.stateVersion = lib.trivial.release;
     boot.isContainer = true;
-    services.berth.enable = true;
+    services.roost.enable = true;
   };
   configOf =
     module:
@@ -34,8 +34,12 @@ let
         module
       ];
     }).config;
+  legacy = configOf {
+    imports = [ berth.nixosModules.berth ];
+    services.berth.node.name = "legacy";
+  };
   works = module: (builtins.tryEval (configOf module).system.build.toplevel.drvPath).success;
-  withSettings = lib.mapAttrs (_: settings: { services.berth = settings; });
+  withSettings = lib.mapAttrs (_: settings: { services.roost = settings; });
   withUsers = count: {
     users.users = lib.genAttrs' (lib.range 1 count) (
       number: lib.nameValuePair "user${toString number}" { isNormalUser = true; }
@@ -98,7 +102,7 @@ let
       "no room for the accounts of VMs" = withUsers 13;
       "an object in an appliance, which takes none" = {
         imports = [ appliance ];
-        services.berth.vms.web.spec = { };
+        services.roost.vms.web.spec = { };
       };
     };
   accepted =
@@ -128,12 +132,15 @@ let
     map (name: "not refused: ${name}") (names false refused)
     ++ map (name: "refused: ${name}") (names true accepted);
 in
+assert legacy.services.roost.node.name == "legacy";
+assert legacy.services.berth.node.name == "legacy";
+assert legacy.systemd.services.berthd.aliases == [ "roostd.service" ];
 lib.throwIfNot (wrong == [ ]) (lib.concatStringsSep "\n" wrong) (
   pkgs.runCommand "berth-module-eval"
     {
       parity = import ../darwin/check.nix {
         inherit pkgs lib;
-        linux = services: configOf { services.berth = services; };
+        linux = services: configOf { services.roost = services; };
       };
       nativeBuildInputs = [ pkgs.check-jsonschema ];
       # Evaluated only: it needs no more than what other checks and tests build.
@@ -149,7 +156,7 @@ lib.throwIfNot (wrong == [ ]) (lib.concatStringsSep "\n" wrong) (
       schemas = ../../crates/portable/api/schema;
       limited =
         (configOf {
-          services.berth.node.limits = {
+          services.roost.node.limits = {
             agent.install = [ "off" ];
             vm.memoryMib = 4096;
           };

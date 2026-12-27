@@ -5,26 +5,27 @@
   ...
 }:
 let
-  cfg = config.services.berth;
+  cfg = config.services.roost;
   inherit (import ./render.nix { inherit lib pkgs cfg; }) manifestFile applyArgs;
   user = "berth-converge";
 in
 {
   config = lib.mkIf cfg.enable {
     environment.etc."berth/manifest.json".source = manifestFile;
-    services.berth.node.manifest = "/etc/berth/manifest.json";
+    services.roost.node.manifest = "/etc/berth/manifest.json";
 
     users = {
       users.${user} = {
         isSystemUser = true;
         group = user;
-        description = "berth converger";
+        description = "Roost converger";
       };
       groups.${user} = { };
     };
 
     systemd.services.berth-converge = {
-      description = "Apply the berth objects that are declared in Nix";
+      aliases = [ "roost-converge.service" ];
+      description = "Apply the Roost objects that are declared in Nix";
       wantedBy = [ "multi-user.target" ];
       requires = [ "berthd.service" ];
       after = [ "berthd.service" ];

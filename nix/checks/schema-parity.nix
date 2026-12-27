@@ -9,7 +9,7 @@ let
     (import (pkgs.path + "/nixos/lib/eval-config.nix") {
       system = null;
       modules = [
-        berth.nixosModules.berth
+        berth.nixosModules.roost
         { nixpkgs.hostPlatform = pkgs.stdenv.hostPlatform.system; }
       ];
     })
@@ -23,7 +23,7 @@ let
         if lib.isOption value then [ (prefix ++ [ name ]) ] else paths (prefix ++ [ name ]) value
       ) tree
     );
-  found = map (lib.concatStringsSep ".") (paths [ ] options.services.berth);
+  found = map (lib.concatStringsSep ".") (paths [ ] options.services.roost);
 
   # Where the module has a property of the manifest, if not under its own name.
   elsewhere = {
@@ -36,7 +36,7 @@ let
   );
 
   byHand = [
-    # How berth is installed. None of it is an object.
+    # How Roost is installed. None of it is an object.
     "enable"
     "package"
     "clientPackage"

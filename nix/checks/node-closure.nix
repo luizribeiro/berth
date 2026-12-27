@@ -1,11 +1,10 @@
 # A node brings along only what it runs.
 { pkgs, berth }:
 let
-  closure = pkgs.closureInfo { rootPaths = [ berth.packages.berth-node ]; };
+  node = berth.packages.roost-node;
+  closure = pkgs.closureInfo { rootPaths = [ node ]; };
   expected = [
     "berth-guest-agent-setup"
-    "berth-node"
-    "berth-qemu"
     "bundle.toml"
     "gcc-libgcc"
     "glibc"
@@ -14,6 +13,8 @@ let
     "ovmf-code.fd"
     "ovmf-vars.fd"
     "passt"
+    "roost-node"
+    "roost-qemu"
     "systemctl"
     "vhost-device-vsock"
     "vmm-proxy"
@@ -36,5 +37,10 @@ pkgs.runCommand "berth-node-closure" { } ''
     xargs du --summarize --bytes < ${closure}/store-paths >&2
     exit 1
   fi
+  bin=${node}/bin
+  test "$bin/roostd" -ef "$bin/berthd"
+  for helper in archive launch privd relay vmctl; do
+    test "$bin/roost-$helper" -ef "$bin/berth-$helper"
+  done
   echo "$size" > $out
 ''

@@ -17,7 +17,7 @@ in
     "${modulesPath}/profiles/qemu-guest.nix"
   ];
 
-  services.berth-guest.enable = true;
+  services.roost-guest.enable = true;
 
   # Changes come as a new image.
   nix.enable = lib.mkDefault false;

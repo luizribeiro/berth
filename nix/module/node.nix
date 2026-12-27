@@ -7,7 +7,7 @@
 }:
 let
   inherit (lib) mkOption types;
-  cfg = config.services.berth;
+  cfg = config.services.roost;
   roots = cfg.node.storageRoots;
   backupPaths = map (root: root.path) (lib.attrValues cfg.node.backupRoots);
 
@@ -32,11 +32,11 @@ let
   lastVmUid = 965535;
 in
 {
-  options.services.berth = {
+  options.services.roost = {
     openFirewall = mkOption {
       type = types.bool;
       default = false;
-      description = "Whether to open the UDP port of {option}`services.berth.node.listen.iroh`.";
+      description = "Whether to open the UDP port of {option}`services.roost.node.listen.iroh`.";
     };
 
   };
@@ -46,25 +46,25 @@ in
       {
         assertion =
           !lib.any (root: lib.any (home: lib.hasPrefix home "${root}/") hiddenRoots) (roots ++ backupPaths);
-        message = "services.berth.node.storageRoots and backupRoots cannot be in ${lib.concatStringsSep " or " hiddenRoots}, which the units of berth do not see.";
+        message = "services.roost.node.storageRoots and backupRoots cannot be in ${lib.concatStringsSep " or " hiddenRoots}, which the Roost units do not see.";
       }
       {
         assertion = cfg.openFirewall -> cfg.node.listen.iroh != null;
-        message = "services.berth.openFirewall needs services.berth.node.listen.iroh.";
+        message = "services.roost.openFirewall needs services.roost.node.listen.iroh.";
       }
       {
         # NixOS lends each of them 65536 ids, one after the other from 100000 on.
         assertion =
           100000 + 65536 * lib.count (user: user.autoSubUidGidRange) (lib.attrValues config.users.users)
           <= firstVmUid;
-        message = "Too many users have autoSubUidGidRange. The last ones would get ids that are for VMs of berth.";
+        message = "Too many users have autoSubUidGidRange. The last ones would get ids that are for Roost VMs.";
       }
     ]
     ++ lib.mapAttrsToList (name: user: {
       assertion = lib.all (
         range: range.startUid + range.count <= firstVmUid || range.startUid > lastVmUid
       ) user.subUidRanges;
-      message = "The subordinate ids of ${name} include some of ${toString firstVmUid}-${toString lastVmUid}, which are for VMs of berth.";
+      message = "The subordinate ids of ${name} include some of ${toString firstVmUid}-${toString lastVmUid}, which are for Roost VMs.";
     }) config.users.users;
 
     environment = {
@@ -76,12 +76,12 @@ in
         berth = {
           isSystemUser = true;
           group = "berth";
-          description = "berth daemon";
+          description = "Roost daemon";
         };
         berth-relay = {
           isSystemUser = true;
           group = "berth-relay";
-          description = "berth relay";
+          description = "Roost relay";
         };
       };
       groups = {
@@ -103,16 +103,19 @@ in
       });
       services = {
         berthd = {
+          aliases = [ "roostd.service" ];
           wantedBy = [ "multi-user.target" ];
           restartTriggers = [ nodeConfig ];
           unitConfig = waitFor (roots ++ backupPaths);
           serviceConfig.ReadWritePaths = optional (roots ++ backupPaths);
         };
         berth-autostart = {
+          aliases = [ "roost-autostart.service" ];
           wantedBy = [ "multi-user.target" ];
           restartIfChanged = false;
         };
         berth-shutdown = {
+          aliases = [ "roost-shutdown.service" ];
           wantedBy = [ "multi-user.target" ];
           restartIfChanged = false;
         };

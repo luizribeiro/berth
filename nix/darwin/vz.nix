@@ -6,7 +6,7 @@
   rcodesign,
 }:
 stdenv.mkDerivation {
-  pname = "berth-vz";
+  pname = "roost-vz";
   inherit ((lib.importTOML ../../Cargo.toml).workspace.package) version;
   src = ../../crates/backends/vz/helper;
   strictDeps = true;
@@ -31,6 +31,7 @@ stdenv.mkDerivation {
   installPhase = ''
     runHook preInstall
     install -Dm755 berth-vz "$out/bin/berth-vz"
+    ln -s berth-vz "$out/bin/roost-vz"
     runHook postInstall
   '';
   # Stripping or changing load commands invalidates a Mach-O signature.
@@ -38,7 +39,7 @@ stdenv.mkDerivation {
     rcodesign sign --entitlements-xml-file ${../../crates/backends/vz/helper/virtualization.plist} "$out/bin/berth-vz"
   '';
   meta = {
-    mainProgram = "berth-vz";
+    mainProgram = "roost-vz";
     platforms = [ "aarch64-darwin" ];
   };
 }

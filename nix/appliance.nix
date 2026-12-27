@@ -1,23 +1,26 @@
 # The appliance as disk images, and programs that run it in QEMU.
 { inputs, self, ... }:
 {
-  flake.nixosModules.berth-appliance =
-    { lib, pkgs, ... }:
-    {
-      imports = [
-        self.nixosModules.berth
-        ./appliance
-      ];
-      berth.appliance = {
-        package = lib.mkDefault (
-          self.packages.${pkgs.stdenv.hostPlatform.system}.berth-os.override { profile = "dist"; }
-        );
-        sources = {
-          berth = lib.mkDefault self.lastModified;
-          nixpkgs = lib.mkDefault inputs.nixpkgs.lastModified;
+  flake.nixosModules = rec {
+    roost-appliance =
+      { lib, pkgs, ... }:
+      {
+        imports = [
+          self.nixosModules.roost
+          ./appliance
+        ];
+        berth.appliance = {
+          package = lib.mkDefault (
+            self.packages.${pkgs.stdenv.hostPlatform.system}.roost-os.override { profile = "dist"; }
+          );
+          sources = {
+            berth = lib.mkDefault self.lastModified;
+            nixpkgs = lib.mkDefault inputs.nixpkgs.lastModified;
+          };
         };
       };
-    };
+    berth-appliance = roost-appliance;
+  };
 
   perSystem =
     {
@@ -32,7 +35,7 @@
         let
           system = inputs.nixpkgs.lib.nixosSystem {
             modules = [
-              self.nixosModules.berth-appliance
+              self.nixosModules.roost-appliance
               {
                 nixpkgs.pkgs = pkgs;
                 system.image.version = lib.mkDefault (lib.importTOML ../Cargo.toml).workspace.package.version;

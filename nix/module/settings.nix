@@ -1,7 +1,7 @@
 { lib, ... }:
 let
   inherit (lib) mkOption types;
-  # Without `..`, which berth refuses, and characters that mean something to systemd.
+  # Without `..`, which Roost refuses, and characters that mean something to systemd.
   plainPath = types.strMatching "(/[.]?[A-Za-z0-9_+@-][A-Za-z0-9._+@-]*)+";
 
   atLeast =
@@ -20,7 +20,7 @@ let
 
 in
 {
-  options.services.berth = {
+  options.services.roost = {
     # Written as they are, so their names are those of berth_service::NodeConfig.
     node = {
       name = mkOption {
@@ -50,7 +50,7 @@ in
         );
         default = null;
         description = ''
-          The least that berthd writes to its log about itself: `info` unless set. The environment
+          The least that roostd writes to its log about itself: `info` unless set. The environment
           variable `RUST_LOG` of the service goes before it, and can name single parts.
         '';
       };
@@ -72,7 +72,7 @@ in
                 example = "/mnt/usb/berth";
                 description = ''
                   The directory. Make it once its disk is mounted, and give it to the daemon account. On NixOS use
-                  `install -d -o berth -g berth -m 700 /mnt/usb/berth`. berth does not make it, because
+                  `install -d -o berth -g berth -m 700 /mnt/usb/berth`. Roost does not make it, because
                   without the disk it would then be on the disk of the host.
                 '';
               };
@@ -136,7 +136,7 @@ in
         example = [ "off" ];
         description = ''
           The values of `agent.install` that new VMs on this node may have. With `off` alone, none of
-          them gets berth's agent, and with `on` alone, nobody may turn it off.
+          them gets Roost's agent, and with `on` alone, nobody may turn it off.
         '';
       };
       limits.vm = {
@@ -192,7 +192,7 @@ in
           default = null;
           example = "/run/secrets/berth-invite";
           description = ''
-            A file with an invite, to join an existing fleet. The account running berthd must be able to read it.
+            A file with an invite, to join an existing fleet. The account running roostd must be able to read it.
           '';
         };
         hostHints = mkOption {

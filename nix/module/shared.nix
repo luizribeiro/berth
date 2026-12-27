@@ -6,7 +6,7 @@
 }:
 let
   inherit (lib) mkOption types;
-  cfg = config.services.berth;
+  cfg = config.services.roost;
   inherit (import ./render.nix { inherit lib pkgs cfg; }) generated kinds;
   darwin = pkgs.stdenv.hostPlatform.isDarwin;
   joined = cfg.node.fleet.joinTokenFile != null;
@@ -14,16 +14,19 @@ let
   misplaced = lib.filter (name: !isEmpty cfg.${name}) generated.fleetWide;
 in
 {
-  imports = [ ./settings.nix ];
-  options.services.berth = kinds // {
-    enable = lib.mkEnableOption "berth, a virtualization platform";
+  imports = [
+    ./settings.nix
+    (lib.mkAliasOptionModule [ "services" "berth" ] [ "services" "roost" ])
+  ];
+  options.services.roost = kinds // {
+    enable = lib.mkEnableOption "Roost, a virtualization platform";
     package = lib.mkOption {
       type = lib.types.package;
       description = "The daemon and its helpers.";
     };
     clientPackage = lib.mkOption {
       type = lib.types.package;
-      description = "The `berth` command.";
+      description = "The `roost` command.";
     };
     bundle = lib.mkOption {
       type = lib.types.package;
@@ -53,17 +56,17 @@ in
     assertions = [
       {
         assertion = cfg.backends != [ ] && lib.unique cfg.backends == cfg.backends;
-        message = "services.berth.backends needs one or more distinct backends.";
+        message = "services.roost.backends needs one or more distinct backends.";
       }
       {
         assertion = joined -> cfg.node.fleet.admins == { };
-        message = "Set either services.berth.node.fleet.admins or joinTokenFile.";
+        message = "Set either services.roost.node.fleet.admins or joinTokenFile.";
       }
       {
         assertion = joined -> misplaced == [ ];
         message = ''
           This node joins another node's fleet, so ${
-            lib.concatMapStringsSep ", " (name: "services.berth.${name}") misplaced
+            lib.concatMapStringsSep ", " (name: "services.roost.${name}") misplaced
           } must be set on the home node of that fleet.
         '';
       }
