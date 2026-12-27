@@ -663,9 +663,6 @@ impl<U: UnitManager> Executor<U> {
         created(&self.paths().volume(pool, id))
     }
 
-    /// Fills a temporary file and renames it, so a file with its final name is complete. The record
-    /// comes last. A volume that has none may hold the data of a guest all the same, and gets its
-    /// record back.
     fn create(
         &self,
         pool: &PoolId,
@@ -673,6 +670,24 @@ impl<U: UnitManager> Executor<U> {
         record: VolumeRecord,
         length: Length,
         fill: impl FnOnce(&File) -> Result<(), HostError>,
+    ) -> HostResult {
+        self.create_with(pool, id, record, length, |temporary| {
+            let file = files::create_new(temporary, 0o600)?;
+            fill(&file)?;
+            Ok(file)
+        })
+    }
+
+    /// Fills a temporary file and renames it, so a file with its final name is complete. The record
+    /// comes last. A volume that has none may hold the data of a guest all the same, and gets its
+    /// record back.
+    fn create_with(
+        &self,
+        pool: &PoolId,
+        id: &VolumeId,
+        record: VolumeRecord,
+        length: Length,
+        prepare: impl FnOnce(&Path) -> Result<File, HostError>,
     ) -> HostResult {
         self.check_pool(pool)?;
         let owner = match &record.vm {
@@ -706,10 +721,10 @@ impl<U: UnitManager> Executor<U> {
             _ => {}
         }
         let temporary = files::temporary(&path)?;
-        let file = files::create_new(&temporary, 0o600)?;
-        let finished = fill(&file)
-            .and_then(|()| file.sync_all().context("syncing", temporary.display()))
-            .and_then(|()| self.finish(&file, &temporary, &path, owner, &record));
+        let finished = prepare(&temporary).and_then(|file| {
+            file.sync_all().context("syncing", temporary.display())?;
+            self.finish(&file, &temporary, &path, owner, &record)
+        });
         if let Err(error) = finished {
             files::remove_file(&temporary)?;
             return Err(error.into());
@@ -788,11 +803,11 @@ impl<U: UnitManager> Executor<U> {
             }
             VolumeFormat::Overlay { size, .. } => Length::AtLeast(qcow2::overlay_length(size)?),
         };
-        self.create(pool, id, copy, length, |target| {
-            copy_bytes(&source, target)?;
+        self.create_with(pool, id, copy, length, |temporary| {
+            let target = copy_bytes(&source, temporary)?;
             // A lock would have kept the owner from starting for as long as the copy took.
             if self.check_unused(from, &record)? == last_run {
-                Ok(())
+                Ok(target)
             } else {
                 Err(HostError::Busy(format!(
                     "the VM of volume {from} ran while it was copied"
@@ -1121,13 +1136,42 @@ fn copy_and_hash(mut source: &File, mut target: &File) -> io::Result<Sha256> {
 }
 
 /// Shares the blocks where the file system can, and otherwise copies all but the holes.
-fn copy_bytes(source: &Path, target: &File) -> Result<(), HostError> {
+fn copy_bytes(source: &Path, temporary: &Path) -> Result<File, HostError> {
     let file = open_volume(source, Access::Read)?;
-    #[cfg(not(target_os = "macos"))]
-    if rustix::fs::ioctl_ficlone(target, &file).is_ok() {
-        return Ok(());
+    #[cfg(target_os = "macos")]
+    if let Some(target) = clone_volume(&file, temporary)? {
+        return Ok(target);
     }
-    copy_extents(&file, target).context("copying", source.display())
+    let target = files::create_new(temporary, 0o600)?;
+    #[cfg(not(target_os = "macos"))]
+    if rustix::fs::ioctl_ficlone(&target, &file).is_ok() {
+        return Ok(target);
+    }
+    copy_extents(&file, &target).context("copying", source.display())?;
+    Ok(target)
+}
+
+#[cfg(target_os = "macos")]
+fn clone_volume(source: &File, temporary: &Path) -> Result<Option<File>, HostError> {
+    use rustix::{
+        fs::{CWD, CloneFlags, fclonefileat},
+        io::Errno,
+    };
+
+    // fclonefileat inherits permissions and can recursively clone a directory.
+    let metadata = source.metadata().context("reading", "the source volume")?;
+    if !metadata.is_file() {
+        return Err(HostError::Invalid("expected a regular volume file".into()));
+    }
+    if metadata.mode() & 0o7777 != 0o600 {
+        return Ok(None);
+    }
+    files::remove_file(temporary)?;
+    match fclonefileat(source, CWD, temporary, CloneFlags::NOOWNERCOPY) {
+        Ok(()) => open_volume(temporary, Access::Write).map(Some),
+        Err(Errno::XDEV | Errno::NOTSUP | Errno::OPNOTSUPP | Errno::NOSYS) => Ok(None),
+        Err(error) => Err(error).context("cloning", temporary.display()),
+    }
 }
 
 fn copy_extents(source: &File, target: &File) -> io::Result<()> {
@@ -1158,6 +1202,44 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn apfs_clones_are_private_and_read_only_sources_use_sparse_copies() {
+        use std::os::unix::fs::{FileExt, PermissionsExt};
+
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("volume");
+        let temporary = directory.path().join(".copy.new");
+        let file = files::create_new(&source, 0o600).unwrap();
+        let offset = 32 << 20;
+        file.write_all_at(b"old", offset).unwrap();
+        std::fs::write(&temporary, "interrupted").unwrap();
+        let fs = rustix::fs::fstatfs(&file).unwrap();
+        let cloned = clone_volume(&file, &temporary).unwrap();
+        if fs.f_fstypename.map(|c| c as u8).starts_with(b"apfs\0") {
+            assert!(cloned.is_some());
+        }
+        if let Some(clone) = cloned {
+            assert_eq!(clone.metadata().unwrap().mode() & 0o777, 0o600);
+            clone.write_all_at(b"new", offset).unwrap();
+            let mut data = [0; 3];
+            file.read_exact_at(&mut data, offset).unwrap();
+            assert_eq!(&data, b"old");
+        }
+
+        file.set_permissions(std::fs::Permissions::from_mode(0o400))
+            .unwrap();
+        assert!(clone_volume(&file, &temporary).unwrap().is_none());
+        let copy = copy_bytes(&source, &temporary).unwrap();
+        let metadata = copy.metadata().unwrap();
+        assert_eq!(metadata.len(), offset + 3);
+        assert_eq!(metadata.mode() & 0o777, 0o600);
+        assert!(metadata.blocks() * 512 < 1 << 20);
+        let mut data = [0; 3];
+        copy.read_exact_at(&mut data, offset).unwrap();
+        assert_eq!(&data, b"old");
+    }
 
     /// What is in the file next to the object, which was written with `T` in mind.
     fn again<T: Record>(sample: &Sample) -> Result<Value, String> {
