@@ -29,7 +29,9 @@ pub use names::{
 };
 pub use net::{Mac, PciAddr, Protocol};
 pub use overcommit::Overcommit;
-pub use platform::{Arch, Autostart, DeviceSlot, ImageFormat, MachineType, SemVer};
+pub use platform::{
+    Arch, Autostart, DeviceSlot, ImageFormat, MachineType, SemVer, StorageCapability,
+};
 pub use settings::{
     AgentDefaults, AgentInstall, AgentLimits, BackupRoot, CutBy, FieldOrigin, HowTaken, LogLevel,
     MAX_GRACEFUL_SECONDS, MAX_SHUTDOWN_SECONDS, OnExpire, Origins, PerNodeLimits, Reach,

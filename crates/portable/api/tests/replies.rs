@@ -44,6 +44,22 @@ fn read<T: DeserializeOwned>(json: &Value) -> T {
     serde_json::from_value(json.clone()).expect("readable")
 }
 
+#[test]
+fn a_pool_may_offer_more_or_less_than_this_client_knows() {
+    use berth_api::StoragePoolStatus;
+    use berth_types::StorageCapability;
+
+    let mut reply = json!({
+        "node": NodeId::new([1; 16]), "total": 30, "used": 20, "free": 10,
+    });
+    let old: StoragePoolStatus = read(&reply);
+    assert!(old.capabilities.is_empty());
+    assert_eq!(serde_json::to_value(old).unwrap(), reply);
+    reply["capabilities"] = json!(["storage.raw", "storage.future"]);
+    let new: StoragePoolStatus = read(&reply);
+    assert_eq!(new.capabilities, [StorageCapability::Raw].into());
+}
+
 /// Adds a field that this release does not know to every object, except where the keys are names
 /// that somebody chose.
 fn from_the_future(value: &mut Value) {

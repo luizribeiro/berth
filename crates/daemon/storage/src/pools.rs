@@ -11,7 +11,7 @@ use berth_privd_proto::{HostReply, PoolId, RefusalKind, StorageRequest, VolumeOp
 use berth_service::{About, WriteOptions};
 use berth_spec::code;
 use berth_store::{Record, Versioned};
-use berth_types::{Generation, Labels, Name, UnixMillis};
+use berth_types::{Generation, Labels, Name, StorageCapability, UnixMillis};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -107,6 +107,19 @@ impl Storage {
         match self.ask(VolumeOp::Usage { pool }).await {
             Ok(HostReply::Volume(VolumeReply::Usage { total, used, free })) => {
                 (status.total, status.used, status.free) = (total, used, free);
+                use StorageCapability::{Copy, Grow, ImportQcow2, ImportRaw, Overlay, Raw};
+                status.capabilities = [Raw, Copy, Grow].into();
+                let images = [Overlay, ImportRaw, ImportQcow2];
+                match self.inspector.check_available() {
+                    Ok(()) => status.capabilities.extend(images),
+                    Err(problem) => {
+                        for cap in images {
+                            status
+                                .lacking
+                                .insert(cap.to_string(), problem.detail.clone());
+                        }
+                    }
+                }
             }
             Ok(_) => return Err(internal("the host answered another question")),
             // One that cannot be read, such as a broken disk, hides no other pool.
@@ -122,6 +135,8 @@ impl Storage {
     fn unknown_status(&self) -> StoragePoolStatus {
         StoragePoolStatus {
             node: self.deps.node.id,
+            capabilities: BTreeSet::new(),
+            lacking: BTreeMap::new(),
             total: 0,
             used: 0,
             free: 0,

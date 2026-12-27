@@ -36,6 +36,25 @@ pub enum ImageFormat {
     Raw,
 }
 
+crate::keyed_enum!(
+    /// Operations available in a pool. Running a VM with a volume also requires a compatible backend.
+    #[non_exhaustive]
+    StorageCapability {
+        /// Provision a raw disk.
+        Raw => "storage.raw",
+        /// Copy an unused volume.
+        Copy => "storage.copy",
+        /// Increase the size of a raw volume.
+        Grow => "storage.grow",
+        /// Create a writable qcow2 overlay on a managed image.
+        Overlay => "storage.overlay",
+        /// Verify and store a standalone raw image.
+        ImportRaw => "storage.import-raw",
+        /// Verify and store a standalone qcow2 image.
+        ImportQcow2 => "storage.import-qcow2",
+    }
+);
+
 /// Start a VM when its host boots.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,

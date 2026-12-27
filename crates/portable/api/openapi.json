@@ -7160,6 +7160,17 @@
         },
         "type": "object"
       },
+      "StorageCapability": {
+        "enum": [
+          "storage.raw",
+          "storage.copy",
+          "storage.grow",
+          "storage.overlay",
+          "storage.import-raw",
+          "storage.import-qcow2"
+        ],
+        "type": "string"
+      },
       "StoragePoolSpec": {
         "additionalProperties": false,
         "properties": {
@@ -7222,11 +7233,26 @@
       },
       "StoragePoolStatus": {
         "properties": {
+          "capabilities": {
+            "description": "Pool operations known to be supported. Older nodes omit this field.",
+            "items": {
+              "$ref": "#/components/schemas/StorageCapability"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
           "free": {
             "description": "In bytes.",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "lacking": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Reasons unavailable pool operations are disabled, by capability key.",
+            "type": "object"
           },
           "node": {
             "$ref": "#/components/schemas/NodeId"

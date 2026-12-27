@@ -80,6 +80,10 @@ struct NoInspector(String);
 
 #[async_trait]
 impl Inspector for NoInspector {
+    fn check_available(&self) -> Result<(), Problem> {
+        Err(internal(format!("the path of berthd: {}", self.0)))
+    }
+
     async fn inspect(
         &self,
         _image: std::fs::File,

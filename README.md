@@ -351,8 +351,15 @@ storageRoots = ["/srv/vms"]
 
 ```sh
 berth storage set fast --path /srv/vms/fast
+berth storage capabilities
 berth volume set data --storage fast --size 100G
 ```
+
+`berth storage capabilities` compares the operations each pool supports.
+`unknown` means the node did not report that capability. Writes still depend
+on filesystem health, permissions and free space. On Linux, volume copies try a
+reflink first and fall back to copying data. A pool can create a qcow2 overlay
+even when a particular VM backend cannot attach it. Check `berth node show` too.
 
 ## On a machine of its own
 

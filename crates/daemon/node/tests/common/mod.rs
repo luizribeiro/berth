@@ -1010,6 +1010,8 @@ impl Storage {
             spec: StoragePoolSpec::default(),
             status: StoragePoolStatus {
                 node: self.node,
+                capabilities: Default::default(),
+                lacking: Default::default(),
                 total: 0,
                 used: 0,
                 free: 0,
