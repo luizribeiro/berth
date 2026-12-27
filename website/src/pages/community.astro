@@ -1,0 +1,38 @@
+---
+import FieldGuide from '../layouts/FieldGuide.astro'
+---
+
+<FieldGuide
+    title="Community"
+    icon="roost"
+    description="Report an issue, contribute a fix, or help improve Roost’s guides."
+>
+    <p>
+        Roost is an open source project written in Rust. The code, discussions on changes, and issue
+        tracker live together <a href="https://github.com/luizribeiro/berth">on GitHub</a>.
+    </p>
+    <h2>Report a problem</h2>
+    <p>
+        Start with the <a href="/docs/troubleshooting/">troubleshooting guide</a>. If the problem
+        persists, <a href="https://github.com/luizribeiro/berth/issues">check existing issues</a>.
+        Include the host distribution, guest image, build revision and the smallest example that
+        reproduces the problem. Remove tokens, invites and private details from any output you
+        share.
+    </p>
+    <h2>Work on Roost</h2>
+    <p>
+        Clone the repository and enter the development shell with{' '}
+        <a href="https://nixos.org/download/">Nix</a> and flakes enabled.
+    </p>
+    <pre><code>{'git clone https://github.com/luizribeiro/berth.git\ncd berth\nnix develop\njust --list'}</code></pre>
+    <p>
+        Run <code>just lint</code> and <code>just test</code> before submitting a fix. The{' '}
+        <a href="https://github.com/luizribeiro/berth#development-quickstart">development guide</a>{' '}
+        covers builds, fixtures and integration tests.
+    </p>
+    <h2>Improve the guides</h2>
+    <p>
+        Each guide is Markdown under <code>docs/guide/</code>. Try a page from a clean shell, then
+        send a pull request for the first step that made you pause.
+    </p>
+</FieldGuide>

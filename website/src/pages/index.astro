@@ -1,0 +1,117 @@
+---
+import Site from '../layouts/Site.astro'
+import TerminalDemo from '../components/TerminalDemo.astro'
+import '../styles/home.css'
+---
+
+<Site
+    home={true}
+    title="Roost — Your cloud. Your hardware."
+    description="Run Linux virtual machines on a spare laptop or a whole rack of servers. Roost is an open source virtualization platform built in Rust."
+>
+    <section class="hero" aria-labelledby="headline">
+        <div class="art" aria-hidden="true">
+            <img src="/valley.png" alt="" width="1860" height="846" fetchpriority="high" />
+            <i></i>
+            <i></i>
+            <i></i>
+        </div>
+        <div class="wrap pitch">
+            <h1 id="headline">
+                Your cloud.
+                <br />
+                Your hardware.
+            </h1>
+            <p>
+                Roost is an open source platform for running Linux VMs on anything from a spare
+                laptop to a rack of servers.
+            </p>
+            <div class="actions">
+                <a class="btn primary" href="/install/">
+                    <svg aria-hidden="true">
+                        <use href="#terminal" />
+                    </svg>
+                    Get started
+                </a>
+                <a class="btn" href="/docs/">
+                    <svg aria-hidden="true">
+                        <use href="#book" />
+                    </svg>
+                    Read the docs
+                </a>
+            </div>
+        </div>
+    </section>
+
+    <section class="wrap features" id="features" aria-label="Features">
+        <article>
+            <img src="/machine.svg" alt="" />
+            <h2>Start small</h2>
+            <p>
+                Boot a VM as your own user on Linux. Keep your current setup and put that spare CPU
+                time to work.
+            </p>
+        </article>
+        <article>
+            <img src="/fleet.svg" alt="" />
+            <h2>Grow a fleet</h2>
+            <p>
+                Add machines as you go. Pick a host for each VM or let Roost find a spot with room
+                to spare.
+            </p>
+        </article>
+        <article>
+            <img src="/key.svg" alt="" />
+            <h2>SSH by name</h2>
+            <p>
+                Connect to a VM by name from your laptop. The guest agent gets you in, even without
+                an IP address or a forwarded port.
+            </p>
+        </article>
+    </section>
+
+    <TerminalDemo />
+
+    <section class="wrap faq" id="faq" aria-labelledby="questions">
+        <h2 id="questions">Questions?</h2>
+        <div>
+            <details>
+                <summary>Can I use just one machine?</summary>
+                <p>
+                    Yes. You can run Roost on the laptop you already use. If you add another host
+                    later, the same CLI will manage both.
+                </p>
+            </details>
+            <details>
+                <summary>What can I run in a VM?</summary>
+                <p>
+                    Roost runs Linux guests with UEFI. The guest agent works with cloud-init images
+                    from Debian, Ubuntu, Fedora, Alpine, Arch and more.
+                </p>
+            </details>
+            <details>
+                <summary>What happens if the daemon stops?</summary>
+                <p>
+                    Your VMs keep running. Restart the daemon to manage them again. If the host
+                    itself fails, the disks stay on that machine. Roost doesn’t replicate them
+                    across the fleet.
+                </p>
+            </details>
+            <details>
+                <summary>Can I share a fleet with my team?</summary>
+                <p>
+                    Yes. Invite a teammate and give them a role for just the project they need. You
+                    can also set how much CPU time a VM gets when a host is busy.
+                </p>
+            </details>
+            <details>
+                <summary>Is Roost open source?</summary>
+                <p>
+                    Yes. Roost is written in Rust and available under the MIT or Apache 2.0 license.
+                    You can
+                    <a href="https://github.com/luizribeiro/berth">explore the source on GitHub</a>.
+                </p>
+            </details>
+        </div>
+    </section>
+</Site>

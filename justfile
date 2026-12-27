@@ -49,6 +49,23 @@ schema:
 schema-check:
     {{ build_slot }} cargo xtask schema --check
 
+[private]
+docs-inputs:
+    {{ build_slot }} cargo build --locked -p berth --bin berth
+    test -x website/node_modules/.bin/astro || npm --prefix website ci --ignore-scripts --no-audit --no-fund
+
+[doc("Build the website and searchable documentation.")]
+docs: docs-inputs
+    npm --prefix website run build
+
+[doc("Preview local edits. Pass --host 0.0.0.0 to share on the LAN.")]
+docs-serve *args: docs-inputs
+    npm --prefix website run dev -- {{ args }}
+
+[doc("Validate the reference and links in the rendered site.")]
+docs-check: docs
+    npm --prefix website test
+
 # Accept the current output of every golden test.
 bless:
     INSTA_UPDATE=always {{ build_slot }} cargo nextest run --workspace

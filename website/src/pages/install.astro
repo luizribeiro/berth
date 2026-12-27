@@ -1,0 +1,209 @@
+---
+import FieldGuide from '../layouts/FieldGuide.astro'
+const options = [
+    {
+        title: 'Linux',
+        description:
+            'Start a node in your user session. You’ll need Nix with flakes enabled, systemd, and access to /dev/kvm on x86_64 Linux.',
+        command:
+            'nix shell github:luizribeiro/berth#berth-dist github:luizribeiro/berth#berth-node-dist',
+        next: 'Start the daemon and boot Debian',
+        href: '/docs/start/#start-a-node',
+    },
+    {
+        title: 'NixOS',
+        description:
+            'Add this input to your system flake, then import the NixOS module and enable the service.',
+        command: 'inputs.berth.url = "github:luizribeiro/berth";',
+        next: 'Configure your system',
+        href: '/docs/nixos/',
+    },
+    {
+        title: 'Appliance',
+        description:
+            'Try a dedicated node in a local VM with KVM before writing an image to a spare machine. Run this from the repository checkout.',
+        command: 'nix run .#appliance-vm',
+        next: 'Set up the appliance',
+        href: '/docs/appliance/',
+    },
+    {
+        title: 'CLI only',
+        description:
+            'Manage a fleet from a computer that doesn’t run VMs. Open the shell with Nix, then use a device invite to log in.',
+        command: 'nix shell github:luizribeiro/berth#berth-dist',
+        next: 'Join an existing fleet',
+        href: '/docs/installation/#log-in-with-the-cli',
+    },
+]
+const preview = [
+    ['Ubuntu / Debian', 'sudo apt install roost'],
+    ['Fedora / RHEL', 'sudo dnf install roost'],
+    ['Arch Linux', 'sudo pacman -S roost'],
+    ['openSUSE', 'sudo zypper install roost'],
+    ['Nix', 'nix shell nixpkgs#roost'],
+]
+---
+
+<FieldGuide
+    title="Install Roost"
+    description="Try a VM on your own computer, set up an appliance, or manage an existing fleet."
+>
+    <p>
+        Choose where you want to run Roost. Today’s builds use the <code>berth</code> package and
+        command names.
+    </p>
+    <section aria-label="Installation methods">
+        {options.map((item, i) => (
+            <Fragment>
+                <input type="radio" name="install" id={'method-' + i} checked={i === 0} />
+                <label for={'method-' + i}>{item.title}</label>
+                <div class="panel">
+                    <p>{item.description}</p>
+                    <pre><code>{item.command}</code></pre>
+                    <button class="copy">
+                        <svg aria-hidden="true">
+                            <use href="#copy" />
+                        </svg>
+                        <span aria-live="polite">Copy</span>
+                    </button>
+                    <a href={item.href}>{item.next}</a>
+                </div>
+            </Fragment>
+        ))}
+    </section>
+    <h2>Before you start</h2>
+    <p>
+        Check the <a href="/docs/installation/">host requirements</a> and{' '}
+        <a href="https://nixos.org/download/">install Nix</a> with{' '}
+        <a href="https://wiki.nixos.org/wiki/Flakes">flakes enabled</a>. The first build compiles
+        Roost from source and can take a while.
+    </p>
+    <details>
+        <summary>Preview future package commands</summary>
+        <p>
+            These examples show the planned installation experience. The host packages are not
+            available yet.
+        </p>
+        <select aria-label="Distribution">
+            {preview.map(([name, command]) => (
+                <option value={command}>{name}</option>
+            ))}
+        </select>
+        <pre><code aria-live="polite">{preview[0][1]}</code></pre>
+    </details>
+</FieldGuide>
+<script>
+    document.querySelectorAll<HTMLButtonElement>('.copy').forEach((button) => {
+        const snippet = button.previousElementSibling!
+        const status = button.querySelector('span')!
+        let timer: ReturnType<typeof setTimeout>
+        button.addEventListener('click', async () => {
+            clearTimeout(timer)
+            try {
+                await navigator.clipboard.writeText(snippet.textContent!)
+                status.textContent = 'Copied!'
+            } catch {
+                const range = document.createRange()
+                range.selectNodeContents(snippet)
+                const selection = window.getSelection()!
+                selection.removeAllRanges()
+                selection.addRange(range)
+                status.textContent = document.execCommand('copy')
+                    ? 'Copied!'
+                    : 'Selected for copying'
+            }
+            timer = setTimeout(() => (status.textContent = 'Copy'), 2500)
+        })
+    })
+    const distro = document.querySelector('select')!
+    distro.addEventListener('change', () => {
+        document.querySelector('details pre code')!.textContent = distro.value
+    })
+</script>
+<style>
+    section {
+        display: flex;
+        flex-wrap: wrap;
+        margin-top: 2rem;
+        background: var(--ink);
+        color: var(--paper);
+        border-radius: 12px;
+        padding: 0.8rem;
+    }
+    input {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        opacity: 0;
+    }
+    label {
+        cursor: pointer;
+        padding: 0.7rem 1rem;
+        border-radius: 0.35rem;
+        font-weight: 650;
+    }
+    label:hover {
+        background: #263857;
+    }
+    input:checked + label {
+        background: var(--sun);
+        color: var(--ink);
+    }
+    input:focus-visible + label {
+        outline: 2px solid white;
+    }
+    .panel {
+        display: none;
+        order: 1;
+        width: 100%;
+        padding: 1.25rem 0.5rem 0.5rem;
+    }
+    input:checked + label + .panel {
+        display: block;
+    }
+    .panel pre {
+        background: #081127;
+        margin-bottom: 1.25rem;
+    }
+    .panel a[href] {
+        color: #a6dfff;
+        display: inline-block;
+        padding-block: 0.5rem;
+    }
+    .panel a[href]:hover {
+        color: white;
+    }
+    .copy {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+        border: 1px solid #acbed4;
+        border-radius: 6px;
+        padding: 0.5rem 0.75rem;
+        margin-right: 1.25rem;
+    }
+    .copy:hover {
+        background: #263857;
+    }
+    details {
+        margin-top: 2rem;
+        border-top: 1px solid #cad0db;
+        padding-top: 1.5rem;
+    }
+    summary {
+        cursor: pointer;
+        font-weight: 700;
+        font-size: 1.15rem;
+        margin-bottom: 1rem;
+    }
+    select {
+        font: inherit;
+        padding: 0.6rem;
+    }
+    @media (max-width: 520px) {
+        label {
+            font-size: 0.95rem;
+            padding: 0.5rem 0.6rem;
+        }
+    }
+</style>

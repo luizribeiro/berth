@@ -1,0 +1,27 @@
+---
+import FieldGuide from '../layouts/FieldGuide.astro'
+---
+
+<FieldGuide
+    title="Releases"
+    description="Find the current development build, installation instructions, and release history."
+>
+    <p>Roost is in development. The first stable release is still ahead.</p>
+    <h2>Try the current build</h2>
+    <p>
+        Use the <a href="/install/">installation guide</a> to build the current source with Nix. The{' '}
+        <a href="/docs/">documentation</a> follows the main branch, so flags and configuration can
+        change between builds.
+    </p>
+    <h2>Pin a revision</h2>
+    <p>
+        To run the same build on more than one machine, copy a full commit ID from the{' '}
+        <a href="https://github.com/luizribeiro/berth/commits/main/">commit history</a>. Use that
+        revision for both the CLI and the node.
+    </p>
+    <pre><code>{'rev=YOUR_COMMIT_ID\nnix shell "github:luizribeiro/berth/$rev#berth-dist" \\\n  "github:luizribeiro/berth/$rev#berth-node-dist"'}</code></pre>
+    <p>
+        Follow <a href="https://github.com/luizribeiro/berth/releases">releases on GitHub</a> for
+        published builds and release notes.
+    </p>
+</FieldGuide>

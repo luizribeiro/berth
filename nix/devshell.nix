@@ -38,6 +38,7 @@
           cargo-audit
           bacon
           just
+          nodejs_24
           jq
         ])
         ++ lib.optionals isLinux [

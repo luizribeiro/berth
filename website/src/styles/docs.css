@@ -1,0 +1,54 @@
+@import './fonts.css';
+:root {
+    --sl-font: DM;
+    --sl-font-mono: Mono;
+    --sl-text-body: 1.0625rem;
+    --sl-nav-height: 4.25rem;
+    --sl-color-bg: #101c35;
+    --sl-color-bg-sidebar: #0d172c;
+    --sl-color-bg-nav: #0d172c;
+    --sl-color-text: #d8e4f1;
+    --sl-color-text-accent: #96d7ff;
+    --sl-color-bg-accent: #ffda36;
+    --sl-color-text-invert: #101c35;
+    --sl-color-accent: #ffd526;
+    --sl-color-hairline: #384459;
+}
+:root[data-theme='light'] {
+    --sl-color-hairline: #dadde4;
+    --sl-color-bg: #fffef9;
+    --sl-color-bg-nav: #fffdf5;
+    --sl-color-bg-sidebar: #fffdf5;
+    --sl-color-text: #263450;
+    --sl-color-white: #101c35;
+    --sl-color-text-accent: #005b94;
+    --sl-color-accent: #075584;
+    --sl-color-bg-accent: #ffda36;
+    --sl-color-text-invert: #101c35;
+}
+.site-title {
+    font: 2.7rem/0.92 Pixel;
+    color: var(--sl-color-white);
+    gap: 0.5rem;
+}
+.site-title img {
+    height: 2.35rem;
+}
+h1,
+h2,
+h3 {
+    letter-spacing: -0.025em;
+    overflow-wrap: anywhere;
+}
+.sl-markdown-content a {
+    text-underline-offset: 0.18em;
+}
+.sl-markdown-content :not(pre) > code {
+    overflow-wrap: anywhere;
+}
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:is(:hover, :focus) {
+    color: #101c35;
+    font-weight: 700;
+    background: #ffda36;
+}

@@ -1,0 +1,72 @@
+---
+import Site from './Site.astro'
+interface Props {
+    title: string
+    description: string
+    icon?: string
+}
+const { title, description, icon = 'machine' } = Astro.props
+---
+
+<Site title={title + ' | Roost'} description={description}>
+    <article class="wrap entry">
+        <img src={'/' + icon + '.svg'} alt="" />
+        <h1>{title}</h1>
+        <slot />
+    </article>
+</Site>
+<style is:global>
+    .entry {
+        margin-block: clamp(3rem, 6vw, 6rem);
+        max-width: 50rem;
+    }
+    .entry > img {
+        height: 3.5rem;
+    }
+    .entry h1 {
+        font-size: clamp(3.25rem, 7.2vw, 6rem);
+        margin: 1rem 0 1.75rem;
+        line-height: 0.9;
+        text-wrap: balance;
+    }
+    .entry h2 {
+        margin: 2.25rem 0 0.6rem;
+        font: 750 1.7rem/1.25 DM;
+        letter-spacing: -0.025em;
+    }
+    .entry p,
+    .entry li {
+        font-size: 1.125rem;
+        margin-bottom: 1rem;
+        line-height: 1.65;
+    }
+    .entry > p:first-of-type {
+        font-size: clamp(1.2rem, 2vw, 1.4rem);
+        line-height: 1.5;
+    }
+    .entry a:not(.btn) {
+        color: #00588d;
+        text-decoration: underline;
+        text-underline-offset: 0.18em;
+    }
+    .entry a:not(.btn):hover {
+        color: var(--ink);
+    }
+    .entry p code,
+    .entry li code {
+        padding: 0.1em 0.25em;
+        background: #e6eff2;
+        border-radius: 4px;
+        overflow-wrap: anywhere;
+    }
+    .entry pre {
+        background: var(--ink);
+        color: var(--paper);
+        padding: 1.35rem;
+        border-radius: 0.6rem;
+        overflow: auto;
+        line-height: 1.7;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+</style>
