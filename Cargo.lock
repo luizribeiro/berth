@@ -800,6 +800,7 @@ dependencies = [
  "berth-types",
  "berth-vmm-proto",
  "clap",
+ "nix",
  "proptest",
  "rustix",
  "tempfile",

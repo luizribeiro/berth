@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Run only against the disposable macos/initrd fixture."""
+from contextlib import contextmanager
+import ipaddress
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import secrets
+import select
+import socket
+import subprocess
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+NODE = ROOT / "target/debug/berthd"
+CLI = ROOT / "target/debug/berth"
+SPEC = {
+    "arch": "aarch64",
+    "firmware": {"kind": "linux"},
+    "memory": {"mib": 512},
+    "disks": {"root": {"source": "blank", "size": 1}},
+    "agent": {"install": "off"},
+    "runStrategy": "manual",
+    "nics": {"lan": {"reach": "all"}},
+}
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def wait_for(check):
+    until = time.monotonic() + 35
+    while time.monotonic() < until:
+        result = check()
+        if result:
+            return result
+        time.sleep(0.2)
+    raise TimeoutError(check)
+
+
+def run(env, *args, data=None, ok=True):
+    result = subprocess.run(args, env=env, input=data, text=True, capture_output=True, timeout=40)
+    if ok and result.returncode:
+        raise RuntimeError(f"{args} failed: {result.stderr} {result.stdout[-500:]}")
+    return result
+
+
+def target(path):
+    with path.open("rb") as f:
+        label = plistlib.load(f)["Label"]
+    require(label.startswith("org.berth."), label)
+    return f"user/{os.getuid()}/{label}"
+
+
+@contextmanager
+def console(env):
+    with subprocess.Popen(
+        [CLI, "vm", "console", "arm", "--replay", "0"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env,
+    ) as process:
+        def send(command, wanted):
+            process.stdin.write((command + "\n").encode())
+            process.stdin.flush()
+            output = b""
+            until = time.monotonic() + 10
+            while wanted.encode() not in output:
+                ready, _, _ = select.select([process.stdout], [], [], max(0, until - time.monotonic()))
+                require(ready, f"console timeout, got {output[-500:]!r}")
+                chunk = os.read(process.stdout.fileno(), 4096)
+                require(chunk, "console closed")
+                output += chunk
+        try:
+            yield send
+        finally:
+            process.terminate()
+            process.wait(timeout=5)
+
+
+def tcp(send, address):
+    ip = ipaddress.IPv4Address(address)
+    require(ip.is_private and not ip.is_loopback and not ip.is_unspecified, address)
+    port = 49152 + secrets.randbelow(16384)
+    nonce = secrets.token_hex(16)
+    send(f"echo LISTEN; echo {nonce} | nc -n -l -w 8 -p {port}", "LISTEN")
+    for _ in range(30):
+        try:
+            stream = socket.create_connection((address, port), timeout=2)
+            break
+        except ConnectionRefusedError:
+            time.sleep(0.1)
+    else:
+        raise RuntimeError("no response from guest")
+    with stream, stream.makefile("rb") as data:
+        require(data.readline(64) == (nonce + "\n").encode(), "bad TCP response")
+    print(f"Verified guest TCP at {address}")
+
+
+def test(root):
+    env = {
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(root),
+        "XDG_CONFIG_HOME": str(root / "config"), "XDG_STATE_HOME": str(root / "s"),
+        "XDG_RUNTIME_DIR": str(root / "r"), "BERTH_INSTANCE": "test",
+        "BERTH_BUNDLE": str(Path(os.environ["BERTH_BUNDLE"]).resolve(strict=True)),
+    }
+    state = root / "s/berth/test"
+
+    def vm(*args, data=None):
+        out = run(env, CLI, "--timeout", "25s", "-o", "json", "vm", *args, data=data)
+        return json.loads(out.stdout)
+
+    def ready():
+        log = run(env, CLI, "-o", "json", "vm", "log", "arm", ok=False)
+        if log.returncode:
+            return None
+        data = json.loads(log.stdout)
+        if data["incarnation"] != current().get("incarnation"):
+            return None
+        return re.search(r"BERTH READY arch=aarch64 serial=(\S+) mac=(\S+) ip=([.0-9]+)", data["text"])
+
+    def current():
+        return vm("show", "arm")["status"]
+
+    def online():
+        return not run(env, CLI, "--timeout", "2s", "node", "list", ok=False).returncode
+
+    try:
+        run(env, NODE, "user", "up")
+        wait_for(online)
+        require("running" in run(env, NODE, "user", "status").stdout, "node is down")
+        collision = dict(env, XDG_STATE_HOME=str(root / "other"))
+        for args in [["up"], ["down", "--stop-vms"]]:
+            blocked = run(collision, NODE, "user", *args, ok=False)
+            require(blocked.returncode and "another daemon owns" in blocked.stderr, blocked)
+        require(not (root / "other/berth/test/node.plist").exists(), "duplicate daemon")
+        second_node = dict(collision, XDG_RUNTIME_DIR=str(root / "r2"))
+        run(second_node, NODE, "user", "up")
+        try:
+            crossed = dict(env, XDG_RUNTIME_DIR=second_node["XDG_RUNTIME_DIR"])
+            for args in [["up"], ["down", "--stop-vms"]]:
+                blocked = run(crossed, NODE, "user", *args, ok=False)
+                require(blocked.returncode and "another daemon owns" in blocked.stderr, blocked)
+            for instance in [env, second_node]:
+                run(instance, CLI, "node", "list")
+        finally:
+            run(second_node, NODE, "user", "down")
+        print("Conflicting and crossed instances refused with both daemons still online")
+        machine = vm("create", "arm", "-f", "-", "--protected", "off", data=json.dumps(SPEC))
+        uid = machine["metadata"]["id"]
+        directory = state / "vm" / uid
+        vm("start", "arm")
+        serial, mac, ip = wait_for(ready).groups()
+        original = current()
+        require(original["abi"]["backend"] == "vz", original)
+        require(serial == original["disks"][0]["serial"], serial)
+        require(mac == original["nics"][0]["mac"], mac)
+        machine_id = directory / "vz-machine-id"
+        identity = machine_id.read_bytes()
+        require(identity and original["incarnation"], original)
+        print(f"Running {uid}, serial {serial}, MAC {mac}")
+        sample = root / "sample.raw"
+        sample.write_bytes(bytes(4096))
+        for args, reason in [
+            (["image", "import", "test", sample, "--arch", "aarch64"], "image inspection on macOS"),
+            (["vm", "backup", "arm", "--stop"], "syncfs"),
+        ]:
+            blocked = run(env, CLI, *args, ok=False)
+            require(blocked.returncode and reason in blocked.stderr, blocked)
+            print(blocked.stderr.strip())
+        require(current()["incarnation"] == original["incarnation"], "backup stopped the guest")
+        nonce = secrets.token_hex(16)
+        with console(env) as send:
+            send(f"echo {nonce} | dd of=/dev/vda conv=notrunc && sync && echo SAVED", "SAVED")
+            tcp(send, ip)
+        node = target(state / "node.plist")
+        job = target(directory / "runner.plist")
+        run(env, "launchctl", "kill", "SIGKILL", node)
+        wait_for(online)
+        require(current()["incarnation"] == original["incarnation"], "readoption changed VM run")
+        print("launchd recovered berthd with the same running VM")
+
+        def verify():
+            observed = wait_for(ready).groups()
+            require(observed[:2] == (serial, mac), observed)
+            require(machine_id.read_bytes() == identity, "VZ identity changed")
+            with console(env) as send:
+                send(f"dd if=/dev/vda bs=1 count={len(nonce)} 2>/dev/null; echo", nonce)
+            status = current()
+            require(status["phase"] == "running" and status["abi"] == original["abi"], status)
+            return status["incarnation"]
+
+        require(verify() == original["incarnation"], "guest restarted")
+        vm("stop", "arm", "--grace", "10s")
+        stopped = current()
+        require(stopped["phase"] == "stopped" and stopped["lastStop"]["reason"] == "requested", stopped)
+        require("BERTH POWER BUTTON" in run(env, CLI, "vm", "log", "arm").stdout, "forced stop")
+        vm("start", "arm")
+        second = verify()
+        vm("restart", "arm", "--grace", "10s")
+        third = verify()
+        require(len({original["incarnation"], second, third}) == 3, "expected three separate runs")
+        print("Power button, stop/start and restart verified with identical guest identity and disk data")
+        reset = run(env, CLI, "vm", "reset", "arm", ok=False)
+        require(reset.returncode and "reset" in reset.stderr.lower(), reset)
+        print(reset.stderr.strip())
+        run(env, NODE, "user", "down", "--stop-vms")
+        run(env, NODE, "user", "up")
+        require(current()["phase"] == "stopped", "user down left the guest running")
+        vm("start", "arm")
+        verify()
+        vm("stop", "arm", "--force")
+        require(current()["phase"] == "stopped", "forced stop failed")
+        run(env, CLI, "vm", "delete", "arm")
+        require(not directory.exists(), "VM state left behind")
+        wait_for(lambda: run(env, "launchctl", "print", job, ok=False).returncode == 113)
+        print("Forced stop, delete and launchd cleanup verified")
+    except Exception:
+        for log in [state / "node.log", *state.glob("vm/*/runner.log")]:
+            if log.exists():
+                print(log.read_text(errors="replace")[-1500:])
+        raise
+    finally:
+        try:
+            result = run(env, NODE, "user", "down", ok=False)
+            require(result.returncode in (0, 113), result.stderr)
+        finally:
+            for plist in [*root.glob("*/berth/test/node.plist"), *state.glob("vm/*/runner.plist")]:
+                job = target(plist)
+                if run(env, "launchctl", "print", job, ok=False).returncode != 113:
+                    run(env, "launchctl", "bootout", job, ok=False)
+                    wait_for(lambda: run(env, "launchctl", "print", job, ok=False).returncode == 113)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        test(Path(directory))

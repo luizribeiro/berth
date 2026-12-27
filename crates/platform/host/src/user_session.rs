@@ -1,4 +1,4 @@
-//! `berthd user`: runs berth from a user's own systemd, with nothing installed.
+//! The user service manager owns running VMs even when berthd exits.
 
 use std::{
     fmt::Write as _,
@@ -59,6 +59,10 @@ pub fn main(args: UserArgs) -> anyhow::Result<()> {
     | UserCommand::Down { instance, .. }
     | UserCommand::Status { instance }) = &args.command;
     let paths = Paths::new(HostMode::User, Some(instance), &ProcessEnv)?;
+    #[cfg(target_os = "macos")]
+    if paths.mode() == HostMode::User {
+        return darwin(paths, args.command);
+    }
     let session = Session {
         executor: Executor::from_env(paths, &ProcessEnv)?,
     };
@@ -77,6 +81,105 @@ pub fn main(args: UserArgs) -> anyhow::Result<()> {
         UserCommand::Status { .. } => session.status()?,
     };
     say(&mut std::io::stdout().lock(), &said)
+}
+
+#[cfg(target_os = "macos")]
+fn darwin(paths: Paths, command: UserCommand) -> anyhow::Result<()> {
+    use berth_hostfx::{Bundle, Launchd, prepare_user};
+    use std::path::PathBuf;
+    if matches!(command, UserCommand::Down { purge: true, .. }) {
+        bail!("--purge is unavailable on macOS. Delete individual VMs with berth vm delete");
+    }
+    let up = matches!(command, UserCommand::Up { .. });
+    if up {
+        prepare_user(&paths)?;
+    } else if !paths.state().try_exists()? {
+        return say(&mut std::io::stdout().lock(), "berthd is down\n");
+    }
+    let units = Launchd::new(paths.clone())?;
+    let connect = || -> anyhow::Result<Option<UnixStream>> {
+        use nix::sys::socket::{getsockopt, sockopt::LocalPeerPid};
+        match UnixStream::connect(paths.api_socket()) {
+            Ok(stream) => {
+                let peer = getsockopt(&stream, LocalPeerPid)?;
+                ensure!(
+                    units.node_pid()? == Some(peer),
+                    "another daemon owns {}, outside this launchd instance",
+                    paths.api_socket().display()
+                );
+                Ok(Some(stream))
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::NotFound | ErrorKind::ConnectionRefused
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error).context("checking the instance socket"),
+        }
+    };
+    connect()?;
+    let bundle = || {
+        let file =
+            std::env::var_os("BERTH_BUNDLE").context("set BERTH_BUNDLE to a macOS runtime file")?;
+        Ok::<_, anyhow::Error>(Bundle::load(&PathBuf::from(file))?)
+    };
+    let message = match command {
+        UserCommand::Up { .. } => {
+            let runtime = bundle()?;
+            let started = units.start_node(&std::env::current_exe()?, &runtime)?;
+            if let Err(error) = wait_until(ANSWER, || {
+                Ok(connect()?.is_some_and(|stream| ask(stream, ANSWER).is_ok()))
+            }) {
+                if started {
+                    units.stop_node()?;
+                }
+                return Err(error).with_context(|| {
+                    format!(
+                        "berthd did not answer, see {}",
+                        paths.state().join("node.log").display()
+                    )
+                });
+            }
+            format!(
+                "berthd is up under launchd, with its state in {}\n",
+                paths.state().display()
+            )
+        }
+        UserCommand::Down { stop_vms, .. } => {
+            let runtime = stop_vms.then(bundle).transpose()?;
+            units.stop_node()?;
+            wait_until(ANSWER, || match UnixStream::connect(paths.api_socket()) {
+                Ok(_) => Ok(false),
+                Err(error) => match error.kind() {
+                    ErrorKind::NotFound | ErrorKind::ConnectionRefused => Ok(true),
+                    _ => Err(error.into()),
+                },
+            })
+            .context("the daemon still has the instance socket")?;
+            if let Some(runtime) = runtime {
+                let session = Session {
+                    executor: Executor::new(paths, runtime, units),
+                };
+                session.stop_vms()?;
+            }
+            "berthd is down\n".to_owned()
+        }
+        UserCommand::Status { .. } => {
+            let state = units.node_state()?.unwrap_or(ActiveState::Inactive);
+            format!("berthd (launchd): {}\n", describe(state))
+        }
+    };
+    say(&mut std::io::stdout().lock(), &message)
+}
+
+fn ask(mut stream: UnixStream, patience: Duration) -> std::io::Result<()> {
+    stream.set_write_timeout(Some(patience))?;
+    stream.set_read_timeout(Some(patience))?;
+    stream.write_all(b"GET /v1/version HTTP/1.1\r\nhost: berth\r\n\r\n")?;
+    stream.read_exact(&mut [0])
 }
 
 fn say(out: &mut impl Write, text: &str) -> anyhow::Result<()> {
@@ -247,14 +350,7 @@ impl<U: UnitManager> Session<U> {
     /// The unit also runs if berthd hangs, or if its socket was removed.
     fn check_answer(&self, patience: Duration) -> anyhow::Result<()> {
         let socket = self.paths().api_socket();
-        let ask = || {
-            let mut stream = UnixStream::connect(&socket)?;
-            stream.set_write_timeout(Some(patience))?;
-            stream.set_read_timeout(Some(patience))?;
-            stream.write_all(b"GET /v1/version HTTP/1.1\r\nhost: berth\r\n\r\n")?;
-            stream.read_exact(&mut [0])
-        };
-        match ask() {
+        match UnixStream::connect(&socket).and_then(|stream| ask(stream, patience)) {
             Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
                 bail!("nothing came from {} in {patience:?}", socket.display())
             }

@@ -51,41 +51,113 @@ impl Launchd {
         }
     }
 
-    fn job(&self, vm: VmId, proxy: &Path) -> Result<String, HostError> {
-        let text = |path: &Path| {
+    fn bootstrap(
+        &self,
+        vm: Option<VmId>,
+        program: &Path,
+        bundle: Option<&Path>,
+    ) -> Result<(), HostError> {
+        fn text(path: &Path) -> Result<String, HostError> {
             path.to_str()
                 .map(escape)
                 .ok_or_else(|| HostError::Invalid("launchd requires a UTF-8 path".into()))
+        }
+        let (label, file, args, keep_alive) = match vm {
+            Some(vm) => (
+                self.label(vm),
+                self.paths.vm_state(&vm).join("runner.plist"),
+                format!("<string>vz</string><string>{vm}</string>"),
+                "RunAtLoad",
+            ),
+            None => (
+                self.prefix.clone(),
+                self.paths.state().join("node.plist"),
+                "<string>--backend</string><string>vz</string>".to_owned(),
+                "KeepAlive",
+            ),
         };
-        let label = self.label(vm);
-        let proxy = text(proxy)?;
-        let log = text(&self.paths.vm_state(&vm).join("runner.log"))?;
-        let env: String = self
+        let program = text(program)?;
+        let log = text(&file.with_extension("log"))?;
+        let mut env: String = self
             .paths
             .environment()
             .iter()
             .map(|(name, value)| format!("<key>{name}</key><string>{}</string>", escape(value)))
             .collect();
-        Ok(format!(
+        if let Some(bundle) = bundle {
+            env.push_str(&format!(
+                "<key>BERTH_BUNDLE</key><string>{}</string>",
+                text(bundle)?
+            ));
+        }
+        let job = format!(
             r#"<plist version="1.0"><dict>
 <key>Label</key><string>{label}</string>
 <key>LimitLoadToSessionType</key><string>Background</string>
-<key>ProgramArguments</key><array><string>{proxy}</string><string>vz</string><string>{vm}</string></array>
+<key>ProgramArguments</key><array><string>{program}</string>{args}</array>
 <key>EnvironmentVariables</key><dict>{env}</dict>
 <key>StandardErrorPath</key><string>{log}</string>
-<key>RunAtLoad</key><true/>
+<key>{keep_alive}</key><true/>
 </dict></plist>
 "#
-        ))
+        );
+        files::write_atomic(&file, job.as_bytes(), 0o600)?;
+        let output = Command::new("/bin/launchctl")
+            .args(["bootstrap", &self.domain])
+            .arg(&file)
+            .output()
+            .context("starting", file.display())?;
+        check(output)?;
+        Ok(())
+    }
+
+    fn node(&self) -> String {
+        format!("{}/{}", self.domain, self.prefix)
+    }
+
+    pub fn start_node(&self, daemon: &Path, bundle: &crate::Bundle) -> Result<bool, HostError> {
+        if self.node_state()?.is_some() {
+            return Ok(false);
+        }
+        bundle.vz()?.check()?;
+        self.bootstrap(None, daemon, Some(bundle.source()))?;
+        Ok(true)
+    }
+
+    pub fn stop_node(&self) -> Result<(), HostError> {
+        let output = call(&["bootout", &self.node()])?;
+        if !output.status.success() && self.node_state()?.is_some() {
+            check(output)?;
+        }
+        Ok(())
+    }
+
+    pub fn node_state(&self) -> Result<Option<ActiveState>, HostError> {
+        Self::query(&self.node())
+    }
+
+    pub fn node_pid(&self) -> Result<Option<i32>, HostError> {
+        let output = call(&["print", &self.node()])?;
+        if output.status.code() == Some(113) {
+            return Ok(None);
+        }
+        let output = check(output)?;
+        Ok(String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .find_map(|line| line.strip_prefix("\tpid = "))
+            .and_then(|pid| pid.parse().ok()))
+    }
+
+    fn query(target: &str) -> Result<Option<ActiveState>, HostError> {
+        let output = call(&["print", target])?;
+        if output.status.code() == Some(113) {
+            return Ok(None);
+        }
+        parse(&String::from_utf8_lossy(&check(output)?.stdout)).map(Some)
     }
 
     fn status(&self, vm: VmId) -> Result<Option<ActiveState>, HostError> {
-        let output = call(&["print", &self.target(vm)])?;
-        let state = if output.status.code() == Some(113) {
-            None
-        } else {
-            Some(parse(&String::from_utf8_lossy(&check(output)?.stdout))?)
-        };
+        let state = Self::query(&self.target(vm))?;
         // launchd can lose the proxy before VZ releases the disks.
         if state.is_none_or(ActiveState::is_down) && helper_alive(&self.paths.vm_state(&vm))? {
             return Ok(Some(ActiveState::Deactivating));
@@ -192,16 +264,9 @@ impl UnitManager for Launchd {
         let launch = current_launch(&self.paths, &vm)?
             .ok_or_else(|| HostError::Missing(format!("launch of VM {vm}")))?;
         let bundle = runtime(&self.paths, &launch)?;
-        let job = self.job(vm, &bundle.vz()?.vmm_proxy)?;
-        let file = self.paths.vm_state(&vm).join("runner.plist");
-        files::write_atomic(&file, job.as_bytes(), 0o600)?;
-        let output = Command::new("/bin/launchctl")
-            .args(["bootstrap", &self.domain])
-            .arg(file)
-            .output()
-            .context("starting", vm)?;
-        check(output)?;
-        Ok(())
+        let vz = bundle.vz()?;
+        vz.check()?;
+        self.bootstrap(Some(vm), &vz.vmm_proxy, None)
     }
 
     fn states(&self, pattern: &str) -> Result<Vec<RawUnit>, HostError> {

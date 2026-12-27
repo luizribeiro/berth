@@ -29,6 +29,9 @@ tokio = { workspace = true, features = [
 tracing.workspace = true
 zeroize.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+nix = { workspace = true, features = ["socket"] }
+
 [dev-dependencies]
 berth-caps.workspace = true
 proptest.workspace = true
