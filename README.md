@@ -426,6 +426,41 @@ berth fleet relay set main --url https://relay.example.org:8443 --node <node>
 While the relay is off, those who need it reach nobody, so a second one on another node is
 worth having. A fleet uses all that it knows.
 
+### Moving a stopped VM
+
+To move `web` to another Linux QEMU/KVM node in the fleet, stop it first. A dry run lists
+what would prevent the move, including checks on the destination when possible. It reserves
+nothing.
+
+```sh
+berth vm stop web
+berth vm move web --to attic --dry-run
+berth vm move web --to attic
+berth vm start web
+```
+
+The VM stays stopped through the move. It keeps its ID, project, owner, MAC addresses and
+disk serials. Check `berth vm show web` for forwarded ports. The host address and port
+number can change. The nodes copy the disks and UEFI variables over their authenticated
+connection and verify them before handing over the VM. They need no shared storage. Allow
+space on both nodes. The old node keeps its disks for seven days after confirmation. These
+are for safety during handover and do not serve as a backup.
+
+The VM must own its disks and have no pending changes. Temporary VMs, managed VMs, parents,
+children and VMs with delegated rights or bound grants cannot move. You need permission to
+configure and power the VM, create it in the same project on the other node, target that
+node and use the storage and networking the VM needs there. If the VM exposes services
+outside the host or uses nested virtualization, you also need those permissions there.
+
+If the copy breaks off, run the same move again. A partial copy starts over. A verified
+copy can be used as it is. Closing the terminal does not cancel the move. Before the old
+node gives up the VM, you can run `berth vm move web --to attic --cancel` to keep it there.
+If the destination has left the fleet, use its node ID in place of its name.
+
+Once the old node gives up the VM, it retries delivery on its own. The VM may briefly be
+absent from `berth vm list`. Bring both nodes back online and let them finish. Never force
+an unlock or start a VM from the old disks.
+
 ### When a machine is gone
 
 - After a reboot, a node that you run yourself is off until `berthd user up`. The VMs that ran
@@ -473,7 +508,7 @@ These do not exist yet: networks between VMs, so a VM reaches another one of the
 same machine only with `--reach all`, and through a port that is forwarded on an
 address of the machine's network, such as `--forward 192.0.2.10:8080:80`, where
 everybody in that network reaches it; guests without UEFI;
-automatic backups, and those of a VM that runs; snapshots and migration;
+automatic backups, and those of a VM that runs; snapshots and live migration;
 graphical consoles; passing devices through; backends other than QEMU; and the web
 UI.
 
