@@ -28,6 +28,10 @@ let
     ovmfCode = "/images/code";
     ovmfVars = "/images/vars";
   };
+  packages = {
+    berth-node-dist = pkgs.emptyDirectory;
+    berth-dist = pkgs.writeShellScriptBin "berth" "exit 1";
+  };
   evaluate =
     values:
     (lib.evalModules {
@@ -43,10 +47,7 @@ let
             };
           };
       modules = [
-        (import ./module.nix {
-          berth-node = pkgs.emptyDirectory;
-          berth = pkgs.writeShellScriptBin "berth" "exit 1";
-        })
+        (import ./module.nix packages)
         {
           options = {
             environment.systemPackages = lib.mkOption {
@@ -103,6 +104,9 @@ assert lib.all valid [
   reversed
 ];
 assert valid declared;
+assert lib.head (args declared) == "${packages.berth-node-dist}/bin/berthd";
+assert lib.head apply == "${packages.berth-dist}/bin/berth";
+assert declared.environment.systemPackages == [ packages.berth-dist ];
 assert builtins.elem "--prune" (converge direct).ProgramArguments;
 assert (converge direct).Umask == 63 && (agent direct).serviceConfig.Umask == 63;
 assert

@@ -1,15 +1,47 @@
-{ pkgs, programs }:
-pkgs.runCommand "berth-no-foreign-hosts" { inherit programs; } ''
-  # Wrapped programs are hidden files.
-  find $programs -type f -path '*/bin/*' > files
-  for name in berth berthd berth-relay; do
-    grep -qE "/bin/\.?$name(-wrapped)?$" files || { echo "$name is not here to be checked"; exit 1; }
+{
+  pkgs,
+  client,
+  node,
+}:
+let
+  names = [
+    "berth"
+    "berthd"
+    "berth-archive"
+  ]
+  ++ (
+    if pkgs.stdenv.hostPlatform.isDarwin then
+      [
+        "berth-vmm-proxy"
+        "berth-vz"
+      ]
+    else
+      [
+        "berth-launch"
+        "berth-privd"
+        "berth-relay"
+        "berth-vmctl"
+      ]
+  );
+in
+assert client.version == node.version;
+pkgs.runCommand "berth-no-foreign-hosts" { inherit client node; } ''
+  # The Linux wrapper hides the daemon. The Darwin helper lives in its own output.
+  find -L "$client" "$node" -type f -path '*/bin/*' > files
+  for name in ${pkgs.lib.escapeShellArgs names}; do
+    grep -qE "/bin/$name$" files || { echo "$name is not here to be checked"; exit 1; }
   done
   # The relay's own page links to https://iroh.computer/, which nothing ever opens.
-  if xargs grep --text --only-matching --with-filename --extended-regexp \
-    '[a-z0-9.-]*(iroh\.link|iroh\.network|n0\.computer|pkarr\.org)[a-z0-9./-]*' < files; then
-    echo "a public relay, DNS server or pkarr server is in the programs above" >&2
+  mapfile -t programs < files
+  code=0
+  LC_ALL=C grep --text --only-matching --with-filename --extended-regexp \
+    -e '[a-z0-9.-]*(iroh\.link|iroh\.network|n0\.computer|pkarr\.org)[a-z0-9./-]*' \
+    -e 'BERTH_(FAILPOINTS|CLOCK_OFFSET_MS|TEST_ARM64)' \
+    "''${programs[@]}" || code=$?
+  if [ "$code" -ne 1 ]; then
+    echo "could not exclude public infrastructure and test-only controls from the programs" >&2
     exit 1
   fi
-  touch $out
+  # A root for the result must keep exactly the scanned binaries until the host probe finishes.
+  printf '%s %s %s\n' "$client" "$node" "${node.version}" > "$out"
 ''

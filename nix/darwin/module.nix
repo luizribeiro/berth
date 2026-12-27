@@ -1,4 +1,4 @@
-{ berth-node, berth }:
+{ berth-node-dist, berth-dist }:
 {
   config,
   lib,
@@ -106,8 +106,8 @@ in
     ];
 
     services.berth = {
-      package = lib.mkDefault berth-node;
-      clientPackage = lib.mkDefault berth;
+      package = lib.mkDefault berth-node-dist;
+      clientPackage = lib.mkDefault berth-dist;
       bundle = lib.mkDefault bundle;
       node.manifest = toString manifestFile;
     };

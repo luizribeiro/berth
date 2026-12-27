@@ -66,7 +66,15 @@ wasm:
 
 # Build the packages for people to install and check them. This is slow, so `check` leaves it out.
 dist-check:
-    {{ build_slot }} {{ nix }} build --no-link --print-build-logs .#distChecks.no-foreign-hosts
+    #!/usr/bin/env bash
+    set -euo pipefail
+    work=$(mktemp -d)
+    trap 'rm -f "$work/checked"; rmdir "$work"' EXIT
+    {{ build_slot }} {{ nix }} build --out-link "$work/checked" --print-build-logs .#distChecks.no-foreign-hosts
+    if [[ $(uname -s) == Darwin ]]; then
+        read -r client node version < "$work/checked"
+        scripts/check-macos-dist "$client" "$node" "$version"
+    fi
 
 # Regenerate the files that come from the API's types.
 schema:
