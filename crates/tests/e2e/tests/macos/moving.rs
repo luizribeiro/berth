@@ -160,20 +160,31 @@ fn interrupt(fleet: &Fleet<'_>, source: &Peer, target: &Peer, uid: &str, args: &
     let guard = owned_file(&target.directory(uid).join("lock"), false);
     guard.try_lock().unwrap();
     let mut cmd = fleet.home.command(bin("berth"));
-    cmd.args(["-o", "json", "--timeout", "10s"])
+    // The client must outlive the 35-second staging wait, even on a busy host.
+    cmd.args(["-o", "json", "--timeout", "45s"])
         .args(fleet.prefix())
         .args(args);
     let operation = thread::scope(|scope| {
         let client = scope.spawn(move || run(&mut cmd, None));
-        wait_for(|| {
-            assert!(!client.is_finished(), "the move exited before staging EFI");
+        let staged = wait_for(|| {
+            if client.is_finished() {
+                return Some(false);
+            }
             let fenced = source.directory(uid).join("move").is_file();
             (fenced
                 && staging(&volumes)
                     .iter()
                     .any(|path| owned_file(path, false).metadata().unwrap().len() == expected))
-            .then_some(())
+            .then_some(true)
         });
+        if !staged {
+            let out = client.join().unwrap();
+            panic!(
+                "the move exited before staging EFI ({}): {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
         let operation = source.fenced(uid);
         target.lab.kill_node();
         assert!(
