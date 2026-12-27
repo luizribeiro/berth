@@ -2,6 +2,8 @@ use std::{
     fs::File,
     path::{Path, PathBuf},
     process::{Command, Output},
+    thread,
+    time::{Duration, Instant},
 };
 
 use berth_privd_proto::{ActiveState, ArchiveKind, BundleProgram, HostMode};
@@ -189,7 +191,7 @@ impl Launchd {
             return Ok(false);
         }
         if let Err(error) = retain().and_then(|()| self.bootstrap(&file, &job)) {
-            let _ = release_unloaded_programs(&self.paths, self.node_state());
+            let _ = release_unloaded_programs(&self.paths, Duration::ZERO, || self.node_state());
             return Err(error);
         }
         Ok(true)
@@ -198,7 +200,13 @@ impl Launchd {
     pub fn stop_node(&self) -> Result<(), HostError> {
         let _lock = self.lock_node()?;
         let output = call(&["bootout", &self.node()])?;
-        if release_unloaded_programs(&self.paths, self.node_state())? {
+        // Successful bootout can precede launchd unregistering the job.
+        let wait = if output.status.success() {
+            Duration::from_secs(5)
+        } else {
+            Duration::ZERO
+        };
+        if release_unloaded_programs(&self.paths, wait, || self.node_state())? {
             return Ok(());
         }
         check(output)?;
@@ -269,9 +277,18 @@ impl Launchd {
 
 fn release_unloaded_programs(
     paths: &Paths,
-    registration: Result<Option<ActiveState>, HostError>,
+    wait: Duration,
+    mut registration: impl FnMut() -> Result<Option<ActiveState>, HostError>,
 ) -> Result<bool, HostError> {
-    if registration?.is_some() {
+    const POLL: Duration = Duration::from_millis(25);
+    let deadline = Instant::now() + wait;
+    while registration()?.is_some() {
+        if deadline.saturating_duration_since(Instant::now()) <= POLL {
+            return Ok(false);
+        }
+        thread::sleep(POLL);
+    }
+    if !wait.is_zero() && Instant::now() >= deadline {
         return Ok(false);
     }
     forget_programs(paths)?;
@@ -330,7 +347,7 @@ fn parse(text: &str) -> Result<ActiveState, HostError> {
             Some("0") => Ok(ActiveState::Inactive),
             _ => Ok(ActiveState::Failed),
         },
-        Some("terminating" | "exiting") => Ok(ActiveState::Deactivating),
+        Some("terminating" | "exiting" | "SIGTERMed") => Ok(ActiveState::Deactivating),
         Some("spawn scheduled" | "xpcproxy" | "spawned" | "waiting" | "starting") => {
             Ok(ActiveState::Activating)
         }
@@ -452,15 +469,35 @@ mod tests {
             std::os::unix::fs::symlink("/nix/store/test-output", root).unwrap();
         }
 
-        let uncertain = Err(HostError::Invalid("launchd status unavailable".into()));
-        assert!(release_unloaded_programs(&paths, uncertain).is_err());
-        assert!(!release_unloaded_programs(&paths, Ok(Some(ActiveState::Inactive))).unwrap());
+        let uncertain = || parse("\tstate = unexpected").map(Some);
+        assert!(release_unloaded_programs(&paths, Duration::from_secs(5), uncertain).is_err());
+        let late = || {
+            thread::sleep(Duration::from_millis(2));
+            Ok(None)
+        };
+        assert!(!release_unloaded_programs(&paths, Duration::from_millis(1), late).unwrap());
+        assert!(
+            !release_unloaded_programs(&paths, Duration::ZERO, || {
+                Ok(Some(ActiveState::Inactive))
+            })
+            .unwrap()
+        );
         assert!(roots.iter().all(|root| root.read_link().is_ok()));
 
-        assert!(release_unloaded_programs(&paths, Ok(None)).unwrap());
+        let stopping = parse("\tstate = SIGTERMed").unwrap();
+        assert_eq!(stopping, ActiveState::Deactivating);
+        let mut reports = [Some(stopping), Some(ActiveState::Inactive), None].into_iter();
+        assert!(
+            release_unloaded_programs(&paths, Duration::from_secs(5), || {
+                assert!(roots.iter().all(|root| root.read_link().is_ok()));
+                Ok(reports.next().unwrap())
+            })
+            .unwrap()
+        );
+        assert_eq!(reports.len(), 0);
         assert!(roots.iter().all(|root| root.read_link().is_err()));
         assert!(vm_root.read_link().is_ok());
-        assert!(release_unloaded_programs(&paths, Ok(None)).unwrap());
+        assert!(release_unloaded_programs(&paths, Duration::ZERO, || Ok(None)).unwrap());
     }
 
     #[test]
