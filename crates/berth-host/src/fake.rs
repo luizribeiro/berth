@@ -43,6 +43,7 @@ struct State {
     deaf: BTreeSet<VmId>,
     archiver: Option<Arc<dyn Archiver>>,
     archives: BTreeMap<VmId, ArchiveKind>,
+    archive_tasks: BTreeMap<VmId, Arc<tokio::sync::Mutex<()>>>,
 }
 
 /// Plays berth-archive.
@@ -224,7 +225,12 @@ impl HostEffects for FakeEffects {
             return Ok(HostReply::Done);
         }
         if let HostRequest::Core(CoreRequest::Archive { vm, job }) = &request {
+            // Systemd waits for the previous helper to stop. The fake helper can still
+            // have buffered writes after the sender closed an interrupted transfer.
+            let task = self.state().archive_tasks.entry(*vm).or_default().clone();
+            let _idle = task.lock().await;
             self.state().archives.insert(*vm, job.kind);
+            return self.local.call(request).await;
         }
         let HostRequest::Core(CoreRequest::Unit { vm, verb }) = request else {
             let mut reply = self.local.call(request).await?;
@@ -252,18 +258,21 @@ impl HostEffects for FakeEffects {
     }
 
     async fn connect_archive(&self, vm: VmId) -> io::Result<UnixStream> {
-        let (archiver, kind) = {
+        let (archiver, kind, task) = {
             let state = self.state();
             let kind = state.archives.get(&vm).copied();
-            (state.archiver.clone(), kind)
+            let task = state.archive_tasks.get(&vm).cloned();
+            (state.archiver.clone(), kind, task)
         };
-        let (Some(archiver), Some(kind)) = (archiver, kind) else {
+        let (Some(archiver), Some(kind), Some(task)) = (archiver, kind, task) else {
             return Err(io::ErrorKind::ConnectionRefused.into());
         };
         let (client, server) = std::os::unix::net::UnixStream::pair()?;
         client.set_nonblocking(true)?;
         let (paths, units) = (self.paths().clone(), self.executor().units().clone());
+        let guard = task.lock_owned().await;
         std::thread::spawn(move || {
+            let _running = guard;
             archiver.serve(&paths, vm, kind, server);
             let unit = match kind {
                 ArchiveKind::Read => UnitKind::Backup,

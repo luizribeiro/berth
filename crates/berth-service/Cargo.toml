@@ -14,6 +14,7 @@ berth-auth.workspace = true
 berth-backup-core.workspace = true
 berth-fleet-core.workspace = true
 berth-host.workspace = true
+berth-privd-proto.workspace = true
 berth-spec.workspace = true
 berth-store.workspace = true
 berth-transport.workspace = true
@@ -23,11 +24,13 @@ bytes.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util", "sync"] }
+tokio = { workspace = true, features = ["io-util", "net", "sync"] }
 toml.workspace = true
 
 [dev-dependencies]
+berth-archive = { workspace = true, features = ["testing"] }
 berth-forms.workspace = true
+berth-hostfx.workspace = true
 berth-spec = { workspace = true, features = ["testing"] }
 proptest.workspace = true
 tempfile.workspace = true
