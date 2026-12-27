@@ -13,20 +13,26 @@ use super::*;
 #[tokio::test]
 #[ignore = "requires BERTH_BUNDLE with the macos/initrd test guest and a signed VZ helper"]
 async fn a_vz_guest_keeps_its_disk_and_machine_across_runs() {
-    exercise_guest(None, false).await;
+    exercise_guest(Guest::Direct).await;
 }
 
 #[tokio::test]
 #[ignore = "requires BERTH_BUNDLE with a signed VZ helper and BERTH_EFI_DISK from macos/efi-disk"]
 async fn a_vz_efi_guest_keeps_its_variables_and_raw_disks_across_runs() {
     let image = std::env::var_os("BERTH_EFI_DISK").unwrap();
-    exercise_guest(Some(image.into()), false).await;
+    exercise_guest(Guest::Efi(image.into())).await;
 }
 
 #[tokio::test]
 #[ignore = "requires BERTH_BUNDLE with macos/initrd, the ARM64 guest agent and matching vsock modules"]
 async fn a_vz_agent_reports_and_executes_without_a_nic() {
-    exercise_guest(None, true).await;
+    exercise_guest(Guest::Agent).await;
+}
+
+#[tokio::test]
+#[ignore = "requires BERTH_BUNDLE with the macos/initrd test guest and a signed VZ helper"]
+async fn a_vz_guest_reads_the_seed_after_its_raw_disk() {
+    exercise_guest(Guest::Seed).await;
 }
 
 async fn verify_agent(client: &CtlClient, events: &mut CtlEvents) {
@@ -79,9 +85,35 @@ async fn verify_agent(client: &CtlClient, events: &mut CtlEvents) {
     }
 }
 
-async fn exercise_guest(efi: Option<PathBuf>, agent: bool) {
+enum Guest {
+    Direct,
+    Efi(PathBuf),
+    Agent,
+    Seed,
+}
+
+async fn exercise_guest(guest: Guest) {
+    let agent = matches!(guest, Guest::Agent);
+    let seed = matches!(guest, Guest::Seed);
+    let efi = matches!(guest, Guest::Efi(_));
     let root = tempfile::tempdir_in("/tmp").unwrap();
     let bundle = Bundle::load(Path::new(&std::env::var_os("BERTH_BUNDLE").unwrap())).unwrap();
+    let probe = tokio::process::Command::new(&bundle.vz().unwrap().vz)
+        .arg("probe")
+        .kill_on_drop(true)
+        .output()
+        .await
+        .unwrap();
+    assert!(probe.status.success(), "{probe:?}");
+    let facts =
+        berth_backend_vz::VzLower::interpret(&props::host(Arch::Aarch64), &probe.stdout).unwrap();
+    if agent {
+        let caps = berth_backend_vz::VzLower::declared(&facts).effective();
+        assert!(
+            caps.contains(&berth_caps::Cap::VsockChannel),
+            "VZ helper lacks vsock"
+        );
+    }
     let runtime = bundle.id();
     let env = BTreeMap::from([
         ("HOME".to_owned(), "/home/me".to_owned()),
@@ -94,12 +126,14 @@ async fn exercise_guest(efi: Option<PathBuf>, agent: bool) {
     let host = Arc::new(Host(paths.clone()));
     let executor = Executor::new(paths.clone(), bundle, MemoryUnits::default());
     let mut spec = props::example(Arch::Aarch64);
-    if efi.is_none() {
+    if !efi {
         spec.firmware = serde_json::from_str(r#""linux""#).unwrap();
         spec.disks.truncate(1);
     }
     spec.memory = MiB(512);
-    spec.seed = None;
+    if !seed {
+        spec.seed = None;
+    }
     spec.has.clear();
     spec.nics.clear();
     let vm = spec.vm;
@@ -132,7 +166,22 @@ async fn exercise_guest(efi: Option<PathBuf>, agent: bool) {
             )
             .unwrap();
     }
-    let data = if let Some(esp) = &efi {
+    if let Some(id) = spec.seed {
+        let mut iso = b"seed-proof\n".to_vec();
+        iso.resize(2048, 0);
+        executor
+            .handle(
+                VolumeOp::WriteSeed {
+                    id,
+                    vm,
+                    pool: pool.clone(),
+                    iso,
+                }
+                .into(),
+            )
+            .unwrap();
+    }
+    let data = if let Guest::Efi(esp) = &guest {
         spec.disks[0].read_only = true;
         let mut src = File::open(esp).unwrap();
         let boot = paths.volume(&pool, &spec.disks[0].volume);
@@ -154,14 +203,6 @@ async fn exercise_guest(efi: Option<PathBuf>, agent: bool) {
     } else {
         "/dev/vda"
     };
-    let facts = berth_backend_vz::VzLower::interpret(
-        &props::host(Arch::Aarch64),
-        &serde_json::to_vec(&serde_json::json!({
-            "minMemoryMiB":4,"maxVcpus":8,"maxMemoryMiB":8192,"minVcpus":1,"efi":true,"vsock":agent
-        }))
-        .unwrap(),
-    )
-    .unwrap();
     let plan = berth_backend_vz::VzLower::lower(&LowerInput {
         spec: &spec,
         facts: &facts,
@@ -211,7 +252,17 @@ async fn exercise_guest(efi: Option<PathBuf>, agent: bool) {
             };
             until("BERTH READY arch=aarch64 serial=ONE").await;
             let mut stream = lines.into_inner().into_inner();
-            if efi.is_some() {
+            if seed {
+                stream
+                    .write_all(
+                        b"test $(cat /sys/block/vdb/ro) = 1 && \
+                    test $(cat /sys/block/vdb/serial) = berth-seed && \
+                    dd if=/dev/vdb bs=11 count=1 2>/dev/null\n",
+                    )
+                    .await
+                    .unwrap();
+            }
+            if efi {
                 stream
                     .write_all(
                         b"test $(cat /sys/block/vda/ro) = 1 && \
@@ -244,14 +295,17 @@ async fn exercise_guest(efi: Option<PathBuf>, agent: bool) {
                 .unwrap();
             let mut lines = BufReader::new(stream).lines();
             let mut variables = false;
+            let mut read_seed = false;
             loop {
                 let line = lines.next_line().await.unwrap().unwrap();
                 variables |= line.contains("EFI-saved");
+                read_seed |= line.contains("seed-proof");
                 if line.contains("berth-proof") {
                     break;
                 }
             }
-            assert_eq!(variables, efi.is_some());
+            assert_eq!(variables, efi);
+            assert_eq!(read_seed, seed);
             assert_eq!(
                 client
                     .command(VmmCommand::Stop(StopMode::Acpi), COMMAND)
@@ -277,7 +331,7 @@ async fn exercise_guest(efi: Option<PathBuf>, agent: bool) {
     assert_ne!(first, second);
     assert!(!machine.is_empty());
     assert_eq!(machine, again);
-    if efi.is_some() {
+    if efi {
         let store = paths.volume(&pool, &spec.nvram);
         std::fs::write(&store, b"damaged").unwrap();
         let error = crate::vz::run(paths.clone(), vm).await.unwrap_err();

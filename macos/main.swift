@@ -16,6 +16,7 @@ private typealias Config = VZVirtualMachineConfiguration
 private struct Limits: Encodable {
     let efi = true
     let vsock = true
+    let seed = true
     let minVcpus = Config.minimumAllowedCPUCount
     let maxVcpus = Config.maximumAllowedCPUCount
     let minMemoryMiB = Config.minimumAllowedMemorySize / mib

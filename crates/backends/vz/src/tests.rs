@@ -29,6 +29,53 @@ fn guest() -> ResolvedVmSpec {
 }
 
 #[test]
+fn a_seed_is_the_last_read_only_device_and_is_pinned_to_its_volume() {
+    let mut facts = facts();
+    facts.native.seed = true;
+    facts.native.efi = true;
+    let mut spec = guest();
+    spec.seed = props::example(Arch::Aarch64).seed;
+    for firmware in [FirmwareKind::Linux, FirmwareKind::Uefi] {
+        spec.firmware = firmware;
+        let plan = props::audit::<VzLower>(&LowerInput {
+            spec: &spec,
+            facts: &facts,
+        })
+        .unwrap()
+        .unwrap();
+        let args = plan.native.args();
+        assert_eq!(
+            args[args.len() - 4..],
+            [
+                Arg::Lit("--disk".into()),
+                Arg::Lit(SEED_SERIAL.into()),
+                Arg::Lit("ro".into()),
+                Arg::Fd(slot_name("seed"))
+            ]
+        );
+        let mut resources = plan.resources;
+        plan.native.validate_resources(&resources).unwrap();
+        let seed = resources.pop().unwrap();
+        assert!(plan.native.validate_resources(&resources).is_err());
+        resources.push(LaunchResource {
+            kind: LaunchResourceKind::Seed { volume: spec.nvram },
+            ..seed
+        });
+        assert!(plan.native.validate_resources(&resources).is_err());
+    }
+    spec.identity
+        .disk_serials
+        .insert(spec.disks[0].slot.clone(), SEED_SERIAL.into());
+    assert!(
+        VzLower::lower(&LowerInput {
+            spec: &spec,
+            facts: &facts
+        })
+        .is_err()
+    );
+}
+
+#[test]
 fn only_usable_guest_transports_are_offered_and_rendered() {
     let mut facts = facts();
     let mut spec = guest();

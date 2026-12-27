@@ -108,7 +108,8 @@ fn volume_path(paths: &Paths, vm: VmId, resource: &LaunchResourceKind) -> anyhow
             ..
         } => (volume, Purpose::Disk, "disk"),
         LaunchResourceKind::Nvram { volume } => (volume, Purpose::Nvram, "EFI variable store"),
-        _ => bail!("VZ requires raw disk volumes or an EFI variable store"),
+        LaunchResourceKind::Seed { volume } => (volume, Purpose::Seed, "cloud-init seed"),
+        _ => bail!("VZ requires a raw disk, EFI variable store or cloud-init seed"),
     };
     let Some((path, Some(record))) = find_volume(paths, volume)? else {
         bail!("missing {label} volume {volume}");
@@ -182,10 +183,11 @@ fn command(paths: &Paths, launch: &RenderedLaunch, plan: &VzPlan) -> anyhow::Res
     command
         .args(["run", "--parent-pid"])
         .arg(std::process::id().to_string());
+    let caps = plan.caps();
     identity(
         &mut command,
         &paths.vm_state(&launch.vm),
-        plan.is_efi() || plan.caps().contains(&Cap::VsockChannel),
+        plan.is_efi() || caps.contains(&Cap::VsockChannel) || caps.contains(&Cap::CloudInit),
     )?;
     if !plan.is_efi() {
         let (kernel, initrd) = vz.direct_boot()?;
@@ -575,7 +577,7 @@ mod tests {
     }
 
     #[test]
-    fn efi_reuses_only_the_pinned_store_and_exposes_disks_in_order() {
+    fn efi_reuses_only_the_pinned_store_and_exposes_disks_before_the_seed() {
         let root = tempfile::tempdir_in("/tmp").unwrap();
         let env = BTreeMap::from([
             ("HOME".to_owned(), "/home/me".to_owned()),
@@ -595,7 +597,7 @@ mod tests {
         fs::create_dir_all(paths.runtimes()).unwrap();
         fs::write(paths.runtime_file(&bundle.id()), bundle.text()).unwrap();
         let mut spec = props::example(Arch::Aarch64);
-        spec.seed = None;
+        let seed = spec.seed.unwrap();
         spec.has.clear();
         spec.nics.clear();
         for disk in &mut spec.disks {
@@ -604,9 +606,26 @@ mod tests {
         }
         spec.disks[0].read_only = true;
         spec.disks.swap(0, 1);
-        let facts = VzLower::interpret(
+        let legacy = VzLower::interpret(
             &props::host(Arch::Aarch64),
             br#"{"minMemoryMiB":4,"maxVcpus":8,"maxMemoryMiB":8192,"minVcpus":1,"efi":true}"#,
+        )
+        .unwrap();
+        assert!(
+            !VzLower::declared(&legacy)
+                .effective()
+                .contains(&Cap::CloudInit)
+        );
+        assert!(
+            VzLower::lower(&LowerInput {
+                spec: &spec,
+                facts: &legacy
+            })
+            .is_err()
+        );
+        let facts = VzLower::interpret(
+            &props::host(Arch::Aarch64),
+            br#"{"minMemoryMiB":4,"maxVcpus":8,"maxMemoryMiB":8192,"minVcpus":1,"efi":true,"seed":true}"#,
         )
         .unwrap();
         let plan = VzLower::lower(&LowerInput {
@@ -635,6 +654,12 @@ mod tests {
         volume(spec.nvram, "nvram", VmId::new(UnixMillis(1), [3; 10]));
         assert!(build(&launch).is_err());
         let store = volume(spec.nvram, "nvram", spec.vm);
+        assert!(build(&launch).is_err());
+        volume(seed, "disk", spec.vm);
+        assert!(build(&launch).is_err());
+        volume(seed, "seed", VmId::new(UnixMillis(1), [3; 10]));
+        assert!(build(&launch).is_err());
+        let seed = volume(seed, "seed", spec.vm);
         let command = build(&launch).unwrap();
         let args: Vec<_> = command
             .as_std()
@@ -654,7 +679,11 @@ mod tests {
             "--disk",
             "TWO",
             "rw",
-            second.to_str().unwrap()
+            second.to_str().unwrap(),
+            "--disk",
+            "berth-seed",
+            "ro",
+            seed.to_str().unwrap()
         ]));
         launch.resources.swap(1, 2);
         assert!(build(&launch).is_err());
