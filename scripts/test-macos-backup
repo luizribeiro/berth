@@ -88,13 +88,17 @@ def test(root, image, backend, missing):
         require(uid == str(UUID(uid)), uid)
         return uid
 
-    def check(uid, phase="stopped"):
+    def check(uid, phase="stopped", starting=False):
         machine = cli("vm", "show", uid)
         status = machine["status"]
         require(machine["metadata"]["id"] == uid and status["abi"]["backend"] == backend
                 and machine["spec"]["runStrategy"] == "manual" and not machine["spec"].get("nics")
-                and status["phase"] == phase and not status.get("lock") and not status.get("nics")
+                and not status.get("lock") and not status.get("nics")
                 and not status.get("pendingRestart"), status)
+        # The proxy can still be sending its first observation after launchd accepts the job.
+        if starting and status["phase"] in ("starting", "unknown") and status["desiredPower"] == "running":
+            return None
+        require(status["phase"] == phase, status)
         return status["disks"][0]["serial"], status["incarnation"], status["lastStop"]
 
     def storage_of(uid):
@@ -107,7 +111,7 @@ def test(root, image, backend, missing):
 
     def boot(uid, serial, restore):
         cli("vm", "start", uid)
-        observed, incarnation, _ = check(uid, "running")
+        observed, incarnation, _ = wait_for(lambda: check(uid, "running", starting=True))
         require(serial == observed and incarnation, "guest identity changed")
 
         def ready():
@@ -190,13 +194,19 @@ def test(root, image, backend, missing):
         cleanup(env)
         up(f"{other},{backend}")
         beside = [*restore, "--as", "copy", "--network", "none", "--agent", "off"]
-        refused("backup EFI format", *beside)
-        require(len(cli("vm", "list")["items"]) == 1, "mismatch created a VM")
-        unchanged()
-        cleanup(env)
-        up(order)
-        restored = cli("vm", *beside)
+        for choice in ([], ["--backend", other]):
+            refused("backup EFI format", *beside, *choice)
+            require(len(cli("vm", "list")["items"]) == 1, "mismatch created a VM")
+            unchanged()
+        restored = cli("vm", *beside, "--backend", backend)
         uid = restored["metadata"]["id"]
+        chosen = cli("vm", "show", uid)["spec"]["placement"]
+        require(chosen["require"]["backend"] == backend
+                and not chosen.get("prefer", {}).get("backend"), chosen)
+        node, = cli("node", "list")["items"]
+        require([o["backend"] for o in node["status"]["offers"]] == [other, backend],
+                "restore changed the node's backend order")
+        print(f"Restore pinned {backend} with {other} still first", flush=True)
         require(uid == str(UUID(uid)) and uid != source, "restore reused source ID")
         new_serial, active, last = check(uid)
         require(new_serial != serial and not active and not last, "restore reused source identity")
