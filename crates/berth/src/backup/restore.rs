@@ -4,12 +4,11 @@ use std::{io, io::Write as _, time::Duration};
 
 use anyhow::bail;
 use berth_age::Key;
-use berth_api::NoBody;
 use berth_api::{
-    Backup, BackupPath, BackupQuery, ListQuery, NoPath, NoQuery, ProjectQuery, RestoreBackup,
-    RestoreVm, Vm, VmPath, ops,
+    Backup, BackupPath, BackupQuery, NoQuery, ProjectQuery, RestoreBackup, RestoreVm, Vm, VmPath,
+    ops,
 };
-use berth_auth::{NodeRef, ScopePath};
+use berth_auth::NodeRef;
 use berth_client::Client;
 use berth_fleet_core::Roster;
 use berth_spec::{DiskSource, DiskSpec, NicSpec, PlacementTarget, VmPhase, VmSpec};
@@ -44,11 +43,6 @@ pub struct Restore {
     /// volumes.
     #[arg(long)]
     over: bool,
-    /// Give the new VM the addresses and serial numbers of the old one. Only when the node of the
-    /// old one is gone and was removed from the fleet. cloud-init runs as at the first boot all the
-    /// same.
-    #[arg(long, conflicts_with = "over")]
-    same_identity: bool,
     /// The newest backup from before this: a day, a time such as 2027-01-31T12:00:00Z, or 2d for two
     /// days ago. Without it the newest one of all.
     #[arg(long, value_name = "TIME", value_parser = moment)]
@@ -102,7 +96,7 @@ struct Changes {
 }
 
 pub async fn restore(app: &App, options: Restore) -> anyhow::Result<()> {
-    if options.new_name.is_none() && !options.over && !options.same_identity {
+    if options.new_name.is_none() && !options.over {
         return Err(usage(
             "say with --as what the new VM is called, or with --over that the disks of the VM itself \
              are replaced",
@@ -343,7 +337,7 @@ async fn beside(
         network,
         agent,
     } = options.changes;
-    let mut spec = spec_for(&old.spec, backup, options.same_identity, storage.as_ref());
+    let mut spec = spec_for(&old.spec, backup, storage.as_ref());
     spec.cpu.vcpus = cpus.or(spec.cpu.vcpus);
     spec.memory.mib = memory.or(spec.memory.mib);
     spec.agent.install = agent.map(Into::into).or(spec.agent.install);
@@ -362,16 +356,8 @@ async fn beside(
         labels: old.labels.clone(),
         spec,
         identity: old.identity.clone(),
-        same_identity: options.same_identity,
         access: opened.access(options.force)?,
     };
-    if options.same_identity {
-        output::warn(format!(
-            "make sure that the node {} is switched off or wiped: if it comes back with its VM, two \
-             machines have the same addresses and serial numbers",
-            backup.made_by
-        ));
-    }
     let path = BackupPath {
         node: NodeRef::Id(backup.node),
         backup: backup.id,
@@ -379,9 +365,6 @@ async fn beside(
     let name = body.name.clone();
     let created = client.call(&ops::BACKUP_RESTORE, path, NoQuery {}, body);
     let created = created.await?;
-    if options.same_identity {
-        say_rights(client, backup.vm).await;
-    }
     if options.no_wait {
         return vm::print(app, &created.vm);
     }
@@ -400,14 +383,8 @@ async fn beside(
 
 /// What the VM was, with disks for the content of the backup. It gets no rights over other VMs, and
 /// runs where the backup is.
-fn spec_for(old: &VmSpec, backup: &Backup, same_identity: bool, storage: Option<&Name>) -> VmSpec {
-    let mut spec = old.clone();
-    if !same_identity && old.has_old_system() {
-        // It has the settings of a machine before that one, such as the address of a network card.
-        // cloud-init makes new ones, but only if it finds its disk.
-        spec.cloud_init.get_or_insert_default();
-    }
-    spec.delegate = None;
+fn spec_for(old: &VmSpec, backup: &Backup, storage: Option<&Name>) -> VmSpec {
+    let mut spec = old.for_clone();
     spec.placement.target = PlacementTarget::Auto;
     let disk = |(name, bytes): (&Name, &u64)| {
         let before = old.disks.get(name).cloned();
@@ -421,30 +398,6 @@ fn spec_for(old: &VmSpec, backup: &Backup, same_identity: bool, storage: Option<
     };
     spec.disks = backup.disks.iter().map(disk).collect();
     spec
-}
-
-/// Rights name a VM by its id, and the new one has another. Whoever gave them has to give them again.
-async fn say_rights(client: &Client, vm: VmId) {
-    let query = ListQuery::default;
-    let acl = client
-        .call(&ops::ACL_LIST, NoPath {}, query(), NoBody)
-        .await;
-    let entries = acl.into_iter().flat_map(|list| list.items);
-    let entries = entries.filter(|entry| entry.spec.path == ScopePath::Vm(vm));
-    let entries = entries.map(|entry| format!("the access entry {}", entry.metadata.name));
-    let grants = client
-        .call(&ops::GRANT_LIST, NoPath {}, query(), NoBody)
-        .await;
-    let grants = grants.into_iter().flat_map(|list| list.items);
-    let grants = grants.filter(|grant| grant.spec.bind.contains(&VmRef::Id(vm)));
-    let grants = grants.map(|grant| format!("the grant {}", grant.metadata.name));
-    let all: Vec<_> = entries.chain(grants).collect();
-    if !all.is_empty() {
-        output::warn(format!(
-            "these name the old VM by its id, and do not count for the new one: {}",
-            output::joined(all)
-        ));
-    }
 }
 
 #[cfg(test)]
@@ -479,7 +432,7 @@ mod tests {
         }))
         .unwrap();
         let backup = a_backup(&[("data", (1 << 30) + 1), ("root", 20 << 30)]);
-        let spec = spec_for(&old, &backup, false, None);
+        let spec = spec_for(&old, &backup, None);
         assert_eq!(spec.delegate, None);
         assert_eq!(spec.placement.target, PlacementTarget::Auto);
         let disks: Vec<_> = (spec.disks.iter())
@@ -505,7 +458,7 @@ mod tests {
                 .all(|disk| disk.source == DiskSource::Blank)
         );
         let slow = "slow".parse().unwrap();
-        let spec = spec_for(&old, &backup, false, Some(&slow));
+        let spec = spec_for(&old, &backup, Some(&slow));
         assert!(spec.disks.values().all(|disk| disk.storage == slow));
     }
 
@@ -513,19 +466,15 @@ mod tests {
     #[test]
     fn a_system_from_a_volume_is_set_up_anew_in_another_machine() {
         let backup = a_backup(&[("root", 1 << 30)]);
-        let cloud_init = |source, same_identity| {
+        let cloud_init = |source| {
             let old = serde_json::json!({ "disks": { "root": { "source": source } } });
             let old = serde_json::from_value(old).unwrap();
-            spec_for(&old, &backup, same_identity, None).cloud_init
+            spec_for(&old, &backup, None).cloud_init
         };
         let volume = serde_json::json!({ "volume": "old" });
-        assert_eq!(
-            cloud_init(volume.clone(), false),
-            Some(CloudInitSpec::default())
-        );
-        assert_eq!(cloud_init(volume, true), None);
+        assert_eq!(cloud_init(volume), Some(CloudInitSpec::default()));
         // It may have been an installer that such data answers.
-        assert_eq!(cloud_init("blank".into(), false), None);
+        assert_eq!(cloud_init("blank".into()), None);
     }
 
     #[test]

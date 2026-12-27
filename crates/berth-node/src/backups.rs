@@ -6,10 +6,9 @@ use std::{
 };
 
 use berth_api::{
-    Backup, BackupAccess, BackupOrigin, BackupVm, Operation, Problem, ProblemCode, RestoreBackup,
-    StopReason, VmCreated,
+    BackupAccess, BackupVm, Operation, Problem, ProblemCode, RestoreBackup, StopReason, VmCreated,
 };
-use berth_auth::{OwnerChain, Permit, Privilege};
+use berth_auth::{OwnerChain, Permit, Privilege, ScopePath};
 use berth_backup_core::{BackedUpVm, stamp};
 use berth_ops::{Define, Errand, OwnVolume, Pause, VmOp};
 use berth_service::{
@@ -17,7 +16,7 @@ use berth_service::{
     projects::{hear_of_project, project_named},
     settings,
 };
-use berth_spec::{Asker, DiskSource, GuestIdentity, mint, mint_copy};
+use berth_spec::{Asker, DiskSource, GuestIdentity, mint_copy};
 use berth_store::{Expect, StoreError};
 use berth_types::{BackupId, Blake3, GiB, HowTaken, Millis, Name, VmId};
 
@@ -455,10 +454,12 @@ impl Node {
             labels,
             spec,
             identity,
-            same_identity,
             access,
         } = new;
         let vm = id.ok_or_else(|| internal("a restore reached the node without an id"))?;
+        if permit.target().own == ScopePath::Vm(vm) {
+            return Err(conflict("a VM restored from a backup needs its own id"));
+        }
         let principal = permit
             .principal()
             .ok_or_else(|| internal("nobody asks for this VM"))?;
@@ -499,10 +500,7 @@ impl Node {
 
         let here = settings::Here::now(&self.deps)?;
         let levels = here.levels(&project.name);
-        let mut completed = settings::complete_to_run(&spec, Asker::Person, &levels)?;
-        if !same_identity {
-            completed = completed.for_clone();
-        }
+        let completed = settings::complete_to_run(&spec, Asker::Person, &levels)?.for_clone();
         let sizes: BTreeMap<_, _> = (completed.spec.disks.iter())
             .map(|(name, disk)| (name, disk.size.filter(|_| disk.source == DiskSource::Blank)))
             .collect();
@@ -523,20 +521,12 @@ impl Node {
             return Err(Problem::new(ProblemCode::Invalid, detail));
         }
         let identity = GuestIdentity::from(identity);
-        if same_identity {
-            self.check_identity(&backup, &identity).await?;
-        }
         if let Err(refusal) = self.check_storage(&completed.spec).await? {
             return Err(Problem::new(ProblemCode::NoCapacity, refusal.reason));
         }
         let nothing = BTreeMap::new();
         let mut definition = self.define(completed, None, None, BTreeMap::new(), &nothing)?;
-        definition.identity = if same_identity {
-            let same = mint(Some(&identity), &definition.spec, &mut rand::rng());
-            same.back_in_time(&mut rand::rng())
-        } else {
-            mint_copy(&identity, &definition.spec, &mut rand::rng())
-        };
+        definition.identity = mint_copy(&identity, &definition.spec, &mut rand::rng());
         let over = self.over_limit(None, &definition, &levels).await?;
         if !over.is_empty() {
             return Err(Problem::unprocessable(over));
@@ -575,32 +565,5 @@ impl Node {
         }
         made?;
         self.created(vm).await
-    }
-
-    /// No two guests may be the same one.
-    async fn check_identity(
-        &self,
-        backup: &Backup,
-        identity: &GuestIdentity,
-    ) -> Result<(), Problem> {
-        let another = "restore it without the identity, which makes a new one";
-        if matches!(backup.origin, BackupOrigin::Member | BackupOrigin::Unknown) {
-            let detail = format!(
-                "the node {} that made the backup is still in the fleet, so the VM may run there with \
-                 the same identity",
-                backup.made_by
-            );
-            let hint = format!("{another}; or remove the node from the fleet if it is gone");
-            return Err(conflict(detail).with_hint(hint));
-        }
-        let rows = self.rows().await?.into_iter().map(|stored| stored.record);
-        let same = |row: &VmRow| {
-            row.id == backup.vm || row.definition.identity.smbios_uuid == identity.smbios_uuid
-        };
-        if let Some(row) = rows.into_iter().find(same) {
-            let detail = format!("the VM {} on this node has this identity", row.name);
-            return Err(conflict(detail).with_hint(another));
-        }
-        Ok(())
     }
 }

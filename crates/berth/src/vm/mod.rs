@@ -133,8 +133,8 @@ pub enum Command {
     /// It asks for the recovery key and uses it on this machine. The node gets only the key of this
     /// one series of backups, and uses that series for no further backup.
     ///
-    /// The new VM is not started. It has its own addresses and serial numbers, as a clone has, unless
-    /// you say --same-identity. Nobody gets rights by a restore, and the VM gets none over other VMs.
+    /// A new VM stays stopped and gets its own addresses and serial numbers. A restore grants no
+    /// rights to people or to the new VM.
     Restore(Box<backup::Restore>),
     /// Release the lock of an operation that is stuck.
     Unlock(Which),

@@ -167,6 +167,27 @@ async fn whoever_restores_over_a_vm_has_rights_on_both() {
     assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
 }
 
+#[tokio::test]
+async fn a_restore_rejects_a_request_to_reuse_the_guest_identity() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let op = ops::BACKUP_RESTORE.spec;
+    let call = world.call(op, &web);
+    let mut body: Value = serde_json::from_slice(call.body()).unwrap();
+    for value in [true, false] {
+        body["sameIdentity"] = json!(value);
+        let restore = request("POST", call.uri().path(), &body);
+        let answer = world.ask(Caller::Admin, op, restore).await;
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.body);
+        assert_eq!(code(&answer.body), Some(ProblemCode::Invalid));
+        assert!(
+            answer.body.to_string().contains("sameIdentity"),
+            "{}",
+            answer.body
+        );
+    }
+}
+
 /// What the client sends is not what the VM may have because it once had it.
 #[tokio::test]
 async fn a_restore_gives_a_vm_no_rights_of_its_own() {

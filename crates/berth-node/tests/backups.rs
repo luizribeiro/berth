@@ -202,7 +202,6 @@ async fn request(
         labels: definition.labels,
         spec,
         identity: definition.identity,
-        same_identity: false,
         access,
     };
     change(&mut restore);
@@ -372,8 +371,15 @@ fn a_restore_beside_makes_another_vm_with_the_same_disks() {
         let vm = a_vm(&world, &node).await;
         let backup = back_up(&node, vm).await;
         mark(&world, &node, vm, 50).await;
-        let created = restore_beside(&node, backup, "web-old", |_| {}).await;
+        let created = restore_beside(&node, backup, "web-old", |request| {
+            let nics = request.spec.nics.as_mut().unwrap();
+            let mac = *request.identity.macs.values().next().unwrap();
+            nics.get_mut(&name("lan")).unwrap().mac = Some(mac);
+        })
+        .await;
         let copy = restored(&node, created.unwrap()).await;
+        assert_ne!(id(&copy), vm);
+        assert_eq!(copy.spec.cloud_init.as_ref().unwrap().hostname, None);
         assert_eq!(copy.metadata.name, name("web-old"));
         assert_eq!(marks(&world, &node, id(&copy)).await, [1, 2]);
         // The original goes on, and nobody started another guest that is called the same.
@@ -382,7 +388,7 @@ fn a_restore_beside_makes_another_vm_with_the_same_disks() {
         assert_eq!(copy.status.desired_power, DesiredPower::Stopped);
         let [old, new] = [vm, id(&copy)].map(async |vm| node.definition(vm).await);
         let (old, new) = (old.await["identity"].take(), new.await["identity"].take());
-        for own in ["smbios_uuid", "vmgenid", "macs"] {
+        for own in ["smbios_uuid", "vmgenid", "macs", "disk_serials"] {
             assert!(!old[own].is_null());
             assert_ne!(old[own], new[own], "{own}");
         }
@@ -444,19 +450,18 @@ fn a_restored_guest_has_a_disk_for_cloud_init_if_it_had_one() {
     });
 }
 
-/// Two guests with one identity are one for everything that knows them by it.
 #[test]
-fn a_vm_gets_its_old_identity_only_once_the_other_is_gone() {
+fn a_restore_beside_refuses_the_original_vm_id() {
     let world = world();
     berthd(async {
         let node = world.boot().await;
         let vm = a_vm(&world, &node).await;
         let backup = back_up(&node, vm).await;
-        let same = |restore: &mut RestoreBackup| restore.same_identity = true;
-        let refused = restore_beside(&node, backup, "web-old", same).await;
+        let refused =
+            restore_beside(&node, backup, "web-old", |request| request.id = Some(vm)).await;
         let refused = refused.unwrap_err();
         assert_eq!(refused.code, ProblemCode::Conflict);
-        assert!(refused.detail.contains("still in the fleet"), "{refused:?}");
+        assert!(refused.detail.contains("its own id"), "{refused:?}");
         assert_eq!(node.vms.list(&node.admin()).await.unwrap().len(), 1);
     });
 }

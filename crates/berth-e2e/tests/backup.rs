@@ -333,16 +333,21 @@ async fn a_vm_comes_back_on_another_node_when_its_own_is_gone() {
     attic.kill_daemon().await.unwrap();
 
     keep_backups_in(&mut home, &store).await;
-    let same = ["vm", "restore", "web", "--same-identity", "--key", &sheet];
-    let refused = fails(&home, &same, 2).await;
+    let restore = ["vm", "restore", "web", "--as", "web", "--key", &sheet];
+    let refused = fails(&home, &restore, 2).await;
     assert!(refused.contains("--on"), "{refused}");
-    let same = [&same[..], &["--on", "home"]].concat();
-    let refused = fails(&home, &same, 1).await;
-    assert!(refused.contains("berth node remove"), "{refused}");
     ok(&home, &["node", "remove", "attic"]).await;
-    let back: Vm = read(&home, &same).await;
+    let restore = [&restore[..], &["--on", "home"]].concat();
+    let back: Vm = read(&home, &restore).await;
     assert_eq!(back.metadata.name, web.metadata.name);
-    assert_eq!(back.status.disks, web.status.disks);
+    assert_ne!(back.metadata.id, web.metadata.id);
+    assert_eq!(back.status.phase, VmPhase::Stopped);
+    assert_eq!(back.status.disks.len(), web.status.disks.len());
+    for (new, old) in back.status.disks.iter().zip(&web.status.disks) {
+        assert_eq!(new.name, old.name);
+        assert_eq!(new.size, old.size);
+        assert_ne!(new.serial, old.serial);
+    }
     ok(&home, &["vm", "start", "web"]).await;
     leaves_nothing(home).await;
 }

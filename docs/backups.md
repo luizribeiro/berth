@@ -113,18 +113,13 @@ The command asks for the recovery key, or reads it with `--key` from the file of
 stays on the machine where you type this. The node gets another one, which opens the backups that the
 VM had until then, and it uses that for no further backup.
 
-- `--as` makes a VM with a new identity, as a clone has. It is not started, because its system does
-  what it did then, such as sending mail. `--network none` gives you a look at it alone. cloud-init
+- `--as` makes a VM with a new ID, MAC addresses and disk serial numbers. It stays stopped because
+  its system may resume work such as sending mail. `--network none` lets you inspect it alone. cloud-init
   runs in it as at the first boot, so on most distributions the ssh server has new keys, and the
   user that you named with `--user` has no password.
 - `--over` requires a stopped VM with exactly the same disk names as the backup. If a disk has
   been added or removed, use `--as` to restore a separate VM. The current disks become project volumes named
   `db-root-before-…`, so nothing is lost if you have chosen the wrong day.
-- `--same-identity` gives the VM the addresses and serial numbers that it had, for a system whose
-  license or network depends on them. That works only when nothing else has them any more: the node
-  that had the VM is gone, and you have removed it with `berth node remove`. Do it once: whether a
-  restored VM has them already is checked only on the node where you restore. cloud-init runs as at
-  the first boot here too, because the VM has a new id.
 
 Nobody gets a right, a role or a place in a project by a restore. Who may do what with the VM is
 decided by the fleet as it is today. Restoring takes the right `backup.restore`, and beside that

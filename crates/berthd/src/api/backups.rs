@@ -7,11 +7,10 @@ use berth_api::{
     UnreachableNode, VmCreated, VmPath, ops,
 };
 use berth_auth::{NodeRef, PolicyKind, Privilege, Target};
-use berth_types::{BackupId, Name, NodeId, UnixMillis, VmId, VmRef};
+use berth_types::{BackupId, Name, NodeId, UnixMillis, VmId};
 
 use super::{
     call::{Also, Call, validated},
-    resolve::target_of,
     routes::Routes,
 };
 
@@ -26,10 +25,6 @@ pub fn add(routes: &mut Routes) {
     routes.add(&ops::BACKUP_KEY_GET, key);
     routes.add(&ops::BACKUP_KEY_PUT, put_key);
     routes.add(&ops::BACKUP_KEY_DELETE, delete_key);
-}
-
-fn conflict(detail: impl Into<String>) -> Problem {
-    Problem::new(ProblemCode::Conflict, detail)
 }
 
 impl Call {
@@ -201,38 +196,9 @@ async fn restore_beside(
     uses.push((Privilege::VmCreate, target.clone()));
     let permit = call.permit(&source, Also::uses(&uses)).await?;
     let late = &call.deps().late;
-    if restore.same_identity {
-        let vm = source_vm(&source)?;
-        match late.fleet()?.locate(&vm, &restore.project).await {
-            Err(problem) if problem.code == ProblemCode::NotFound => {}
-            Ok(record) => {
-                let record = call.record(&record)?;
-                let there = if call.has(Privilege::VmRead, &target_of(&record)) {
-                    format!("the VM {} still exists", record.name)
-                } else {
-                    "the VM still exists".to_owned()
-                };
-                let hint = "restore it without the identity, which makes a new one";
-                let detail = format!("{there}, and no two guests may have the same identity");
-                return Err(conflict(detail).with_hint(hint));
-            }
-            Err(problem) => {
-                let hint = "the VM may run on a node that does not answer; if that node is gone for \
-                            good, take it out of the fleet with `berth node remove`";
-                return Err(problem.with_hint(hint));
-            }
-        }
-    }
     let labels = restore.labels.clone();
     let created = late.vms()?.restore_beside(&permit, restore).await?;
     Ok(call.made(&target, created, labels, copy.spec))
-}
-
-fn source_vm(backup: &Target) -> Result<VmRef, Problem> {
-    match &backup.own {
-        berth_auth::ScopePath::Vm(vm) => Ok(VmRef::Id(*vm)),
-        _ => Err(conflict("nobody knows of which VM the backup is")),
-    }
 }
 
 async fn keys(call: Call, _: NoPath, _: ListQuery, _: NoBody) -> Result<List<BackupKey>, Problem> {

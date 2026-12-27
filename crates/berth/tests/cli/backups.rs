@@ -416,7 +416,8 @@ async fn a_vm_is_restored_beside_the_one_that_was_backed_up() {
     let body: RestoreBackup = serde_json::from_slice(&sent.body).unwrap();
     assert_eq!(body.name.as_str(), "db-old");
     assert_eq!(body.project.as_str(), "default");
-    assert!(!body.same_identity && !body.access.force);
+    assert!(!body.access.force);
+    assert!(sent.json().get("sameIdentity").is_none());
     // Rights over other VMs do not come back, and neither does the wish for a node.
     assert_eq!(body.spec.delegate, None);
     assert_eq!(body.spec.placement.target, PlacementTarget::Auto);
@@ -713,49 +714,12 @@ async fn a_vm_whose_node_is_gone_is_found_by_the_name_in_its_backup() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn rights_that_named_the_old_vm_are_said_and_not_given() {
-    let old = VmId::new(UnixMillis(1), [1; 10]);
-    let bench = Bench::new(|home, key| vec![Kept::new(1, home, key)]);
-    let mut entry: Value = serde_json::from_str(
-        &bench
-            .node
-            .ok(&["-o", "json", "access", "acl", "show", "ana-lab"])
-            .await,
-    )
-    .unwrap();
-    entry["spec"]["path"] = format!("/vms/{old}").into();
-    let (home, kept) = (
-        bench.home.clone(),
-        Kept::new(1, &bench.home, &bench.recovery),
-    );
-    let door = bench.door.secret();
-    let node = Node::start(move |seen| match seen.op.id {
-        "acl.list" => ok(&json!({ "items": [entry] })),
-        "backup.list" => ok(&json!({ "items": [kept.listed(&home)] })),
-        "backup.open" => ok(&kept.opened(&home, &Key::parse(&door).unwrap())),
-        "backup.restore" => status(
-            202,
-            &json!({ "vm": crate::replies::vm(), "operation": operation("succeeded") }),
-        ),
-        "roster.get" => home.answer(seen),
-        _ => everything(seen),
-    });
-    let args = [
-        "vm",
-        "restore",
-        "db",
-        "--same-identity",
-        "--key",
-        &bench.file,
-    ];
-    let said = String::from_utf8(node.berth(&args).await.stderr).unwrap();
-    assert!(said.contains("the access entry ana-lab"), "{said}");
-    assert!(said.contains("switched off or wiped"), "{said}");
-    let body = node.last("backup.restore").json();
-    assert_eq!(
-        (&body["name"], &body["sameIdentity"]),
-        (&json!("db"), &json!(true))
-    );
+async fn a_restore_refuses_to_copy_the_guest_identity_before_contacting_a_node() {
+    let node = Node::start(everything);
+    let args = ["vm", "restore", "db", "--as", "copy", "--same-identity"];
+    let said = node.fails(&args, 2).await;
+    assert!(said.contains("--same-identity"), "{said}");
+    assert!(node.seen().is_empty());
 }
 
 fn put(store: &Path, kept: &Kept) -> PathBuf {

@@ -145,12 +145,8 @@ pub struct RestoreBackup {
     pub labels: Labels,
     /// Its disks are those of the backup, and each says `blank` for its source.
     pub spec: VmSpec,
-    /// What the guest knew of its hardware.
+    /// Only the device positions carry over. The new VM gets fresh addresses and serial numbers.
     pub identity: SavedIdentity,
-    /// Let the guest have just that again. Only for a VM whose node is no longer in the fleet, because
-    /// no two guests may have it. Otherwise only its devices are where they were.
-    #[serde(default)]
-    pub same_identity: bool,
     pub access: BackupAccess,
 }
 
