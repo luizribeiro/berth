@@ -154,6 +154,23 @@ impl Node {
         mac_efi_bytes(&pin.backend).map(Some)
     }
 
+    fn mac_backup_disk(disk: &DiskRow, source: &DiskSource, applied_portable: bool) -> bool {
+        if disk.base.is_some()
+            || !matches!(disk.made, Made::ForTheVm | Made::CopiedFrom(_))
+            || disk
+                .size
+                .is_none_or(|size| size.0 == 0 || size.checked_bytes().is_none())
+        {
+            return false;
+        }
+        match source {
+            DiskSource::Blank => true,
+            // A portable move keeps the image reference after transferring the whole disk.
+            DiskSource::Image(_) => applied_portable,
+            DiskSource::Volume(_) => false,
+        }
+    }
+
     async fn check_mac_disks(&self, definition: &Definition) -> Result<(), Problem> {
         let spec = &definition.spec;
         if self.platform.arch != Arch::Aarch64
@@ -169,16 +186,13 @@ impl Node {
                 "disable autostart before using macOS backup or restore",
             ));
         }
+        let applied_portable = definition.applied && spec.portable_arm64();
         if definition.disks.is_empty()
             || definition.disks.len() != spec.disks.len()
             || definition.disks.iter().any(|(name, disk)| {
-                disk.base.is_some()
-                    || !matches!(disk.made, Made::ForTheVm | Made::CopiedFrom(_))
-                    || disk.size.is_none_or(|size| size.0 == 0)
-                    || !spec
-                        .disks
-                        .get(name)
-                        .is_some_and(|disk| disk.source == DiskSource::Blank)
+                spec.disks.get(name).is_none_or(|asked| {
+                    !Self::mac_backup_disk(disk, &asked.source, applied_portable)
+                })
             })
         {
             return Err(conflict(
@@ -723,6 +737,46 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mac_backup_needs_an_independent_disk_even_when_the_spec_names_an_image() {
+        use berth_spec::ImageRef;
+        use berth_types::{Sha256, UnixMillis, VolumeId};
+
+        use crate::records::Base;
+
+        let digest = Sha256::of(b"portable");
+        let image = DiskSource::Image(ImageRef::Digest(digest));
+        let volume = VolumeId::new(UnixMillis(1), [1; 10]);
+        let mut disk = DiskRow {
+            volume,
+            made: Made::ForTheVm,
+            size: Some(GiB(1)),
+            base: None,
+        };
+        assert!(Node::mac_backup_disk(&disk, &DiskSource::Blank, false));
+        assert!(!Node::mac_backup_disk(&disk, &image, false));
+        assert!(Node::mac_backup_disk(&disk, &image, true));
+        let attached = DiskSource::Volume("external".parse().unwrap());
+        assert!(!Node::mac_backup_disk(&disk, &attached, true));
+        disk.made = Made::CopiedFrom(VolumeId::new(UnixMillis(2), [2; 10]));
+        assert!(Node::mac_backup_disk(&disk, &image, true));
+        for made in [Made::Materialize(digest), Made::Attached] {
+            disk.made = made;
+            assert!(!Node::mac_backup_disk(&disk, &image, true));
+        }
+        disk.made = Made::ForTheVm;
+        disk.base = Some(Base {
+            digest,
+            format: None,
+        });
+        assert!(!Node::mac_backup_disk(&disk, &image, true));
+        disk.base = None;
+        for size in [None, Some(GiB(0)), Some(GiB(u64::MAX))] {
+            disk.size = size;
+            assert!(!Node::mac_backup_disk(&disk, &image, true));
+        }
+    }
 
     #[test]
     fn unsupported_backup_is_refused_before_choosing_storage() {
