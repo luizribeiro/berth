@@ -157,6 +157,9 @@ fleet on the same revision.
    recovery instructions and physical lab checklist. Keep the build private.
    Record any unsupported operations separately from tests awaiting hardware.
 
+Track the [hardening checks for untrusted guests](untrusted-guests.md) separately
+from the trusted-guest dogfood tests. Record results for each backend and deployment mode.
+
 After dogfooding, prioritize measured gaps in guest tooling and isolation,
 then storage providers and broader portability. Treat Rosetta, whole-system
 emulation, durable RAM saves and live migration as experiments with separate

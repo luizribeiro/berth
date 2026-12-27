@@ -4,6 +4,10 @@ Roost is a virtualization platform written in Rust, inspired by Proxmox. It is
 at an early stage: it runs Linux VMs on one machine or on several, and much of
 what is planned [does not work yet](#what-does-not-work-yet).
 
+Use trusted images and guests for RC2. Keep mutually untrusted tenants on
+separate hosts. The [hardening checklist](docs/untrusted-guests.md) tracks
+what remains before Roost can support untrusted workloads.
+
 ## Quick start
 
 For an Apple Silicon Mac, follow the [ARM64 Linux node guide](docs/macos.md)
@@ -259,9 +263,13 @@ rights of the VM. Only root and the members of the guest's group `berth-guest` c
 
 ## What a VM reaches
 
-A VM reaches the internet and your local network, and nothing of the machine that
-runs it. One that is deleted at its end, as every VM of `roost sandbox run` is,
-reaches only the internet. `--reach` says something else:
+This section covers Linux QEMU/KVM. For Apple Silicon, see
+[networking on VZ and QEMU/HVF](docs/macos.md#scope).
+
+By default a persistent VM can reach the internet and your local network.
+The policy blocks direct access to the host. A disposable VM, including one
+created by `roost sandbox run`, gets internet access only. Use `--reach` to
+select a different policy.
 
 | `--reach` | The VM reaches |
 | --- | --- |
