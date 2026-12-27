@@ -55,6 +55,7 @@ in
   testScript = ''
     import json
     import shlex
+    from datetime import timedelta
 
     USB = "/mnt/usb"
     STORE = f"{USB}/berth"
@@ -85,7 +86,7 @@ in
 
 
     def fill(byte_source="/dev/urandom"):
-        ssh(f"dd if={byte_source} of=/dev/vdb bs=1M count={DATA} && sync")
+        ssh(f"rm -f /state/shut-down && dd if={byte_source} of=/dev/vdb bs=1M count={DATA} && sync")
 
 
     def checksum():
@@ -99,9 +100,11 @@ in
         host.succeed(f"until {there}; do :; done; {command}", timeout=300)
 
 
-    def settles(wanted):
-        with host.nested(f"waiting until the VM is {wanted}"):
-            retry(lambda _: phase() == wanted, timeout_seconds=300)
+    def wait_for_restart():
+        with host.nested("waiting for the guest after a failed backup"):
+            retry(lambda _: phase() == "running", timeout=timedelta(minutes=5))
+            # The unit can be running before the guest can handle another shutdown.
+            ssh("test -e /state/shut-down")
 
 
     def backups():
@@ -178,7 +181,7 @@ in
         full = host.fail(berth(*BACK_UP) + " 2>&1", timeout=900)
         print(full)
         assert "is full" in full, full
-        settles("running")
+        wait_for_restart()
         assert len(backups()) == 1
         assert host.succeed(f"find {STORE} -name '*unfinished*' -o -name '*partial*'").strip() == ""
         host.succeed(f"rm {USB}/junk")
@@ -189,7 +192,7 @@ in
         fill()
         host.succeed(berth(*BACK_UP, "--no-wait"))
         in_the_middle_of("read", "dmsetup wipe_table --force --noflush usb")
-        settles("running")
+        wait_for_restart()
         failed = read("op", "list")["items"][-1]
         assert failed["state"] == "failed", failed
         print(failed["error"]["detail"])
