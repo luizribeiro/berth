@@ -108,16 +108,17 @@ async fn catch_up(app: &App, name: &Name) -> Result<(), ClientError> {
 
 /// A variable goes before the current context, and may have been set long ago.
 pub fn say_if_unused(current: &Name) {
-    let set = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
-    let [(_, context_var), (_, instance_var)] = crate::places();
-    let (variable, used) = match (set(context_var), set(instance_var)) {
+    let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+    let [context_var, instance_var] = crate::places();
+    let variable = match (set(context_var), set(instance_var)) {
         (Some(context), _) if context == current.as_str() => return,
-        (Some(context), _) => (context_var, format!("the context {context}")),
-        (None, Some(instance)) => (instance_var, format!("the instance {instance}")),
+        (Some(_), _) => context_var,
+        (None, Some(_)) => instance_var,
         (None, None) => return,
     };
     output::note(format!(
-        "{variable} is set, so Roost uses {used} here; unset it to use the context {current}"
+        "{variable} is set. Clear all context and instance environment variables to use the saved \
+         context {current} by default."
     ));
 }
 

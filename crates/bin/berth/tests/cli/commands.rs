@@ -2,6 +2,8 @@
 
 use std::{
     collections::BTreeSet,
+    ffi::OsString,
+    os::unix::ffi::OsStringExt,
     sync::{
         Arc,
         atomic::{AtomicU32, Ordering},
@@ -1535,9 +1537,12 @@ async fn a_variable_that_names_no_place_is_named_itself() {
         "ROOST_INSTANCE",
         "ROOST_CONTEXT",
     ] {
-        let (works, said) = list(variable, "Not/A/Name").await;
+        let refused = "Not/A/Name\x1b[2J";
+        let (works, said) = list(variable, refused).await;
         assert!(!works);
         assert!(said.contains(variable), "{said}");
+        assert!(!said.contains("Not/A/Name"), "{said}");
+        assert!(!said.contains("\x1b[2J"), "{said}");
     }
     let output = node
         .command(&["vm", "list"])
@@ -1553,6 +1558,92 @@ async fn a_variable_that_names_no_place_is_named_itself() {
     // Without an instance, this looks for a berthd of the system or a saved context.
     let (_, said) = list("BERTH_INSTANCE", "").await;
     assert!(!said.contains("--instance <NAME>"), "{said}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn place_flags_win_and_only_the_chosen_place_is_validated() {
+    let node = Node::start(everything);
+    let invalid_utf8 = OsString::from_vec(vec![0xff]);
+    for (context, instance) in [
+        ("ROOST_CONTEXT", "ROOST_INSTANCE"),
+        ("BERTH_CONTEXT", "BERTH_INSTANCE"),
+    ] {
+        let output = node
+            .command(&["vm", "list", "--instance", "berth-test"])
+            .env(context, &invalid_utf8)
+            .output()
+            .await
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+
+        let output = node
+            .command(&["vm", "list", "--context", "missing"])
+            .env(instance, &invalid_utf8)
+            .output()
+            .await
+            .unwrap();
+        let said = String::from_utf8(output.stderr).unwrap();
+        assert!(said.contains("there is no context missing"), "{said}");
+
+        let output = node
+            .command(&["vm", "list"])
+            .env(context, "missing")
+            .env(instance, &invalid_utf8)
+            .output()
+            .await
+            .unwrap();
+        let said = String::from_utf8(output.stderr).unwrap();
+        assert!(said.contains("there is no context missing"), "{said}");
+
+        let output = node
+            .command(&["vm", "list"])
+            .env(context, &invalid_utf8)
+            .env(instance, "berth-test")
+            .output()
+            .await
+            .unwrap();
+        let said = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(2), "{said}");
+        assert!(said.contains(&format!("{context} is not UTF-8")), "{said}");
+
+        let output = node
+            .command(&["vm", "list", "--help"])
+            .env(context, "private-context")
+            .env(instance, "private-instance")
+            .output()
+            .await
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let help = String::from_utf8(output.stdout).unwrap();
+        assert!(help.contains(context) && help.contains(instance), "{help}");
+        assert!(!help.contains("private-"), "{help}");
+    }
+
+    let output = node
+        .command(&["vm", "list", "--instance", ""])
+        .env("ROOST_CONTEXT", "missing")
+        .output()
+        .await
+        .unwrap();
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(2), "{said}");
+    assert!(said.contains("--instance: invalid"), "{said}");
+
+    let config = node.path("config/berth");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("current-context"), "home\n").unwrap();
+    let output = node
+        .command(&["context", "list", "--instance", "berth-test"])
+        .env("ROOST_CONTEXT", "private-context\x1b[2J")
+        .output()
+        .await
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert!(said.contains("ROOST_CONTEXT is set"), "{said}");
+    assert!(said.contains("saved context home"), "{said}");
+    assert!(!said.contains("private-context"), "{said}");
+    assert!(!said.contains("\x1b[2J"), "{said}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

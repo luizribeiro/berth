@@ -24,27 +24,21 @@ mod terminal;
 mod vm;
 mod volume;
 
-use std::{ffi::OsString, process::ExitCode, time::Duration};
+use std::{ffi::OsString, process::ExitCode, str::FromStr, time::Duration};
 
 use anyhow::Context as _;
 use berth_auth::NodeRef;
 use berth_types::{InstanceName, Name};
 use clap::{
-    CommandFactory, FromArgMatches as _, Parser, Subcommand,
-    builder::Resettable,
-    error::{ContextKind, ContextValue, ErrorKind},
-    parser::ValueSource,
+    CommandFactory, FromArgMatches as _, Parser, Subcommand, error::ErrorKind, parser::ValueSource,
 };
 use clap_complete::Shell;
 
 use app::App;
 use output::Format;
 
-/// The options that say which node or fleet is meant, and their variables.
-fn places() -> [(&'static str, &'static str); 2] {
-    let [context, instance] =
-        berth_client::place_variables(|name| std::env::var_os(name).is_some());
-    [("context", context), ("instance", instance)]
+fn places() -> [&'static str; 2] {
+    berth_client::place_variables(|name| std::env::var_os(name).is_some())
 }
 
 #[derive(Parser)]
@@ -67,10 +61,14 @@ struct Cli {
 #[command(next_help_heading = "Global options")]
 pub struct Global {
     /// Use the fleet of this saved context.
-    #[arg(long, global = true, env = places()[0].1, value_name = "NAME")]
+    #[arg(id = "context", long = "context", global = true, env = places()[0], hide_env_values = true, value_name = "NAME")]
+    context_arg: Option<OsString>,
+    #[arg(skip)]
     context: Option<Name>,
     /// Use the daemon that you run yourself under this name.
-    #[arg(long, global = true, env = places()[1].1, value_name = "NAME")]
+    #[arg(id = "instance", long = "instance", global = true, env = places()[1], hide_env_values = true, value_name = "NAME")]
+    instance_arg: Option<OsString>,
+    #[arg(skip)]
     instance: Option<InstanceName>,
     #[arg(skip)]
     is_instance_typed: bool,
@@ -154,49 +152,62 @@ enum Command {
 }
 
 impl Cli {
-    /// What the user types goes before any variable, so of a context and an instance only the one
-    /// that counts is left.
+    /// Clap resolves explicit flags even on subcommands. Defer decoding and validating selectors
+    /// until their precedence is known, since an ignored environment value may be invalid.
     fn from_args(
         args: impl IntoIterator<Item = impl Into<OsString> + Clone>,
     ) -> Result<Self, clap::Error> {
         let mut command = Self::command();
-        for (option, variable) in places() {
-            // As in most programs, an empty variable is none.
-            if std::env::var_os(variable).is_some_and(|value| value.is_empty()) {
-                command = command.mut_arg(option, |arg| arg.env(Resettable::Reset));
-            }
-        }
-        let matches = command
-            .try_get_matches_from_mut(args)
-            .map_err(name_variable)?;
+        let matches = command.try_get_matches_from_mut(args)?;
         let mut cli = Self::from_arg_matches(&matches)?;
         let is_typed = |name| matches.value_source(name) == Some(ValueSource::CommandLine);
+        let context_typed = is_typed("context");
         let global = &mut cli.global;
         global.is_instance_typed = is_typed("instance");
-        match (is_typed("context"), global.is_instance_typed) {
-            (true, true) => {
-                let message = "--context and --instance name two places; give only one of them";
-                return Err(command.error(ErrorKind::ArgumentConflict, message));
-            }
-            (false, true) => global.context = None,
-            _ if global.context.is_some() => global.instance = None,
-            _ => {}
+        if context_typed && global.is_instance_typed {
+            let message = "--context and --instance name two places; give only one of them";
+            return Err(command.error(ErrorKind::ArgumentConflict, message));
+        }
+        let [context_var, instance_var] = places();
+        let context = global.context_arg.take();
+        let instance = global.instance_arg.take();
+        if !global.is_instance_typed
+            && let Some(value) = context.filter(|value| context_typed || !value.is_empty())
+        {
+            let source = if context_typed {
+                "--context"
+            } else {
+                context_var
+            };
+            global.context = Some(parse_place(&mut command, value, source)?);
+        } else if let Some(value) =
+            instance.filter(|value| global.is_instance_typed || !value.is_empty())
+        {
+            let source = if global.is_instance_typed {
+                "--instance"
+            } else {
+                instance_var
+            };
+            global.instance = Some(parse_place(&mut command, value, source)?);
         }
         Ok(cli)
     }
 }
 
-/// What clap says about the value of a variable names only the option.
-fn name_variable(mut error: clap::Error) -> clap::Error {
-    let Some(ContextValue::String(refused)) = error.get(ContextKind::InvalidValue) else {
-        return error;
-    };
-    let is_refused = |variable| std::env::var(variable).is_ok_and(|value| value == *refused);
-    if let Some((_, variable)) = places().iter().find(|(_, variable)| is_refused(variable)) {
-        let tip = format!("the value may come from the variable {variable}").into();
-        error.insert(ContextKind::Suggested, ContextValue::StyledStrs(vec![tip]));
-    }
-    error
+fn parse_place<T: FromStr>(
+    command: &mut clap::Command,
+    value: OsString,
+    source: &str,
+) -> Result<T, clap::Error>
+where
+    T::Err: std::fmt::Display,
+{
+    let value = value
+        .into_string()
+        .map_err(|_| command.error(ErrorKind::ValueValidation, format!("{source} is not UTF-8")))?;
+    value
+        .parse()
+        .map_err(|error| command.error(ErrorKind::ValueValidation, format!("{source}: {error}")))
 }
 
 fn main() -> ExitCode {
