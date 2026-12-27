@@ -75,7 +75,7 @@ development shell. Run the remaining commands there so that `just`,
 `cargo-nextest` and `flock` are available.
 
 ```sh
-unset BERTH_GUEST_AGENT
+unset ROOST_GUEST_AGENT BERTH_GUEST_AGENT
 export kernel busybox bootloader
 nix develop --option builders '' --option post-build-hook '' --no-write-lock-file
 export TMPDIR=/private/tmp CARGO_BUILD_JOBS=6 CARGO_INCREMENTAL=0

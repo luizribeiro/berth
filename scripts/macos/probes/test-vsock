@@ -17,7 +17,7 @@ from vz_probe import FIXTURES, HELPER, expect, guest
 
 def initramfs(args, root):
     initrd = root / "initrd"
-    env = dict(os.environ, BERTH_GUEST_AGENT="")
+    env = dict(os.environ, ROOST_GUEST_AGENT="", BERTH_GUEST_AGENT="")
     subprocess.run([FIXTURES / "initrd", args.busybox, initrd, args.modules], env=env, check=True)
     extras = root / "extras"
     extras.mkdir()

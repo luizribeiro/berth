@@ -14,7 +14,7 @@ from vz_probe import FIXTURES, HELPER, expect, guest, refused
 
 def fixture(args, root):
     initrd = root / "initrd"
-    env = dict(os.environ, BERTH_GUEST_AGENT="", ZIG_GLOBAL_CACHE_DIR=str(root / "global"),
+    env = dict(os.environ, ROOST_GUEST_AGENT="", BERTH_GUEST_AGENT="", ZIG_GLOBAL_CACHE_DIR=str(root / "global"),
                ZIG_LOCAL_CACHE_DIR=str(root / "cache"))
     subprocess.run([FIXTURES / "initrd", args.busybox, initrd], env=env, check=True)
     subprocess.run([

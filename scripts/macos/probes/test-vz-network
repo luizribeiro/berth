@@ -59,7 +59,7 @@ def test(args, root):
     initrd = root / "initrd"
     subprocess.run(
         [FIXTURES / "initrd", args.busybox, initrd],
-        env=dict(os.environ, BERTH_GUEST_AGENT=""), check=True,
+        env=dict(os.environ, ROOST_GUEST_AGENT="", BERTH_GUEST_AGENT=""), check=True,
     )
     machine = root / "machine"
     command = [

@@ -23,7 +23,7 @@ for name in ["vsock", "vmw_vsock_virtio_transport_common", "vmw_vsock_virtio_tra
     (root / (name + ".ko")).write_bytes(lzma.decompress(source.read_bytes()))
 PY
 fi
-agent=${4:-${BERTH_GUEST_AGENT:-}}
+agent=${4:-${ROOST_GUEST_AGENT-${BERTH_GUEST_AGENT:-}}}
 if [ -n "$agent" ]; then
     cp "$agent" "$root"/bin/berth-agent
     chmod +x "$root"/bin/berth-agent
