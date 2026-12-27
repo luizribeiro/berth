@@ -563,6 +563,19 @@ impl<U: UnitManager> Executor<U> {
                 let fill = |file: &File| set_size(file, size, "a volume");
                 self.create_disk(&pool, &id, size, record, Length::AtLeast(length), fill)
             }
+            VolumeOp::Materialize {
+                id,
+                vm,
+                pool,
+                base,
+                size,
+            } => {
+                let length = blank_length(size)?;
+                let record = new_record(Some(vm), Purpose::Disk, VolumeFormat::Raw);
+                self.create_disk(&pool, &id, size, record, Length::AtLeast(length), |file| {
+                    materialize(self.paths(), base, length, file)
+                })
+            }
             VolumeOp::CreateNvram { id, vm, pool } => {
                 let record = new_record(Some(vm), Purpose::Nvram, VolumeFormat::Raw);
                 let template = self.bundle().ovmf_vars()?;
@@ -1143,11 +1156,7 @@ fn copy_bytes(source: &Path, temporary: &Path) -> Result<File, HostError> {
         return Ok(target);
     }
     let target = files::create_new(temporary, 0o600)?;
-    #[cfg(not(target_os = "macos"))]
-    if rustix::fs::ioctl_ficlone(&target, &file).is_ok() {
-        return Ok(target);
-    }
-    copy_extents(&file, &target).context("copying", source.display())?;
+    copy_file(&file, &target).context("copying", source.display())?;
     Ok(target)
 }
 
@@ -1172,6 +1181,66 @@ fn clone_volume(source: &File, temporary: &Path) -> Result<Option<File>, HostErr
         Err(Errno::XDEV | Errno::NOTSUP | Errno::OPNOTSUPP | Errno::NOSYS) => Ok(None),
         Err(error) => Err(error).context("cloning", temporary.display()),
     }
+}
+
+/// The VM can change its disk after publication. Only the temporary file may be verified.
+fn materialize(paths: &Paths, base: Sha256, length: u64, target: &File) -> Result<(), HostError> {
+    let (source, record) =
+        find_image(paths, &base)?.ok_or_else(|| HostError::Missing(format!("no image {base}")))?;
+    if record.format != ImageFormat::Raw {
+        return Err(HostError::Invalid(
+            "materialization needs an admitted raw image".into(),
+        ));
+    }
+    let bytes = record.virtual_size;
+    if bytes == 0 || !bytes.is_multiple_of(512) || bytes > length {
+        return Err(HostError::Invalid(format!(
+            "cannot materialize a {bytes} byte image onto a {length} byte disk"
+        )));
+    }
+    let file = open_volume(&source, Access::Read)?;
+    let meta = file.metadata().context("reading", source.display())?;
+    if !meta.is_file() || meta.len() != bytes {
+        return Err(HostError::Invalid(format!(
+            "image {base} has an unexpected size or type"
+        )));
+    }
+    copy_file(&file, target).context("copying", source.display())?;
+    if target.metadata().context("checking", "a new disk")?.len() != bytes {
+        return Err(HostError::Invalid(
+            "the new disk differs in size from its image".into(),
+        ));
+    }
+    target.set_len(length).context("sizing", "a new disk")?;
+    target.sync_all().context("syncing", "a new disk")?;
+    rustix::fs::seek(target, SeekFrom::Start(0)).context("rewinding", "a new disk")?;
+    let mut hash = sha2::Sha256::new();
+    let mut copied = target.take(bytes);
+    let mut buffer = vec![0; COPY_BUFFER];
+    while copied.limit() > 0 {
+        let read = copied
+            .read(&mut buffer)
+            .context("verifying", "a new disk")?;
+        if read == 0 {
+            return Err(HostError::Invalid("the new disk was truncated".into()));
+        }
+        hash.update(&buffer[..read]);
+    }
+    if Sha256::new(hash.finalize().into()) != base {
+        return Err(HostError::Invalid(format!(
+            "the new disk does not match image {base}"
+        )));
+    }
+    Ok(())
+}
+
+/// Shares the blocks where the file system can, and otherwise copies all but the holes.
+fn copy_file(file: &File, target: &File) -> io::Result<()> {
+    #[cfg(not(target_os = "macos"))]
+    if rustix::fs::ioctl_ficlone(target, file).is_ok() {
+        return Ok(());
+    }
+    copy_extents(file, target)
 }
 
 fn copy_extents(source: &File, target: &File) -> io::Result<()> {

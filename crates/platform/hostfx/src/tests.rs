@@ -1248,6 +1248,100 @@ fn only_plain_staged_files_become_images() {
 }
 
 #[test]
+fn materialization_makes_a_verified_independent_raw_disk() {
+    use std::os::unix::fs::FileExt;
+
+    let host = Host::new(HostMode::System);
+    host.define(1);
+    let mut content = vec![0; 1 << 20];
+    content[..4].copy_from_slice(b"boot");
+    content[(1 << 20) - 4..].copy_from_slice(b"data");
+    let digest = Sha256::of(&content);
+    std::fs::write(host.paths().staging(&pool()).join("boot"), &content).unwrap();
+    host.ok(StorageRequest::AdmitImage(AdmitImage {
+        pool: pool(),
+        staged: "boot".parse().unwrap(),
+        sha256: digest,
+        format: ImageFormat::Raw,
+        virtual_size: content.len() as u64,
+    }));
+    let make = VolumeOp::Materialize {
+        id: id(80),
+        vm: vm(1),
+        pool: pool(),
+        base: digest,
+        size: GiB(2),
+    };
+    assert_eq!(make.creates(), Some(id(80)));
+    host.ok(make.clone());
+    let path = host.paths().volume(&pool(), &id(80));
+    let disk = File::options().read(true).write(true).open(&path).unwrap();
+    let meta = disk.metadata().unwrap();
+    assert_eq!(meta.len(), 2 << 30);
+    assert!(meta.blocks() * 512 < 4 << 20);
+    let mut copied = vec![0; content.len()];
+    disk.read_exact_at(&mut copied, 0).unwrap();
+    assert_eq!(copied, content);
+    let mut end = [1; 4];
+    disk.read_exact_at(&mut end, (2 << 30) - 4).unwrap();
+    assert_eq!(end, [0; 4]);
+    disk.write_all_at(b"mine", 0).unwrap();
+    assert_eq!(
+        std::fs::read(host.paths().image(&pool(), &digest)).unwrap(),
+        content
+    );
+    host.call(StorageRequest::RemoveImage {
+        pool: pool(),
+        digest,
+    })
+    .unwrap();
+    host.ok(make);
+    disk.read_exact_at(&mut end, 0).unwrap();
+    assert_eq!(&end, b"mine");
+    let (_, record) = crate::find_volume(host.paths(), &id(80)).unwrap().unwrap();
+    let record = record.unwrap();
+    assert_eq!(record.format, VolumeFormat::Raw);
+    assert_eq!(record.vm, Some(vm(1)));
+}
+
+#[test]
+fn a_bad_image_never_publishes_a_materialized_disk() {
+    let host = Host::new(HostMode::User);
+    host.define(1);
+    let content = vec![9; 512];
+    let digest = Sha256::of(&content);
+    std::fs::write(host.paths().staging(&pool()).join("source"), &content).unwrap();
+    host.ok(StorageRequest::AdmitImage(AdmitImage {
+        pool: pool(),
+        staged: "source".parse().unwrap(),
+        sha256: digest,
+        format: ImageFormat::Raw,
+        virtual_size: 512,
+    }));
+    let make = |base| VolumeOp::Materialize {
+        id: id(80),
+        vm: vm(1),
+        pool: pool(),
+        base,
+        size: GiB(1),
+    };
+    assert_eq!(host.refused(make(base())), RefusalKind::Invalid);
+    assert_eq!(
+        host.refused(make(Sha256::of(b"unknown"))),
+        RefusalKind::Missing
+    );
+    let source = host.paths().image(&pool(), &digest);
+    std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o600)).unwrap();
+    for broken in [vec![1; 512], vec![9; 511], vec![9; 513]] {
+        std::fs::write(&source, broken).unwrap();
+        assert_eq!(host.refused(make(digest)), RefusalKind::Invalid);
+        assert!(crate::find_volume(host.paths(), &id(80)).unwrap().is_none());
+    }
+    std::fs::write(&source, content).unwrap();
+    host.ok(make(digest));
+}
+
+#[test]
 fn an_overlay_is_never_smaller_than_its_image() {
     let host = Host::new(HostMode::User);
     host.define(1);
