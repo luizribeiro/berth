@@ -50,6 +50,12 @@ let
 
   refused =
     withSettings {
+      "no hypervisor".backends = [ ];
+      "a repeated hypervisor".backends = [
+        "qemu"
+        "qemu"
+      ];
+      "an Apple hypervisor on Linux".backends = [ "vz" ];
       "a name with capitals".vms.Web.spec = { };
       "an unknown field".vms.web.spec.cpu.sockets = 2;
       "text for a number".vms.web.spec.cpu.vcpus = "2";
@@ -98,6 +104,7 @@ let
   accepted =
     withSettings {
       nothing = { };
+      "explicit QEMU".backends = [ "qemu" ];
       "limits for a fleet of one node".fleetSettings = {
         limits.vm.vcpus = 8;
         projectLimits.lab.vm.ttlSeconds = 3600;

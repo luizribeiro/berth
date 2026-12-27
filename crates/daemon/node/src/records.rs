@@ -431,7 +431,12 @@ impl Record for VmRow {
     const SCHEMA: u16 = 10;
 
     fn write_schema(&self) -> u16 {
-        if self.snapshots.is_empty() {
+        if self.snapshots.is_empty()
+            && !self
+                .lock
+                .as_ref()
+                .is_some_and(|lock| matches!(lock.reason.as_str(), "pause" | "resume"))
+        {
             9
         } else {
             Self::SCHEMA
@@ -921,7 +926,8 @@ impl Record for OperationRow {
     fn write_schema(&self) -> u16 {
         if !matches!(
             self.op,
-            VmOp::SnapshotCreate { .. }
+            VmOp::SetPaused { .. }
+                | VmOp::SnapshotCreate { .. }
                 | VmOp::SnapshotRestore { .. }
                 | VmOp::SnapshotDelete { .. }
         ) {

@@ -245,6 +245,45 @@ fn only_one_controller_is_served() {
 }
 
 #[test]
+fn guarded_pause_requires_the_same_vm_run() {
+    let mut rig = Rig::running();
+    let old = Incarnation::new(UnixMillis(0), [0; 10]);
+    let incarnation = common::runtime().incarnation;
+    let pause = |incarnation, paused| VmmCommand::SetPaused {
+        incarnation,
+        paused,
+    };
+    assert!(refused(&rig.command(pause(old, true))));
+    assert_eq!(
+        replies(&rig.command(pause(incarnation, true))),
+        [Ok(Ack::Done)]
+    );
+    assert!(refused(&rig.command(pause(old, false))));
+    assert_eq!(
+        replies(&rig.command(pause(incarnation, false))),
+        [Ok(Ack::Done)]
+    );
+}
+
+#[test]
+fn the_latest_disk_failure_must_still_be_out_of_space() {
+    let mut rig = Rig::running();
+    let disk = "disk-root".parse::<berth_types::DeviceSlot>().unwrap();
+    let retry = || VmmCommand::RetryDisk {
+        incarnation: common::runtime().incarnation,
+        disk: disk.clone(),
+    };
+    assert!(refused(&rig.command(retry())));
+    for no_space in [true, false] {
+        rig.put(EndpointIn::Hint(Hint::BlockIoError {
+            slot: disk.clone(),
+            no_space,
+        }));
+        assert_eq!(refused(&rig.command(retry())), !no_space);
+    }
+}
+
+#[test]
 fn vmctl_may_stop_but_not_pause() {
     let mut rig = Rig::running();
     rig.attach(VMCTL, ClientRole::Vmctl);
@@ -299,6 +338,23 @@ fn commands_wait_for_the_first_observation_until_their_time_is_up() {
     let mut rig = Rig::mute();
     let hello = rig.attach(BERTHD, ClientRole::Controller);
     assert_eq!(observed(&hello), None);
+    let incarnation = common::runtime().incarnation;
+    for command in [
+        VmmCommand::SetPaused {
+            incarnation,
+            paused: true,
+        },
+        VmmCommand::SetPaused {
+            incarnation,
+            paused: false,
+        },
+        VmmCommand::RetryDisk {
+            incarnation,
+            disk: "disk-root".parse().unwrap(),
+        },
+    ] {
+        assert_eq!(failure(&rig.command(command)).kind, ErrorKind::ControlLost);
+    }
     assert_eq!(replies(&rig.command(VmmCommand::Bringup)), []);
     assert_eq!(replies(&rig.wait(999)), []);
     let error = failure(&rig.wait(1));

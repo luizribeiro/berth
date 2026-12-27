@@ -207,6 +207,16 @@ ops! {
         [VmPower, Vm, Granted, Host] { success: 202 }
         "Reset a VM without shutting it down";
 
+    VM_PAUSE: "vm.pause" Post "/v1/vms/{vm}/pause"
+        (VmPath, ProjectQuery, NoBody) -> Operation
+        [VmPower, Vm, Granted, Host] { success: 202 }
+        "Pause a running VM in memory";
+
+    VM_RESUME: "vm.resume" Post "/v1/vms/{vm}/resume"
+        (VmPath, ProjectQuery, NoBody) -> Operation
+        [VmPower, Vm, Granted, Host] { success: 202 }
+        "Resume a VM paused by a user";
+
     VM_UNLOCK: "vm.unlock" Post "/v1/vms/{vm}/unlock"
         (VmPath, ProjectQuery, NoBody) -> Vm
         [VmUnlock, Vm, Never, Host]

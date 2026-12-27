@@ -39,6 +39,8 @@ pub fn add(routes: &mut Routes) {
     routes.add(&ops::VM_RESTART, |call, _, query, _| {
         power(call, query, PowerVerb::Restart)
     });
+    routes.add(&ops::VM_PAUSE, |call, _, _, _| set_paused(call, true));
+    routes.add(&ops::VM_RESUME, |call, _, _, _| set_paused(call, false));
     routes.add(&ops::VM_RESET, |call, _, query, _| {
         power(call, query, PowerVerb::Reset)
     });
@@ -151,6 +153,11 @@ async fn delete(
         write: call.delete_options(false, query.override_manager)?,
     };
     call.deps().late.vms()?.delete(&permit, options).await
+}
+
+async fn set_paused(call: Call, paused: bool) -> Result<Operation, Problem> {
+    let permit = call.permit_found().await?;
+    call.deps().late.vms()?.set_paused(&permit, paused).await
 }
 
 async fn power(call: Call, query: PowerQuery, verb: PowerVerb) -> Result<Operation, Problem> {

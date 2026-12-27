@@ -388,9 +388,10 @@ impl<T: Translate> Endpoint<T> {
     fn learn(&mut self, mut observed: Observed, out: &mut Outs<T>) {
         observed.incarnation = self.runtime.incarnation;
         observed.caps.clone_from(&self.caps);
-        self.observed = Some(observed);
+        // Control loss invalidates the disk hint even if the controller stayed attached.
+        let refresh = self.observed.replace(observed).is_some();
         for session in self.open_sessions() {
-            if self.is_informed(session) {
+            if refresh && self.is_informed(session) {
                 if let Some(observed) = self.current() {
                     self.notify(session, VmmEvent::Observed(observed), out);
                 }

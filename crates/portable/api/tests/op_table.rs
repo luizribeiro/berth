@@ -109,6 +109,8 @@ fn guests_reach_exactly_these_operations() {
             "vm.locate",
             "vm.log",
             "vm.reset",
+            "vm.pause",
+            "vm.resume",
             "vm.restart",
             "vm.start",
             "vm.stop",

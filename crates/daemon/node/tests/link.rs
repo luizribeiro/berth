@@ -13,11 +13,11 @@ use berth_privd_proto::{
 };
 use berth_service::{Growth, PowerOptions, PowerVerb, StreamFrame, StreamRequest, WriteOptions};
 use berth_spec::VmPhase;
-use berth_types::{DeviceSlot, GiB, Millis, NicReport, VmId};
+use berth_types::{DeviceSlot, GiB, Incarnation, Millis, NicReport, VmId};
 use berth_vmm_proto::{
     Ack, AgentCommand, AgentEvent, AgentRefusal, BackendError, CloseReason, ExecDecoder,
-    FromBackend, GuestRefusal, GuestRefused, Hint, PauseReason, RunState, StopCause, StopMode,
-    StreamKind, ToBackend, VmmCommand, VmmEvent, encode_exec,
+    FromBackend, GuestRefusal, GuestRefused, Hint, Observed, PROTO, PauseReason, RunState,
+    StopCause, StopMode, StreamKind, ToBackend, VmmCommand, VmmEvent, encode_exec,
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -260,8 +260,290 @@ async fn a_port_forward_replaces_an_agent_that_is_not_there() {
     assert_eq!(stream.unwrap().forward, Some(host));
 }
 
+fn user_paused() -> RunState {
+    RunState::Paused {
+        reason: PauseReason::User,
+    }
+}
+
+async fn report_state(proxy: &mut Proxy, run: Incarnation, state: RunState) {
+    proxy
+        .tell(VmmEvent::Observed(Observed::new(state, run)))
+        .await;
+}
+
+async fn probe(proxy: &mut Proxy, run: Incarnation, state: RunState) {
+    let ToBackend::Cmd { id, cmd, .. } = proxy.next().await else {
+        panic!("not a command");
+    };
+    assert_eq!(cmd, VmmCommand::Probe);
+    report_state(proxy, run, state).await;
+    proxy
+        .send(&FromBackend::Ack {
+            id,
+            result: Ok(Ack::Done),
+        })
+        .await;
+}
+
+async fn request_pause(node: &Node, vm: VmId, paused: bool) -> berth_api::Operation {
+    let permit = node
+        .on(if paused { "vm.pause" } else { "vm.resume" }, vm)
+        .await;
+    node.eventually("the node heard from the proxy", async || {
+        match node.vms.set_paused(&permit, paused).await {
+            Err(problem) if problem.code == ProblemCode::Unavailable => None,
+            other => Some(other.unwrap()),
+        }
+    })
+    .await
+}
+
+#[test]
+fn user_pause_survives_reattachment_without_changing_desired_power() {
+    let world = World::new();
+    let (vm, run, power) = berthd(async {
+        let node = world.boot().await;
+        let (vm, mut proxy) = linked(&world, &node).await;
+        let status = node.vm(vm).await.status;
+        let run = status.incarnation.unwrap();
+        report_state(&mut proxy, run, RunState::Running).await;
+        let wrong = node.on("vm.reset", vm).await;
+        assert_eq!(
+            node.vms.set_paused(&wrong, true).await.unwrap_err().code,
+            ProblemCode::Forbidden
+        );
+        let operation = request_pause(&node, vm, true).await;
+        assert_eq!(operation.kind, berth_api::OpKind::Pause);
+        probe(&mut proxy, run, RunState::Running).await;
+        assert_eq!(
+            answer(&mut proxy, Ok(Ack::Done)).await,
+            VmmCommand::SetPaused {
+                incarnation: run,
+                paused: true
+            }
+        );
+        probe(&mut proxy, run, user_paused()).await;
+        assert_eq!(node.finished(&operation).await.error, None);
+        let paused = node.settled(vm, VmPhase::Paused).await.status;
+        assert_eq!(paused.incarnation, Some(run));
+        assert_eq!(paused.desired_power, status.desired_power);
+        assert!(
+            paused
+                .conditions
+                .iter()
+                .any(|why| why.kind == "paused" && why.message.contains("berth vm resume"))
+        );
+        let permit = node.on("vm.connect", vm).await;
+        let connect = node
+            .vms
+            .stream(&permit, StreamRequest::Connect { port: 22 })
+            .await
+            .err()
+            .unwrap();
+        for problem in [connect, runs(&node, vm).await] {
+            assert_eq!(problem.code, ProblemCode::Conflict);
+            assert!(problem.detail.contains("berth vm resume"), "{problem}");
+        }
+        for verb in [PowerVerb::Stop, PowerVerb::Restart] {
+            let permit = node.on(verb.op(), vm).await;
+            let problem = node
+                .vms
+                .power(&permit, verb, PowerOptions::default())
+                .await
+                .unwrap_err();
+            assert!(problem.detail.contains("berth vm resume"), "{problem}");
+        }
+        (vm, run, status.desired_power)
+    });
+    berthd(async {
+        let node = world.boot().await;
+        let mut proxy = connected(&world, vm).await;
+        report_state(&mut proxy, run, user_paused()).await;
+        node.settled(vm, VmPhase::Paused).await;
+        let operation = request_pause(&node, vm, false).await;
+        assert_eq!(operation.kind, berth_api::OpKind::Resume);
+        probe(&mut proxy, run, user_paused()).await;
+        assert_eq!(
+            answer(&mut proxy, Ok(Ack::Done)).await,
+            VmmCommand::SetPaused {
+                incarnation: run,
+                paused: false
+            }
+        );
+        probe(&mut proxy, run, RunState::Running).await;
+        assert_eq!(node.finished(&operation).await.error, None);
+        let status = node.settled(vm, VmPhase::Running).await.status;
+        assert_eq!(status.incarnation, Some(run));
+        assert_eq!(status.desired_power, power);
+        assert!(status.conditions.iter().all(|why| why.kind != "paused"));
+        let permit = node.on("vm.resume", vm).await;
+        assert_eq!(
+            node.vms.set_paused(&permit, false).await.unwrap_err().code,
+            ProblemCode::Conflict
+        );
+    });
+}
+
+#[tokio::test]
+async fn a_user_cannot_turn_a_guest_suspend_or_fault_into_a_manual_pause() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (vm, mut proxy) = linked(&world, &node).await;
+    let run = node.vm(vm).await.status.incarnation.unwrap();
+    for (reason, why) in [
+        (PauseReason::GuestSuspended, "suspended"),
+        (PauseReason::Watchdog, "watchdog"),
+        (PauseReason::NeedsReset, "resetting"),
+        (PauseReason::IoError("disk-data".parse().unwrap()), "disk"),
+    ] {
+        report_state(&mut proxy, run, RunState::Paused { reason }).await;
+        node.eventually(why, async || {
+            let status = node.vm(vm).await.status;
+            status
+                .conditions
+                .iter()
+                .any(|condition| condition.message.contains(why))
+                .then_some(())
+        })
+        .await;
+        for (op, paused) in [("vm.pause", true), ("vm.resume", false)] {
+            let permit = node.on(op, vm).await;
+            let problem = node.vms.set_paused(&permit, paused).await.unwrap_err();
+            assert_eq!(problem.code, ProblemCode::Conflict);
+        }
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), proxy.next())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn control_loss_invalidates_a_user_pause_until_the_same_run_is_observed() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (vm, mut proxy) = linked(&world, &node).await;
+    let run = node.vm(vm).await.status.incarnation.unwrap();
+    report_state(&mut proxy, run, user_paused()).await;
+    node.settled(vm, VmPhase::Paused).await;
+    proxy.tell(VmmEvent::State(RunState::Unknown)).await;
+    node.settled(vm, VmPhase::Unknown).await;
+    report_state(&mut proxy, run, user_paused()).await;
+    node.settled(vm, VmPhase::Paused).await;
+    proxy
+        .tell(VmmEvent::ControlLost {
+            reason: CloseReason::PeerClosed,
+        })
+        .await;
+    proxy.tell(VmmEvent::State(user_paused())).await;
+    report_state(
+        &mut proxy,
+        Incarnation::new(berth_types::UnixMillis(0), [0; 10]),
+        user_paused(),
+    )
+    .await;
+    node.settled(vm, VmPhase::Unknown).await;
+    for (op, paused) in [("vm.pause", true), ("vm.resume", false)] {
+        let permit = node.on(op, vm).await;
+        assert_eq!(
+            node.vms.set_paused(&permit, paused).await.unwrap_err().code,
+            ProblemCode::Unavailable
+        );
+    }
+    report_state(&mut proxy, run, user_paused()).await;
+    node.settled(vm, VmPhase::Paused).await;
+    drop(proxy);
+    node.settled(vm, VmPhase::Unknown).await;
+    let permit = node.on("vm.resume", vm).await;
+    assert_eq!(
+        node.vms.set_paused(&permit, false).await.unwrap_err().code,
+        ProblemCode::Unavailable
+    );
+}
+
+#[tokio::test]
+async fn a_pause_is_not_complete_until_the_proxy_confirms_the_new_state() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (vm, mut proxy) = linked(&world, &node).await;
+    let run = node.vm(vm).await.status.incarnation.unwrap();
+    report_state(&mut proxy, run, RunState::Running).await;
+    let operation = request_pause(&node, vm, true).await;
+    probe(&mut proxy, run, RunState::Running).await;
+    assert_eq!(
+        answer(&mut proxy, Ok(Ack::Done)).await,
+        VmmCommand::SetPaused {
+            incarnation: run,
+            paused: true
+        }
+    );
+    probe(&mut proxy, run, RunState::Running).await;
+    let failed = node.finished(&operation).await;
+    assert_eq!(failed.state, OpState::Failed);
+    node.settled(vm, VmPhase::Running).await;
+    let during = request_pause(&node, vm, true).await;
+    probe(
+        &mut proxy,
+        run,
+        RunState::Paused {
+            reason: PauseReason::GuestSuspended,
+        },
+    )
+    .await;
+    assert_eq!(node.finished(&during).await.state, OpState::Failed);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), proxy.next())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn only_the_live_proxy_can_offer_a_guarded_pause() {
+    for legacy in [false, true] {
+        let world = World::new();
+        let node = world.boot().await;
+        let vm = id(&node.create("web", json!({"runStrategy":"manual"})).await);
+        let permit = node.on("vm.pause", vm).await;
+        assert_eq!(
+            node.vms.set_paused(&permit, true).await.unwrap_err().code,
+            ProblemCode::Conflict
+        );
+        start(&node, vm).await;
+        let mut version = PROTO;
+        let mut caps = berth_caps::CapSet::new();
+        if legacy {
+            version.minor = 0;
+            caps.insert(berth_caps::Cap::Pause);
+        }
+        let mut proxy = Proxy::with_version(&world, vm, caps, version).await;
+        assert!(matches!(proxy.next().await, ToBackend::GuestPolicy(_)));
+        let run = node.vm(vm).await.status.incarnation.unwrap();
+        report_state(&mut proxy, run, user_paused()).await;
+        node.settled(vm, VmPhase::Paused).await;
+        for (op, paused) in [("vm.pause", true), ("vm.resume", false)] {
+            let permit = node.on(op, vm).await;
+            assert_eq!(
+                node.vms.set_paused(&permit, paused).await.unwrap_err().code,
+                ProblemCode::Unsupported
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_guest_that_waits_for_space_goes_on_by_itself() {
+    retry_full_disk(false).await;
+}
+
+#[tokio::test]
+async fn an_rc1_guest_can_still_retry_a_full_disk() {
+    retry_full_disk(true).await;
+}
+
+async fn retry_full_disk(legacy: bool) {
     let world = World::new();
     let node = world.boot().await;
     let spec = json!({
@@ -270,7 +552,13 @@ async fn a_guest_that_waits_for_space_goes_on_by_itself() {
     });
     let vm = id(&node.create("web", spec).await);
     start(&node, vm).await;
-    let mut proxy = connected(&world, vm).await;
+    let mut version = PROTO;
+    if legacy {
+        version.minor = 0;
+    }
+    let caps = berth_caps::Cap::ALL.iter().copied().collect();
+    let mut proxy = Proxy::with_version(&world, vm, caps, version).await;
+    assert!(matches!(proxy.next().await, ToBackend::GuestPolicy(_)));
     let slot: DeviceSlot = "disk-data".parse().unwrap();
     let paused = VmmEvent::State(RunState::Paused {
         reason: PauseReason::IoError(slot.clone()),
@@ -291,13 +579,35 @@ async fn a_guest_that_waits_for_space_goes_on_by_itself() {
     proxy.tell(failed(true)).await;
     proxy.tell(paused.clone()).await;
     says("no space left in the pool default for the disk data").await;
+    let permit = node.on("vm.connect", vm).await;
+    let problem = node
+        .vms
+        .stream(&permit, StreamRequest::Connect { port: 22 })
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(problem.code, ProblemCode::Conflict);
+    assert!(problem.detail.contains("disk error"));
+    assert!(!problem.detail.contains("default"));
+    assert!(!problem.detail.contains("data"));
     // The node looks at its VMs every 2 s.
     tokio::time::sleep(Duration::from_secs(3)).await;
     world.clock.pass(Millis(30_000));
     let ToBackend::Cmd { id, cmd, .. } = proxy.next().await else {
         panic!("not a command");
     };
-    assert_eq!(cmd, VmmCommand::Resume);
+    let incarnation = node.vm(vm).await.status.incarnation.unwrap();
+    assert_eq!(
+        cmd,
+        if legacy {
+            VmmCommand::Resume
+        } else {
+            VmmCommand::RetryDisk {
+                incarnation,
+                disk: slot.clone(),
+            }
+        }
+    );
     let result = Ok(Ack::Done);
     proxy.send(&FromBackend::Ack { id, result }).await;
     proxy.tell(VmmEvent::State(RunState::Running)).await;
@@ -1321,7 +1631,7 @@ async fn a_vm_whose_proxy_speaks_another_version_says_what_to_do() {
 }
 
 #[tokio::test]
-async fn a_reset_reaches_the_vmm_and_a_silent_proxy_blocks_nothing() {
+async fn reset_reaches_the_vmm_and_a_forced_stop_survives_loss_of_control() {
     let world = World::new();
     let node = world.boot().await;
     let (vm, mut proxy) = linked(&world, &node).await;
@@ -1345,13 +1655,26 @@ async fn a_reset_reaches_the_vmm_and_a_silent_proxy_blocks_nothing() {
         .eventually("the node misses the proxy", async || {
             world.clock.pass(Millis(10_000));
             let status = node.vm(vm).await.status;
-            assert_eq!(status.phase, VmPhase::Running);
-            status.conditions.into_iter().next()
+            let condition = status.conditions.into_iter().next()?;
+            assert_eq!(status.phase, VmPhase::Unknown);
+            Some(condition)
         })
         .await;
     assert_eq!((condition.kind.as_str(), condition.ok), ("control", false));
     let permit = node.on("vm.stop", vm).await;
     let options = PowerOptions::default();
+    assert_eq!(
+        node.vms
+            .power(&permit, PowerVerb::Stop, options)
+            .await
+            .unwrap_err()
+            .code,
+        ProblemCode::Unavailable
+    );
+    let options = PowerOptions {
+        force: true,
+        ..Default::default()
+    };
     let stop = node.vms.power(&permit, PowerVerb::Stop, options).await;
     assert_eq!(node.finished(&stop.unwrap()).await.error, None);
     let console = StreamRequest::Console { replay_bytes: 0 };

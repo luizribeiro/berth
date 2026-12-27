@@ -310,6 +310,42 @@ async fn a_proxy_that_restarts_is_found_again() {
 }
 
 #[tokio::test]
+async fn losing_control_does_not_queue_a_pause_or_retry() {
+    let stage = Stage::new().await;
+    let (client, mut events, mut proxy) = stage.connect().await;
+    let incarnation = stage.hello().incarnation;
+    let pause = VmmCommand::SetPaused {
+        incarnation,
+        paused: true,
+    };
+    let command = client.command(pause.clone(), COMMAND);
+    let lost = async {
+        assert_eq!(proxy.command().await.1, pause);
+        drop(proxy);
+    };
+    assert_eq!(
+        tokio::join!(command, lost).0.unwrap_err().kind,
+        ErrorKind::Indeterminate
+    );
+    assert!(matches!(next(&mut events).await, CtlEvent::Lost));
+    for command in [
+        VmmCommand::SetPaused {
+            incarnation,
+            paused: false,
+        },
+        VmmCommand::RetryDisk {
+            incarnation,
+            disk: "disk-data".parse().unwrap(),
+        },
+    ] {
+        assert_eq!(
+            client.command(command, COMMAND).await.unwrap_err().kind,
+            ErrorKind::ControlLost
+        );
+    }
+}
+
+#[tokio::test]
 async fn nothing_carries_over_to_the_next_run_of_the_vm() {
     let stage = Stage::new().await;
     let (client, mut events, mut proxy) = stage.connect().await;

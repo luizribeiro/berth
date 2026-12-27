@@ -165,6 +165,13 @@ impl<T: Translate> Endpoint<T> {
         }
     }
 
+    pub(super) fn disk_error(&self, disk: &berth_types::DeviceSlot) -> Option<&Hint> {
+        self.hints
+            .iter()
+            .rev()
+            .find(|hint| matches!(hint, Hint::BlockIoError { slot, .. } if slot == disk))
+    }
+
     /// Brings one client up to date.
     pub(super) fn sync(&mut self, session: SessionId, out: &mut Outs<T>) {
         let Some(observed) = self.current() else {
@@ -174,17 +181,19 @@ impl<T: Translate> Endpoint<T> {
         let failed = match &observed.run {
             RunState::Paused {
                 reason: PauseReason::IoError(slot),
-            } => (self.hints.iter().rev())
-                .find(|hint| matches!(hint, Hint::BlockIoError { slot: of, .. } if of == slot)),
+            } => self.disk_error(slot),
             _ => None,
         };
         let failed = failed.cloned();
+        let informed = self.is_informed(session);
         self.notify(session, VmmEvent::Observed(observed), out);
         if let Some(hint) = failed {
             self.notify(session, VmmEvent::Hint(hint), out);
         }
-        for event in self.agent.clone() {
-            self.notify(session, VmmEvent::Agent(event), out);
+        if !informed {
+            for event in self.agent.clone() {
+                self.notify(session, VmmEvent::Agent(event), out);
+            }
         }
     }
 

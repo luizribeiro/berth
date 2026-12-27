@@ -91,3 +91,42 @@ After boot, verify the same marker and serials and write a second marker. Stop t
 repeat with `--to vz` and verify both markers. A pending operation must finish before the
 next step. If a probe or permission check fails, keep the source VM stopped and inspect
 `berth vm show alpine` and `berth node show NAME` before retrying.
+
+## Integrated dogfood checkpoint
+
+This checkpoint supersedes the starting matrices for test planning. The current
+node offers and the VM's applied ABI determine what an operator can actually do.
+The first shared tree with supervised Mac pause, nesting tests and the Linux
+sleep experiment is `64219d5ce`. It is an integration build.
+
+| Area | Checked | Remaining work |
+| --- | --- | --- |
+| Placement | Signed host and guest architecture, accelerator, version, hard and soft selection, offline and missing offers. A changed preference keeps an existing pin. | Run the final binaries in a mixed physical fleet. Keep a blocked backend visible with its reason. |
+| Linux | x86_64 KVM conformance passed 81 cases. Debian boots, serial console, CPU weighting and real fleet use through another node passed. | Repeat on physical ARM64 KVM and two distinct physical migration hosts. |
+| Apple Silicon | Supervised ARM64 Linux on VZ and QEMU/HVF. Direct VZ boot, EFI, persistent disk, VM restart, pause, reattachment and nested workload probes. | Verify the exact packaged helpers. Check the [hardware log](../macos/RC2.md) for limits on guest channels, networking, archive operations and boot inputs. |
+| Portability | Both local switch directions and both transfer directions between isolated instances on ferrum, including interruption. Linux stopped moves use separate instances with real signed transport. | Check physical node failure and return. Preserve the explicit fresh EFI requirement. An x86_64 to ARM64 conversion is outside this profile. |
+| Storage | RAW and QCOW2 conversion and export, Linux stopped snapshot rollback with a real Debian disk and EFI marker, APFS snapshot rollback on both Mac backends. | Repeat package tests, check free-space failures and keep unsupported attachment formats gated. See [storage](storage-portability.md). |
+| Power | See the [lifecycle evidence](vm-lifecycle.md). Pause and daemon reattachment preserve guest RAM. | Verify public pause and resume on the packaged runtimes, including an older proxy at upgrade. Keep durable checkpointing experimental. |
+| Deployment | Shared module settings, rendering and declared resources. Compared generated manifests. Tested a disposable user instance and evaluated Darwin jobs without activating them on the host. | Test the built packages and upgrade and rollback in isolated deployments. |
+| Compatibility | Retained the RC1 fixtures and introduced a separate RC2 set. A Linux workspace run passed 2,421 tests with 116 opt-in cases scheduled separately. | Rerun checks on the assembled tree. Verify package identity, install, guest operations, backup recovery and cleanup. |
+
+### Release sequence
+
+1. Merge only reviewed changes. Compare compatibility fixtures, generated API,
+   manifests, current offers and backend denial paths. Keep the [parity
+   audit](rc2-parity.md) with the release notes.
+2. Run workspace, conformance and guest suites independently. Retain each
+   failing case and its rerun. Include denied operations, interrupted copies,
+   stale state, storage exhaustion and daemon restart.
+3. Build from the checked revision. Check the client and node together on
+   each host. Verify the isolated installer, distribution scans, version and
+   helper signatures. Test a backed-up RC1 deployment and a complete rollback
+   without allowing duplicate instances to run.
+4. Give the tester the checksum, exact source revision, installation steps,
+   recovery instructions and physical lab checklist. Keep the build private.
+   Record any unsupported operations separately from tests awaiting hardware.
+
+After dogfooding, prioritize measured gaps in guest tooling and isolation,
+then storage providers and broader portability. Treat Rosetta, whole-system
+emulation, durable RAM saves and live migration as experiments with separate
+evidence. Do not use a successful stopped move as proof of live migration.

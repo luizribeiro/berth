@@ -18,8 +18,8 @@ use std::{collections::BTreeMap, time::Duration};
 
 use berth_api::{
     AgentState, AgentStatus, CloneVm, DeleteVmQuery, ListQuery, MoveVm, NicStatus, NoBody, NoPath,
-    NodeRef, Op, Operation, PatchVm, PowerQuery, ProblemCode, ProjectQuery, PutQuery, RenameVm,
-    SwitchBackend, Vm, VmPath, ops,
+    NodeRef, Op, OpKind, Operation, PatchVm, PowerQuery, ProblemCode, ProjectQuery, PutQuery,
+    RenameVm, SwitchBackend, Vm, VmPath, ops,
 };
 use berth_caps::BackendId;
 use berth_client::{Client, ClientError};
@@ -77,6 +77,10 @@ pub enum Command {
         #[arg(long)]
         no_wait: bool,
     },
+    /// Pause a running VM in memory. Stopping the VM discards its memory.
+    Pause(PauseOptions),
+    /// Continue a VM paused by a user on this run.
+    Resume(PauseOptions),
     /// Stop a VM and delete it with its disks.
     ///
     /// A protected VM is not deleted, also not with --force, until `berth vm set <VM> --protected
@@ -242,6 +246,15 @@ impl Which {
 }
 
 #[derive(Debug, clap::Args)]
+pub struct PauseOptions {
+    #[command(flatten)]
+    which: Which,
+    /// Return once the node accepts the operation.
+    #[arg(long)]
+    no_wait: bool,
+}
+
+#[derive(Debug, clap::Args)]
 pub struct Power {
     #[command(flatten)]
     which: Which,
@@ -286,6 +299,8 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
         }
         Command::Stop(options) => options.run(app, &ops::VM_STOP).await,
         Command::Restart(options) => options.run(app, &ops::VM_RESTART).await,
+        Command::Pause(options) => set_paused(app, options, true).await,
+        Command::Resume(options) => set_paused(app, options, false).await,
         Command::Reset { which, no_wait } => {
             power(
                 app,
@@ -556,6 +571,39 @@ pub async fn shutdown(
 fn graceful(vm: Option<&Vm>) -> Duration {
     let seconds = vm.and_then(|vm| vm.spec.stop.graceful_timeout_seconds);
     Duration::from_secs(seconds.unwrap_or_default().into())
+}
+
+async fn set_paused(app: &App, options: PauseOptions, paused: bool) -> anyhow::Result<()> {
+    let client = app.client().await?;
+    let (op, kind) = if paused {
+        (&ops::VM_PAUSE, OpKind::Pause)
+    } else {
+        (&ops::VM_RESUME, OpKind::Resume)
+    };
+    let which = options.which;
+    let path = which.path();
+    let query = ProjectQuery {
+        project: which.project,
+    };
+    let operation = client.call(op, path, query, NoBody).await?;
+    if operation.kind != kind
+        || operation.vm.is_none()
+        || matches!(which.vm, VmRef::Id(vm) if operation.vm!=Some(vm))
+    {
+        anyhow::bail!("the node did not confirm {kind} for the requested VM");
+    }
+    if options.no_wait {
+        return print_operation(app, &operation);
+    }
+    let done = app.finish_operation(&client, &operation).await?;
+    if done.id != operation.id
+        || done.node != operation.node
+        || done.vm != operation.vm
+        || done.kind != kind
+    {
+        anyhow::bail!("the node returned a different operation while waiting for {kind}");
+    }
+    print_operation(app, &done)
 }
 
 /// `more` is how long to wait beyond what other things need. Without it nobody waits.

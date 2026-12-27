@@ -16,8 +16,8 @@ a feature. A running VM can have an older plan than the current node offers.
 | Guest reboot | Let the guest OS shut down and boot inside the existing VM. Observe a new boot without applying pending hardware changes. | Guest action. Agent and backend support vary. |
 | Hardware reset | Reset immediately in the same VMM. RAM and outstanding writes can be lost. | `berth vm reset` requires `lifecycle.reset`. VZ lacks it. |
 | Restart or power cycle | Stop and start a fresh VMM, applying pending settings. A forced cycle skips graceful shutdown. | `berth vm restart`, optional `--grace` or `--force` |
-| Pause and resume | Stop vCPU execution and resume the same run. RAM, disks, ownership and capacity remain allocated. | `lifecycle.pause` in the proxy. No general CLI pair yet. |
-| Sleep and wake | The guest suspends its own devices and execution. Wake it through the appropriate emulated signal. | QEMU reports guest suspension. End-to-end guest wake is unverified. |
+| Pause and resume | Stop vCPU execution and resume the same run. RAM, disks, ownership and capacity remain allocated. | `berth vm pause` and `berth vm resume` require `lifecycle.pause` and the guarded proxy protocol. |
+| Sleep and wake | The guest suspends its own devices and execution. Wake it through the appropriate emulated signal. | QEMU reports guest suspension on some machines. Only the standalone x86 S3 test verified wake. |
 | Guest hibernate | The OS writes memory to its own disk and powers off. The next compatible boot restores that image. | Guest-dependent. Preserve disk, firmware and hardware identity. |
 | Save and restore | Persist CPU, RAM and device state, close the VMM and release RAM. Restore against the exact coupled storage state. | Experimental investigation. A stopped disk snapshot cannot recover running applications. |
 | Discard saved state | Explicitly abandon unsaved work, then allow a cold boot. | Future destructive operation with separate authorization and audit. |
@@ -27,6 +27,42 @@ A guest reboot, hardware reset and VMM restart have different consequences for
 pending changes. A backend that lacks one should report that fact and explain
 the alternatives. Never substitute a reset or forced shutdown automatically for
 a request that promises to preserve RAM.
+
+## Pause a running VM
+
+Use a disposable VM. Verify that its phase is running, then record its
+`status.incarnation`, boot ID and a value kept in guest memory. On a Linux
+guest with a working agent, check the boot ID before and after using
+`berth vm exec web --no-stdin -- cat /proc/sys/kernel/random/boot_id`.
+Use a private marker on a tmpfs such as `/dev/shm` to check memory.
+
+```sh
+berth -o json vm show web
+berth vm pause web
+berth -o json vm show web
+berth vm resume web
+berth -o json vm show web
+```
+
+Both commands require `vm.power`. The HTTP equivalents are
+`POST /v1/vms/{vm}/pause` and `POST /v1/vms/{vm}/resume`. Each takes an
+optional `project` query parameter and no request body. A 202 response
+identifies the operation. Follow it through completion. By default the CLI
+waits for the result. Use `--no-wait` for acceptance only.
+
+During a user pause, look for the paused phase and the condition that
+recommends resume. Desired power remains running. After resume, the
+incarnation, boot ID and in-memory value should be unchanged. Do not
+use SSH or a guest agent as a health check during pause. A paused VM
+cannot answer. New exec and connect requests are refused. The serial
+console remains available. A paused VM also cannot participate in a stopped move.
+
+A user resume cannot clear guest sleep, a disk fault or a watchdog pause.
+Check the conditions and correct the cause. If control is unknown, wait
+for the controller to reconnect before retrying. Resume the VM before
+asking it to shut down gracefully. A forced stop discards memory.
+An older proxy may advertise pause but lack guarded operations. Schedule
+a stop and start with the updated runtime before using these commands.
 
 ## Saving when the guest sleeps
 
@@ -69,7 +105,7 @@ is a precedent for restoring on the next start.
 
 ### Linux KVM experiment
 
-A standalone x86_64 test ran a Linux 6.18.67 initramfs on QEMU 11.1.2
+A [standalone x86_64 test](experiments/sleep-save.md) ran a Linux 6.18.67 initramfs on QEMU 11.1.2
 with q35, OVMF, one vCPU and 256 MiB. With S3 explicitly enabled, Linux
 entered deep sleep. QEMU emitted `SUSPEND`. The test wrote a local migration
 stream, terminated the original VMM and restored into a fresh process.
@@ -83,14 +119,52 @@ continue preserved the same markers. Neither run had network devices or a
 persistent root disk. Neither establishes safe support for an ordinary
 Berth VM. Do not change an existing VM's sleep hardware silently.
 
+### Debian disk persistence
+
+The [Debian variant](experiments/sleep-save.md#debian-with-a-writable-root)
+restored a paused Debian 13 VM with a writable QCOW2 root and persistent
+EFI on the same KVM host. The restored process kept its shell variable,
+boot ID and first disk marker. A cold boot after a second synchronized
+write and guest power cut recovered both markers with a fresh boot ID.
+The first run timed out waiting for an orderly shutdown from the boot
+hook. Neither result covers a production checkpoint or a networked VM.
+
+### Apple Silicon experiments
+
+On ferrum, QEMU 11.1.2 with HVF, two virtual CPUs, 512 MiB, no NIC and EL2
+disabled restored a local migration stream into a fresh, paused process.
+After continue, Linux retained the boot ID, a RAM-only marker, the disk
+serial and both CPUs. The disk and EFI hashes matched. With nesting
+enabled, the inner KVM workload failed after restore with KVM exit reason 17 even
+though the RAM check passed. A successful outer guest resume cannot
+qualify a VM running an inner hypervisor.
+
+A separate ferrum sweep passed VZ configuration validation for 31 valid configurations. Actual
+save attempts failed with VZ error 11 (permission denied) even with
+a writable destination and a minimal device set. The original guests
+resumed with their boot ID and RAM marker intact. No file was available
+for a restore. The [probe](../macos/test-vz-save) exercises minimal,
+direct-boot and EFI guests and requires a fresh helper process to verify
+the boot and memory markers.
+
+### When to report support
+
+Do not infer a durable save capability from pause, live migration support
+or successful configuration validation. Require a save followed by restore
+in a new process on the target host, with the same CPU, accelerator, machine
+version, firmware, nested mode and device set. Include a workload check
+for every guest-visible service. Recheck the actual VM before accepting
+an operation. Keep ordinary start and backup restore distinct from resuming
+a saved run. Berth has no public operation that writes a saved run today.
+
 ## Backend evidence and open gates
 
 | Backend | In-memory test | Still to prove |
 | --- | --- | --- |
 | Linux QEMU/KVM x86_64 | `just conformance qemu pause` checks a silent guest during pause and delivery of queued input after resume. Other cases cover reset, quit and full-disk pauses. | Guest sleep followed by save, VMM exit, restore and wake through Berth. |
 | Linux QEMU/KVM ARM64 | ARM lowering tests and emulated boot tests only. | Repeat lifecycle tests on real ARM64 KVM. |
-| macOS QEMU/HVF | The proxy observed paused and running states and the Linux guest completed disk checks. | Repeat with queued input, controller restart and a running nested guest. |
-| macOS VZ | Eight pause cycles, queued input and shutdown while paused on Apple Silicon. Legacy plans reject pause. | The tested machine-state save failed with VZ error 11. Verify supported device sets and restoration separately. |
+| macOS QEMU/HVF | The supervised guest held queued input, survived daemon reattachment while paused, and resumed the same boot and ABI. | Verify actual guest wake and a working inner KVM guest after restore. |
+| macOS VZ | Eight pause cycles, queued input, daemon reattachment and shutdown while paused. Legacy plans reject pause. | Investigate VZ error 11 and require a complete machine-state round trip. |
 
 ## Cross-cutting acceptance tests
 

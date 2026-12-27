@@ -120,6 +120,14 @@ fn to_backend() -> Vec<ToBackend> {
             VmmCommand::Probe,
             VmmCommand::Pause,
             VmmCommand::Resume,
+            VmmCommand::SetPaused {
+                incarnation: incarnation(),
+                paused: true,
+            },
+            VmmCommand::RetryDisk {
+                incarnation: incarnation(),
+                disk: "disk-data".parse().unwrap(),
+            },
             VmmCommand::Reset,
             VmmCommand::Stop(StopMode::Acpi),
             VmmCommand::Stop(StopMode::Quit),

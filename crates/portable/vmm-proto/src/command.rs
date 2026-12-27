@@ -1,5 +1,5 @@
 use berth_caps::Cap;
-use berth_types::{DeviceSlot, ExecRequest, GiB, GuestMetadata};
+use berth_types::{DeviceSlot, ExecRequest, GiB, GuestMetadata, Incarnation};
 use serde::{Deserialize, Serialize};
 
 use crate::{Phase, wire};
@@ -38,6 +38,16 @@ pub enum VmmCommand {
     Probe,
     Pause,
     Resume,
+    /// A delayed request must never reach a replacement guest or clear a fault.
+    SetPaused {
+        incarnation: Incarnation,
+        paused: bool,
+    },
+    /// Space may have returned after the guest was stopped for another reason.
+    RetryDisk {
+        incarnation: Incarnation,
+        disk: DeviceSlot,
+    },
     /// The guest runs afterwards, also when it was paused.
     Reset,
     Stop(StopMode),
@@ -127,7 +137,9 @@ impl VmmCommand {
     /// The capability without which the command is `Unsupported`.
     pub const fn needs(&self) -> Option<Cap> {
         match self {
-            Self::Pause | Self::Resume => Some(Cap::Pause),
+            Self::Pause | Self::Resume | Self::SetPaused { .. } | Self::RetryDisk { .. } => {
+                Some(Cap::Pause)
+            }
             Self::Reset => Some(Cap::Reset),
             Self::Stop(StopMode::Acpi) => Some(Cap::AcpiShutdown),
             Self::OpenStream { kind, .. } => Some(kind.needs()),
@@ -152,6 +164,8 @@ impl VmmCommand {
             Self::Bringup
                 | Self::Pause
                 | Self::Resume
+                | Self::SetPaused { .. }
+                | Self::RetryDisk { .. }
                 | Self::Reset
                 | Self::Stop(_)
                 | Self::GrowDisk { .. }

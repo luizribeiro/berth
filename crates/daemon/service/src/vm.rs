@@ -151,6 +151,7 @@ pub trait VmService: Send + Sync {
         verb: PowerVerb,
         options: PowerOptions,
     ) -> Result<Operation, Problem>;
+    async fn set_paused(&self, permit: &Permit, paused: bool) -> Result<Operation, Problem>;
     async fn unlock(&self, permit: &Permit) -> Result<Vm, Problem>;
     /// Fails if another VM of this node has the name. The caller has asked the other nodes, and whether
     /// somebody may take a new name in that project.
