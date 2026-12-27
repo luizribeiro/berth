@@ -18,6 +18,32 @@ Read `items` for the VMs you can see. Check `unreachable` for nodes that didn't 
 
 The system service uses `/run/berth/api.sock`. Local requests identify you through your operating system account. On a remote fleet connection, the CLI signs requests with a device or token key. Inside a VM, the [guest API](/docs/grants/) exposes a restricted set of requests through `/run/berth-guest/api.sock`.
 
+## Requests from inside a guest
+
+A guest's own requests go through the [guest agent's socket](/docs/grants/#inspect-what-the-guest-can-do). Run these calls inside the guest as root or a member of `berth-guest`, with the guest API enabled on the node. They concern the calling VM. Creating child VMs needs a separate grant.
+
+| Request | Result |
+| --- | --- |
+| `GET /v1/self` | The VM's current identity, name and expiry. |
+| `GET /v1/self/metadata` | Its ID, name, hostname and authorized public SSH keys. |
+| `GET /v1/self/quota` | Limits and usage for the guest's grants. Run this on a guest hosted by the home node. |
+| `POST /v1/self/ready` | Record a readiness event once per VM run. |
+| `DELETE /v1/self` | **Delete the calling VM and its new disks.** Only a VM with a deletion timer can make this request. Save results outside the VM first. |
+
+An agent marked `ready` can accept commands while your application is still starting. When the application is ready for work, it can signal that separately. For the [runner on `attic`](/docs/grants/#prepare-the-runner), start watching [events](/docs/operations/#watch-changes-and-check-access) on the administrator laptop **before** sending the signal.
+
+```sh
+berth --context home --via attic events --project default
+```
+
+In a second terminal on the laptop, [open a CLI shell](/docs/installation/#manage-an-existing-fleet), then [open a shell in the runner](/docs/grants/#ask-for-a-worker-from-inside-the-runner). If the guest has `curl`, run this inside it.
+
+```sh
+curl --unix-socket /run/berth-guest/api.sock -X POST http://berth/v1/self/ready
+```
+
+Expect an empty response on success (HTTP 204). Look for `the guest is ready` with the runner's name in the first terminal. Repeating the request during the same run won't produce another event. Use `--since 0` to include earlier events and **Ctrl+C** to stop watching.
+
 ## Read an endpoint
 
 An **endpoint** pairs a method with a path. Find `GET /v1/vms` in the [HTTP reference](/docs/reference/api/). The [OpenAPI 3.1 document](/openapi.json) describes request and response fields and includes several Roost-specific entries.

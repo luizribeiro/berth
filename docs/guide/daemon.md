@@ -15,13 +15,13 @@ berthd user status --instance trial
 berth --instance trial vm list
 ```
 
-`BERTH_INSTANCE` supplies the name when you omit `--instance`. The `user` commands fall back to `default`. The CLI has [additional rules for choosing a connection](/docs/fleet/#choose-a-connection).
+`BERTH_INSTANCE` supplies the name when you omit `--instance`. The `user` commands fall back to `default`. The CLI has [additional rules for choosing a connection](/docs/connections/#switch-destinations).
 
 ## Stop it
 
 `berthd user down --instance trial` stops the service. Existing VMs keep running. Add `--stop-vms` to shut them down too.
 
-**Adding `--purge` deletes the instance's state and disks.** Storage pools with their own paths keep their files. Check [where your disks live](/docs/storage/) first.
+**Adding `--purge` deletes the instance's state and disks.** Storage pools with their own paths keep their files. Check [where your disks live](/docs/storage-pools/) first.
 
 ## Run in a terminal
 

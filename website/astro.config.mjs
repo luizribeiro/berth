@@ -25,8 +25,11 @@ export default defineConfig({
                 {
                     label: 'Virtual machines',
                     items: [
+                        guide('Projects', 'projects'),
                         guide('Managing VMs', 'virtual-machines'),
-                        guide('Images and disks', 'storage'),
+                        guide('Images', 'images'),
+                        guide('Disks and volumes', 'storage'),
+                        guide('Storage pools', 'storage-pools'),
                         guide('Guest agent', 'guest-agent'),
                         guide('Networking', 'networking'),
                         guide('Sandboxes', 'sandboxes'),
@@ -37,9 +40,12 @@ export default defineConfig({
                     label: 'Fleets',
                     items: [
                         guide('Your first fleet', 'fleet'),
+                        guide('Connections', 'connections'),
                         guide('Architecture', 'architecture'),
-                        guide('Users and permissions', 'access'),
+                        guide('Users and groups', 'users'),
+                        guide('Roles and permissions', 'access'),
                         guide('Placement', 'placement'),
+                        guide('Defaults and limits', 'settings'),
                         guide('Guest grants', 'grants'),
                         guide('Recovery', 'recovery'),
                     ],

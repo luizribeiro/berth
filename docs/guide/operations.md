@@ -35,7 +35,7 @@ A **lock** keeps two operations from changing the VM at once. Check the steps be
 
 ## Watch changes and check access
 
-An **event** records a change on one node. Follow new changes in the `default` project with one JSON object per line. Press **Ctrl+C** to stop.
+An **event** records a change on one node. By default the stream starts with the next change. Follow new changes in the `default` project with one JSON object per line. Press **Ctrl+C** to stop.
 
 ```sh
 berth events --project default -o json
@@ -49,7 +49,9 @@ The **audit log** records access decisions, including who asked to do what, the 
 berth audit --denied --since 1h --limit 20
 ```
 
-Add `--local` to ask only the node you contacted. Use `-o json` to find a particular request by its `requestId`.
+Add `--local` to ask only the node you contacted. Use `-o json` to look for a `requestId`. Identical denials within ten seconds can share one record. Read `count` for the number of attempts and `at` for the most recent one.
+
+Each node keeps a bounded log. Allowed and refused requests have separate space, with two more shares for allowed and refused guest requests. As a share fills, its oldest entries go first. Save the output elsewhere if you need a lasting record.
 
 ## Use the CLI in scripts
 

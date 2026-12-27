@@ -12,14 +12,14 @@ uname -m
 ls -l /dev/kvm
 id
 systemctl --user show-environment > /dev/null
-berthd user status
 ```
 
 A local node requires x86_64 Linux, access to KVM and a working systemd session. If `/dev/kvm` is missing, check whether virtualization is enabled on the host. Inside another VM, the outer host must expose [nested virtualization](/docs/grants/) so a guest can run VMs of its own. If the device exists, check whether your current account can read and write it.
 
-For the default instance, try starting the daemon and then inspect the journal.
+Once these checks pass, [open a shell with the node tools](/docs/start/#open-a-shell). Check the default instance, try starting it and read the service log.
 
 ```sh
+berthd user status
 berthd user up
 journalctl --user -u berthd-default.service -b
 ```

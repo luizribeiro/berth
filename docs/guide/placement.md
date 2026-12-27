@@ -22,9 +22,20 @@ The plan shows the image digest. Roost uses that fingerprint to pin a named imag
 
 ## Choose a group of nodes
 
-A **node pool** groups machines for a particular kind of work. A [storage pool](/docs/storage/) holds data on one node. A **label** is a key and value you assign to describe a machine.
+A **node pool** groups machines for a particular kind of work. A [storage pool](/docs/storage-pools/) holds data on one node. A **label** is a key and value you assign to describe a machine.
 
-Put `attic` and `cellar` in a pool called `builds`. Mark `attic` as the machine upstairs, then ask for a plan that requires both the pool and the label.
+A pool is created by assigning membership. Check existing memberships and labels on both nodes before changing them. Review [access rules](/docs/access/) for `/pools/builds` first. Roles there can cover the member nodes and their storage. A VM's own permissions still come from the VM, its project and wider access rules, wherever it runs.
+
+```sh
+berth --context home node show attic
+berth --context home node show cellar
+berth --context home access acl list
+berth --context home access effective /pools/builds
+```
+
+`access effective` checks your own permissions. In the access list, look for roles assigned on `/pools/builds` and inherited from `/`. Check each role with `access role show` and use `access effective /pools/builds --user ana` to check a particular user.
+
+On the fresh fleet, put `attic` and `cellar` in a pool called `builds`. Mark `attic` as the machine upstairs, then ask for a plan that requires both the pool and the label.
 
 ```sh
 berth --context home node set attic --pool builds --label floor=upstairs
@@ -34,6 +45,19 @@ berth --context home --via attic vm create worker --image debian-13 \
 ```
 
 Only `attic` matches. Drop `--require` to consider both nodes. Choose one of `--pool`, `--on` or `--somewhere` (automatic placement, the default). A node marked `explicit-only` needs `--on` even if it belongs to the pool. The global `--via` option chooses which node receives your request. The VM can run elsewhere.
+
+### Remove a member
+
+Undo the changes you made for this exercise. After removing `cellar`, run the plan without the label. Only `attic` belongs to the pool. Removing the last member leaves no candidates for `--pool builds`. The VMs already running stay where they are.
+
+```sh
+berth --context home node set cellar --no-pool builds
+berth --context home --via attic vm create worker --image debian-13 --pool builds --dry-run
+berth --context home node set attic --no-pool builds --unlabel floor
+berth --context home node show attic
+```
+
+Review any ACLs that refer to the pool name before reusing it. Use [`node set`](/docs/reference/cli/node/set/) with `--explicit-only true` if you want to reserve a host for named requests. Set it to `false` to make the host eligible for automatic placement again.
 
 ## Require a feature or express a preference
 
@@ -45,13 +69,4 @@ Roost normally exposes the host CPU model. You can request a versioned model suc
 
 ## Find the setting that applies
 
-A **default** fills in a value you left out. A **limit** sets a boundary even when you supply the value. Check what a new VM in the default project would get on `attic`.
-
-```sh
-berth --context home settings show --project default --node attic
-berth --context home node settings attic
-```
-
-For settings such as agent installation, the VM's own choice comes first, followed by project, node, fleet and built-in defaults. The strictest applicable limit wins. Changing a default affects new VMs. Use `berth vm show` with an existing VM's name to see where its settings came from.
-
-Use `node set` for the fleet's labels and pools. Use `node settings` for the CPU, memory and disk capacity the node offers. Local limits in `node.toml` still apply. On a system service, the node's `--shutdown-timeout` covers all VMs together while `--stop-timeout` sets the default for each VM. [CPU overcommit](/docs/architecture/#how-a-node-shares-cpu-time) changes how many vCPUs a node can assign. CPU weight determines how busy guests share CPU time.
+If the plan rejects a VM even when the node has room, check [defaults and limits](/docs/settings/) for that project and node.

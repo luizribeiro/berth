@@ -9,15 +9,16 @@ Roost ships two programs. You give commands to `berth`, the command-line interfa
 
 ## Check your host
 
-Use x86_64 Linux with systemd to run the service. Linux provides hardware virtualization through **KVM**, which your user must be able to access. The [Nix package manager](https://nixos.org/download/) builds the tools from the project's package definition, called a [flake](https://wiki.nixos.org/wiki/Flakes). Enable flakes before continuing. Check from the account you'll use to run VMs.
+Use x86_64 Linux with systemd to run the service. Linux provides hardware virtualization through **KVM**, which your user must be able to access. The [Nix package manager](https://nixos.org/download/) builds the tools from the project's package definition, called a [flake](https://wiki.nixos.org/wiki/Flakes). Enable flakes and install the OpenSSH client on the host before continuing. Check from the account you'll use to run VMs.
 
 ```sh
 uname -m
 test -r /dev/kvm && test -w /dev/kvm && echo "KVM is accessible"
 systemctl --user show-environment > /dev/null
+ssh -V
 ```
 
-Look for `x86_64` and `KVM is accessible`. The last command should finish quietly. If any check fails, see [Troubleshooting](/docs/troubleshooting/).
+Look for `x86_64` and `KVM is accessible`. The systemd check should finish quietly. The last line prints the SSH client version. If any check fails, see [Troubleshooting](/docs/troubleshooting/).
 
 ## Open a shell
 
@@ -54,9 +55,11 @@ berth image pull debian-13 \
 
 ## Boot and log in
 
-Give `web` two virtual CPUs (vCPUs), 2 GiB of memory and a 10 GiB **root disk**, the disk Debian boots from. On first boot, a program called **cloud-init** creates the guest account `me` and sets up login. It also installs the [guest agent](/docs/guest-agent/), a program inside Debian that lets Roost reach its SSH service.
+A **project** groups VMs and their disks. We'll use the built-in project `default`. Give `web` two virtual CPUs (vCPUs), 2 GiB of memory and a 10 GiB **root disk**, the disk Debian boots from. By default, this VM can reach the internet and your local network.
 
-SSH opens a shell on another computer using a pair of keys. Use the path to your SSH **public** key. Keep the private key on the computer you log in from. If you don't have a key pair yet, run `ssh-keygen -t ed25519` first.
+**SSH** opens a shell on another computer. Check for the OpenSSH client with `ssh -V`. If it's missing, install it on the host before continuing. The SSH client on your host proves your identity with a private key. The guest needs only the matching **public** key. If you don't have a pair, run `ssh-keygen -t ed25519` and accept the default path. For a key in a different location, use its `.pub` path below and load the matching private key into your SSH agent with `ssh-add` first.
+
+On first boot, **cloud-init** prepares Debian. It creates a guest account called `me`, authorizes the public key and installs the [guest agent](/docs/guest-agent/). The agent lets Roost reach Debian's SSH service.
 
 ```sh
 berth vm create web --image debian-13 --cpus 2 --memory 2G --disk 10G \
@@ -98,4 +101,4 @@ berth vm set web --protected off
 berth vm delete web
 ```
 
-Next, [choose how to run the node](/docs/installation/) or [manage another VM](/docs/virtual-machines/).
+Next, [choose how to run the node](/docs/installation/) or [see which project holds `web`](/docs/projects/).

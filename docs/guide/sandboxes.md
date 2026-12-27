@@ -45,4 +45,4 @@ berth vm set nightly --keep
 berth vm start nightly
 ```
 
-For the differences between network settings, see [Networking](/docs/networking/).
+The VM now runs without an expiry. When you're done, [delete the VM and its disk](/docs/start/#optional-cleanup) using `nightly` in place of `web`.

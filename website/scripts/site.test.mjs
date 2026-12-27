@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { existsSync, globSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parse } from 'parse5'
 
+const guides = new URL('../../docs/guide/', import.meta.url)
 const output = new URL('../dist/', import.meta.url)
 
 test('docs include the current reference, search index, and exact OpenAPI document', () => {
@@ -79,17 +81,26 @@ test('the Next links reach every guide after its prerequisites', () => {
     }
     assert.equal(trail.at(-1), '/docs/reference/api/')
 
-    const guides = new URL('../../docs/guide/', import.meta.url)
     for (const path of globSync('**/*.md', { cwd: guides })) {
         const url = '/docs/' + path.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '/')
         assert.ok(trail.includes(url), 'missing guide ' + url)
     }
 
     for (const sequence of [
-        ['start', 'virtual-machines', 'storage', 'guest-agent', 'networking', 'sandboxes'],
+        [
+            'start',
+            'installation',
+            'projects',
+            'virtual-machines',
+            'images',
+            'storage',
+            'storage-pools',
+        ],
+        ['storage', 'guest-agent', 'networking', 'sandboxes', 'operations', 'fleet'],
         ['virtual-machines', 'operations', 'recovery'],
-        ['fleet', 'architecture', 'recovery', 'appliance'],
-        ['fleet', 'access', 'placement', 'grants', 'declarative', 'nixos'],
+        ['fleet', 'connections', 'architecture', 'recovery', 'appliance'],
+        ['projects', 'fleet', 'users', 'access', 'placement', 'settings', 'grants', 'recovery'],
+        ['recovery', 'declarative', 'nixos', 'appliance', 'troubleshooting', 'api'],
         ['operations', 'api', 'reference/cli', 'reference/manifest', 'reference/nixos'],
     ]) {
         let previous = 0
@@ -97,6 +108,20 @@ test('the Next links reach every guide after its prerequisites', () => {
             const index = trail.indexOf('/docs/' + slug + '/')
             assert.ok(index > previous, slug + ' must follow ' + trail[previous])
             previous = index
+        }
+    }
+})
+
+test('shell and JSON examples in the guides parse', () => {
+    for (const path of globSync('**/*.md', { cwd: guides })) {
+        const source = readFileSync(new URL(path, guides), 'utf8')
+        for (const [, language, example] of source.matchAll(/^```(sh|json)\n([\s\S]*?)^```$/gm)) {
+            if (language === 'json') {
+                assert.doesNotThrow(() => JSON.parse(example), path)
+            } else {
+                const result = spawnSync('sh', ['-n'], { input: example, encoding: 'utf8' })
+                assert.equal(result.status, 0, path + '\n' + example + result.stderr)
+            }
         }
     }
 })

@@ -3,30 +3,34 @@ title: Working with VMs
 description: Plan a VM, find its host, adjust its resources, and decide which disks to keep when you remove it.
 ---
 
-A **project** groups VMs and disks. Two projects can each have a VM named `builds`. Within one project each name is unique. Use `--project` to choose a project by name. The examples here use the project `default` and the `debian-13` image from [Your first virtual machine](/docs/start/).
+Use the [local user instance](/docs/start/#start-a-node), the [`default` project](/docs/projects/) and the `debian-13` image from [Your first virtual machine](/docs/start/). Leave `web` running. We'll make a separate VM called `builds` and keep its system disk for later.
 
 ## Preview placement
 
 **Placement** is the choice of node to run a VM. Even on a single node, it's useful to check whether a build machine will fit. A **dry run** shows the plan without creating anything.
 
+A **virtual network card** connects a guest to a network. By default a persistent VM can reach the internet and your local network. Give this build machine no network card so we can inspect a copy offline later.
+
 ```sh
-berth vm create builds --image debian-13 --cpus 2 --memory 2G --disk 20G --dry-run
+berth vm create builds --image debian-13 --cpus 2 --memory 2G --disk 20G \
+  --network none --dry-run
 ```
 
 To choose a specific node, use `--on` with a name from `berth node list`. A successful preview doesn't reserve capacity.
 
 ## Start a VM
 
-Use the same public key as for `web`. List your VMs to find the new one, then inspect it by name.
+Use the same SSH public key as for `web`.
 
 ```sh
 berth vm create builds --image debian-13 --cpus 2 --memory 2G --disk 20G \
+  --network none \
   --user me --ssh-key ~/.ssh/id_ed25519.pub
-berth vm list
+berth vm list --project default
 berth vm show builds
 ```
 
-The VM can be running while the guest is still booting. For a shell, use `berth vm ssh builds`. For a single command, use `berth vm exec builds -- uname -a`. The [guest agent](/docs/guest-agent/) can do both over a direct connection to the host.
+Check the node and phase in `vm show`. A running VM can still be booting. The [guest agent](/docs/guest-agent/) uses a separate channel to the host, so you can run `berth vm exec builds -- uname -a` or open a shell with `berth vm ssh builds` even offline. Allow a couple of minutes for first boot. Type `exit` to return to the host.
 
 ## Read the result
 
@@ -38,7 +42,7 @@ berth -o json vm show builds
 
 - `kind` tells you which type of object you're looking at.
 - `metadata` identifies it. The ID stays with this VM. Deleting it and creating another `builds` gives the new VM a different ID. A **label** is a tag you choose, such as `team=tools`.
-- `spec` is the configuration you asked for, including memory and disks.
+- `spec` is the configuration, including defaults for fields you left out. `vm show` marks where [defaults](/docs/settings/) came from.
 - `status` shows what's happening. Compare `desiredPower` with `phase` to see whether the VM has reached the requested state. Check `agent` separately to see if the guest can accept commands.
 
 A **generation** counts revisions to the configuration. `observedGeneration` tells you which revision the node has seen. Check `pendingRestart` for changes that need a restart. An **incarnation** identifies a single run of this VM. If it stopped, `lastStop` records why.
@@ -79,31 +83,67 @@ For larger changes, `vm set --file` reads a JSON **patch** containing only the f
 
 Use `vm stop --force` or `vm reset` only if you're prepared to lose unsaved work. The first cuts power. The second immediately resets the virtual hardware.
 
-A **run strategy** controls what happens when a guest stops on its own. Choose one with `--run-strategy`.
+A **run strategy** controls when a new VM starts and what happens when its guest stops on its own. Set it with `--run-strategy` on `vm create` or `vm set`. An explicit `vm stop` keeps the VM off even with `always`.
 
-| Strategy | What happens |
-| --- | --- |
-| `always` | Start again even after a clean guest shutdown. |
-| `rerun-on-failure` | Start again after a failure. Leave a cleanly shut down guest off. |
-| `manual` | Wait for a request to start or stop. |
-| `halted` | Keep the VM stopped. |
+| Strategy | At creation | After the guest stops |
+| --- | --- | --- |
+| `rerun-on-failure` (default) | Starts | Restart after failure. Stay off after a clean shutdown. |
+| `always` | Starts | Restart even after a clean shutdown. |
+| `manual` | Stopped | Wait for `vm start`. |
+| `halted` | Stopped | Refuse `vm start` until you change the strategy. |
 
-**Autostart** controls boot with the host. In a VM spec, `autostart.enabled` lets the host start the VM without waiting for the daemon and `autostart.order` sets the order, lowest number first. If you leave it unset, the daemon uses the run strategy when recovering previously running VMs.
+On a [user instance](/docs/installation/#run-as-your-own-user), run `berthd user up` after reboot. The daemon uses the run strategy to recover VMs that were running.
+
+**Host autostart requires the system service.** On a [NixOS host](/docs/nixos/), `autostart.enabled` in the VM spec lets the host start a VM without waiting for the daemon. `autostart.order` sets the order, lowest first. Autostart is off by default and incompatible with `halted`.
 
 To put a time limit on a new VM, choose `--stop-after 8h` to retain its files or `--delete-after 1h` to delete it with its new disks. Time runs from creation. See [sandboxes](/docs/sandboxes/) for examples.
 
-## Stop or delete a VM
+## Clone a stopped VM
 
-For a break, run `berth vm stop builds` and later `berth vm start builds`. The disk survives the stop.
+This step is optional. A **clone** gets its own copies of the disks, including any attached volumes. It needs space on the same node. Apply any pending changes with `berth vm restart builds` before stopping it. On a shared node, cloning also requires [access to VM credentials](/docs/access/) (`vm.credentials`).
 
-While it's stopped, `berth vm clone builds copy` can make a second VM with new hardware identifiers. The disk copy can contain passwords, tokens and SSH host keys. Review [what the clone inherits](/docs/reference/cli/vm/clone/) before sharing it.
-
-A **volume** is a disk you can keep independently of a VM. To remove `builds` and keep its disks as volumes, turn off deletion protection and request retention explicitly. The VM's settings will be lost.
+Record the guest's identity first. Stop the VM, make the copy and compare their VM IDs and disk serial numbers.
 
 ```sh
-berth vm set builds --protected off
-berth vm delete builds --keep-volumes
-berth volume list
+berth vm exec builds -- hostname
+berth vm exec builds -- cat /etc/machine-id
+berth vm stop builds
+berth vm clone builds copy
+berth vm show builds
+berth vm show copy
 ```
 
-`--force` cuts power during deletion. Deletion protection still applies. Omitting `--keep-volumes` deletes the disks created with the VM. See [Images and storage](/docs/storage/) for reusing volumes.
+Both VMs should be stopped, with different IDs and serial numbers. The copy has new hardware identifiers, but the files on disk can still identify the original machine. If the source has cloud-init settings, as `builds` does, first boot runs cloud-init again. Review any custom setup scripts before starting the clone.
+
+```sh
+berth vm start copy
+berth vm exec copy -- hostname
+berth vm exec copy -- cat /etc/machine-id
+berth vm show copy
+```
+
+Expect the hostname `copy` here. A custom hostname or machine ID can survive the copy. For a networked clone, Roost assigns fresh host ports to any [port forwards](/docs/networking/). Check the `forward` lines in `vm show` before connecting.
+
+Before sharing the clone, replace any duplicated machine IDs and SSH host keys, review authorized login keys and rotate copied passwords and tokens. Debian usually regenerates SSH host keys with cloud-init. [Some guests keep them](/docs/reference/cli/vm/clone/).
+
+When done testing, delete the copy and its disks.
+
+```sh
+berth vm set copy --protected off
+berth vm delete copy
+```
+
+## Stop or delete a VM
+
+For a break, use `berth vm stop builds` and later `berth vm start builds`. Stopping keeps the VM's configuration and disks and still reserves capacity.
+
+To remove `builds` but keep its root disk as a **volume** you can attach to another VM, turn off deletion protection and request retention. **Deletion discards the VM's settings.**
+
+```sh
+berth volume list --project default
+berth vm set builds --protected off
+berth vm delete builds --keep-volumes
+berth volume list --project default
+```
+
+Compare the two lists by ID. The new volume is usually `builds-root`. If the name was taken, look for `disk-` followed by the volume ID. Use the new volume's actual name wherever you see `builds-root` in [Disks and volumes](/docs/storage/#boot-a-retained-system-disk). Without `--keep-volumes`, deletion removes the disks created with the VM. Volumes you attached separately survive either way. `--force` cuts power during deletion and still respects deletion protection.

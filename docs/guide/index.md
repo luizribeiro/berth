@@ -14,7 +14,7 @@ Imagine you have a spare laptop. You want to try Debian on it without replacing 
 3. **Create a VM named `web`.** The VM starts with the contents of the image. It writes changes to its own disk. You can use the same image to make another VM without sharing those changes.
 4. **Log in.** A small program inside Debian, the **guest agent**, lets the host reach the guest. You can open a shell by naming `web`.
 
-[Try it on your computer](/docs/start/) or [choose another installation](/docs/installation/).
+[Try it on your computer](/docs/start/) or [choose another installation](/docs/installation/). Roost's current commands are `berth` for the CLI and `berthd` for the daemon.
 
 ## Where things live
 
@@ -22,18 +22,27 @@ A **volume** is a disk you can keep and reuse. A **storage pool** is a place on 
 
 A **fleet** lets you manage nodes together. It can start with one node. A **device** identifies a client, such as your laptop, to the fleet. One computer can have several device identities. A **context** is a saved connection on that device. It tells the CLI which fleet to contact and how to identify you.
 
-You can follow the guides in order from [your first VM](/docs/start/). Each one builds on the last. For a particular task, jump in below.
+## Read the guides in order
+
+1. **One computer.** Start with [your first VM](/docs/start/) and keep `web` running. Learn how to find it in a [project](/docs/projects/), reuse a disk and reach a service in the guest.
+2. **Several computers.** [Your first fleet](/docs/fleet/) starts a separate exercise with two fresh hosts and a laptop. You'll give a teammate access, choose a host for a job and set resource limits.
+3. **Repeatable setups.** Return to your first computer and [describe a VM in a file](/docs/declarative/). The [NixOS](/docs/nixos/) and [appliance](/docs/appliance/) guides are optional deployment paths.
 
 ## Put your machines to work
 
 | I want to… | Read |
 | --- | --- |
+| Choose a template for a new VM | [Images](/docs/images/) |
 | Run a build in a temporary VM called a sandbox | [Sandboxes](/docs/sandboxes/) |
 | Reach a guest service from the host | [Guest agent](/docs/guest-agent/) |
-| Keep a disk after deleting a VM | [Storage](/docs/storage/) |
+| Keep a disk after deleting a VM | [Disks and volumes](/docs/storage/) |
+| Put disks on a separate drive | [Storage pools](/docs/storage-pools/) |
 | Choose which networks a VM can reach | [Networking](/docs/networking/) |
 | Add a spare computer as a host | [Fleets](/docs/fleet/) |
-| Give a teammate access to one project | [Access](/docs/access/) |
+| Switch between hosts and fleets | [Connections](/docs/connections/) |
+| Add a teammate | [Users and groups](/docs/users/) |
+| Give a team access to a project | [Roles and permissions](/docs/access/) |
+| Cap the memory or CPUs a VM can use | [Defaults and limits](/docs/settings/) |
 | Follow a long-running change | [Operations](/docs/operations/) |
 | Find a host that fits a VM | [Placement](/docs/placement/) |
 | Let a guest request its own temporary VMs | [Guest grants](/docs/grants/) |

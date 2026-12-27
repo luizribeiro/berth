@@ -13,7 +13,7 @@ const options = [
     {
         title: 'NixOS',
         description:
-            'Add this input to your system flake, then import the NixOS module and enable the service.',
+            'On x86_64 NixOS, add this input to your system flake, then import the module to run a host service.',
         command: 'inputs.berth.url = "github:luizribeiro/berth";',
         next: 'Configure your system',
         href: '/docs/nixos/',
@@ -21,7 +21,7 @@ const options = [
     {
         title: 'Appliance',
         description:
-            'Try a dedicated host inside a virtual machine. You’ll need Linux with hardware virtualization (KVM) and Nix.',
+            'Try a dedicated host inside a virtual machine. You’ll need x86_64 Linux with hardware virtualization (KVM) and Nix.',
         command: 'nix run github:luizribeiro/berth#appliance-vm',
         next: 'Set up the appliance',
         href: '/docs/appliance/',
@@ -29,7 +29,7 @@ const options = [
     {
         title: 'CLI only',
         description:
-            'Manage a group of hosts (a fleet) from your laptop. Open a shell with Nix and log in with a one-time invite from the administrator.',
+            'Manage a fleet of hosts from x86_64 or ARM64 Linux or an Apple silicon Mac. Open a Nix shell and log in with a one-time invite from the administrator.',
         command: 'nix shell github:luizribeiro/berth#berth-dist',
         next: 'Join an existing fleet',
         href: '/docs/installation/#log-in-with-the-cli',
