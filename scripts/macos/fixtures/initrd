@@ -38,6 +38,26 @@ mount -t devtmpfs dev /dev
 exec </dev/hvc0 >/dev/hvc0 2>&1
 stty -echo
 
+if tr ' ' '\n' </proc/cmdline | grep -Fxq 'berth.ignore_power=1'; then
+    test -d /sys/firmware/efi && test "$(ls /sys/class/net)" = lo || exit 1
+    cat /proc/sys/kernel/random/boot_id >/tmp/boot
+    for device in /dev/input/event*; do
+        [ -c "$device" ] || continue
+        echo INPUT "$device" "$(cat "/sys/class/input/${device##*/}/device/name")"
+        (
+            # On ARM64 a 24-byte input_event ends with little-endian type, code and value.
+            while event=$(dd bs=24 count=1 2>/dev/null | hexdump -ve '1/1 "%02x"') && [ "${#event}" -eq 48 ]; do
+                echo "EVENT $device $event"
+                case "$event" in
+                    *0100740001000000) touch /tmp/button && echo POWER-IGNORED; break ;;
+                esac
+            done
+        ) <"$device" &
+    done
+    echo "READY $(uname -m) $(cat /sys/block/vda/serial) $(cat /tmp/boot)"
+    exec sh -i
+fi
+
 if [ -f /vsock.ko ]; then
     insmod /vsock.ko && insmod /vmw_vsock_virtio_transport_common.ko &&
         insmod /vmw_vsock_virtio_transport.ko || echo "BERTH VSOCK FAILED"

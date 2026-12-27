@@ -22,7 +22,7 @@ def directory(cluster, parent, child):
     return entry(b".", cluster) + entry(b"..", parent) + child
 
 
-def loader_entry():
+def loader_entry(config):
     # systemd-boot requires a .conf extension, which cannot fit in an 8.3 name.
     short = b"BERTH~1 CON"
     checksum = 0
@@ -30,13 +30,17 @@ def loader_entry():
         checksum = (((checksum & 1) << 7) + (checksum >> 1) + byte) & 255
     name = "berth.conf\0\uffff\uffff".encode("utf-16-le")
     long_name = struct.pack("<B10sBBB12sH4s", 0x41, name[:10], 15, 0, checksum, name[10:22], 0, name[22:])
-    return long_name + entry(short, 6, len(CONFIG))
+    return long_name + entry(short, 6, len(config))
 
 
-CONFIG = b"title Berth\nlinux /Image\ninitrd /Initrd\noptions console=hvc0 quiet\n"
+IGNORE_POWER = b"berth.ignore_power=1"
 
 
 def create(args):
+    config = b"title Berth\nlinux /Image\ninitrd /Initrd\noptions console=hvc0 quiet"
+    if args.ignore_power:
+        config += b" " + IGNORE_POWER
+    config += b"\n"
     image = bytearray((START + SECTORS) * SECTOR)
     struct.pack_into("<B3sB3sII", image, 446, 0x80, b"\0\2\0", 0xEF, b"\xfe\xff\xff", START, SECTORS)
     image[510:512] = b"\x55\xaa"
@@ -64,6 +68,8 @@ def create(args):
     def copy(name, first, path):
         with path.open("rb") as source:
             data = source.read(len(volume) - DATA - (first - 2) * CLUSTER + 1)
+        if name == b"INITRD" and args.ignore_power and IGNORE_POWER not in data:
+            raise SystemExit("rebuild the guest with scripts/macos/fixtures/initrd for --ignore-power")
         return entry(name, first, len(data)), store(first, data)
 
     boot, cursor = copy(b"BOOTAA64EFI", 7, args.bootloader)
@@ -72,8 +78,8 @@ def create(args):
     store(2, directory(2, 0, entry(b"BOOT", 3)))
     store(3, directory(3, 2, boot))
     store(4, directory(4, 0, entry(b"ENTRIES", 5)))
-    store(5, directory(5, 4, loader_entry()))
-    store(6, CONFIG)
+    store(5, directory(5, 4, loader_entry(config)))
+    store(6, config)
     root = entry(b"EFI", 2) + entry(b"LOADER", 4) + kernel + initrd
     volume[ROOT:ROOT + len(root)] = root
     volume[(1 + FAT_SECTORS) * SECTOR:ROOT] = fat
@@ -83,6 +89,7 @@ def create(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ignore-power", action="store_true", help="keep Linux running after a power button press")
     parser.add_argument("kernel", type=Path)
     parser.add_argument("initrd", type=Path)
     parser.add_argument("bootloader", type=Path, help="systemd-bootaa64.efi")
