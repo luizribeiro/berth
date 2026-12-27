@@ -91,6 +91,29 @@ def test(root, backend, image, expect_old_proxy):
         wait_unloaded(env, runner)
         require(not directory.exists(), directory)
 
+    def started(previous=None):
+        def observed(machine):
+            status = machine["status"]
+            require(machine["metadata"]["id"] == uid and status["desiredPower"] == "running"
+                    and not status["lock"], status)
+            if previous:
+                require(status["lastStop"] and status["lastStop"]["incarnation"] == previous, status)
+            # launchd can report the runner active before it writes its start record.
+            if status["phase"] in ("starting", "unknown"):
+                return None
+            require(status["phase"] == "running", status)
+            if not previous and not status["incarnation"]:
+                return None
+            require(status["incarnation"] and status["incarnation"] != previous, status)
+            return status
+
+        result = vm("restart", "--grace", "10s") if previous else vm("start")
+        reported = observed(result)
+        current = wait_for(lambda: observed(vm("show")))
+        require(not reported or reported["incarnation"] == current["incarnation"],
+                "run changed after start")
+        return current
+
     def set_paused(paused):
         action = "pause" if paused else "resume"
         operation = vm(action)
@@ -145,14 +168,13 @@ def test(root, backend, image, expect_old_proxy):
                     and status["phase"] == "stopped" and not status.get("incarnation")
                     and not status.get("lastStop") and status["abi"]["backend"] == backend, before)
             seed_efi(state, uid, image)
-        vm("start")
-        original = vm("show")["status"]
+        original = started()
         incarnation = original["incarnation"]
         serial = original["disks"][0]["serial"]
         runner = loaded(env, plist)
         require(runner and incarnation and original["abi"]["backend"] == backend, original)
-        identity = read_owned(directory / "vz-machine-id") if backend == "vz" else None
         wait_for(ready)
+        identity = read_owned(directory / "vz-machine-id") if backend == "vz" else None
         wait_for(lambda: verify("running"))
         nonce = secrets.token_hex(16)
         smp = 'test "$(cat /sys/devices/system/cpu/online)" = 0-1'
@@ -201,9 +223,8 @@ def test(root, backend, image, expect_old_proxy):
             write(f'{smp} && test "$(cat /tmp/boot)" = "$(cat /proc/sys/kernel/random/boot_id)" '
                   '&& echo RESUMED-$(cat /tmp/nonce)', f"RESUMED-{nonce}")
         print(f"{backend} restored CLI console on same boot and ABI", flush=True)
-        vm("restart", "--grace", "10s")
-        incarnation = vm("show")["status"]["incarnation"]
-        require(incarnation and incarnation != original["incarnation"], "restart kept incarnation")
+
+        incarnation = started(original["incarnation"])["incarnation"]
         wait_for(ready)
         wait_for(lambda: verify("running"))
         with console(env) as write:
