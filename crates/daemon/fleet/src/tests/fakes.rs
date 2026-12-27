@@ -541,6 +541,9 @@ impl VmService for Fake {
         unused()
     }
 
+    async fn set_paused(&self, _permit: &Permit, _paused: bool) -> Result<Operation, Problem> {
+        unused()
+    }
     async fn unlock(&self, _permit: &Permit) -> Result<Vm, Problem> {
         unused()
     }

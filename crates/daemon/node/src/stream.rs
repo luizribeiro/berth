@@ -73,6 +73,11 @@ impl Node {
                 _ => problem,
             });
         };
+        if !matches!(request, StreamRequest::Console { .. })
+            && let Some(why) = self.pause_for_stream(&unit)
+        {
+            return Err(Problem::new(ProblemCode::Conflict, why));
+        }
         let port = match request {
             StreamRequest::Connect { port } => Some(port),
             _ => None,

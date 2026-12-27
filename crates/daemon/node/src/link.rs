@@ -1,5 +1,7 @@
 //! The connection to the proxy of each VM that runs. It belongs to one run of the VM.
 
+mod pause;
+
 use std::{
     sync::{
         Arc, Weak,
@@ -67,6 +69,9 @@ pub struct Link {
     nics: Vec<NicReport>,
     /// Nothing can reach the agent any more, however well it is.
     lost_vsock: bool,
+    run_state: RunState,
+    waiting_for_observation: bool,
+    observations: watch::Sender<()>,
     /// Why the guest does not run, and since when.
     pause: Option<(PauseReason, UnixMillis)>,
     /// The disk that found no space on the host the last time that one failed.
@@ -95,6 +100,7 @@ pub struct Heard {
     pub lost_vsock: bool,
     /// The proxy was there and is gone.
     pub lost: bool,
+    pub waiting_for_observation: bool,
 }
 
 impl Link {
@@ -105,18 +111,33 @@ impl Link {
 
     /// A proxy that comes back tells of the agent again if it knows one, and says nothing if not.
     fn lose(&mut self, now: UnixMillis) {
-        (self.lost, self.since) = (true, now);
+        self.lost = true;
+        self.lose_observation(now);
         if matches!(self.agent.state, AgentState::Connected | AgentState::Ready) {
             let reason = "the proxy of the VM is gone".into();
             self.hear(AgentEvent::Lost { reason }, now);
         }
     }
 
+    fn lose_observation(&mut self, now: UnixMillis) {
+        self.since = now;
+        self.waiting_for_observation = true;
+        self.run_state = RunState::Unknown;
+        self.pause = None;
+        self.retry_at = None;
+        self.full = None;
+    }
+
     fn note(&mut self, event: VmmEvent, now: UnixMillis) {
         match event {
-            VmmEvent::Observed(observed) => self.is_in(observed.run, now),
-            VmmEvent::State(state) => self.is_in(state, now),
-            VmmEvent::Exited { cause } => self.cause = Some(cause),
+            VmmEvent::Observed(observed) if observed.incarnation == self.run => {
+                self.waiting_for_observation = false;
+                self.is_in(observed.run, now);
+                self.observations.send_replace(());
+            }
+            VmmEvent::Observed(_) | VmmEvent::ControlLost { .. } => self.lose_observation(now),
+            VmmEvent::State(state) if !self.waiting_for_observation => self.is_in(state, now),
+            VmmEvent::Exited { cause } => self.is_in(RunState::Exited { cause }, now),
             VmmEvent::Hint(hint) => {
                 self.lost_vsock |=
                     matches!(&hint, Hint::SidecarExited { role, .. } if role == "vsock");
@@ -134,6 +155,11 @@ impl Link {
     }
 
     fn is_in(&mut self, state: RunState, now: UnixMillis) {
+        if state == RunState::Unknown {
+            self.lose_observation(now);
+            return;
+        }
+        self.run_state = state.clone();
         self.pause = match state {
             RunState::Paused { reason } => {
                 let before = self.pause.take().filter(|(before, _)| *before == reason);
@@ -262,6 +288,9 @@ impl Node {
             agent: AgentStatus::default(),
             nics: Vec::new(),
             lost_vsock: false,
+            run_state: RunState::Unknown,
+            waiting_for_observation: self.deps.backends != [Backend::Fake],
+            observations: watch::channel(()).0,
             pause: None,
             full: None,
             retry_at: None,
@@ -352,9 +381,29 @@ impl Node {
         definition: &Definition,
         graceful: Millis,
     ) -> Result<(), Problem> {
-        let hears = |link: &Link| link.is_of(unit) && link.agent.state == AgentState::Ready;
-        if graceful == Millis(0) || self.state().links.get(&unit.vm).is_some_and(hears) {
+        if graceful == Millis(0) {
             return Ok(());
+        }
+        {
+            let state = self.state();
+            let link = state.links.get(&unit.vm).filter(|link| link.is_of(unit));
+            if link.map_or(self.deps.backends != [Backend::Fake], |link| {
+                link.lost || link.waiting_for_observation
+            }) {
+                return Err(Problem::new(
+                    berth_api::ProblemCode::Unavailable,
+                    "cannot confirm whether the guest can shut down gracefully, wait for control to return or explicitly force a stop",
+                ));
+            }
+            if link.is_some_and(|link| matches!(link.pause, Some((PauseReason::User, _)))) {
+                return Err(Problem::new(
+                    berth_api::ProblemCode::Conflict,
+                    "a paused guest cannot shut down gracefully, use `berth vm resume` first or explicitly force a stop",
+                ));
+            }
+            if link.is_some_and(|link| link.agent.state == AgentState::Ready) {
+                return Ok(());
+            }
         }
         self.check_cap(unit, definition, Cap::AcpiShutdown)
     }
@@ -373,7 +422,7 @@ impl Node {
         };
         // The fake backend starts no proxy that could answer.
         let never_came = link.client.borrow().is_none() && self.deps.backends != [Backend::Fake];
-        let is_silent = link.lost || link.is_foreign || never_came;
+        let is_silent = link.waiting_for_observation || link.lost || link.is_foreign || never_came;
         let now = self.deps.clock.now();
         let silent = (is_silent && now > link.since.after(SILENCE)).then(|| Condition {
             kind: "control".into(),
@@ -399,13 +448,26 @@ impl Node {
         (link.agent.clone(), link.nics.clone(), conditions)
     }
 
+    /// Opening a stream does not grant access to disk names or storage pools.
+    pub fn pause_for_stream(&self, unit: &UnitState) -> Option<&'static str> {
+        let state = self.state();
+        let link = state.links.get(&unit.vm).filter(|link| link.is_of(unit))?;
+        let (reason, _) = link.pause.as_ref()?;
+        Some(pause::explain_pause(reason))
+    }
+
     /// What there is to say about a guest that is paused. `None` if it is not.
     pub fn pause(&self, row: &VmRow, run: Incarnation) -> Option<Vec<Condition>> {
         let state = self.state();
         let link = state.links.get(&row.id).filter(|link| link.run == run)?;
         let (reason, since) = link.pause.as_ref()?;
         let PauseReason::IoError(slot) = reason else {
-            return Some(Vec::new());
+            return Some(vec![Condition {
+                kind: "paused".into(),
+                ok: false,
+                message: pause::explain_pause(reason).into(),
+                since: *since,
+            }]);
         };
         let spec = (row.running.as_ref()).map_or(row.spec(), |running| &running.spec);
         let mut disks = spec.disks.iter();
@@ -438,16 +500,24 @@ impl Node {
             if link.full_disk().is_none() {
                 link.retry_at = None;
             } else if link.retry_at.is_none_or(|at| at <= now) {
-                if link.retry_at.is_some() {
-                    due.push(*vm);
+                if link.retry_at.is_some()
+                    && !link.lost
+                    && !link.waiting_for_observation
+                    && let Some(disk) = link.full_disk()
+                    && let Some(client) = link.client.borrow().clone()
+                {
+                    let command = VmmCommand::RetryDisk {
+                        incarnation: link.run,
+                        disk: disk.clone(),
+                    };
+                    due.push((*vm, client, command));
                 }
                 link.retry_at = Some(now.saturating_add(SPACE_AGAIN));
             }
         }
-        for vm in due {
-            let node = Arc::clone(self);
+        for (vm, client, command) in due {
             tokio::spawn(async move {
-                if let Err(error) = node.command(vm, VmmCommand::Resume).await {
+                if let Err(error) = client.command(command, ANSWER).await {
                     tracing::debug!(%vm, %error, "cannot let a guest go on");
                 }
             });
@@ -463,6 +533,7 @@ impl Node {
             greeted: link.greeted.load(Ordering::Acquire),
             lost_vsock: link.lost_vsock,
             lost: link.lost,
+            waiting_for_observation: link.waiting_for_observation,
         })
     }
 

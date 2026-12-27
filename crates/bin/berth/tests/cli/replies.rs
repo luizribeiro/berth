@@ -246,7 +246,11 @@ fn other(op: &str) -> Value {
                 "size": 20, "how": "stopped", "backend": "qemu"
             }],
         }),
-        "vm.snapshot.create" | "vm.snapshot.restore" | "vm.snapshot.delete" => {
+        "vm.pause"
+        | "vm.resume"
+        | "vm.snapshot.create"
+        | "vm.snapshot.restore"
+        | "vm.snapshot.delete" => {
             let mut reply = operation("succeeded");
             reply["kind"] = op.trim_start_matches("vm.").replace('.', "-").into();
             reply

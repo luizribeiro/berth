@@ -444,6 +444,9 @@ impl VmService for Handle {
         self.0.power(permit, verb, options, None).await
     }
 
+    async fn set_paused(&self, permit: &Permit, paused: bool) -> Result<Operation, Problem> {
+        self.0.user_pause(permit, paused).await
+    }
     async fn unlock(&self, permit: &Permit) -> Result<Vm, Problem> {
         permit.require("vm.unlock")?;
         let row = self.0.unlock(permit.vm_id()?).await?;

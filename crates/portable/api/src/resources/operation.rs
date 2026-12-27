@@ -31,6 +31,8 @@ berth_types::keyed_enum!(OpKind {
     Stop => "stop",
     Restart => "restart",
     Reset => "reset",
+    Pause => "pause",
+    Resume => "resume",
     Delete => "delete",
     Clone => "clone",
     Reconfigure => "reconfigure",

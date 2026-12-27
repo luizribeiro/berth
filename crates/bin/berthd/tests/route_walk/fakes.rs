@@ -290,6 +290,9 @@ impl VmService for Echo {
         self.vms.power(permit, verb, options).await
     }
 
+    async fn set_paused(&self, permit: &Permit, paused: bool) -> Result<Operation, Problem> {
+        self.vms.set_paused(permit, paused).await
+    }
     async fn unlock(&self, permit: &Permit) -> Result<Vm, Problem> {
         self.vms.unlock(permit).await
     }

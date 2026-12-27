@@ -1,7 +1,7 @@
 use berth_api::OpKind;
 use berth_privd_proto::{CoreRequest, HostRequest, PoolId, VolumeOp};
 use berth_spec::ImageRef;
-use berth_types::{Autostart, BackupId, Millis, Name, VmId, VolumeId};
+use berth_types::{Autostart, BackupId, Incarnation, Millis, Name, VmId, VolumeId};
 use berth_vmm_proto::VmmCommand;
 use serde::{Deserialize, Serialize};
 
@@ -84,6 +84,11 @@ pub enum VmOp {
     },
     /// Like the reset button: the guest is not asked, and the VMM goes on.
     Reset { vm: VmId },
+    SetPaused {
+        vm: VmId,
+        incarnation: Incarnation,
+        paused: bool,
+    },
     /// May be repeated after a failure.
     Delete {
         vm: VmId,
@@ -149,6 +154,7 @@ impl VmOp {
             | Self::Stop { vm, .. }
             | Self::Restart { vm, .. }
             | Self::Reset { vm }
+            | Self::SetPaused { vm, .. }
             | Self::Delete { vm, .. }
             | Self::Reconfigure { vm, .. }
             | Self::Autostart { vm, .. }
@@ -168,6 +174,8 @@ impl VmOp {
             Self::Stop { .. } => OpKind::Stop,
             Self::Restart { .. } => OpKind::Restart,
             Self::Reset { .. } => OpKind::Reset,
+            Self::SetPaused { paused: true, .. } => OpKind::Pause,
+            Self::SetPaused { paused: false, .. } => OpKind::Resume,
             Self::Delete { .. } => OpKind::Delete,
             Self::Reconfigure { .. } | Self::Autostart { .. } => OpKind::Reconfigure,
             Self::SnapshotCreate { .. } => OpKind::SnapshotCreate,
@@ -213,6 +221,7 @@ impl VmOp {
             | Self::Backup { pause: None, .. }
             | Self::Stop { .. }
             | Self::Reset { .. }
+            | Self::SetPaused { .. }
             | Self::Delete { .. }
             | Self::Autostart { .. } => None,
         }
@@ -288,6 +297,17 @@ impl VmOp {
                 .chain(redefine(*vm, define.as_ref()))
                 .chain(start_steps(*vm))
                 .collect(),
+            Self::SetPaused {
+                incarnation,
+                paused,
+                ..
+            } => vec![step(
+                if *paused { "pause" } else { "resume" },
+                Task::Vmm(VmmCommand::SetPaused {
+                    incarnation: *incarnation,
+                    paused: *paused,
+                }),
+            )],
             Self::Reset { .. } => vec![step("reset", Task::Vmm(VmmCommand::Reset))],
             Self::Delete {
                 vm,

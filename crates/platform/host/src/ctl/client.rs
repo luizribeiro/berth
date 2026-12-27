@@ -397,6 +397,8 @@ impl Pending {
         !matches!(
             self.command,
             VmmCommand::Reset
+                | VmmCommand::SetPaused { .. }
+                | VmmCommand::RetryDisk { .. }
                 | VmmCommand::OpenStream { .. }
                 | VmmCommand::Agent(AgentCommand::Shutdown { .. })
         )
@@ -505,6 +507,12 @@ impl Driver {
                 request = self.requests.recv() => match request {
                     None => return Err(Done),
                     Some(Request::Policy(policy)) => self.policy = Some(policy),
+                    Some(Request::Command {
+                        command: VmmCommand::SetPaused { .. } | VmmCommand::RetryDisk { .. },
+                        reply, ..
+                    }) => {
+                        let _ = reply.send(Err(BackendError::control_lost()));
+                    }
                     Some(Request::Command { command, deadline, reply }) => {
                         self.admit(command, deadline, reply);
                     }
@@ -555,7 +563,17 @@ impl Driver {
             id,
             vm: self.target.vm,
             timeout: pending.deadline.map(|deadline| millis(deadline - now)),
-            cmd: pending.command.clone(),
+            // RC1 guests must still recover from a full disk. Only the connection
+            // receiving this frame can tell whether an old proxy serves this run.
+            cmd: match &pending.command {
+                VmmCommand::RetryDisk { incarnation, .. }
+                    if *incarnation == connection.hello.incarnation
+                        && !connection.hello.proto.guarded_pause() =>
+                {
+                    VmmCommand::Resume
+                }
+                other => other.clone(),
+            },
         };
         let frame = match encode(&message) {
             Ok(frame) => frame,

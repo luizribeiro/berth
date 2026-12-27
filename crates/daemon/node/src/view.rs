@@ -198,6 +198,12 @@ impl Node {
         );
         let mut phase = phase(&row, unit);
         if phase == VmPhase::Running
+            && self.heard(row.id).is_some_and(|link| {
+                (link.waiting_for_observation || link.lost) && Some(link.run) == incarnation
+            })
+        {
+            phase = VmPhase::Unknown;
+        } else if phase == VmPhase::Running
             && let Some(mut why) = incarnation.and_then(|run| self.pause(&row, run))
         {
             phase = VmPhase::Paused;

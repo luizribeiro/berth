@@ -16,7 +16,7 @@ a feature. A running VM can have an older plan than the current node offers.
 | Guest reboot | Let the guest OS shut down and boot inside the existing VM. Observe a new boot without applying pending hardware changes. | Guest action. Agent and backend support vary. |
 | Hardware reset | Reset immediately in the same VMM. RAM and outstanding writes can be lost. | `berth vm reset` requires `lifecycle.reset`. VZ lacks it. |
 | Restart or power cycle | Stop and start a fresh VMM, applying pending settings. A forced cycle skips graceful shutdown. | `berth vm restart`, optional `--grace` or `--force` |
-| Pause and resume | Stop vCPU execution and resume the same run. RAM, disks, ownership and capacity remain allocated. | `lifecycle.pause` in the proxy. No general CLI pair yet. |
+| Pause and resume | Stop vCPU execution and resume the same run. RAM, disks, ownership and capacity remain allocated. | `berth vm pause` and `berth vm resume` require `lifecycle.pause` and the guarded proxy protocol. |
 | Sleep and wake | The guest suspends its own devices and execution. Wake it through the appropriate emulated signal. | QEMU reports guest suspension on some machines. Only the standalone x86 S3 test verified wake. |
 | Guest hibernate | The OS writes memory to its own disk and powers off. The next compatible boot restores that image. | Guest-dependent. Preserve disk, firmware and hardware identity. |
 | Save and restore | Persist CPU, RAM and device state, close the VMM and release RAM. Restore against the exact coupled storage state. | Experimental investigation. A stopped disk snapshot cannot recover running applications. |
@@ -27,6 +27,42 @@ A guest reboot, hardware reset and VMM restart have different consequences for
 pending changes. A backend that lacks one should report that fact and explain
 the alternatives. Never substitute a reset or forced shutdown automatically for
 a request that promises to preserve RAM.
+
+## Pause a running VM
+
+Use a disposable VM. Verify that its phase is running, then record its
+`status.incarnation`, boot ID and a value kept in guest memory. On a Linux
+guest with a working agent, check the boot ID before and after using
+`berth vm exec web --no-stdin -- cat /proc/sys/kernel/random/boot_id`.
+Use a private marker on a tmpfs such as `/dev/shm` to check memory.
+
+```sh
+berth -o json vm show web
+berth vm pause web
+berth -o json vm show web
+berth vm resume web
+berth -o json vm show web
+```
+
+Both commands require `vm.power`. The HTTP equivalents are
+`POST /v1/vms/{vm}/pause` and `POST /v1/vms/{vm}/resume`. Each takes an
+optional `project` query parameter and no request body. A 202 response
+identifies the operation. Follow it through completion. By default the CLI
+waits for the result. Use `--no-wait` for acceptance only.
+
+During a user pause, look for the paused phase and the condition that
+recommends resume. Desired power remains running. After resume, the
+incarnation, boot ID and in-memory value should be unchanged. Do not
+use SSH or a guest agent as a health check during pause. A paused VM
+cannot answer. New exec and connect requests are refused. The serial
+console remains available. A paused VM also cannot participate in a stopped move.
+
+A user resume cannot clear guest sleep, a disk fault or a watchdog pause.
+Check the conditions and correct the cause. If control is unknown, wait
+for the controller to reconnect before retrying. Resume the VM before
+asking it to shut down gracefully. A forced stop discards memory.
+An older proxy may advertise pause but lack guarded operations. Schedule
+a stop and start with the updated runtime before using these commands.
 
 ## Saving when the guest sleeps
 

@@ -10,6 +10,7 @@ use berth_service::{ImageSource, KeptVolume, failpoint};
 use berth_spec::{DiskSource, ImageRef, mint_with_cards};
 use berth_store::{Expect, NewEvent, Record, StoreError, Tx, Version, Versioned};
 use berth_types::{Millis, OperationId, UnixMillis, VmId, VolumeId};
+use berth_vmm_proto::VmmCommand;
 use tokio::{sync::OwnedMutexGuard, task::JoinHandle};
 
 use crate::{
@@ -457,6 +458,10 @@ impl Node {
                     }
                     SagaIn::Tick
                 }
+                Effect::Vmm(VmmCommand::SetPaused {
+                    incarnation,
+                    paused,
+                }) => SagaIn::VmmReply(self.change_pause(vm, incarnation, paused).await),
                 Effect::Vmm(command) => SagaIn::VmmReply(self.command(vm, command).await),
                 Effect::Errand(errand) => {
                     let result = self.errand(&row, errand).await;

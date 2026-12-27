@@ -31,6 +31,8 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("vm stop web --grace 10s", "vm.stop"),
         ("vm restart web --force", "vm.restart"),
         ("vm reset web --no-wait", "vm.reset"),
+        ("vm pause web --project default", "vm.pause"),
+        ("vm resume web --no-wait", "vm.resume"),
         ("vm delete web --keep-volumes", "vm.delete"),
         ("vm rename web shop", "vm.rename"),
         ("vm move web --to cellar", "vm.move"),
@@ -341,6 +343,23 @@ async fn switching_backend_never_retries_with_a_new_version_or_accepts_the_wrong
         node.fails(&args, 1).await;
         assert_eq!(node.seen().len(), 2);
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pause_and_resume_reject_unrelated_operations() {
+    let node = Node::start(|seen| match seen.op.id {
+        "vm.pause" => ok(&replies::operation("succeeded")),
+        "vm.resume" => {
+            let mut reply = replies::operation("running");
+            reply["kind"] = "resume".into();
+            ok(&reply)
+        }
+        _ => everything(seen),
+    });
+    let error = node.fails(&["vm", "pause", VM, "--no-wait"], 1).await;
+    assert!(error.contains("did not confirm pause"), "{error}");
+    let error = node.fails(&["vm", "resume", VM], 1).await;
+    assert!(error.contains("different operation"), "{error}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

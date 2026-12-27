@@ -1495,6 +1495,15 @@ impl Proxy {
     }
 
     pub async fn with_caps(world: &World, vm: VmId, caps: CapSet) -> Self {
+        Self::with_version(world, vm, caps, PROTO).await
+    }
+
+    pub async fn with_version(
+        world: &World,
+        vm: VmId,
+        caps: CapSet,
+        proto: berth_vmm_proto::ProtoVersion,
+    ) -> Self {
         loop {
             let (of, socket) = world.host.fake.accept_ctl().await.unwrap();
             if of != vm {
@@ -1509,7 +1518,7 @@ impl Proxy {
             assert_eq!(client, ClientRole::Controller);
             let record = read_start(world.host.fake.paths(), &vm).unwrap().unwrap();
             let hello = EndpointHello {
-                proto: PROTO,
+                proto,
                 endpoint: "test".into(),
                 backend: "fake".parse().unwrap(),
                 hosting: Hosting::PerVmProxy,
