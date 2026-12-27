@@ -15,8 +15,26 @@ pub struct Bundle {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+enum Programs {
+    Linux(Linux),
+    #[cfg(target_os = "macos")]
+    Vz(Vz),
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Vz {
+    pub vz: PathBuf,
+    pub vmm_proxy: PathBuf,
+    pub kernel: PathBuf,
+    pub initrd: PathBuf,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-struct Programs {
+struct Linux {
     qemu: PathBuf,
     cloud_hypervisor: Option<PathBuf>,
     vhost_device_vsock: PathBuf,
@@ -26,6 +44,36 @@ struct Programs {
     ovmf_vars: PathBuf,
     systemctl: PathBuf,
     guest_agent: Option<PathBuf>,
+}
+
+#[cfg(target_os = "macos")]
+impl Vz {
+    pub fn check(&self) -> Result<(), HostError> {
+        use rustix::fs::{Access, access};
+        use std::os::unix::fs::FileExt;
+        for path in [&self.vz, &self.vmm_proxy, &self.initrd, &self.kernel] {
+            if !path.is_file() {
+                return Err(HostError::Invalid(format!(
+                    "{} must be a regular file",
+                    path.display()
+                )));
+            }
+        }
+        for program in [&self.vz, &self.vmm_proxy] {
+            access(program, Access::EXEC_OK).context("executing", program.display())?;
+        }
+        access(&self.initrd, Access::READ_OK).context("reading", self.initrd.display())?;
+        let mut magic = [0; 4];
+        std::fs::File::open(&self.kernel)
+            .and_then(|file| file.read_exact_at(&mut magic, 56))
+            .context("checking ARM64 Linux Image", self.kernel.display())?;
+        if &magic != b"ARMd" {
+            return Err(HostError::Invalid(
+                "VZ needs an uncompressed ARM64 Linux Image".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl Bundle {
@@ -55,21 +103,45 @@ impl Bundle {
         Ok(bundle)
     }
 
-    fn files(&self) -> impl Iterator<Item = &Path> {
-        let programs = &self.programs;
-        [
-            &programs.qemu,
-            &programs.vhost_device_vsock,
-            &programs.passt,
-            &programs.vmm_proxy,
-            &programs.ovmf_code,
-            &programs.ovmf_vars,
-            &programs.systemctl,
-        ]
-        .into_iter()
-        .chain(&programs.cloud_hypervisor)
-        .chain(&programs.guest_agent)
-        .map(PathBuf::as_path)
+    #[cfg(target_os = "macos")]
+    pub fn vz(&self) -> Result<&Vz, HostError> {
+        match &self.programs {
+            Programs::Vz(vz) => Ok(vz),
+            _ => Err(HostError::Invalid(
+                "VZ needs a bundle with vz, vmm-proxy, kernel and initrd".into(),
+            )),
+        }
+    }
+
+    fn linux(&self) -> Result<&Linux, HostError> {
+        match &self.programs {
+            Programs::Linux(programs) => Ok(programs),
+            #[cfg(target_os = "macos")]
+            Programs::Vz(_) => Err(HostError::Invalid(
+                "a VZ runtime has no systemd or UEFI firmware".into(),
+            )),
+        }
+    }
+
+    fn files(&self) -> Vec<&Path> {
+        match &self.programs {
+            #[cfg(target_os = "macos")]
+            Programs::Vz(v) => vec![&v.vz, &v.vmm_proxy, &v.kernel, &v.initrd],
+            Programs::Linux(programs) => [
+                &programs.qemu,
+                &programs.vhost_device_vsock,
+                &programs.passt,
+                &programs.vmm_proxy,
+                &programs.ovmf_code,
+                &programs.ovmf_vars,
+                &programs.systemctl,
+            ]
+            .into_iter()
+            .chain(&programs.cloud_hypervisor)
+            .chain(&programs.guest_agent)
+            .map(PathBuf::as_path)
+            .collect(),
+        }
     }
 
     pub fn id(&self) -> RuntimeId {
@@ -87,7 +159,15 @@ impl Bundle {
 
     /// `None` when the bundle was built without it.
     pub fn program(&self, program: BundleProgram) -> Option<&Path> {
-        let programs = &self.programs;
+        #[cfg(target_os = "macos")]
+        if let Programs::Vz(vz) = &self.programs {
+            return match program {
+                BundleProgram::Vz => Some(&vz.vz),
+                BundleProgram::VmmProxy => Some(&vz.vmm_proxy),
+                _ => None,
+            };
+        }
+        let programs = self.linux().ok()?;
         match program {
             BundleProgram::Vz => None,
             BundleProgram::Qemu => Some(&programs.qemu),
@@ -98,22 +178,24 @@ impl Bundle {
         }
     }
 
+    #[cfg(not(target_os = "macos"))]
     pub fn ovmf_code(&self) -> &Path {
-        &self.programs.ovmf_code
+        let Programs::Linux(linux) = &self.programs;
+        &linux.ovmf_code
     }
 
-    pub fn ovmf_vars(&self) -> &Path {
-        &self.programs.ovmf_vars
+    pub fn ovmf_vars(&self) -> Result<&Path, HostError> {
+        Ok(&self.linux()?.ovmf_vars)
     }
 
-    pub fn systemctl(&self) -> &Path {
-        &self.programs.systemctl
+    pub fn systemctl(&self) -> Result<&Path, HostError> {
+        Ok(&self.linux()?.systemctl)
     }
 
     /// A directory with the packages of the guest agent and the script that installs one of them.
     /// `None` when the bundle was built without it.
     pub fn guest_agent(&self) -> Option<&Path> {
-        self.programs.guest_agent.as_deref()
+        self.linux().ok()?.guest_agent.as_deref()
     }
 
     /// A bundle of empty files in `directory`, for hosts that run no guests.
@@ -143,6 +225,35 @@ impl Bundle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_vz_bundle_exposes_only_its_runner_and_signed_helper() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("bundle.toml");
+        let image = directory.path().join("Image");
+        let binary = std::env::current_exe().unwrap();
+        std::fs::write(
+            &path,
+            format!("vz={binary:?}\nvmm-proxy={binary:?}\nkernel={image:?}\ninitrd={image:?}\n"),
+        )
+        .unwrap();
+        assert!(Bundle::load(&path).is_err());
+        std::fs::write(&image, [0; 64]).unwrap();
+        let bundle = Bundle::load(&path).unwrap();
+        assert_eq!(bundle.program(BundleProgram::Qemu), None);
+        assert_eq!(bundle.program(BundleProgram::Vz), Some(binary.as_path()));
+        assert!(bundle.systemctl().is_err());
+        let vz = bundle.vz().unwrap();
+        assert!(vz.check().is_err());
+        let mut data = [0; 64];
+        data[56..60].copy_from_slice(b"ARMd");
+        std::fs::write(&image, data).unwrap();
+        vz.check().unwrap();
+        let mut bad = vz.clone();
+        bad.vmm_proxy = image;
+        assert!(bad.check().is_err());
+    }
 
     #[test]
     fn a_bundle_is_known_by_its_content() {

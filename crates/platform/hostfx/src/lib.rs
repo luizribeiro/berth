@@ -11,6 +11,10 @@ mod error;
 mod executor;
 mod facts;
 mod files;
+#[cfg(target_os = "macos")]
+mod launchd;
+#[cfg(target_os = "macos")]
+pub use launchd::Launchd;
 mod memory;
 mod moving;
 mod paths;
@@ -27,6 +31,8 @@ mod units;
 pub use accounts::{daemon_uid, lock_vm, prepare_runtime, prepare_user, vm_uid};
 pub use archive::{Archive, ArchiveDisk, check_not_held_down, hold_down, read_archive};
 pub use bundle::Bundle;
+#[cfg(target_os = "macos")]
+pub use bundle::Vz;
 pub use config::storage_roots;
 pub use console::Ring;
 pub use error::HostError;

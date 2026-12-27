@@ -27,6 +27,7 @@ pub(crate) fn gather(bundle: &Bundle, units: &impl UnitManager) -> Result<HostFa
         (cpu, memory, nesting)
     };
     let programs = [
+        BundleProgram::Vz,
         BundleProgram::Qemu,
         BundleProgram::CloudHypervisor,
         BundleProgram::VhostDeviceVsock,
@@ -82,7 +83,11 @@ fn darwin() -> Result<(Cpu, MiB, bool), HostError> {
             read("machdep.cpu.vendor")?
         },
         name: read("machdep.cpu.brand_string")?,
-        features: Default::default(),
+        features: read("hw.optional.arm.FEAT_AES")
+            .is_ok_and(|v| v == "1")
+            .then(|| "aes".to_owned())
+            .into_iter()
+            .collect(),
         virtual_machine: None,
     };
     Ok((cpu, MiB(bytes >> 20), false))

@@ -570,7 +570,7 @@ impl Render<'_> {
     }
 
     fn kvm(&self) -> Result<String, HostError> {
-        let udevadm = self.bundle.systemctl().with_file_name("udevadm");
+        let udevadm = self.bundle.systemctl()?.with_file_name("udevadm");
         Ok(format!(
             "[Unit]\n\
              Description=Wait until VMs can use KVM\n\

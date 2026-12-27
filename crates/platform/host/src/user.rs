@@ -12,8 +12,8 @@ use tokio::net::UnixStream;
 use crate::{HostEffects, local::Local, peer};
 
 /// User mode: runs the executor in this process, as the user.
-pub struct UserEffects {
-    local: Local<Systemctl>,
+pub struct UserEffects<U: UnitManager = Systemctl> {
+    local: Local<U>,
 }
 
 impl UserEffects {
@@ -50,7 +50,7 @@ pub(crate) fn install<U: UnitManager>(
 }
 
 #[async_trait]
-impl HostEffects for UserEffects {
+impl<U: UnitManager + 'static> HostEffects for UserEffects<U> {
     async fn call(&self, request: HostRequest) -> HostResult {
         self.local.call(request).await
     }
@@ -68,6 +68,22 @@ impl HostEffects for UserEffects {
     }
 
     async fn release(&self) -> Result<(), HostRefusal> {
-        self.local.release_units().await
+        if self.local.executor().units().uses_drop_ins() {
+            self.local.release_units().await?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl UserEffects<berth_hostfx::Launchd> {
+    pub fn vz(paths: Paths, bundle: berth_hostfx::Bundle) -> Result<Self, HostError> {
+        bundle.vz()?.check()?;
+        let roots = storage_roots(&paths)?;
+        let units = berth_hostfx::Launchd::new(paths.clone())?;
+        let executor = Executor::new(paths, bundle, units).with_storage_roots(roots);
+        Ok(Self {
+            local: Local::new(executor),
+        })
     }
 }

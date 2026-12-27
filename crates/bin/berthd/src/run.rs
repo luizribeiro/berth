@@ -38,6 +38,8 @@ pub enum Mode {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum BackendArg {
+    /// Direct ARM64 Linux boot with Virtualization.framework on Apple Silicon.
+    Vz,
     Qemu,
     Ch,
     /// Runs no guests. For tests.
@@ -47,6 +49,7 @@ pub enum BackendArg {
 impl From<BackendArg> for Backend {
     fn from(backend: BackendArg) -> Self {
         match backend {
+            BackendArg::Vz => Self::Vz,
             BackendArg::Qemu => Self::Qemu,
             BackendArg::Ch => Self::CloudHypervisor,
             BackendArg::Fake => Self::Fake,
@@ -85,6 +88,14 @@ pub fn main(args: RunArgs) -> anyhow::Result<()> {
         Mode::User => HostMode::User,
         Mode::System => HostMode::System,
     };
+    if args.backend == BackendArg::Vz
+        && (!cfg!(all(target_os = "macos", target_arch = "aarch64")) || mode != HostMode::User)
+    {
+        bail!("vz requires Apple Silicon macOS in user mode");
+    }
+    if cfg!(target_os = "macos") && !matches!(args.backend, BackendArg::Vz | BackendArg::Fake) {
+        bail!("KVM backends require Linux. On Apple Silicon use --backend vz");
+    }
     let paths = Paths::new(mode, args.instance.as_ref(), &ProcessEnv)?;
     let config = NodeConfig::load(&paths.node_config())
         .with_context(|| format!("reading {}", paths.node_config().display()))?;
@@ -138,9 +149,13 @@ fn host(paths: &Paths, backend: Backend) -> anyhow::Result<Arc<dyn HostEffects>>
         (HostMode::User, _) => {
             let bundle = std::env::var_os("BERTH_BUNDLE").context("BERTH_BUNDLE is not set")?;
             let bundle = Bundle::load(Path::new(&bundle))?;
+            #[cfg(target_os = "macos")]
+            if backend == Backend::Vz {
+                return Ok(Arc::new(UserEffects::vz(paths, bundle)?));
+            }
             let units = Systemctl {
                 user: true,
-                bin: bundle.systemctl().to_owned(),
+                bin: bundle.systemctl()?.to_owned(),
             };
             Arc::new(UserEffects::new(Executor::new(paths, bundle, units))?)
         }

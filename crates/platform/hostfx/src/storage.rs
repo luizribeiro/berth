@@ -565,7 +565,7 @@ impl<U: UnitManager> Executor<U> {
             }
             VolumeOp::CreateNvram { id, vm, pool } => {
                 let record = new_record(Some(vm), Purpose::Nvram, VolumeFormat::Raw);
-                let template = self.bundle().ovmf_vars();
+                let template = self.bundle().ovmf_vars()?;
                 let mut source = File::open(template).context("opening", template.display())?;
                 let metadata = source.metadata().context("reading", template.display())?;
                 let length = Length::Fixed(metadata.len());

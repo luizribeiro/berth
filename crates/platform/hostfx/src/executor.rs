@@ -44,7 +44,7 @@ impl Executor<Systemctl> {
         let bundle = Bundle::load(&PathBuf::from(bundle))?;
         let units = Systemctl {
             user: paths.mode() == HostMode::User,
-            bin: bundle.systemctl().to_owned(),
+            bin: bundle.systemctl()?.to_owned(),
         };
         Ok(Self::new(paths, bundle, units))
     }
@@ -363,7 +363,7 @@ impl<U: UnitManager> Executor<U> {
 
     /// Makes systemd know the limits before it applies them.
     fn apply_drop_in(&self, launch: &RenderedLaunch) -> Result<(), HostError> {
-        if self.write_drop_in(launch)? {
+        if self.units.uses_drop_ins() && self.write_drop_in(launch)? {
             self.units.reload()?;
             files::remove_file(&self.unread_file(&launch.vm))?;
         }
@@ -626,7 +626,7 @@ impl<U: UnitManager> Executor<U> {
             if !self.state_of(&unit)?.is_down() {
                 busy = true;
                 // The helpers have no purpose without the VMM, but that one is not ours to stop.
-                if kind != UnitKind::Vmm {
+                if kind != UnitKind::Vmm && self.units.uses_drop_ins() {
                     self.units.stop(&unit)?;
                 }
             }
@@ -647,8 +647,9 @@ impl<U: UnitManager> Executor<U> {
             ));
         }
         self.reset_failed(vm)?;
+        self.units.forget(vm)?;
         let drop_ins = UnitKind::ALL.map(|kind| self.drop_in_directory(kind, vm));
-        if drop_ins.iter().any(|drop_in| drop_in.exists()) {
+        if self.units.uses_drop_ins() && drop_ins.iter().any(|drop_in| drop_in.exists()) {
             for drop_in in &drop_ins {
                 files::remove_tree(drop_in)?;
             }

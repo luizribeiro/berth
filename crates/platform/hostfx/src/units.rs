@@ -70,6 +70,12 @@ pub struct RawUnit {
 
 /// `start` and `stop` return once the change is queued.
 pub trait UnitManager: Send + Sync {
+    fn uses_drop_ins(&self) -> bool {
+        true
+    }
+    fn forget(&self, _vm: &VmId) -> Result<(), HostError> {
+        Ok(())
+    }
     fn start(&self, unit: &str) -> Result<(), HostError>;
     /// Returns once the unit is up, and fails if it cannot come up.
     fn start_and_wait(&self, unit: &str) -> Result<(), HostError>;
