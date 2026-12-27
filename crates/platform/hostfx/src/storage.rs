@@ -1,5 +1,4 @@
-//! Pools, images and volumes. The account of a VM can write its volumes, so nothing here ever reads
-//! what is inside one.
+//! The account of a VM can write its volumes, so copies treat their contents as opaque bytes.
 
 use std::{
     fmt::Display,
@@ -1244,17 +1243,44 @@ fn copy_file(file: &File, target: &File) -> io::Result<()> {
 }
 
 fn copy_extents(source: &File, target: &File) -> io::Result<()> {
+    copy_with_seek(source, target, |offset| rustix::fs::seek(source, offset))
+}
+
+fn copy_with_seek(
+    source: &File,
+    target: &File,
+    mut seek: impl FnMut(SeekFrom) -> rustix::io::Result<u64>,
+) -> io::Result<()> {
+    use rustix::io::Errno;
+    let unsupported = [Errno::INVAL, Errno::NOTSUP, Errno::OPNOTSUPP, Errno::NOSYS];
     let length = source.metadata()?.len();
+    // A failed reflink may have touched the temporary file.
+    target.set_len(0)?;
     target.set_len(length)?;
     let mut position = 0;
-    loop {
-        let start = match rustix::fs::seek(source, SeekFrom::Data(position)) {
+    while position < length {
+        let start = match seek(SeekFrom::Data(position)) {
             Ok(start) => start,
             // Only a hole is left.
-            Err(rustix::io::Errno::NXIO) => return Ok(()),
+            Err(Errno::NXIO) => break,
+            Err(error) if unsupported.contains(&error) => {
+                copy_without_extents(source, target, position, length)?;
+                break;
+            }
             Err(error) => return Err(error.into()),
         };
-        position = rustix::fs::seek(source, SeekFrom::Hole(start))?;
+        if start < position || start >= length {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        position = match seek(SeekFrom::Hole(start)) {
+            Ok(end) if end > start && end <= length => end,
+            Ok(_) => return Err(io::ErrorKind::InvalidData.into()),
+            Err(error) if unsupported.contains(&error) => {
+                copy_without_extents(source, target, start, length)?;
+                break;
+            }
+            Err(error) => return Err(error.into()),
+        };
         rustix::fs::seek(source, SeekFrom::Start(start))?;
         rustix::fs::seek(target, SeekFrom::Start(start))?;
         let wanted = position - start;
@@ -1262,6 +1288,33 @@ fn copy_extents(source: &File, target: &File) -> io::Result<()> {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
     }
+    if source.metadata()?.len() != length {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(())
+}
+
+/// Some filesystems offer sparse writes without exposing a map of their holes.
+fn copy_without_extents(
+    source: &File,
+    target: &File,
+    mut offset: u64,
+    length: u64,
+) -> io::Result<()> {
+    use std::os::unix::fs::FileExt;
+    let mut buffer = vec![0; COPY_BUFFER];
+    while offset < length {
+        let count = (length - offset).min(COPY_BUFFER as u64) as usize;
+        let chunk = &mut buffer[..count];
+        source.read_exact_at(chunk, offset)?;
+        for block in chunk.chunks(64 << 10) {
+            if block.iter().any(|&byte| byte != 0) {
+                target.write_all_at(block, offset)?;
+            }
+            offset += block.len() as u64;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1308,6 +1361,55 @@ mod tests {
         let mut data = [0; 3];
         copy.read_exact_at(&mut data, offset).unwrap();
         assert_eq!(&data, b"old");
+    }
+
+    #[test]
+    fn sparse_copy_does_not_require_extent_queries() {
+        use rustix::io::Errno;
+        use std::os::unix::fs::FileExt;
+        let mut bytes = vec![0; 3 * COPY_BUFFER + 7];
+        bytes[..4].copy_from_slice(b"head");
+        bytes[COPY_BUFFER - 2..COPY_BUFFER + 2].copy_from_slice(b"data");
+        bytes[3 * COPY_BUFFER..].copy_from_slice(b"trailer");
+        let source = tempfile::tempfile().unwrap();
+        source.write_all_at(&bytes, 0).unwrap();
+        for kinds in [
+            vec![Err(Errno::INVAL)],
+            vec![Ok(0), Err(Errno::NOTSUP)],
+            vec![Ok(0), Ok(7), Err(Errno::NOSYS)],
+            vec![Ok(0), Ok(7), Ok(55), Err(Errno::OPNOTSUPP)],
+        ] {
+            let mut answers = kinds.into_iter();
+            let target = tempfile::tempfile().unwrap();
+            target
+                .write_all_at(b"old", (2 * COPY_BUFFER) as u64)
+                .unwrap();
+            copy_with_seek(&source, &target, |_| answers.next().unwrap()).unwrap();
+            let mut actual = vec![0; bytes.len()];
+            target.read_exact_at(&mut actual, 0).unwrap();
+            assert!(bytes == actual);
+            let metadata = target.metadata().unwrap();
+            assert_eq!(metadata.len(), bytes.len() as u64);
+            assert!(metadata.blocks() * 512 < COPY_BUFFER as u64);
+        }
+    }
+
+    #[test]
+    fn sparse_copy_fails_on_io_errors_and_non_advancing_extents() {
+        use rustix::io::Errno;
+        let source = tempfile::tempfile().unwrap();
+        source.set_len(64).unwrap();
+        for kinds in [
+            vec![Err(Errno::IO)],
+            vec![Ok(0), Err(Errno::IO)],
+            vec![Ok(3), Ok(3)],
+            vec![Ok(2), Ok(1)],
+            vec![Ok(0), Ok(65)],
+        ] {
+            let mut answers = kinds.into_iter();
+            let target = tempfile::tempfile().unwrap();
+            assert!(copy_with_seek(&source, &target, |_| answers.next().unwrap()).is_err());
+        }
     }
 
     /// What is in the file next to the object, which was written with `T` in mind.
