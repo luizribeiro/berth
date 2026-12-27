@@ -7,7 +7,9 @@ what is planned [does not work yet](#what-does-not-work-yet).
 ## Quick start
 
 For an Apple Silicon Mac, follow the [ARM64 Linux node guide](macos/README.md)
-to build and test the experimental Virtualization.framework backend.
+and [nix-darwin setup](macos/nix.md). A user node can run
+Virtualization.framework (VZ) and QEMU/HVF side by side. Check the
+[Mac hardware log](macos/RC2.md) for the configurations tested so far.
 
 The following Linux example runs berth as your own user, with nothing installed
 and without root. It needs an x86_64 machine with systemd, access to `/dev/kvm`, and
@@ -67,6 +69,20 @@ berthd user down --stop-vms --purge
 ```
 
 `berth --help` shows what else there is.
+
+## Power and memory
+
+`berth vm pause web` holds a running VM in memory. Check its phase with
+`berth vm show web`. Use `berth vm resume web` to continue the same run.
+Both operations require `vm.power` and a runtime supporting guarded pause.
+The VM still owns its disks and consumes memory. Resume before asking it
+to shut down gracefully. A disk fault or guest sleep can also pause a
+guest. Check the reported reason before taking action.
+
+A restart boots a fresh VM process. [Snapshots](#local-snapshots) and
+[backups](#backups) preserve storage. Neither saves the memory of a running
+guest. See [power and sleep](docs/vm-lifecycle.md) for backend tests and
+experimental machine-state recovery.
 
 ## Changing a VM
 
@@ -325,6 +341,9 @@ history uses the new format until Berth prunes those entries.
 
 ## Backups
 
+These examples use Linux. On Apple Silicon, see the [stopped ARM64 EFI
+backup and restore procedure](docs/backups.md#back-up-a-mac-hosted-linux-guest).
+
 A disk that breaks takes the VMs on it along. `berth vm backup` puts an encrypted copy of a VM into a
 directory of its node, such as an external disk. Name the directory in
 `~/.local/state/berth/default/node.toml`, and restart berthd:
@@ -452,6 +471,19 @@ run berth, and that `berth` updates and rolls back. Try it in QEMU with
 [how to install it](docs/appliance.md).
 
 ## More than one machine
+
+Use `berth node capabilities` to compare host architecture, guest
+architecture, acceleration and backend capabilities. Compare pool
+features with `berth storage capabilities`. Set `--backend` when a VM
+requires a particular hypervisor, or `--prefer-backend` when compatible
+alternatives are allowed. Changing a preference does not move a VM.
+
+For an existing VM run `berth vm compatibility NAME`. For an ARM64 guest
+intended to switch between VZ and QEMU, read the [portable guest
+requirements](docs/rc2.md#testing-a-stopped-switch) before creating it.
+Cross-backend switches require a stopped VM and explicit consent to
+replace firmware variables. A dry run cannot verify the guest's fallback
+bootloader. Keep a recovery copy.
 
 Nodes form a fleet, and whoever is logged in to it reaches all of it from anywhere, also
 from a laptop that runs no VMs. Begin on one node, and tell it where others reach it: a
@@ -621,8 +653,8 @@ forwarded on the machine's network address, such as
 
 Automatic backups, backups while a guest runs, graphical consoles,
 device passthrough and the web UI are still pending. Live migration is
-experimental. The [macOS backend](macos/README.md#scope) has a smaller
-feature set.
+experimental. On [macOS](macos/README.md#scope) the boot modes, networking,
+guest tools and disk formats depend on the selected backend and guest.
 
 ## Planned platforms
 

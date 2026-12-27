@@ -2,13 +2,15 @@
 
 A backup is a copy of a VM with all of its disks, in a directory of the VM's node, such as an
 external disk or a share of a NAS that is mounted there. It is encrypted, and only you can open
-it. From it you get back the VM, on any node, or just the disks, without berth.
+it. Restore the disks on a compatible node, or recover individual disks without
+Berth. Backups do not include RAM or running applications. For a VM that
+is paused in memory, see [power and sleep](vm-lifecycle.md).
 
 What does not exist yet:
 
 - **Automatic backups.** berth makes none by itself. A backup is as old as the last time
   that somebody typed `berth vm backup`, so note down when you did.
-- **Backups of a VM that runs.** With `--stop` berth shuts it down for as long as it reads the
+- **Backups of a VM that runs.** On Linux, with `--stop` berth shuts it down for as long as it reads the
   disks, and starts it again.
 - **A copy somewhere else.** The directory is on the node, or mounted there. If the backups
   should survive a fire, carry a disk away.
@@ -86,7 +88,7 @@ is no secret, unlike what `berth backup init` prints.
 Every key opens the backups that are made from then on. One that you delete still opens those that
 there are.
 
-## Make one
+## Make a Linux backup
 
 ```sh
 berth vm backup db --stop
@@ -101,7 +103,44 @@ the same VM stores only what has changed.
 it did not in time, its disks are as after a power failure. `berth backup open ID` shows with
 your key what the VM was. Delete one with `berth backup delete ID`.
 
-## Get a VM back
+## Back up a Mac-hosted Linux guest
+
+Use the same RC2 build for the node, archive helpers and client. Check that
+the node has the worker installed beside both the daemon and the selected
+proxy. Use the ARM64 EFI configuration and independent VM-owned raw disks.
+Use raw-capable storage for the default pool and all disk pools. Start with
+a disk declared blank and provisioned by the guest. An image reference
+alone does not prove that the disk has been materialized independently.
+Disable autostart, apply pending changes, boot on the current runtime and
+stop explicitly. Direct kernel boot and attached or overlay disks are
+outside this path. Keep a recovery sheet in a separate safe place.
+
+For a VM named `lab` on VZ with a configured root named `usb`, run each
+step separately. Inspect the stop reason and the backup before continuing.
+
+```sh
+berth vm stop lab
+berth vm show lab
+berth vm backup lab --to usb
+berth backup list
+berth vm restore lab --backup BACKUP_ID --as copy --backend vz --network none --agent off
+berth vm show copy
+```
+
+Use the actual backup ID. For QEMU/HVF select `--backend qemu`. An
+explicit backend on a new VM must satisfy the original requirements and
+match the saved EFI format. This lets you recover on a node whose
+preferred backend differs from the original. Do not reset EFI to get
+past a restore refusal. Check the stopped copy's new identity and boot it
+in isolation to verify the data. The original remains independent.
+
+Use separate physical backup media. macOS may report that the backup and
+pool could share physical storage. `--same-disk` explicitly accepts the
+risk of losing both together. Reserve it for disposable testing.
+macOS requires a stopped source and restore to a new VM with `--as`.
+It refuses `--stop` during backup and `--over` during restore.
+
+## Get a VM back on Linux
 
 ```sh
 berth vm restore db --as db-old                     # the newest one, as another VM
@@ -117,6 +156,7 @@ VM had until then, and it uses that for no further backup.
   its system may resume work such as sending mail. `--network none` lets you inspect it alone. cloud-init
   runs in it as at the first boot, so on most distributions the ssh server has new keys, and the
   user that you named with `--user` has no password.
+- `--backend` is available with `--as` to require a compatible hypervisor.
 - `--over` requires a stopped VM with exactly the same disk names as the backup. If a disk has
   been added or removed, use `--as` to restore a separate VM. The current disks become project volumes named
   `db-root-before-…`, so nothing is lost if you have chosen the wrong day.
