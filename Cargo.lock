@@ -1017,6 +1017,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-sandbox"
+version = "0.1.0-rc.2"
+dependencies = [
+ "libc",
+ "libtest-mimic",
+ "rustix",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+]
+
+[[package]]
 name = "berth-service"
 version = "0.1.0-rc.2"
 dependencies = [

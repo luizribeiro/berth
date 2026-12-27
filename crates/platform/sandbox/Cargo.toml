@@ -1,0 +1,28 @@
+[package]
+name = "berth-sandbox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Confinement and supervision for cooperating host workers"
+
+[dependencies]
+rustix = { workspace = true, features = ["fs", "stdio"] }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+
+[target.'cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
+libc.workspace = true
+rustix = { workspace = true, features = ["process", "thread"] }
+
+[dev-dependencies]
+libtest-mimic.workspace = true
+tempfile.workspace = true
+
+[[test]]
+name = "worker"
+harness = false
+
+[lints]
+workspace = true

@@ -38,6 +38,7 @@ crates = [
   "berth-darwin-runtime",
   "berth-host",
   "berth-hostfx",
+  "berth-sandbox",
   "berth-service",
   "berth-store",
   "berth-transport",
