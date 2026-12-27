@@ -37,6 +37,7 @@ const DAY: u64 = 86_400_000;
 #[derive(Clone)]
 struct Kept {
     n: u8,
+    placement: Value,
     vm: u8,
     called: &'static str,
     /// Whether the node that has it knows how the VM was called.
@@ -71,6 +72,7 @@ impl Kept {
     fn new(n: u8, home: &Home, reader: &Key) -> Self {
         Self {
             n,
+            placement: json!({ "target": { "node": "attic" } }),
             vm: 1,
             called: "db",
             known: true,
@@ -102,7 +104,7 @@ impl Kept {
                     "data": { "source": { "volume": "data" }, "bootOrder": 2 },
                 },
                 "nics": { "lan": { "forwards": { "ssh": { "guestPort": 22 } } } },
-                "placement": { "target": { "node": "attic" } },
+                "placement": self.placement,
                 "delegate": { "privileges": ["vm.read"] },
                 "cloudInit": { "user": "ops", "userData": "#cloud-config\npassword: hunter2" },
             },
@@ -439,6 +441,60 @@ async fn a_vm_is_restored_beside_the_one_that_was_backed_up() {
     // The key of this one series, and never the one that opens everything.
     let series = bench.key_in(&body.access);
     assert_ne!(series.recipient(), bench.recovery.recipient());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restore_can_require_a_backend_but_cannot_replace_a_requirement() {
+    let bench = |placement| {
+        Bench::new(|home, key| {
+            vec![Kept {
+                placement,
+                ..Kept::new(1, home, key)
+            }]
+        })
+    };
+    let soft = bench(json!({
+        "prefer": { "backend": "vz", "near": "db" },
+        "require": { "notOn": ["cellar"] }
+    }));
+    let args = ["vm", "restore", "db", "--as", "copy", "--key"];
+    soft.node
+        .ok(&[&args[..], &[&soft.file, "--backend", "qemu"]].concat())
+        .await;
+    let sent = soft.node.last("backup.restore").json();
+    let placement = &sent["spec"]["placement"];
+    assert_eq!(placement["require"]["backend"], "qemu");
+    assert_eq!(placement["require"]["notOn"], json!(["cellar"]));
+    assert!(placement["prefer"].get("backend").is_none());
+    assert_eq!(placement["prefer"]["near"], "db");
+    assert!(sent.get("resetEfi").is_none());
+
+    let pinned = bench(json!({ "require": { "backend": "vz" } }));
+    let args = [&args[..], &[&pinned.file]].concat();
+    let conflict = [&args[..], &["--backend", "qemu", "--force"]].concat();
+    let said = pinned.node.fails(&conflict, 2).await;
+    assert!(said.contains("requires the vz backend"), "{said}");
+    assert_eq!(pinned.sent("backup.restore"), 0);
+    for extra in [&[][..], &["--backend", "vz"]] {
+        pinned.node.ok(&[&args[..], extra].concat()).await;
+        let sent = pinned.node.last("backup.restore").json();
+        assert_eq!(sent["spec"]["placement"]["require"]["backend"], "vz");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn backend_selection_requires_a_new_vm_and_a_known_backend() {
+    let node = Node::start(everything);
+    for extra in [
+        &["--backend", "vz"][..],
+        &["--over", "--yes", "--backend", "qemu"],
+        &["--as", "copy", "--backend", "other"],
+    ] {
+        let args = [&["vm", "restore", "db"][..], extra].concat();
+        let said = node.fails(&args, 2).await;
+        assert!(said.contains("--backend"), "{said}");
+    }
+    assert!(node.seen().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

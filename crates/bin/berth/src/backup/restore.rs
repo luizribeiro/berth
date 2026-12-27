@@ -9,10 +9,12 @@ use berth_api::{
     ops,
 };
 use berth_auth::NodeRef;
+use berth_caps::BackendId;
 use berth_client::Client;
 use berth_fleet_core::Roster;
 use berth_spec::{DiskSource, DiskSpec, NicSpec, PlacementTarget, VmPhase, VmSpec};
 use berth_types::{BackupId, GiB, HowTaken, MiB, Name, NetworkName, UnixMillis, VmId, VmRef};
+use clap::builder::{PossibleValuesParser, TypedValueParser};
 
 use super::{
     all,
@@ -79,6 +81,9 @@ struct Changes {
     /// The project of the new VM. That of the old one when absent.
     #[arg(long, conflicts_with = "over")]
     to_project: Option<Name>,
+    /// Require this backend for the new VM. The backup's requirements and EFI format must match.
+    #[arg(long, requires = "new_name", conflicts_with = "over", value_parser = restore_backend())]
+    backend: Option<BackendId>,
     /// Put all disks into this storage pool.
     #[arg(long, value_name = "POOL", conflicts_with = "over")]
     storage: Option<Name>,
@@ -93,6 +98,10 @@ struct Changes {
     /// Whether the guest gets berth's agent if it has none. As in the old VM when absent.
     #[arg(long, value_enum, conflicts_with = "over")]
     agent: Option<Switch>,
+}
+
+fn restore_backend() -> impl TypedValueParser<Value = BackendId> {
+    PossibleValuesParser::new(["qemu", "vz"]).try_map(|key| key.parse())
 }
 
 pub async fn restore(app: &App, options: Restore) -> anyhow::Result<()> {
@@ -339,6 +348,7 @@ async fn beside(
     let (backup, old) = (&opened.backup, &opened.vm);
     let Changes {
         to_project,
+        backend,
         storage,
         cpus,
         memory,
@@ -346,6 +356,17 @@ async fn beside(
         agent,
     } = options.changes;
     let mut spec = spec_for(&old.spec, backup, storage.as_ref());
+    if let Some(backend) = backend {
+        if let Some(required) = &spec.placement.require.backend
+            && *required != backend
+        {
+            return Err(usage(format!(
+                "this backup requires the {required} backend, omit --backend to keep it"
+            )));
+        }
+        spec.placement.require.backend = Some(backend);
+        spec.placement.prefer.backend = None;
+    }
     spec.cpu.vcpus = cpus.or(spec.cpu.vcpus);
     spec.memory.mib = memory.or(spec.memory.mib);
     spec.agent.install = agent.map(Into::into).or(spec.agent.install);
