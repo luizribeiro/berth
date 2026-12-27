@@ -79,15 +79,18 @@ fn charts(s: &Summary) -> [Chart; 4] {
     ]
 }
 
+pub fn sample_width(width: usize) -> usize {
+    (width / 4).saturating_sub(3)
+}
+
 pub fn render(history: &History, total: usize, width: usize, height: usize) -> Vec<Line> {
     let Some(s) = history.0.back() else {
         return Vec::new();
     };
     let mut lines = vec![Line::default(); height + 2];
+    let w = sample_width(width);
     for (i, chart) in charts(s).iter().enumerate() {
         let end = width * (i + 1) / 4;
-        let span = end - width * i / 4;
-        let w = span - 3;
         let usage = (chart.metric)(s);
         let samples: Vec<_> = history
             .0
@@ -117,7 +120,6 @@ pub fn render(history: &History, total: usize, width: usize, height: usize) -> V
                 } else {
                     line.pad(gap);
                 }
-                let tint = chart.color;
                 let blocks: String = samples
                     .iter()
                     .rev()
@@ -125,24 +127,11 @@ pub fn render(history: &History, total: usize, width: usize, height: usize) -> V
                         let Some(n) = value else { return ' ' };
                         let level = (n / max * height as f64 - (height - y) as f64) * 8.;
                         let level = if y == height { level.max(1.) } else { level };
-                        [
-                            ' ',
-                            '▁',
-                            '▂',
-                            '▃',
-                            '▄',
-                            '▅',
-                            '▆',
-                            '▇',
-                            if y == height && height > 1 && level > 9. {
-                                '▒'
-                            } else {
-                                '█'
-                            },
-                        ][level.round().clamp(0., 8.) as usize]
+                        [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█']
+                            [level.round().clamp(0., 8.) as usize]
                     })
                     .collect();
-                line.add(tint, blocks);
+                line.add(chart.color, blocks);
             } else {
                 let coverage = if usage.count < total || w >= 25 {
                     format!("{}/{total}", usage.count)

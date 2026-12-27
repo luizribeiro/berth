@@ -360,15 +360,40 @@ mod tests {
     }
 
     #[test]
+    fn fleet_charts_and_their_time_window_only_appear_on_overview() {
+        let mut ui = Ui::new("lab".into(), Page::Overview, true);
+        ui.update(Arc::new(demo::frame(122)));
+        for key in '1'..='6' {
+            ui.key(Char(key));
+            let mut dashboard: AnyElement = panel(ui.screen(121, 36), 121).into();
+            let screen = dashboard.to_string();
+            assert_eq!(screen.contains("DISK"), key == '1');
+            assert_eq!(screen.contains("Last  27 samples"), key == '1');
+            if key == '1' {
+                let bottom = screen.lines().nth(7).unwrap();
+                for chart in bottom.split('│') {
+                    assert_eq!(chart.trim().chars().count(), 27);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn terminal_palette_and_default_background_survive_selection_and_charts() {
         let mut ui = fixture();
-        ui.key(Char('4'));
-        let mut dashboard: AnyElement = panel(ui.screen(120, 32), 120).into();
-        let mut bytes = Vec::new();
-        dashboard.render(None).write_ansi(&mut bytes).unwrap();
-        let ansi = String::from_utf8(bytes).unwrap();
-        assert!(!ansi.contains("[48;") && !ansi.contains("[38;2;"));
-        assert!(ansi.contains("rustc"));
+        for key in ['1', '4'] {
+            ui.key(Char(key));
+            let mut dashboard: AnyElement = panel(ui.screen(120, 32), 120).into();
+            let mut bytes = Vec::new();
+            dashboard.render(None).write_ansi(&mut bytes).unwrap();
+            let ansi = String::from_utf8(bytes).unwrap();
+            assert!(!ansi.contains("[48;") && !ansi.contains("[38;2;"));
+            if key == '1' {
+                assert!(ansi.contains('█') && !ansi.contains('▒'));
+            } else {
+                assert!(ansi.contains("rustc"));
+            }
+        }
     }
 
     #[test]
