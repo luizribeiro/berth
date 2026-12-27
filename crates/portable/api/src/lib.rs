@@ -18,7 +18,7 @@ pub use manifest::{
 };
 pub use op::{AuthKind, Method, Op, OpScope, OpSpec, find};
 pub use openapi::openapi;
-pub use ops::OPS;
+pub use ops::{Collection, OPS};
 pub use params::*;
 pub use payload::{Bytes, MAX_JSON_BODY, NoBody, Payload, PayloadKind, Upgrade};
 pub use problem::{Problem, ProblemCode};

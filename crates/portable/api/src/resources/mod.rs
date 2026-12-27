@@ -169,6 +169,16 @@ pub struct PutKey<S> {
     pub binding: Option<Signed<KeyBinding>>,
 }
 
+impl<S> From<PutRequest<S>> for PutKey<S> {
+    fn from(request: PutRequest<S>) -> Self {
+        Self {
+            labels: request.labels,
+            spec: request.spec,
+            binding: None,
+        }
+    }
+}
+
 /// The result of a write, or of a dry run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

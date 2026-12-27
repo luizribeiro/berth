@@ -4,8 +4,8 @@ mod credential;
 mod meaning;
 
 use roost_api::{
-    AclEntry, EffectiveQuery, Group, ListQuery, NamePath, NoBody, NoPath, NoQuery, NoStatus,
-    Project, PutRequest, Resource, Role, RoleStatus, User, ops,
+    AclEntry, EffectiveQuery, Group, ListQuery, NamePath, NoBody, NoPath, NoQuery, Project,
+    PutRequest, Resource, Role, User, ops,
 };
 use roost_auth::{
     AclSpec, GroupSpec, Privilege, ProjectSpec, RoleSpec, ScopePath, Subject, UserSpec,
@@ -94,43 +94,12 @@ trait Change<S> {
     async fn explain(_: &Client, _: &Name, _: Option<&S>, _: &S) {}
 }
 
-type Named<S, T, B> = Kind<NamePath, NoQuery, S, T, B>;
+const PROJECTS: Kind<Project> = Kind::new("project");
+const USERS: Kind<User> = Kind::new("user");
+const GROUPS: Kind<Group> = Kind::new("group");
+const ROLES: Kind<Role> = Kind::new("role");
+const ACL: Kind<AclEntry> = Kind::new("ACL entry");
 
-const PROJECTS: Named<ProjectSpec, NoStatus, PutRequest<ProjectSpec>> = Kind {
-    name: "project",
-    list: ops::PROJECT_LIST,
-    get: ops::PROJECT_GET,
-    put: ops::PROJECT_PUT,
-    delete: ops::PROJECT_DELETE,
-};
-const USERS: Named<UserSpec, NoStatus, PutRequest<UserSpec>> = Kind {
-    name: "user",
-    list: ops::USER_LIST,
-    get: ops::USER_GET,
-    put: ops::USER_PUT,
-    delete: ops::USER_DELETE,
-};
-const GROUPS: Named<GroupSpec, NoStatus, PutRequest<GroupSpec>> = Kind {
-    name: "group",
-    list: ops::GROUP_LIST,
-    get: ops::GROUP_GET,
-    put: ops::GROUP_PUT,
-    delete: ops::GROUP_DELETE,
-};
-const ROLES: Named<RoleSpec, RoleStatus, PutRequest<RoleSpec>> = Kind {
-    name: "role",
-    list: ops::ROLE_LIST,
-    get: ops::ROLE_GET,
-    put: ops::ROLE_PUT,
-    delete: ops::ROLE_DELETE,
-};
-const ACL: Named<AclSpec, NoStatus, PutRequest<AclSpec>> = Kind {
-    name: "ACL entry",
-    list: ops::ACL_LIST,
-    get: ops::ACL_GET,
-    put: ops::ACL_PUT,
-    delete: ops::ACL_DELETE,
-};
 pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
     match command {
         Command::Project(command) => objects(app, &PROJECTS, command).await,
@@ -165,14 +134,17 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
 
 async fn objects<S, T, O>(
     app: &App,
-    kind: &Named<S, T, PutRequest<S>>,
+    kind: &Kind<Resource<S, T>>,
     command: Objects<O>,
 ) -> anyhow::Result<()>
 where
     O: clap::Args + Change<S>,
     S: Serialize + DeserializeOwned + Clone,
     T: Serialize,
-    Resource<S, T>: Row + roost_api::Payload + DeserializeOwned,
+    Resource<S, T>: roost_api::Collection<Spec = S, Path = NamePath, Query = NoQuery, Body = PutRequest<S>>
+        + Row
+        + roost_api::Payload
+        + DeserializeOwned,
     roost_api::List<Resource<S, T>>: roost_api::Payload + DeserializeOwned,
     roost_api::Applied<Resource<S, T>>: roost_api::Payload + DeserializeOwned,
     PutRequest<S>: roost_api::Payload,

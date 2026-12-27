@@ -1,7 +1,4 @@
-use roost_api::{
-    ListQuery, NoBody, NoPath, PoolPath, ProjectQuery, PutRequest, StoragePool, StoragePoolSpec,
-    StoragePoolStatus, ops,
-};
+use roost_api::{Collection, ListQuery, NoBody, NoPath, PoolPath, StoragePool, StoragePoolSpec};
 use roost_types::{Name, StorageCapability};
 
 use crate::{
@@ -10,16 +7,7 @@ use crate::{
     output::{self, Row},
 };
 
-type Pools =
-    Kind<PoolPath, ProjectQuery, StoragePoolSpec, StoragePoolStatus, PutRequest<StoragePoolSpec>>;
-
-const POOLS: Pools = Kind {
-    name: "storage pool",
-    list: ops::STORAGE_LIST,
-    get: ops::STORAGE_GET,
-    put: ops::STORAGE_PUT,
-    delete: ops::STORAGE_DELETE,
-};
+const POOLS: Kind<StoragePool> = Kind::new("storage pool");
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {
@@ -100,7 +88,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
     match command {
         Command::List | Command::Capabilities => {
             let client = app.client().await?;
-            let pools = client.call(&POOLS.list, NoPath {}, ListQuery::default(), NoBody);
+            let pools = client.call(&StoragePool::LIST, NoPath {}, ListQuery::default(), NoBody);
             let pools = pools.await?;
             if matches!(command, Command::Capabilities) && !app.is_json() {
                 output::unreachable(&pools.unreachable);

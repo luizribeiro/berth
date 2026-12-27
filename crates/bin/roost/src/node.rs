@@ -2,7 +2,7 @@ use std::{path::PathBuf, time::Duration};
 
 use roost_api::{
     CapacityOverride, ImageSettings, ListQuery, NoBody, NoPath, Node, NodePath, NodeSettings,
-    NodeSpec, NodeStatus, PortRange, ProjectQuery, PutRequest, ops,
+    NodeSpec, NodeStatus, PortRange, ops,
 };
 use roost_auth::NodeRef;
 use roost_caps::{Cap, CommonCpu, CpuLabel, Limits, Offer};
@@ -21,15 +21,7 @@ use crate::{
     system,
 };
 
-type Nodes = Kind<NodePath, ProjectQuery, NodeSpec, NodeStatus, PutRequest<NodeSpec>>;
-
-const NODES: Nodes = Kind {
-    name: "node",
-    list: ops::NODE_LIST,
-    get: ops::NODE_GET,
-    put: ops::NODE_PUT,
-    delete: ops::NODE_DELETE,
-};
+const NODES: Kind<Node> = Kind::new("node");
 
 const SETTINGS: Settings<NodePath, NodeSettings> = Settings {
     kind: "settings of node",

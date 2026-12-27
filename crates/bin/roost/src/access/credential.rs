@@ -7,7 +7,7 @@ use std::{
 
 use anyhow::Context as _;
 use clap::ValueEnum;
-use roost_api::{Device, DeviceStatus, ListQuery, NamePath, PutKey, Token, TokenStatus, ops};
+use roost_api::{Device, ListQuery, NamePath, PutKey, Token};
 use roost_auth::{
     DeviceSpec, PolicyKind, PublicKey, ScopePath, Signed, Signer as _, SoftwareKey, TokenRole,
     TokenSpec,
@@ -16,7 +16,6 @@ use roost_client::{Client, KeyKind};
 use roost_fleet_core::{Assurance, KeyBinding, KeyGrant, KeyOwner, Roster};
 use roost_types::Name;
 
-use super::Named;
 use crate::{
     app::App,
     exit::{not_found, usage},
@@ -26,20 +25,8 @@ use crate::{
     parse,
 };
 
-const TOKENS: Named<TokenSpec, TokenStatus, PutKey<TokenSpec>> = Kind {
-    name: "token",
-    list: ops::TOKEN_LIST,
-    get: ops::TOKEN_GET,
-    put: ops::TOKEN_PUT,
-    delete: ops::TOKEN_DELETE,
-};
-const DEVICES: Named<DeviceSpec, DeviceStatus, PutKey<DeviceSpec>> = Kind {
-    name: "device",
-    list: ops::DEVICE_LIST,
-    get: ops::DEVICE_GET,
-    put: ops::DEVICE_PUT,
-    delete: ops::DEVICE_DELETE,
-};
+const TOKENS: Kind<Token> = Kind::new("token");
+const DEVICES: Kind<Device> = Kind::new("device");
 
 #[derive(Debug, clap::Subcommand)]
 pub enum TokenCommand {

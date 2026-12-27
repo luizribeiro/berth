@@ -1,8 +1,9 @@
 use std::{path::PathBuf, time::Duration};
 
 use roost_api::{
-    DeleteQuery, Fleet, Manifest, Metadata, NoBody, NoPath, NoQuery, OnRemove, Problem,
-    ProblemCode, PutQuery, Validate, ops::FLEET_GET,
+    AclEntry, BackupKey, DeleteQuery, Device, Fleet, Grant, Group, Image, Manifest, Metadata,
+    NoBody, NoPath, NoQuery, Node, OnRemove, Problem, ProblemCode, Project, PutQuery, PutRequest,
+    Relay, Role, StoragePool, Token, User, Validate, Volume, ops::FLEET_GET,
 };
 use roost_auth::CONVERGER;
 use roost_client::{Client, ClientError};
@@ -11,10 +12,7 @@ use tokio::time::sleep;
 
 use crate::{
     ApplyError, ObjectReport, Outcome, Report,
-    kinds::{
-        Acl, BackupKeys, Body as _, Declarable, Devices, Existing, Grants, Groups, Images, Nodes,
-        Projects, Reach, Relays, Roles, StoragePools, Tokens, Users, Volumes, Wanted,
-    },
+    kinds::{Declarable, Existing, Reach, Wanted},
     ledger::{Ledger, LedgerError},
     report::{differences, document, problem},
 };
@@ -129,45 +127,45 @@ pub async fn run(
     run.signed_changes(signed_changes).await;
     run.revoked_keys(revoked_keys).await;
     run.fleet_settings(fleet_settings.as_ref()).await;
-    run.apply::<Projects>(manifest).await;
-    run.apply::<Users>(manifest).await;
-    run.apply::<Groups>(manifest).await;
-    run.apply::<Roles>(manifest).await;
+    run.apply::<Project>(manifest).await;
+    run.apply::<User>(manifest).await;
+    run.apply::<Group>(manifest).await;
+    run.apply::<Role>(manifest).await;
     // An ACL entry can name a token.
-    run.apply::<Tokens>(manifest).await;
-    run.apply::<Devices>(manifest).await;
-    run.apply::<Acl>(manifest).await;
+    run.apply::<Token>(manifest).await;
+    run.apply::<Device>(manifest).await;
+    run.apply::<AclEntry>(manifest).await;
     // Rights should not outlast their entry while an image downloads or a VM shuts down.
-    run.prune::<Acl>(manifest).await;
-    run.prune::<Grants>(manifest).await;
-    run.prune::<Devices>(manifest).await;
-    run.prune::<Tokens>(manifest).await;
-    run.prune::<Groups>(manifest).await;
-    run.prune::<Users>(manifest).await;
+    run.prune::<AclEntry>(manifest).await;
+    run.prune::<Grant>(manifest).await;
+    run.prune::<Device>(manifest).await;
+    run.prune::<Token>(manifest).await;
+    run.prune::<Group>(manifest).await;
+    run.prune::<User>(manifest).await;
     // A role stays while it limits a device, and deleting a user revokes the user's devices.
-    run.prune::<Roles>(manifest).await;
-    run.apply::<Relays>(manifest).await;
-    run.apply::<BackupKeys>(manifest).await;
-    run.apply::<Nodes>(manifest).await;
+    run.prune::<Role>(manifest).await;
+    run.apply::<Relay>(manifest).await;
+    run.apply::<BackupKey>(manifest).await;
+    run.apply::<Node>(manifest).await;
     run.node_settings(node_settings.as_ref()).await;
-    run.apply::<StoragePools>(manifest).await;
+    run.apply::<StoragePool>(manifest).await;
     run.images(images).await;
-    run.apply::<Volumes>(manifest).await;
+    run.apply::<Volume>(manifest).await;
     // A VM that cannot be remembered would stay forever once its entry is gone.
     if run.ledger.is_some() {
         run.vms(&manifest.vms).await;
     }
-    run.apply::<Grants>(manifest).await;
+    run.apply::<Grant>(manifest).await;
 
     run.prune_vms(manifest).await;
-    run.prune::<Volumes>(manifest).await;
-    run.prune::<Images>(manifest).await;
-    run.prune::<StoragePools>(manifest).await;
-    run.prune::<Nodes>(manifest).await;
-    run.prune::<Relays>(manifest).await;
+    run.prune::<Volume>(manifest).await;
+    run.prune::<Image>(manifest).await;
+    run.prune::<StoragePool>(manifest).await;
+    run.prune::<Node>(manifest).await;
+    run.prune::<Relay>(manifest).await;
     // A key can be for one of the projects.
-    run.prune::<BackupKeys>(manifest).await;
-    run.prune::<Projects>(manifest).await;
+    run.prune::<BackupKey>(manifest).await;
+    run.prune::<Project>(manifest).await;
     Ok(run.report)
 }
 
@@ -360,7 +358,7 @@ impl Run<'_> {
                 return Ok((Outcome::Unchanged, Some(current.metadata.clone())));
             }
             Ok(dry) => document(&dry.object.metadata.labels, &dry.object.spec),
-            Err(error) if too_early(&error) => wanted.body.document(),
+            Err(error) if too_early(&error) => K::document(&wanted.body),
             Err(error) => return Err(error),
         };
         if !self.options.dry_run {
@@ -439,7 +437,10 @@ impl Run<'_> {
                 release: true,
                 ..PutQuery::default()
             };
-            let body = K::Body::new(metadata.labels, spec);
+            let body = K::Body::from(PutRequest {
+                labels: metadata.labels,
+                spec,
+            });
             let release =
                 async || K::put(&client, &metadata.name, query.clone(), body.clone()).await;
             return patiently(release).await.map(|_| Outcome::Released);

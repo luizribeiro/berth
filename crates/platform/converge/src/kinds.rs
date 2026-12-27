@@ -1,16 +1,15 @@
 use std::fmt::Debug;
 
 use roost_api::{
-    Applied, BackupKeySpec, DeleteQuery, DeviceStatus, ImagePath, ImageSpec, KeyEntry, ListQuery,
-    Manifest, ManifestEntry, ManifestImage, Metadata, NamePath, NoBody, NoPath, NodePath, NodeSpec,
-    OnRemove, PoolPath, ProblemCode, ProjectQuery, PutKey, PutQuery, PutRequest, RelaySpec,
-    Resource, StoragePoolSpec, TokenStatus, VolumeEntry, VolumePath, VolumeSpec, ops::*,
+    AclEntry, Applied, BackupKey, Collection, DeleteQuery, Device, DeviceStatus, Grant, Group,
+    Image, ImagePath, ImageSpec, KeyEntry, ListQuery, Manifest, ManifestEntry, ManifestImage,
+    Metadata, NamePath, NoBody, NoPath, Node, NodePath, OnRemove, PoolPath, ProblemCode, Project,
+    ProjectQuery, PutKey, PutQuery, PutRequest, Relay, Resource, Role, StoragePool, Token,
+    TokenStatus, User, Volume, VolumeEntry, VolumePath, VolumeSpec,
 };
-use roost_auth::{
-    AclSpec, DeviceSpec, GrantSpec, GroupSpec, NodeRef, ProjectSpec, RoleSpec, TokenSpec, UserSpec,
-};
+use roost_auth::NodeRef;
 use roost_client::{Client, ClientError};
-use roost_types::{Labels, Name, Sha256, VolumeRef};
+use roost_types::{Name, Sha256, VolumeRef};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -71,40 +70,8 @@ impl<B> Wanted<B> {
     }
 }
 
-/// What is sent to have an object.
-pub trait Body<S> {
-    fn new(labels: Labels, spec: S) -> Self;
-    fn document(&self) -> Value;
-}
-
-impl<S: Serialize> Body<S> for PutRequest<S> {
-    fn new(labels: Labels, spec: S) -> Self {
-        Self { labels, spec }
-    }
-
-    fn document(&self) -> Value {
-        document(&self.labels, &self.spec)
-    }
-}
-
-impl<S: Serialize> Body<S> for PutKey<S> {
-    fn new(labels: Labels, spec: S) -> Self {
-        Self {
-            labels,
-            spec,
-            binding: None,
-        }
-    }
-
-    fn document(&self) -> Value {
-        document(&self.labels, &self.spec)
-    }
-}
-
-/// A kind of object with the usual three calls.
-pub trait Declarable {
-    type Spec: Debug + Serialize;
-    type Body: Body<Self::Spec> + Clone;
+pub trait Declarable: Collection<Spec: Debug + Serialize, Body: Clone> {
+    fn document(body: &Self::Body) -> Value;
 
     /// Its field in the manifest.
     const FIELD: &'static str;
@@ -168,15 +135,14 @@ impl Entry<PutRequest<ImageSpec>> for ManifestImage {
 
 macro_rules! declarable {
     ($(
-        $kind:ident($spec:ty, $body:ident) = $field:ident $name:literal, $reach:ident $({ $($extra:tt)* })?;
-        $list:ident $put:ident $delete:ident, $var:ident => $path:expr, $deleted:expr;
+        $resource:ident = $field:ident $name:literal, $reach:ident $({ $($extra:tt)* })?;
+        $var:ident => $path:expr, $deleted:expr;
     )*) => {
         $(
-            pub struct $kind;
-
-            impl Declarable for $kind {
-                type Spec = $spec;
-                type Body = $body<$spec>;
+            impl Declarable for $resource {
+                fn document(body: &Self::Body) -> Value {
+                    document(&body.labels, &body.spec)
+                }
 
                 const FIELD: &'static str = $name;
                 const REACH: Reach = Reach::$reach;
@@ -192,7 +158,7 @@ macro_rules! declarable {
                         project: None,
                         local: Self::REACH == Reach::Node,
                     };
-                    let list = client.call(&$list, NoPath {}, query, NoBody).await?;
+                    let list = client.call(&$resource::LIST, NoPath {}, query, NoBody).await?;
                     let existing = |object| Existing::new(object, $deleted);
                     Ok(list.items.into_iter().map(existing).collect())
                 }
@@ -203,7 +169,7 @@ macro_rules! declarable {
                     query: PutQuery,
                     body: Self::Body,
                 ) -> Result<Applied<Existing<Self::Spec>>, ClientError> {
-                    let applied = client.call(&$put, $path, query, body).await?;
+                    let applied = client.call(&$resource::PUT, $path, query, body).await?;
                     Ok(Applied {
                         changed: applied.changed,
                         object: Existing::new(applied.object, $deleted),
@@ -215,7 +181,7 @@ macro_rules! declarable {
                     $var: &Name,
                     query: DeleteQuery,
                 ) -> Result<(), ClientError> {
-                    client.call(&$delete, $path, query, NoBody).await.map(|_: NoBody| ())
+                    client.call(&$resource::DELETE, $path, query, NoBody).await.map(|_: NoBody| ())
                 }
             }
         )*
@@ -227,58 +193,42 @@ fn named(name: &Name) -> NamePath {
 }
 
 declarable! {
-    Projects(ProjectSpec, PutRequest) = projects "projects", Fleet;
-    PROJECT_LIST PROJECT_PUT PROJECT_DELETE, name => named(name), |_| false;
+    Project = projects "projects", Fleet; name => named(name), |_| false;
+    User = users "users", Fleet; name => named(name), |_| false;
+    Group = groups "groups", Fleet; name => named(name), |_| false;
+    Role = roles "roles", Fleet; name => named(name), |_| false;
+    AclEntry = acl "acl", Fleet; name => named(name), |_| false;
+    Token = tokens "tokens", Fleet;
+    name => named(name), |token: &TokenStatus| token.revoked;
 
-    Users(UserSpec, PutRequest) = users "users", Fleet;
-    USER_LIST USER_PUT USER_DELETE, name => named(name), |_| false;
+    Device = devices "devices", Fleet { const ENROLLED: bool = true; };
+    name => named(name), |device: &DeviceStatus| device.revoked;
 
-    Groups(GroupSpec, PutRequest) = groups "groups", Fleet;
-    GROUP_LIST GROUP_PUT GROUP_DELETE, name => named(name), |_| false;
+    Relay = relays "relays", Fleet; name => named(name), |_| false;
+    BackupKey = backup_keys "backupKeys", Fleet; name => named(name), |_| false;
+    Node = nodes "nodes", Fleet { const ENROLLED: bool = true; };
+    name => NodePath { node: NodeRef::Name(name.clone()) }, |_| false;
 
-    Roles(RoleSpec, PutRequest) = roles "roles", Fleet;
-    ROLE_LIST ROLE_PUT ROLE_DELETE, name => named(name), |_| false;
+    Grant = grants "grants", Fleet; name => named(name), |_| false;
+    StoragePool = storage_pools "storagePools", Node;
+    name => PoolPath { pool: name.clone() }, |_| false;
 
-    Acl(AclSpec, PutRequest) = acl "acl", Fleet;
-    ACL_LIST ACL_PUT ACL_DELETE, name => named(name), |_| false;
+    Image = images "images", Node;
+    name => ImagePath { image: name.clone() }, |_| false;
 
-    Tokens(TokenSpec, PutKey) = tokens "tokens", Fleet;
-    TOKEN_LIST TOKEN_PUT TOKEN_DELETE, name => named(name), |token: &TokenStatus| token.revoked;
-
-    Devices(DeviceSpec, PutKey) = devices "devices", Fleet { const ENROLLED: bool = true; };
-    DEVICE_LIST DEVICE_PUT DEVICE_DELETE, name => named(name), |device: &DeviceStatus| device.revoked;
-
-    Relays(RelaySpec, PutRequest) = relays "relays", Fleet;
-    RELAY_LIST RELAY_PUT RELAY_DELETE, name => named(name), |_| false;
-
-    BackupKeys(BackupKeySpec, PutRequest) = backup_keys "backupKeys", Fleet;
-    BACKUP_KEY_LIST BACKUP_KEY_PUT BACKUP_KEY_DELETE, name => named(name), |_| false;
-
-    Nodes(NodeSpec, PutRequest) = nodes "nodes", Fleet { const ENROLLED: bool = true; };
-    NODE_LIST NODE_PUT NODE_DELETE, name => NodePath { node: NodeRef::Name(name.clone()) }, |_| false;
-
-    Grants(GrantSpec, PutRequest) = grants "grants", Fleet;
-    GRANT_LIST GRANT_PUT GRANT_DELETE, name => named(name), |_| false;
-
-    StoragePools(StoragePoolSpec, PutRequest) = storage_pools "storagePools", Node;
-    STORAGE_LIST STORAGE_PUT STORAGE_DELETE, name => PoolPath { pool: name.clone() }, |_| false;
-
-    Images(ImageSpec, PutRequest) = images "images", Node;
-    IMAGE_LIST IMAGE_PUT IMAGE_DELETE, name => ImagePath { image: name.clone() }, |_| false;
-
-    Volumes(VolumeSpec, PutRequest) = volumes "volumes", Node {
+    Volume = volumes "volumes", Node {
         const HAS_DATA: bool = true;
 
         async fn is_left_behind(client: &Client, volume: &Metadata) -> Result<bool, ClientError> {
             let path = VolumePath { volume: VolumeRef::Name(volume.name.clone()) };
             let query = ProjectQuery { project: volume.project.clone() };
             // A name means the one in the project that is there now.
-            match client.call(&VOLUME_GET, path, query, NoBody).await {
+            match client.call(&Volume::GET, path, query, NoBody).await {
                 Ok(found) => Ok(found.metadata.project_id != volume.project_id),
                 Err(error) if is_code(&error, ProblemCode::NotFound) => Ok(true),
                 Err(error) => Err(error),
             }
         }
     };
-    VOLUME_LIST VOLUME_PUT VOLUME_DELETE, name => VolumePath { volume: VolumeRef::Name(name.clone()) }, |_| false;
+    name => VolumePath { volume: VolumeRef::Name(name.clone()) }, |_| false;
 }

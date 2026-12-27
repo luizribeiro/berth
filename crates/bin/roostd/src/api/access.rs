@@ -8,11 +8,11 @@ use std::{
 
 use futures_util::StreamExt as _;
 use roost_api::{
-    AclEntry, Applied, AuditQuery, AuditRecord, BoundVm, DeleteQuery, Device, DeviceStatus,
-    EffectiveAccess, EffectiveQuery, FleetSettingsObject, Grant, GrantStatus, Group, KeyPath, Kind,
-    List, ListQuery, Metadata, NamePath, NoBody, NoPath, NoQuery, NoStatus, Problem, ProblemCode,
-    Project, PutKey, PutQuery, PutRequest, Resource, RevokeQuery, RevokedKey, Role, RoleStatus,
-    Token, TokenStatus, User, Validate, ops,
+    AclEntry, Applied, AuditQuery, AuditRecord, BoundVm, Collection, DeleteQuery, Device,
+    DeviceStatus, EffectiveAccess, EffectiveQuery, FleetSettingsObject, Grant, GrantStatus, Group,
+    KeyPath, Kind, List, ListQuery, Metadata, NamePath, NoBody, NoPath, NoQuery, NoStatus, Problem,
+    ProblemCode, Project, PutKey, PutQuery, PutRequest, Resource, RevokeQuery, RevokedKey, Role,
+    RoleStatus, Token, TokenStatus, User, Validate, ops,
 };
 use roost_auth::{
     AclSpec, BuiltinRole, Creator, Denied, DenyCode, DeviceSpec, FleetSettings, GrantResolved,
@@ -177,26 +177,18 @@ impl Declared for Grant {
 }
 
 macro_rules! add {
-    ($routes:ident: $($resource:ident $list:ident $get:ident $put:ident $delete:ident;)*) => {
+    ($routes:ident: $($resource:ident),*) => {
         $(
-            $routes.add(&ops::$list, list::<$resource>);
-            $routes.add(&ops::$get, get::<$resource>);
-            $routes.add(&ops::$put, put::<$resource>);
-            $routes.add(&ops::$delete, delete::<$resource>);
+            $routes.add(&$resource::LIST, list::<$resource>);
+            $routes.add(&$resource::GET, get::<$resource>);
+            $routes.add(&$resource::PUT, put::<$resource>);
+            $routes.add(&$resource::DELETE, delete::<$resource>);
         )*
     };
 }
 
 pub fn add(routes: &mut Routes) {
-    add! { routes:
-        Project PROJECT_LIST PROJECT_GET PROJECT_PUT PROJECT_DELETE;
-        User USER_LIST USER_GET USER_PUT USER_DELETE;
-        Group GROUP_LIST GROUP_GET GROUP_PUT GROUP_DELETE;
-        Role ROLE_LIST ROLE_GET ROLE_PUT ROLE_DELETE;
-        AclEntry ACL_LIST ACL_GET ACL_PUT ACL_DELETE;
-        Token TOKEN_LIST TOKEN_GET TOKEN_PUT TOKEN_DELETE;
-        Device DEVICE_LIST DEVICE_GET DEVICE_PUT DEVICE_DELETE;
-    }
+    add!(routes: Project, User, Group, Role, AclEntry, Token, Device);
     routes.add(&ops::FLEET_SETTINGS_GET, fleet_settings);
     routes.add(&ops::FLEET_SETTINGS_PUT, put_fleet_settings);
     routes.add(&ops::GRANT_LIST, grants);

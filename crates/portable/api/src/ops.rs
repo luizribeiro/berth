@@ -836,3 +836,61 @@ ops! {
         [NodeRpc, Grant, Never, Home] { node_only: true, success: 204 }
         "Return leased capacity";
 }
+
+/// Resources with the same list, get, put and delete operations in the CLI and manifests.
+pub trait Collection: Sized {
+    type Spec;
+    type Path: PathParams;
+    type Query;
+    type Body: From<PutRequest<Self::Spec>>;
+
+    const LIST: Op<NoPath, ListQuery, NoBody, List<Self>>;
+    const GET: Op<Self::Path, Self::Query, NoBody, Self>;
+    const PUT: Op<Self::Path, PutQuery, Self::Body, Applied<Self>>;
+    const DELETE: Op<Self::Path, DeleteQuery, NoBody, NoBody>;
+}
+
+macro_rules! collections {
+    ($($resource:ident($spec:ty, $path:ty, $query:ty, $body:ident):
+        $list:ident $get:ident $put:ident $delete:ident;)*) => {
+        $(impl Collection for $resource {
+            type Spec = $spec;
+            type Path = $path;
+            type Query = $query;
+            type Body = $body<$spec>;
+
+            const LIST: Op<NoPath, ListQuery, NoBody, List<Self>> = $list;
+            const GET: Op<Self::Path, Self::Query, NoBody, Self> = $get;
+            const PUT: Op<Self::Path, PutQuery, Self::Body, Applied<Self>> = $put;
+            const DELETE: Op<Self::Path, DeleteQuery, NoBody, NoBody> = $delete;
+        })*
+
+        #[test]
+        fn each_collection_writes_and_deletes_at_its_own_path() {
+            // Several collections accept exactly the same delete parameters.
+            $(
+                let path = $resource::GET.spec.path;
+                assert_eq!($resource::PUT.spec.path, path);
+                assert_eq!($resource::DELETE.spec.path, path);
+                assert_eq!(path.rsplit_once('/').unwrap().0, $resource::LIST.spec.path);
+            )*
+        }
+    };
+}
+
+collections! {
+    Project(ProjectSpec, NamePath, NoQuery, PutRequest): PROJECT_LIST PROJECT_GET PROJECT_PUT PROJECT_DELETE;
+    User(UserSpec, NamePath, NoQuery, PutRequest): USER_LIST USER_GET USER_PUT USER_DELETE;
+    Group(GroupSpec, NamePath, NoQuery, PutRequest): GROUP_LIST GROUP_GET GROUP_PUT GROUP_DELETE;
+    Role(RoleSpec, NamePath, NoQuery, PutRequest): ROLE_LIST ROLE_GET ROLE_PUT ROLE_DELETE;
+    AclEntry(AclSpec, NamePath, NoQuery, PutRequest): ACL_LIST ACL_GET ACL_PUT ACL_DELETE;
+    Token(TokenSpec, NamePath, NoQuery, PutKey): TOKEN_LIST TOKEN_GET TOKEN_PUT TOKEN_DELETE;
+    Device(DeviceSpec, NamePath, NoQuery, PutKey): DEVICE_LIST DEVICE_GET DEVICE_PUT DEVICE_DELETE;
+    Grant(GrantSpec, NamePath, NoQuery, PutRequest): GRANT_LIST GRANT_GET GRANT_PUT GRANT_DELETE;
+    Relay(RelaySpec, NamePath, NoQuery, PutRequest): RELAY_LIST RELAY_GET RELAY_PUT RELAY_DELETE;
+    BackupKey(BackupKeySpec, NamePath, NoQuery, PutRequest): BACKUP_KEY_LIST BACKUP_KEY_GET BACKUP_KEY_PUT BACKUP_KEY_DELETE;
+    Node(NodeSpec, NodePath, ProjectQuery, PutRequest): NODE_LIST NODE_GET NODE_PUT NODE_DELETE;
+    StoragePool(StoragePoolSpec, PoolPath, ProjectQuery, PutRequest): STORAGE_LIST STORAGE_GET STORAGE_PUT STORAGE_DELETE;
+    Image(ImageSpec, ImagePath, ProjectQuery, PutRequest): IMAGE_LIST IMAGE_GET IMAGE_PUT IMAGE_DELETE;
+    Volume(VolumeSpec, VolumePath, ProjectQuery, PutRequest): VOLUME_LIST VOLUME_GET VOLUME_PUT VOLUME_DELETE;
+}

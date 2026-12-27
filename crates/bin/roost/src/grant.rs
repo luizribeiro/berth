@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeSet, time::Duration};
 
-use roost_api::{Grant, GrantStatus, ListQuery, NamePath, NoQuery, PutRequest, ops};
+use roost_api::{Grant, ListQuery, NamePath, PutRequest};
 use roost_auth::{Ceilings, GUEST_GRANTABLE, GrantSpec, NodeCeiling, Privilege};
 use roost_types::{GiB, MiB, Name, NetworkName, Reach, USUAL_CPU_WEIGHT, VmRef};
 
@@ -14,13 +14,7 @@ use crate::{
     parse,
 };
 
-const GRANTS: Kind<NamePath, NoQuery, GrantSpec, GrantStatus, PutRequest<GrantSpec>> = Kind {
-    name: "grant",
-    list: ops::GRANT_LIST,
-    get: ops::GRANT_GET,
-    put: ops::GRANT_PUT,
-    delete: ops::GRANT_DELETE,
-};
+const GRANTS: Kind<Grant> = Kind::new("grant");
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {

@@ -23,7 +23,7 @@ use tokio::{
 
 use crate::{
     Outcome,
-    kinds::{Declarable, Entry, Existing, Images, Reach},
+    kinds::{Declarable, Entry, Existing, Reach},
     report::{differences, document},
     run::{Run, no_node, patiently},
 };
@@ -249,7 +249,7 @@ impl Run<'_> {
         if images.is_empty() {
             return;
         }
-        let existing = self.existing::<Images>().await;
+        let existing = self.existing::<Image>().await;
         for (name, image) in images {
             let outcome = match &existing {
                 Ok(existing) => {
@@ -274,7 +274,7 @@ impl Run<'_> {
         image: &ManifestImage,
         known: Option<&Existing<ImageSpec>>,
     ) -> Result<Outcome, ClientError> {
-        let outcome = self.apply_one::<Images>(image.wanted(name), known);
+        let outcome = self.apply_one::<Image>(image.wanted(name), known);
         let (outcome, _) = outcome.await?;
         if self.options.dry_run {
             return Ok(outcome);
@@ -288,7 +288,7 @@ impl Run<'_> {
             // sees how that went.
             let put = async || {
                 let body = image.wanted(name).body;
-                Images::put(self.client, name, PutQuery::default(), body).await
+                Image::put(self.client, name, PutQuery::default(), body).await
             };
             patiently(put).await?;
         }

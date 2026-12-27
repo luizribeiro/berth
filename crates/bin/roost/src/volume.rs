@@ -1,6 +1,4 @@
-use roost_api::{
-    ListQuery, ProjectQuery, PutRequest, Volume, VolumePath, VolumeSpec, VolumeStatus, ops,
-};
+use roost_api::{ListQuery, Volume, VolumePath, VolumeSpec};
 use roost_types::{GiB, Name, VolumeRef};
 
 use crate::{
@@ -11,15 +9,7 @@ use crate::{
     parse,
 };
 
-type Volumes = Kind<VolumePath, ProjectQuery, VolumeSpec, VolumeStatus, PutRequest<VolumeSpec>>;
-
-const VOLUMES: Volumes = Kind {
-    name: "volume",
-    list: ops::VOLUME_LIST,
-    get: ops::VOLUME_GET,
-    put: ops::VOLUME_PUT,
-    delete: ops::VOLUME_DELETE,
-};
+const VOLUMES: Kind<Volume> = Kind::new("volume");
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {

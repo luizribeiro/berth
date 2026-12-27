@@ -3,8 +3,8 @@ use std::{path::PathBuf, time::Duration};
 use anyhow::Context as _;
 use clap::ValueEnum;
 use roost_api::{
-    Image, ImagePath, ImageSpec, ImageState, ImageStatus, ImportQuery, ListQuery, NoBody,
-    ProjectQuery, PutRequest, ops,
+    Image, ImagePath, ImageSpec, ImageState, ImportQuery, ListQuery, NoBody, ProjectQuery,
+    PutRequest, ops,
 };
 use roost_client::{Client, ClientError, Upload};
 use roost_types::{Arch, ImageFormat, Name, Sha256};
@@ -17,15 +17,7 @@ use crate::{
     output::{self, Format, Progress, Row},
 };
 
-type Images = Kind<ImagePath, ProjectQuery, ImageSpec, ImageStatus, PutRequest<ImageSpec>>;
-
-const IMAGES: Images = Kind {
-    name: "image",
-    list: ops::IMAGE_LIST,
-    get: ops::IMAGE_GET,
-    put: ops::IMAGE_PUT,
-    delete: ops::IMAGE_DELETE,
-};
+const IMAGES: Kind<Image> = Kind::new("image");
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {

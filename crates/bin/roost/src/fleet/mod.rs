@@ -10,8 +10,8 @@ mod revoke;
 use std::io::{self, BufRead as _, IsTerminal as _, Read as _};
 
 use roost_api::{
-    AppendChange, Fleet, JoinFleet, ListQuery, NamePath, NoBody, NoPath, NoQuery, NoStatus,
-    ProblemCode, PutRequest, Relay, RelaySpec, RosterHead, UnreachableNode, ops,
+    AppendChange, Fleet, JoinFleet, ListQuery, NamePath, NoBody, NoPath, NoQuery, ProblemCode,
+    Relay, RelaySpec, RosterHead, UnreachableNode, ops,
 };
 use roost_auth::{Signed, SoftwareKey};
 use roost_client::{Client, ClientError, Survey, Told};
@@ -98,13 +98,7 @@ pub enum RelayCommand {
     },
 }
 
-const RELAYS: Kind<NamePath, NoQuery, RelaySpec, NoStatus, PutRequest<RelaySpec>> = Kind {
-    name: "relay",
-    list: ops::RELAY_LIST,
-    get: ops::RELAY_GET,
-    put: ops::RELAY_PUT,
-    delete: ops::RELAY_DELETE,
-};
+const RELAYS: Kind<Relay> = Kind::new("relay");
 
 impl Row for Relay {
     const HEADER: &'static [&'static str] = &["NAME", "URL", "NODE", "ADDRESSES", "DISABLED"];

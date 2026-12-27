@@ -1,10 +1,10 @@
 //! What is the same for every kind of object: list, show, change and delete.
 
-use std::path::PathBuf;
+use std::{marker::PhantomData, path::PathBuf};
 
 use roost_api::{
-    Applied, DeleteQuery, List, ListQuery, MAX_JSON_BODY, NoBody, NoPath, NoQuery, Op, PathParams,
-    Payload, ProblemCode, ProjectQuery, PutKey, PutQuery, PutRequest, Resource,
+    Applied, Collection, DeleteQuery, List, ListQuery, MAX_JSON_BODY, NoBody, NoPath, NoQuery,
+    PathParams, Payload, ProblemCode, ProjectQuery, PutQuery, PutRequest, Resource,
 };
 use roost_client::{Client, ClientError};
 use roost_types::{LabelKey, Labels, Name};
@@ -18,14 +18,18 @@ use crate::{
     parse::{self, LabelOptions},
 };
 
-/// The operations of one kind of object. `P` is its path, `G` the query that shows one, and `B`
-/// the body that writes one.
-pub struct Kind<P, G, S, T, B> {
+pub struct Kind<R> {
     pub name: &'static str,
-    pub list: Op<NoPath, ListQuery, NoBody, List<Resource<S, T>>>,
-    pub get: Op<P, G, NoBody, Resource<S, T>>,
-    pub put: Op<P, PutQuery, B, Applied<Resource<S, T>>>,
-    pub delete: Op<P, DeleteQuery, NoBody, NoBody>,
+    resource: PhantomData<R>,
+}
+
+impl<R: Collection> Kind<R> {
+    pub const fn new(name: &'static str) -> Self {
+        Self {
+            name,
+            resource: PhantomData,
+        }
+    }
 }
 
 /// The query that shows one object. Only some kinds are in a project.
@@ -42,28 +46,6 @@ impl GetQuery for NoQuery {
 impl GetQuery for ProjectQuery {
     fn within(project: Option<Name>) -> Self {
         Self { project }
-    }
-}
-
-/// The body that writes an object.
-pub trait Body<S> {
-    fn of(labels: Labels, spec: S) -> Self;
-}
-
-impl<S> Body<S> for PutRequest<S> {
-    fn of(labels: Labels, spec: S) -> Self {
-        Self { labels, spec }
-    }
-}
-
-/// For changes that leave the key as it is, which need no approval.
-impl<S> Body<S> for PutKey<S> {
-    fn of(labels: Labels, spec: S) -> Self {
-        Self {
-            labels,
-            spec,
-            binding: None,
-        }
     }
 }
 
@@ -151,13 +133,15 @@ pub fn optional<T>(result: Result<T, ClientError>) -> Result<Option<T>, ClientEr
     }
 }
 
-impl<P, G, S, T, B> Kind<P, G, S, T, B>
+impl<P, G, S, T, B> Kind<Resource<S, T>>
 where
     P: PathParams,
     G: GetQuery,
+    B: From<PutRequest<S>>,
     S: Serialize,
     T: Serialize,
-    Resource<S, T>: Payload + DeserializeOwned,
+    Resource<S, T>:
+        Collection<Spec = S, Path = P, Query = G, Body = B> + Payload + DeserializeOwned,
 {
     pub async fn list(&self, app: &App, query: ListQuery) -> anyhow::Result<()>
     where
@@ -165,7 +149,9 @@ where
         List<Resource<S, T>>: Payload + DeserializeOwned,
     {
         let client = app.client().await?;
-        let list = client.call(&self.list, NoPath {}, query, NoBody).await?;
+        let list = client
+            .call(&Resource::<S, T>::LIST, NoPath {}, query, NoBody)
+            .await?;
         output::list(&list, app.format())
     }
 
@@ -176,7 +162,7 @@ where
         project: Option<Name>,
     ) -> Result<Resource<S, T>, ClientError> {
         client
-            .call(&self.get, path, G::within(project), NoBody)
+            .call(&Resource::<S, T>::GET, path, G::within(project), NoBody)
             .await
     }
 
@@ -199,7 +185,9 @@ where
             force: options.force,
         };
         let client = app.client().await?;
-        client.call(&self.delete, path, query, NoBody).await?;
+        client
+            .call(&Resource::<S, T>::DELETE, path, query, NoBody)
+            .await?;
         deleted(app, self.name, &which, options.dry_run)
     }
 
@@ -217,7 +205,7 @@ where
     where
         P: Clone,
         S: Clone,
-        B: Body<S> + Payload + Serialize,
+        B: Payload + Serialize,
         Applied<Resource<S, T>>: Payload + DeserializeOwned,
         E: FnOnce(Option<S>) -> anyhow::Result<S>,
     {
@@ -239,7 +227,7 @@ where
     where
         P: Clone,
         S: Clone,
-        B: Body<S> + Payload + Serialize,
+        B: Payload + Serialize,
         Applied<Resource<S, T>>: Payload + DeserializeOwned,
         E: FnOnce(Option<S>) -> anyhow::Result<S>,
     {
@@ -248,10 +236,11 @@ where
         let before = current.as_ref().map(|current| &current.spec);
         let spec = edit(before.cloned())?;
         explain(&client, before, &spec).await;
-        let (which, body) = (
-            identity(&path),
-            B::of(write.relabel(current.as_ref()), spec),
-        );
+        let which = identity(&path);
+        let body = B::from(PutRequest {
+            labels: write.relabel(current.as_ref()),
+            spec,
+        });
         let applied = self.store(&client, path, project, write, current.as_ref(), body);
         let applied = applied.await?;
         report(app, self.name, &which, current.as_ref(), &applied, write)
@@ -297,7 +286,7 @@ where
             None => client.clone(),
         };
         writer
-            .call(&self.put, path, write.query(project), body)
+            .call(&Resource::<S, T>::PUT, path, write.query(project), body)
             .await
     }
 }

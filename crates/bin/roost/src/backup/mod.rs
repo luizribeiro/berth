@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use roost_api::{
     Backup, BackupKey, BackupKeySpec, BackupPath, BackupQuery, List, ListQuery, NamePath, NoBody,
-    NoPath, NoQuery, NoStatus, PutRequest, ops,
+    NoPath, NoQuery, PutRequest, ops,
 };
 use roost_auth::NodeRef;
 use roost_client::Client;
@@ -29,15 +29,7 @@ use crate::{
 pub use make::{Make, make};
 pub use restore::{Restore, restore};
 
-type Keys = Kind<NamePath, NoQuery, BackupKeySpec, NoStatus, PutRequest<BackupKeySpec>>;
-
-const KEYS: Keys = Kind {
-    name: "backup key",
-    list: ops::BACKUP_KEY_LIST,
-    get: ops::BACKUP_KEY_GET,
-    put: ops::BACKUP_KEY_PUT,
-    delete: ops::BACKUP_KEY_DELETE,
-};
+const KEYS: Kind<BackupKey> = Kind::new("backup key");
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {
