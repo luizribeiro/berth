@@ -25,8 +25,10 @@ evdev built in, plus a static ARM64 BusyBox with networking applets.
 ```sh
 kernel=/nix/store/7fpxjsg1qa5sw9xcghvyh3wwklv48yy1-linux-6.12.49/Image
 busybox=/nix/store/28nzi2v91ncawdkjvi3n5cxkr5h56y20-busybox-static-aarch64-unknown-linux-musl-1.37.0/bin/busybox
+bootloader=/nix/store/psk3q50fzri1v50qigq5ffbmkcw67d1h-systemd-257.8/lib/systemd/boot/efi/systemd-bootaa64.efi
 macos/test-vz "$kernel" "$busybox"
 macos/test-vz "$kernel" "$busybox" --network
+macos/test-vz "$kernel" "$busybox" --efi "$bootloader"
 ```
 
 Each test creates a temporary 16 MiB raw disk, boots Linux, writes and
@@ -40,6 +42,10 @@ the guest MAC on both boots, DHCP and a TCP response from the guest to
 the host. The fixture configures only the directly connected subnet,
 without DNS or a default route. VZ NAT permits host access, so use it
 only with trusted guests and explicit `reach: all`.
+
+The third boots a disposable read-only EFI disk via systemd-boot. It saves
+the same value in an EFI variable and on a second disk and checks both after
+power-off. The initramfs is the root filesystem in all three tests.
 
 For the node test, `macos/initrd "$busybox" target/guest.cpio` creates
 the same throwaway initramfs at a new path. It provides a **root shell**
@@ -100,7 +106,8 @@ deletion and job cleanup.
 
 The fleet test binds two nodes to loopback and joins the VZ node by invitation.
 A signed client reaches it through a home node using the fake backend.
-Placement sends direct Linux boot to VZ and a UEFI request to the fake node.
+Placement sends direct Linux boot to VZ and an explicit EFI boot order to
+the fake node.
 Only the ARM guest boots. It has no NIC. The test reads its console, shuts
 it down and checks that incompatible placements and moves are refused.
 
@@ -156,8 +163,10 @@ to the user session. There is no system service or boot-time installation.
 ## Scope
 
 Use trusted guests and one trusted local user. The VZ backend supports
-direct ARM64 Linux boot with the node's kernel and initramfs, raw volumes
-and hvc0. It has no UEFI, cloud-init, image import, guest agent, port
-forwarding, nested virtualization, pause, reset, backups or VM transfers.
+direct ARM64 Linux boot with the node's kernel and initramfs, EFI boot with
+a per-VM variable store, raw volumes and hvc0. Explicit boot order,
+cloud-init, image import, guest agent, port
+forwarding, nested virtualization, pause, reset, backups and VM transfers
+are unavailable.
 Use restart for a fresh boot. Live migration remains experimental and is
 unavailable on VZ. macOS guests are deferred.

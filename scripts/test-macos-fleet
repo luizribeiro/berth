@@ -151,9 +151,9 @@ def test(root):
         (offer,) = arm["offers"]
         require((offer["backend"], offer["arch"]) == ("vz", "aarch64"), "wrong offer")
         caps = set(offer["caps"])
-        needed = {"boot.direct-kernel", "console.serial", "abi.disk-serial"}
+        needed = {"boot.direct-kernel", "boot.uefi", "nvram.persistent", "console.serial", "abi.disk-serial"}
         require(needed <= caps, f"missing capabilities: {needed - caps}")
-        unsupported = {"boot.uefi", "cpu.nested", "guest-channel.vsock"}
+        unsupported = {"boot.order", "cpu.nested", "guest-channel.vsock"}
         require(caps.isdisjoint(unsupported), f"false offer: {caps & unsupported}")
         print(f"Joined {arm['id']} with {offer['backend']} on {offer['arch']}")
 
@@ -166,20 +166,21 @@ def test(root):
             "protected": False,
         }
         linux = dict(base, firmware={"kind": "linux"}, runStrategy="manual")
+        ordered = dict(base, disks={"data": dict(base["disks"]["data"], bootOrder=1)})
 
         def plan(spec, blocked=False):
             return fleet(
                 "vm", "create", "--file", "-", "--dry-run", data=json.dumps(spec), blocked=blocked
             )["decision"]
 
-        for spec, name, target, backend in [
-            (linux, "direct", "arm", "vz"),
-            (base, "firmware", "home", "fake"),
+        for spec, name, target, backend, field in [
+            (linux, "direct", "arm", "vz", "firmware.kind"),
+            (ordered, "firmware", "home", "fake", "disks.data.bootOrder"),
         ]:
             decision = plan(spec)
             require([n["name"] for n in decision["chosen"]] == [target], decision)
             (rejected,) = decision["rejected"]
-            require("firmware.kind" in " ".join(rejected["reasons"]), rejected)
+            require(field in " ".join(rejected["reasons"]), rejected)
             created = fleet("vm", "create", name, "--file", "-", data=json.dumps(spec))
             directory = root / target / "state/berth" / target / "vm" / created["metadata"]["id"]
             stack.callback(remove, fleet, directory)

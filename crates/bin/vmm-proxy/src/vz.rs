@@ -2,11 +2,16 @@
 
 use std::{
     fs::File,
+    io::ErrorKind,
     os::{
         fd::OwnedFd,
-        unix::{net::UnixStream as Socket, process::ExitStatusExt},
+        unix::{
+            fs::{MetadataExt, OpenOptionsExt},
+            net::UnixStream as Socket,
+            process::ExitStatusExt,
+        },
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitStatus,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -92,28 +97,77 @@ pub async fn run(paths: Paths, vm: VmId) -> anyhow::Result<()> {
 }
 
 fn volume_path(paths: &Paths, vm: VmId, resource: &LaunchResourceKind) -> anyhow::Result<PathBuf> {
-    let LaunchResourceKind::Volume {
-        volume,
-        format: VolumeFormat::Raw,
-        ..
-    } = resource
-    else {
-        bail!("VZ requires raw disk volumes");
+    let (volume, purpose, label) = match resource {
+        LaunchResourceKind::Volume {
+            volume,
+            format: VolumeFormat::Raw,
+            ..
+        } => (volume, Purpose::Disk, "disk"),
+        LaunchResourceKind::Nvram { volume } => (volume, Purpose::Nvram, "EFI variable store"),
+        _ => bail!("VZ requires raw disk volumes or an EFI variable store"),
     };
     let Some((path, Some(record))) = find_volume(paths, volume)? else {
-        bail!("missing volume {volume}");
+        bail!("missing {label} volume {volume}");
     };
     ensure!(
-        record.vm == Some(vm)
-            && record.purpose == Purpose::Disk
-            && record.format == VolumeFormat::Raw,
-        "volume {volume} is not a raw disk of VM {vm}"
+        record.vm == Some(vm) && record.purpose == purpose && record.format == VolumeFormat::Raw,
+        "volume {volume} is not a raw {label} volume of VM {vm}"
     );
-    ensure!(
-        path.symlink_metadata()?.is_file(),
-        "volume {volume} is not a file"
-    );
+    check_file(&path).with_context(|| format!("invalid {label} at {}", path.display()))?;
     Ok(path)
+}
+
+fn check_file(path: &Path) -> anyhow::Result<()> {
+    let meta = path
+        .symlink_metadata()
+        .with_context(|| format!("opening {}", path.display()))?;
+    ensure!(
+        meta.is_file() && meta.nlink() == 1 && meta.uid() == rustix::process::geteuid().as_raw(),
+        "{} must be a regular file owned by this user with no other links",
+        path.display()
+    );
+    Ok(())
+}
+
+fn identity(command: &mut Command, state: &Path, efi: bool) -> anyhow::Result<()> {
+    let machine = state.join("vz-machine-id");
+    command.arg("--machine-id").arg(&machine);
+    let marker = state.join("vz-initialized");
+    match marker.symlink_metadata() {
+        Ok(_) => check_file(&marker)?,
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            if !machine.try_exists()? {
+                return Ok(());
+            }
+        }
+        Err(error) => return Err(error.into()),
+    }
+    check_file(&machine).context("the VM has lost its VZ machine identifier")?;
+    // Pinned direct-boot helpers can predate this flag.
+    if efi {
+        command.arg("--require-machine-id");
+    }
+    Ok(())
+}
+
+fn remember_identity(state: &Path) -> anyhow::Result<()> {
+    // A missing identifier must not look like a new VM after runtime cleanup.
+    check_file(&state.join("vz-machine-id"))?;
+    let marker = state.join("vz-initialized");
+    match File::options()
+        .write(true)
+        .create_new(true)
+        .mode(PRIVATE_MODE)
+        .open(&marker)
+    {
+        Ok(file) => {
+            file.sync_all()?;
+            rustix::fs::fsync(File::open(state)?)?;
+        }
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => check_file(&marker)?,
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
 }
 
 fn command(paths: &Paths, launch: &RenderedLaunch, plan: &VzPlan) -> anyhow::Result<Command> {
@@ -122,14 +176,17 @@ fn command(paths: &Paths, launch: &RenderedLaunch, plan: &VzPlan) -> anyhow::Res
     let vz = bundle.vz()?;
     let mut command = Command::new(&vz.vz);
     command
-        .args(["run", "--kernel"])
-        .arg(&vz.kernel)
-        .arg("--initrd")
-        .arg(&vz.initrd)
-        .arg("--parent-pid")
-        .arg(std::process::id().to_string())
-        .arg("--machine-id")
-        .arg(paths.vm_state(&launch.vm).join("vz-machine-id"));
+        .args(["run", "--parent-pid"])
+        .arg(std::process::id().to_string());
+    identity(&mut command, &paths.vm_state(&launch.vm), plan.is_efi())?;
+    if !plan.is_efi() {
+        let (kernel, initrd) = vz.direct_boot()?;
+        command
+            .arg("--kernel")
+            .arg(kernel)
+            .arg("--initrd")
+            .arg(initrd);
+    }
     for arg in plan.args() {
         match arg {
             Arg::Lit(text) => {
@@ -140,7 +197,7 @@ fn command(paths: &Paths, launch: &RenderedLaunch, plan: &VzPlan) -> anyhow::Res
                     .resources
                     .iter()
                     .find(|res| res.slot == slot)
-                    .with_context(|| format!("no disk for {slot}"))?;
+                    .with_context(|| format!("no volume for {slot}"))?;
                 command.arg(volume_path(paths, launch.vm, &resource.kind)?);
             }
             _ => bail!("invalid argument for VZ"),
@@ -175,13 +232,20 @@ async fn launch_guest(
     let stderr = child.stderr.take().context("missing VZ status pipe")?;
     let mut lines = BufReader::new(stderr).lines();
     let ready = async {
+        let mut failure = None;
         while let Some(line) = lines.next_line().await? {
             if line == "ready" {
                 return Ok(());
             }
             tracing::warn!("{line}");
+            if line.starts_with("berth-vz: ") {
+                failure = Some(line);
+            }
         }
-        bail!("berth-vz exited before ready");
+        bail!(
+            "{}",
+            failure.as_deref().unwrap_or("berth-vz exited before ready")
+        );
     };
     tokio::select! {
         result = timeout(Duration::from_millis(launch.bringup_timeout.0), ready) => {
@@ -189,6 +253,7 @@ async fn launch_guest(
         }
         _ = terminate.recv() => bail!("stopped while starting berth-vz"),
     }
+    remember_identity(&paths.vm_state(&vm))?;
     drop(lock);
     let _diagnostics = Task::spawn(async move {
         while let Ok(Some(line)) = lines.next_line().await {
@@ -379,7 +444,136 @@ impl Translate for Vz {
 
 #[cfg(test)]
 mod tests {
+    use std::{collections::BTreeMap, fs};
+
+    use berth_hostfx::Bundle;
+    use berth_lower::{LowerInput, props};
+    use berth_privd_proto::PoolId;
+    use berth_types::{Arch, ImageFormat, Name};
+
     use super::*;
+
+    #[test]
+    fn losing_the_machine_id_never_creates_a_new_guest() {
+        let state = tempfile::tempdir().unwrap();
+        let command = |efi| {
+            let mut command = Command::new("/usr/bin/false");
+            identity(&mut command, state.path(), efi)?;
+            Ok::<_, anyhow::Error>(
+                command
+                    .as_std()
+                    .get_args()
+                    .any(|arg| arg == "--require-machine-id"),
+            )
+        };
+        assert!(!command(true).unwrap());
+        assert!(!command(false).unwrap());
+        let machine = state.path().join("vz-machine-id");
+        fs::write(&machine, b"test").unwrap();
+        assert!(command(true).unwrap());
+        remember_identity(state.path()).unwrap();
+        remember_identity(state.path()).unwrap();
+        assert!(command(true).unwrap());
+        assert!(!command(false).unwrap());
+        fs::remove_file(machine).unwrap();
+        for efi in [true, false] {
+            assert!(command(efi).unwrap_err().to_string().contains("lost"));
+        }
+    }
+
+    #[test]
+    fn efi_reuses_only_the_pinned_store_and_exposes_disks_in_order() {
+        let root = tempfile::tempdir_in("/tmp").unwrap();
+        let env = BTreeMap::from([
+            ("HOME".to_owned(), "/home/me".to_owned()),
+            ("XDG_RUNTIME_DIR".to_owned(), "/run".to_owned()),
+        ]);
+        let paths = Paths::new(HostMode::User, None, &env)
+            .unwrap()
+            .under(root.path());
+        let bundle_file = root.path().join("bundle.toml");
+        fs::write(
+            &bundle_file,
+            "vz = '/usr/bin/false'\nvmm-proxy = '/usr/bin/false'\n\
+             kernel = '/usr/bin/false'\ninitrd = '/usr/bin/false'\n",
+        )
+        .unwrap();
+        let bundle = Bundle::load(&bundle_file).unwrap();
+        fs::create_dir_all(paths.runtimes()).unwrap();
+        fs::write(paths.runtime_file(&bundle.id()), bundle.text()).unwrap();
+        let mut spec = props::example(Arch::Aarch64);
+        spec.seed = None;
+        spec.has.clear();
+        spec.nics.clear();
+        for disk in &mut spec.disks {
+            disk.base = None;
+            disk.format = ImageFormat::Raw;
+        }
+        spec.disks[0].read_only = true;
+        spec.disks.swap(0, 1);
+        let facts = VzLower::interpret(
+            &props::host(Arch::Aarch64),
+            br#"{"minMemoryMiB":4,"maxVcpus":8,"maxMemoryMiB":8192,"minVcpus":1,"efi":true}"#,
+        )
+        .unwrap();
+        let plan = VzLower::lower(&LowerInput {
+            spec: &spec,
+            facts: &facts,
+        })
+        .unwrap();
+        let mut context = props::context(&spec);
+        context.runtime = bundle.id();
+        let mut launch = plan.render(&context).unwrap();
+        let pool = PoolId(Name::default_storage());
+        fs::create_dir_all(paths.volumes(&pool)).unwrap();
+        let volume = |id, purpose, vm| {
+            let path = paths.volume(&pool, &id);
+            let record = format!("v=1\nvm='{vm}'\npurpose='{purpose}'\nformat='raw'\n");
+            fs::write(path.with_extension("toml"), record).unwrap();
+            fs::write(&path, b"disk").unwrap();
+            path
+        };
+        let first = volume(spec.disks[1].volume, "disk", spec.vm);
+        let second = volume(spec.disks[0].volume, "disk", spec.vm);
+        let build = |launch: &RenderedLaunch| command(&paths, launch, &plan.native);
+        assert!(build(&launch).is_err());
+        volume(spec.nvram, "disk", spec.vm);
+        assert!(build(&launch).is_err());
+        volume(spec.nvram, "nvram", VmId::new(UnixMillis(1), [3; 10]));
+        assert!(build(&launch).is_err());
+        let store = volume(spec.nvram, "nvram", spec.vm);
+        let command = build(&launch).unwrap();
+        let args: Vec<_> = command
+            .as_std()
+            .get_args()
+            .map(|s| s.to_str().unwrap())
+            .collect();
+        assert!(!args.contains(&"--kernel") && !args.contains(&"--initrd"));
+        assert!(
+            args.windows(2)
+                .any(|a| a == ["--efi-variable-store", store.to_str().unwrap()])
+        );
+        assert!(args.ends_with(&[
+            "--disk",
+            "ONE",
+            "ro",
+            first.to_str().unwrap(),
+            "--disk",
+            "TWO",
+            "rw",
+            second.to_str().unwrap()
+        ]));
+        launch.resources.swap(1, 2);
+        assert!(build(&launch).is_err());
+        launch.resources.swap(1, 2);
+        fs::remove_file(&store).unwrap();
+        assert!(build(&launch).is_err());
+        fs::hard_link(&first, &store).unwrap();
+        assert!(build(&launch).is_err());
+        fs::remove_file(&store).unwrap();
+        std::os::unix::fs::symlink(first, &store).unwrap();
+        assert!(build(&launch).is_err());
+    }
 
     #[tokio::test]
     async fn a_stop_records_the_step_that_ended_the_child() {

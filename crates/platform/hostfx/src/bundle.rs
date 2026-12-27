@@ -48,6 +48,10 @@ struct Linux {
 
 #[cfg(target_os = "macos")]
 impl Vz {
+    pub fn direct_boot(&self) -> Result<(&Path, &Path), HostError> {
+        Ok((&self.kernel, &self.initrd))
+    }
+
     pub fn check(&self) -> Result<(), HostError> {
         use rustix::fs::{Access, access};
         use std::os::unix::fs::FileExt;
