@@ -4,7 +4,7 @@ mod common;
 
 use std::fmt::Write as _;
 
-use berth_backend_qemu::{QemuArgv, QemuFacts, QemuLower};
+use berth_backend_qemu::{QemuArgv, QemuFacts, QemuHvfLower, QemuLower};
 use berth_caps::{Cap, Need, PlatformFacts};
 use berth_lower::{Arg, LaunchPlan, Lower, LowerInput, SocketFile, props};
 use berth_spec::{ResolvedForward, ResolvedNic, ResolvedVmSpec};
@@ -353,6 +353,88 @@ fn change(plan: &QemuArgv, from: &str, to: &str) -> QemuArgv {
     QemuArgv {
         args: plan.args.iter().map(change).collect(),
     }
+}
+
+fn hvf() -> PlatformFacts<QemuFacts> {
+    let mut host = props::host(Arch::Aarch64);
+    host.kvm = false;
+    host.weighs_cpus = false;
+    let probe = include_str!("data/probe-virt-11.1.2.jsonl")
+        .lines()
+        .take(4)
+        .chain([r#"{"return":{"running":false,"status":"prelaunch"},"id":"hvf"}"#])
+        .collect::<Vec<_>>()
+        .join("\n");
+    QemuHvfLower::interpret(&host, probe.as_bytes()).unwrap()
+}
+
+#[test]
+fn hvf_uses_only_inherited_files_and_a_virtio_console() {
+    let facts = hvf();
+    let spec = arm_guest();
+    let plan = props::audit::<QemuHvfLower>(&LowerInput {
+        facts: &facts,
+        spec: &spec,
+    })
+    .unwrap()
+    .unwrap();
+    assert!(plan.net.is_none() && plan.sidecars.is_empty());
+    for (from, to) in [
+        ("hvf", "tcg"),
+        ("console.0", "console.1"),
+        ("virtconsole", "serial"),
+        ("memory-backend-ram", "memory-backend-memfd"),
+    ] {
+        QemuHvfLower::readback(&change(&plan.native, from, to)).unwrap_err();
+    }
+    QemuLower::readback(&plan.native).unwrap_err();
+    insta::assert_snapshot!("golden_hvf", render(&plan));
+    let mut spec = with_disk(spec, "data", QCOW2);
+    spec.seed = Some(volume(3));
+    props::audit::<QemuHvfLower>(&LowerInput {
+        facts: &facts,
+        spec: &spec,
+    })
+    .unwrap()
+    .unwrap();
+}
+
+#[test]
+fn hvf_refuses_unavailable_devices_and_acceleration() {
+    let mut facts = hvf();
+    let report = QemuHvfLower::declared(&facts);
+    assert_eq!(facts.limits.max_nics, 0);
+    for cap in [
+        Cap::StableMac,
+        Cap::ReachLan,
+        Cap::ReachInternet,
+        Cap::VsockChannel,
+        Cap::CpuWeight,
+        Cap::SmbiosIdentity,
+        Cap::CpuModels,
+        Cap::Nested,
+        Cap::VmGenId,
+    ] {
+        assert!(!report.effective().contains(&cap), "{cap:?}");
+    }
+    let refused = |spec: &ResolvedVmSpec, facts: &PlatformFacts<QemuFacts>| {
+        QemuHvfLower::lower(&LowerInput { spec, facts }).unwrap_err()
+    };
+    let spec = with_nic(arm_guest(), &[(Protocol::Tcp, 2022, 22)]);
+    assert!(
+        refused(&spec, &facts)
+            .0
+            .iter()
+            .any(|r| r.needs == Need::Cap(Cap::StableMac))
+    );
+    refused(&arm_guest(), &arm());
+    let probe = include_bytes!("data/probe-virt-11.1.2.jsonl");
+    QemuHvfLower::interpret(&facts.host, probe).unwrap_err();
+    facts.host.arch = Arch::X86_64;
+    assert!(!QemuHvfLower::declared(&facts).blocked.is_empty());
+    facts.host.arch = Arch::Aarch64;
+    facts.native.machines.clear();
+    refused(&arm_guest(), &facts);
 }
 
 #[test]

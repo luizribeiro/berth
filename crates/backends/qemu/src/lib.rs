@@ -9,7 +9,7 @@ mod readback;
 mod rpc;
 
 pub use facts::{QemuFacts, QemuMachine};
-pub use lower::{QemuArgv, QemuLower};
+pub use lower::{QemuArgv, QemuHvfLower, QemuLower};
 #[cfg(feature = "endpoint")]
 pub use qmp::{QmpCodec, QmpIn, QmpOut};
 pub use readback::parts;

@@ -14,7 +14,7 @@ use berth_types::{Arch, DeviceSlot, Mac, MachineType, MiB, PciAddr};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::lower::{ENFORCE, NESTING, NO_NESTING, Q35, VIRT, fixed, machine_options};
+use crate::lower::{Accelerator, ENFORCE, NESTING, NO_NESTING, Q35, VIRT, fixed, machine_options};
 
 const PORT: &str = "pcie-root-port";
 /// On the root bus or without a bus.
@@ -26,20 +26,20 @@ const PCI_DEVICES: [&str; 5] = [
     "virtio-net-pci",
     "virtio-rng-pci",
 ];
-const OBJECTS: [&str; 3] = ["memory-backend-memfd", "monitor-qmp", "rng-builtin"];
+fn objects(accel: Accelerator) -> [&'static str; 3] {
+    [accel.memory_object(), "monitor-qmp", "rng-builtin"]
+}
 const SWITCHES: [&str; 3] = ["-S", "-no-user-config", "-nodefaults"];
 /// Nothing that the guest sees.
-const HOST_OPTIONS: [&str; 6] = [
-    "-accel", "-add-fd", "-chardev", "-display", "-name", "-sandbox",
-];
+const HOST_OPTIONS: [&str; 5] = ["-add-fd", "-chardev", "-display", "-name", "-sandbox"];
 
-/// Every kind of device and object that this backend can ask QEMU for.
+/// Every device and object used by the KVM conformance suite.
 pub fn parts() -> impl Iterator<Item = &'static str> {
     [PORT]
         .into_iter()
         .chain(PLATFORM_DEVICES)
         .chain(PCI_DEVICES)
-        .chain(OBJECTS)
+        .chain(objects(Accelerator::Kvm))
 }
 
 fn error(what: impl Into<String>) -> ReadError {
@@ -104,7 +104,7 @@ struct Seen {
 }
 
 impl Seen {
-    fn collect(args: &[Arg]) -> Result<Self, ReadError> {
+    fn collect(args: &[Arg], accel: Accelerator) -> Result<Self, ReadError> {
         let mut seen = Self::default();
         let mut args = args.iter().map(text);
         while let Some(flag) = args.next() {
@@ -114,18 +114,18 @@ impl Seen {
             let value = args
                 .next()
                 .ok_or_else(|| error(format!("{flag} has no value")))?;
-            seen.option(&flag, &value)?;
+            seen.option(&flag, &value, accel)?;
         }
         Ok(seen)
     }
 
-    fn option(&mut self, flag: &str, value: &str) -> Result<(), ReadError> {
+    fn option(&mut self, flag: &str, value: &str, accel: Accelerator) -> Result<(), ReadError> {
         let json = || {
             serde_json::from_str::<Value>(value)
                 .map_err(|problem| error(format!("{flag}: {problem}")))
         };
         match flag {
-            "-machine" | "-cpu" | "-smp" | "-m" | "-uuid" => {
+            "-accel" | "-machine" | "-cpu" | "-smp" | "-m" | "-uuid" => {
                 let options = Options(value.split(',').map(str::to_owned).collect());
                 if self.options.insert(flag.to_owned(), options).is_some() {
                     return Err(error(format!("{flag} comes twice")));
@@ -133,11 +133,11 @@ impl Seen {
             }
             "-object" => {
                 let object = json()?;
-                known(&object, "qom-type", &OBJECTS)?;
+                known(&object, "qom-type", &objects(accel))?;
                 self.objects.push(object);
             }
             "-blockdev" => self.node(json()?)?,
-            "-netdev" => {
+            "-netdev" if accel == Accelerator::Kvm => {
                 let netdev = json()?;
                 known(&netdev, "type", &["stream"])?;
                 self.netdevs.insert(field(&netdev, "id")?.to_owned());
@@ -179,11 +179,18 @@ impl Seen {
     }
 
     /// What has no place in the ABI must be as this backend writes it.
-    fn check_fixed(&self, arch: Arch) -> Result<(), ReadError> {
+    fn check_fixed(&self, arch: Arch, accel: Accelerator) -> Result<(), ReadError> {
+        let valid = match accel {
+            Accelerator::Kvm => self.get("-accel")?.0 == ["kvm", "device=/dev/fdset/kvm"],
+            Accelerator::Hvf => arch == Arch::Aarch64 && self.get("-accel")?.0 == ["hvf"],
+        };
+        if !valid {
+            return Err(error("unexpected accelerator"));
+        }
         let given = self.fixed.iter();
         if !given
             .map(|(flag, value)| (&**flag, &**value))
-            .eq(fixed(arch).iter().copied())
+            .eq(fixed(arch, accel).iter().copied())
         {
             return Err(error(format!("other fixed arguments: {:?}", self.fixed)));
         }
@@ -274,8 +281,9 @@ struct Devices {
 }
 
 impl Devices {
-    fn read(seen: &Seen, arch: Arch) -> Result<Self, ReadError> {
+    fn read(seen: &Seen, arch: Arch, accel: Accelerator) -> Result<Self, ReadError> {
         let mut found = Self::default();
+        let mut console = false;
         for device in &seen.devices {
             if field(device, "driver")? == PORT {
                 found.port(device)?;
@@ -288,9 +296,30 @@ impl Devices {
                     found.vmgenid = Some(parse("vmgenid", field(device, "guid")?)?)
                 }
                 "isa-serial" if arch == Arch::X86_64 => {}
+                "virtconsole" if accel == Accelerator::Hvf && !console => {
+                    known(device, "bus", &["console.0"])?;
+                    known(device, "chardev", &["serial"])?;
+                    console = true;
+                }
+                "vhost-user-vsock-pci" if accel == Accelerator::Hvf => {
+                    return Err(error("unexpected vsock"));
+                }
+                driver @ "virtio-serial-pci" if accel == Accelerator::Hvf => {
+                    known(device, "id", &["console"])?;
+                    found.endpoint(seen, driver, device)?;
+                }
                 driver if PCI_DEVICES.contains(&driver) => found.endpoint(seen, driver, device)?,
                 driver => return Err(error(format!("unexpected device {driver:?}"))),
             }
+        }
+        if accel == Accelerator::Hvf
+            && (!console
+                || !found
+                    .pci
+                    .iter()
+                    .any(|device| device.model == "virtio-serial-pci"))
+        {
+            return Err(error("missing virtio console"));
         }
         Ok(found)
     }
@@ -357,19 +386,19 @@ impl Devices {
     }
 }
 
-pub(crate) fn readback(args: &[Arg]) -> Result<GuestAbi, ReadError> {
-    let seen = Seen::collect(args)?;
+pub(crate) fn readback(args: &[Arg], accel: Accelerator) -> Result<GuestAbi, ReadError> {
+    let seen = Seen::collect(args, accel)?;
     let machine: MachineType = parse("-machine", seen.get("-machine")?.first())?;
     let arch = match machine.as_str() {
         Q35 => Arch::X86_64,
         VIRT => Arch::Aarch64,
         other => return Err(error(format!("unexpected machine {other}"))),
     };
-    seen.check_fixed(arch)?;
+    seen.check_fixed(arch, accel)?;
     if arch == Arch::Aarch64 && seen.options.contains_key("-uuid") {
         return Err(error("unexpected ARM UUID"));
     }
-    let devices = Devices::read(&seen, arch)?;
+    let devices = Devices::read(&seen, arch, accel)?;
     Ok(GuestAbi {
         machine,
         cpu_model: seen.get("-cpu")?.first().to_owned(),
