@@ -10,7 +10,8 @@ usage: restore.sh KEY NODE BACKUP DISK OUTPUT
   KEY     a file with the recovery key, such as the recovery sheet
   NODE    the public key of the original node from the trusted sheet
   BACKUP  the full path ending in fleet-*/n_*/vm-*/*/<time>-<backup-id>
-  DISK    a disk name such as root, or uefi.vars for firmware variables
+  DISK    a disk name such as root, or the firmware entry from the manifest
+          (uefi.vars, uefi.arm-virt-pflash or uefi.vz-efi)
   OUTPUT  a new file in a private directory outside the backups
 Needs age 1.3 or newer, zstd, OpenSSL, jq and GNU coreutils.
 USAGE
@@ -18,7 +19,7 @@ USAGE
 fi
 key=$1 node=$2 backup=${3%/} disk=$4 out=$5
 case $disk in
-    uefi.vars) ;;
+    uefi.vars | uefi.arm-virt-pflash | uefi.vz-efi) ;;
     '' | -* | *- | *[!a-z0-9-]*) fail "invalid disk name" ;;
 esac
 case $out in

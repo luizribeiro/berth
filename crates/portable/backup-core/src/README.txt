@@ -1,10 +1,9 @@
 This directory holds backups of virtual machines, made by berth.
 
-Everything about them is encrypted except when they were made, how large the
-disks are, and the ids of the machines. Only a recovery key opens them. Whoever
-made the backups has it, printed or in a password manager: it begins with
-AGE-SECRET-KEY-PQ-1. Without it, nobody can get anything out of this directory,
-berth included.
+The signed manifest shows the backup time, disk names and sizes, firmware
+layout and identifiers. The VM definition and disk contents are encrypted.
+The recovery key on the trusted sheet begins with AGE-SECRET-KEY-PQ-1.
+Without it, even berth cannot recover the encrypted contents.
 
 Never run a script from this directory. On a trusted machine, inspect
 the backups with the installed client.

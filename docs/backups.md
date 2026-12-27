@@ -71,7 +71,8 @@ sha256sum restore.sh
 Compare all 64 hexadecimal digits with the SHA-256 printed on the sheet. Keep the matching
 script with your recovery materials and a trusted copy of the sheet somewhere independent,
 such as on paper. This lets you recover disks even if you lose the client. When you update
-the helper, keep the corresponding sheet too.
+the helper, keep the corresponding sheet too. For ARM backups use a trusted RC2 or later
+client and its matching helper. Keep your previous recovery keys and sheets for older archives.
 
 There is no backup without a key, and nothing that switches the encryption off.
 
@@ -165,6 +166,13 @@ Nobody gets a right, a role or a place in a project by a restore. Who may do wha
 decided by the fleet as it is today. Restoring takes the right `backup.restore`, and beside that
 the rights to make such a VM, or to change the one that is there. An operator of a project has them, as
 well as `backup.create` and `backup.read`; only an administrator has `backup.delete`.
+
+The signed manifest exposes the firmware layout alongside the disk sizes. The firmware
+entry is `uefi.vars` for x86 QEMU, `uefi.arm-virt-pflash` for ARM QEMU and `uefi.vz-efi` for
+VZ. A restore requires a matching layout and size, including with `--force`. RC1 x86
+backups still work. RC1 readers reject ARM archives. An early development backup
+that used `uefi.vars` for ARM cannot establish its firmware layout. Use the trusted
+offline helper to extract individual disks in that case.
 
 When a VM has been renamed, use its VM ID to restore a backup made under the old name.
 An explicit backup ID still has to match the requested VM. To replace the disks of a stopped

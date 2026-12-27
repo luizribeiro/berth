@@ -12,9 +12,9 @@ use berth_age::{Key, Recipients};
 use berth_api::{BackupAccess, BackupKeySpec, BackupOrigin, OpenedBackup, RestoreBackup};
 use berth_auth::{Signed, Signer as _};
 use berth_backup_core::{
-    BACKUP_KEY, BackedUpVm, BackupDir, BackupDoor, DEFINITION, DiskInfo, FORMAT, FORMAT_FILE,
-    KeyLabel, MANIFEST, Manifest, PieceList, SIGNATURE, SeriesDir, SeriesInfo, chunk_path,
-    list_file,
+    BACKUP_KEY, BackedUpVm, BackupDir, BackupDoor, DEFINITION, DiskInfo, EfiStore, FORMAT,
+    FORMAT_FILE, KeyLabel, MANIFEST, Manifest, PieceList, SIGNATURE, SeriesDir, SeriesInfo,
+    chunk_path, list_file,
 };
 use berth_spec::PlacementTarget;
 use berth_types::{
@@ -51,6 +51,7 @@ struct Kept {
     key_of: Option<(u8, &'static str)>,
     /// What its node says that the VM was called, if that is not true.
     listed_as: Option<&'static str>,
+    efi: Option<EfiStore>,
 }
 
 struct Files {
@@ -83,6 +84,7 @@ impl Kept {
             taken_at: MARCH + u64::from(n) * DAY,
             key_of: None,
             listed_as: None,
+            efi: None,
         }
     }
 
@@ -152,8 +154,10 @@ impl Kept {
                 digest: Sha256::of(&sealed_key),
             },
             disks: [("data", GIB + 1), ("root", 20 * GIB)]
+                .into_iter()
+                .chain(self.efi.map(|efi| (efi.disk(), efi.bytes())))
                 .map(|(name, size)| (name.to_owned(), disk(size)))
-                .into(),
+                .collect(),
             left_out: Vec::new(),
             files: [(DEFINITION.to_owned(), Sha256::of(&definition))].into(),
             berth: "0.1.0".to_owned(),
@@ -799,6 +803,26 @@ async fn a_vm_whose_node_is_gone_is_found_by_the_name_in_its_backup() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_signed_firmware_entry_is_not_an_extra_guest_disk() {
+    for efi in [EfiStore::ArmVirt, EfiStore::Vz] {
+        let bench = Bench::new(|home, key| {
+            vec![Kept {
+                efi: Some(efi),
+                ..Kept::new(1, home, key)
+            }]
+        });
+        bench
+            .node
+            .ok(&["vm", "restore", "db", "--as", "copy", "--key", &bench.file])
+            .await;
+        let body = bench.node.last("backup.restore").json();
+        let disks = body["spec"]["disks"].as_object().unwrap();
+        assert_eq!(disks.len(), 2);
+        assert!(disks.contains_key("root") && disks.contains_key("data"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_restore_refuses_to_copy_the_guest_identity_before_contacting_a_node() {
     let node = Node::start(everything);
     let args = ["vm", "restore", "db", "--as", "copy", "--same-identity"];
@@ -852,7 +876,13 @@ async fn a_directory_says_what_is_in_it_without_a_fleet() {
         called,
         ..Kept::new(n, &bench.home, &bench.recovery)
     };
-    put(&store, &kept(1, "db"));
+    put(
+        &store,
+        &Kept {
+            efi: Some(EfiStore::Vz),
+            ..kept(1, "db")
+        },
+    );
     let changed = put(&store, &kept(2, "web"));
     let manifest = fs::read_to_string(changed.join(MANIFEST)).unwrap();
     fs::write(
@@ -922,6 +952,7 @@ async fn a_directory_says_what_is_in_it_without_a_fleet() {
         "{said}"
     );
     assert!(said.contains("' root root.raw"), "{said}");
+    assert!(said.contains("' uefi.vz-efi uefi.vz-efi.raw"), "{said}");
     assert!(said.contains("jq"), "{said}");
     assert!(said.contains("Compare the node ID and its public key"));
     assert!(!said.contains("restore.sh"), "{said}");

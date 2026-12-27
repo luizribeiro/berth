@@ -28,7 +28,7 @@ struct Piece {
     sealed: Vec<u8>,
 }
 
-pub fn run(site: &Site, stream: &UnixStream, exact_efi: bool) -> anyhow::Result<()> {
+pub fn run(site: &Site, stream: &UnixStream) -> anyhow::Result<()> {
     let (command, _) = next(stream)?;
     if matches!(command, ToArchive::Import) {
         return moving::import(site, stream);
@@ -52,27 +52,24 @@ pub fn run(site: &Site, stream: &UnixStream, exact_efi: bool) -> anyhow::Result<
         let file = take(*file);
         let length = file.metadata()?.len();
         let Content { size, chunk, .. } = content;
-        if content.same_size && size != length {
-            ensure!(
-                !exact_efi,
-                "backup EFI format does not match the destination firmware"
-            );
-            return Ok(None);
-        }
+        ensure!(
+            !content.same_size || size == length,
+            "backup EFI format does not match the destination firmware ({size} vs {length} bytes)"
+        );
         ensure!(
             size <= length,
             "the disk is larger than the one it should be on"
         );
-        Ok(Some(Target {
+        Ok(Target {
             file,
             length,
             size,
             chunk,
-        }))
+        })
     });
     let targets = targets.collect::<anyhow::Result<Vec<_>>>()?;
     // A retry can leave old data where sparse pieces will not write anything.
-    for target in targets.iter().flatten() {
+    for target in &targets {
         target.file.set_len(0)?;
         target.file.set_len(target.length)?;
     }
@@ -104,7 +101,7 @@ pub fn run(site: &Site, stream: &UnixStream, exact_efi: bool) -> anyhow::Result<
         // Why a piece was not written says more than that nobody takes any more.
         results.try_for_each(|result| result).and(received)
     })?;
-    for target in targets.iter().flatten() {
+    for target in &targets {
         target.file.sync_all().context("writing the disk")?;
     }
     Ok(())
@@ -126,10 +123,8 @@ fn receive(stream: &UnixStream, sender: &mpsc::SyncSender<Piece>) -> anyhow::Res
     }
 }
 
-fn write(key: &Key, targets: &[Option<Target>], piece: &Piece) -> anyhow::Result<()> {
-    let Some(target) = targets.get(piece.disk).context("there is no such disk")? else {
-        return Ok(());
-    };
+fn write(key: &Key, targets: &[Target], piece: &Piece) -> anyhow::Result<()> {
+    let target = targets.get(piece.disk).context("there is no such disk")?;
     let chunk = u64::from(target.chunk);
     let offset = piece
         .part

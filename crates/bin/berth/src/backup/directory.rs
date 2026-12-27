@@ -6,8 +6,8 @@ use anyhow::{Context as _, bail};
 use berth_age::Key;
 use berth_auth::{NodeRef, PublicKey};
 use berth_backup_core::{
-    BACKUP_KEY, BackedUpVm, BackupDir, DEFINITION, FORMAT, FORMAT_FILE, MANIFEST, Manifest, NVRAM,
-    PieceList, SIGNATURE, SeriesDir, chunk_path, list_file,
+    BACKUP_KEY, BackedUpVm, BackupDir, DEFINITION, EfiStore, FORMAT, FORMAT_FILE, MANIFEST,
+    Manifest, PieceList, SIGNATURE, SeriesDir, chunk_path, list_file,
 };
 use berth_types::{BackupId, Name, Sha256, UnixMillis};
 use serde::Serialize;
@@ -219,7 +219,7 @@ fn commands<'a>(
     let mut lines = Vec::new();
     for disk in disks {
         // Each name must be safe as both a shell word and a local output file.
-        if disk != NVRAM && disk.parse::<Name>().is_err() {
+        if EfiStore::from_disk(disk).is_none() && disk.parse::<Name>().is_err() {
             bail!("invalid disk name in the backup");
         }
         lines.push(format!(

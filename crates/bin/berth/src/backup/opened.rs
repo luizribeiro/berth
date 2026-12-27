@@ -68,7 +68,7 @@ impl Opened {
                 disks: manifest
                     .disks
                     .iter()
-                    .filter(|(name, _)| name.as_str() != berth_backup_core::NVRAM)
+                    .filter(|(name, _)| berth_backup_core::EfiStore::from_disk(name).is_none())
                     .map(|(name, disk)| Ok((name.parse()?, disk.size)))
                     .collect::<anyhow::Result<_>>()?,
                 left_out: manifest.left_out.clone(),

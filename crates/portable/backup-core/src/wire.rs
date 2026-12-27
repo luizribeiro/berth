@@ -125,8 +125,7 @@ pub struct Content {
     pub size: u64,
     /// Of its pieces.
     pub chunk: u32,
-    /// Only if the disk has just this size. Otherwise it stays as it is: the variables of one firmware
-    /// mean nothing to one that keeps them in another form.
+    /// Firmware variables require an exact layout match before any disk can be restored.
     pub same_size: bool,
 }
 

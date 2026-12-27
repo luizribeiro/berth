@@ -11,14 +11,14 @@ use async_trait::async_trait;
 use berth_api::{Backup, BackupAccess, BackupOrigin, OpenedBackup, Problem, ProblemCode};
 use berth_auth::{Permit, PolicyKind, Signed, Target};
 use berth_backup_core::{
-    BackedUpVm, BackupDoor, DEFINITION, DiskInfo, KeyLabel, MANIFEST, Manifest, NVRAM, PieceList,
-    SIGNATURE, SeriesDir, SeriesInfo, list_file, wire::Secret,
+    BackedUpVm, BackupDoor, DEFINITION, DiskInfo, EfiStore, KeyLabel, MANIFEST, Manifest,
+    PieceList, SIGNATURE, SeriesDir, SeriesInfo, list_file, wire::Secret,
 };
 use berth_fleet_core::{Membership, Roster};
 use berth_host::Zeroizing;
 use berth_hostfx::Paths;
-use berth_privd_proto::{ArchiveJob, ArchiveKind, CoreRequest, HostRequest, PoolId};
-use berth_service::{About, BackupService, Deps, FillVolumes, TakeBackup, WantedBackup};
+use berth_privd_proto::{ArchiveJob, ArchiveKind, CoreRequest, HostReply, HostRequest, PoolId};
+use berth_service::{About, Backend, BackupService, Deps, FillVolumes, TakeBackup, WantedBackup};
 use berth_store::Expect;
 use berth_types::{
     BackupId, BackupRoot, Bytes64, HowTaken, Millis, Name, SeriesId, Sha256, UniqueName,
@@ -127,18 +127,43 @@ async fn blocking<T: Send + 'static>(
     done.unwrap_or_else(|error| Err(internal(error)))
 }
 
-fn mac_efi_size(bytes: Option<u64>) -> Result<u64, Problem> {
-    use berth_types::{ARM_VIRT_FLASH_BANK_BYTES, VZ_EFI_VARIABLE_STORE_BYTES};
-
-    match bytes {
-        Some(size @ (ARM_VIRT_FLASH_BANK_BYTES | VZ_EFI_VARIABLE_STORE_BYTES)) => Ok(size),
-        Some(size) => Err(conflict(format!(
-            "unsupported Mac EFI variable store size of {size} bytes"
-        ))),
+fn mac_efi(store: Option<EfiStore>) -> Result<EfiStore, Problem> {
+    match store {
+        Some(store @ (EfiStore::ArmVirt | EfiStore::Vz)) => Ok(store),
+        Some(EfiStore::Ovmf) => Err(conflict(
+            "the x86 OVMF layout cannot be restored on this Mac",
+        )),
         None => Err(conflict(
-            "the Mac backup requires a pinned EFI variable store size",
+            "the Mac backup requires a pinned EFI variable store",
         )),
     }
+}
+
+fn signed_efi(manifest: &Manifest, expected: Option<EfiStore>) -> Result<EfiStore, Problem> {
+    let (store, disk) = manifest
+        .disks
+        .iter()
+        .find_map(|(name, disk)| Some((EfiStore::from_disk(name)?, disk)))
+        .ok_or_else(|| conflict("the backup has no EFI variables"))?;
+    // A fake host has a placeholder in place of the OVMF template.
+    let target = expected.unwrap_or(EfiStore::Ovmf);
+    if store != target {
+        return Err(conflict(format!(
+            "backup EFI format {} does not match {}",
+            store.disk(),
+            target.disk()
+        ))
+        .with_hint("restore on a node with the original firmware layout"));
+    }
+    if disk.image.is_some() || (expected.is_some() && disk.size != store.bytes()) {
+        return Err(conflict(format!(
+            "backup EFI format {} requires a raw variable store of {} bytes, found {} bytes",
+            store.disk(),
+            store.bytes(),
+            disk.size
+        )));
+    }
+    Ok(store)
 }
 
 fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -411,8 +436,12 @@ impl Backups {
                 .disks
                 .iter()
                 .map(|(name, disk)| (name.to_string(), Some(disk.size.0 << 30)));
+            let efi = backup.expected_efi.unwrap_or(EfiStore::Ovmf);
             let names: Vec<_> = names
-                .chain([(NVRAM.to_owned(), backup.expected_efi_bytes)])
+                .chain([(
+                    efi.disk().to_owned(),
+                    backup.expected_efi.map(EfiStore::bytes),
+                )])
                 .collect();
             let reading = Reading {
                 keeper: &keeper,
@@ -650,7 +679,33 @@ impl Backups {
         cfg!(target_os = "macos") && self.deps.backends != [berth_service::Backend::Fake]
     }
 
-    fn mac_efi_bytes(&self, kept: &Kept) -> Result<u64, Problem> {
+    async fn check_restore_efi(&self, kept: &Kept) -> Result<(), Problem> {
+        if self.mac() {
+            self.mac_efi_store(kept)?;
+        } else {
+            let target = if self.deps.backends == [Backend::Fake] {
+                None
+            } else {
+                let facts = self
+                    .deps
+                    .host
+                    .call(CoreRequest::Facts.into())
+                    .await
+                    .map_err(|refusal| internal(refusal.message))?;
+                let HostReply::Facts(facts) = facts else {
+                    return Err(internal("the host did not report its architecture"));
+                };
+                Some(EfiStore::for_qemu(facts.arch))
+            };
+            let manifest = kept
+                .checked()
+                .map_err(|error| conflict(error.to_string()))?;
+            signed_efi(manifest, target)?;
+        }
+        Ok(())
+    }
+
+    fn mac_efi_store(&self, kept: &Kept) -> Result<EfiStore, Problem> {
         let manifest = kept
             .checked()
             .map_err(|error| conflict(error.to_string()))?;
@@ -675,19 +730,22 @@ impl Backups {
         }
         let efi = manifest
             .disks
-            .get(NVRAM)
-            .ok_or_else(|| conflict("the Mac backup has no EFI variables"))?;
+            .keys()
+            .find_map(|name| EfiStore::from_disk(name));
+        let efi = efi.ok_or_else(|| conflict("the Mac backup has no EFI variables"))?;
+        mac_efi(Some(efi))?;
         if manifest.disks.len() < 2
             || manifest.disks.iter().any(|(name, disk)| {
                 disk.image.is_some()
-                    || (name != NVRAM && (disk.size == 0 || !disk.size.is_multiple_of(1 << 30)))
+                    || (name != efi.disk()
+                        && (disk.size == 0 || !disk.size.is_multiple_of(1 << 30)))
             })
         {
             return Err(conflict(
                 "this Mac requires whole raw guest disks without a base image",
             ));
         }
-        mac_efi_size(Some(efi.size))
+        signed_efi(manifest, Some(efi))
     }
 
     fn door(&self, recipient: &str, backup: BackupId) -> Result<Door, Problem> {
@@ -836,7 +894,7 @@ impl BackupService for Backups {
 
     async fn take(&self, backup: TakeBackup) -> Result<(), Problem> {
         if self.mac() {
-            mac_efi_size(backup.expected_efi_bytes)?;
+            mac_efi(backup.expected_efi)?;
         }
         let keeper = self.keeper(&backup.root).await?;
         let writing = self.series(&backup, keeper, self.deps.clock.now()).await?;
@@ -1019,9 +1077,9 @@ impl BackupService for Backups {
         permit: &Permit,
         access: &BackupAccess,
     ) -> Result<Backup, Problem> {
-        self.checked_access(permit, access)
-            .await
-            .map(|(backup, _)| backup)
+        let (backup, kept) = self.checked_access(permit, access).await?;
+        self.check_restore_efi(&kept).await?;
+        Ok(backup)
     }
 
     async fn checked_mac_efi_bytes(
@@ -1030,14 +1088,12 @@ impl BackupService for Backups {
         access: &BackupAccess,
     ) -> Result<u64, Problem> {
         let (_, kept) = self.checked_access(permit, access).await?;
-        self.mac_efi_bytes(&kept)
+        Ok(self.mac_efi_store(&kept)?.bytes())
     }
 
     async fn accept_key(&self, permit: &Permit, access: BackupAccess) -> Result<Backup, Problem> {
         let (backup, kept) = self.checked_access(permit, &access).await?;
-        if self.mac() {
-            self.mac_efi_bytes(&kept)?;
-        }
+        self.check_restore_efi(&kept).await?;
         match lock(&self.doors).get_mut(&access.door) {
             Some(door) if door.key.is_none() => door.key = Some(access.key.0),
             // The same request again, and what becomes of the first decides about the key.
@@ -1056,14 +1112,20 @@ impl BackupService for Backups {
             return Err(conflict("nobody sent the key of the backup"));
         };
         let (root, keeper, kept) = self.find(volumes.backup, Some(door.manifest)).await?;
-        if self.mac() {
-            let expected = mac_efi_size(volumes.expected_efi_bytes)?;
-            if self.mac_efi_bytes(&kept)? != expected {
+        let efi = if self.mac() {
+            let expected = mac_efi(volumes.expected_efi)?;
+            if self.mac_efi_store(&kept)? != expected {
                 return Err(conflict(
                     "the signed EFI variable store does not match the pinned Mac firmware",
                 ));
             }
-        }
+            expected
+        } else {
+            let manifest = kept
+                .checked()
+                .map_err(|error| conflict(error.to_string()))?;
+            signed_efi(manifest, volumes.expected_efi)?
+        };
         let held = self.lock(&keeper, &kept.series, Keeper::hold, LONG).await?;
         let (series, here) = (kept.series, keeper.clone());
         let mut lists = blocking(move || {
@@ -1081,12 +1143,11 @@ impl BackupService for Backups {
             disks.push((list.ok_or_else(missing)?, false));
             ids.push(*volume);
         }
-        if let Some(nvram) = lists.remove(NVRAM) {
-            disks.push((nvram, true));
-            ids.push(volumes.nvram);
-        } else if self.mac() {
-            return Err(conflict("the Mac backup has no EFI variables"));
-        }
+        let nvram = lists
+            .remove(efi.disk())
+            .ok_or_else(|| conflict("missing EFI variable list"))?;
+        disks.push((nvram, true));
+        ids.push(volumes.nvram);
         if let Some(name) = lists.keys().next() {
             return Err(conflict(format!(
                 "the VM has no disk {name}, which the backup has"

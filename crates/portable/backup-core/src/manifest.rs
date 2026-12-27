@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BackupDir, DOMAIN, ListError, PieceList, SeriesDir, list_file, signature_from_der,
+    BackupDir, DOMAIN, EfiStore, ListError, PieceList, SeriesDir, list_file, signature_from_der,
     signature_to_der,
 };
 
@@ -30,7 +30,7 @@ pub struct Manifest {
     /// Not its name, which is nobody's business.
     pub project: ObjectId,
     pub series: SeriesInfo,
-    /// By the name of the disk, or [`crate::NVRAM`].
+    /// By the name of the disk, or [`EfiStore::disk`].
     pub disks: BTreeMap<String, DiskInfo>,
     pub left_out: Vec<LeftOut>,
     /// The digest of every other file of the backup.
@@ -118,8 +118,16 @@ impl Manifest {
         if !is_its_key || !key.verify(DOMAIN, bytes, &signature) {
             return Err(ManifestError::BadSignature);
         }
+        let mut has_efi = false;
         for name in manifest.disks.keys() {
-            if name != crate::NVRAM && name.parse::<Name>().is_err() {
+            if EfiStore::from_disk(name).is_some() {
+                if has_efi {
+                    return Err(ManifestError::Malformed(
+                        "multiple EFI variable stores".into(),
+                    ));
+                }
+                has_efi = true;
+            } else if name.parse::<Name>().is_err() {
                 return Err(ManifestError::Malformed("invalid disk name".into()));
             }
         }

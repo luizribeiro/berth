@@ -18,7 +18,9 @@ use berth_auth::{
     AccessRequest, AuthContext, GuestExposure, Permit, PolicyKind, PolicySpec, Principal,
     ProjectSpec, SoftwareKey, authorize,
 };
-use berth_backup_core::{BackedUpVm, KeyLabel, Manifest, NVRAM, PieceList, SavedIdentity};
+use berth_backup_core::{
+    BackedUpVm, EfiStore, KeyLabel, Manifest, NVRAM, PieceList, SavedIdentity,
+};
 use berth_fleet_core::{BackupKey, RosterOp};
 use berth_host::{FakeEffects, HostEffects};
 use berth_hostfx::{Env, Paths};
@@ -79,7 +81,7 @@ struct Node {
     vm: VmId,
     disks: BTreeMap<Name, VolumeId>,
     nvram: VolumeId,
-    expected_efi_bytes: Option<u64>,
+    expected_efi: Option<EfiStore>,
     restored_nvram: std::sync::Mutex<Option<VolumeId>>,
     /// What the VM is called.
     called: std::sync::Mutex<Name>,
@@ -155,7 +157,7 @@ impl Node {
             vm: VmId::new(UnixMillis(NOW), rand::random()),
             disks: [(name("root"), id()), (name("data"), id())].into(),
             nvram: id(),
-            expected_efi_bytes: None,
+            expected_efi: None,
             restored_nvram: std::sync::Mutex::default(),
             called: std::sync::Mutex::new(name("web")),
         };
@@ -286,7 +288,7 @@ impl Node {
             definition: self.definition(),
             disks: disks.collect(),
             nvram: self.nvram,
-            expected_efi_bytes: self.expected_efi_bytes,
+            expected_efi: self.expected_efi,
         };
         self.service.take(backup).await?;
         Ok(id)
@@ -396,7 +398,7 @@ impl Node {
             vm,
             disks: disks.clone(),
             nvram,
-            expected_efi_bytes: self.expected_efi_bytes,
+            expected_efi: self.expected_efi,
         };
         self.service.fill(fill).await?;
         Ok(disks)
@@ -731,7 +733,7 @@ async fn a_large_receipt_number_cannot_prevent_the_next_backup() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_efi_store_must_match_the_firmware_that_was_pinned_for_backup() {
     let mut node = Node::new().await;
-    node.expected_efi_bytes = Some(berth_types::VZ_EFI_VARIABLE_STORE_BYTES);
+    node.expected_efi = Some(EfiStore::Vz);
     node.volume(node.nvram)
         .set_len(berth_types::ARM_VIRT_FLASH_BANK_BYTES)
         .unwrap();
@@ -745,12 +747,100 @@ async fn an_efi_store_must_match_the_firmware_that_was_pinned_for_backup() {
     assert!(node.list().await.is_empty());
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn qemu_requires_a_matching_signed_layout_before_accepting_the_key() {
+    use berth_types::Arch;
+    for (arch, source, size, compatible) in [
+        (Arch::X86_64, None, 540_672, true),
+        (Arch::X86_64, None, 128 << 10, false),
+        (Arch::Aarch64, None, 64 << 20, false),
+        (Arch::Aarch64, Some(EfiStore::Vz), 128 << 10, false),
+        (Arch::Aarch64, Some(EfiStore::ArmVirt), 64 << 20, true),
+        (Arch::X86_64, Some(EfiStore::ArmVirt), 64 << 20, false),
+    ] {
+        let mut node = Node::with_host(
+            1,
+            |_| {},
+            tempfile::tempdir().unwrap(),
+            |paths| {
+                let host = Arc::new(FakeEffects::new(paths).unwrap().with_arch(arch));
+                host.play_archive(Pretend);
+                host
+            },
+        )
+        .await;
+        node.expected_efi = source;
+        node.volume(node.nvram).set_len(size).unwrap();
+        let backup = node.back_up().await;
+        node.deps.backends = vec![Backend::Qemu];
+        node.service = crate::new(node.deps.clone());
+        let opened = node.open(backup).await.unwrap();
+        let permit = node.permit("backup.restore", backup).await.unwrap();
+        let mut access = Node::access(&node.owner, &opened);
+        access.force = true;
+        let check = node.service.check_access(&permit, &access).await;
+        let accepted = node.service.accept_key(&permit, access).await;
+        for result in [check, accepted] {
+            if compatible {
+                result.unwrap();
+            } else {
+                let error = result.unwrap_err();
+                assert!(error.detail.contains("backup EFI format"), "{error:?}");
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires age >= 1.3, openssl, jq, zstd and GNU coreutils"]
+async fn the_trusted_helper_recovers_every_signed_firmware_layout() {
+    use berth_backup_core::{MANIFEST, SCRIPT};
+    for efi in [EfiStore::Ovmf, EfiStore::ArmVirt, EfiStore::Vz] {
+        let mut node = Node::new().await;
+        node.expected_efi = Some(efi);
+        let vars = node.volume(node.nvram);
+        vars.set_len(efi.bytes()).unwrap();
+        vars.write_all_at(b"EFI marker", 256).unwrap();
+        let id = node.back_up().await;
+        let opened = node.open(id).await.unwrap();
+        assert_eq!(opened.backup.disks.len(), 2);
+        assert_eq!(node.list().await[0].disks.len(), 2);
+        let path = find(&node.vault(), MANIFEST);
+        let private = tempfile::tempdir().unwrap();
+        let sheet = private.path().join("sheet");
+        let restored = private.path().join("vars");
+        fs::write(&sheet, node.owner.secret().as_bytes()).unwrap();
+        let output = std::process::Command::new("sh")
+            .args(["-c", SCRIPT, "restore.sh"])
+            .arg(sheet)
+            .arg(node.deps.node.signer.public().to_string())
+            .arg(path.parent().unwrap())
+            .arg(efi.disk())
+            .arg(&restored)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let file = fs::File::open(restored).unwrap();
+        assert_eq!(file.metadata().unwrap().len(), efi.bytes());
+        let mut marker = [0; 10];
+        file.read_exact_at(&mut marker, 256).unwrap();
+        assert_eq!(&marker, b"EFI marker");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_mac_requires_signed_complete_raw_disks_and_known_efi_even_with_force() {
     use berth_backup_core::{LeftOut, list_file};
     use berth_types::VZ_EFI_VARIABLE_STORE_BYTES;
 
-    let node = Node::new().await;
+    let mut node = Node::new().await;
+    node.expected_efi = Some(EfiStore::Vz);
+    let nvram = EfiStore::Vz.disk();
     node.volume(node.nvram)
         .set_len(VZ_EFI_VARIABLE_STORE_BYTES)
         .unwrap();
@@ -781,20 +871,20 @@ async fn a_mac_requires_signed_complete_raw_disks_and_known_efi_even_with_force(
     overlay.disks.get_mut("root").unwrap().image = Some(Sha256::of(b"base"));
     cases.push((overlay, "base image"));
     let mut absent = original.clone();
-    absent.disks.remove(NVRAM);
-    absent.files.remove(&list_file(NVRAM));
+    absent.disks.remove(nvram);
+    absent.files.remove(&list_file(nvram));
     cases.push((absent, "no EFI"));
     let mut invalid = original;
     let size = VZ_EFI_VARIABLE_STORE_BYTES + 512;
     let list = PieceList::new(size).to_text();
-    invalid.disks.get_mut(NVRAM).unwrap().size = size;
+    invalid.disks.get_mut(nvram).unwrap().size = size;
     invalid
         .files
-        .insert(list_file(NVRAM), Sha256::of(list.as_bytes()));
-    cases.push((invalid, "store size"));
+        .insert(list_file(nvram), Sha256::of(list.as_bytes()));
+    cases.push((invalid, "requires a raw"));
     for (manifest, expected) in cases {
-        if expected == "store size" {
-            fs::write(path.with_file_name(list_file(NVRAM)), &list).unwrap();
+        if expected == "requires a raw" {
+            fs::write(path.with_file_name(list_file(nvram)), &list).unwrap();
         }
         let (bytes, signature) = manifest.sign(&*node.deps.node.signer).unwrap();
         fs::write(&path, bytes).unwrap();
@@ -802,7 +892,10 @@ async fn a_mac_requires_signed_complete_raw_disks_and_known_efi_even_with_force(
         let opened = node.open(backup).await.unwrap();
         let mut access = Node::access(&node.owner, &opened);
         access.force = true;
-        node.service.check_access(&permit, &access).await.unwrap();
+        node.service
+            .check_access(&permit, &access)
+            .await
+            .unwrap_err();
         let problem = node
             .service
             .checked_mac_efi_bytes(&permit, &access)
@@ -1263,10 +1356,10 @@ async fn the_variables_of_the_firmware_come_back() {
     };
     assert_eq!(restored(), variables);
 
-    // Those of a firmware that keeps them in another form mean nothing to this one.
     template.set_len(size as u64 + 512).unwrap();
     let backup = node.back_up().await;
-    node.restore(backup).await.unwrap();
+    let failure = node.restore(backup).await.unwrap_err();
+    assert!(failure.detail.contains("backup EFI format"), "{failure:?}");
     assert_eq!(restored().len(), size);
     assert_ne!(restored(), variables);
 }
