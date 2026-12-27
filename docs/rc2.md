@@ -15,7 +15,7 @@ The goal is a private dogfood build. Keep the RC1 wire and storage fixtures read
 | Operations | Linux CLI and Mac packaging | CLI and API parity, NixOS, nix-darwin, upgrade and rollback | NixOS and a Mac plist probe |
 | Release | Linux integration and Mac tests | Independent reviews, RC1 compatibility, packages, negative tests, dogfood guide and lab checklist | Pending |
 
-Merge reviewed slices privately against the common Mac baseline. Keep the Mac work log in `macos/RC2.md`. The Linux team maintains portable spec, schemas, placement, daemon dispatch, KVM and HVF lowering. The Mac team maintains the VZ backend, Darwin runtime, user supervision and Darwin packages. Cross-test each other's commits before including them in a candidate. Never publish or tag the candidate.
+Merge reviewed slices privately against the common Mac baseline. Record Mac test results in [the hardware log](experiments/macos-rc2.md). The Linux team maintains portable spec, schemas, placement, daemon dispatch, KVM and HVF lowering. The Mac team maintains the VZ backend, Darwin runtime, user supervision and Darwin packages. Cross-test each other's commits before including them in a candidate. Never publish or tag the candidate.
 
 ## Backend matrix at the start of integration
 
@@ -103,7 +103,7 @@ sleep experiment is `64219d5ce`. It is an integration build.
 | --- | --- | --- |
 | Placement | Signed host and guest architecture, accelerator, version, hard and soft selection, offline and missing offers. A changed preference keeps an existing pin. | Run the final binaries in a mixed physical fleet. Keep a blocked backend visible with its reason. |
 | Linux | x86_64 KVM conformance passed 81 cases. Debian boots, serial console, CPU weighting and real fleet use through another node passed. | Repeat on physical ARM64 KVM and two distinct physical migration hosts. |
-| Apple Silicon | Supervised ARM64 Linux on VZ and QEMU/HVF. Direct VZ boot, EFI, persistent disk, VM restart, pause, reattachment and nested workload probes. | Verify the exact packaged helpers. Check the [hardware log](../macos/RC2.md) for limits on guest channels, networking, archive operations and boot inputs. |
+| Apple Silicon | Supervised ARM64 Linux on VZ and QEMU/HVF. Direct VZ boot, EFI, persistent disk, VM restart, pause, reattachment and nested workload probes. | Verify the exact packaged helpers. Check the [hardware log](experiments/macos-rc2.md) for limits on guest channels, networking, archive operations and boot inputs. |
 | Portability | Both local switch directions and both transfer directions between isolated instances on ferrum, including interruption. Linux stopped moves use separate instances with real signed transport. | Check physical node failure and return. Preserve the explicit fresh EFI requirement. An x86_64 to ARM64 conversion is outside this profile. |
 | Storage | RAW and QCOW2 conversion and export, Linux stopped snapshot rollback with a real Debian disk and EFI marker, APFS snapshot rollback on both Mac backends. | Repeat package tests, check free-space failures and keep unsupported attachment formats gated. See [storage](storage-portability.md). |
 | Backups | Encrypted backup and restore as a new VM on both Mac backends with independent raw disks. Linux rejection tests cover mismatched firmware, placement and rollback at publication. | Repeat packaged tests with signed EFI layouts. Keep the [Mac limits](backups.md#back-up-a-mac-hosted-linux-guest) explicit. |

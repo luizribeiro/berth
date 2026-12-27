@@ -1,0 +1,212 @@
+#!/usr/bin/env -S python3 -B
+"""Exercise a disposable scripts/macos/fixtures/initrd guest through launchd and the node API."""
+import argparse
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import socket
+import tempfile
+import time
+from uuid import UUID
+
+from macos_test import (
+    CLI, NODE, cleanup, client, console, environment, job, kill_node, read_owned, require, run,
+    seed_efi, state_dir, wait_for, wait_unloaded,
+)
+
+SPEC = {
+    "arch": "aarch64",
+    "memory": {"mib": 512},
+    "disks": {"root": {"source": "blank", "size": 1}},
+    "agent": {"install": "off"},
+    "runStrategy": "manual",
+}
+EFI_VAR = "/sys/firmware/efi/efivars/Berth-910a1156-49d4-42e7-b02b-75229bc19b13"
+
+
+def tcp(send, address):
+    ip = ipaddress.IPv4Address(address)
+    require(ip.is_private and not ip.is_loopback and not ip.is_unspecified, address)
+    port = 49152 + secrets.randbelow(16384)
+    nonce = secrets.token_hex(16)
+    send(f"echo LISTEN; echo {nonce} | nc -n -l -w 8 -p {port}", "LISTEN")
+    for _ in range(30):
+        try:
+            stream = socket.create_connection((address, port), timeout=2)
+            break
+        except ConnectionRefusedError:
+            time.sleep(0.1)
+    else:
+        raise RuntimeError("no response from guest")
+    with stream, stream.makefile("rb") as data:
+        require(data.readline(64) == (nonce + "\n").encode(), "bad TCP response")
+    print(f"Verified guest TCP at {address}")
+
+
+def test(root, backend, efi):
+    env = environment(root)
+    state = state_dir(env)
+    order = os.environ.get("BERTH_BACKENDS", backend)
+    require(order in ("vz", "qemu", "vz,qemu", "qemu,vz") and backend in order.split(","), order)
+    up = ["up"] if order == "vz" else ["up", "--backend", order]
+    networked = backend == "vz"
+    spec = dict(SPEC, firmware={"kind": "uefi" if efi else "linux"},
+                nics={"lan": {"reach": "all"}} if networked else {})
+    if backend == "qemu" and order == "vz,qemu":
+        spec["placement"] = {"require": {"backend": "qemu"}}
+
+    vm = client(env, "vm", timeout=25)
+
+    def ready():
+        data = vm("log", "arm", optional=True)
+        if not data:
+            return None
+        if data["incarnation"] != current().get("incarnation"):
+            return None
+        return re.search(r"BERTH READY arch=aarch64 serial=(\S+) mac=(\S+) ip=(\S+)", data["text"])
+
+    def current():
+        return vm("show", "arm")["status"]
+
+    def online():
+        return not run(env, CLI, "--timeout", "2s", "node", "list", ok=False).returncode
+
+    try:
+        run(env, NODE, "user", *up)
+        wait_for(online)
+        require("running" in run(env, NODE, "user", "status").stdout, "node is down")
+        collision = dict(env, XDG_STATE_HOME=str(root / "other"))
+        for args in [up, ["down", "--stop-vms"]]:
+            blocked = run(collision, NODE, "user", *args, ok=False)
+            require(blocked.returncode and "another daemon owns" in blocked.stderr, blocked)
+        require(not (root / "other/berth/test/node.plist").exists(), "duplicate daemon")
+        second_node = dict(collision, XDG_RUNTIME_DIR=str(root / "r2"))
+        run(second_node, NODE, "user", *up)
+        try:
+            crossed = dict(env, XDG_RUNTIME_DIR=second_node["XDG_RUNTIME_DIR"])
+            for args in [up, ["down", "--stop-vms"]]:
+                blocked = run(crossed, NODE, "user", *args, ok=False)
+                require(blocked.returncode and "another daemon owns" in blocked.stderr, blocked)
+            for instance in [env, second_node]:
+                run(instance, CLI, "node", "list")
+        finally:
+            cleanup(second_node)
+        print("Conflicting and crossed instances refused with both daemons still online")
+        machine = vm("create", "arm", "-f", "-", "--protected", "off", data=json.dumps(spec))
+        uid = machine["metadata"]["id"]
+        require(uid == str(UUID(uid)), uid)
+        directory = state / "vm" / uid
+        if efi:
+            before = vm("show", "arm")
+            stopped = before["status"]
+            require(before["metadata"]["id"] == uid and before["spec"]["runStrategy"] == "manual"
+                    and stopped["phase"] == "stopped" and not stopped.get("incarnation")
+                    and not stopped.get("lastStop") and stopped["abi"]["backend"] == backend, before)
+            seed_efi(state, uid, efi)
+        vm("start", "arm")
+        serial, mac, ip = wait_for(ready).groups()
+        original = current()
+        require(original["abi"]["backend"] == backend, original)
+        require(serial == original["disks"][0]["serial"], serial)
+        if networked:
+            require(mac == original["nics"][0]["mac"], mac)
+        else:
+            require(not original["nics"] and mac == ip == "none", original)
+        machine_id = directory / "vz-machine-id" if backend == "vz" else None
+        identity = read_owned(machine_id) if machine_id else uid
+        require(identity and original["incarnation"], original)
+        print(f"Running {uid} on {backend}, serial {serial}, MAC {mac}")
+        if backend == "vz":
+            sample = root / "sample.raw"
+            sample.write_bytes(bytes(4096))
+            for args, reason in [
+                (["image", "import", "test", sample, "--arch", "aarch64"], "image inspection on macOS"),
+                (["vm", "backup", "arm", "--stop"], "stop the VM before a macOS backup"),
+            ]:
+                blocked = run(env, CLI, *args, ok=False)
+                require(blocked.returncode and reason in blocked.stderr, blocked)
+                print(blocked.stderr.strip())
+            require(current()["incarnation"] == original["incarnation"], "backup stopped the guest")
+        nonce = secrets.token_hex(16)
+        variable = secrets.token_hex(16)
+        # The EFI system partition ends at 97 MiB.
+        offset = 128 if efi else 0
+        with console(env) as send:
+            if efi:
+                send(f"mount -t efivarfs efivarfs /sys/firmware/efi/efivars && "
+                     f"printf '\\007\\000\\000\\000{variable}' >{EFI_VAR} && echo SET", "SET")
+            send(f"echo {nonce} | dd of=/dev/vda bs=1M seek={offset} conv=notrunc && sync && echo SAVED", "SAVED")
+            if networked:
+                tcp(send, ip)
+        runner = job(env, directory / "runner.plist")
+        kill_node(env)
+        wait_for(online)
+        require(current()["incarnation"] == original["incarnation"], "readoption changed VM run")
+        print("launchd recovered berthd with the same running VM")
+
+        def verify():
+            observed = wait_for(ready).groups()
+            require(observed[:2] == (serial, mac), observed)
+            require(vm("show", "arm")["metadata"]["id"] == uid, "VM identity changed")
+            if machine_id:
+                require(read_owned(machine_id) == identity, "VZ identity changed")
+            with console(env) as send:
+                if efi:
+                    send(f"test -e {EFI_VAR} || mount -t efivarfs efivarfs /sys/firmware/efi/efivars; "
+                         f"dd if={EFI_VAR} bs=1 skip=4 2>/dev/null; echo", variable)
+                send(f"dd if=/dev/vda bs=1M skip={offset} count=1 2>/dev/null | head -c {len(nonce)}; echo", nonce)
+            status = current()
+            require(status["phase"] == "running" and status["abi"] == original["abi"], status)
+            return status["incarnation"]
+
+        require(verify() == original["incarnation"], "guest restarted")
+        vm("stop", "arm", "--grace", "10s")
+        stopped = current()
+        require(stopped["phase"] == "stopped" and stopped["lastStop"]["reason"] == "requested", stopped)
+        if backend == "vz":
+            require("BERTH POWER BUTTON" in run(env, CLI, "vm", "log", "arm").stdout, "forced stop")
+        vm("start", "arm")
+        second = verify()
+        vm("restart", "arm", "--grace", "10s")
+        third = verify()
+        require(len({original["incarnation"], second, third}) == 3, "expected three separate runs")
+        print("Stop/start and restart verified with identical guest identity and disk data")
+        if efi:
+            print("EFI guest variable persisted across all three runs")
+        if backend == "vz":
+            reset = run(env, CLI, "vm", "reset", "arm", ok=False)
+            require(reset.returncode and "reset" in reset.stderr.lower(), reset)
+            print(reset.stderr.strip())
+        run(env, NODE, "user", "down", "--stop-vms")
+        run(env, NODE, "user", *up)
+        require(current()["phase"] == "stopped", "user down left the guest running")
+        vm("start", "arm")
+        verify()
+        vm("stop", "arm", "--force")
+        require(current()["phase"] == "stopped", "forced stop failed")
+        run(env, CLI, "vm", "delete", "arm")
+        require(not directory.exists(), "VM state left behind")
+        wait_unloaded(env, runner)
+        print("Forced stop, delete and launchd cleanup verified")
+    except Exception:
+        for log in [state / "node.log", *state.glob("vm/*/runner.log")]:
+            if log.exists():
+                print(log.read_text(errors="replace")[-1500:])
+        raise
+    finally:
+        cleanup(env)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--efi-disk", type=Path, help="disposable ARM64 fixture from scripts/macos/fixtures/efi-disk")
+    parser.add_argument("--backend", choices=["vz", "qemu"], default="vz")
+    args = parser.parse_args()
+    if args.backend == "qemu" and not args.efi_disk:
+        parser.error("QEMU/HVF requires --efi-disk")
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        test(Path(directory), args.backend, args.efi_disk)

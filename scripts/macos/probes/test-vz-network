@@ -1,0 +1,119 @@
+#!/usr/bin/env -S python3 -B
+"""Boot a disposable ARM64 Linux guest with only an isolated datagram pair."""
+
+import argparse
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import secrets
+import select
+import signal
+import socket
+import subprocess
+import tempfile
+
+from vz_probe import FIXTURES, HELPER, PROBES, expect, guest
+
+
+@contextmanager
+def network(program, link, port):
+    with subprocess.Popen(
+        [program, str(link.fileno()), str(port)],
+        pass_fds=(link.fileno(),), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    ) as worker:
+        try:
+            if not select.select([worker.stdout], [], [], 5)[0]:
+                raise RuntimeError("isolated network failed to start")
+            reply = worker.stdout.readline()
+            if not reply.startswith(b"ready libslirp "):
+                raise RuntimeError(f"isolated network refused loopback port {port}")
+            print(reply.decode().strip())
+            link.close()
+            yield worker
+        finally:
+            worker.stdin.close()
+            try:
+                status = worker.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                worker.kill()
+                raise
+        if status:
+            raise RuntimeError(f"network worker exited with {status}")
+
+
+def invalid(command, sock, reason, *extra):
+    result = subprocess.run(
+        command + ["--network-fd", str(sock.fileno()), *extra],
+        pass_fds=(sock.fileno(),), stderr=subprocess.PIPE, timeout=5,
+    )
+    if not result.returncode or reason not in result.stderr:
+        raise RuntimeError(f"expected {reason!r}, received {result.stderr!r}")
+
+
+def test(args, root):
+    worker = root / "isolated-net"
+    subprocess.run([
+        "xcrun", "clang", "-O2", "-Wall", "-Werror", "-I", args.include,
+        PROBES / "isolated-net.c", args.libslirp, "-o", worker,
+    ], check=True)
+    initrd = root / "initrd"
+    subprocess.run(
+        [FIXTURES / "initrd", args.busybox, initrd],
+        env=dict(os.environ, BERTH_GUEST_AGENT=""), check=True,
+    )
+    machine = root / "machine"
+    command = [
+        args.helper, "run", "--parent-pid", str(os.getpid()), "--machine-id", machine,
+        "--kernel", args.kernel, "--initrd", initrd, "--cmdline", "console=hvc0 quiet",
+        "--memory-mib", "512", "--vcpus", "2",
+    ]
+    mac = "02:" + secrets.token_bytes(5).hex(":")
+    with socket.socket(socket.AF_UNIX) as stream:
+        invalid(command, stream, b"requires --mac")
+        command += ["--mac", mac]
+        invalid(command, stream, b"separate datagram socket")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as unconnected:
+        invalid(command, unconnected, b"connected, unnamed Unix datagram pair")
+    port = 49152 + secrets.randbelow(16384)
+    link, nic = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+    with link, nic:
+        invalid(command, nic, b"separate datagram socket", "--control-fd", str(nic.fileno()))
+        if machine.exists():
+            raise RuntimeError("invalid network configuration created a guest identity")
+        for end in (link, nic):
+            end.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+            end.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16384)
+        command += ["--network-fd", str(nic.fileno())]
+        with network(worker, link, port) as router, guest(command, (nic.fileno(),)) as pair:
+            console, child = pair
+            nic.close()
+            expect(console, f"BERTH READY arch=aarch64 serial=none mac={mac} ip=".encode()
+                   + rb"10\.0\.2\.15\r?\n")
+            token = secrets.token_hex(16)
+            console.sendall(
+                f"echo {token} | nc -n -l -w 8 -p 30000 & "
+                "until grep -q ':7530 [0-9A-F]*:0000 0A ' /proc/net/tcp*; do sleep 0.1; done; "
+                "printf 'STA%s\\n' RT\n".encode()
+            )
+            expect(console, b"START")
+            if router.poll() is not None:
+                raise RuntimeError("isolated network went away")
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as peer:
+                with peer.makefile("rb") as data:
+                    if data.readline(64) != (token + "\n").encode():
+                        raise RuntimeError("wrong guest reply")
+            child.send_signal(signal.SIGUSR1)
+            expect(console, b"BERTH POWER BUTTON")
+    print(f"PASS isolated DHCP, configured MAC, TCP 127.0.0.1:{port} to guest 10.0.2.15:30000")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("kernel")
+    parser.add_argument("busybox")
+    parser.add_argument("--helper", default=HELPER)
+    parser.add_argument("--include", type=Path, required=True, help="directory containing slirp/libslirp.h")
+    parser.add_argument("--libslirp", type=Path, required=True, help="ARM64 macOS libslirp.dylib")
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory() as directory:
+        test(parser.parse_args(), Path(directory))

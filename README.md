@@ -6,10 +6,10 @@ what is planned [does not work yet](#what-does-not-work-yet).
 
 ## Quick start
 
-For an Apple Silicon Mac, follow the [ARM64 Linux node guide](macos/README.md)
-and [nix-darwin setup](macos/nix.md). A user node can run
+For an Apple Silicon Mac, follow the [ARM64 Linux node guide](docs/macos.md)
+and [nix-darwin setup](docs/nix-darwin.md). A user node can run
 Virtualization.framework (VZ) and QEMU/HVF side by side. Check the
-[Mac hardware log](macos/RC2.md) for the configurations tested so far.
+[Mac hardware log](docs/experiments/macos-rc2.md) for the configurations tested so far.
 
 The following Linux example runs berth as your own user, with nothing installed
 and without root. It needs an x86_64 machine with systemd, access to `/dev/kvm`, and
@@ -653,7 +653,7 @@ forwarded on the machine's network address, such as
 
 Automatic backups, backups while a guest runs, graphical consoles,
 device passthrough and the web UI are still pending. Live migration is
-experimental. On [macOS](macos/README.md#scope) the boot modes, networking,
+experimental. On [macOS](docs/macos.md#scope) the boot modes, networking,
 guest tools and disk formats depend on the selected backend and guest.
 
 ## Planned platforms

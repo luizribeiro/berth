@@ -13,32 +13,32 @@ use berth_vmm_proto::{
 use super::*;
 
 #[tokio::test]
-#[ignore = "requires BERTH_BUNDLE with the macos/initrd test guest and a signed VZ helper"]
+#[ignore = "requires BERTH_BUNDLE with the scripts/macos/fixtures/initrd test guest and a signed VZ helper"]
 async fn a_vz_guest_keeps_its_disk_and_machine_across_runs() {
     exercise_guest(Guest::Direct).await;
 }
 
 #[tokio::test]
-#[ignore = "requires BERTH_BUNDLE with the macos/initrd test guest and a signed VZ helper"]
+#[ignore = "requires BERTH_BUNDLE with the scripts/macos/fixtures/initrd test guest and a signed VZ helper"]
 async fn a_legacy_vz_plan_still_rejects_pause() {
     exercise_guest(Guest::Legacy).await;
 }
 
 #[tokio::test]
-#[ignore = "requires BERTH_BUNDLE with a signed VZ helper and BERTH_EFI_DISK from macos/efi-disk"]
+#[ignore = "requires BERTH_BUNDLE with a signed VZ helper and BERTH_EFI_DISK from scripts/macos/fixtures/efi-disk"]
 async fn a_vz_efi_guest_keeps_its_variables_and_raw_disks_across_runs() {
     let image = std::env::var_os("BERTH_EFI_DISK").unwrap();
     exercise_guest(Guest::Efi(image.into())).await;
 }
 
 #[tokio::test]
-#[ignore = "requires BERTH_BUNDLE with macos/initrd, the ARM64 guest agent and matching vsock modules"]
+#[ignore = "requires BERTH_BUNDLE with scripts/macos/fixtures/initrd, the ARM64 guest agent and matching vsock modules"]
 async fn a_vz_agent_reports_and_executes_without_a_nic() {
     exercise_guest(Guest::Agent).await;
 }
 
 #[tokio::test]
-#[ignore = "requires BERTH_BUNDLE with the macos/initrd test guest and a signed VZ helper"]
+#[ignore = "requires BERTH_BUNDLE with the scripts/macos/fixtures/initrd test guest and a signed VZ helper"]
 async fn a_vz_guest_reads_the_seed_after_its_raw_disk() {
     exercise_guest(Guest::Seed).await;
 }

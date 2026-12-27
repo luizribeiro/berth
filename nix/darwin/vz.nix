@@ -8,11 +8,7 @@
 stdenv.mkDerivation {
   pname = "berth-vz";
   inherit ((lib.importTOML ../../Cargo.toml).workspace.package) version;
-  # A multi-file Swift build recognizes its entry point by the basename main.swift.
-  src = lib.fileset.toSource {
-    root = ../../macos;
-    fileset = lib.fileset.fileFilter (file: file.hasExt "swift") ../../macos;
-  };
+  src = ../../crates/backends/vz/helper;
   strictDeps = true;
   nativeBuildInputs = [
     swift
@@ -29,7 +25,7 @@ stdenv.mkDerivation {
       fi
     ''}
     swiftc -target arm64-apple-macos13 -module-name BerthVz -module-cache-path "$TMPDIR/modules" \
-      "''${flags[@]}" -O *.swift -o berth-vz
+      "''${flags[@]}" -O main.swift Vsock.swift -o berth-vz
     runHook postBuild
   '';
   installPhase = ''
@@ -39,7 +35,7 @@ stdenv.mkDerivation {
   '';
   # Stripping or changing load commands invalidates a Mach-O signature.
   postFixup = ''
-    rcodesign sign --entitlements-xml-file ${../../macos/virtualization.plist} "$out/bin/berth-vz"
+    rcodesign sign --entitlements-xml-file ${../../crates/backends/vz/helper/virtualization.plist} "$out/bin/berth-vz"
   '';
   meta = {
     mainProgram = "berth-vz";

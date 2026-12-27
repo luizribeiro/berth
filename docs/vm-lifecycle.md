@@ -145,7 +145,7 @@ A separate ferrum sweep passed VZ configuration validation for 31 valid configur
 save attempts failed with VZ error 11 (permission denied) even with
 a writable destination and a minimal device set. The original guests
 resumed with their boot ID and RAM marker intact. No file was available
-for a restore. The [probe](../macos/test-vz-save) exercises minimal,
+for a restore. The [probe](../scripts/macos/probes/test-vz-save) exercises minimal,
 direct-boot and EFI guests and requires a fresh helper process to verify
 the boot and memory markers.
 

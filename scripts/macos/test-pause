@@ -1,0 +1,257 @@
+#!/usr/bin/env -S python3 -B
+"""Exercise CLI pause, resume and reboot on a disposable launchd guest."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import plistlib
+import secrets
+import select
+import subprocess
+import tempfile
+import time
+from uuid import UUID
+
+from macos_test import (
+    CLI, NODE, cleanup, client, console, environment, loaded, read_owned, require, run,
+    seed_efi, state_dir, wait_for, wait_running, wait_unloaded,
+)
+
+
+def queued_input(env, uid, nonce, resume):
+    with subprocess.Popen(
+        [CLI, "vm", "console", uid, "--replay", "4096"], env=env, stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    ) as process:
+        def check(marker, duration, expected):
+            output = bytearray()
+            until = time.monotonic() + duration
+            while True:
+                timeout = max(0, until - time.monotonic())
+                if not timeout or not select.select([process.stdout], [], [], timeout)[0]:
+                    require(not expected, f"missing {marker} in {output[-500:]!r}")
+                    return
+                data = os.read(process.stdout.fileno(), 4096)
+                require(data and len(output) < 65536, "serial console disconnected or flooded")
+                output.extend(data)
+                if marker.encode() in output:
+                    require(expected, "guest executed a command while paused")
+                    return
+
+        try:
+            # Replayed output proves the new CLI has attached before the quiet interval starts.
+            check(f"BEFORE-{nonce}", 10, True)
+            process.stdin.write(
+                b'test "$(cat /tmp/boot)" = "$(cat /proc/sys/kernel/random/boot_id)" && '
+                b'dd if=/dev/vda bs=1M skip=133 count=1 2>/dev/null | head -n 2 >/tmp/read && '
+                b'test "$(head -1 /tmp/read)" = "$(cat /tmp/boot)" && '
+                b'test "$(tail -1 /tmp/read)" = "$(cat /tmp/nonce)" && echo QUEUED-$(cat /tmp/nonce)\n'
+            )
+            process.stdin.flush()
+            check(f"QUEUED-{nonce}", 0.5, False)
+            resume()
+            check(f"QUEUED-{nonce}", 10, True)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+
+
+def test(root, backend, image, expect_old_proxy):
+    env = environment(root)
+    state = state_dir(env)
+    spec = {
+        "arch": "aarch64", "cpu": {"vcpus": 2}, "memory": {"mib": 512},
+        "firmware": {"kind": "uefi" if image else "linux"},
+        "disks": {"root": {"source": "blank", "size": 1}}, "nics": {},
+        "agent": {"install": "off"}, "runStrategy": "manual",
+    }
+
+    def up():
+        run(env, NODE, "user", "up", "--backend", backend)
+        target = loaded(env, state / "node.plist")
+        require(target, "expected launchd supervision")
+        return target
+
+    command = client(env, "vm", timeout=25)
+
+    def vm(action, *args, data=None):
+        return command(action, "arm", *args, data=data)
+
+    def refused(why, *args):
+        result = run(env, CLI, "--timeout", "5s", "vm", *args, data="", ok=False)
+        require(result.returncode and why in result.stderr, (args, result.stderr))
+
+    def delete_stopped():
+        stopped = vm("show")["status"]
+        require(stopped["phase"] == "stopped" and stopped["desiredPower"] == "stopped"
+                and not stopped["lock"], stopped)
+        refused("the VM is stopped", "resume", uid)
+        run(env, CLI, "vm", "delete", uid)
+        wait_unloaded(env, runner)
+        require(not directory.exists(), directory)
+
+    def started(previous=None):
+        result = vm("restart", "--grace", "10s") if previous else vm("start")
+        return wait_running(uid, lambda: vm("show"), result, previous)["status"]
+
+    def set_paused(paused):
+        action = "pause" if paused else "resume"
+        operation = vm(action)
+        require(operation["kind"] == action and operation["vm"] == uid
+                and operation["node"] == original["node"]["id"]
+                and operation["state"] == "succeeded" and not operation["error"], operation)
+        require(verify("paused" if paused else "running"), f"stale status after {action}")
+
+    def verify(phase):
+        machine = vm("show")
+        status = machine["status"]
+        require(machine["metadata"]["id"] == uid and status["abi"] == original["abi"]
+                and status["incarnation"] == incarnation and not status["nics"]
+                and status["node"] == original["node"] and status["disks"] == original["disks"]
+                and status["desiredPower"] == "running" and not status["pendingRestart"], status)
+        if backend == "vz":
+            require(read_owned(directory / "vz-machine-id") == identity, "VZ identity changed")
+        require(loaded(env, plist) == runner, "runner missing")
+        if status["phase"] != phase or status["lock"]:
+            return False
+        paused = [c for c in status["conditions"] if c["kind"] == "paused"]
+        if phase == "paused":
+            require(len(paused) == 1 and not paused[0]["ok"]
+                    and "berth vm resume" in paused[0]["message"], status)
+        else:
+            require(not paused, status)
+        return True
+
+    def ready():
+        result = run(env, CLI, "-o", "json", "vm", "log", "arm", ok=False)
+        if result.returncode:
+            require("shown nothing on its console" in result.stderr, result.stderr)
+            return False
+        log = json.loads(result.stdout)
+        return (log["incarnation"] == incarnation and
+                f"BERTH READY arch=aarch64 serial={serial} mac=none ip=none" in log["text"])
+
+    daemon = None
+    try:
+        daemon = up()
+        machine = vm("create", "-f", "-", "--protected", "off", data=json.dumps(spec))
+        uid = machine["metadata"]["id"]
+        require(uid == str(UUID(uid)), uid)
+        directory = state / "vm" / uid
+        plist = directory / "runner.plist"
+        refused("the VM is stopped", "pause", uid)
+        refused("the VM is stopped", "resume", uid)
+        if image:
+            before = vm("show")
+            status = before["status"]
+            require(before["metadata"]["id"] == uid and before["spec"]["runStrategy"] == "manual"
+                    and status["phase"] == "stopped" and not status.get("incarnation")
+                    and not status.get("lastStop") and status["abi"]["backend"] == backend, before)
+            seed_efi(state, uid, image)
+        original = started()
+        incarnation = original["incarnation"]
+        serial = original["disks"][0]["serial"]
+        runner = loaded(env, plist)
+        require(runner and incarnation and original["abi"]["backend"] == backend, original)
+        wait_for(ready)
+        identity = read_owned(directory / "vz-machine-id") if backend == "vz" else None
+        wait_for(lambda: verify("running"))
+        nonce = secrets.token_hex(16)
+        smp = 'test "$(cat /sys/devices/system/cpu/online)" = 0-1'
+        with console(env) as write:
+            write(f'{smp} && cat /proc/sys/kernel/random/boot_id >/tmp/boot && '
+                  'test "$(wc -c </tmp/boot)" -eq 37 && '
+                  f'echo {nonce} >/tmp/nonce && cat /tmp/boot /tmp/nonce | '
+                  'dd of=/dev/vda bs=1M seek=133 conv=notrunc && sync && '
+                  'echo BEFORE-$(cat /tmp/nonce)', f"BEFORE-{nonce}")
+        print(f"{backend} {uid} {incarnation} two CPUs online, disk {serial}, no NIC", flush=True)
+
+        if expect_old_proxy:
+            proxy = plistlib.loads(read_owned(plist, 65536))["ProgramArguments"][0]
+            print(f"Checking older proxy {proxy}", flush=True)
+            with console(env) as write:
+                for action in ("pause", "resume"):
+                    refused("this VM runs an older proxy, stop and start it with this release",
+                            action, uid)
+                    require(verify("running"), f"{action} refusal changed guest state")
+                    write('test "$(cat /tmp/boot)" = "$(cat /proc/sys/kernel/random/boot_id)" '
+                          f'&& echo {action}-$(cat /tmp/nonce)', f"{action}-{nonce}")
+                    print(f"{action} refused, same run, boot ID and RAM", flush=True)
+            vm("stop", "--grace", "10s")
+            delete_stopped()
+            return
+
+        refused("already running", "resume", uid)
+        set_paused(True)
+        set_paused(True)
+        refused("cannot shut down gracefully", "stop", uid, "--grace", "10s")
+        refused("stop the VM before changing its snapshots", "snapshot", "create", uid, "saved")
+        refused("stop the VM before a macOS backup", "backup", uid)
+        refused("a user paused this VM", "exec", uid, "--no-stdin", "--", "true")
+        refused("a user paused this VM", "connect", uid, "30000", "--stdio")
+        require(verify("paused"), "refusal changed the run")
+        run(env, NODE, "user", "down")
+        wait_unloaded(env, daemon)
+        require(loaded(env, plist) == runner, "lost runner on node shutdown")
+        require(up() == daemon, "launchd instance changed")
+        wait_for(lambda: verify("paused"))
+        queued_input(env, uid, nonce, lambda: set_paused(False))
+        refused("already running", "resume", uid)
+        require(verify("running"), "resume lost control")
+        print(f"{backend} reattached node and console, queued input held until resume", flush=True)
+        with console(env) as write:
+            write(f'{smp} && test "$(cat /tmp/boot)" = "$(cat /proc/sys/kernel/random/boot_id)" '
+                  '&& echo RESUMED-$(cat /tmp/nonce)', f"RESUMED-{nonce}")
+        print(f"{backend} restored CLI console on same boot and ABI", flush=True)
+
+        incarnation = started(original["incarnation"])["incarnation"]
+        wait_for(ready)
+        wait_for(lambda: verify("running"))
+        with console(env) as write:
+            write(f"{smp} && test ! -e /tmp/nonce && printf 'NEW-%s\\n' BOOT", "NEW-BOOT")
+        print(f"{backend} restart created {incarnation} with identical ABI and serial", flush=True)
+        count = vm("log")["text"].count("BERTH READY")
+        with console(env) as write:
+            write("cat /proc/sys/kernel/random/boot_id >/tmp/boot && "
+                  f"echo {nonce} >>/tmp/boot && dd if=/tmp/boot of=/dev/vda bs=1M seek=133 "
+                  "conv=notrunc && sync && echo SYNCED-$(tail -1 /tmp/boot)", f"SYNCED-{nonce}")
+            write("test -c /dev/hvc0 && printf 'GUEST-%s\\n' REBOOT && /bin/busybox reboot -f",
+                  "GUEST-REBOOT")
+        wait_for(lambda: vm("log")["text"].count("BERTH READY") > count)
+        require(verify("running"), "guest reboot replaced the VMM")
+        with console(env) as write:
+            write(f"{smp} && test ! -e /tmp/boot && "
+                  "dd if=/dev/vda bs=1M skip=133 count=1 2>/dev/null | head -n 2 >/tmp/prior && "
+                  'test "$(head -1 /tmp/prior | wc -c)" -eq 37 && '
+                  'test "$(wc -c </proc/sys/kernel/random/boot_id)" -eq 37 && '
+                  'test "$(head -1 /tmp/prior)" != "$(cat /proc/sys/kernel/random/boot_id)" && '
+                  'echo REBOOTED-$(tail -1 /tmp/prior)', f"REBOOTED-{nonce}")
+        print(f"{backend} guest reboot kept {incarnation}, disk and ABI, changed Linux boot ID", flush=True)
+        set_paused(True)
+        vm("stop", "--force")
+        delete_stopped()
+    except Exception:
+        for log in [state / "node.log", *state.glob("vm/*/runner.log")]:
+            if log.exists():
+                print(log.read_text(errors="replace")[-1200:])
+        raise
+    finally:
+        cleanup(env)
+        if daemon:
+            wait_unloaded(env, daemon)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend", choices=("vz", "qemu"), required=True)
+    parser.add_argument("--efi-disk", type=Path, help="scripts/macos/fixtures/efi-disk image for EFI boot")
+    parser.add_argument("--expect-old-proxy", action="store_true",
+                        help="use a BERTH_BUNDLE with a protocol 2.0 proxy and expect refusal")
+    args = parser.parse_args()
+    if args.backend == "qemu" and not args.efi_disk:
+        parser.error("QEMU/HVF requires --efi-disk")
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+        test(Path(tmp), args.backend, args.efi_disk, args.expect_old_proxy)

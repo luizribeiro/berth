@@ -1,0 +1,94 @@
+#!/usr/bin/env -S python3 -B
+"""Check opt-in EL2 exposure and execute an inner ARM64 vCPU inside a disposable Linux guest."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import tempfile
+
+from vz_probe import FIXTURES, HELPER, expect, guest, refused
+
+
+def fixture(args, root):
+    initrd = root / "initrd"
+    env = dict(os.environ, BERTH_GUEST_AGENT="", ZIG_GLOBAL_CACHE_DIR=str(root / "global"),
+               ZIG_LOCAL_CACHE_DIR=str(root / "cache"))
+    subprocess.run([FIXTURES / "initrd", args.busybox, initrd], env=env, check=True)
+    subprocess.run([
+        args.zig, "cc", "-target", "aarch64-linux-musl", "-Os", "-static", "-Wall", "-Werror",
+        FIXTURES / "nested/kvm-proof.c", "-o", root / "kvm-proof",
+    ], env=env, check=True)
+    with initrd.open("ab") as out:
+        subprocess.run(["cpio", "-o", "-H", "newc"], cwd=root, text=True,
+                       input="kvm-proof\n", stdout=out, check=True)
+    return initrd
+
+
+def boot(command, enabled):
+    with guest(command) as (console, child):
+        expect(console, b"BERTH READY arch=aarch64 serial=none mac=none ip=none")
+        if enabled:
+            console.sendall(b"test -c /dev/kvm && /kvm-proof && echo INNER-OK || echo INNER-FAIL\n")
+            result = expect(console, rb"KVM-PASS arm64 MMIO 42\r?\nINNER-OK|INNER-FAIL")
+        else:
+            console.sendall(b"test ! -e /dev/kvm && printf 'KVM-%s\\n' OFF || echo INNER-FAIL\n")
+            result = expect(console, rb"KVM-OFF|INNER-FAIL")
+        if result[0] == b"INNER-FAIL":
+            console.sendall(b"dmesg | grep -i kvm; echo DIAGNOSTICS-DONE\n")
+            expect(console, rb"(?s).*DIAGNOSTICS-DONE")
+            raise RuntimeError(f"unexpected KVM result with nested={enabled}")
+        child.send_signal(signal.SIGUSR1)
+        expect(console, b"BERTH POWER BUTTON")
+
+
+def test(args, root):
+    facts = json.loads(subprocess.check_output([args.helper, "probe"], timeout=10))
+    print(facts)
+    supported = facts.get("nested", False)
+    expected = not args.expect_unsupported
+    if supported is not expected:
+        raise RuntimeError("unexpected nested virtualization support from the signed helper")
+    initrd = fixture(args, root)
+    identity = root / "machine"
+    command = [
+        args.helper, "run", "--parent-pid", str(os.getpid()), "--machine-id", identity,
+        "--kernel", args.kernel, "--initrd", initrd, "--cmdline", "console=hvc0 quiet",
+        "--memory-mib", "512", "--vcpus", "2",
+    ]
+    refused(command + ["--nested", "--nested"], b"duplicate --nested")
+    if not supported:
+        unavailable = command + ["--nested"]
+        unavailable[unavailable.index("--vcpus") + 1] = "0"
+        refused(unavailable, b"nested virtualization requires")
+    if identity.exists():
+        raise RuntimeError("rejected nested launch created a guest identity")
+    boot(command, False)
+    original = identity.read_bytes()
+    if supported:
+        boot(command + ["--require-machine-id", "--nested"], True)
+        boot(command + ["--require-machine-id"], False)
+    else:
+        refused(command + ["--nested"], b"nested virtualization requires")
+    if not original or identity.read_bytes() != original:
+        raise RuntimeError("nested option changed the guest identity")
+    result = "inner ARM64 execution" if supported else "explicit nested refusal"
+    print(f"PASS default KVM exclusion, unchanged machine identity and {result}")
+    if args.write_initrd:
+        with args.write_initrd.open("xb") as out:
+            out.write(initrd.read_bytes())
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("kernel")
+    parser.add_argument("busybox")
+    parser.add_argument("--helper", default=HELPER)
+    parser.add_argument("--zig", default="zig")
+    parser.add_argument("--expect-unsupported", action="store_true")
+    parser.add_argument("--write-initrd", type=Path, help="save the tested fixture at a new path")
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory() as directory:
+        test(parser.parse_args(), Path(directory))

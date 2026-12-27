@@ -1,0 +1,158 @@
+# Run ARM64 Linux on Apple Silicon
+
+Berth runs as your login user on macOS. One node can run guests on
+Virtualization.framework (VZ) and QEMU with Hypervisor.framework (HVF)
+at the same time. Use trusted guests and a private account. For a managed
+instance follow the [nix-darwin guide](nix-darwin.md). The steps below
+start a separate, disposable VZ instance with no guest network.
+
+## Install and check the packages
+
+Use a fresh terminal in a clean Git checkout at the agreed revision.
+You need Nix flakes, Xcode Command Line Tools and `jq`. The helper targets macOS 13 and later.
+Runtime checks on ferrum do not establish compatibility with every OS
+version. Run outside a sandbox that hides virtualization support.
+
+```sh
+sysctl kern.hv_support
+umask 077
+base=$(mktemp -d /tmp/br.XXXXXXXX)
+nix build --option builders '' --option post-build-hook '' --out-link "$base/client" '.#berth-dist'
+nix build --option builders '' --option post-build-hook '' --out-link "$base/node" '.#berth-node-dist'
+scripts/check-macos-dist "$base/client" "$base/node" 0.1.0-rc.2
+```
+
+Only for a pristine unpacked kit without Git metadata, use
+`path:.#berth-dist` and `path:.#berth-node-dist` in those commands.
+The `path:.` form copies the directory into the Nix store, including
+private files, build output and guest data if present.
+
+Expect `kern.hv_support: 1`, valid code signatures and a signed VZ probe
+with CPU and memory limits. Stop on a failed check. For existing private
+packages use the [ferrum verification procedure](experiments/macos-lab.md#check-the-private-packages-on-ferrum).
+
+## Boot a disposable guest
+
+Supply absolute paths in `kernel` and `busybox` for a trusted, uncompressed
+ARM64 Linux Image and static ARM64 BusyBox. Keep these inputs outside
+the source tree at immutable paths. See the
+[guest requirements and tested inputs](experiments/macos-lab.md#probe-the-vz-helper).
+The fixture opens a **root shell** on hvc0 and stores its root filesystem in RAM.
+Only the attached blank data disk persists across boots.
+
+```sh
+: "${kernel:?Set kernel to the ARM64 Image}" "${busybox:?Set busybox to static ARM64 BusyBox}"
+unset BERTH_CONTEXT BERTH_RELAY_ONLY BERTH_NODE_CONFIG BERTH_GUEST_AGENT
+node=$(readlink "$base/node")
+export PATH="$base/client/bin:$node/bin:$PATH"
+scripts/macos/fixtures/initrd "$busybox" "$base/initrd"
+export BERTH_BUNDLE="$base/bundle.toml"
+cat >"$BERTH_BUNDLE" <<EOF_BUNDLE
+vz = "$node/bin/berth-vz"
+vmm-proxy = "$node/bin/berth-vmm-proxy"
+kernel = "$kernel"
+initrd = "$base/initrd"
+EOF_BUNDLE
+```
+
+For a durable installation use separate, private state and runtime
+directories outside temporary storage. Keep every bundle input available
+at an immutable path. Berth pins the bundle text, so replacing a file
+in place could change what an existing VM boots.
+
+## Start a user node
+
+For a debug build from the [guest lab](experiments/macos-lab.md#build-a-user-node),
+keep that bundle, set `base=$(mktemp -d /tmp/br.XXXXXXXX)` and put
+`$PWD/target/debug` first on PATH. Otherwise continue with the installed
+packages above. Use this instance only for the disposable experiment.
+
+```sh
+unset BERTH_CONTEXT BERTH_RELAY_ONLY BERTH_NODE_CONFIG
+export BERTH_INSTANCE=lab XDG_STATE_HOME="$base/state"
+export XDG_RUNTIME_DIR="$base/run" XDG_CONFIG_HOME="$base/config"
+berthd user up --backend vz
+berthd user status
+berth node capabilities
+berth storage capabilities
+```
+
+Confirm the node offers VZ direct Linux boot. Then create the guest.
+
+```sh
+berth vm create arm --protected off -f - <<'JSON'
+{
+  "arch": "aarch64",
+  "firmware": {"kind": "linux"},
+  "memory": {"mib": 512},
+  "disks": {"root": {"source": "blank", "size": 1}},
+  "agent": {"install": "off"},
+  "runStrategy": "manual",
+  "nics": {}
+}
+JSON
+berth vm start arm
+berth vm console arm
+```
+
+The fixture disables console echo. Type `uname -m` and expect `aarch64`.
+Leave the console with Ctrl-] followed by a dot. Run the remaining commands
+on the host. Check that `vm show` reports a paused VM before resuming.
+
+```sh
+berth vm pause arm
+berth vm show arm
+berth vm resume arm
+berth vm stop arm --grace 10s
+berth vm start arm
+berth vm restart arm --grace 10s
+berth vm log arm
+```
+
+## Shut down the lab
+
+Only delete the disposable guest created above. The daemon and VM have
+separate launchd jobs. Stopping just the daemon leaves running VMs alone.
+
+```sh
+berth vm stop arm --grace 10s
+berth vm delete arm
+berthd user down
+berthd user status
+```
+
+Use `berthd user down --stop-vms` to stop all VMs in this instance too.
+Mac user mode has no `--purge`. Check the printed status and keep the
+instance directory if troubleshooting. Under
+`$XDG_STATE_HOME/berth/$BERTH_INSTANCE`, look for `node.log` and
+`vm/<id>/runner.log`. For foreground diagnostics with the daemon down,
+use `berthd --backend vz`.
+
+## Scope
+
+* **Backend selection.** To enable both engines, follow the
+  [EFI bundle instructions](experiments/macos-lab.md#test-both-efi-backends)
+  and start a fresh instance with `berthd user up --backend vz,qemu`.
+  Earlier backends win ties. At creation use `--backend` for a requirement
+  or `--prefer-backend` for a preference. An existing VM keeps its pin.
+  Use `berth vm compatibility NAME` to inspect possible targets.
+* **Storage and portability.** Both engines boot ARM64 EFI from independent
+  raw disks. Mac image import is disabled. The [Alpine lab](experiments/macos-lab.md#install-a-persistent-alpine-guest)
+  installs a persistent root through a guest. Read the
+  [stopped switch checklist](rc2.md#testing-a-stopped-switch) before
+  choosing `--profile arm64-linux-v1`. Switching requires explicit consent
+  to lose firmware variables and a working fallback loader.
+  [Mac backups](backups.md#back-up-a-mac-hosted-linux-guest) restore as a
+  new VM on the original node with the same EFI layout.
+* **Networking.** Leave `nics` empty for isolation. VZ NAT with
+  `"nics": {"lan": {"reach": "all"}}` permits access to the host and LAN.
+  Restricted reach and network forwards are unavailable. HVF guests are
+  offline. A VZ guest built with an agent and vsock can use
+  [temporary TCP connections](experiments/macos-lab.md#test-agent-tcp-access).
+* **Lifecycle.** [Pause and resume](vm-lifecycle.md#pause-a-running-vm)
+  require a running proxy with protocol 2.1 or later. Pausing retains
+  guest memory in the VMM. User jobs require a login session. Host boot
+  autostart, VZ live migration and macOS guests are unavailable.
+
+See the [hardware log](experiments/macos-rc2.md) for tested configurations
+and the [remaining checks](experiments/macos-rc2.md#interfaces-and-remaining-gates).

@@ -181,7 +181,7 @@ fn request_stop(executor: &Executor<MemoryUnits>, vm: VmId, graceful: Millis) {
 }
 
 #[tokio::test]
-#[ignore = "requires an entitled HVF QEMU in BERTH_BUNDLE and BERTH_EFI_DISK from macos/efi-disk"]
+#[ignore = "requires an entitled HVF QEMU in BERTH_BUNDLE and BERTH_EFI_DISK from scripts/macos/fixtures/efi-disk"]
 async fn hvf_runs_a_networkless_efi_guest_with_qmp_and_persistent_storage() {
     let root = tempfile::tempdir_in("/tmp").unwrap();
     let bundle = Bundle::load(Path::new(&std::env::var_os("BERTH_BUNDLE").unwrap())).unwrap();

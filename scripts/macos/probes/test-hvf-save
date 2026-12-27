@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""Experimental local HVF RAM save/restore. Exit 2 if restored EL2 cannot execute a fresh vCPU."""
+
+import argparse
+from contextlib import contextmanager, ExitStack
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import resource
+import secrets
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import tempfile
+import time
+
+
+def require(condition, why):
+    if not condition:
+        raise RuntimeError(why)
+
+
+def verify(qemu):
+    subprocess.run(["/usr/bin/codesign", "--verify", "--strict", qemu], check=True)
+    signature = subprocess.run(["/usr/bin/codesign", "-dv", qemu], capture_output=True, check=True)
+    require(b"Signature=adhoc" in signature.stderr.splitlines(), "use an ad hoc signed QEMU")
+    data = subprocess.check_output(["/usr/bin/codesign", "-d", "--entitlements", "-", "--xml", qemu])
+    require(plistlib.loads(data).get("com.apple.security.hypervisor") is True, "QEMU lacks HVF")
+
+
+def no_core():
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    require(resource.getrlimit(resource.RLIMIT_CORE) == (0, 0), "failed to suppress cores")
+
+
+def copy(source, destination, size):
+    require(source.is_file(), source)
+    with os.fdopen(os.open(source, os.O_RDONLY | os.O_NONBLOCK), "rb") as src, destination.open("xb") as dst:
+        info = os.fstat(src.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_size == size, source)
+        if size == 97 << 20:
+            require(os.pread(src.fileno(), 8, (1 << 20) + 3) == b"BERTH   ", "use scripts/macos/fixtures/efi-disk")
+        shutil.copyfileobj(src, dst)
+        require(dst.tell() == size, source)
+
+
+def digest(path):
+    value = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(1 << 20):
+            value.update(chunk)
+    return value.hexdigest()
+
+
+def monitor(stack, stream):
+    stream.settimeout(10)
+    reader = stack.enter_context(stream.makefile("rb"))
+
+    def read():
+        line = reader.readline(1 << 20)
+        require(line.endswith(b"\n"), "QMP closed or oversized reply")
+        return json.loads(line)
+
+    def command(name, **fields):
+        stream.sendall(json.dumps({"execute": name, "arguments": fields}).encode() + b"\r\n")
+        for _ in range(64):
+            reply = read()
+            if "event" not in reply:
+                require("return" in reply, (name, reply))
+                return reply["return"]
+        raise RuntimeError(f"no QMP reply to {name}")
+
+    require("QMP" in read(), "missing QMP greeting")
+    command("qmp_capabilities")
+    return command
+
+
+@contextmanager
+def machine(args, root, incoming):
+    nested = "on" if args.nested else "off"
+    command = [
+        args.qemu, "-nodefaults", "-no-user-config", "-S", "-display", "none", "-nic", "none",
+        "-accel", "hvf", "-cpu", "host", "-smp", "cpus=2,sockets=1,cores=2,threads=1",
+        "-m", "512M", "-object", "memory-backend-ram,id=ram,size=512M,share=off",
+        "-machine", "virt-11.1,memory-backend=ram,pflash0=firmware,pflash1=nvram,"
+        f"virtualization={nested},gic-version=3",
+        "-action", "reboot=reset,shutdown=poweroff,panic=shutdown,watchdog=reset",
+    ]
+    if incoming:
+        command.extend(["-incoming", "defer"])
+    with ExitStack() as stack:
+        fds = []
+        for i, name in enumerate(["firmware", "nvram", "disk-0"], 1):
+            ro = name == "firmware"
+            disk = stack.enter_context((root / name).open("rb" if ro else "r+b"))
+            fds.append(disk.fileno())
+            block = {
+                "node-name": name, "driver": "raw", "read-only": ro, "discard": "unmap",
+                "file": {"driver": "file", "filename": f"/dev/fdset/{i}",
+                         "read-only": ro, "discard": "unmap"},
+            }
+            command += ["-add-fd", f"fd={disk.fileno()},set={i}", "-blockdev", json.dumps(block)]
+        streams = {}
+        peers = []
+        for name in ["qmp", "events", "serial"]:
+            host, child = socket.socketpair()
+            streams[name] = stack.enter_context(host)
+            peers.append(stack.enter_context(child))
+            fds.append(child.fileno())
+            command += ["-chardev", f"socket,id={name},fd={child.fileno()}"]
+            if name != "serial":
+                command += ["-object", f"monitor-qmp,id=monitor-{name},chardev={name}"]
+        for index in range(4):
+            command += ["-device", f"pcie-root-port,id=port-{index},bus=pcie.0,addr={index+1},"
+                        f"chassis={index+1},io-reserve=0"]
+        command += [
+            "-device", "virtio-serial-pci,id=console,bus=port-0",
+            "-device", "virtconsole,id=com1,bus=console.0,chardev=serial",
+            "-object", "rng-builtin,id=entropy",
+            "-device", "virtio-rng-pci,id=rng,rng=entropy,bus=port-1",
+            "-device", "pvpanic-pci,id=pvpanic,bus=port-2",
+            "-device", "virtio-blk-pci,drive=disk-0,serial=BERTHHVF,bus=port-3",
+        ]
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(root), "TMPDIR": str(root)}
+        with subprocess.Popen(command, stdin=subprocess.DEVNULL, pass_fds=fds, preexec_fn=no_core,
+                              cwd=root, env=env) as process:
+            try:
+                for peer in peers:
+                    peer.close()
+                control = monitor(stack, streams["qmp"])
+                monitor(stack, streams["events"])
+                print(f"QEMU PID {process.pid}, HVF EL2 {nested}, two CPUs, no NIC", flush=True)
+                yield process, control, streams["serial"]
+            finally:
+                if process.poll() is None:
+                    process.kill()
+
+
+def transfer(control, file, incoming=False):
+    control("migrate-incoming" if incoming else "migrate", uri=f"file:{file}")
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        status = control("query-migrate")
+        if status.get("status") == "completed":
+            return
+        require(status.get("status") not in ("failed", "cancelled"), status)
+        time.sleep(0.05)
+    raise TimeoutError(status)
+
+
+def expect(console, pattern):
+    end = time.monotonic() + 20
+    output = bytearray()
+    while time.monotonic() < end and len(output) < 1 << 20:
+        console.settimeout(max(0.01, end - time.monotonic()))
+        try:
+            chunk = console.recv(8192)
+        except socket.timeout:
+            break
+        if not chunk:
+            break
+        output.extend(chunk)
+        if found := re.search(pattern, output):
+            print(found[0].decode(errors="replace"), flush=True)
+            return found
+    raise RuntimeError(f"guest failed to confirm {pattern!r}, received {output[-600:]!r}")
+
+
+def proof(console, nested):
+    if nested:
+        console.sendall(b"test -c /dev/kvm && /kvm-proof && echo INNER-OK || echo INNER-FAIL\n")
+        result = expect(console, rb"(?s)^.*?(?:INNER-OK|INNER-FAIL)")
+        return b"KVM-PASS arm64 MMIO 42" in result[0] and result[0].endswith(b"INNER-OK")
+    console.sendall(b"test ! -e /dev/kvm && printf 'KVM-%s\\n' OFF\n")
+    expect(console, rb"KVM-OFF")
+    return True
+
+
+def check_ram(console):
+    console.sendall(
+        b"test -d /sys/firmware/efi && taskset 1 true && taskset 2 true && sha256sum /tmp/random && "
+        b"echo RAM-$(cat /proc/sys/kernel/random/boot_id)-$(cat /tmp/nonce)-$(cat /sys/block/vda/serial)\n"
+    )
+    pattern = rb"([0-9a-f]{64})  /tmp/random\r?\nRAM-([0-9a-f-]{36})-([0-9a-f]{32})-BERTHHVF"
+    return expect(console, pattern).groups()
+
+
+def probe(args, root, state):
+    copy(args.code, root / "firmware", 64 << 20)
+    copy(args.variables, root / "nvram", 64 << 20)
+    copy(args.disk, root / "disk-0", 97 << 20)
+    with machine(args, root, False) as (source, control, console):
+        control("cont")
+        expect(console, b"BERTH READY arch=aarch64 serial=BERTHHVF mac=none ip=none")
+        require(proof(console, args.nested), "initial guest CPU proof failed")
+        nonce = secrets.token_hex(16).encode()
+        console.sendall(b"mount -t tmpfs tmpfs /tmp && dd if=/dev/urandom of=/tmp/random "
+                        b"bs=1M count=8 2>/dev/null && echo " + nonce + b" >/tmp/nonce && sync\n")
+        before = check_ram(console)
+        require(before[2] == nonce, "wrong guest nonce")
+        control("stop")
+        require(control("query-status")["status"] == "paused", "source not paused")
+        require(not state.exists() and not state.is_symlink(), state)
+        transfer(control, state)
+        info = state.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
+                and stat.S_IMODE(info.st_mode) == 0o600 and info.st_size > 0, info)
+        print(f"Local state file {info.st_size} bytes, mode 0600", flush=True)
+        require(not control("query-status")["running"], "source resumed")
+        hashes = [digest(root / name) for name in ("nvram", "disk-0")]
+        control("quit")
+        require(source.wait(timeout=10) == 0, "source failed to exit")
+    require(hashes == [digest(root / name) for name in ("nvram", "disk-0")], "disk changed on exit")
+    with machine(args, root, True) as (target, control, console):
+        require(source.pid != target.pid, "expected a new process")
+        transfer(control, state, incoming=True)
+        state.unlink()
+        require(control("query-status")["status"] == "paused", "restored guest was not paused")
+        print("Source exited, disk and EFI unchanged, state file removed before resume", flush=True)
+        control("cont")
+        require(check_ram(console) == before, "RAM, boot ID or serial changed")
+        inner_ok = proof(console, args.nested)
+        if not inner_ok:
+            print("BLOCKED: restored EL2 failed the same nested vCPU proof", flush=True)
+        console.sendall(b"sync; poweroff -f\n")
+        try:
+            require(target.wait(timeout=12) == 0, "guest did not power off")
+        except subprocess.TimeoutExpired:
+            require(not inner_ok, "restored guest poweroff timed out")
+            print("Poweroff timed out after the nested failure, terminating disposable QEMU")
+        if not inner_ok:
+            raise SystemExit(2)
+        print("PASS same boot, 8 MiB tmpfs checksum, nonce, serial, two CPUs and guest poweroff")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--qemu", required=True, type=Path, help="ad hoc signed qemu-system-aarch64")
+    parser.add_argument("--code", required=True, type=Path, help="edk2-aarch64-code.fd")
+    parser.add_argument("--variables", required=True, type=Path, help="disposable 64 MiB EFI template")
+    parser.add_argument("--disk", required=True, type=Path, help="fresh 97 MiB scripts/macos/fixtures/efi-disk fixture")
+    parser.add_argument("--nested", action="store_true", help="use the scripts/macos/fixtures/nested/efi-fixture pair")
+    args = parser.parse_args()
+    args.qemu = args.qemu.resolve(strict=True)
+    verify(args.qemu)
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir="/private/tmp") as directory:
+        root = Path(directory)
+        info = root.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+                and stat.S_IMODE(info.st_mode) == 0o700, info)
+        state = root / "guest.ram"
+        try:
+            probe(args, root, state)
+        finally:
+            state.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    main()

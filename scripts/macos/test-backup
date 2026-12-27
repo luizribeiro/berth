@@ -1,0 +1,253 @@
+#!/usr/bin/env -S python3 -B
+"""Back up and restore a stopped ARM64 EFI guest in a disposable launchd user instance."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import stat
+import tempfile
+from uuid import UUID
+
+from guest_install import install, prepare
+from guest_markers import boot_shell, digest, markers, status_of
+from macos_test import (
+    BIN, CLI, NODE, cleanup, client, environment, job, loaded, owned_file, read_owned, require, run,
+    seed_efi, state_dir, storage, volume_records, wait_unloaded,
+)
+
+
+def register(env, sheet):
+    # The CLI requires the final eight characters from the saved sheet before registration.
+    command = [CLI, "backup", "init", "--file", sheet]
+    result = run(env, *command, data="", ok=False)
+    require(result.returncode and "nobody confirmed" in result.stderr, "expected a recovery prompt")
+    with owned_file(sheet) as fd:
+        require(stat.S_IMODE(os.fstat(fd).st_mode) == 0o600, "insecure recovery file")
+    lines = read_owned(sheet, 64 << 10).splitlines()
+    secret, = [line.strip() for line in lines if line.strip().startswith(b"AGE-SECRET-KEY-PQ-1")]
+    result = run(env, *command, data=secret[-8:].decode() + "\n", ok=False)
+    require(not result.returncode, "test recovery key registration failed")
+
+
+def check_manifest(manifest, envelope, backup, backend):
+    require(manifest["backup"] == backup["id"] and manifest["vm"] == backup["vm"]
+            and manifest["node"] == backup["madeBy"] and manifest["series"]["id"] == envelope.parent.name,
+            "unexpected backup identity")
+    firmware, size = ("uefi.vz-efi", 128 << 10) if backend == "vz" else ("uefi.arm-virt-pflash", 64 << 20)
+    require(manifest["disks"] == {"root": {"size": 1 << 30}, firmware: {"size": size}}
+            and not manifest["leftOut"], "wrong disk or EFI layout")
+    expected = {"root.list", f"{firmware}.list", "vm.json.age"}
+    require(set(manifest["files"]) == expected, "unexpected signed backup file set")
+    print(f"Signed EFI layout {firmware} ({size} bytes)", flush=True)
+
+
+def without_worker(env, root, missing):
+    path = root / ("berthd" if missing == "daemon" else "berth-vmm-proxy")
+    shutil.copyfile(BIN / path.name, path)
+    path.chmod(0o700)
+    if missing == "daemon":
+        return path
+    text = Path(env["BERTH_BUNDLE"]).read_text()
+    updated, count = re.subn(r"(?m)^vmm-proxy\s*=.*$", f"vmm-proxy = {json.dumps(str(path))}", text)
+    require(count == 1, "expected one proxy in the runtime bundle")
+    bundle = root / "missing-worker.toml"
+    bundle.write_text(updated)
+    env["BERTH_BUNDLE"] = str(bundle)
+    return NODE
+
+
+def test(root, image, backend, missing, busybox=None, sha256=None):
+    env = environment(root)
+    if busybox:
+        prepare(env, image, busybox, sha256)
+    daemon = without_worker(env, root, missing) if missing else NODE
+    state = state_dir(env)
+    state.mkdir(parents=True)
+    vault, sheet = root / "vault", root / "sheet"
+    vault.mkdir()
+    (state / "node.toml").write_text(f'backupRoots.proof.path = {json.dumps(str(vault.resolve()))}\n')
+    other = "qemu" if backend == "vz" else "vz"
+
+    cli = client(env)
+    vm = client(env, "vm")
+
+    def up(order):
+        run(env, daemon, "user", "up", "--backend", order)
+        require(loaded(env, state / "node.plist"), "expected launchd supervision")
+        node, = cli("node", "list")["items"]
+        status = node["status"]
+        require(status["isolation"] == "user" and status["path"] == "local", "wrong instance")
+        require([o["backend"] for o in status["offers"]] == order.split(","), "wrong backend order")
+
+    def refused(message, *args):
+        result = run(env, CLI, "--timeout", "30s", "vm", *args, ok=False)
+        require(result.returncode == 1 and message in result.stderr, (message, result.stderr[-500:]))
+        print("Refused:", message, flush=True)
+
+    def create(name, direct=False):
+        spec = {"memory": {"mib": 1024}, "disks": {"root": {"source": "blank", "size": 1}}}
+        flags = ["--profile", "arm64-linux-v1"]
+        if direct:
+            flags = []
+            spec.update(arch="aarch64", nics={}, firmware={"kind": "linux"},
+                        runStrategy="manual", agent={"install": "off"})
+        vm = cli("vm", "create", name, *flags, "--protected", "off", "-f", "-", data=json.dumps(spec))
+        uid = vm["metadata"]["id"]
+        require(uid == str(UUID(uid)), uid)
+        return uid
+
+    def check(uid, phase="stopped"):
+        status = status_of(vm("show", uid), uid, backend, phase)
+        return status["disks"][0]["serial"], status["incarnation"], status["lastStop"]
+
+    def storage_of(uid):
+        return storage(state, uid, backend, digest)
+
+    def backups(uid):
+        result = cli("backup", "list", uid)
+        require(not result.get("unreachable"), "backup catalog unavailable")
+        return result["items"]
+
+    def boot(uid, serial, restore):
+        incarnation = boot_shell(vm, uid, backend, serial)
+        if not restore:
+            refused("stop the VM before a macOS backup", "backup", uid, "--stop", "--same-disk")
+            require(check(uid, "running")[1] == incarnation and not backups(uid)
+                    and not any(vault.iterdir()), "running backup refusal touched the guest or vault")
+        prior, save = (marker, None) if restore else (None, marker)
+        markers(env, prior, save, name=uid)
+        cli("vm", "stop", uid, "--grace", "10s")
+        check(uid)
+        print(f"{backend} {uid} serial {serial} guest disk and EFI verified", flush=True)
+        return read_owned(state / "vm" / uid / "vz-machine-id") if backend == "vz" else uid
+
+    def delete(uid):
+        directory = state / "vm" / uid
+        runner = directory / "runner.plist"
+        label = job(env, runner) if runner.exists() else None
+        cli("vm", "delete", uid, "--force")
+        if label:
+            wait_unloaded(env, label)
+        require(not directory.exists() and not list(volume_records(state, uid)), "VM cleanup failed")
+
+    try:
+        order = f"{backend},{other}"
+        up(order)
+        register(env, sheet)
+        if backend == "vz" and not missing:
+            direct = create("direct", direct=True)
+            before = check(direct)
+            refused("macOS backup requires ARM64 UEFI", "backup", direct, "--same-disk")
+            require(check(direct) == before and not backups(direct) and not any(vault.iterdir()),
+                    "direct refusal touched the guest or vault")
+            delete(direct)
+        def refused_attached(uid):
+            before = check(uid)
+            refused("macOS backup requires VM-owned raw disks", "backup", uid, "--same-disk")
+            require(check(uid) == before and not backups(uid) and not any(vault.iterdir()),
+                    "attached volume refusal touched guest or vault")
+
+        if busybox:
+            source, installed = install(env, "arm", backend, attached=refused_attached)
+        else:
+            source = create("arm")
+        serial, active, last = check(source)
+        if busybox:
+            require(serial == installed, "installed disk changed before first boot")
+        require(not active and not last, "source already ran")
+        take = ["backup", source, "--to", "proof", "--same-disk"]
+        if missing:
+            before = storage_of(source)
+            refused("macOS backup requires both archive helpers", *take)
+            require(storage_of(source) == before and not any(vault.iterdir())
+                    and check(source) == (serial, active, last), "missing worker changed source")
+            delete(source)
+            print(f"Missing {missing} archive helper left the VM unchanged", flush=True)
+            return
+        if not busybox:
+            seed_efi(state, source, image)
+        marker = secrets.token_hex(16)
+        identity = boot(source, serial, False)
+        original = storage_of(source)
+        stopped = check(source)
+
+        def unchanged():
+            require(check(source) == stopped and storage_of(source) == original, "source changed")
+            if backend == "vz":
+                require(read_owned(state / "vm" / source / "vz-machine-id") == identity, "lost VZ ID")
+
+        refused("could share physical storage on this Mac", "backup", source, "--to", "proof")
+        require(not backups(source) and not any(vault.iterdir()), "refusal touched backup storage")
+        unchanged()
+        cli("vm", *take)
+        unchanged()
+        backup, = backups(source)
+        require(backup["vm"] == source and backup["root"] == "proof" and not backup["problem"]
+                and not backup["leftOut"] and backup["madeBy"] == backup["node"]
+                and backup["origin"] == "member" and backup["disks"] == {"root": 1 << 30}, backup)
+        envelope, = vault.rglob("key.age")
+        signed = cli("backup", "open", vault, backup["id"], "--key", sheet)["manifest"]
+        check_manifest(signed, envelope, backup, backend)
+        with owned_file(envelope) as fd:
+            require(os.read(fd, 22).startswith(b"age-encryption.org/v1"), "missing encrypted envelope")
+        print(f"Encrypted backup {backup['id']} for stopped {source}", flush=True)
+        restore = ["restore", source, "--backup", backup["id"], "--key", sheet]
+        refused("macOS restore requires --as", *restore, "--over", "--yes")
+        unchanged()
+
+        cleanup(env)
+        up(f"{other},{backend}")
+        beside = [*restore, "--as", "copy", "--network", "none", "--agent", "off"]
+        for choice in ([], ["--backend", other]):
+            refused("backup EFI format", *beside, *choice)
+            require(len(cli("vm", "list")["items"]) == 1, "mismatch created a VM")
+            unchanged()
+        restored = cli("vm", *beside, "--backend", backend)
+        uid = restored["metadata"]["id"]
+        chosen = cli("vm", "show", uid)["spec"]["placement"]
+        require(chosen["require"]["backend"] == backend
+                and not chosen.get("prefer", {}).get("backend"), chosen)
+        node, = cli("node", "list")["items"]
+        require([o["backend"] for o in node["status"]["offers"]] == [other, backend],
+                "restore changed the node's backend order")
+        print(f"Restore pinned {backend} with {other} still first", flush=True)
+        require(uid == str(UUID(uid)) and uid != source, "restore reused source ID")
+        new_serial, active, last = check(uid)
+        require(new_serial != serial and not active and not last, "restore reused source identity")
+        copies = storage_of(uid)
+        for kind, (volume, checksum) in original.items():
+            require(copies[kind][0] != volume and copies[kind][1] == checksum, f"bad restored {kind}")
+            print(f"Independent {kind} SHA-256 {checksum}", flush=True)
+        restored_identity = boot(uid, new_serial, True)
+        require(identity and restored_identity and identity != restored_identity, "machine ID reused")
+        unchanged()
+        delete(uid)
+        delete(source)
+        print("PASS encrypted restore to a fresh VM, source unchanged and guest jobs unloaded")
+    finally:
+        sheet.unlink(missing_ok=True)
+        cleanup(env)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image", type=Path, help="97 MiB scripts/macos/fixtures/efi-disk using scripts/macos/fixtures/initrd")
+    parser.add_argument("--backend", choices=["vz", "qemu"], default="vz")
+    parser.add_argument("--missing-worker", action="store_true", help="omit each archive helper in turn")
+    parser.add_argument("--install-with", type=Path, metavar="BUSYBOX",
+                        help="install via a direct VZ guest using trusted static ARM64 BusyBox")
+    parser.add_argument("--sha256", help="expected SHA-256 of the trusted EFI fixture")
+    args = parser.parse_args()
+    if bool(args.install_with) != bool(args.sha256) or (args.install_with and args.missing_worker):
+        parser.error("use --install-with and --sha256 together, separately from --missing-worker")
+    if args.install_with:
+        with owned_file(args.image) as fd:
+            require(os.fstat(fd).st_size == 97 << 20, "expected the 97 MiB interactive EFI fixture")
+    os.umask(0o077)
+    for worker in (["proxy", "daemon"] if args.missing_worker else [None]):
+        with tempfile.TemporaryDirectory(dir="/tmp") as scratch:
+            test(Path(scratch), args.image, args.backend, worker, args.install_with, args.sha256)

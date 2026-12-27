@@ -10,7 +10,7 @@
       cargoSources = lib.fileset.unions [
         (craneLib.fileset.cargoTomlAndLock ../.)
         # Whole directories, because tests read goldens and generated files next to the code.
-        ../crates
+        (lib.fileset.difference ../crates ../crates/backends/vz/helper)
         ../xtask
         (lib.fileset.maybeMissing ../.cargo)
         (lib.fileset.maybeMissing ../nix/generated)
