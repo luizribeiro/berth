@@ -6,7 +6,7 @@
         "client": "controller",
         "proto": {
           "major": 2,
-          "minor": 0
+          "minor": 1
         }
       },
       "t": "hello"
@@ -103,6 +103,42 @@
       "c": {
         "cmd": {
           "t": "resume"
+        },
+        "id": 7,
+        "timeout": 5000,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "cmd"
+    }
+  },
+  {
+    "title": "cmd set_paused",
+    "value": {
+      "c": {
+        "cmd": {
+          "c": {
+            "incarnation": "01a2aab6-3e80-7202-8202-020202020202",
+            "paused": true
+          },
+          "t": "set_paused"
+        },
+        "id": 7,
+        "timeout": 5000,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "cmd"
+    }
+  },
+  {
+    "title": "cmd retry_disk",
+    "value": {
+      "c": {
+        "cmd": {
+          "c": {
+            "disk": "disk-data",
+            "incarnation": "01a2aab6-3e80-7202-8202-020202020202"
+          },
+          "t": "retry_disk"
         },
         "id": 7,
         "timeout": 5000,

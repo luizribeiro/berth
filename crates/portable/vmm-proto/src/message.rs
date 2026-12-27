@@ -7,7 +7,7 @@ use crate::{
     VmmCommand, VmmEvent, clean, wire,
 };
 
-pub const PROTO: ProtoVersion = ProtoVersion { major: 2, minor: 0 };
+pub const PROTO: ProtoVersion = ProtoVersion { major: 2, minor: 1 };
 
 /// Commands that may wait for an answer at the same time.
 pub const MAX_PENDING: usize = 64;
@@ -23,6 +23,10 @@ pub struct ProtoVersion {
 }
 
 impl ProtoVersion {
+    pub const fn guarded_pause(self) -> bool {
+        self.major == PROTO.major && self.minor >= 1
+    }
+
     /// Minor versions only add messages, which the other side recognises as unknown.
     pub const fn understands(self, other: Self) -> bool {
         self.major == other.major

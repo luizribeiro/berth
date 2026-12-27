@@ -141,12 +141,16 @@ fn whoever_connects_later_learns_why_the_guest_is_paused() {
         START,
         Act::Wait(Millis(1000)),
         Act::Reconnect,
-        command(VmmCommand::Resume),
+        command(VmmCommand::RetryDisk {
+            incarnation: runtime().incarnation,
+            disk: "disk-d0".parse().unwrap(),
+        }),
         command(VmmCommand::Probe),
     ];
     let story = replay(recorded(transcript).without_model(), &acts);
     let times = story.matches(r#""no_space":true"#).count();
     assert_eq!(times, 2, "{story}");
+    assert!(story.contains(r#""run":{"t":"running"}"#), "{story}");
 }
 
 /// Statistics may be asked for at any time, also before QEMU has answered `system_reset`.

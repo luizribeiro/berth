@@ -101,6 +101,25 @@ impl RunState {
                 Self::Running | Self::Paused { .. } => NoChange,
                 _ => conflict(&[RunClass::Created]),
             },
+            VmmCommand::SetPaused { paused, .. } => match self {
+                Self::Running if *paused => Run,
+                Self::Paused {
+                    reason: PauseReason::User,
+                } if !paused => Run,
+                Self::Running
+                | Self::Paused {
+                    reason: PauseReason::User,
+                } => NoChange,
+                Self::Paused { .. } => conflict(&[]),
+                _ => conflict(&[RunClass::Running, RunClass::Paused]),
+            },
+            VmmCommand::RetryDisk { disk, .. } => match self {
+                Self::Paused {
+                    reason: PauseReason::IoError(slot),
+                } if slot == disk => Run,
+                Self::Paused { .. } => conflict(&[]),
+                _ => conflict(&[RunClass::Paused]),
+            },
             VmmCommand::Pause => match self {
                 Self::Running => Run,
                 Self::Paused { .. } => NoChange,
@@ -168,8 +187,12 @@ impl RunState {
     /// Where the VMM is once the command succeeded in this state. `None`: where it was.
     pub const fn after(&self, command: &VmmCommand) -> Option<Self> {
         match command {
-            VmmCommand::Bringup | VmmCommand::Resume | VmmCommand::Reset => Some(Self::Running),
-            VmmCommand::Pause => Some(Self::Paused {
+            VmmCommand::Bringup
+            | VmmCommand::Resume
+            | VmmCommand::Reset
+            | VmmCommand::SetPaused { paused: false, .. }
+            | VmmCommand::RetryDisk { .. } => Some(Self::Running),
+            VmmCommand::Pause | VmmCommand::SetPaused { paused: true, .. } => Some(Self::Paused {
                 reason: PauseReason::User,
             }),
             VmmCommand::Stop(mode) => Some(Self::Stopping { mode: *mode }),
@@ -380,7 +403,32 @@ mod tests {
     }
 
     #[test]
+    fn fault_and_user_pauses_cannot_clear_each_other() {
+        let incarnation = berth_types::Incarnation::new(berth_types::UnixMillis(1), [2; 10]);
+        let disk = "disk-root".parse::<berth_types::DeviceSlot>().unwrap();
+        let fault = RunState::Paused {
+            reason: PauseReason::IoError(disk.clone()),
+        };
+        for paused in [false, true] {
+            assert!(matches!(
+                fault.verdict(&VmmCommand::SetPaused {
+                    incarnation,
+                    paused
+                }),
+                Verdict::Conflict { .. }
+            ));
+        }
+        let retry = VmmCommand::RetryDisk { incarnation, disk };
+        assert_eq!(fault.verdict(&retry), Verdict::Run);
+        let other = RunState::Paused {
+            reason: PauseReason::IoError("disk-data".parse().unwrap()),
+        };
+        assert!(matches!(other.verdict(&retry), Verdict::Conflict { .. }));
+    }
+
+    #[test]
     fn the_table_of_legal_commands() {
+        let incarnation = berth_types::Incarnation::new(berth_types::UnixMillis(1), [2; 10]);
         let stream = StreamId(1);
         let serial = StreamKind::Serial { port: 0, replay: 0 };
         // Created, Running, Paused: User, NeedsReset, GuestSuspended, Stopping: Acpi, Quit, Exited,
@@ -388,6 +436,27 @@ mod tests {
         for (command, expected) in [
             (VmmCommand::Bringup, "R====---?"),
             (VmmCommand::Probe, "RRRRRRRR?"),
+            (
+                VmmCommand::SetPaused {
+                    incarnation,
+                    paused: true,
+                },
+                "-R=-----?",
+            ),
+            (
+                VmmCommand::SetPaused {
+                    incarnation,
+                    paused: false,
+                },
+                "-=R-----?",
+            ),
+            (
+                VmmCommand::RetryDisk {
+                    incarnation,
+                    disk: "disk-root".parse().unwrap(),
+                },
+                "--------?",
+            ),
             (VmmCommand::Pause, "-R===---?"),
             (VmmCommand::Resume, "R=R-R---?"),
             (VmmCommand::Reset, "-RRRRR--?"),

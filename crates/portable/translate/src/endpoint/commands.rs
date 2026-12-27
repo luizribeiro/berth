@@ -75,6 +75,12 @@ impl<T: Translate> Endpoint<T> {
         role: ClientRole,
         command: &VmmCommand,
     ) -> Result<(), BackendError> {
+        if let VmmCommand::SetPaused { incarnation, .. } | VmmCommand::RetryDisk { incarnation, .. } =
+            command
+            && *incarnation != self.runtime.incarnation
+        {
+            return Err(BackendError::refused("the VM has restarted"));
+        }
         if !role.may(command) {
             return Err(BackendError::refused("this client may not do that"));
         }
@@ -101,6 +107,28 @@ impl<T: Translate> Endpoint<T> {
         };
         let state = self.state();
         let verdict = state.verdict(&command);
+        if verdict == Verdict::Wait
+            && matches!(
+                command,
+                VmmCommand::SetPaused { .. } | VmmCommand::RetryDisk { .. }
+            )
+        {
+            return self.answer(key, Err(BackendError::control_lost()), out);
+        }
+        if let VmmCommand::RetryDisk { disk, .. } = &command
+            && !matches!(
+                self.disk_error(disk),
+                Some(Hint::BlockIoError { no_space: true, .. })
+            )
+        {
+            return self.answer(
+                key,
+                Err(BackendError::refused(
+                    "the last disk failure was not out of space",
+                )),
+                out,
+            );
+        }
         if verdict != Verdict::Wait && command.is_lifecycle() {
             // Quitting must work even when another command hangs.
             let mut others = self.changing.values();
@@ -184,7 +212,15 @@ impl<T: Translate> Endpoint<T> {
                     let quits = quits(command);
                     self.changing.insert(run, Change { id: key.1, quits });
                 }
-                self.tell(now, In::Cmd(CmdId(run), command));
+                // The endpoint owns the run identity and the latest pause reason.
+                let native = match command {
+                    VmmCommand::SetPaused { paused: true, .. } => &VmmCommand::Pause,
+                    VmmCommand::SetPaused { paused: false, .. } | VmmCommand::RetryDisk { .. } => {
+                        &VmmCommand::Resume
+                    }
+                    other => other,
+                };
+                self.tell(now, In::Cmd(CmdId(run), native));
             }
         }
     }
