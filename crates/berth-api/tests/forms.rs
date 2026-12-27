@@ -54,7 +54,10 @@ fn nodes_understand_what_every_version_asks_and_answers() {
     files.check();
 
     let asked = OPS.iter().filter(|op| op.id.starts_with("noderpc."));
-    assert_eq!(asked.count(), 13, "add the new operation above");
+    // The move uses a WebSocket, with no JSON request or response to sample.
+    assert_eq!(ops::NODERPC_MOVE.spec.body, PayloadKind::Empty);
+    assert_eq!(ops::NODERPC_MOVE.spec.reply, PayloadKind::Upgrade);
+    assert_eq!(asked.count(), 14, "add the new operation above");
 }
 
 #[test]

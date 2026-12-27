@@ -44,6 +44,7 @@ pub fn add(routes: &mut Routes) {
     });
     routes.add(&ops::VM_UNLOCK, unlock);
     routes.add(&ops::VM_RENAME, rename);
+    routes.add(&ops::VM_MOVE, super::move_auth::move_vm);
     routes.add(&ops::VM_CLONE, clone);
     routes.add(&ops::OPERATION_LIST, operations);
     routes.add(&ops::OPERATION_GET, operation);
@@ -171,7 +172,7 @@ async fn unlock(call: Call, _: VmPath, _: ProjectQuery, _: NoBody) -> Result<Vm,
 }
 
 impl Call {
-    async fn current(&self) -> Result<Vm, Problem> {
+    pub(super) async fn current(&self) -> Result<Vm, Problem> {
         let id = self.found()?.vm.map(|id| id.to_string());
         let vms = self.deps().late.vms()?.list(self.principal()?).await?;
         let mut vms = vms.into_iter();

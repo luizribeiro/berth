@@ -160,6 +160,10 @@ pub trait FleetService: Send + Sync {
         vm: VmId,
         caller: &Principal,
     ) -> Result<(), Problem>;
+    async fn move_stream(&self, _node: NodeId) -> Result<BoxIo, Problem> {
+        Err(Problem::not_implemented("moving VMs between nodes"))
+    }
+
     async fn forward(&self, request: ForwardRequest) -> Result<ForwardReply, Problem>;
     /// Sends one read to every other node. A node that does not answer is reported, not skipped.
     async fn fanout(

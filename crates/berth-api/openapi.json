@@ -3827,6 +3827,57 @@
         ],
         "type": "object"
       },
+      "MoveReply": {
+        "properties": {
+          "blockers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "from": {
+            "$ref": "#/components/schemas/NodeId"
+          },
+          "to": {
+            "$ref": "#/components/schemas/NodeId"
+          },
+          "vm": {
+            "$ref": "#/components/schemas/VmId"
+          }
+        },
+        "required": [
+          "vm",
+          "from",
+          "to",
+          "complete",
+          "blockers"
+        ],
+        "type": "object"
+      },
+      "MoveVm": {
+        "additionalProperties": false,
+        "description": "A stopped VM stays stopped on its new node. Repeat the request to resume a move.",
+        "properties": {
+          "cancel": {
+            "default": false,
+            "type": "boolean"
+          },
+          "dryRun": {
+            "default": false,
+            "type": "boolean"
+          },
+          "to": {
+            "$ref": "#/components/schemas/NodeRef"
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "type": "object"
+      },
       "Name": {
         "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
         "type": "string"
@@ -12805,6 +12856,29 @@
         "x-berth-target": "node"
       }
     },
+    "/v1/node/move": {
+      "get": {
+        "operationId": "noderpc.move",
+        "parameters": [],
+        "responses": {
+          "101": {
+            "description": "The connection becomes a WebSocket"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Transfer a stopped VM between nodes",
+        "tags": [
+          "noderpc"
+        ],
+        "x-berth-auth": "node",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "node.rpc",
+        "x-berth-runs-on": "any",
+        "x-berth-target": "node"
+      }
+    },
     "/v1/node/outcome": {
       "post": {
         "operationId": "noderpc.outcome",
@@ -15257,6 +15331,84 @@
         "x-berth-privilege": "vm.console",
         "x-berth-runs-on": "host",
         "x-berth-target": "vm"
+      }
+    },
+    "/v1/vms/{vm}/move": {
+      "post": {
+        "operationId": "vm.move",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vm",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/VmRef"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project",
+            "schema": {
+              "default": null,
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Whoever manages the object, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
+            "in": "header",
+            "name": "berth-manager",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveVm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveReply"
+                }
+              }
+            },
+            "description": "The result"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Move a stopped VM to another node",
+        "tags": [
+          "vm"
+        ],
+        "x-berth-auth": "principal",
+        "x-berth-guest": "never",
+        "x-berth-privilege": "vm.configure",
+        "x-berth-runs-on": "host",
+        "x-berth-target": "vm",
+        "x-berth-uses": [
+          "vm.power",
+          "vm.create",
+          "node.target",
+          "storage.use",
+          "network.use",
+          "network.expose",
+          "vm.nest"
+        ]
       }
     },
     "/v1/vms/{vm}/record": {

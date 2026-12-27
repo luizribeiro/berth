@@ -314,9 +314,52 @@ impl FleetNode {
         }
     }
 
+    pub(crate) async fn open_move(&self, to: NodeId) -> Result<berth_transport::BoxIo, Problem> {
+        let node = self.peers.node(&to)?;
+        let until = Instant::now() + UPGRADED;
+        let failed = |error: CallError| error.into_problem(ProblemCode::HostUnreachable);
+        let io = self.peers.stream(&node, until).await.map_err(failed)?;
+        let op = berth_api::ops::NODERPC_MOVE;
+        let mut request = request(op.spec.method, &op.path(&NoPath {}), Bytes::new())?;
+        request
+            .headers_mut()
+            .extend([berth_transport::UPGRADE_HEADER]);
+        self.peers.sign(
+            &mut request,
+            RequestTarget::Node(to),
+            BodyDigest::of(&[]),
+            None,
+        )?;
+        let upgraded = timeout_at(until, request_upgrade(io, request))
+            .await
+            .map_err(|_| {
+                Problem::new(
+                    ProblemCode::HostUnreachable,
+                    "the destination did not answer",
+                )
+            })?
+            .map_err(|error| Problem::new(ProblemCode::HostUnreachable, error.to_string()))?;
+        match upgraded {
+            UpgradeReply::Accepted(io) => Ok(io),
+            UpgradeReply::Refused(reply) => {
+                let (status, body) = self.peers.read(&node, reply, until).await.map_err(failed)?;
+                Err(refusal(status, &body))
+            }
+        }
+    }
+
     pub(crate) async fn pass_on(&self, forward: ForwardRequest) -> Result<ForwardReply, Problem> {
         let node = self.peers.node(&forward.node)?;
-        let until = Instant::now() + FORWARD;
+        let path = forward.path_and_query.split('?').next().unwrap_or_default();
+        let moving = forward.method == Method::Post
+            && path.starts_with("/v1/vms/")
+            && path.ends_with("/move");
+        let until = Instant::now()
+            + if moving {
+                Duration::from_secs(3600)
+            } else {
+                FORWARD
+            };
         let digest = BodyDigest::of(&forward.body);
         let mut request = request(forward.method, &forward.path_and_query, forward.body)?;
         with_headers(&mut request, &forward.headers)?;

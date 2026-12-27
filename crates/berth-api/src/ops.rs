@@ -115,6 +115,16 @@ const CLONE_USES: &[Privilege] = &[
     Privilege::VmNest,
 ];
 
+const MOVE_USES: &[Privilege] = &[
+    Privilege::VmPower,
+    Privilege::VmCreate,
+    Privilege::NodeTarget,
+    Privilege::StorageUse,
+    Privilege::NetworkUse,
+    Privilege::NetworkExpose,
+    Privilege::VmNest,
+];
+
 /// A name can be what others already call a VM, so taking one is like making a VM.
 const RENAME_USES: &[Privilege] = &[Privilege::VmCreate];
 /// Whoever has another copy of a VM sees everything that was on its disks, and can let others into it.
@@ -216,6 +226,11 @@ ops! {
             uses: &[Privilege::VmConfigure, Privilege::VmCredentials]
         }
         "Give a stopped VM the disks of one of its backups";
+
+    VM_MOVE: "vm.move" Post "/v1/vms/{vm}/move"
+        (VmPath, ProjectQuery, MoveVm) -> MoveReply
+        [VmConfigure, Vm, Never, Host] { uses: MOVE_USES }
+        "Move a stopped VM to another node";
 
     VM_CLONE: "vm.clone" Post "/v1/vms/{vm}/clone"
         (VmPath, ProjectQuery, CloneVm) -> VmCreated
@@ -734,6 +749,11 @@ ops! {
         (NoPath, NoQuery, LocateRequest) -> LocateReply
         [NodeRpc, Node, Never, Local] { node_only: true }
         "Ask a node which VMs it holds under an id or a name";
+
+    NODERPC_MOVE: "noderpc.move" Get "/v1/node/move"
+        (NoPath, NoQuery, NoBody) -> Upgrade
+        [NodeRpc, Node, Never, Local] { node_only: true, success: 101 }
+        "Transfer a stopped VM between nodes";
 
     NODERPC_PROJECT: "noderpc.project" Post "/v1/node/project"
         (NoPath, NoQuery, AskProject) -> ProjectContents

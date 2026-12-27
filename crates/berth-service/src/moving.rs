@@ -359,7 +359,16 @@ impl Moves<'_> {
             }
             return Err(StoreError::Stale);
         }
-        if let Some((_, phase)) = current(tx, plan.vm)? {
+        self.check_return(tx, plan.vm, &source)?;
+        tx.put(&Issued { id }, Expect::Absent)?;
+        Journal::begin(tx, plan, Phase::Reserved(id))
+    }
+
+    pub fn check_return(&self, tx: &Tx<'_>, vm: VmId, source: &VmRecord) -> Result<()> {
+        if pending_release(tx, vm)?.is_some() {
+            return Err(conflict("the host must finish releasing the previous move"));
+        }
+        if let Some((_, phase)) = current(tx, vm)? {
             let Phase::Surrendered {
                 step,
                 confirmed: Some(_),
@@ -372,8 +381,7 @@ impl Moves<'_> {
                 return Err(conflict("the VM did not return from its last move"));
             }
         }
-        tx.put(&Issued { id }, Expect::Absent)?;
-        Journal::begin(tx, plan, Phase::Reserved(id))
+        Ok(())
     }
 
     /// Call only after syncing and verifying the definition, firmware and disks on the target.

@@ -239,6 +239,10 @@ impl FleetService for Handle {
         self.check_new_name(name, project, vm, caller).await
     }
 
+    async fn move_stream(&self, node: NodeId) -> Result<berth_transport::BoxIo, Problem> {
+        self.open_move(node).await
+    }
+
     async fn forward(&self, request: ForwardRequest) -> Result<ForwardReply, Problem> {
         self.pass_on(request).await
     }

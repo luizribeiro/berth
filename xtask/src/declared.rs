@@ -40,6 +40,7 @@ const NOT_DECLARED: &[(&str, &[&str])] = &[
             "vm.reset",
             "vm.unlock",
             "vm.clone",
+            "vm.move",
         ],
     ),
     (

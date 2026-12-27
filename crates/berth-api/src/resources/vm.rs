@@ -296,6 +296,27 @@ pub struct PatchVm {
     pub spec: Option<serde_json::Value>,
 }
 
+/// A stopped VM stays stopped on its new node. Repeat the request to resume a move.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MoveVm {
+    pub to: crate::NodeRef,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub cancel: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveReply {
+    pub vm: VmId,
+    pub from: NodeId,
+    pub to: NodeId,
+    pub complete: bool,
+    pub blockers: Vec<String>,
+}
+
 /// The clone gets a fresh identity and no grants.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -343,6 +364,8 @@ pub struct PlanReply {
 json_payload!(
     CloneVm,
     CreateVm,
+    MoveReply,
+    MoveVm,
     PatchVm,
     PlanReply,
     PlanRequest,

@@ -459,3 +459,42 @@ async fn a_node_speaks_for_its_own_callers_and_not_for_others() {
         );
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_even_on_paper_needs_rights_to_the_source_and_to_the_destination() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let path = format!("/v1/vms/{}/move", web.metadata.id);
+    let spec = ops::VM_MOVE.spec;
+    let both = serde_json::json!({ "to": world.attic, "dryRun": true, "cancel": true });
+    let invalid = world
+        .ask(Caller::Admin, spec, request("POST", &path, &both))
+        .await;
+    assert_eq!(code(&invalid.body), Some(ProblemCode::Invalid));
+
+    for missing in [
+        Privilege::VmPower,
+        Privilege::VmCreate,
+        Privilege::NodeTarget,
+        Privilege::NetworkUse,
+    ] {
+        let mut privileges = BuiltinRole::Operator.privileges();
+        privileges.remove(&missing);
+        let role = berth_auth::RoleSpec {
+            privileges,
+            ..Default::default()
+        };
+        world.fleet.put("keyless", &PolicySpec::Role(role));
+        let answer = world
+            .ask(Caller::Keyless, spec, world.call(spec, &web))
+            .await;
+        assert_eq!(
+            answer.status,
+            StatusCode::FORBIDDEN,
+            "{missing}: {}",
+            answer.body
+        );
+        let detail = answer.body["detail"].as_str().unwrap();
+        assert!(detail.contains(missing.key()), "{missing}: {detail}");
+    }
+}
