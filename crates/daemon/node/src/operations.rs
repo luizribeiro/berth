@@ -380,7 +380,10 @@ impl Node {
                     }
                     let switching = match &request {
                         HostRequest::Core(CoreRequest::Apply { .. })
-                            if matches!(row.op, VmOp::SnapshotRestore { .. }) =>
+                            if matches!(
+                                row.op,
+                                VmOp::SnapshotRestore { .. } | VmOp::Restore { exists: true, .. }
+                            ) =>
                         {
                             row.before.as_ref()
                         }
@@ -425,7 +428,9 @@ impl Node {
                     if let Err(problem) = &result
                         && matches!(
                             row.op,
-                            VmOp::Reconfigure { .. } | VmOp::SnapshotRestore { .. }
+                            VmOp::Reconfigure { .. }
+                                | VmOp::SnapshotRestore { .. }
+                                | VmOp::Restore { exists: true, .. }
                         )
                         && row.reached("apply", &StepState::Intent)
                         && let Some(before) = &row.before

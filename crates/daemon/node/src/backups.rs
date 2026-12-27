@@ -11,13 +11,14 @@ use berth_api::{
 };
 use berth_auth::{OwnerChain, Permit, Privilege, ScopePath};
 use berth_backup_core::{BackedUpVm, stamp};
+use berth_fleet_core::unsuitable;
 use berth_ops::{Define, Errand, OwnVolume, Pause, VmOp};
 use berth_service::{
     About, Backend, DiskToTake, FillVolumes, KeptVolume, TakeBackup, WantedBackup,
     projects::{hear_of_project, project_named},
     settings,
 };
-use berth_spec::{Asker, DiskSource, FirmwareKind, GuestIdentity, mint_copy};
+use berth_spec::{Asker, DiskSource, FirmwareKind, GuestIdentity, PlacementTarget, mint_copy};
 use berth_store::{Expect, StoreError};
 use berth_types::{
     ARM_VIRT_FLASH_BANK_BYTES, Arch, BackupId, Blake3, GiB, HowTaken, Millis, Name,
@@ -660,6 +661,23 @@ impl Node {
         let here = settings::Here::now(&self.deps)?;
         let levels = here.levels(&project.name);
         let completed = settings::complete_to_run(&spec, Asker::Person, &levels)?.for_clone();
+        let target = here
+            .roster
+            .node(&self.deps.node.id)
+            .ok_or_else(|| conflict("the restore destination is not in this fleet"))?;
+        let mut placement = completed.spec.placement.clone();
+        // The restore URL already names the receiver, including on explicit-only nodes.
+        if placement.target == PlacementTarget::Auto {
+            placement.target = PlacementTarget::Node(target.name.clone());
+        }
+        let reasons = unsuitable(&placement, target);
+        if !reasons.is_empty() {
+            return Err(conflict(format!(
+                "cannot restore on {}: {}",
+                target.name,
+                reasons.join(", ")
+            )));
+        }
         let sizes: BTreeMap<_, _> = (completed.spec.disks.iter())
             .map(|(name, disk)| (name, disk.size.filter(|_| disk.source == DiskSource::Blank)))
             .collect();
@@ -691,13 +709,15 @@ impl Node {
             return Err(Problem::unprocessable(over));
         }
         let part = self.part_of(&mut definition, &levels).await?;
-        if let Some(bytes) = efi {
+        if efi.is_some() {
             self.check_mac_disks(&definition).await?;
-            let pin = self.check_hardware(vm, &name, &definition, None)?;
-            match_mac_efi(&pin.backend, bytes)?;
-            // Reservation and recovery must use the backend checked before handing over the key.
-            definition.abi = Some(pin);
         }
+        let pin = self.check_hardware(vm, &name, &definition, None)?;
+        if let Some(bytes) = efi {
+            match_mac_efi(&pin.backend, bytes)?;
+        }
+        // Reservation and recovery must use the backend checked before handing over the key.
+        definition.abi = Some(pin);
         let new = NewVm {
             id: vm,
             name,
