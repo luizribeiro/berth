@@ -11,10 +11,8 @@ use roost_fleet_core::RosterOp;
 use roost_transport::{ApiStream, StreamError, UpgradeReply, request_upgrade};
 use serde_json::Value;
 
-use crate::world::{Caller, World, acl, name, present, request, root, user};
-
-/// Longer than anything here should take, also on a busy machine.
-const PATIENCE: Duration = Duration::from_secs(60);
+use crate::fakes::LOGOUT;
+use crate::world::{Caller, PATIENCE, World, acl, name, present, request, root, user};
 
 async fn open(world: &World, caller: Caller, spec: &OpSpec, vm: &Vm) -> Result<ApiStream, u16> {
     let mut request = world.call(spec, vm);
@@ -137,6 +135,58 @@ async fn a_revoked_device_loses_what_it_has_open() {
     );
     let ended = end(stream).await;
     assert!(matches!(&ended, StreamError::Ended(_)), "{ended:?}");
+}
+
+/// More than all buffers hold, so neither side can wait until the other one is finished.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_console_carries_both_directions_at_once_until_the_guest_ends_it() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let spec = ops::VM_CONSOLE.spec;
+    let stream = open(&world, Caller::Admin, spec, &web).await.unwrap();
+    let (mut sender, mut receiver) = stream.split();
+    let content: Bytes = (0..8_000_000_u32).map(|n| (n % 251) as u8).collect();
+    let types = sender.send(StreamChannel::Stdin, content.clone());
+    let reads = async {
+        let mut heard = Vec::new();
+        while heard.len() < content.len() {
+            heard.extend(receiver.recv().await.unwrap().unwrap().1);
+        }
+        heard
+    };
+    let both = async { tokio::join!(types, reads) };
+    let (typed, heard) = tokio::time::timeout(PATIENCE, both).await.unwrap();
+    typed.unwrap();
+    assert!(heard == content, "{} bytes came back", heard.len());
+
+    // What the guest says last arrives before the end does.
+    let logout = Bytes::from_static(LOGOUT.as_bytes());
+    let typed = sender.send(StreamChannel::Stdin, logout.clone()).await;
+    typed.unwrap();
+    let last = tokio::time::timeout(PATIENCE, receiver.recv()).await;
+    assert_eq!(last.unwrap().unwrap().unwrap().1, logout);
+    let end = tokio::time::timeout(PATIENCE, receiver.recv()).await;
+    assert_eq!(end.unwrap().unwrap(), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stream_does_not_outlive_its_client() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let mut in_use = world.streams.subscribe();
+    for says_so in [true, false] {
+        let spec = ops::VM_CONSOLE.spec;
+        let mut stream = open(&world, Caller::Admin, spec, &web).await.unwrap();
+        assert_eq!(echo(&mut stream, "one").await.unwrap(), "one");
+        assert_eq!(*in_use.borrow_and_update(), 1);
+        if says_so {
+            stream.close().await.unwrap();
+        } else {
+            drop(stream);
+        }
+        let ended = tokio::time::timeout(PATIENCE, in_use.wait_for(|open| *open == 0)).await;
+        ended.expect("the guest still waits for it").unwrap();
+    }
 }
 
 /// A console has nothing to control, and what the guest says is not for the client to send.

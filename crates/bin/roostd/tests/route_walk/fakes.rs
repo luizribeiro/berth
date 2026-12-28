@@ -18,9 +18,9 @@ use roost_api::{
 use roost_auth::{Permit, Principal, Signed, Target, WorkloadId};
 use roost_fleet_core::{ImageFacts, VmRecord};
 use roost_service::{
-    About, BoxRead, DeleteOptions, Growth, GuestRefusals, ImportImage, PowerOptions, PowerVerb,
-    StreamRequest, VmService, VmStream, WriteOptions, projects::ProjectsAfterJoin,
-    testing::ready_image,
+    About, BoxRead, DeleteOptions, Growth, GuestRefusals, ImageContent, ImportImage, PowerOptions,
+    PowerVerb, StreamFrame, StreamRequest, VmService, VmStream, WriteOptions,
+    projects::ProjectsAfterJoin, testing::ready_image,
 };
 use roost_spec::{CloudInitSpec, GuestIdentity, ImageRef};
 use roost_store::{StoreError, Tx};
@@ -29,7 +29,10 @@ use roost_types::{
     BackupId, GuestMetadata, ImageFormat, Incarnation, Manager, Name, NodeId, OperationId, Sha256,
     UniqueName, UnixMillis, VmId, VmRef, VolumeId,
 };
-use tokio::sync::{mpsc, watch};
+use tokio::{
+    io::AsyncReadExt as _,
+    sync::{mpsc, watch},
+};
 
 /// Knows one guest.
 #[derive(Default)]
@@ -169,6 +172,9 @@ impl roost_service::testing::TestWorkload for OneGuest {
     }
 }
 
+/// The guest repeats it and then ends the stream.
+pub const LOGOUT: &str = "logout";
+
 /// The real VMs, with streams that repeat what they get. The fake backend has no guest to talk to.
 pub struct Echo {
     pub vms: Arc<dyn VmService>,
@@ -177,7 +183,11 @@ pub struct Echo {
     pub managers: Managers,
     pub rival: Rival,
     pub meanwhile: Meanwhile,
+    pub news: News,
 }
+
+/// What the next one who follows events hears, and nothing else.
+pub type News = Arc<Mutex<Option<mpsc::Receiver<Event>>>>;
 
 /// Who manages which VM, for a test that decides about it.
 pub type Managers = Arc<Mutex<BTreeMap<VmId, Manager>>>;
@@ -314,13 +324,14 @@ impl VmService for Echo {
         // Everything else reaches the guest through its agent.
         let forward = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 40_022);
         let forward = matches!(request, StreamRequest::Connect { .. }).then_some(forward);
-        let (input, mut said) = mpsc::channel(16);
+        let (input, mut said) = mpsc::channel::<StreamFrame>(16);
         let (answer, output) = mpsc::channel(16);
         self.open.send_modify(|open| *open += 1);
         let open = self.open.clone();
         tokio::spawn(async move {
             while let Some(frame) = said.recv().await {
-                if answer.send(frame).await.is_err() {
+                let is_over = frame.data == LOGOUT;
+                if answer.send(frame).await.is_err() || is_over {
                     break;
                 }
             }
@@ -362,7 +373,11 @@ impl VmService for Echo {
         principal: &Principal,
         query: EventQuery,
     ) -> Result<mpsc::Receiver<Event>, Problem> {
-        self.vms.events(principal, query).await
+        let news = self.news.lock().unwrap().take();
+        match news {
+            Some(news) => Ok(news),
+            None => self.vms.events(principal, query).await,
+        }
     }
 
     async fn records(&self) -> Result<Vec<Signed<VmRecord>>, Problem> {
@@ -376,17 +391,34 @@ impl VmService for Echo {
 
 /// Knows images, and nothing else that storage does.
 #[derive(Default)]
-pub struct Pictures(Mutex<Vec<Image>>);
+pub struct Pictures {
+    images: Mutex<Vec<Image>>,
+    pub upload: watch::Sender<Upload>,
+    /// What the next download finds, and how long it is said to be.
+    pub content: Mutex<Option<(u64, BoxRead)>>,
+}
 
-fn picture(node: NodeId, called: Name, size: u64, used_by: Vec<VmId>) -> Image {
-    let facts = ImageFacts {
+/// What the last upload has brought so far.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Upload {
+    pub sha256: Option<Sha256>,
+    pub size: usize,
+    /// Whether it was all, once there is no more.
+    pub is_whole: Option<bool>,
+}
+
+fn facts(size: u64) -> ImageFacts {
+    ImageFacts {
         digest: Sha256::new([0; 32]),
         format: ImageFormat::Raw,
         arch: None,
         size,
         virtual_size: size,
-    };
-    let mut image = ready_image(node, called, &facts, UnixMillis(0));
+    }
+}
+
+fn picture(node: NodeId, called: Name, size: u64, used_by: Vec<VmId>) -> Image {
+    let mut image = ready_image(node, called, &facts(size), UnixMillis(0));
     image.status.used_by = used_by;
     image
 }
@@ -394,7 +426,7 @@ fn picture(node: NodeId, called: Name, size: u64, used_by: Vec<VmId>) -> Image {
 impl Pictures {
     pub fn add(&self, node: NodeId, called: &str, used_by: Vec<VmId>) {
         let image = picture(node, called.parse().unwrap(), 1, used_by);
-        self.0.lock().unwrap().push(image);
+        self.images.lock().unwrap().push(image);
     }
 }
 
@@ -412,26 +444,55 @@ impl roost_service::testing::TestStorage for Pictures {
     }
 
     async fn images(&self, _principal: &Principal) -> Result<Vec<Image>, Problem> {
-        Ok(self.0.lock().unwrap().clone())
+        Ok(self.images.lock().unwrap().clone())
     }
 
     async fn image(&self, permit: &Permit) -> Result<Image, Problem> {
         permit.require("image.get")?;
-        Ok(self.0.lock().unwrap()[0].clone())
+        Ok(self.images.lock().unwrap()[0].clone())
     }
 
     async fn import_image(
         &self,
         permit: &Permit,
-        _import: ImportImage,
+        import: ImportImage,
         mut bytes: BoxRead,
         _options: WriteOptions,
     ) -> Result<Image, Problem> {
         permit.require("image.import")?;
-        let read = tokio::io::copy(&mut bytes, &mut tokio::io::sink()).await;
-        let size = read.map_err(|error| Problem::new(ProblemCode::Invalid, error.to_string()))?;
+        self.upload.send_replace(Upload {
+            sha256: Some(import.sha256),
+            ..Upload::default()
+        });
+        let mut buffer = vec![0; 64 << 10];
+        while self.upload.borrow().is_whole.is_none() {
+            let read = bytes.read(&mut buffer).await;
+            self.upload.send_modify(|upload| match &read {
+                Ok(0) => upload.is_whole = Some(true),
+                Ok(read) => upload.size += read,
+                Err(_) => upload.is_whole = Some(false),
+            });
+            read.map_err(|error| Problem::new(ProblemCode::Invalid, error.to_string()))?;
+        }
+        let size = self.upload.borrow().size as u64;
         let called = "uploaded".parse().unwrap();
         Ok(picture(NodeId::new([0; 16]), called, size, Vec::new()))
+    }
+
+    async fn open_content(
+        &self,
+        permit: &Permit,
+        _digest: &Sha256,
+        _name: Option<&Name>,
+    ) -> Result<ImageContent, Problem> {
+        permit.require("image.export")?;
+        let content = self.content.lock().unwrap().take();
+        let (size, bytes) =
+            content.ok_or_else(|| Problem::new(ProblemCode::NotFound, "there is no such image"))?;
+        Ok(ImageContent {
+            facts: facts(size),
+            bytes,
+        })
     }
 
     async fn convert_image(

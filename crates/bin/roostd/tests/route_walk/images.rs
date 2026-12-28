@@ -1,17 +1,28 @@
 //! Images belong to a node and the VMs that use them to projects, so whoever sees one need not see
 //! the other.
 
-use std::sync::Arc;
+use std::{io, sync::Arc, time::Duration};
 
-use http::StatusCode;
+use bytes::Bytes;
+use futures_util::{Stream, TryStreamExt as _, stream};
+use http::{Request, Response, StatusCode};
+use http_body_util::{BodyExt as _, Full, StreamBody};
+use hyper::body::{Frame, Incoming};
 use roost_api::{Image, List, OpSpec, Problem, ProblemCode, ops};
 use roost_auth::{PolicySpec, Privilege, RoleSpec};
 use roost_service::NodeConfig;
 use roost_types::{Sha256, VmId};
 use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncWriteExt as _, duplex},
+    sync::mpsc,
+    task::JoinHandle,
+    time::{Instant, timeout},
+};
+use tokio_util::io::StreamReader;
 
-use crate::fakes::Pictures;
-use crate::world::{Caller, World, acl, request, root, user};
+use crate::fakes::{Pictures, Upload};
+use crate::world::{Caller, PATIENCE, SIGNED_CONTENT, World, acl, code, request, root, user};
 
 async fn world() -> (World, Arc<Pictures>) {
     let pictures = Arc::new(Pictures::default());
@@ -156,4 +167,173 @@ async fn an_upload_says_what_it_is_and_arrives_whole() {
     assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
     let made: Image = serde_json::from_value(made.body).unwrap();
     assert_eq!(made.status.size, content.len() as u64);
+}
+
+type Part = io::Result<Bytes>;
+
+/// Content whose parts come as they are given.
+fn content() -> (mpsc::Sender<Part>, impl Stream<Item = Part> + Send) {
+    let (parts, mut given) = mpsc::channel(1);
+    (parts, stream::poll_fn(move |cx| given.poll_recv(cx)))
+}
+
+type Sent = JoinHandle<hyper::Result<Response<Incoming>>>;
+
+fn upload(world: &World) -> (mpsc::Sender<Part>, Sent) {
+    let (parts, given) = content();
+    let path = format!(
+        "/v1/images/debian/content?format=raw&sha256={}",
+        "0".repeat(64)
+    );
+    let request = Request::post(path).body(StreamBody::new(given.map_ok(Frame::data)));
+    let io = world.connect(root());
+    let reply = tokio::spawn(roost_transport::send(io, request.unwrap()));
+    (parts, reply)
+}
+
+/// Whoever is slow is not gone, up to a point, and nobody has to wait for all to see the first part.
+#[tokio::test]
+async fn an_upload_may_pause_but_not_for_ever() {
+    let (world, pictures) = world().await;
+    let mut seen = pictures.upload.subscribe();
+    for (pause, status, size, is_whole) in [
+        (30, StatusCode::CREATED, 11, true),
+        (61, StatusCode::BAD_REQUEST, 5, false),
+    ] {
+        let (parts, reply) = upload(&world);
+        parts.send(Ok("first".into())).await.unwrap();
+        let arrived = seen.wait_for(|upload| (upload.size, upload.is_whole) == (5, None));
+        timeout(PATIENCE, arrived).await.unwrap().unwrap();
+        // From here on, time passes as soon as everybody waits for it.
+        tokio::time::pause();
+        let paused = Instant::now();
+        tokio::time::sleep(Duration::from_secs(pause)).await;
+        // Nobody may be there to take the rest.
+        let _ = parts.send(Ok("second".into())).await;
+        drop(parts);
+        let reply = reply.await.unwrap().unwrap();
+        assert!(paused.elapsed() < Duration::from_secs(63));
+        tokio::time::resume();
+        assert_eq!(reply.status(), status, "a pause of {pause} s");
+        let last = *pictures.upload.borrow();
+        assert_eq!((last.size, last.is_whole), (size, Some(is_whole)));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_that_breaks_off_is_never_taken_for_all_of_it() {
+    let (world, pictures) = world().await;
+    let mut seen = pictures.upload.subscribe();
+    for hangs_up in [false, true] {
+        let (parts, reply) = upload(&world);
+        parts.send(Ok("first".into())).await.unwrap();
+        let arrived = seen.wait_for(|upload| (upload.size, upload.is_whole) == (5, None));
+        timeout(PATIENCE, arrived).await.unwrap().unwrap();
+        if hangs_up {
+            reply.abort();
+        } else {
+            let unplugged = io::Error::other("the disk was unplugged");
+            parts.send(Err(unplugged)).await.unwrap();
+            assert!(reply.await.unwrap().is_err());
+        }
+        let ended = seen.wait_for(|upload| upload.is_whole.is_some());
+        let ended = *timeout(PATIENCE, ended).await.unwrap().unwrap();
+        assert_eq!(ended.is_whole, Some(false), "hangs up: {hangs_up}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_is_of_the_content_in_its_proof() {
+    let (world, pictures) = world().await;
+    let spec = ops::IMAGE_IMPORT.spec;
+    let ask = async |query: &str| {
+        let path = format!("/v1/images/debian/content?format=raw{query}");
+        let request = request("POST", &path, &json!("content"));
+        world.ask(Caller::Admin, spec, request).await
+    };
+    let other = ask(&format!("&sha256={}", "1".repeat(64))).await;
+    assert_eq!(code(&other.body), Some(ProblemCode::Invalid));
+    assert_eq!(*pictures.upload.borrow(), Upload::default());
+    let made = ask("").await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    assert_eq!(pictures.upload.borrow().sha256, Some(SIGNED_CONTENT));
+}
+
+async fn download(world: &World) -> Response<Incoming> {
+    let path = format!("/v1/images/debian/content?sha256={}", "0".repeat(64));
+    let get = request("GET", &path, &Value::Null).map(Full::new);
+    let reply = roost_transport::send(world.connect(root()), get);
+    reply.await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_is_read_only_as_fast_as_somebody_takes_it() {
+    let (world, pictures) = world().await;
+    let content: Bytes = (0..8_000_000_u32).map(|n| (n % 251) as u8).collect();
+    for takes_all in [true, false] {
+        let (mut file, bytes) = duplex(1024);
+        *pictures.content.lock().unwrap() = Some((content.len() as u64, Box::pin(bytes)));
+        let (progress, mut read) = tokio::sync::watch::channel(0);
+        let all = content.clone();
+        let reading = tokio::spawn(async move {
+            for part in all.chunks(1024) {
+                file.write_all(part).await?;
+                progress.send_modify(|read| *read += part.len());
+            }
+            io::Result::Ok(())
+        });
+        let reply = download(&world).await;
+        assert_eq!(reply.status(), StatusCode::OK);
+        assert_eq!(reply.headers()["content-length"], "8000000");
+        let facts = reply.headers()[roost_api::IMAGE_FACTS_HEADER].to_str();
+        let facts: roost_fleet_core::ImageFacts = serde_json::from_str(facts.unwrap()).unwrap();
+        assert_eq!(facts.size, content.len() as u64);
+        // The buffers on the way fill up, and then nobody asks for more.
+        while (timeout(Duration::from_millis(500), read.changed()).await).is_ok() {}
+        assert!(*read.borrow() < content.len() / 2, "{}", *read.borrow());
+        if takes_all {
+            let taken = reply.into_body().collect().await.unwrap().to_bytes();
+            assert!(taken == content, "{} bytes arrived", taken.len());
+            reading.await.unwrap().unwrap();
+        } else {
+            drop(reply);
+            let ended = timeout(PATIENCE, reading)
+                .await
+                .expect("the file stays open");
+            assert!(ended.unwrap().is_err());
+        }
+    }
+}
+
+/// Nobody may take a part of an image for all of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_that_fails_says_so_before_and_after_the_first_byte() {
+    let (world, pictures) = world().await;
+    let refused = download(&world).await;
+    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        refused.headers()["content-type"],
+        "application/problem+json"
+    );
+    assert!(!(refused.headers()).contains_key(roost_api::IMAGE_FACTS_HEADER));
+    let body = refused.into_body().collect().await.unwrap().to_bytes();
+    let body = serde_json::from_slice(&body).unwrap();
+    assert_eq!(code(&body), Some(ProblemCode::NotFound));
+
+    for failure in [None, Some(io::Error::other("the disk is broken"))] {
+        let (parts, given) = content();
+        parts.send(Ok("first".into())).await.unwrap();
+        *pictures.content.lock().unwrap() = Some((11, Box::pin(StreamReader::new(given))));
+        let reply = download(&world).await;
+        assert_eq!(reply.status(), StatusCode::OK);
+        let mut body = reply.into_body();
+        let first = body.frame().await.unwrap().unwrap().into_data();
+        assert_eq!(first.unwrap(), "first");
+        if let Some(failure) = failure {
+            parts.send(Err(failure)).await.unwrap();
+        }
+        drop(parts);
+        let rest = timeout(PATIENCE, body.collect()).await.unwrap();
+        assert!(rest.is_err(), "it looks like all of it");
+    }
 }

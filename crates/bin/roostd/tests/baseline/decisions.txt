@@ -275,6 +275,12 @@ vm.put Permit kay with kay-laptop: vm.configure on vm /vms/web in lab [vm.creden
 vm.put Permit kay with kay-laptop: vm.configure on vm /vms/web in lab [vm.read] -> allow by acl kay
 vm.put Screen kay with kay-laptop: vm.configure on vm /vms/web in lab [vm.read] -> allow
 
+# events::events_that_come_together_are_lines_of_their_own
+event.watch Has root: storage.read on storage /storage/fast -> yes
+
+# events::whoever_is_slow_to_read_events_misses_none
+event.watch Has root: storage.read on storage /storage/fast -> yes
+
 # everybody_gets_what_the_operation_declares
 access.effective Permit alice with alice-laptop: nothing on access /access [] -> allow by AnyPrincipal
 access.effective Permit alice with alice-phone: nothing on access /access [] -> allow by AnyPrincipal
@@ -2438,6 +2444,12 @@ vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
 vm.get Screen root: vm.read on vm /vms/first in lab under web for a time [] -> allow
 vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
 
+# images::a_download_is_read_only_as_fast_as_somebody_takes_it
+image.export Permit root: image.read on image /images/debian at <1> [image.use] -> allow by LocalAdmin
+
+# images::a_download_that_fails_says_so_before_and_after_the_first_byte
+image.export Permit root: image.read on image /images/debian at <1> [image.use] -> allow by LocalAdmin
+
 # images::an_image_does_not_show_whose_vms_use_it
 image.get Has oscar with oscar-laptop: vm.read on vm /vms/shop in yard -> yes
 image.get Has oscar with oscar-laptop: vm.read on vm /vms/web in lab -> no
@@ -2492,7 +2504,16 @@ vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
 vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
 volume.put Permit oscar with oscar-laptop: volume.create on volume /volumes/some in lab [storage.use on storage /storage/default, volume.read] -> UseDenied { index: 0 }; allow by acl new-volume; UseDenied { index: 0 }; allow by acl new-volume
 
+# images::an_upload_is_of_the_content_in_its_proof
+image.import Permit alice with alice-laptop: image.import on image /images/debian at <1> [storage.use on storage /storage/default, image.read] -> allow by acl alice
+
+# images::an_upload_may_pause_but_not_for_ever
+image.import Permit root: image.import on image /images/debian at <1> [storage.use on storage /storage/default, image.read] -> allow by LocalAdmin
+
 # images::an_upload_says_what_it_is_and_arrives_whole
+image.import Permit root: image.import on image /images/debian at <1> [storage.use on storage /storage/default, image.read] -> allow by LocalAdmin
+
+# images::an_upload_that_breaks_off_is_never_taken_for_all_of_it
 image.import Permit root: image.import on image /images/debian at <1> [storage.use on storage /storage/default, image.read] -> allow by LocalAdmin
 
 # limits::a_change_can_ask_for_the_version_that_was_read
@@ -3823,8 +3844,32 @@ vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
 vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
 vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
 
+# streams::a_console_carries_both_directions_at_once_until_the_guest_ends_it
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.console Permit alice with alice-laptop: vm.console on vm /vms/web in lab [] -> allow by acl alice
+vm.console Screen alice with alice-laptop: vm.console on vm /vms/web in lab [] -> allow
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+
 # streams::a_revoked_device_loses_what_it_has_open
 key.revoke Permit root: key.manage on key /access alice-laptop [] -> allow by LocalAdmin
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.console Permit alice with alice-laptop: vm.console on vm /vms/web in lab [] -> allow by acl alice
+vm.console Screen alice with alice-laptop: vm.console on vm /vms/web in lab [] -> allow
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+
+# streams::a_stream_does_not_outlive_its_client
 placement.plan Permit within vm.create root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
 vm.console Permit alice with alice-laptop: vm.console on vm /vms/web in lab [] -> allow by acl alice
 vm.console Screen alice with alice-laptop: vm.console on vm /vms/web in lab [] -> allow

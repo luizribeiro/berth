@@ -4,6 +4,7 @@
 
 mod backups;
 mod credentials;
+mod events;
 mod fakes;
 mod guests;
 mod images;

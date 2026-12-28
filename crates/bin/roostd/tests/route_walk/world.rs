@@ -46,7 +46,7 @@ use tokio::sync::watch;
 
 use super::{
     Api,
-    fakes::{BackedUp, Echo, Managers, Meanwhile, OneGuest, Rival, SomeBackups},
+    fakes::{BackedUp, Echo, Managers, Meanwhile, News, OneGuest, Rival, SomeBackups},
     new_api, services, worker_program,
 };
 
@@ -62,11 +62,17 @@ const LOST: u8 = 25;
 const KAY: u8 = 26;
 pub const NOBODY: u8 = 99;
 
+/// Longer than anything in a test should take, also on a busy machine.
+pub const PATIENCE: Duration = Duration::from_secs(60);
+
 /// A backup of a VM in the project `lab`.
 pub const BACKUP: &str = "01900000-0000-7000-8000-000000000001";
 
 /// In the user data of every VM.
 pub const SECRET: &str = "password: secret";
+
+/// What a proof for an upload is about.
+pub const SIGNED_CONTENT: Sha256 = Sha256::new([0; 32]);
 
 /// The account of the converger. Nobody else in the tests has it.
 pub const CONVERGER: u32 = 4_000_000;
@@ -86,6 +92,7 @@ pub struct World {
     pub managers: Managers,
     pub rival: Rival,
     pub meanwhile: Meanwhile,
+    pub news: News,
     backed_up: BackedUp,
 }
 
@@ -328,12 +335,14 @@ impl World {
         let managers = Managers::default();
         let rival = Rival::default();
         let meanwhile = Meanwhile::default();
+        let news = News::default();
         services.vms = Arc::new(Echo {
             vms: services.vms,
             open: streams.clone(),
             managers: managers.clone(),
             rival: rival.clone(),
             meanwhile: meanwhile.clone(),
+            news: news.clone(),
         });
         services.fleet = fleet.clone();
         services.placement = Arc::new(TestPlacement(deps.clone()));
@@ -364,6 +373,7 @@ impl World {
             managers,
             rival,
             meanwhile,
+            news,
             backed_up,
         };
         world.populate();
@@ -592,7 +602,7 @@ impl World {
             path_and_query: request.uri().path_and_query().unwrap().to_string(),
             headers: headers_digest(&headers),
             body: if spec.body == PayloadKind::Bytes {
-                BodyDigest::Streamed(Sha256::new([0; 32]))
+                BodyDigest::Streamed(SIGNED_CONTENT)
             } else if body.is_empty() {
                 BodyDigest::Empty
             } else {
