@@ -14,7 +14,6 @@ endpoint = ["dep:roost-translate", "dep:roost-vmm-proto"]
 [dependencies]
 roost-caps.workspace = true
 roost-lower.workspace = true
-roost-privd-proto.workspace = true
 roost-spec.workspace = true
 roost-translate = { workspace = true, optional = true }
 roost-types.workspace = true

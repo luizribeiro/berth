@@ -50,7 +50,6 @@ roost-darwin-runtime.workspace = true
 [dev-dependencies]
 async-trait.workspace = true
 roost-forms.workspace = true
-roost-spec.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]

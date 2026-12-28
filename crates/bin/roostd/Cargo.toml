@@ -35,7 +35,6 @@ futures-util.workspace = true
 http.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
-hyper-util = { workspace = true, features = ["server"] }
 iroh.workspace = true
 rand.workspace = true
 rustix = { workspace = true, features = ["process", "system"] }
@@ -55,7 +54,6 @@ tokio = { workspace = true, features = [
   "sync",
   "time",
 ] }
-tokio-tungstenite.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -71,7 +69,6 @@ failpoints = ["roost-service/failpoints", "dep:roost-archive"]
 [dev-dependencies]
 roost-access = { workspace = true, features = ["testing"] }
 roost-age.workspace = true
-roost-client.workspace = true
 roost-forms.workspace = true
 roost-sandbox.workspace = true
 roost-service = { workspace = true, features = ["testing"] }

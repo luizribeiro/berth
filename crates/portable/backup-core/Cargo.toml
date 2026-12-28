@@ -12,7 +12,6 @@ roost-auth.workspace = true
 roost-caps.workspace = true
 roost-spec.workspace = true
 roost-types = { workspace = true, features = ["schema"] }
-data-encoding.workspace = true
 p256.workspace = true
 postcard.workspace = true
 schemars.workspace = true

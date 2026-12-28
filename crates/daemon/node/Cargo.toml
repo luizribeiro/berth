@@ -41,7 +41,6 @@ roost-spec.workspace = true
 roost-vmm-proto.workspace = true
 bytes.workspace = true
 rand.workspace = true
-rustix = { workspace = true, features = ["net"] }
 
 [dev-dependencies]
 roost-access.workspace = true
@@ -57,8 +56,6 @@ roost-spec = { workspace = true, features = ["testing"] }
 roost-store = { workspace = true, features = ["testing"] }
 roost-transport.workspace = true
 roost-transport-iroh.workspace = true
-rustix = { workspace = true, features = ["process"] }
-serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = [
   "macros",

@@ -59,7 +59,6 @@ roost-workload = { path = "crates/daemon/workload" }
 
 age = { version = "0.13.0", default-features = false }
 anyhow = "1.0.105"
-assert_cmd = "2.2.2"
 async-trait = "0.1.92"
 blake3 = { version = "1.8.9", default-features = false }
 bytes = "1.12.2"
@@ -89,7 +88,6 @@ iroh-relay = { version = "=1.7.0", default-features = false, features = [
   "tls-ring-ml-kem",
 ] }
 jiff = { version = "1.1.1", default-features = false, features = ["std"] }
-jsonschema = { version = "0.67.0", default-features = false }
 libc = "0.2.192"
 libtest-mimic = "0.8.2"
 miniz_oxide = "0.9.1"

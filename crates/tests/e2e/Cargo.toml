@@ -34,7 +34,6 @@ tokio = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
-assert_cmd.workspace = true
 roost-transport.workspace = true
 roost-transport-iroh.workspace = true
 futures-util.workspace = true

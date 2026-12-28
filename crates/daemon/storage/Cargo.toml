@@ -51,7 +51,6 @@ roost-host.workspace = true
 roost-hostfx.workspace = true
 roost-store = { workspace = true, features = ["testing"] }
 insta.workspace = true
-proptest.workspace = true
 rcgen.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
 tokio-rustls.workspace = true
