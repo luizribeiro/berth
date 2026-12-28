@@ -17,7 +17,7 @@ use roost_api::{
     ProblemCode, ProjectQuery, Vm, VmPath, Volume, ops,
 };
 use roost_client::{Client, ClientError, Upload};
-use roost_e2e::{Instance, InstanceOptions, bin, fixture};
+use roost_e2e::{Instance, InstanceOptions, Target, bin, fixture};
 use roost_types::{ImageFormat, Labels, Name, Sha256, VmId, VmRef};
 use serde_json::json;
 use tokio::time::sleep;
@@ -109,9 +109,9 @@ fn the_inspector_refuses_hostile_headers() {
     }
 }
 
-async fn start(fake: bool) -> (Instance, Client) {
+async fn start(target: Target) -> (Instance, Client) {
     let options = InstanceOptions {
-        fake,
+        target,
         ..InstanceOptions::default()
     };
     let node = Instance::start(options).await.unwrap();
@@ -174,7 +174,7 @@ async fn nothing_is_left(node: &Instance, client: &Client) {
 #[tokio::test]
 #[ignore = "e2e"]
 async fn an_image_with_the_wrong_digest_is_refused() {
-    let (node, client) = start(true).await;
+    let (node, client) = start(Target::Fake).await;
     let content = qcow2(0);
     let upload = Upload::new(Cursor::new(content.clone())).await.unwrap();
     let query = query(Sha256::of(b"something else"));
@@ -207,7 +207,7 @@ async fn until_staged(staging: &Path, wanted: bool) {
 #[tokio::test]
 #[ignore = "e2e"]
 async fn an_upload_that_breaks_off_leaves_nothing() {
-    let (node, client) = start(true).await;
+    let (node, client) = start(Target::Fake).await;
     let content = qcow2(0);
     let head = format!(
         "POST /v1/images/debian/content?sha256={}&format=qcow2 HTTP/1.1\r\n\
@@ -233,7 +233,7 @@ async fn an_upload_that_breaks_off_leaves_nothing() {
 #[tokio::test]
 #[ignore = "e2e"]
 async fn hostile_images_are_refused() {
-    let (node, client) = start(true).await;
+    let (node, client) = start(Target::Fake).await;
     for (what, image) in hostile() {
         let problem = refused(
             import(&client, "hostile", &image).await,
@@ -253,7 +253,7 @@ async fn a_sparse_raw_image_round_trips_through_qcow2() {
     put(&mut raw, CLUSTER - 3, b"boundary");
     raw[4 * CLUSTER + 500..].copy_from_slice(b"end of image");
 
-    let (_node, client) = start(true).await;
+    let (_node, client) = start(Target::Fake).await;
     let upload = Upload::new(Cursor::new(raw.clone())).await.unwrap();
     let query = ImportQuery {
         format: Some(ImageFormat::Raw),
@@ -371,7 +371,7 @@ fn disk() -> serde_json::Value {
 #[tokio::test]
 #[ignore = "e2e"]
 async fn a_name_that_moved_after_the_plan_is_not_used() {
-    let (_node, client) = start(true).await;
+    let (_node, client) = start(Target::Fake).await;
     let (old, new) = (qcow2(1), qcow2(2));
     import(&client, "debian", &old).await.unwrap();
     let planned = plan(&client, &disk()).await;
@@ -391,7 +391,7 @@ async fn a_name_that_moved_after_the_plan_is_not_used() {
 #[tokio::test]
 #[ignore = "e2e"]
 async fn an_image_stays_while_a_vm_uses_it() {
-    let (node, client) = start(true).await;
+    let (node, client) = start(Target::Fake).await;
     import(&client, "debian", &qcow2(0)).await.unwrap();
     let planned = plan(&client, &disk()).await;
     let vm = run(&client, create("web", disk(), &planned)).await.unwrap();
@@ -407,7 +407,7 @@ async fn an_image_stays_while_a_vm_uses_it() {
 #[tokio::test]
 #[ignore = "e2e"]
 async fn disks_can_outlive_their_vm() {
-    let (_node, client) = start(true).await;
+    let (_node, client) = start(Target::Fake).await;
     import(&client, "debian", &qcow2(0)).await.unwrap();
     let mut spec = disk();
     spec["disks"]["data"] = json!({ "source": "blank", "size": 1 });
@@ -459,7 +459,7 @@ const ISO_ID: std::ops::Range<usize> = 0x8001..0x8006;
 #[tokio::test]
 #[ignore = "e2e"]
 async fn other_programs_can_read_the_seed() {
-    let (node, client) = start(true).await;
+    let (node, client) = start(Target::Fake).await;
     let spec = json!({
         "memory": { "mib": 512 },
         "disks": { "data": { "source": "blank", "size": 1, "bootOrder": 1 } },
@@ -515,7 +515,7 @@ async fn log_in(
     user: &str,
     commands: &[&str],
 ) -> Vec<String> {
-    let (_node, client) = start(false).await;
+    let (_node, client) = start(Target::Qemu).await;
     let keys = tempfile::tempdir().unwrap();
     let key = keys.path().join("id");
     let made = Command::new("ssh-keygen")

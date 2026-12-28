@@ -14,13 +14,13 @@ use std::{
     process::Output,
 };
 
-use roost_e2e::{Instance, InstanceOptions, bin};
+use roost_e2e::{Instance, InstanceOptions, Target, bin};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 async fn node() -> Instance {
     let options = InstanceOptions {
-        fake: true,
+        target: Target::Fake,
         node_name: Some("attic".into()),
         ..InstanceOptions::default()
     };

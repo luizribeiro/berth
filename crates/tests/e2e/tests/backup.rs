@@ -15,7 +15,7 @@ use std::{
 
 use rand::Rng as _;
 use roost_api::{Backup, List, OpState, Operation, Vm, Volume};
-use roost_e2e::{Instance, InstanceOptions, fixture};
+use roost_e2e::{Instance, Target, fixture};
 use roost_spec::VmPhase;
 use serde_json::json;
 use tokio::{
@@ -31,16 +31,6 @@ const MIB: usize = 1 << 20;
 const CONTENT: usize = 6 * MIB;
 /// The tests keep the backups on the disk that the VMs are on, which roost wants to hear.
 const BACK_UP: [&str; 5] = ["vm", "backup", "web", "--stop", "--same-disk"];
-
-async fn start(fake: bool, name: &str) -> Instance {
-    let options = InstanceOptions {
-        fake,
-        listen: true,
-        node_name: Some(name.into()),
-        ..InstanceOptions::default()
-    };
-    Instance::start(options).await.unwrap()
-}
 
 /// The directory goes with the first instance that keeps its backups there.
 fn store_of(node: &Instance) -> PathBuf {
@@ -206,7 +196,7 @@ async fn leaves_nothing(node: Instance) {
 #[tokio::test]
 #[ignore = "e2e"]
 async fn a_disk_comes_back_with_roost_and_without_it() {
-    let mut node = start(true, "attic").await;
+    let mut node = Target::Fake.node("attic").await.unwrap();
     let store = store_of(&node);
     keep_backups_in(&mut node, &store).await;
     let content = make_web(&node).await;
@@ -260,7 +250,7 @@ fn files_below(directory: &Path, found: &mut Vec<PathBuf>) {
 #[tokio::test]
 #[ignore = "e2e"]
 async fn a_backup_and_its_vm_survive_roostd_at_every_step() {
-    let mut node = start(true, "attic").await;
+    let mut node = Target::Fake.node("attic").await.unwrap();
     let store = store_of(&node);
     keep_backups_in(&mut node, &store).await;
     make_web(&node).await;
@@ -278,7 +268,7 @@ async fn a_backup_and_its_vm_survive_roostd_at_every_step() {
 #[tokio::test]
 #[ignore = "e2e"]
 async fn a_restore_happens_as_a_whole_or_not_at_all() {
-    let mut node = start(true, "attic").await;
+    let mut node = Target::Fake.node("attic").await.unwrap();
     let store = store_of(&node);
     keep_backups_in(&mut node, &store).await;
     make_web(&node).await;
@@ -317,7 +307,10 @@ async fn a_restore_happens_as_a_whole_or_not_at_all() {
 #[tokio::test]
 #[ignore = "e2e"]
 async fn a_vm_comes_back_on_another_node_when_its_own_is_gone() {
-    let (mut home, mut attic) = (start(true, "home").await, start(true, "attic").await);
+    let (mut home, mut attic) = (
+        Target::Fake.node("home").await.unwrap(),
+        Target::Fake.node("attic").await.unwrap(),
+    );
     let store = store_of(&home);
     home.add_node(&attic).await.unwrap();
     keep_backups_in(&mut attic, &store).await;
@@ -366,7 +359,7 @@ async fn inside(node: &Instance, vm: &str, script: &str) -> String {
 #[tokio::test]
 #[ignore = "e2e"]
 async fn guest_comes_back_as_it_was() {
-    let mut node = start(false, "attic").await;
+    let mut node = Target::Qemu.node("attic").await.unwrap();
     let store = store_of(&node);
     keep_backups_in(&mut node, &store).await;
     let sheet = make_key(&node).await;

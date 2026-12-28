@@ -16,7 +16,7 @@ use std::{
 use futures_util::future::BoxFuture;
 use roost_api::{NoBody, NoPath, NoQuery, Vm, ops::WHOAMI_GET};
 use roost_client::{Client, ConnectOptions, ContextStore, RequestSigner};
-use roost_e2e::{ClientEnv, Instance, InstanceOptions, bin, fixture, run};
+use roost_e2e::{ClientEnv, Instance, InstanceOptions, Target, bin, fixture, run};
 use roost_fleet_core::NodeAddr;
 use roost_spec::VmPhase;
 use roost_transport::{BoxIo, Connection, DialError, Dialer, PathInfo, PeerIdentity};
@@ -88,10 +88,9 @@ fn success(args: &[&str], output: Output) -> String {
 }
 
 /// The home node, which also runs the relay, and a device of its administrator.
-async fn home(fake: bool) -> (Instance, Laptop) {
+async fn home(target: Target) -> (Instance, Laptop) {
     let options = InstanceOptions {
-        fake_arm64: false,
-        fake,
+        target,
         listen: true,
         relay: true,
         node_name: Some("home".into()),
@@ -104,8 +103,7 @@ async fn home(fake: bool) -> (Instance, Laptop) {
 /// A second node of the fleet.
 async fn attic(home: &Instance) -> Instance {
     let options = InstanceOptions {
-        fake_arm64: false,
-        fake: true,
+        target: Target::Fake,
         listen: true,
         relay: false,
         node_name: Some("attic".into()),
@@ -118,7 +116,7 @@ async fn attic(home: &Instance) -> Instance {
 #[tokio::test]
 #[ignore = "e2e"]
 async fn a_laptop_runs_a_vm_through_the_relay() {
-    let (_home, admin) = home(false).await;
+    let (_home, admin) = home(Target::Qemu).await;
     let laptop = admin.invite("travel-laptop").await;
     let who = laptop.ok(&["whoami"]).await;
     assert!(who.contains("alice"), "{who}");
@@ -166,8 +164,7 @@ async fn a_laptop_runs_a_vm_through_the_relay() {
 #[ignore = "e2e"]
 async fn a_node_alone_is_reached_through_its_relay() {
     let options = InstanceOptions {
-        fake_arm64: false,
-        fake: true,
+        target: Target::Fake,
         listen: false,
         relay: true,
         node_name: Some("home".into()),
@@ -233,7 +230,7 @@ async fn ssh(laptop: &Laptop, key: &Path, vm: &str) {
 #[tokio::test]
 #[ignore = "e2e"]
 async fn a_lost_device_is_refused_by_every_node() {
-    let (home, admin) = home(true).await;
+    let (home, admin) = home(Target::Fake).await;
     let _attic = attic(&home).await;
     let phone = admin.invite("phone").await;
     let nodes = ["home", "attic"];
@@ -261,8 +258,7 @@ async fn a_lost_device_is_refused_by_every_node() {
 #[ignore = "e2e"]
 async fn every_node_hears_who_decides_for_the_fleet() {
     let options = |called: &str| InstanceOptions {
-        fake_arm64: false,
-        fake: true,
+        target: Target::Fake,
         listen: true,
         relay: false,
         node_name: Some(called.into()),
@@ -305,7 +301,7 @@ async fn every_node_hears_who_decides_for_the_fleet() {
 #[tokio::test]
 #[ignore = "e2e"]
 async fn a_request_for_one_node_is_worth_nothing_at_another() {
-    let (home, admin) = home(true).await;
+    let (home, admin) = home(Target::Fake).await;
     let _attic = attic(&home).await;
 
     // The admin's own keys, in a client whose streams this test can read.
@@ -453,7 +449,7 @@ impl AsyncWrite for Tapped<BoxIo> {
 #[tokio::test]
 #[ignore = "e2e"]
 async fn a_wrong_clock_is_named_and_not_guessed_at() {
-    let (_home, admin) = home(true).await;
+    let (_home, admin) = home(Target::Fake).await;
     for offset in ["-300000", "300000"] {
         let output = admin
             .command(&["vm", "list"])

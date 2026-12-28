@@ -5,7 +5,7 @@
 mod common;
 
 use roost_api::Vm;
-use roost_e2e::fixture;
+use roost_e2e::{Target, fixture};
 use serde_json::json;
 
 use common::{fails, leaves_nothing, ok, read, spec_file, start};
@@ -40,9 +40,9 @@ async fn shown(node: &roost_e2e::Instance) -> String {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows cpu.nested-off on kvm-x86_64; shows cpu.nested on kvm-x86_64 when conditional; refuses cpu.nested on kvm-x86_64 when conditional"]
 async fn guest_debian_runs_vms_only_if_somebody_said_so() {
-    let node = start(false).await;
+    let node = start(Target::Qemu).await;
     let image = fixture("debian-cloud-image");
     let image = image.to_str().unwrap();
     ok(

@@ -27,23 +27,24 @@ impl ClientEnv {
 
     /// Runs the CLI with this home and none of the caller's environment.
     pub async fn roost(&self, args: &[&str]) -> anyhow::Result<Output> {
-        Ok(roost(self.home(), &[], args, None).await?)
+        Ok(roost(command(self.home()), args, None).await?)
     }
 }
 
-/// Runs the CLI with an environment of its own, so nothing of the developer's gets into a test.
+/// Keep the developer's configuration out of every test, including interactive commands.
+pub(crate) fn command(home: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(bin("roost"));
+    command.env_clear().env("HOME", home);
+    command
+}
+
 pub(crate) async fn roost(
-    home: &Path,
-    env: &[(&str, &std::ffi::OsStr)],
+    command: std::process::Command,
     args: &[&str],
     answer: Option<&str>,
 ) -> std::io::Result<Output> {
-    let mut command = Command::new(bin("roost"));
-    command
-        .env_clear()
-        .env("HOME", home)
-        .envs(env.iter().copied())
-        .kill_on_drop(true);
+    let mut command = Command::from(command);
+    command.kill_on_drop(true);
     match answer {
         Some(answer) => run_with(command, args, answer).await,
         None => run(command, args).await,

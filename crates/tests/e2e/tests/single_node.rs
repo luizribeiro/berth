@@ -19,7 +19,7 @@ use roost_api::{
     PatchVm, PowerQuery, ProblemCode, PutQuery, Vm, VmCreated, VmPath, ops,
 };
 use roost_client::ClientError;
-use roost_e2e::{Instance, fixture};
+use roost_e2e::{Instance, Target, fixture};
 use roost_spec::VmPhase;
 use roost_types::{Labels, Name, UnixMillis, VmId, VmRef};
 use serde_json::{Value, json};
@@ -287,7 +287,7 @@ async fn boot(node: &Instance, image: &str, extra: Value) -> VmId {
 }
 
 async fn boots_stops_and_outlives_roostd(image: &str, extra: Value) {
-    let mut node = start(false).await;
+    let mut node = start(Target::Qemu).await;
     let vm = boot(&node, image, extra).await;
     node.wait_console(&vm, "login:").await.unwrap();
     let boot_id = node.boot_id(&vm).await.unwrap();
@@ -322,7 +322,7 @@ async fn guest_with_an_agent_boots_stops_and_outlives_roostd() {
 #[tokio::test]
 #[ignore = "e2e"]
 async fn guest_with_an_agent_lets_the_keys_of_its_spec_in() {
-    let node = start(false).await;
+    let node = start(Target::Qemu).await;
     let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIRoostTestKeyThatNobodyHasTheOtherHalfOf";
     let extra = json!({ "cloudInit": { "sshAuthorizedKeys": [key] } });
     let vm = boot(&node, "guest-image", extra).await;
@@ -350,7 +350,7 @@ async fn guest_with_an_agent_lets_the_keys_of_its_spec_in() {
 #[tokio::test]
 #[ignore = "e2e"]
 async fn guest_copy_has_a_name_of_its_own() {
-    let node = start(false).await;
+    let node = start(Target::Qemu).await;
     let file = fixture("debian-cloud-image");
     let import = ["image", "import", "debian", file.to_str().unwrap()];
     ok(&node, &[&import[..], &["--format", "qcow2"]].concat()).await;
@@ -376,7 +376,7 @@ async fn guest_copy_has_a_name_of_its_own() {
 #[tokio::test]
 #[ignore = "e2e"]
 async fn guest_that_ignores_the_power_button_is_stopped_in_time() {
-    let node = start(false).await;
+    let node = start(Target::Qemu).await;
     let user_data = "#cloud-config\nruncmd:\n\
          - mkdir -p /etc/systemd/logind.conf.d\n\
          - printf '[Login]\\nHandlePowerKey=ignore\\n' > /etc/systemd/logind.conf.d/key.conf\n\
@@ -430,7 +430,7 @@ fn loopback_services() -> (u16, Vec<TcpListener>, Vec<UdpSocket>) {
 #[ignore = "e2e"]
 async fn guest_cannot_reach_the_loopback_of_its_host() {
     let (port, connections, datagrams) = loopback_services();
-    let node = start(false).await;
+    let node = start(Target::Qemu).await;
     let script = include_str!("guest/loopback.py").replace("PORT", &port.to_string());
     let extra = json!({ "cloudInit": { "hostname": "web", "userData": script } });
     let vm = boot(&node, "debian-cloud-image", extra).await;

@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use roost_api::{AuditRecord, List, MoveReply, PeerKind, Vm};
 use roost_auth::Principal;
-use roost_e2e::{Instance, InstanceOptions, fixture};
+use roost_client::ContextStore;
+use roost_e2e::{Instance, Lab, Target, fixture};
 use roost_spec::VmPhase;
 use serde_json::json;
 use tokio::time::{Instant, sleep};
@@ -18,22 +19,10 @@ use common::{fails, inside, ok, read, settled, spec_file};
 const MOVE: [&str; 5] = ["vm", "move", "web", "--to", "attic"];
 const CHECK: [&str; 6] = ["vm", "move", "web", "--to", "attic", "--dry-run"];
 
-async fn start(fake: bool, name: &str) -> Instance {
-    Instance::start(InstanceOptions {
-        listen: true,
-        fake,
-        node_name: Some(name.to_owned()),
-        ..InstanceOptions::default()
-    })
-    .await
-    .unwrap()
-}
-
-async fn fleet(fake: bool) -> (Instance, Instance, Vm) {
-    let home = start(fake, "home").await;
-    let attic = start(fake, "attic").await;
-    // The first placement must be deterministic without pinning the VM to its first node.
-    let vm = if fake {
+async fn fleet(target: Target) -> (Instance, Instance, Vm) {
+    let home = target.node("home").await.unwrap();
+    let attic = target.node("attic").await.unwrap();
+    let vm: Vm = if target.is_fake() {
         let spec = json!({
             "memory": { "mib": 256 },
             "disks": { "data": { "source": "blank", "size": 1 } },
@@ -66,7 +55,9 @@ async fn fleet(fake: bool) -> (Instance, Instance, Vm) {
         ];
         read(&home, &create).await
     };
-    home.add_node(&attic).await.unwrap();
+    let lab = Lab::pair(&home, &attic).await.unwrap();
+    let handle = lab.vm(vm.metadata.id.parse().unwrap());
+    assert_eq!(handle.show().await.unwrap().status.node, vm.status.node);
     (home, attic, vm)
 }
 
@@ -90,21 +81,10 @@ async fn back(home: &Instance, original: &Vm) {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.move vm.move.preflight vm.compatibility on fake-arm64>fake-arm64; refuses vm.move on fake-arm64>fake-arm64"]
 async fn portable_moves_check_the_signed_transition_and_return_the_same_vm() {
-    let arm = async |name: &str| {
-        Instance::start(InstanceOptions {
-            fake: true,
-            fake_arm64: true,
-            listen: true,
-            node_name: Some(name.to_owned()),
-            ..InstanceOptions::default()
-        })
-        .await
-        .unwrap()
-    };
-    let home = arm("home").await;
-    let attic = arm("attic").await;
+    let home = Target::FakeArm64.node("home").await.unwrap();
+    let attic = Target::FakeArm64.node("attic").await.unwrap();
     let image = home.state_dir().join("portable.raw");
     std::fs::write(&image, [0x75; 4096]).unwrap();
     ok(
@@ -165,9 +145,9 @@ async fn portable_moves_check_the_signed_transition_and_return_the_same_vm() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.move vm.move.preflight on fake-x86_64>fake-x86_64; refuses vm.move.preflight on fake-x86_64>fake-x86_64"]
 async fn a_stopped_vm_can_move_twice_and_return_without_a_second_copy() {
-    let (home, attic, web) = fleet(true).await;
+    let (home, attic, web) = fleet(Target::Fake).await;
     let blocked = home
         .roost(&[&["-o", "json"][..], &CHECK].concat())
         .await
@@ -203,6 +183,26 @@ async fn a_stopped_vm_can_move_twice_and_return_without_a_second_copy() {
     ok(&home, &["vm", "stop", "web", "--force"]).await;
     back(&home, &web).await;
     ok(&home, &["vm", "delete", "web"]).await;
+}
+
+#[tokio::test]
+#[ignore = "e2e; shows vm.move vm.move.preflight on fake-x86_64>fake-x86_64"]
+async fn a_saved_context_moves_only_the_selected_stopped_vm() -> anyhow::Result<()> {
+    let (home, _attic, web) = fleet(Target::Fake).await;
+    let laptop = home.invite_client("alice", "admin").await?;
+    let store = ContextStore::new(laptop.home().join(".config/roost"));
+    let lab = Lab::context(&store, store.current()?.unwrap()).await?;
+    let from = lab.node("home").await?.status.id;
+    let to = lab.node("attic").await?.status.id;
+    let vm = lab.vm(web.metadata.id.parse()?);
+    assert!(vm.preflight(from, to).await.is_err());
+    ok(&home, &["vm", "stop", "web", "--force"]).await;
+    assert!(vm.preflight(from, from).await.is_err());
+    assert!(vm.preflight(to, from).await.is_err());
+    vm.stopped_round_trip(from, to).await?;
+    at(&home, &web, "home").await;
+    ok(&home, &["vm", "delete", "web"]).await;
+    Ok(())
 }
 
 async fn crash(node: &mut Instance, point: &str) {
@@ -248,7 +248,7 @@ async fn resume(home: &Instance, to: &str, cancel: bool) {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.move vm.move.preflight on fake-x86_64>fake-x86_64"]
 async fn a_move_survives_either_daemon_and_can_only_be_cancelled_before_surrender() {
     for (point, source, cancel) in [
         ("after_block", true, true),
@@ -258,7 +258,7 @@ async fn a_move_survives_either_daemon_and_can_only_be_cancelled_before_surrende
         ("after_surrender", true, false),
         ("after_activate", false, false),
     ] {
-        let (mut home, mut attic, web) = fleet(true).await;
+        let (mut home, mut attic, web) = fleet(Target::Fake).await;
         ok(&home, &["vm", "stop", "web", "--force"]).await;
         let plan: MoveReply = read(&home, &CHECK).await;
         crash(if source { &mut home } else { &mut attic }, point).await;
@@ -298,9 +298,9 @@ async fn a_move_survives_either_daemon_and_can_only_be_cancelled_before_surrende
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.move on kvm-x86_64>kvm-x86_64"]
 async fn guest_debian_keeps_its_data_and_identity_on_both_trips() {
-    let (home, mut attic, web) = fleet(false).await;
+    let (home, mut attic, web) = fleet(Target::Qemu).await;
     // A new set of UEFI variables could boot the same disk and report the same UUID.
     let variable = "/sys/firmware/efi/efivars/RoostMoveTest-a109e13a-7c7c-42ac-b128-c488179a9eb4";
     let write = format!(
@@ -353,9 +353,9 @@ async fn wait_for_block(home: &Instance) {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.move on fake-x86_64>fake-x86_64"]
 async fn cancellation_stops_an_active_transfer_before_releasing_the_source() {
-    let (mut home, _attic, web) = fleet(true).await;
+    let (mut home, _attic, web) = fleet(Target::Fake).await;
     pause_at_block(&mut home).await;
     let cancel = async {
         wait_for_block(&home).await;
@@ -372,9 +372,9 @@ async fn cancellation_stops_an_active_transfer_before_releasing_the_source() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.move vm.move.preflight on kvm-x86_64>kvm-x86_64"]
 async fn guest_laptop_moves_a_vm_and_finds_it_on_its_new_node() {
-    let (home, _attic, web) = fleet(false).await;
+    let (home, _attic, web) = fleet(Target::Qemu).await;
     let laptop = home.invite_client("alice", "admin").await.unwrap();
     let marker = "cat /etc/machine-id";
     let identity = inside(&home, "web", marker).await;
@@ -390,9 +390,9 @@ async fn guest_laptop_moves_a_vm_and_finds_it_on_its_new_node() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows audit.list vm.move.preflight on fake-x86_64>fake-x86_64"]
 async fn both_nodes_audit_the_same_authorized_move_request() {
-    let (home, attic, web) = fleet(true).await;
+    let (home, attic, web) = fleet(Target::Fake).await;
     ok(&home, &["vm", "stop", "web", "--force"]).await;
     let laptop = home.invite_client("alice", "admin").await.unwrap();
     let args = [&["-o", "json", "--via", "home"][..], &CHECK].concat();
@@ -421,9 +421,9 @@ async fn both_nodes_audit_the_same_authorized_move_request() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; refuses vm.move on fake-x86_64>fake-x86_64"]
 async fn revoking_move_rights_interrupts_a_blocked_copy_before_surrender() {
-    let (mut home, _attic, web) = fleet(true).await;
+    let (mut home, _attic, web) = fleet(Target::Fake).await;
     pause_at_block(&mut home).await;
     let laptop = home.invite_client("alice", "admin").await.unwrap();
     let revoke = async {

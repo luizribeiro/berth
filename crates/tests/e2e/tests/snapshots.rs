@@ -6,13 +6,13 @@ mod common;
 
 use common::{inside, leaves_nothing, ok, read, settled, start};
 use roost_api::Vm;
-use roost_e2e::{Snapshot, fixture};
+use roost_e2e::{Snapshot, Target, fixture};
 use roost_spec::VmPhase;
 
 #[tokio::test]
 #[ignore = "e2e; shows vm.snapshot.create vm.snapshot.list vm.snapshot.restore vm.snapshot.delete storage.snapshot on kvm-x86_64"]
 async fn guest_debian_can_restore_the_same_snapshot_twice() {
-    let mut node = start(false).await;
+    let mut node = start(Target::Qemu).await;
     let file = fixture("debian-cloud-image");
     let import = [
         "image",

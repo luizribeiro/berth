@@ -13,7 +13,7 @@ use std::{
 };
 
 use roost_api::Vm;
-use roost_e2e::{Instance, fixture};
+use roost_e2e::{Instance, Target, fixture};
 use serde_json::json;
 
 use common::{leaves_nothing, ok, read, spec_file, start};
@@ -62,7 +62,7 @@ async fn shown(node: &Instance) -> String {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows net.reach-lan net.forward vm.set vm.show vm.restart on kvm-x86_64"]
 async fn guest_reaches_its_host_only_if_somebody_said_so() {
     let own = own_addresses();
     assert!(!own.is_empty(), "this machine has no network");
@@ -81,7 +81,7 @@ async fn guest_reaches_its_host_only_if_somebody_said_so() {
         format!("roost-test: names=True services=[{reached}] quick=True.")
     };
 
-    let node = start(false).await;
+    let node = start(Target::Qemu).await;
     let image = fixture("debian-cloud-image");
     let image = image.to_str().unwrap();
     let import = ["image", "import", "debian", image, "--format", "qcow2"];

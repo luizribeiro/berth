@@ -24,7 +24,7 @@ use roost_auth::{
 use roost_client::{
     Client, ClientError, ConnectOptions, Context, KeyKind, KeyRef, Upload, save_key,
 };
-use roost_e2e::{Instance, InstanceOptions, fixture};
+use roost_e2e::{Instance, InstanceOptions, Target, fixture};
 use roost_fleet_core::{
     InviteGrant, InviteKind, InviteToken, NodeAddr, Origin, Removed, Roster, RosterOp, SecretBytes,
     Tombstone,
@@ -105,7 +105,7 @@ fn called(at: usize) -> String {
 
 async fn start(at: usize, config: &str) -> Instance {
     let options = InstanceOptions {
-        fake: true,
+        target: Target::Fake,
         listen: true,
         node_name: Some(called(at)),
         ..InstanceOptions::default()

@@ -16,7 +16,7 @@ use roost_api::{
 };
 use roost_auth::{Principal, Privilege, TokenRole, TokenSpec};
 use roost_client::{Client, ClientError, StreamError, Upload};
-use roost_e2e::{Instance, InstanceOptions, Member};
+use roost_e2e::{Instance, InstanceOptions, Member, Target};
 use roost_transport::DialError;
 use roost_types::{ImageFormat, Name, NodeId, OperationId, VmId, VmRef};
 use serde_json::{Value, json};
@@ -32,7 +32,7 @@ async fn a_taken_udp_port_is_replaced_in_the_roster() -> anyhow::Result<()> {
     let taken = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
     let taken_addr = taken.local_addr()?;
     let options = InstanceOptions {
-        fake: true,
+        target: Target::Fake,
         listen: true,
         ..Default::default()
     };
@@ -73,7 +73,7 @@ impl Fleet {
     async fn new() -> Self {
         let node = async |name: &str| {
             let options = InstanceOptions {
-                fake: true,
+                target: Target::Fake,
                 listen: true,
                 node_name: Some(name.into()),
                 ..InstanceOptions::default()
@@ -633,7 +633,7 @@ async fn a_change_counts_on_every_node_and_for_what_is_open() {
 #[ignore = "e2e"]
 async fn a_restart_forgets_no_refusal() {
     let options = InstanceOptions {
-        fake: true,
+        target: Target::Fake,
         ..InstanceOptions::default()
     };
     let mut node = Instance::start(options).await.unwrap();

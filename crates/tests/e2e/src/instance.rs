@@ -1,5 +1,5 @@
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     fs::{self, DirBuilder, File},
     io,
     net::{Ipv4Addr, TcpListener, UdpSocket},
@@ -31,12 +31,34 @@ pub(crate) const PATIENCE: Duration = Duration::from_secs(60);
 
 const LISTEN_ATTEMPTS: usize = 3;
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Target {
+    #[default]
+    Qemu,
+    Fake,
+    /// The portable profile needs an ARM guest even when CI only has x86 runners.
+    FakeArm64,
+}
+
+impl Target {
+    pub fn is_fake(self) -> bool {
+        matches!(self, Self::Fake | Self::FakeArm64)
+    }
+
+    pub async fn node(self, name: &str) -> anyhow::Result<Instance> {
+        Instance::start(InstanceOptions {
+            target: self,
+            listen: true,
+            node_name: Some(name.to_owned()),
+            ..InstanceOptions::default()
+        })
+        .await
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct InstanceOptions {
-    /// Run no guests.
-    pub fake: bool,
-    /// The portable profile needs an ARM guest even when CI only has x86 runners.
-    pub fake_arm64: bool,
+    pub target: Target,
     /// Accept other nodes and clients on a free port of 127.0.0.1.
     pub listen: bool,
     /// Also run a relay on 127.0.0.1.
@@ -148,7 +170,7 @@ impl Instance {
         fs::write(state.join("node.toml"), text + config)?;
         // Fake units need no systemd, so they stay out of the user's own runtime directory. Socket
         // paths leave no room for another directory in here.
-        let runtime_home = if options.fake {
+        let runtime_home = if options.target.is_fake() {
             root.path().to_owned()
         } else {
             let own = std::env::var_os("XDG_RUNTIME_DIR");
@@ -206,14 +228,17 @@ impl Instance {
     }
 
     async fn run(&self, args: &[&str], answer: Option<&str>) -> anyhow::Result<Output> {
+        Ok(roost(self.roost_command(), args, answer).await?)
+    }
+
+    pub fn roost_command(&self) -> Command {
+        let mut command = crate::client_env::command(self.root.path());
         // `vm ssh` runs the ssh that it finds there.
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let env = [
-            ("ROOST_INSTANCE", OsStr::new(self.name.as_str())),
-            ("XDG_RUNTIME_DIR", self.runtime_home.as_os_str()),
-            ("PATH", path.as_os_str()),
-        ];
-        Ok(roost(self.root.path(), &env, args, answer).await?)
+        command
+            .env("ROOST_INSTANCE", self.name.as_str())
+            .env("XDG_RUNTIME_DIR", &self.runtime_home)
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default());
+        command
     }
 
     fn daemon(&mut self) -> anyhow::Result<&mut Child> {
@@ -288,8 +313,12 @@ impl Instance {
         let Rlimit { maximum, .. } = getrlimit(Resource::Core);
         let current = Some(0);
         setrlimit(Resource::Core, Rlimit { current, maximum })?;
-        let backend = if self.options.fake { "fake" } else { "qemu" };
-        let guests: Option<OsString> = (!self.options.fake).then(|| bundle().into());
+        let target = self.options.target;
+        let backend = match target {
+            Target::Fake | Target::FakeArm64 => "fake",
+            Target::Qemu => "qemu",
+        };
+        let guests: Option<OsString> = (!target.is_fake()).then(|| bundle().into());
         let daemon = Command::new(bin("roostd"))
             .args(["--instance", self.name.as_str(), "--backend", backend])
             .env_clear()
@@ -299,9 +328,7 @@ impl Instance {
             .env("NOTIFY_SOCKET", &notify_path)
             .envs(nix_directory().map(|directory| ("PATH", directory)))
             .env("ROOST_FAILPOINTS", &self.failpoints)
-            .envs(
-                (self.options.fake && self.options.fake_arm64).then_some(("ROOST_TEST_ARM64", "1")),
-            )
+            .envs((target == Target::FakeArm64).then_some(("ROOST_TEST_ARM64", "1")))
             .envs(guests.map(|bundle| ("ROOST_BUNDLE", bundle)))
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
@@ -371,7 +398,7 @@ impl Instance {
             );
             sleep(Duration::from_millis(20)).await;
         }
-        if self.options.fake {
+        if self.options.target.is_fake() {
             let log = File::options()
                 .create(true)
                 .append(true)
@@ -430,7 +457,7 @@ impl Instance {
                 }
             }
         }
-        if !self.options.fake {
+        if !self.options.target.is_fake() {
             let units = format!("{prefix}*");
             let list = ["list-units", "--all", "--plain", "--no-legend", &units];
             let output = Command::new("systemctl")
@@ -445,7 +472,7 @@ impl Instance {
 
     /// VMs do not end with roostd, so a test that fails leaves them running.
     fn remove_guests(&self) -> anyhow::Result<()> {
-        if self.options.fake {
+        if self.options.target.is_fake() {
             return Ok(());
         }
         let units = format!("roost-{}-*", self.name);

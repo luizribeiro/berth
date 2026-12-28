@@ -6,13 +6,15 @@ mod env;
 mod fleet;
 mod guests;
 mod instance;
+mod lab;
 mod snapshot;
 
 pub use client_env::{ClientEnv, run};
 pub use env::{bin, bundle, fixture};
 pub use fleet::Member;
 pub use guests::BOOT_ID;
-pub use instance::{Instance, InstanceOptions};
+pub use instance::{Instance, InstanceOptions, Target};
+pub use lab::{Lab, VmHandle};
 pub use snapshot::Snapshot;
 
 pub async fn check_guest_copy(

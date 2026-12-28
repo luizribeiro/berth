@@ -7,7 +7,7 @@ mod common;
 use std::{path::PathBuf, process::Command, time::Duration};
 
 use roost_api::{NoBody, NoPath, ProjectQuery, Vm, ops};
-use roost_e2e::{Instance, fixture};
+use roost_e2e::{Instance, Target, fixture};
 use roost_types::VmId;
 use serde_json::json;
 
@@ -107,9 +107,9 @@ async fn ratio(one: &Guest, other: &Guest) -> f64 {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows cpu.weight telemetry.list vm.set on kvm-x86_64"]
 async fn guest_debian_gets_more_of_a_busy_cpu_with_a_higher_weight() {
-    let node = start(false).await;
+    let node = start(Target::Qemu).await;
     let image = fixture("debian-cloud-image");
     let image = image.to_str().unwrap();
     let import = ["image", "import", "debian", image, "--format", "qcow2"];

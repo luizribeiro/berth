@@ -10,14 +10,14 @@ use std::{
 };
 
 use roost_api::{AgentState, Vm};
-use roost_e2e::{Instance, fixture};
+use roost_e2e::{Instance, Target, fixture};
 use roost_types::{Mac, VmId};
 use tokio::time::sleep;
 
 use common::{fails, leaves_nothing, ok, read, start};
 
 async fn with_image(image: &str) -> Instance {
-    let node = start(false).await;
+    let node = start(Target::Qemu).await;
     let file = fixture(&format!("{image}-cloud-image"));
     let file = file.to_str().unwrap();
     let import = ["image", "import", image, file, "--format", "qcow2"];
@@ -131,7 +131,7 @@ async fn show(node: &Instance, vm: &str) -> Vm {
 /// The settings of the network that cloud-init leaves in this image name the MAC address of the card,
 /// and it runs only once for each machine.
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows abi.mac vm.clone vm.delete volume.delete on kvm-x86_64"]
 async fn guest_debian_has_a_network_in_every_vm_with_its_disk() {
     let node = with_image("debian").await;
     let small = ["--memory", "1G", "--protected", "off"];
@@ -182,21 +182,21 @@ async fn has_network(node: &Instance, vm: &str) -> (Mac, String) {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows agent.install vm.exec vm.cp vm.ssh vm.restart guest-channel.vsock on kvm-x86_64; refuses vm.cp on kvm-x86_64"]
 async fn guest_debian_gets_the_agent() {
     gets_the_agent("debian", "user").await;
 }
 
 /// It has no systemd, and here nothing to download the agent from.
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows agent.install vm.exec vm.cp vm.ssh vm.restart guest-channel.vsock on kvm-x86_64; refuses vm.cp on kvm-x86_64"]
 async fn guest_alpine_gets_the_agent() {
     gets_the_agent("alpine", "none").await;
 }
 
 /// On Fedora the agent is installed long before cloud-init has written the files of the user data.
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows agent.install boot.cloud-init on kvm-x86_64; refuses vm.exec on kvm-x86_64"]
 async fn guest_fedora_runs_nothing_before_its_rules_are_there() {
     let node = with_image("fedora").await;
     let data = node.state_dir().join("rules.yaml");

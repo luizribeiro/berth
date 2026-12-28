@@ -17,6 +17,13 @@ test-threads = 2
 filter = "binary(guest_isolation) | binary(=macos)"
 test-group = "one-lab"
 
+# Both physical scenarios need the same VM stopped on its original node.
+[[profile.e2e.overrides]]
+filter = "binary(=physical)"
+test-group = "one-lab"
+# Two preflights and two transfers can each take an hour. Interrupting the return can leave the VM fenced.
+slow-timeout = { period = "300s", terminate-after = 60 }
+
 # Two offline Debian boots can each wait for networkd before the console proof.
 [[profile.e2e.overrides]]
 filter = "binary(=macos) & (test(=image_worker::vz_pulls_and_boots_pinned_debian) | test(=image_worker::hvf_imports_and_boots_pinned_debian))"

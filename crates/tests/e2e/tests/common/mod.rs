@@ -5,19 +5,19 @@
 use std::{process::Output, time::Duration};
 
 use roost_api::{AgentState, Grant, Vm};
-use roost_e2e::{Instance, InstanceOptions};
+use roost_e2e::{Instance, InstanceOptions, Target};
 use roost_spec::VmPhase;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::time::{Instant, sleep};
 
 pub async fn fake() -> Instance {
-    start(true).await
+    start(Target::Fake).await
 }
 
-pub async fn start(fake: bool) -> Instance {
+pub async fn start(target: Target) -> Instance {
     let options = InstanceOptions {
-        fake,
+        target,
         node_name: Some("attic".into()),
         ..InstanceOptions::default()
     };
@@ -26,12 +26,7 @@ pub async fn start(fake: bool) -> Instance {
 
 /// A node that others can join.
 pub async fn listening(name: &str) -> Instance {
-    let options = InstanceOptions {
-        listen: true,
-        node_name: Some(name.into()),
-        ..InstanceOptions::default()
-    };
-    Instance::start(options).await.unwrap()
+    Target::Qemu.node(name).await.unwrap()
 }
 
 pub async fn ok(node: &Instance, args: &[&str]) -> String {

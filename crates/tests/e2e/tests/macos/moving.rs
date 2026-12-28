@@ -378,25 +378,25 @@ fn round_trip(first: &str, mode: Transfer) {
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.move vm.move.preflight on vz-arm64>hvf-arm64 hvf-arm64>vz-arm64; refuses vm.move vm.move.preflight on vz-arm64>hvf-arm64 hvf-arm64>vz-arm64"]
 fn alpine_moves_from_vz_to_hvf_and_back() {
     round_trip("vz", Transfer::Complete);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.move vm.move.preflight on vz-arm64>hvf-arm64 hvf-arm64>vz-arm64; refuses vm.move vm.move.preflight on vz-arm64>hvf-arm64 hvf-arm64>vz-arm64"]
 fn interrupted_return_to_vz_preserves_the_source_fence() {
     round_trip("vz", Transfer::Interrupt);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.move vm.move.preflight on vz-arm64>hvf-arm64 hvf-arm64>vz-arm64; refuses vm.move vm.move.preflight on vz-arm64>hvf-arm64 hvf-arm64>vz-arm64"]
 fn interrupted_return_to_hvf_preserves_the_source_fence() {
     round_trip("qemu", Transfer::Interrupt);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; refuses vm.move vm.move.preflight on vz-arm64>hvf-arm64"]
 fn missing_archive_worker_refuses_move_before_fencing() {
     round_trip("vz", Transfer::MissingWorker);
 }
