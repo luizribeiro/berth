@@ -139,3 +139,24 @@ allow = [
   "crates/daemon/node/tests",
   "crates/bin/roostd/src/wiring.rs",
 ]
+
+# The rules of an operation say what to check. Whoever asks by themselves can leave out one of them.
+[[source]]
+name = "question to authorize"
+text = "AccessRequest {"
+allow = [
+  "crates/portable/auth",
+  "crates/daemon/service/src/checks.rs",
+  # What a guest could do with a child that does not exist yet, which is no operation.
+  "crates/daemon/workload/src/guests.rs",
+  "crates/daemon/fleet/src/answers.rs",
+  # Services are tested without the API, so their tests make permits.
+  "crates/bin/roostd/tests",
+  "crates/daemon/access/src/testing.rs",
+  "crates/daemon/backup/src/tests.rs",
+  "crates/daemon/fleet/src/tests",
+  "crates/daemon/node/tests",
+  "crates/daemon/storage/src/tests",
+  "crates/daemon/storage/src/tests.rs",
+  "crates/daemon/workload/src/testing.rs",
+]
