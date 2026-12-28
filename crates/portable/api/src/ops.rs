@@ -7,10 +7,11 @@ use roost_auth::{
 use roost_fleet_core::{
     CommitReply, OutcomeReply, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, VmRecord,
 };
+use roost_types::Name;
 use serde_json::Value;
 
 use crate::{
-    AuthKind, Method, Op, OpScope, OpSpec,
+    AuthKind, Declaration, Manifest, Method, Op, OpScope, OpSpec,
     params::*,
     payload::{Bytes, NoBody, Payload, PayloadKind, Upgrade, json_schema},
     resources::*,
@@ -864,6 +865,56 @@ macro_rules! collections {
             const PUT: Op<Self::Path, PutQuery, Self::Body, Applied<Self>> = $put;
             const DELETE: Op<Self::Path, DeleteQuery, NoBody, NoBody> = $delete;
         })*
+
+        impl OpSpec {
+            /// Only these whole-object operations can be authorized by a manifest entry.
+            pub fn manifest_kind(&self) -> Option<Kind> {
+                let is = |op: &OpSpec| op.id == self.id;
+                $(if is($put.spec) || is($delete.spec) {
+                    return Some(Kind::$resource);
+                })*
+                if is(VM_PUT.spec) || is(VM_DELETE.spec) {
+                    Some(Kind::Vm)
+                } else if is(NODE_SETTINGS_PUT.spec) {
+                    Some(Kind::NodeSettings)
+                } else if is(FLEET_SETTINGS_PUT.spec) {
+                    Some(Kind::FleetSettings)
+                } else {
+                    None
+                }
+            }
+        }
+
+        impl Manifest {
+            /// Compare the values after the same defaults and strict parsing as the PUT handler.
+            pub fn declares_put(
+                &self,
+                kind: Kind,
+                project: Option<&Name>,
+                name: &Name,
+                body: &[u8],
+            ) -> Result<Declaration<'_>, serde_json::Error> {
+                use serde_json::from_slice;
+                Ok(match kind {
+                    $(Kind::$resource => {
+                        // A key's binding is its approval, checked separately by the home node.
+                        let body = from_slice::<$body<$spec>>(body)?;
+                        let put = PutRequest { labels: body.labels, spec: body.spec };
+                        self.declares(kind, project, name, &put)
+                    })*
+                    Kind::Vm => self.declares(kind, project, name, &from_slice::<PutVm>(body)?),
+                    Kind::NodeSettings => {
+                        let put = from_slice::<PutRequest<NodeSettings>>(body)?;
+                        self.declares(kind, project, name, &put)
+                    }
+                    Kind::FleetSettings => {
+                        let put = from_slice::<PutRequest<FleetSettings>>(body)?;
+                        self.declares(kind, project, name, &put)
+                    }
+                    Kind::Invite | Kind::Unknown => Declaration::No,
+                })
+            }
+        }
 
         #[test]
         fn each_collection_writes_and_deletes_at_its_own_path() {

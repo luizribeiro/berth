@@ -409,17 +409,17 @@ mod tests {
         let manifest = manifest();
         let lab = name("lab");
         let runner = name("runner");
-        // The defaults that the request leaves out are filled in before the comparison.
-        let mut put: PutRequest<VmSpec> =
-            serde_json::from_value(json!({ "spec": { "memory": { "mib": 1024 }, "arch": null } }))
-                .unwrap();
-        let declares = |project: &Name, put: &PutRequest<VmSpec>| {
-            manifest.declares(Kind::Vm, Some(project), &runner, put)
+        let mut put = json!({ "spec": { "memory": { "mib": 1024 }, "arch": null } });
+        let declares = |project: &Name, put: &Value| {
+            let body = serde_json::to_vec(put).unwrap();
+            manifest.declares_put(Kind::Vm, Some(project), &runner, &body)
         };
-        assert_eq!(declares(&lab, &put), Declaration::Yes);
-        assert_eq!(declares(&name("other"), &put), Declaration::No);
-        put.spec.cpu.vcpus = Some(64);
-        assert_eq!(declares(&lab, &put), Declaration::No);
+        assert_eq!(declares(&lab, &put).unwrap(), Declaration::Yes);
+        assert_eq!(declares(&name("other"), &put).unwrap(), Declaration::No);
+        put["spec"]["cpu"] = json!({ "vcpus": 64 });
+        assert_eq!(declares(&lab, &put).unwrap(), Declaration::No);
+        put["extra"] = json!(true);
+        assert!(declares(&lab, &put).is_err());
 
         let mut node = manifest.nodes[&name("attic")].put();
         let declares = |node: &_| manifest.declares(Kind::Node, None, &name("attic"), node);
@@ -432,9 +432,10 @@ mod tests {
     fn an_image_from_a_file_needs_a_look_at_the_file() {
         let manifest = manifest();
         let declares = |image: &str, spec: Value| {
-            let put: PutRequest<ImageSpec> =
-                serde_json::from_value(json!({ "spec": spec })).unwrap();
-            manifest.declares(Kind::Image, None, &name(image), &put)
+            let body = serde_json::to_vec(&json!({ "spec": spec })).unwrap();
+            manifest
+                .declares_put(Kind::Image, None, &name(image), &body)
+                .unwrap()
         };
         let built = json!({ "sha256": Sha256::of(b"any"), "format": "qcow2" });
         assert_eq!(

@@ -13,7 +13,7 @@ use std::{
 use roost_api::{
     CreateVm, Declaration, DeleteQuery, DeleteVmQuery, ImagePath, ImageSpec, ImportQuery, KeyPath,
     Kind, MANAGER_HEADER, Manifest, ManifestImageSource, Method, NamePath, NodePath, OnRemove,
-    OpSpec, PlanRequest, PoolPath, PowerQuery, Problem, ProblemCode, PutKey, PutQuery, PutRequest,
+    OpSpec, PlanRequest, PoolPath, PowerQuery, Problem, ProblemCode, PutQuery, PutRequest,
     RestartPolicy, Validate, VmPath, VolumePath, ops,
 };
 use roost_auth::{CONVERGER, NodeRef, PolicyKind, Principal};
@@ -23,10 +23,13 @@ use roost_spec::ImageRef;
 use roost_store::{Expect, Record, Store, StoreError, Tx};
 use roost_transport::PeerIdentity;
 use roost_types::{Manager, Name, Sha256, VmRef, VolumeRef};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use sha2::Digest;
 
-use super::{call::Call, routes::parse};
+use super::{
+    call::Call,
+    routes::{invalid, parse},
+};
 
 /// Changes whenever the content of a file may have changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -241,32 +244,6 @@ impl ManifestFile {
             }
         }
     }
-}
-
-/// The kind of object that an operation is about, and what it does to it.
-fn kind_and_verb(op: &str) -> Option<(Kind, &str)> {
-    let (kind, verb) = op.rsplit_once('.')?;
-    let kind = match kind {
-        "project" => Kind::Project,
-        "user" => Kind::User,
-        "group" => Kind::Group,
-        "role" => Kind::Role,
-        "acl" => Kind::AclEntry,
-        "token" => Kind::Token,
-        "device" => Kind::Device,
-        "grant" => Kind::Grant,
-        "relay" => Kind::Relay,
-        "backup.key" => Kind::BackupKey,
-        "node" => Kind::Node,
-        "node.settings" => Kind::NodeSettings,
-        "fleet.settings" => Kind::FleetSettings,
-        "storage" => Kind::StoragePool,
-        "image" => Kind::Image,
-        "volume" => Kind::Volume,
-        "vm" => Kind::Vm,
-        _ => return None,
-    };
-    Some((kind, verb))
 }
 
 const fn policy_kind(kind: Kind) -> Option<PolicyKind> {
@@ -502,9 +479,9 @@ impl Call {
         if is(ops::IMAGE_IMPORT.spec) {
             return self.is_declared_upload(manifest).await;
         }
-        match kind_and_verb(self.spec.id) {
-            Some((kind, "put")) => self.is_declared_write(manifest, kind, service).await,
-            Some((kind, "delete")) => self.is_declared_removal(manifest, kind, service).await,
+        match (self.spec.method, self.spec.manifest_kind()) {
+            (Method::Put, Some(kind)) => self.is_declared_write(manifest, kind, service).await,
+            (Method::Delete, Some(kind)) => self.is_declared_removal(manifest, kind, service).await,
             _ => Ok(false),
         }
     }
@@ -541,7 +518,17 @@ impl Call {
         if query.release {
             return self.is_leftover(manifest, &object, service).await;
         }
-        self.is_declared_put(manifest, named).await
+        let declared = manifest
+            .declares_put(kind, named.project.as_ref(), &named.name, &self.body)
+            .map_err(invalid)?;
+        match declared {
+            Declaration::No => Ok(false),
+            Declaration::Yes => Ok(true),
+            Declaration::IfFile(path) => {
+                let put: PutRequest<ImageSpec> = parse(&self.body)?;
+                Ok(self.api.manifest.has_digest(path, put.spec.sha256).await)
+            }
+        }
     }
 
     async fn is_declared_removal(
@@ -618,74 +605,6 @@ impl Call {
             name,
             project: has_project.then(|| self.project()).transpose()?,
         }))
-    }
-
-    async fn is_declared_put(&self, manifest: &Manifest, object: &Object) -> Result<bool, Problem> {
-        fn says<S: Serialize + DeserializeOwned>(
-            manifest: &Manifest,
-            object: &Object,
-            body: &[u8],
-        ) -> Result<Answer, Problem>
-        where
-            PutRequest<S>: roost_api::Payload,
-        {
-            let put: PutRequest<S> = parse(body)?;
-            let project = object.project.as_ref();
-            Ok(
-                match manifest.declares(object.kind, project, &object.name, &put) {
-                    Declaration::No => Answer::No,
-                    Declaration::Yes => Answer::Yes,
-                    Declaration::IfFile(path) => Answer::IfFile(path.to_owned()),
-                },
-            )
-        }
-        fn says_key<S: Serialize + DeserializeOwned>(
-            manifest: &Manifest,
-            object: &Object,
-            body: &[u8],
-        ) -> Result<Answer, Problem>
-        where
-            PutKey<S>: roost_api::Payload,
-        {
-            let PutKey { labels, spec, .. } = parse::<PutKey<S>>(body)?;
-            let put = PutRequest { labels, spec };
-            Ok(
-                match manifest.declares(object.kind, None, &object.name, &put) {
-                    Declaration::Yes => Answer::Yes,
-                    Declaration::No | Declaration::IfFile(_) => Answer::No,
-                },
-            )
-        }
-        let body = &self.body[..];
-        let answer = match object.kind {
-            Kind::Project => says::<roost_auth::ProjectSpec>(manifest, object, body),
-            Kind::User => says::<roost_auth::UserSpec>(manifest, object, body),
-            Kind::Group => says::<roost_auth::GroupSpec>(manifest, object, body),
-            Kind::Role => says::<roost_auth::RoleSpec>(manifest, object, body),
-            Kind::AclEntry => says::<roost_auth::AclSpec>(manifest, object, body),
-            Kind::Grant => says::<roost_auth::GrantSpec>(manifest, object, body),
-            Kind::Token => says_key::<roost_auth::TokenSpec>(manifest, object, body),
-            Kind::Device => says_key::<roost_auth::DeviceSpec>(manifest, object, body),
-            Kind::Relay => says::<roost_api::RelaySpec>(manifest, object, body),
-            Kind::BackupKey => says::<roost_api::BackupKeySpec>(manifest, object, body),
-            Kind::Node => says::<roost_api::NodeSpec>(manifest, object, body),
-            Kind::NodeSettings => says::<roost_api::NodeSettings>(manifest, object, body),
-            Kind::FleetSettings => says::<roost_auth::FleetSettings>(manifest, object, body),
-            Kind::StoragePool => says::<roost_api::StoragePoolSpec>(manifest, object, body),
-            Kind::Image => says::<ImageSpec>(manifest, object, body),
-            Kind::Volume => says::<roost_api::VolumeSpec>(manifest, object, body),
-            Kind::Vm => says::<roost_spec::VmSpec>(manifest, object, body),
-            Kind::Invite | Kind::Unknown => Ok(Answer::No),
-        }?;
-        match answer {
-            Answer::No => Ok(false),
-            Answer::Yes => Ok(true),
-            Answer::IfFile(path) => {
-                let put: PutRequest<ImageSpec> = parse(body)?;
-                let digest = put.spec.sha256;
-                Ok(self.api.manifest.has_digest(&path, digest).await)
-            }
-        }
     }
 
     /// An upload says the same as a PUT, except for the labels. Those follow with a PUT.
@@ -777,12 +696,6 @@ impl Call {
             Err(problem) => Err(problem),
         }
     }
-}
-
-enum Answer {
-    No,
-    Yes,
-    IfFile(String),
 }
 
 #[cfg(test)]
@@ -928,18 +841,11 @@ mod tests {
     }
 
     #[test]
-    fn every_kind_that_can_be_put_is_known() {
+    fn only_whole_object_writes_and_deletes_have_manifest_kinds() {
         for spec in OPS {
-            if spec.id.ends_with(".put") {
-                assert!(kind_and_verb(spec.id).is_some(), "{}", spec.id);
-            }
-        }
-        for op in ["vm.exec", "fleet.claim", "access.effective"] {
-            let known = kind_and_verb(op);
-            assert!(
-                !matches!(known, Some((_, "put" | "delete" | "create"))),
-                "{op}"
-            );
+            let declared =
+                matches!(spec.method, Method::Put | Method::Delete) && spec.takes_version();
+            assert_eq!(spec.manifest_kind().is_some(), declared, "{}", spec.id);
         }
     }
 }
