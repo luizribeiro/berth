@@ -296,6 +296,82 @@ async fn an_end_needs_the_right_to_end_the_vm_now() {
     }
 }
 
+/// Whoever may only configure a VM moves its end away and never closer, in a whole spec as in a part.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_an_end_that_comes_sooner_needs_the_right_to_end_the_vm() {
+    let world = World::new().await;
+    let role = RoleSpec {
+        privileges: [Privilege::VmRead, Privilege::VmConfigure].into(),
+        ..RoleSpec::default()
+    };
+    world.fleet.put("tuner", &PolicySpec::Role(role));
+    let entry = acl("/projects/lab", user("oscar"), "tuner");
+    world.fleet.put("oscar-lab", &entry);
+    let end = |seconds: u32, how: &str| json!({ "ttlSeconds": seconds, "onExpire": how });
+    for (op, called) in [(ops::VM_PUT.spec, "put"), (ops::VM_PATCH.spec, "patch")] {
+        for (how, other, needed) in [
+            ("stop", "delete", "vm.power"),
+            ("delete", "stop", "vm.delete"),
+        ] {
+            let called = format!("{called}-{how}");
+            let created = json!({ "nics": {}, "protected": false });
+            let created = world.create_as(Caller::Root, &called, &created).await;
+            assert_eq!(created.status, StatusCode::ACCEPTED, "{}", created.body);
+            let vm = world.vm_named(&called).await;
+            let change = async |caller, part: Value| {
+                let before = world.idle(&vm).await;
+                let mut spec = json!({});
+                if op.id == "vm.put" {
+                    spec = serde_json::to_value(&before.spec).unwrap();
+                }
+                for (field, value) in part.as_object().unwrap() {
+                    spec[field] = value.clone();
+                }
+                let path = format!("/v1/vms/{}", vm.metadata.id);
+                let change = request(op.method.key(), &path, &json!({ "spec": spec }));
+                let answer = world.ask(caller, op, change).await;
+                (answer, before.spec)
+            };
+            let refused = async |part: Value, needed: &str| {
+                let (answer, before) = change(Caller::ForeignOperator, part.clone()).await;
+                let what = format!("{} {part}: {}", op.id, answer.body);
+                assert_eq!(answer.status, StatusCode::FORBIDDEN, "{what}");
+                let detail = format!("{needed} on /vms/{} is not allowed", vm.metadata.id);
+                assert_eq!(answer.body["detail"], detail, "{what}");
+                assert_eq!(world.idle(&vm).await.spec, before, "{what}");
+            };
+            let allowed = async |caller, part: Value, changed: bool| {
+                let (answer, _) = change(caller, part.clone()).await;
+                let what = format!("{} {part}: {}", op.id, answer.body);
+                assert_eq!(answer.status, StatusCode::OK, "{what}");
+                assert_eq!(answer.body["changed"], changed, "{what}");
+            };
+            let oscar = Caller::ForeignOperator;
+
+            refused(end(90_000, how), needed).await;
+            allowed(Caller::Root, end(90_000, how), true).await;
+            refused(end(89_999, how), needed).await;
+            allowed(oscar, end(90_000, how), false).await;
+            let mut with_more = end(90_000, how);
+            with_more["cpu"] = json!({ "vcpus": 3 });
+            allowed(oscar, with_more, true).await;
+            allowed(oscar, end(90_001, how), true).await;
+            // What was later is what counts from now on.
+            refused(end(90_000, how), needed).await;
+
+            // A VM that would be deleted anyway loses nothing when it only stops then.
+            if how == "delete" {
+                refused(end(90_000, other), "vm.power").await;
+                allowed(oscar, end(90_001, other), true).await;
+            } else {
+                refused(end(90_002, other), "vm.delete").await;
+            }
+            let none = json!({ "ttlSeconds": null });
+            allowed(oscar, none, true).await;
+        }
+    }
+}
+
 /// A clock that is ahead makes proofs that are newer than the next start of this node.
 #[tokio::test]
 async fn a_proof_is_used_once_even_across_a_restart() {
