@@ -104,18 +104,7 @@ pub fn is_unsafe(c: char) -> bool {
 }
 
 pub fn clean(text: &str) -> Cow<'_, str> {
-    if !text.contains(|c| is_unsafe(c) && c != '\n') {
-        return text.into();
-    }
-    let mut clean = String::with_capacity(text.len());
-    for c in text.chars() {
-        if is_unsafe(c) && c != '\n' {
-            clean.extend(c.escape_default());
-        } else {
-            clean.push(c);
-        }
-    }
-    clean.into()
+    escape_unsafe(text, |out, c| out.extend(c.escape_default()))
 }
 
 pub fn one_line(text: &str) -> String {
@@ -124,19 +113,28 @@ pub fn one_line(text: &str) -> String {
 
 /// JSON has escaped the ASCII control characters already. The others can only be inside of strings.
 fn clean_json(json: &str) -> Cow<'_, str> {
-    if !json.contains(|c| is_unsafe(c) && c != '\n') {
-        return json.into();
-    }
-    let mut clean = String::with_capacity(json.len());
-    for c in json.chars() {
-        if is_unsafe(c) && c != '\n' {
-            // All of them are below U+10000, so one escape is enough.
-            let _ = write!(clean, "\\u{:04x}", u32::from(c));
+    escape_unsafe(json, |out, c| {
+        // All of them are below U+10000, so one escape is enough.
+        let _ = write!(out, "\\u{:04x}", u32::from(c));
+    })
+}
+
+fn escape_unsafe(text: &str, escape: impl Fn(&mut String, char)) -> Cow<'_, str> {
+    let needs_escape = |c| c != '\n' && is_unsafe(c);
+    let Some(start) = text.find(needs_escape) else {
+        return text.into();
+    };
+    let (safe, rest) = text.split_at(start);
+    let mut out = String::with_capacity(text.len());
+    out.push_str(safe);
+    for c in rest.chars() {
+        if needs_escape(c) {
+            escape(&mut out, c);
         } else {
-            clean.push(c);
+            out.push(c);
         }
     }
-    clean.into()
+    out.into()
 }
 
 /// How a kind of object looks in a list.
