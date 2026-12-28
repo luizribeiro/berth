@@ -21,8 +21,8 @@ use roost_api::{
 use roost_auth::{
     BodyDigest, ChannelPrincipal, Permit, Principal, RequestProof, RequestTarget, Signed,
 };
-use roost_client::{ProofScope, RequestSigner};
-use roost_fleet_core::{AdvertFacts, Lost, NodeAddr, NodeAdvert, NodeRecord, Roster, Unreadable};
+use roost_client::{ProofScope, RequestSigner, node_address};
+use roost_fleet_core::{AdvertFacts, Lost, NodeAdvert, NodeRecord, Unreadable};
 use roost_service::Deps;
 use roost_transport::{BoxIo, Connection, PathInfo, send};
 use roost_types::{NodeId, UnixMillis};
@@ -94,17 +94,6 @@ pub struct Peers {
     deps: Deps,
     replica: Arc<Replica>,
     seen: Mutex<BTreeMap<NodeId, Seen>>,
-}
-
-/// How a node can be reached, by what the roster says about it.
-pub fn address(roster: &Roster, node: &NodeRecord) -> NodeAddr {
-    let relays = roster.relays().filter(|relay| !relay.disabled);
-    NodeAddr {
-        node: node.id,
-        transport_key: node.transport_key,
-        direct: node.addrs.clone(),
-        relays: relays.cloned().collect(),
-    }
 }
 
 impl Peers {
@@ -206,7 +195,7 @@ impl Peers {
     /// gets a second try.
     async fn open(&self, node: &NodeRecord) -> Result<(BoxIo, Arc<dyn Connection>), CallError> {
         let unsent = |why: &dyn std::fmt::Display| CallError::Unsent(why.to_string());
-        let address = address(&self.replica.roster(), node);
+        let address = node_address(&self.replica.roster(), node);
         let dialer = self.deps.late.dialer();
         let dialer = dialer.map_err(|problem| unsent(&problem.detail))?;
         let mut last = None;

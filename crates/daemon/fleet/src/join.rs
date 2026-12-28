@@ -16,7 +16,7 @@ use roost_api::{
     AcceptInvite, NoPath, NoQuery, Problem, ProblemCode, RosterPage, ops::INVITE_ACCEPT,
 };
 use roost_auth::{Signed, Signer as _, SoftwareKey};
-use roost_client::{Client, ClientError, ConnectOptions};
+use roost_client::{Client, ClientError, ConnectOptions, node_address};
 use roost_fleet_core::{ChainStore, InviteAccept, InviteKind, InviteToken, RelayRecord, Roster};
 use roost_service::projects::ProjectsAfterJoin;
 use roost_store::Expect;
@@ -29,7 +29,6 @@ use crate::{
     FleetNode,
     errors::{internal, roster_problem},
     genesis::{host_facts, own_addresses},
-    peers::address,
     records::UsedInvite,
     replica::Live,
 };
@@ -129,7 +128,7 @@ impl FleetNode {
         if home.id == self.deps.node.id {
             return false;
         }
-        let dialed = dialer.dial(&address(roster, home)).await;
+        let dialed = dialer.dial(&node_address(roster, home)).await;
         let Err(DialError::NotAdmitted(why)) = dialed else {
             return false;
         };

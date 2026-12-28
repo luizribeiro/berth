@@ -5,8 +5,8 @@ use http::{HeaderValue, Request, header};
 use http_body_util::{BodyExt as _, Full, Limited};
 use roost_api::{MAX_JSON_BODY, NoPath, NoQuery, Op, Payload, PayloadKind, Problem, ProblemCode};
 use roost_auth::{BodyDigest, ChannelPrincipal, RequestTarget, Signer, WorkloadId};
-use roost_client::{ProofScope, RequestSigner};
-use roost_fleet_core::{NodeAddr, NodeRecord, Roster};
+use roost_client::{ProofScope, RequestSigner, node_address};
+use roost_fleet_core::Roster;
 use roost_transport::{Dialer, send};
 use roost_types::NodeId;
 use serde::{Serialize, de::DeserializeOwned};
@@ -72,7 +72,7 @@ impl Peers {
         let record = roster
             .node(&to)
             .ok_or_else(|| lost("it is not in the fleet".into()))?;
-        let connection = dialer.dial(&address(roster, record)).await;
+        let connection = dialer.dial(&node_address(roster, record)).await;
         let connection = connection.map_err(|error| lost(error.to_string()))?;
         let io = connection.open().await;
         let io = io.map_err(|error| lost(error.to_string()))?;
@@ -111,15 +111,5 @@ impl Peers {
             &body
         };
         serde_json::from_slice(body).map_err(|error| lost(format!("its answer: {error}")))
-    }
-}
-
-fn address(roster: &Roster, node: &NodeRecord) -> NodeAddr {
-    let relays = roster.relays().filter(|relay| !relay.disabled);
-    NodeAddr {
-        node: node.id,
-        transport_key: node.transport_key,
-        direct: node.addrs.clone(),
-        relays: relays.cloned().collect(),
     }
 }

@@ -27,7 +27,7 @@ use roost_auth::{
     Signer as _, SoftwareKey, Target, UserVia, VerifyContext, authorize, covered_headers,
     verify_request,
 };
-use roost_client::{ProofScope, RequestSigner};
+use roost_client::{ProofScope, RequestSigner, node_address};
 use roost_fleet_core::{
     Admitted, Assurance, CallerEvidence, Change, InviteGrant, InviteKind, InviteToken, NodeAddr,
     QUOTE_DEADLINE, SecretBytes,
@@ -59,7 +59,7 @@ use crate::{
     FleetServices,
     join::Door,
     open,
-    peers::{address, attach, parse, request},
+    peers::{attach, parse, request},
 };
 
 /// Real time, which a test can move forward for the services. Signatures between nodes keep the
@@ -761,7 +761,7 @@ impl World {
         let token = InviteToken {
             grant: grant.clone(),
             secret: SecretBytes::new(secret.to_vec()),
-            home: address(&roster, roster.node(&home.id()).unwrap()),
+            home: node_address(&roster, roster.node(&home.id()).unwrap()),
             relays: Vec::new(),
         };
         (grant, token)
@@ -964,7 +964,7 @@ impl World {
     ) -> Result<R, Problem> {
         let to = &self.nodes[to];
         let roster = to.roster();
-        let address = address(&roster, roster.node(&to.id()).unwrap());
+        let address = node_address(&roster, roster.node(&to.id()).unwrap());
         let connection = self.transport.dialer(from).dial(&address).await.unwrap();
         let reply = send(connection.open().await.unwrap(), request)
             .await
