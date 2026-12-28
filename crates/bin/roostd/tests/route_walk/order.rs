@@ -6,7 +6,7 @@ use http::{Request, StatusCode};
 use roost_api::{AuditRecord, OpSpec, Verdict, Vm, ops};
 use roost_auth::{AclSpec, BuiltinRole, DenyCode, PolicySpec, Principal, Privilege, RoleSpec};
 use roost_service::FleetService as _;
-use roost_types::VmId;
+use roost_types::{UnixMillis, VmId};
 use serde_json::{Value, json};
 
 use crate::world::{Answer, Caller, World, acl, name, request, root, user};
@@ -97,6 +97,11 @@ async fn new_pool(world: &World, called: &str) {
     as_root(world, "PUT", &path, &pool).await;
 }
 
+async fn new_volume(world: &World, called: &str) {
+    let path = format!("/v1/volumes/{called}?project=lab");
+    as_root(world, "PUT", &path, &json!({ "spec": { "size": 1 } })).await;
+}
+
 /// The VM `web` in the project `lab`, which nobody protects.
 async fn web(world: &World, mut create: Value) -> Vm {
     create["name"] = json!("web");
@@ -121,6 +126,9 @@ async fn web_in(world: &World, pools: &[&str]) -> String {
     let web = web(world, json!({ "spec": spec })).await;
     format!("/vms/{}", web.metadata.id)
 }
+
+/// The digest of a MiB of zeros.
+const EMPTY: &str = "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58";
 
 fn image(digit: &str) -> String {
     format!("sha256:{}", digit.repeat(64))
@@ -345,4 +353,146 @@ async fn another_name_needs_the_right_to_create_it_and_then_to_see_the_vm() {
     let expected = on(&path, &["0 vm.create /projects/lab", "1 vm.read VM"]);
     assert_eq!(needed, expected);
     assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_needs_what_it_takes_and_then_rights_on_the_original() {
+    let world = World::new().await;
+    new_pool(&world, "fast").await;
+    new_pool(&world, "slow").await;
+    new_volume(&world, "data").await;
+    let import = format!("/v1/images/debian/content?format=raw&sha256={EMPTY}");
+    let import = request("POST", &import, &Value::Null).map(|_| Bytes::from(vec![0; 1 << 20]));
+    let imported = world.send(root(), import).await;
+    assert_eq!(imported.status, StatusCode::CREATED, "{}", imported.body);
+    let create = json!({
+        "pins": { "debian": EMPTY },
+        "spec": {
+            "cpu": { "nested": true },
+            "disks": {
+                "a": { "source": { "volume": "data" } },
+                "b": { "source": "blank", "size": 1, "storage": "slow" },
+                "c": { "source": { "image": "debian" }, "storage": "fast" },
+                "d": { "source": { "image": format!("sha256:{EMPTY}") }, "storage": "fast" },
+            },
+            "nics": { "lan": { "reach": "all" } },
+            "placement": { "target": { "node": "home" } },
+        },
+    });
+    let web = web(&world, create).await;
+    let path = format!("/vms/{}", web.metadata.id);
+    let stop = format!("/v1{path}/stop?force=true");
+    as_root(&world, "POST", &stop, &Value::Null).await;
+    world.idle(&web).await;
+    let clone = json!({ "name": "copy" });
+    let ask = || request("POST", &format!("/v1{path}/clone"), &clone);
+    give(&world, "vm.read", &path);
+    let (needed, copied) = all_missing(&world, ops::VM_CLONE.spec, ask).await;
+    let expected = on(
+        &path,
+        &[
+            "0 storage.use /storage/fast",
+            "1 storage.use /storage/slow",
+            "2 network.use /projects/lab",
+            "3 network.expose /projects/lab",
+            "4 vm.nest /projects/lab",
+            "5 vm.configure VM",
+            "6 vm.credentials VM",
+            "7 vm.create /projects/lab",
+        ],
+    );
+    assert_eq!(needed, expected);
+    // The volume becomes a blank disk in `default`.
+    assert_eq!(copied.status, StatusCode::ACCEPTED, "{}", copied.body);
+    let copy = world.idle(&world.vm_named("copy").await).await;
+    let disk = serde_json::to_value(&copy.spec.disks[&name("a")]).unwrap();
+    assert_eq!(disk["source"], "blank");
+    assert_eq!(disk["storage"], "default");
+}
+
+/// The disks of a backup say `blank`, so nothing that they were made of can be asked for, and a VM
+/// from a backup runs on the node that has it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_vm_from_a_backup_needs_what_a_copy_does_and_can_name_nothing_else() {
+    let world = World::new().await;
+    let web = web(&world, json!({ "spec": { "nics": {} } })).await;
+    let op = ops::BACKUP_RESTORE.spec;
+    let call = world.call(op, &web);
+    let node = format!("/nodes/{}/", world.me());
+    let restore = call.uri().to_string().replace("/nodes/home/", &node);
+    let mut body: Value = serde_json::from_slice(call.body()).unwrap();
+    body["spec"] = json!({
+        "cpu": { "nested": true },
+        "disks": {
+            "a": { "source": "blank", "size": 1, "storage": "fast" },
+            "b": { "source": "blank", "size": 1 },
+        },
+        "nics": { "lan": { "forwards": {
+            "web": { "guestPort": 80, "hostAddress": "0.0.0.0" },
+        } } },
+    });
+    let path = format!("/vms/{}", VmId::new(UnixMillis(5), [5; 10]));
+    give(&world, "backup.restore", &path);
+    let ask = || request("POST", &restore, &body);
+    let (needed, _) = all_missing(&world, op, ask).await;
+    let expected = on(
+        &path,
+        &[
+            "0 storage.use /storage/default",
+            "1 storage.use /storage/fast",
+            "2 network.use /projects/lab",
+            "3 network.expose /projects/lab",
+            "4 vm.nest /projects/lab",
+            "5 vm.configure VM",
+            "6 vm.credentials VM",
+            "7 vm.create /projects/lab",
+        ],
+    );
+    assert_eq!(needed, expected);
+
+    for (field, value, wrong) in [
+        (
+            "disks",
+            json!({ "a": { "source": { "image": "debian" }, "size": 1 } }),
+            "spec.disks.a",
+        ),
+        (
+            "disks",
+            json!({ "a": { "source": { "image": image("1") }, "size": 1 } }),
+            "spec.disks.a",
+        ),
+        (
+            "disks",
+            json!({ "a": { "source": { "volume": "data" } } }),
+            "spec.disks.a",
+        ),
+        (
+            "placement",
+            json!({ "target": { "node": "home" } }),
+            "spec.placement.target",
+        ),
+        (
+            "placement",
+            json!({ "target": { "pool": "all" } }),
+            "spec.placement.target",
+        ),
+    ] {
+        let decided = async || {
+            let log = world.audit().await;
+            log.iter().filter(|record| record.op == op.id).count()
+        };
+        let before = decided().await;
+        let mut body = body.clone();
+        body["spec"][field] = value;
+        // He lacks `image.use`, `volume.use` and `node.target`, and an administrator does not.
+        for caller in [OSCAR, Caller::Admin] {
+            let answer = world
+                .ask(caller, op, request("POST", &restore, &body))
+                .await;
+            let refused = StatusCode::UNPROCESSABLE_ENTITY;
+            assert_eq!(answer.status, refused, "{}", answer.body);
+            assert_eq!(answer.body["fields"][0]["path"], wrong, "{}", answer.body);
+        }
+        assert_eq!(decided().await, before, "{wrong}");
+    }
 }
