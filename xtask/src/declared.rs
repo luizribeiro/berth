@@ -10,17 +10,11 @@ use roost_api::{AuthKind, InManifest, Method, OpScope, OpSpec, ops::OPS};
 /// The calls behind each property of a manifest.
 const DECLARED: &[(&str, &[&str])] = &[
     ("fleetSettings", &["fleet.settings.put"]),
-    ("projects", &["project.put", "project.delete"]),
-    ("acl", &["acl.put", "acl.delete"]),
-    ("tokens", &["token.put", "token.delete"]),
-    ("devices", &["device.put", "device.delete"]),
     ("relays", &["relay.put", "relay.delete"]),
     ("backupKeys", &["backup.key.put", "backup.key.delete"]),
     ("nodes", &["node.put"]),
-    ("grants", &["grant.put", "grant.delete"]),
     ("nodeSettings", &["node.settings.put"]),
     ("vms", &["vm.create", "vm.put", "vm.patch", "vm.delete"]),
-    ("revokedKeys", &["key.revoke"]),
     ("signedChanges", &["roster.append"]),
 ];
 

@@ -1,16 +1,13 @@
 //! Every route of the API. A route that is not here does not exist.
 
-use roost_auth::{
-    AclSpec, DeviceSpec, FleetSettings, GrantSpec, GuestExposure, Privilege, ProjectSpec, Signed,
-    TargetKind, TokenSpec,
-};
+use roost_auth::{FleetSettings, GuestExposure, Privilege, Signed, TargetKind};
 use roost_fleet_core::{
     CommitReply, OutcomeReply, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, VmRecord,
 };
 use serde_json::Value;
 
 use crate::{
-    AuthKind, CollectionSpec, IfMatch, Method, Op, OpScope, OpSpec, Owner, Rule,
+    AuthKind, CollectionSpec, IfMatch, Method, Op, OpScope, OpSpec,
     declare::{collected, join},
     params::*,
     payload::{NoBody, Upgrade},
@@ -103,11 +100,6 @@ ops! {
         (NoPath, NoQuery, NoBody) -> Value
         [Any, System, Never, Local] { auth: AuthKind::Public }
         "Show the OpenAPI document";
-
-    WHOAMI_GET: "whoami.get" Get "/v1/whoami"
-        (NoPath, NoQuery, NoBody) -> WhoAmI
-        [Any, System, SelfOnly, Local]
-        "Show who the caller is";
 
     VM_LIST: "vm.list" Get "/v1/vms"
         (NoPath, ListQuery, NoBody) -> List<Vm>
@@ -269,121 +261,6 @@ ops! {
         [NodeModify, Node, Never, Host] { success: 204 }
         "Begin to update or roll back a node running the Roost appliance";
 
-    PROJECT_LIST: "project.list" Get "/v1/access/projects"
-        (NoPath, ListQuery, NoBody) -> List<Project>
-        [ProjectRead, Project, Never, Local]
-        "List projects";
-
-    PROJECT_GET: "project.get" Get "/v1/access/projects/{name}"
-        (NamePath, NoQuery, NoBody) -> Project
-        [ProjectRead, Project, Never, Local]
-        "Show a project";
-
-    PROJECT_PUT: "project.put" Put "/v1/access/projects/{name}"
-        (NamePath, PutQuery, PutRequest<ProjectSpec>) -> Applied<Project>
-        [ProjectModify, Project, Never, Home]
-        "Create or replace a project";
-
-    PROJECT_DELETE: "project.delete" Delete "/v1/access/projects/{name}"
-        (NamePath, DeleteQuery, NoBody) -> NoBody
-        [ProjectModify, Project, Never, Home] { success: 204 }
-        "Delete a project";
-
-    SETTINGS_SHOW: "settings.show" Get "/v1/access/projects/{name}/settings"
-        (NamePath, SettingsQuery, NoBody) -> SettingsInForce
-        [ProjectRead, Project, Never, Host]
-        "Show which defaults and limits count for the VMs of a project, and who set them";
-
-    ACL_LIST: "acl.list" Get "/v1/access/acl"
-        (NoPath, ListQuery, NoBody) -> List<AclEntry>
-        [AccessRead, Access, Never, Local]
-        "List ACL entries";
-
-    ACL_GET: "acl.get" Get "/v1/access/acl/{name}"
-        (NamePath, NoQuery, NoBody) -> AclEntry
-        [AccessRead, Access, Never, Local]
-        "Show an ACL entry";
-
-    ACL_PUT: "acl.put" Put "/v1/access/acl/{name}"
-        (NamePath, PutQuery, PutRequest<AclSpec>) -> Applied<AclEntry>
-        [AccessModify, Access, Never, Home]
-        "Create or replace an ACL entry";
-
-    ACL_DELETE: "acl.delete" Delete "/v1/access/acl/{name}"
-        (NamePath, DeleteQuery, NoBody) -> NoBody
-        [AccessModify, Access, Never, Home] { success: 204 }
-        "Delete an ACL entry";
-
-    GRANT_LIST: "grant.list" Get "/v1/access/grants"
-        (NoPath, ListQuery, NoBody) -> List<Grant>
-        [GrantRead, Grant, Never, Local]
-        "List grants";
-
-    GRANT_GET: "grant.get" Get "/v1/access/grants/{name}"
-        (NamePath, NoQuery, NoBody) -> Grant
-        [GrantRead, Grant, Never, Local]
-        "Show a grant";
-
-    GRANT_PUT: "grant.put" Put "/v1/access/grants/{name}"
-        (NamePath, PutQuery, PutRequest<GrantSpec>) -> Applied<Grant>
-        [GrantModify, Grant, Never, Home] { rules: &[Rule::InService(Privilege::GrantBind, Owner::Handout)] }
-        "Create or replace a grant";
-
-    GRANT_DELETE: "grant.delete" Delete "/v1/access/grants/{name}"
-        (NamePath, DeleteQuery, NoBody) -> NoBody
-        [GrantModify, Grant, Never, Home] { success: 204 }
-        "Delete a grant";
-
-    TOKEN_LIST: "token.list" Get "/v1/access/tokens"
-        (NoPath, ListQuery, NoBody) -> List<Token>
-        [KeyRead, Key, Never, Local]
-        "List API tokens";
-
-    TOKEN_GET: "token.get" Get "/v1/access/tokens/{name}"
-        (NamePath, NoQuery, NoBody) -> Token
-        [KeyRead, Key, Never, Local]
-        "Show an API token";
-
-    TOKEN_PUT: "token.put" Put "/v1/access/tokens/{name}"
-        (NamePath, PutQuery, PutKey<TokenSpec>) -> Applied<Token>
-        [KeyManage, Key, Never, Home]
-        "Create or replace an API token";
-
-    TOKEN_DELETE: "token.delete" Delete "/v1/access/tokens/{name}"
-        (NamePath, DeleteQuery, NoBody) -> NoBody
-        [KeyManage, Key, Never, Home] { success: 204 }
-        "Revoke an API token for good and free its name";
-
-    DEVICE_LIST: "device.list" Get "/v1/access/devices"
-        (NoPath, ListQuery, NoBody) -> List<Device>
-        [KeyRead, Key, Never, Local]
-        "List devices";
-
-    DEVICE_GET: "device.get" Get "/v1/access/devices/{name}"
-        (NamePath, NoQuery, NoBody) -> Device
-        [KeyRead, Key, Never, Local]
-        "Show a device";
-
-    DEVICE_PUT: "device.put" Put "/v1/access/devices/{name}"
-        (NamePath, PutQuery, PutKey<DeviceSpec>) -> Applied<Device>
-        [KeyManage, Key, Never, Home]
-        "Create or replace a device";
-
-    DEVICE_DELETE: "device.delete" Delete "/v1/access/devices/{name}"
-        (NamePath, DeleteQuery, NoBody) -> NoBody
-        [KeyManage, Key, Never, Home] { success: 204 }
-        "Revoke a device for good and free its name";
-
-    KEY_REVOKE: "key.revoke" Post "/v1/access/keys/{key}/revoke"
-        (KeyPath, RevokeQuery, NoBody) -> Applied<RevokedKey>
-        [KeyManage, Key, Never, Home]
-        "Revoke the key of a device or a token for good";
-
-    ACCESS_EFFECTIVE: "access.effective" Get "/v1/access/effective"
-        (NoPath, EffectiveQuery, NoBody) -> EffectiveAccess
-        [Any, Access, Never, Local]
-        "Show what a user or token may do at a path";
-
     RELAY_LIST: "relay.list" Get "/v1/fleet/relays"
         (NoPath, ListQuery, NoBody) -> List<Relay>
         [RelayRead, Relay, Never, Local]
@@ -509,11 +386,6 @@ ops! {
         [OperationRead, Operation, Granted, Host]
         "Show an operation";
 
-    AUDIT_LIST: "audit.list" Get "/v1/audit"
-        (NoPath, AuditQuery, NoBody) -> List<AuditRecord>
-        [AuditRead, Audit, Never, Fanout]
-        "List authorization decisions";
-
     SELF_GET: "self.get" Get "/v1/self"
         (NoPath, NoQuery, NoBody) -> SelfInfo
         [SelfRead, Workload, SelfOnly, Local]
@@ -612,7 +484,7 @@ pub static OPS: &[&OpSpec] = join![HERE, crate::resources::ops::ALL];
 pub static COLLECTIONS: &[&CollectionSpec] =
     join![CollectionSpec: COLLECTIONS_HERE, crate::resources::ops::COLLECTIONS];
 
-/// For resources whose rows are still in this file.
+/// For the resources whose modules do not say it themselves yet.
 macro_rules! collections {
     ($($resource:ident($spec:ty, $path:ty, $query:ty, $body:ident) in $entries:ident as $property:literal
         [$list:ident, $get:ident, $put:ident, $delete:ident];)*) => {
@@ -627,16 +499,6 @@ macro_rules! collections {
 }
 
 collections! {
-    Project(ProjectSpec, NamePath, NoQuery, PutRequest) in projects as "projects"
-        [PROJECT_LIST, PROJECT_GET, PROJECT_PUT, PROJECT_DELETE];
-    AclEntry(AclSpec, NamePath, NoQuery, PutRequest) in acl as "acl"
-        [ACL_LIST, ACL_GET, ACL_PUT, ACL_DELETE];
-    Token(TokenSpec, NamePath, NoQuery, PutKey) in tokens as "tokens"
-        [TOKEN_LIST, TOKEN_GET, TOKEN_PUT, TOKEN_DELETE];
-    Device(DeviceSpec, NamePath, NoQuery, PutKey) in devices as "devices"
-        [DEVICE_LIST, DEVICE_GET, DEVICE_PUT, DEVICE_DELETE];
-    Grant(GrantSpec, NamePath, NoQuery, PutRequest) in grants as "grants"
-        [GRANT_LIST, GRANT_GET, GRANT_PUT, GRANT_DELETE];
     Relay(RelaySpec, NamePath, NoQuery, PutRequest) in relays as "relays"
         [RELAY_LIST, RELAY_GET, RELAY_PUT, RELAY_DELETE];
     BackupKey(BackupKeySpec, NamePath, NoQuery, PutRequest) in backup_keys as "backupKeys"

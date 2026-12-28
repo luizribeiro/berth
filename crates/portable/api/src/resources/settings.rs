@@ -4,7 +4,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::NodeSummary;
-use crate::payload::json_payload;
+use crate::{NamePath, NoBody, SettingsQuery, declare::ops, payload::json_payload};
+
+ops! {
+    target: Project, runs_on: Host, guests: Never;
+
+    /// Show which defaults and limits count for the VMs of a project, and who set them
+    SETTINGS_SHOW: "settings.show" Get "/v1/access/projects/{name}/settings"
+        (NamePath, SettingsQuery, NoBody) -> SettingsInForce
+        { requires: ProjectRead }
+}
 
 /// What counts for the VMs of a project, from all who have a say in it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

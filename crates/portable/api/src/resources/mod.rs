@@ -2,6 +2,7 @@ mod access;
 mod backup;
 mod event;
 mod fleet;
+mod grant;
 mod image;
 mod node;
 mod operation;
@@ -27,6 +28,7 @@ pub use access::*;
 pub use backup::*;
 pub use event::*;
 pub use fleet::*;
+pub use grant::*;
 pub use image::*;
 pub use node::*;
 pub use operation::*;
@@ -39,7 +41,9 @@ pub use workload::*;
 
 use crate::{Payload, payload};
 
-crate::declare::families![vm, access, pool, volume, image, event, telemetry];
+crate::declare::families![
+    vm, access, settings, grant, pool, volume, image, event, telemetry
+];
 
 roost_types::keyed_enum!(Kind {
     Vm => "vm",
