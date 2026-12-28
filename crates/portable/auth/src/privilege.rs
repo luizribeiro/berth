@@ -1,68 +1,105 @@
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::LazyLock};
 
 use roost_types::Name;
 
 pub type PrivilegeSet = BTreeSet<Privilege>;
 
-roost_types::keyed_enum!(Privilege {
-    VmRead => "vm.read",
-    VmCreate => "vm.create",
-    VmConfigure => "vm.configure",
+/// Generates [`Privilege`]. `in` has no default, so that nobody can forget to decide which built-in
+/// roles hold it. Leave out those that [`BuiltinRole::includes`] adds, because they hold all that
+/// another role does. After that come the [`Facts`] that are true.
+///
+/// `in []` is for what only a guest may do to itself, or only a node to another node. Roles that
+/// somebody makes cannot contain it either.
+macro_rules! privileges {
+    ($($(#[$meta:meta])* $variant:ident => $key:literal
+        in [$($role:ident),*] $(, $fact:ident)*;)*) => {
+        roost_types::keyed_enum!(Privilege {
+            $($(#[$meta])* $variant => $key,)*
+        });
+
+        impl Privilege {
+            fn facts(self) -> Facts {
+                match self {
+                    $(Self::$variant => Facts {
+                        roles: &[$(BuiltinRole::$role),*],
+                        $($fact: true,)*
+                        ..Facts::default()
+                    },)*
+                }
+            }
+        }
+    };
+}
+
+privileges! {
+    VmRead => "vm.read" in [Viewer], guest_grantable;
+    VmCreate => "vm.create" in [Operator], guest_grantable, has_limits, makes_vms;
+    VmConfigure => "vm.configure" in [Operator], guards_manager, has_limits, makes_vms;
     /// Let a VM run VMs of its own. Such a guest reaches parts of the host's kernel that no other does,
     /// so this is about more than its own project.
-    VmNest => "vm.nest",
+    VmNest => "vm.nest" in [Admin];
     /// Who gets into a guest that exists: its user, the user's SSH keys and its user data.
-    VmCredentials => "vm.credentials",
-    VmPower => "vm.power",
-    VmConsole => "vm.console",
-    VmExec => "vm.exec",
-    VmProcessRead => "vm.process.read",
-    VmConnect => "vm.connect",
-    VmDelete => "vm.delete",
-    VmUnlock => "vm.unlock",
-    BackupRead => "backup.read",
-    BackupCreate => "backup.create",
+    VmCredentials => "vm.credentials" in [Operator];
+    VmPower => "vm.power" in [Operator], guest_grantable;
+    VmConsole => "vm.console" in [Operator], guest_grantable, has_limits;
+    VmExec => "vm.exec" in [Operator], guest_grantable, has_limits;
+    VmProcessRead => "vm.process.read" in [Admin], has_limits;
+    VmConnect => "vm.connect" in [Operator], guest_grantable, has_limits;
+    VmDelete => "vm.delete" in [Operator], guest_grantable, guards_manager;
+    VmUnlock => "vm.unlock" in [Admin];
+    BackupRead => "backup.read" in [Viewer];
+    BackupCreate => "backup.create" in [Operator];
     /// Get back what was on the disks of a VM. Takes a recovery key besides, which no node has.
-    BackupRestore => "backup.restore",
-    BackupDelete => "backup.delete",
-    VolumeRead => "volume.read",
-    VolumeCreate => "volume.create",
-    VolumeUse => "volume.use",
-    VolumeDelete => "volume.delete",
-    ImageRead => "image.read",
-    ImageImport => "image.import",
-    ImageUse => "image.use",
-    ImageDelete => "image.delete",
-    StorageRead => "storage.read",
-    StorageUse => "storage.use",
-    StorageModify => "storage.modify",
-    NetworkUse => "network.use",
+    BackupRestore => "backup.restore" in [Operator];
+    BackupDelete => "backup.delete" in [Admin], guards_manager;
+    VolumeRead => "volume.read" in [Viewer];
+    VolumeCreate => "volume.create" in [Operator], guards_manager;
+    VolumeUse => "volume.use" in [Operator];
+    VolumeDelete => "volume.delete" in [Operator], guards_manager;
+    ImageRead => "image.read" in [Viewer, Tenant];
+    ImageImport => "image.import" in [Operator], guards_manager;
+    ImageUse => "image.use" in [Operator, Tenant];
+    ImageDelete => "image.delete" in [Operator], guards_manager;
+    StorageRead => "storage.read" in [Viewer, Tenant];
+    StorageUse => "storage.use" in [Operator, Tenant];
+    StorageModify => "storage.modify" in [Admin], guards_manager;
+    NetworkUse => "network.use" in [Operator];
     /// Forwards that listen on more than the host's loopback address.
-    NetworkExpose => "network.expose",
-    NodeRead => "node.read",
-    NodeModify => "node.modify",
-    NodeTarget => "node.target",
-    ProjectRead => "project.read",
-    ProjectModify => "project.modify",
-    FleetRead => "fleet.read",
-    FleetModify => "fleet.modify",
-    AccessRead => "access.read",
-    AccessModify => "access.modify",
-    GrantRead => "grant.read",
-    GrantModify => "grant.modify",
-    GrantBind => "grant.bind",
-    KeyRead => "key.read",
-    KeyManage => "key.manage",
-    RelayRead => "relay.read",
-    RelayModify => "relay.modify",
-    AuditRead => "audit.read",
-    OperationRead => "operation.read",
-    ManagedOverride => "managed.override",
-    SelfRead => "self.read",
-    SelfWrite => "self.write",
-    SelfDelete => "self.delete",
-    NodeRpc => "node.rpc",
-});
+    NetworkExpose => "network.expose" in [Admin];
+    NodeRead => "node.read" in [Viewer];
+    NodeModify => "node.modify" in [Admin], guards_manager;
+    NodeTarget => "node.target" in [Operator];
+    ProjectRead => "project.read" in [Viewer];
+    ProjectModify => "project.modify" in [Admin], guards_manager;
+    FleetRead => "fleet.read" in [Viewer];
+    FleetModify => "fleet.modify" in [Admin], guards_manager;
+    AccessRead => "access.read" in [Viewer];
+    AccessModify => "access.modify" in [Admin], guards_manager;
+    GrantRead => "grant.read" in [Viewer];
+    GrantModify => "grant.modify" in [Admin], guards_manager;
+    GrantBind => "grant.bind" in [Admin];
+    KeyRead => "key.read" in [Viewer];
+    KeyManage => "key.manage" in [Admin], guards_manager;
+    RelayRead => "relay.read" in [Viewer];
+    RelayModify => "relay.modify" in [Admin], guards_manager;
+    AuditRead => "audit.read" in [Admin];
+    OperationRead => "operation.read" in [Viewer], guest_grantable;
+    ManagedOverride => "managed.override" in [Admin];
+    SelfRead => "self.read" in [];
+    SelfWrite => "self.write" in [];
+    SelfDelete => "self.delete" in [];
+    NodeRpc => "node.rpc" in [];
+}
+
+/// What the declaration of a privilege says besides its name. A fact that it leaves out is false.
+#[derive(Default)]
+struct Facts {
+    roles: &'static [BuiltinRole],
+    guest_grantable: bool,
+    guards_manager: bool,
+    has_limits: bool,
+    makes_vms: bool,
+}
 
 roost_types::keyed_enum!(
     /// Roles that exist in every fleet and cannot be edited, deleted or shadowed.
@@ -78,46 +115,25 @@ roost_types::keyed_enum!(
 );
 
 /// All that a grant can give to a guest.
-pub const GUEST_GRANTABLE: &[Privilege] = &[
-    Privilege::VmRead,
-    Privilege::VmCreate,
-    Privilege::VmPower,
-    Privilege::VmConsole,
-    Privilege::VmExec,
-    Privilege::VmConnect,
-    Privilege::VmDelete,
-    Privilege::OperationRead,
-];
-
-/// What only a guest may do to itself, or only a node to another node. No role contains these.
-const NEVER_IN_A_ROLE: [Privilege; 4] = [
-    Privilege::SelfRead,
-    Privilege::SelfWrite,
-    Privilege::SelfDelete,
-    Privilege::NodeRpc,
-];
+pub static GUEST_GRANTABLE: LazyLock<Vec<Privilege>> = LazyLock::new(|| {
+    let all = Privilege::ALL.iter().copied();
+    all.filter(|privilege| privilege.facts().guest_grantable)
+        .collect()
+});
 
 impl Privilege {
     pub fn fits_a_role(self) -> bool {
-        !NEVER_IN_A_ROLE.contains(&self)
+        !self.facts().roles.is_empty()
     }
 
     /// Whether a limit of a project can be about it: what a VM is, and what goes on inside.
     pub fn has_limits(self) -> bool {
-        matches!(
-            self,
-            Self::VmCreate
-                | Self::VmConfigure
-                | Self::VmExec
-                | Self::VmProcessRead
-                | Self::VmConnect
-                | Self::VmConsole
-        )
+        self.facts().has_limits
     }
 
     /// Whether it decides how much a VM has.
     pub(crate) fn makes_vms(self) -> bool {
-        matches!(self, Self::VmCreate | Self::VmConfigure)
+        self.facts().makes_vms
     }
 }
 
@@ -125,26 +141,7 @@ impl Privilege {
 /// commands change nothing that somebody declared, so a VM that is declared in a file can still be
 /// stopped by hand. Neither can revoking a key wait for whoever declared it.
 pub fn guards_manager(op: &str, privilege: Privilege) -> bool {
-    use Privilege as P;
-    let changes_objects = matches!(
-        privilege,
-        P::VmConfigure
-            | P::VmDelete
-            | P::BackupDelete
-            | P::VolumeCreate
-            | P::VolumeDelete
-            | P::ImageImport
-            | P::ImageDelete
-            | P::StorageModify
-            | P::NodeModify
-            | P::ProjectModify
-            | P::FleetModify
-            | P::AccessModify
-            | P::GrantModify
-            | P::KeyManage
-            | P::RelayModify
-    );
-    changes_objects && op != "key.revoke"
+    privilege.facts().guards_manager && op != "key.revoke"
 }
 
 impl BuiltinRole {
@@ -153,63 +150,17 @@ impl BuiltinRole {
     }
 
     pub fn privileges(self) -> PrivilegeSet {
-        Privilege::ALL
-            .iter()
-            .copied()
-            .filter(|&privilege| privilege.fits_a_role() && self.includes(privilege))
-            .collect()
+        let all = Privilege::ALL.iter().copied();
+        all.filter(|&privilege| self.includes(privilege)).collect()
     }
 
     fn includes(self, privilege: Privilege) -> bool {
-        use Privilege as P;
-        match self {
-            Self::Admin => true,
-            Self::Viewer | Self::Converger => matches!(
-                privilege,
-                P::VmRead
-                    | P::BackupRead
-                    | P::VolumeRead
-                    | P::ImageRead
-                    | P::StorageRead
-                    | P::NodeRead
-                    | P::ProjectRead
-                    | P::FleetRead
-                    | P::AccessRead
-                    | P::GrantRead
-                    | P::KeyRead
-                    | P::RelayRead
-                    | P::OperationRead
-            ),
-            Self::Tenant => matches!(
-                privilege,
-                P::ImageRead | P::ImageUse | P::StorageRead | P::StorageUse
-            ),
-            Self::Operator => {
-                Self::Viewer.includes(privilege)
-                    || matches!(
-                        privilege,
-                        P::VmCreate
-                            | P::VmConfigure
-                            | P::VmCredentials
-                            | P::VmPower
-                            | P::VmConsole
-                            | P::VmExec
-                            | P::VmConnect
-                            | P::VmDelete
-                            | P::BackupCreate
-                            | P::BackupRestore
-                            | P::VolumeCreate
-                            | P::VolumeUse
-                            | P::VolumeDelete
-                            | P::ImageImport
-                            | P::ImageUse
-                            | P::ImageDelete
-                            | P::StorageUse
-                            | P::NetworkUse
-                            | P::NodeTarget
-                    )
+        privilege.facts().roles.contains(&self)
+            || match self {
+                Self::Admin => privilege.fits_a_role(),
+                Self::Operator | Self::Converger => Self::Viewer.includes(privilege),
+                Self::Viewer | Self::Tenant => false,
             }
-        }
     }
 }
 
