@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use roost_api::{
-    Applied, AskProject, AuditQuery, AuditRecord, BackupKey, BackupKeySpec, OPS, OpSpec, Problem,
-    ProjectContents, PutRequest, RevokeQuery, RevokedKey,
+    Applied, AskProject, AuditQuery, AuditRecord, BackupKey, BackupKeySpec, OpSpec, Problem,
+    ProjectContents, PutRequest, RevokeQuery, RevokedKey, collection, ops,
 };
 use roost_auth::{
     GrantResolved, KeyDirectory, Permit, Policy, PolicyEntry, PolicyKind, PolicySpec, Principal,
@@ -50,19 +50,20 @@ pub enum PolicyVerb {
 /// The operation that does something to objects of a kind. `None` for the settings of the fleet, which
 /// are one object that always exists, and a verb that lists or deletes.
 pub fn policy_op(kind: PolicyKind, verb: PolicyVerb) -> Option<&'static OpSpec> {
-    let verb = match verb {
-        PolicyVerb::List => "list",
-        PolicyVerb::Get => "get",
-        PolicyVerb::Put => "put",
-        PolicyVerb::Delete => "delete",
-    };
-    let kind = match kind {
-        PolicyKind::Settings => "fleet.settings",
-        kind => kind.key(),
-    };
-    OPS.iter()
-        .copied()
-        .find(|op| op.id.rsplit_once('.') == Some((kind, verb)))
+    if kind == PolicyKind::Settings {
+        return match verb {
+            PolicyVerb::Get => Some(ops::FLEET_SETTINGS_GET.spec),
+            PolicyVerb::Put => Some(ops::FLEET_SETTINGS_PUT.spec),
+            PolicyVerb::List | PolicyVerb::Delete => None,
+        };
+    }
+    let collection = collection(kind.into())?;
+    Some(match verb {
+        PolicyVerb::List => collection.list,
+        PolicyVerb::Get => collection.get,
+        PolicyVerb::Put => collection.put,
+        PolicyVerb::Delete => collection.delete,
+    })
 }
 
 /// Projects, users, groups, roles, ACL entries, tokens, devices and grants, and the audit log.
@@ -150,15 +151,24 @@ mod tests {
 
     #[test]
     fn every_kind_of_policy_has_every_verb() {
-        let several = |kind: &&PolicyKind| **kind != PolicyKind::Settings;
-        for kind in PolicyKind::ALL.iter().filter(several) {
-            for verb in [
-                PolicyVerb::List,
-                PolicyVerb::Get,
-                PolicyVerb::Put,
-                PolicyVerb::Delete,
+        let id = |kind, verb| policy_op(kind, verb).map(|op| op.id);
+        for kind in PolicyKind::ALL.iter().copied() {
+            let expected = |verb| match (kind, verb) {
+                (PolicyKind::Settings, "list" | "delete") => None,
+                (PolicyKind::Settings, verb) => Some(format!("fleet.settings.{verb}")),
+                (kind, verb) => Some(format!("{kind}.{verb}")),
+            };
+            for (verb, called) in [
+                (PolicyVerb::List, "list"),
+                (PolicyVerb::Get, "get"),
+                (PolicyVerb::Put, "put"),
+                (PolicyVerb::Delete, "delete"),
             ] {
-                assert!(policy_op(*kind, verb).is_some(), "{kind} {verb:?}");
+                assert_eq!(
+                    id(kind, verb),
+                    expected(called).as_deref(),
+                    "{kind} {verb:?}"
+                );
             }
         }
     }
