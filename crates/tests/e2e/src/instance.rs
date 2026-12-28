@@ -270,9 +270,14 @@ impl Instance {
         Ok(())
     }
 
-    /// Waits until a failpoint has killed the daemon, and starts it again without any.
     pub async fn revive(&mut self) -> anyhow::Result<()> {
-        self.wait_for_exit().await?;
+        use std::os::unix::process::ExitStatusExt as _;
+        // A harness-initiated kill would let recovery pass without hitting the failpoint.
+        let status = self.wait_for_exit().await?;
+        ensure!(
+            status.signal() == Some(Signal::ABORT.as_raw()),
+            "expected a failpoint abort, got {status}"
+        );
         self.set_failpoints("");
         self.start_daemon().await
     }
@@ -464,6 +469,10 @@ impl Instance {
                 .arg("--user")
                 .args(list)
                 .output()?;
+            ensure!(
+                output.status.success(),
+                "cannot verify unit cleanup: {output:?}"
+            );
             let units = String::from_utf8_lossy(&output.stdout);
             found.extend(units.lines().map(str::to_owned));
         }

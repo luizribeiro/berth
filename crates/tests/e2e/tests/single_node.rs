@@ -103,47 +103,53 @@ async fn restart_with(node: &mut Instance, failpoints: &str) {
     node.start_daemon().await.unwrap();
 }
 
-/// After the daemon ended itself.
-async fn revive(node: &mut Instance) {
-    node.kill_daemon().await.unwrap();
-    node.set_failpoints("");
-    node.start_daemon().await.unwrap();
+async fn create_survives(node: &mut Instance, point: &str) {
+    restart_with(node, &format!("{point}=abort")).await;
+    // A live systemd instance owns unit templates even when it has no guests.
+    let mut baseline = left_of_vms(node);
+    baseline.sort();
+    let create = create(new_id(), "web", spec());
+    let id = create.id.unwrap().to_string();
+    // Whether the answer came first is chance.
+    let _ = send(node, &create).await;
+    node.revive().await.unwrap();
+
+    // The client did not hear whether it worked, so it asks again.
+    let created = send(node, &create).await.unwrap();
+    assert_eq!(created.vm.metadata.id, id, "{point}");
+    finished(node, &created.operation).await;
+    let vm = settled(node, &id, VmPhase::Running).await;
+    let list: List<Vm> = read(node, &["vm", "list"]).await;
+    assert_eq!(list.items.len(), 1, "{point}");
+    assert!(vm.status.conditions.is_empty(), "{point}: {vm:?}");
+    ok(node, &["vm", "delete", &id, "--force"]).await;
+    let mut after = left_of_vms(node);
+    after.sort();
+    assert_eq!(after, baseline, "{point}");
 }
 
-async fn a_create_survives(node: &mut Instance, spec: &Value) {
+#[tokio::test]
+#[ignore = "e2e; shows vm.create on fake-x86_64"]
+async fn a_create_survives_a_kill_before_start() {
+    let mut node = fake().await;
     for point in [
         "create.after_reserve",
         "create.after_commit",
         "create.after_image",
         "create.after_volumes",
         "create.after_apply",
-        "create.after_start",
     ] {
-        restart_with(node, &format!("{point}=abort")).await;
-        let create = create(new_id(), "web", spec.clone());
-        let id = create.id.unwrap().to_string();
-        // Whether the answer came first is chance.
-        let _ = send(node, &create).await;
-        revive(node).await;
-
-        // The client did not hear whether it worked, so it asks again.
-        let created = send(node, &create).await.unwrap();
-        assert_eq!(created.vm.metadata.id, id, "{point}");
-        finished(node, &created.operation).await;
-        let vm = settled(node, &id, VmPhase::Running).await;
-        let list: List<Vm> = read(node, &["vm", "list"]).await;
-        assert_eq!(list.items.len(), 1, "{point}");
-        assert!(vm.status.conditions.is_empty(), "{point}: {vm:?}");
-        ok(node, &["vm", "delete", &id, "--force"]).await;
-        assert_eq!(left_of_vms(node), Vec::<String>::new(), "{point}");
+        create_survives(&mut node, point).await;
     }
+    leaves_nothing(node).await;
 }
 
 #[tokio::test]
-#[ignore = "e2e; shows vm.create on fake-x86_64"]
-async fn a_create_survives_a_kill_at_every_point() {
-    let mut node = fake().await;
-    a_create_survives(&mut node, &spec()).await;
+#[ignore = "e2e; shows vm.create on kvm-x86_64 when roost-bundle"]
+async fn guest_create_survives_a_kill_after_start() {
+    // Only a real unit can survive the daemon that started it.
+    let mut node = start(Target::Qemu).await;
+    create_survives(&mut node, "create.after_start").await;
     leaves_nothing(node).await;
 }
 
@@ -166,7 +172,7 @@ async fn a_stop_goes_on_after_a_kill_and_holds() {
     let _ = client
         .call(&ops::VM_STOP, path_of("web"), query, NoBody)
         .await;
-    revive(&mut node).await;
+    node.revive().await.unwrap();
     let down = settled(&node, "web", VmPhase::Stopped).await;
     assert_eq!(down.status.desired_power, DesiredPower::Stopped);
 
