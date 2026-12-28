@@ -4,19 +4,20 @@ use bytes::Bytes;
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use roost_api::{
-    Applied, ContentQuery, DeleteQuery, DigestPath, ExportQuery, FieldError, Image, ImagePath,
-    ImageSpec, ImportQuery, List, ListQuery, NoBody, NoPath, PoolPath, Problem, ProjectQuery,
-    PutQuery, PutRequest, StoragePool, StoragePoolSpec, Volume, VolumePath, VolumeSpec, ops,
+    Applied, ContentQuery, ConvertImage, DeleteQuery, DigestPath, ExportQuery, FieldError, Image,
+    ImagePath, ImageSpec, ImportQuery, List, ListQuery, NoBody, NoPath, NoQuery, PoolPath, Problem,
+    ProjectQuery, PutQuery, PutRequest, StoragePool, StoragePoolSpec, StoredObject, Volume,
+    VolumePath, VolumeSpec, ops,
 };
-use roost_auth::{Permit, Privilege, Target};
-use roost_service::{BoxRead, ImportImage, WriteOptions, any_image};
+use roost_auth::{Privilege, Target};
+use roost_service::{BoxRead, Facts, ImportImage, WriteOptions, any_image};
 use roost_spec::{ImageRef, code};
 use roost_types::{Name, UniqueName, VolumeRef};
 use tokio::time::timeout;
 use tokio_util::io::StreamReader;
 
 use super::{
-    call::{Also, Call, validated},
+    call::{Call, validated},
     reply::{self, Reply},
     routes::{Routes, invalid},
 };
@@ -43,14 +44,29 @@ pub fn add(routes: &mut Routes) {
     routes.add(&ops::STORAGE_DELETE, delete_pool);
 }
 
+struct Stored {
+    /// Only of a conversion.
+    source: Option<Target>,
+    pool: Target,
+}
+
+impl Facts for Stored {
+    type Object = StoredObject;
+
+    fn touched(&self, object: StoredObject) -> Result<Vec<Target>, Problem> {
+        Ok(match object {
+            StoredObject::Source => self.source.iter().cloned().collect(),
+            StoredObject::Pool => vec![self.pool.clone()],
+        })
+    }
+}
+
 impl Call {
-    /// Whoever writes something into a pool has to be allowed to use the pool.
-    async fn permit_in_pool(&self, target: &Target, pool: &Name) -> Result<Permit, Problem> {
+    /// Also in a pool that nobody made: whoever is refused does not learn whether there is one.
+    fn stored_in(&self, pool: &Name) -> Result<Stored, Problem> {
         let nodes = self.deps().late.fleet()?.node_facts();
         let pool = Target::storage(pool.clone(), self.me(), &nodes);
-        let uses = [(Privilege::StorageUse, pool)];
-        self.permit_by_hand(self.spec, target, Also::uses(&uses))
-            .await
+        Ok(Stored { source: None, pool })
     }
 
     async fn with_known_users(&self, mut image: Image) -> Result<Image, Problem> {
@@ -106,7 +122,8 @@ async fn put_image(
 ) -> Result<Applied<Image>, Problem> {
     validated(&image)?;
     let target = call.image(&ImageRef::Name(path.image)).await?;
-    let permit = call.permit_in_pool(&target, &image.spec.storage).await?;
+    let stored = call.stored_in(&image.spec.storage)?;
+    let permit = call.permit_with(&target, &stored).await?;
     let options = call.put_options(&query)?;
     let storage = call.deps().late.storage()?;
     let applied = storage.put_image(&permit, image, options).await?;
@@ -160,7 +177,8 @@ fn missing(parameter: &str) -> Problem {
 async fn import(mut call: Call, path: ImagePath, query: ImportQuery) -> Result<Reply, Problem> {
     let target = call.image(&ImageRef::Name(path.image)).await?;
     let pool = query.storage.unwrap_or_else(Name::default_storage);
-    let permit = call.permit_in_pool(&target, &pool).await?;
+    let stored = call.stored_in(&pool)?;
+    let permit = call.permit_with(&target, &stored).await?;
     let signed = call.caller()?.upload;
     let sha256 = match (signed, query.sha256) {
         (Some(signed), Some(named)) if signed != named => {
@@ -192,21 +210,16 @@ async fn import(mut call: Call, path: ImagePath, query: ImportQuery) -> Result<R
 async fn convert(
     call: Call,
     path: ImagePath,
-    _: roost_api::NoQuery,
-    request: roost_api::ConvertImage,
+    _: NoQuery,
+    request: ConvertImage,
 ) -> Result<Image, Problem> {
     let destination = call.image(&ImageRef::Name(path.image)).await?;
-    let source = Target::image(request.source.clone(), call.me());
-    let nodes = call.deps().late.fleet()?.node_facts();
-    let pool = Target::storage(request.storage.clone(), call.me(), &nodes);
-    let uses = [
-        (Privilege::ImageRead, source.clone()),
-        (Privilege::ImageUse, source),
-        (Privilege::StorageUse, pool),
-    ];
-    let permit = call
-        .permit_by_hand(call.spec, &destination, Also::uses(&uses))
-        .await?;
+    // Nobody looks for the source yet: whoever is refused does not learn whether there is one.
+    let stored = Stored {
+        source: Some(Target::image(request.source.clone(), call.me())),
+        ..call.stored_in(&request.storage)?
+    };
+    let permit = call.permit_with(&destination, &stored).await?;
     let storage = call.deps().late.storage()?;
     let image = storage
         .convert_image(&permit, request, call.write_options()?)
@@ -216,10 +229,7 @@ async fn convert(
 
 async fn export(call: Call, path: ImagePath, query: ExportQuery) -> Result<Reply, Problem> {
     let target = call.image(&ImageRef::Name(path.image.clone())).await?;
-    let uses = [(Privilege::ImageUse, target.clone())];
-    let permit = call
-        .permit_by_hand(call.spec, &target, Also::uses(&uses))
-        .await?;
+    let permit = call.permit(&target).await?;
     let storage = call.deps().late.storage()?;
     reply::image(
         storage
@@ -283,7 +293,8 @@ async fn put_volume(
 ) -> Result<Applied<Volume>, Problem> {
     validated(&volume)?;
     let target = call.volume(&path.volume, query.project.clone()).await?;
-    let permit = call.permit_in_pool(&target, &volume.spec.storage).await?;
+    let stored = call.stored_in(&volume.spec.storage)?;
+    let permit = call.permit_with(&target, &stored).await?;
     let options = call.put_options(&query)?;
     let storage = call.deps().late.storage()?;
     storage.put_volume(&permit, volume, options).await

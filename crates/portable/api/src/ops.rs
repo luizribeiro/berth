@@ -14,7 +14,7 @@ use crate::{
     AuthKind, Declaration, IfMatch, Manifest, Method, Op, OpScope, OpSpec, Owner, Rule,
     declare::join,
     params::*,
-    payload::{Bytes, NoBody, Upgrade},
+    payload::{NoBody, Upgrade},
     resources::*,
 };
 
@@ -250,91 +250,6 @@ ops! {
         (NoPath, NoQuery, PlanRequest) -> PlanReply
         [VmCreate, Vm, Granted, Local] { listed: SPEC_USES }
         "Show where a VM would run, and why";
-
-    IMAGE_LIST: "image.list" Get "/v1/images"
-        (NoPath, ListQuery, NoBody) -> List<Image>
-        [ImageRead, Image, Never, Fanout]
-        "List images";
-
-    IMAGE_GET: "image.get" Get "/v1/images/{image}"
-        (ImagePath, ProjectQuery, NoBody) -> Image
-        [ImageRead, Image, Never, Local]
-        "Show an image";
-
-    IMAGE_PUT: "image.put" Put "/v1/images/{image}"
-        (ImagePath, PutQuery, PutRequest<ImageSpec>) -> Applied<Image>
-        [ImageImport, Image, Never, Local] { listed: &[Privilege::StorageUse] }
-        "Create or replace an image";
-
-    IMAGE_DELETE: "image.delete" Delete "/v1/images/{image}"
-        (ImagePath, DeleteQuery, NoBody) -> NoBody
-        [ImageDelete, Image, Never, Local] { success: 204 }
-        "Delete an image";
-
-    IMAGE_IMPORT: "image.import" Post "/v1/images/{image}/content"
-        (ImagePath, ImportQuery, Bytes) -> Image
-        [ImageImport, Image, Never, Local] { success: 201, version: IfMatch::Optional, listed: &[Privilege::StorageUse] }
-        "Upload an image";
-
-    IMAGE_CONVERT: "image.convert" Post "/v1/images/{image}/convert"
-        (ImagePath, NoQuery, ConvertImage) -> Image
-        [ImageImport, Image, Never, Local] { success: 201, listed: &[Privilege::ImageRead, Privilege::ImageUse, Privilege::StorageUse] }
-        "Convert a pinned local image into a new name without overwriting anything";
-
-    IMAGE_EXPORT: "image.export" Get "/v1/images/{image}/content"
-        (ImagePath, ExportQuery, NoBody) -> Bytes
-        [ImageRead, Image, Never, Local] { listed: &[Privilege::ImageUse] }
-        "Download a named image at its expected digest";
-
-    IMAGE_CONTENT: "image.content" Get "/v1/images/by-digest/{sha256}/content"
-        (DigestPath, ContentQuery, NoBody) -> Bytes
-        [NodeRpc, Image, Never, Local] { auth: AuthKind::Node }
-        "Download an image to another node";
-
-    VOLUME_LIST: "volume.list" Get "/v1/volumes"
-        (NoPath, ListQuery, NoBody) -> List<Volume>
-        [VolumeRead, Volume, Never, Local]
-        "List volumes";
-
-    VOLUME_GET: "volume.get" Get "/v1/volumes/{volume}"
-        (VolumePath, ProjectQuery, NoBody) -> Volume
-        [VolumeRead, Volume, Never, Local]
-        "Show a volume";
-
-    VOLUME_PUT: "volume.put" Put "/v1/volumes/{volume}"
-        (VolumePath, PutQuery, PutRequest<VolumeSpec>) -> Applied<Volume>
-        [VolumeCreate, Volume, Never, Local] { listed: &[Privilege::StorageUse] }
-        "Create or replace a volume";
-
-    VOLUME_DELETE: "volume.delete" Delete "/v1/volumes/{volume}"
-        (VolumePath, DeleteQuery, NoBody) -> NoBody
-        [VolumeDelete, Volume, Never, Local] { success: 204 }
-        "Delete a volume";
-
-    STORAGE_LIST: "storage.list" Get "/v1/storage-pools"
-        (NoPath, ListQuery, NoBody) -> List<StoragePool>
-        [StorageRead, Storage, Never, Local]
-        "List storage pools";
-
-    STORAGE_GET: "storage.get" Get "/v1/storage-pools/{pool}"
-        (PoolPath, ProjectQuery, NoBody) -> StoragePool
-        [StorageRead, Storage, Never, Local]
-        "Show a storage pool";
-
-    STORAGE_PUT: "storage.put" Put "/v1/storage-pools/{pool}"
-        (PoolPath, PutQuery, PutRequest<StoragePoolSpec>) -> Applied<StoragePool>
-        [StorageModify, Storage, Never, Local]
-        "Create or replace a storage pool";
-
-    STORAGE_DELETE: "storage.delete" Delete "/v1/storage-pools/{pool}"
-        (PoolPath, DeleteQuery, NoBody) -> NoBody
-        [StorageModify, Storage, Never, Local] { success: 204 }
-        "Delete a storage pool";
-
-    TELEMETRY_LIST: "telemetry.list" Get "/v1/telemetry"
-        (NoPath, ProjectQuery, NoBody) -> Telemetry
-        [VmRead, Vm, Never, Local]
-        "Sample local VMs visible to the caller and, with node.read, the host";
 
     NODE_LIST: "node.list" Get "/v1/nodes"
         (NoPath, ListQuery, NoBody) -> List<Node>
@@ -670,11 +585,6 @@ ops! {
         (OperationPath, OperationQuery, NoBody) -> Operation
         [OperationRead, Operation, Granted, Host]
         "Show an operation";
-
-    EVENT_WATCH: "event.watch" Get "/v1/events"
-        (NoPath, EventQuery, NoBody) -> Event
-        [VmRead, Vm, Never, Local]
-        "Follow changes as they happen";
 
     AUDIT_LIST: "audit.list" Get "/v1/audit"
         (NoPath, AuditQuery, NoBody) -> List<AuditRecord>

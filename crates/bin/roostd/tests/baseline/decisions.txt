@@ -2474,6 +2474,24 @@ vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
 vm.get Screen root: vm.read on vm /vms/shop in yard [] -> allow
 vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
 
+# images::an_image_or_a_volume_takes_rights_on_all_that_goes_into_it
+image.convert Permit oscar with oscar-laptop: image.import on image /images/some [image.read on image /images/absent, image.use on image /images/absent, storage.use on storage /storage/default, image.read] -> UseDenied { index: 0 }; UseDenied { index: 1 }; UseDenied { index: 2 }; allow by acl new-image
+image.convert Permit oscar with oscar-laptop: image.import on image /images/some [image.read on image /images/original, image.use on image /images/original, storage.use on storage /storage/default, image.read] -> UseDenied { index: 0 }; UseDenied { index: 1 }; UseDenied { index: 2 }; allow by acl new-image
+image.export Permit oscar with oscar-laptop: image.read on image /images/absent [image.use] -> NoRole; UseDenied { index: 0 }; allow by acl no-source
+image.export Permit oscar with oscar-laptop: image.read on image /images/original [image.use] -> NoRole; UseDenied { index: 0 }; allow by acl source
+image.import Permit oscar with oscar-laptop: image.import on image /images/some [storage.use on storage /storage/default, image.read] -> UseDenied { index: 0 }; allow by acl new-image; UseDenied { index: 0 }; allow by acl new-image
+image.import Permit root: image.import on image /images/original [storage.use on storage /storage/default, image.read] -> allow by LocalAdmin
+image.put Permit oscar with oscar-laptop: image.import on image /images/some [storage.use on storage /storage/default, image.read] -> UseDenied { index: 0 }; allow by acl new-image; UseDenied { index: 0 }; allow by acl new-image
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+volume.put Permit oscar with oscar-laptop: volume.create on volume /volumes/some in lab [storage.use on storage /storage/default, volume.read] -> UseDenied { index: 0 }; allow by acl new-volume; UseDenied { index: 0 }; allow by acl new-volume
+
 # images::an_upload_says_what_it_is_and_arrives_whole
 image.import Permit root: image.import on image /images/debian at <1> [storage.use on storage /storage/default, image.read] -> allow by LocalAdmin
 

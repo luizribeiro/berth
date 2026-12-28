@@ -4,7 +4,16 @@ use roost_types::{Incarnation, Millis, NodeId, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::payload::json_payload;
+use crate::{NoBody, NoPath, ProjectQuery, declare::ops, payload::json_payload};
+
+ops! {
+    target: Vm, runs_on: Local, guests: Never;
+
+    /// Sample local VMs visible to the caller and, with node.read, the host
+    TELEMETRY_LIST: "telemetry.list" Get "/v1/telemetry"
+        (NoPath, ProjectQuery, NoBody) -> Telemetry
+        { requires: VmRead }
+}
 
 /// Counters from one node. Unavailable counters are absent or null. Compare only
 /// successive samples of the same node and discard differences across resets.

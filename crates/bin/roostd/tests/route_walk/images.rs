@@ -4,9 +4,10 @@
 use std::sync::Arc;
 
 use http::StatusCode;
-use roost_api::{Image, List, Problem, ProblemCode};
+use roost_api::{Image, List, OpSpec, Problem, ProblemCode, ops};
+use roost_auth::{PolicySpec, Privilege, RoleSpec};
 use roost_service::NodeConfig;
-use roost_types::VmId;
+use roost_types::{Sha256, VmId};
 use serde_json::{Value, json};
 
 use crate::fakes::Pictures;
@@ -43,6 +44,91 @@ async fn an_image_does_not_show_whose_vms_use_it() {
             assert_eq!(image.status.used_by, sees, "{caller:?}");
         }
         assert_eq!(listed.items.len(), 1);
+    }
+}
+
+/// Rights on other objects of the same kind never help, and whoever lacks several hears about the
+/// first. Whether there is such an image is not for the ears of whoever may not see it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_image_or_a_volume_takes_rights_on_all_that_goes_into_it() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let content = vec![0; 1 << 20];
+    let digest = Sha256::of(&content);
+    let path = format!("/v1/images/original/content?format=raw&sha256={digest}");
+    let made = request("POST", &path, &Value::Null).map(|_| content.into());
+    let made = world.send(root(), made).await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+
+    use Privilege::*;
+    let role = |called: &str, privileges: &[Privilege]| {
+        let privileges = privileges.iter().copied().collect();
+        let role = RoleSpec {
+            privileges,
+            ..RoleSpec::default()
+        };
+        world.fleet.put(called, &PolicySpec::Role(role));
+    };
+    role("maker", &[ImageImport, ImageRead, VolumeCreate, VolumeRead]);
+    role("other", &[ImageRead, ImageUse, StorageUse]);
+    role("source", &[]);
+    role("pool", &[]);
+    for (called, path, given) in [
+        ("new-image", "/images/some", "maker"),
+        ("new-volume", "/projects/lab", "maker"),
+        ("other-image", "/images/other", "other"),
+        ("other-pool", "/storage/other", "other"),
+        ("source", "/images/original", "source"),
+        ("no-source", "/images/absent", "source"),
+        ("pool", "/storage/default", "pool"),
+    ] {
+        world.fleet.put(called, &acl(path, user("oscar"), given));
+    }
+
+    let ask = async |spec: &OpSpec, source: &str| {
+        let mut call = world.call(spec, &web);
+        if spec.id == "image.export" {
+            let path = format!("/v1/images/{source}/content?sha256={digest}");
+            *call.uri_mut() = path.parse().unwrap();
+        }
+        let call = call.map(|body| {
+            let body = String::from_utf8(body.to_vec()).unwrap();
+            body.replace("original", source).into()
+        });
+        let answer = world.ask(Caller::ForeignOperator, spec, call).await;
+        assert!(!answer.status.is_server_error(), "{}", answer.body);
+        let is_refused = answer.status == StatusCode::FORBIDDEN;
+        is_refused.then(|| answer.body["detail"].as_str().unwrap().to_owned())
+    };
+    let no_pool = Some("storage.use on /storage/default is not allowed");
+    let hidden = Some("no role gives image.read here");
+    let unseen = Some("image.read on /images/original is not allowed");
+    let unusable = Some("image.use on /images/original is not allowed");
+    for (source, pool, goes_in, convert, export) in [
+        (&[][..], &[][..], no_pool, unseen, hidden),
+        (&[ImageUse], &[StorageUse], None, unseen, hidden),
+        (&[ImageRead], &[], no_pool, unusable, unusable),
+        (&[ImageRead, ImageUse], &[], no_pool, no_pool, None),
+        (&[ImageRead, ImageUse], &[StorageUse], None, None, None),
+    ] {
+        role("source", source);
+        role("pool", pool);
+        for (spec, expected) in [
+            (ops::IMAGE_PUT.spec, goes_in),
+            (ops::IMAGE_IMPORT.spec, goes_in),
+            (ops::VOLUME_PUT.spec, goes_in),
+            (ops::IMAGE_CONVERT.spec, convert),
+            (ops::IMAGE_EXPORT.spec, export),
+        ] {
+            let refused = ask(spec, "original").await;
+            assert_eq!(refused.as_deref(), expected, "{}", spec.id);
+            if !matches!(spec.id, "image.convert" | "image.export") {
+                continue;
+            }
+            let of_nothing = ask(spec, "absent").await;
+            let of_nothing = of_nothing.map(|detail| detail.replace("absent", "original"));
+            assert_eq!(of_nothing, refused, "{}", spec.id);
+        }
     }
 }
 

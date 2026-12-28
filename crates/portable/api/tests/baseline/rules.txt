@@ -12,6 +12,20 @@
 grant.put
   grant.bind by the service: Handout
 
+image.convert
+  image.read on one: the image that is converted
+  image.use on one: the image that is converted
+  storage.use on one: the storage pool that is written
+
+image.export
+  image.use on the target
+
+image.import
+  storage.use on one: the storage pool that is written
+
+image.put
+  storage.use on one: the storage pool that is written
+
 vm.snapshot.create
   vm.credentials on the target
   storage.use on any number: each storage pool that has a disk of the VM, and the default pool when the VM has EFI variables
@@ -24,3 +38,6 @@ vm.snapshot.restore
   vm.power on the target
   vm.credentials on the target
   storage.use on any number: each storage pool that has a disk of the VM, and the default pool when the VM has EFI variables
+
+volume.put
+  storage.use on one: the storage pool that is written

@@ -1,8 +1,8 @@
-use roost_types::{BackupId, Name, NodeId, ObjectId, OperationId, UnixMillis, VmId};
-use schemars::{JsonSchema, Schema, SchemaGenerator};
+use roost_types::{BackupId, NodeId, OperationId, UnixMillis, VmId};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Kind, Payload, PayloadKind, Problem, payload};
+use crate::{Problem, payload};
 
 /// Something that takes a while. The VM's host owns it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -71,35 +71,3 @@ pub struct Progress {
     pub done: u64,
     pub total: Option<u64>,
 }
-
-/// One line of `GET /v1/events`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct Event {
-    pub seq: u64,
-    pub at: UnixMillis,
-    pub kind: Kind,
-    pub action: EventAction,
-    pub id: String,
-    pub name: Option<Name>,
-    pub project: Option<Name>,
-    /// Which project of that name it was: a later one may be somebody else's.
-    pub project_id: Option<ObjectId>,
-    pub message: String,
-}
-
-impl Payload for Event {
-    const KIND: PayloadKind = PayloadKind::Ndjson;
-
-    fn schema(generator: &mut SchemaGenerator) -> Option<Schema> {
-        payload::json_schema::<Self>(generator)
-    }
-}
-
-roost_types::keyed_enum!(EventAction {
-    Created => "created",
-    Updated => "updated",
-    Deleted => "deleted",
-    Status => "status",
-    Unknown => "unknown",
-} else Unknown);

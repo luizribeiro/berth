@@ -22,9 +22,6 @@ const DECLARED: &[(&str, &[&str])] = &[
     ("nodes", &["node.put"]),
     ("grants", &["grant.put", "grant.delete"]),
     ("nodeSettings", &["node.settings.put"]),
-    ("storagePools", &["storage.put", "storage.delete"]),
-    ("images", &["image.put", "image.import", "image.delete"]),
-    ("volumes", &["volume.put", "volume.delete"]),
     ("vms", &["vm.create", "vm.put", "vm.patch", "vm.delete"]),
     ("revokedKeys", &["key.revoke"]),
     ("signedChanges", &["roster.append"]),
@@ -44,7 +41,6 @@ const NOT_DECLARED: &[(&str, &[&str])] = &[
             "vm.unlock",
             "vm.clone",
             "vm.move",
-            "image.convert",
         ],
     ),
     (

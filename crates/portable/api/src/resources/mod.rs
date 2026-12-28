@@ -1,12 +1,15 @@
 mod access;
 mod backup;
+mod event;
 mod fleet;
+mod image;
 mod node;
 mod operation;
+mod pool;
 mod settings;
-mod storage;
 mod telemetry;
 mod vm;
+mod volume;
 mod workload;
 
 use roost_auth::{OwnerChain, Signed};
@@ -22,18 +25,21 @@ use serde_json::Value;
 
 pub use access::*;
 pub use backup::*;
+pub use event::*;
 pub use fleet::*;
+pub use image::*;
 pub use node::*;
 pub use operation::*;
+pub use pool::*;
 pub use settings::*;
-pub use storage::*;
 pub use telemetry::*;
 pub use vm::*;
+pub use volume::*;
 pub use workload::*;
 
 use crate::{Payload, payload};
 
-crate::declare::families![vm];
+crate::declare::families![event, image, pool, telemetry, vm, volume];
 
 roost_types::keyed_enum!(Kind {
     Vm => "vm",
