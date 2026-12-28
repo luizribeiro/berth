@@ -194,7 +194,7 @@ async fn leaves_nothing(node: Instance) {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows backup.init backup.archive backup.open backup.helper vm.backup backup.restore on fake-x86_64; refuses vm.backup backup.restore backup.delete on fake-x86_64"]
 async fn a_disk_comes_back_with_roost_and_without_it() {
     let mut node = Target::Fake.node("attic").await.unwrap();
     let store = store_of(&node);
@@ -248,7 +248,7 @@ fn files_below(directory: &Path, found: &mut Vec<PathBuf>) {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.backup backup.list on fake-x86_64"]
 async fn a_backup_and_its_vm_survive_roostd_at_every_step() {
     let mut node = Target::Fake.node("attic").await.unwrap();
     let store = store_of(&node);
@@ -266,7 +266,7 @@ async fn a_backup_and_its_vm_survive_roostd_at_every_step() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.restore backup.restore on fake-x86_64"]
 async fn a_restore_happens_as_a_whole_or_not_at_all() {
     let mut node = Target::Fake.node("attic").await.unwrap();
     let store = store_of(&node);
@@ -305,7 +305,7 @@ async fn a_restore_happens_as_a_whole_or_not_at_all() {
 
 /// The other node has the directory, as after somebody has carried the disk over.
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows backup.restore on fake-x86_64>fake-x86_64; refuses backup.restore on fake-x86_64>fake-x86_64"]
 async fn a_vm_comes_back_on_another_node_when_its_own_is_gone() {
     let (mut home, mut attic) = (
         Target::Fake.node("home").await.unwrap(),
@@ -357,7 +357,7 @@ async fn inside(node: &Instance, vm: &str, script: &str) -> String {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.backup vm.restore backup.restore backup.archive op.list on kvm-x86_64"]
 async fn guest_comes_back_as_it_was() {
     let mut node = Target::Qemu.node("attic").await.unwrap();
     let store = store_of(&node);

@@ -187,19 +187,19 @@ fn round_trip(first: &str, mode: FirstSwitch) {
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.compatibility vm.switch-backend on vz-arm64>hvf-arm64 hvf-arm64>vz-arm64; refuses vm.switch-backend on vz-arm64>hvf-arm64 hvf-arm64>vz-arm64"]
 fn alpine_switches_from_vz_to_hvf_and_back() {
     round_trip("vz", FirstSwitch::Complete);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.compatibility vm.switch-backend on vz-arm64>hvf-arm64 hvf-arm64>vz-arm64; refuses vm.switch-backend on vz-arm64>hvf-arm64 hvf-arm64>vz-arm64"]
 fn interrupted_switch_to_vz_recovers_under_launchd() {
     round_trip("qemu", FirstSwitch::Interrupt);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.compatibility vm.switch-backend on vz-arm64>hvf-arm64 hvf-arm64>vz-arm64; refuses vm.switch-backend on vz-arm64>hvf-arm64 hvf-arm64>vz-arm64"]
 fn pending_switch_to_hvf_recovers_under_launchd() {
     round_trip("vz", FirstSwitch::Pending);
 }

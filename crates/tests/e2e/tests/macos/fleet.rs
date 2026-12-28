@@ -307,7 +307,7 @@ fn restrictions(fleet: &Fleet<'_>, linux: &Value, nested: bool) {
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows fleet.join placement.plan vm.create vm.start vm.pause vm.resume vm.stop stop.acpi on vz-arm64; refuses boot.order on vz-arm64; refuses vm.move vm.move.preflight on vz-arm64>fake-arm64 fake-arm64>vz-arm64"]
 fn signed_placement_and_power_across_mixed_nodes() {
     let home = Foreground::start("home", "fake");
     let arm = Foreground::start("arm", "vz");

@@ -398,7 +398,7 @@ fn node_of(created: &VmCreated) -> NodeId {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.create vm.list vm.get vm.stop vm.delete node.list node.get on fake-x86_64; refuses vm.create on fake-x86_64"]
 async fn a_vm_goes_where_it_fits_and_answers_from_every_node() {
     let lab = Lab::new(3).await;
     for (at, memory) in [(0, 1024), (1, 2048), (2, 8192)] {
@@ -499,7 +499,7 @@ async fn a_vm_goes_where_it_fits_and_answers_from_every_node() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.create vm.list on fake-x86_64"]
 async fn a_node_that_dies_with_a_reservation_is_replaced() {
     let mut lab = Lab::new(3).await;
     for (at, memory) in [(0, 512), (1, 2048), (2, 8192)] {
@@ -527,7 +527,7 @@ async fn a_node_that_dies_with_a_reservation_is_replaced() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.create on fake-x86_64; refuses vm.create on fake-x86_64"]
 async fn two_nodes_race_for_the_last_slot() {
     let lab = Lab::new(3).await;
     for (at, memory) in [(0, 512), (1, 512), (2, 2048)] {
@@ -547,7 +547,7 @@ async fn two_nodes_race_for_the_last_slot() {
 
 /// Every node counts alone, so what is too much for one goes to the next.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows fleet.settings.put vm.create on fake-x86_64; refuses vm.create on fake-x86_64"]
 async fn a_project_leaves_room_on_every_node() {
     let lab = Lab::new(2).await;
     let alice = lab.alice(0).await;
@@ -578,7 +578,7 @@ async fn a_project_leaves_room_on_every_node() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows fleet.join vm.get on fake-x86_64>fake-x86_64"]
 async fn a_node_brings_its_vms_along() {
     // Its owner claims this fleet over the API.
     let (home, other) = (start(0, "").await, start(1, "").await);
@@ -609,7 +609,7 @@ async fn wait_for(console: &mut ApiStream, said: &mut String, text: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows image.import vm.create vm.console console.serial on kvm-x86_64>kvm-x86_64"]
 async fn a_real_guest_is_used_through_another_node() {
     let mut nodes = Vec::new();
     for at in 0..2 {
@@ -672,7 +672,7 @@ async fn a_real_guest_is_used_through_another_node() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows invite.delete on fake-x86_64; refuses fleet.join on fake-x86_64"]
 async fn an_invite_that_is_not_good_any_more_lets_nobody_in() {
     let lab = Lab::apart(3).await;
     let (_, used) = lab.invite(HOUR).await;
@@ -695,7 +695,7 @@ async fn an_invite_that_is_not_good_any_more_lets_nobody_in() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows node.list vm.list on fake-x86_64"]
 async fn a_list_names_the_node_that_is_down() {
     let mut lab = Lab::new(3).await;
     lab.offer(0, 512).await;
@@ -730,7 +730,7 @@ async fn a_list_names_the_node_that_is_down() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows roster.get roster.append vm.stop vm.list on fake-x86_64; refuses roster.append vm.list on fake-x86_64"]
 async fn the_fleet_works_without_its_home() {
     let mut lab = Lab::new(3).await;
     lab.offer(0, 512).await;
@@ -816,7 +816,7 @@ async fn the_fleet_works_without_its_home() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows node.delete on fake-x86_64; refuses fleet.transport on fake-x86_64"]
 async fn a_removed_node_is_a_stranger() {
     let mut lab = Lab::new(3).await;
     let alice = lab.alice(0).await;
@@ -992,7 +992,7 @@ fn signed(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows access.authorization audit.list on fake-x86_64; refuses roster.append node.put vm.get vm.stop vm.delete vm.list on fake-x86_64"]
 async fn a_hostile_member_gets_nothing_that_is_not_its_own() {
     let mut lab = Lab::new(3).await;
     lab.offer(0, 512).await;

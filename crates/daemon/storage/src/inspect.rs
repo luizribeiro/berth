@@ -521,7 +521,7 @@ mod tests {
 
     #[cfg(feature = "wasmi-image-worker")]
     #[tokio::test]
-    #[ignore = "requires the private daemon and image worker installed together"]
+    #[ignore = "requires ROOST_WASMI_PACKAGED_DAEMON with its image worker; shows image.inspect image.expand on any when wasmi-image-worker"]
     async fn the_packaged_interpreter_passes_the_startup_probe() {
         let daemon = std::env::var_os("ROOST_WASMI_PACKAGED_DAEMON")
             .expect("set ROOST_WASMI_PACKAGED_DAEMON to the opt-in roostd executable");

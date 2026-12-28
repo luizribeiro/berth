@@ -91,7 +91,7 @@ fn exchange(lab: &Lab) {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows guest-channel.vsock vm.connect vm.cp vm.exec on vz-arm64; refuses vm.connect on vz-arm64"]
 async fn tcp_over_vsock_respects_guest_policy_without_a_nic() {
     let lab = guest();
     lab.up("vz");

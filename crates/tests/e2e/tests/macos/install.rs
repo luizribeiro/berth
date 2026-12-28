@@ -276,13 +276,13 @@ fn alpine(first: &str, other: &str) {
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows volume.set volume.show volume.delete vm.clone abi.disk-serial boot.uefi on vz-arm64; shows vm.switch-backend on vz-arm64>hvf-arm64 hvf-arm64>vz-arm64"]
 fn guest_vz_installed_alpine_round_trip() {
     alpine("vz", "qemu");
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows volume.set volume.show volume.delete vm.clone abi.disk-serial boot.uefi on hvf-arm64; shows vm.switch-backend on vz-arm64>hvf-arm64 hvf-arm64>vz-arm64"]
 fn guest_hvf_installed_alpine_round_trip() {
     alpine("qemu", "vz");
 }

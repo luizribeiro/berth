@@ -248,7 +248,7 @@ async fn resume(home: &Instance, to: &str, cancel: bool) {
 }
 
 #[tokio::test]
-#[ignore = "e2e; shows vm.move vm.move.preflight on fake-x86_64>fake-x86_64"]
+#[ignore = "e2e; shows vm.move vm.move.preflight vm.move.cancel on fake-x86_64>fake-x86_64; refuses vm.move.cancel vm.start vm.unlock vm.set on fake-x86_64>fake-x86_64"]
 async fn a_move_survives_either_daemon_and_can_only_be_cancelled_before_surrender() {
     for (point, source, cancel) in [
         ("after_block", true, true),
@@ -283,8 +283,12 @@ async fn a_move_survives_either_daemon_and_can_only_be_cancelled_before_surrende
         }
         if matches!(point, "after_surrender" | "after_activate") {
             let args = [&MOVE[..], &["--cancel"]].concat();
-            let reply = home.roost(&args).await.unwrap();
-            assert!(!reply.status.success(), "{point}: {reply:?}");
+            let reason = fails(&home, &args, 1).await;
+            assert!(
+                reason.contains("already on that node")
+                    || reason.contains("no move left to cancel"),
+                "{point}: {reason}"
+            );
         }
         at(&home, &web, if cancel { "home" } else { "attic" }).await;
         if point == "after_activate" {
@@ -390,7 +394,7 @@ async fn guest_laptop_moves_a_vm_and_finds_it_on_its_new_node() {
 }
 
 #[tokio::test]
-#[ignore = "e2e; shows audit.list vm.move.preflight on fake-x86_64>fake-x86_64"]
+#[ignore = "e2e; shows audit audit.list vm.move.preflight on fake-x86_64>fake-x86_64"]
 async fn both_nodes_audit_the_same_authorized_move_request() {
     let (home, attic, web) = fleet(Target::Fake).await;
     ok(&home, &["vm", "stop", "web", "--force"]).await;

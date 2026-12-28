@@ -1,6 +1,7 @@
 //! Who may do what, on two real nodes of one fleet. Every rule is tried on the home node, on the
 //! other one, through lists that ask both, through placement and through requests that one node
 //! passes on to another.
+//! fixtures: none
 #![allow(clippy::unwrap_used)]
 
 use std::{
@@ -27,7 +28,7 @@ use tokio::time::{Instant, sleep, timeout};
 const NEWS: Duration = Duration::from_secs(30);
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows fleet.transport roster.get on fake-x86_64"]
 async fn a_taken_udp_port_is_replaced_in_the_roster() -> anyhow::Result<()> {
     let taken = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
     let taken_addr = taken.local_addr()?;
@@ -323,7 +324,7 @@ async fn names(client: &Client) -> Vec<String> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows access.authorization vm.list on fake-x86_64; refuses vm.create vm.put vm.patch vm.stop vm.start vm.reset vm.delete vm.console project.put on fake-x86_64"]
 async fn a_viewer_sees_everything_and_changes_nothing() {
     let fleet = Fleet::new().await;
     let vms = fleet.vms("lab").await;
@@ -348,7 +349,7 @@ async fn a_viewer_sees_everything_and_changes_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows access.authorization vm.list operation.list vm.start vm.stop on fake-x86_64; refuses vm.get vm.create on fake-x86_64"]
 async fn an_operator_of_one_project_learns_nothing_of_another() {
     let fleet = Fleet::new().await;
     let lab = fleet.vms("lab").await;
@@ -431,7 +432,7 @@ async fn an_operator_of_one_project_learns_nothing_of_another() {
 /// Whoever is root on one node asks through its socket. The node passes the request on, and says
 /// for whom.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows access.authorization vm.list on fake-x86_64; refuses vm.get vm.create acl.put user.put on fake-x86_64"]
 async fn root_of_one_node_is_nobody_on_another() {
     let fleet = Fleet::new().await;
     let [on_home, on_attic] = fleet.vms("lab").await;
@@ -458,7 +459,7 @@ async fn root_of_one_node_is_nobody_on_another() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows access.authorization node.put on fake-x86_64; refuses vm.get on fake-x86_64"]
 async fn rights_on_a_node_are_none_on_the_vms_of_others() {
     let fleet = Fleet::new().await;
     let [_, on_attic] = fleet.vms("lab").await;
@@ -481,7 +482,7 @@ async fn rights_on_a_node_are_none_on_the_vms_of_others() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows access.authorization role.put acl.put project.get on fake-x86_64; refuses vm.get vm.stop on fake-x86_64"]
 async fn a_role_gives_what_it_names_where_it_is_given() {
     let fleet = Fleet::new().await;
     let [vm, _] = fleet.vms("lab").await;
@@ -585,7 +586,7 @@ fn assert_shut_out(error: ClientError) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows access.authorization acl.delete acl.put user.put event.watch on fake-x86_64; refuses vm.get on fake-x86_64"]
 async fn a_change_counts_on_every_node_and_for_what_is_open() {
     let fleet = Fleet::new().await;
     let vms = fleet.vms("lab").await;
@@ -630,7 +631,7 @@ async fn a_change_counts_on_every_node_and_for_what_is_open() {
 
 /// What repeats is counted for a while before it is written.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows audit.list access.authorization on fake-x86_64"]
 async fn a_restart_forgets_no_refusal() {
     let options = InstanceOptions {
         target: Target::Fake,
@@ -663,7 +664,7 @@ async fn a_restart_forgets_no_refusal() {
 
 /// Needs a VMM, because only its console is open for longer than a request.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows access.authorization vm.console acl.delete on kvm-x86_64"]
 async fn a_console_closes_when_the_right_to_it_ends() {
     let options = InstanceOptions {
         listen: true,
@@ -706,7 +707,7 @@ async fn a_console_closes_when_the_right_to_it_ends() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows access.authorization token.put vm.list on fake-x86_64; refuses vm.get vm.delete on fake-x86_64"]
 async fn a_token_does_less_than_its_owner_and_nothing_without() {
     let fleet = Fleet::new().await;
     let vms = fleet.vms("lab").await;
@@ -749,7 +750,7 @@ async fn a_token_does_less_than_its_owner_and_nothing_without() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows access.authorization access.effective acl.put on fake-x86_64; refuses acl.put acl.delete group.put role.put user.put token.put grant.put on fake-x86_64"]
 async fn nobody_gives_what_they_do_not_have() {
     let fleet = Fleet::new().await;
     let role = json!({ "privileges": ["access.read", "access.modify", "key.manage", "grant.modify", "vm.read"] });
@@ -835,7 +836,7 @@ async fn nobody_gives_what_they_do_not_have() {
 
 /// A VM uses more than its project, and its creator needs rights on all of it.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows access.authorization access.effective on fake-x86_64; refuses vm.create on fake-x86_64"]
 async fn what_a_vm_uses_needs_rights_too() {
     let fleet = Fleet::new().await;
     let oscar = fleet
@@ -904,7 +905,7 @@ async fn what_a_vm_uses_needs_rights_too() {
 
 /// The entries are those that the README tells people to make.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows access.authorization vm.create on fake-x86_64; refuses vm.create on fake-x86_64"]
 async fn somebody_with_one_project_needs_an_image_and_a_pool() {
     let fleet = Fleet::new().await;
     let upload = Upload::new(std::io::Cursor::new(vec![0; 1 << 20]));
@@ -944,7 +945,7 @@ async fn somebody_with_one_project_needs_an_image_and_a_pool() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows audit.list access.authorization on fake-x86_64; refuses vm.delete on fake-x86_64"]
 async fn the_log_says_who_was_allowed_and_who_was_not() {
     let fleet = Fleet::new().await;
     let vms = fleet.vms("lab").await;
@@ -986,7 +987,7 @@ async fn the_log_says_who_was_allowed_and_who_was_not() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows audit.list access.authorization on fake-x86_64; refuses vm.get on fake-x86_64"]
 async fn a_flood_of_denials_neither_fills_the_log_nor_stops_anybody() {
     let fleet = Fleet::new().await;
     let [vm, _] = fleet.vms("lab").await;
@@ -1027,7 +1028,7 @@ async fn a_flood_of_denials_neither_fills_the_log_nor_stops_anybody() {
 
 /// Not only the CLI speaks to the API, so nothing may depend on what the CLI checks.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows access.authorization operation.list on fake-x86_64; refuses operation.get on fake-x86_64"]
 async fn a_guessed_operation_says_nothing() {
     let fleet = Fleet::new().await;
     let vms = fleet.vms("lab").await;

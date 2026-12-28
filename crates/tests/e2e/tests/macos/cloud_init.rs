@@ -84,13 +84,13 @@ fn nocloud(backend: &str) {
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows boot.cloud-init boot.uefi vm.log on vz-arm64"]
 fn vz_efi() {
     nocloud("vz");
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows boot.cloud-init boot.uefi vm.log on hvf-arm64"]
 fn hvf_efi() {
     nocloud("qemu");
 }

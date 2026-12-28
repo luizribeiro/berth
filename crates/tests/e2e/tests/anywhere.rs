@@ -114,7 +114,7 @@ async fn attic(home: &Instance) -> Instance {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows fleet.relay fleet.invite.device login whoami image.import vm.create vm.console vm.ssh vm.stop vm.start vm.delete on kvm-x86_64"]
 async fn a_laptop_runs_a_vm_through_the_relay() {
     let (_home, admin) = home(Target::Qemu).await;
     let laptop = admin.invite("travel-laptop").await;
@@ -161,7 +161,7 @@ async fn a_laptop_runs_a_vm_through_the_relay() {
 
 /// The first node that somebody has, and at home behind a router.
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows fleet.relay whoami on fake-x86_64"]
 async fn a_node_alone_is_reached_through_its_relay() {
     let options = InstanceOptions {
         target: Target::Fake,
@@ -228,7 +228,7 @@ async fn ssh(laptop: &Laptop, key: &Path, vm: &str) {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows fleet.revoke access.authorization on fake-x86_64; refuses vm.list on fake-x86_64"]
 async fn a_lost_device_is_refused_by_every_node() {
     let (home, admin) = home(Target::Fake).await;
     let _attic = attic(&home).await;
@@ -255,7 +255,7 @@ async fn a_lost_device_is_refused_by_every_node() {
 
 /// From the first command of a new fleet on, with what `roost fleet init` leaves on the device.
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows fleet.init fleet.invite.node fleet.join fleet.status fleet.authority.add fleet.authority.remove on fake-x86_64"]
 async fn every_node_hears_who_decides_for_the_fleet() {
     let options = |called: &str| InstanceOptions {
         target: Target::Fake,
@@ -299,7 +299,7 @@ async fn every_node_hears_who_decides_for_the_fleet() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows access.authorization on fake-x86_64; refuses whoami.get on fake-x86_64"]
 async fn a_request_for_one_node_is_worth_nothing_at_another() {
     let (home, admin) = home(Target::Fake).await;
     let _attic = attic(&home).await;
@@ -447,7 +447,7 @@ impl AsyncWrite for Tapped<BoxIo> {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows fleet.transport on fake-x86_64; refuses vm.list on fake-x86_64"]
 async fn a_wrong_clock_is_named_and_not_guessed_at() {
     let (_home, admin) = home(Target::Fake).await;
     for offset in ["-300000", "300000"] {

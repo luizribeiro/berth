@@ -51,7 +51,7 @@ async fn fails(node: &Instance, args: &[&str], code: i32) -> String {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows cli.json op.list op.wait vm.protection vm.set vm.delete on fake-x86_64; refuses vm.delete on fake-x86_64"]
 async fn commands_print_json_that_parses() {
     let node = node().await;
     let vm = json(&node, &["vm", "create", "web", "--memory", "256M"]).await;
@@ -105,7 +105,7 @@ async fn commands_print_json_that_parses() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows cli.exit-codes on fake-x86_64; refuses vm.create vm.reset vm.exec on fake-x86_64"]
 async fn exit_codes_tell_failures_apart() {
     let mut node = node().await;
     json(&node, &["vm", "create", "web", "--memory", "256M"]).await;
@@ -226,7 +226,7 @@ fn pass_on(mut client: UnixStream, roostd: &Path, change: fn(&mut Value) -> bool
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows cli.compatibility cli.json vm.show on fake-x86_64"]
 async fn a_newer_node_is_understood() {
     let node = node().await;
     let vm = json(&node, &["vm", "create", "web", "--memory", "256M"]).await;
@@ -247,7 +247,7 @@ async fn a_newer_node_is_understood() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows cli.exit-codes op.list op.wait vm.stop on fake-x86_64"]
 async fn a_lost_reply_leaves_the_outcome_open() {
     let node = node().await;
     json(&node, &["vm", "create", "web", "--memory", "256M"]).await;

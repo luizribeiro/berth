@@ -218,19 +218,19 @@ fn exercise(backend: &str, efi: bool, legacy: bool) {
 }
 
 #[test]
-#[ignore = "e2e; shows lifecycle.pause lifecycle.readopt console.serial boot.direct-kernel vm.pause vm.resume vm.restart on vz-arm64"]
+#[ignore = "e2e; shows lifecycle.pause lifecycle.readopt console.serial boot.direct-kernel vm.pause vm.resume vm.restart on vz-arm64; refuses vm.pause vm.resume vm.stop vm.snapshot.create vm.backup vm.exec vm.connect on vz-arm64"]
 fn vz_direct() {
     exercise("vz", false, false);
 }
 
 #[test]
-#[ignore = "e2e; shows lifecycle.pause lifecycle.readopt console.serial boot.uefi vm.pause vm.resume vm.restart on vz-arm64"]
+#[ignore = "e2e; shows lifecycle.pause lifecycle.readopt console.serial boot.uefi vm.pause vm.resume vm.restart on vz-arm64; refuses vm.pause vm.resume vm.stop vm.snapshot.create vm.backup vm.exec vm.connect on vz-arm64"]
 fn vz_efi() {
     exercise("vz", true, false);
 }
 
 #[test]
-#[ignore = "e2e; shows lifecycle.pause lifecycle.readopt console.serial boot.uefi vm.pause vm.resume vm.restart on hvf-arm64"]
+#[ignore = "e2e; shows lifecycle.pause lifecycle.readopt console.serial boot.uefi vm.pause vm.resume vm.restart on hvf-arm64; refuses vm.pause vm.resume vm.stop vm.snapshot.create vm.backup vm.exec vm.connect on hvf-arm64"]
 fn hvf_efi() {
     exercise("qemu", true, false);
 }

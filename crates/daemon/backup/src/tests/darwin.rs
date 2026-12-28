@@ -36,7 +36,7 @@ impl Drop for Jobs<'_> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "starts disposable launchd jobs, needs an APFS /tmp and ROOST_BUNDLE with ARM EFI firmware and a sibling roost-archive"]
+#[ignore = "starts disposable launchd jobs, needs an APFS /tmp and ROOST_BUNDLE with ARM EFI firmware and a sibling roost-archive; shows vm.backup backup.open backup.restore on any; refuses backup.restore on any"]
 async fn launchd_restores_encrypted_disks_and_efi_variables_from_apfs() {
     let source = PathBuf::from(std::env::var_os("ROOST_BUNDLE").unwrap());
     let bundle = Bundle::load(&source).unwrap();

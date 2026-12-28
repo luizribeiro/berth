@@ -212,13 +212,13 @@ fn debian(backend: &str, pull: bool) {
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows image.pull image.put image.show storage.import-qcow2 disk.materialize boot.cloud-init boot.uefi abi.disk-serial on vz-arm64 when wasmi-image-worker"]
 fn vz_pulls_and_boots_pinned_debian() {
     debian("vz", true);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows image.import image.show storage.import-qcow2 disk.materialize boot.cloud-init boot.uefi abi.disk-serial on hvf-arm64 when wasmi-image-worker"]
 fn hvf_imports_and_boots_pinned_debian() {
     debian("qemu", false);
 }

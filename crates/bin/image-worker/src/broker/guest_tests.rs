@@ -26,7 +26,7 @@ fn prepare_real<'a>(job: Job) -> Prepared<'a> {
 }
 
 #[test]
-#[ignore = "verifies a sparse source with a full 4 GiB input digest"]
+#[ignore = "requires ROOST_IMAGE_WORKER_GUEST and hashes a sparse 4 GiB input; shows image.expand on any when wasmi-image-worker"]
 fn max_cluster_is_read_past_four_gibibytes() {
     const L1: u64 = CLUSTER;
     const L2: u64 = 2 * CLUSTER;

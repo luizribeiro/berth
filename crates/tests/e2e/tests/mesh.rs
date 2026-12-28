@@ -224,7 +224,7 @@ async fn works(connection: &dyn Connection) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows fleet.transport fleet.relay on any"]
 async fn nodes_and_devices_need_no_name_but_the_relays() {
     let fleet = new_fleet();
     let relay = Relay::start(&fleet).await;
@@ -254,7 +254,7 @@ async fn nodes_and_devices_need_no_name_but_the_relays() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows fleet.relay on any; refuses fleet.relay on any"]
 async fn the_relay_lets_in_only_the_fleet() {
     let fleet = new_fleet();
     let relay = Relay::start(&fleet).await;
@@ -331,7 +331,7 @@ async fn the_relay_lets_in_only_the_fleet() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows fleet.transport on any; refuses fleet.transport on any"]
 async fn an_invite_leads_to_the_home_node_only() {
     let fleet = new_fleet();
     let relay = Relay::start(&fleet).await;
@@ -344,7 +344,7 @@ async fn an_invite_leads_to_the_home_node_only() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; refuses fleet.transport on any"]
 async fn a_node_refuses_an_endpoint_that_does_not_introduce_itself() {
     let fleet = new_fleet();
     let home = Node::start(&fleet, HOME, &[]).await;
@@ -354,7 +354,7 @@ async fn a_node_refuses_an_endpoint_that_does_not_introduce_itself() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows fleet.relay on any"]
 async fn a_console_never_hangs_when_the_relay_restarts() {
     let fleet = new_fleet();
     let mut relay = Relay::start(&fleet).await;
@@ -391,7 +391,7 @@ async fn a_console_never_hangs_when_the_relay_restarts() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows fleet.relay on any"]
 async fn a_large_transfer_through_the_relay_needs_little_memory() {
     const SIZE: u64 = 200 << 20;
     let fleet = new_fleet();

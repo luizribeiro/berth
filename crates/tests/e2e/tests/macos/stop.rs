@@ -173,25 +173,25 @@ fn exercise(backend: &str, escalation: Escalation) {
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows stop.acpi vm.stop op.show operation.get on vz-arm64"]
 fn vz_force() {
     exercise("vz", Escalation::Force);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows stop.acpi vm.stop op.show operation.get on vz-arm64"]
 fn vz_short_grace() {
     exercise("vz", Escalation::ShortGrace);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows stop.acpi vm.stop op.show operation.get on hvf-arm64"]
 fn hvf_force() {
     exercise("qemu", Escalation::Force);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows stop.acpi vm.stop op.show operation.get on hvf-arm64"]
 fn hvf_short_grace() {
     exercise("qemu", Escalation::ShortGrace);
 }

@@ -420,7 +420,7 @@ fn as_user(user: &str, script: &str) -> ExecRequest {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows agent.exec on kvm-x86_64 when direct-qemu"]
 async fn commands_run_as_asked_and_their_output_is_whole() {
     let guest = Guest::boot().await;
 
@@ -475,7 +475,7 @@ async fn commands_run_as_asked_and_their_output_is_whole() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows agent.exec on kvm-x86_64 when direct-qemu"]
 async fn a_terminal_is_resized_and_interrupted() {
     let guest = Guest::boot().await;
     // While it waits for a program that then ends normally, a shell ignores an interrupt. So it
@@ -514,7 +514,7 @@ async fn a_terminal_is_resized_and_interrupted() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows agent.exec on kvm-x86_64 when direct-qemu"]
 async fn a_command_ends_when_the_host_hangs_up() {
     let guest = Guest::boot().await;
     // One host has read everything, the other has output waiting that it will never read.
@@ -532,7 +532,7 @@ async fn a_command_ends_when_the_host_hangs_up() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows agent.connect guest-channel.vsock on kvm-x86_64 when direct-qemu; refuses agent.connect on kvm-x86_64 when direct-qemu"]
 async fn ports_and_the_hosts_api_are_reached_without_a_network_card() {
     let guest = Guest::boot().await;
     assert_eq!(guest.ok("ls /sys/class/net").await, "lo");
@@ -603,7 +603,7 @@ async fn ports_and_the_hosts_api_are_reached_without_a_network_card() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows agent.metadata abi.disk-serial abi.smbios on kvm-x86_64 when direct-qemu"]
 async fn the_guest_is_what_the_host_made_it() {
     let guest = Guest::boot().await;
     let mut control = guest.control().await;
@@ -664,7 +664,7 @@ async fn the_guest_is_what_the_host_made_it() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows agent.recovery on kvm-x86_64 when direct-qemu"]
 async fn an_agent_that_dies_comes_back_and_the_guest_stays_up() {
     let guest = Guest::boot().await;
     let mut before = guest.control().await;
@@ -687,7 +687,7 @@ async fn an_agent_that_dies_comes_back_and_the_guest_stays_up() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows agent.shutdown on kvm-x86_64 when direct-qemu"]
 async fn a_guest_that_ignores_the_power_button_stops_through_its_agent() {
     let mut guest = Guest::boot().await;
     guest
@@ -720,7 +720,7 @@ async fn a_guest_that_ignores_the_power_button_stops_through_its_agent() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows agent.reboot on kvm-x86_64 when direct-qemu"]
 async fn a_guest_reboots_through_its_agent() {
     let guest = Guest::boot().await;
     let mut control = guest.control().await;
@@ -735,7 +735,7 @@ async fn a_guest_reboots_through_its_agent() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows guest-channel.vsock vm.exec vm.show vm.stop on kvm-x86_64 kvm-arm64; refuses vm.exec on kvm-x86_64 kvm-arm64"]
 async fn roost_shows_when_a_guest_is_ready() {
     async fn roost(node: &Instance, args: &[&str]) -> Vec<u8> {
         let output = node.roost(args).await.unwrap();

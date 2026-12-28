@@ -311,7 +311,7 @@ fn body(spec: &OpSpec) -> Value {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.list op.list operation.list audit.list on kvm-x86_64; refuses self.delete operation.get vm.get on kvm-x86_64"]
 async fn a_guest_reaches_only_what_it_created() {
     let lab = Lab::start().await;
     let get = async |path: &str| lab.call("granted", "GET", path, &Value::Null).await;
@@ -394,7 +394,7 @@ async fn a_guest_reaches_only_what_it_created() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows grant.create grant.bind vm.create vm.delegation on kvm-x86_64; refuses vm.create vm.delegation vm.exec vm.stop vm.delete on kvm-x86_64"]
 async fn a_grant_has_no_way_around_its_ceilings() {
     let lab = Lab::start().await;
     let node = &lab.node;
@@ -575,7 +575,7 @@ async fn a_grant_has_no_way_around_its_ceilings() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows whoami.get on kvm-x86_64; refuses whoami.get on kvm-x86_64"]
 async fn a_guest_cannot_dress_up_its_requests() {
     let lab = Lab::start().await;
     // Root in the guest can go around the agent and dial the host itself. Only ssh is there to do it,
@@ -619,7 +619,7 @@ async fn a_guest_cannot_dress_up_its_requests() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows grant.delete grant.create vm.console operation.list whoami.get on kvm-x86_64; refuses vm.exec vm.create vm.stop on kvm-x86_64"]
 async fn a_grant_belongs_to_one_vm_and_ends_at_once() {
     let lab = Lab::start().await;
     let node = &lab.node;
@@ -693,7 +693,7 @@ async fn a_grant_belongs_to_one_vm_and_ends_at_once() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows whoami.get on kvm-x86_64; refuses vm.create vm.delete vm.stop on kvm-x86_64"]
 async fn nobody_becomes_another_vm() {
     let lab = Lab::start().await;
     let node = &lab.node;
@@ -782,7 +782,7 @@ async fn nobody_becomes_another_vm() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows grant.create access.user.set access.acl.list access.acl.set on kvm-x86_64; refuses vm.exec vm.create on kvm-x86_64"]
 async fn a_grant_is_worth_what_its_author_may_do() {
     let lab = Lab::start().await;
     let node = &lab.node;
@@ -834,7 +834,7 @@ async fn a_grant_is_worth_what_its_author_may_do() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows audit.list whoami on kvm-x86_64"]
 async fn a_guest_that_floods_harms_only_itself() {
     let lab = Lab::start().await;
     let sibling = &lab.others[0].metadata.id;

@@ -793,7 +793,7 @@ async fn qemu_requires_a_matching_signed_layout_before_accepting_the_key() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires age >= 1.3, openssl, jq, zstd and GNU coreutils"]
+#[ignore = "requires age >= 1.3, openssl, jq, zstd and GNU coreutils; shows backup.helper backup.archive on any"]
 async fn the_trusted_helper_recovers_every_signed_firmware_layout() {
     use roost_backup_core::{MANIFEST, SCRIPT};
     for efi in [EfiStore::Ovmf, EfiStore::ArmVirt, EfiStore::Vz] {

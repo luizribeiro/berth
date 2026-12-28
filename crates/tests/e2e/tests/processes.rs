@@ -73,7 +73,7 @@ async fn dashboard(node: &Instance) -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.processes roostop.processes on kvm-x86_64 kvm-arm64; refuses vm.processes on kvm-x86_64 kvm-arm64"]
 async fn only_an_authorized_observer_can_follow_a_busy_guest_process() -> anyhow::Result<()> {
     let node = listening("attic").await;
     node.add_user("vera", Some("viewer")).await?;

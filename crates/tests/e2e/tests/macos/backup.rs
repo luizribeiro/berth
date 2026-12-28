@@ -298,49 +298,49 @@ fn backup(backend: &str, setup: Setup) {
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows backup.init vm.backup backup.list backup.open backup.restore on vz-arm64; refuses vm.backup vm.restore on vz-arm64"]
 fn guest_vz_encrypted_restore() {
     backup("vz", Setup::Seed);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows backup.init vm.backup backup.list backup.open backup.restore on hvf-arm64; refuses vm.backup vm.restore on hvf-arm64"]
 fn guest_hvf_encrypted_restore() {
     backup("qemu", Setup::Seed);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows backup.init vm.backup backup.list backup.open backup.restore on vz-arm64; refuses vm.backup vm.restore on vz-arm64"]
 fn guest_vz_installed_encrypted_restore() {
     backup("vz", Setup::Install);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows backup.init vm.backup backup.list backup.open backup.restore on hvf-arm64; refuses vm.backup vm.restore on hvf-arm64"]
 fn guest_hvf_installed_encrypted_restore() {
     backup("qemu", Setup::Install);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; refuses vm.backup on vz-arm64 when host-only"]
 fn guest_vz_missing_daemon_worker() {
     backup("vz", Setup::MissingDaemon);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; refuses vm.backup on vz-arm64 when host-only"]
 fn guest_vz_missing_proxy_worker() {
     backup("vz", Setup::MissingProxy);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; refuses vm.backup on hvf-arm64 when host-only"]
 fn guest_hvf_missing_daemon_worker() {
     backup("qemu", Setup::MissingDaemon);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; refuses vm.backup on hvf-arm64 when host-only"]
 fn guest_hvf_missing_proxy_worker() {
     backup("qemu", Setup::MissingProxy);
 }

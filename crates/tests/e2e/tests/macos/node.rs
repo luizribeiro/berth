@@ -112,7 +112,7 @@ fn tcp(console: &mut Console, ip: Ipv4Addr) {
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; refuses roostd.user.up roostd.user.down on any"]
 fn crossed_instances_cannot_start_or_stop_each_others_daemon() {
     let first = Lab::new("test");
     let second = Lab::new("test");
@@ -295,31 +295,31 @@ fn lifecycle(order: &str, backend: &str, efi: bool) {
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows boot.direct-kernel abi.disk-serial lifecycle.readopt console.serial vm.stop vm.restart roostd.user.status roostd.user.down abi.mac stop.acpi on vz-arm64; refuses lifecycle.reset vm.reset vm.backup image.import on vz-arm64"]
 fn vz_direct() {
     lifecycle("", "vz", false);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows boot.uefi nvram.persistent abi.disk-serial lifecycle.readopt console.serial vm.stop vm.restart roostd.user.status roostd.user.down abi.mac stop.acpi on vz-arm64; refuses lifecycle.reset vm.reset vm.backup image.import on vz-arm64"]
 fn vz_efi() {
     lifecycle("vz", "vz", true);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows boot.uefi nvram.persistent abi.disk-serial lifecycle.readopt console.serial vm.stop vm.restart roostd.user.status roostd.user.down on hvf-arm64"]
 fn hvf_efi() {
     lifecycle("qemu", "qemu", true);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows boot.uefi nvram.persistent abi.disk-serial lifecycle.readopt console.serial vm.stop vm.restart roostd.user.status roostd.user.down vm.create on hvf-arm64"]
 fn mixed_vz_first() {
     lifecycle("vz,qemu", "qemu", true);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows boot.uefi nvram.persistent abi.disk-serial lifecycle.readopt console.serial vm.stop vm.restart roostd.user.status roostd.user.down abi.mac stop.acpi vm.create on vz-arm64; refuses lifecycle.reset vm.reset vm.backup image.import on vz-arm64"]
 fn mixed_hvf_first() {
     lifecycle("qemu,vz", "vz", true);
 }

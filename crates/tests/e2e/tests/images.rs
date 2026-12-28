@@ -95,7 +95,7 @@ fn inspect(image: &[u8]) -> Output {
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows image.inspect on any; refuses image.inspect on any"]
 fn the_inspector_refuses_hostile_headers() {
     let fine = inspect(&qcow2(0));
     assert!(fine.status.success(), "{fine:?}");
@@ -172,7 +172,7 @@ async fn nothing_is_left(node: &Instance, client: &Client) {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; refuses image.import on fake-x86_64"]
 async fn an_image_with_the_wrong_digest_is_refused() {
     let (node, client) = start(Target::Fake).await;
     let content = qcow2(0);
@@ -205,7 +205,7 @@ async fn until_staged(staging: &Path, wanted: bool) {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows image.import on fake-x86_64"]
 async fn an_upload_that_breaks_off_leaves_nothing() {
     let (node, client) = start(Target::Fake).await;
     let content = qcow2(0);
@@ -231,7 +231,7 @@ async fn an_upload_that_breaks_off_leaves_nothing() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; refuses image.import on fake-x86_64"]
 async fn hostile_images_are_refused() {
     let (node, client) = start(Target::Fake).await;
     for (what, image) in hostile() {
@@ -245,7 +245,7 @@ async fn hostile_images_are_refused() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows image.import image.convert image.export storage.import-raw storage.convert storage.export on fake-x86_64"]
 async fn a_sparse_raw_image_round_trips_through_qcow2() {
     const CLUSTER: usize = 1 << 18;
     let mut raw = vec![0; 4 * CLUSTER + 512];
@@ -369,7 +369,7 @@ fn disk() -> serde_json::Value {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows placement.plan vm.create on fake-x86_64; refuses vm.create on fake-x86_64"]
 async fn a_name_that_moved_after_the_plan_is_not_used() {
     let (_node, client) = start(Target::Fake).await;
     let (old, new) = (qcow2(1), qcow2(2));
@@ -389,7 +389,7 @@ async fn a_name_that_moved_after_the_plan_is_not_used() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows image.list image.delete on fake-x86_64; refuses image.delete on fake-x86_64"]
 async fn an_image_stays_while_a_vm_uses_it() {
     let (node, client) = start(Target::Fake).await;
     import(&client, "debian", &qcow2(0)).await.unwrap();
@@ -405,7 +405,7 @@ async fn an_image_stays_while_a_vm_uses_it() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows volume.list vm.create vm.delete storage.overlay on fake-x86_64; refuses image.delete on fake-x86_64"]
 async fn disks_can_outlive_their_vm() {
     let (_node, client) = start(Target::Fake).await;
     import(&client, "debian", &qcow2(0)).await.unwrap();
@@ -457,7 +457,7 @@ async fn volumes(client: &Client) -> Vec<Volume> {
 const ISO_ID: std::ops::Range<usize> = 0x8001..0x8006;
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows boot.cloud-init on fake-x86_64 when xorriso"]
 async fn other_programs_can_read_the_seed() {
     let (node, client) = start(Target::Fake).await;
     let spec = json!({
@@ -570,7 +570,7 @@ async fn log_in(
 const DISK_SIZE: &str = "lsblk --bytes --nodeps --noheadings -o SIZE /dev/vda";
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows image.import storage.import-qcow2 boot.cloud-init net.forward net.port-auto net.ssh on kvm-x86_64"]
 async fn a_debian_guest_lets_in_the_key_it_was_given() {
     let commands = ["hostname", DISK_SIZE];
     let answers = log_in("debian-cloud-image", None, "debian", &commands).await;
@@ -579,7 +579,7 @@ async fn a_debian_guest_lets_in_the_key_it_was_given() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows boot.cloud-init net.forward net.port-auto net.ssh on kvm-x86_64"]
 async fn the_user_of_a_debian_guest_has_bash_and_may_become_root() {
     let commands = ["echo $SHELL", "sudo -n id -u"];
     let answers = log_in("debian-cloud-image", Some("luca"), "luca", &commands).await;
@@ -587,7 +587,7 @@ async fn the_user_of_a_debian_guest_has_bash_and_may_become_root() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows boot.cloud-init net.forward net.port-auto net.ssh on kvm-x86_64"]
 async fn the_user_of_a_guest_without_bash_and_sudo_can_log_in_and_become_root() {
     let commands = ["echo $SHELL", "doas -n id -u"];
     let answers = log_in("alpine-cloud-image", Some("luca"), "luca", &commands).await;

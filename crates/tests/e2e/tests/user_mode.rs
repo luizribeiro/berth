@@ -156,7 +156,7 @@ fn gc_roots(path: &Path) -> String {
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows roostd.user.up roostd.user.down roostd.user.status on any when roost-bundle"]
 fn an_instance_comes_up_once_and_goes_without_a_trace() {
     let session = Session::new();
     let said = session.user(&["up"]);
@@ -183,7 +183,7 @@ fn an_instance_comes_up_once_and_goes_without_a_trace() {
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows roostd.user.up roostd.user.down lifecycle.readopt on kvm-x86_64; refuses roostd.user.down on kvm-x86_64"]
 fn a_vm_runs_stops_and_starts_without_roostd() {
     let session = Session::new();
     session.user(&["up"]);

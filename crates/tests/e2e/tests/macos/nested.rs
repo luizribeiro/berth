@@ -1,19 +1,19 @@
 use super::*;
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows cpu.nested-off on vz-arm64; shows cpu.nested on vz-arm64 when conditional; refuses cpu.nested on vz-arm64 when conditional"]
 fn vz_direct() {
     exercise("vz", None);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows cpu.nested-off on vz-arm64; shows cpu.nested on vz-arm64 when conditional; refuses cpu.nested on vz-arm64 when conditional"]
 fn vz_efi() {
     exercise("vz", Some(&fixture("nested.raw")));
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows cpu.nested-off on hvf-arm64; shows cpu.nested on hvf-arm64 when conditional; refuses cpu.nested on hvf-arm64 when conditional"]
 fn qemu_efi() {
     exercise("qemu", Some(&fixture("nested.raw")));
 }

@@ -11,7 +11,7 @@ use serde_json::json;
 use common::{fails, fake, leaves_nothing, ok, read, settled, spec_file};
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.create vm.list vm.start vm.stop vm.show vm.set vm.delete on fake-x86_64; refuses vm.show on fake-x86_64"]
 async fn a_vm_is_created_stopped_started_and_deleted() {
     let node = fake().await;
     assert!(ok(&node, &["vm", "list"]).await.starts_with("NAME"));
@@ -56,7 +56,7 @@ async fn a_vm_is_created_stopped_started_and_deleted() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.create vm.delete on fake-x86_64; refuses vm.create on fake-x86_64"]
 async fn a_vm_with_disks_and_ports_leaves_nothing_behind() {
     let node = fake().await;
     let spec = json!({
@@ -89,7 +89,7 @@ async fn a_vm_with_disks_and_ports_leaves_nothing_behind() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; refuses vm.autostart vm.create on fake-x86_64"]
 async fn a_create_that_fails_says_why_and_leaves_nothing_behind() {
     let node = fake().await;
     // User units do not survive a reboot, which only the host finds out.
@@ -103,7 +103,7 @@ async fn a_create_that_fails_says_why_and_leaves_nothing_behind() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; refuses vm.create cpu.models on fake-x86_64"]
 async fn what_the_backend_cannot_do_is_refused_with_field_and_reason() {
     let node = fake().await;
     let spec = json!({ "cpu": { "model": "Abacus-v1" } });
@@ -118,7 +118,7 @@ async fn what_the_backend_cannot_do_is_refused_with_field_and_reason() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.show on fake-x86_64"]
 async fn vms_and_the_identity_of_the_node_outlive_a_crash() {
     let mut node = fake().await;
     let vm: Vm = read(&node, &["vm", "create", "web", "--memory", "256M"]).await;

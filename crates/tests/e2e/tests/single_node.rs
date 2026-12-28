@@ -140,7 +140,7 @@ async fn a_create_survives(node: &mut Instance, spec: &Value) {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.create on fake-x86_64"]
 async fn a_create_survives_a_kill_at_every_point() {
     let mut node = fake().await;
     a_create_survives(&mut node, &spec()).await;
@@ -148,7 +148,7 @@ async fn a_create_survives_a_kill_at_every_point() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.stop on fake-x86_64"]
 async fn a_stop_goes_on_after_a_kill_and_holds() {
     let mut node = fake().await;
     ok(&node, &CREATE_WEB).await;
@@ -181,7 +181,7 @@ async fn a_stop_goes_on_after_a_kill_and_holds() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.create on fake-x86_64; refuses vm.create on fake-x86_64"]
 async fn an_id_makes_one_vm_for_one_request() {
     let node = fake().await;
     let first = create(new_id(), "web", spec());
@@ -206,7 +206,7 @@ async fn an_id_makes_one_vm_for_one_request() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.create vm.show on fake-x86_64"]
 async fn two_instances_do_not_see_each_other() {
     let (attic, cellar) = (fake().await, fake().await);
     for node in [&attic, &cellar] {
@@ -222,7 +222,7 @@ async fn two_instances_do_not_see_each_other() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; refuses vm.create on fake-x86_64"]
 async fn more_than_the_host_has_is_refused() {
     let node = fake().await;
     let args = ["vm", "create", "web", "--memory", "9000G"];
@@ -234,7 +234,7 @@ async fn more_than_the_host_has_is_refused() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.patch vm.restart on fake-x86_64"]
 async fn a_restart_brings_what_was_changed_before() {
     let node = fake().await;
     ok(&node, &CREATE_WEB).await;
@@ -307,20 +307,20 @@ async fn boots_stops_and_outlives_roostd(image: &str, extra: Value) {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows lifecycle.readopt boot.cloud-init vm.stop vm.start on kvm-x86_64"]
 async fn guest_debian_boots_stops_and_outlives_roostd() {
     let extra = json!({ "cloudInit": { "hostname": "web", "userData": TELL_BOOT_ID } });
     boots_stops_and_outlives_roostd("debian-cloud-image", extra).await;
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows lifecycle.readopt vm.stop vm.start on kvm-x86_64"]
 async fn guest_with_an_agent_boots_stops_and_outlives_roostd() {
     boots_stops_and_outlives_roostd("guest-image", json!({})).await;
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.exec agent.exec on kvm-x86_64"]
 async fn guest_with_an_agent_lets_the_keys_of_its_spec_in() {
     let node = start(Target::Qemu).await;
     let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIRoostTestKeyThatNobodyHasTheOtherHalfOf";
@@ -348,7 +348,7 @@ async fn guest_with_an_agent_lets_the_keys_of_its_spec_in() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.clone boot.cloud-init on kvm-x86_64"]
 async fn guest_copy_has_a_name_of_its_own() {
     let node = start(Target::Qemu).await;
     let file = fixture("debian-cloud-image");
@@ -374,7 +374,7 @@ async fn guest_copy_has_a_name_of_its_own() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.stop vm.delete on kvm-x86_64"]
 async fn guest_that_ignores_the_power_button_is_stopped_in_time() {
     let node = start(Target::Qemu).await;
     let user_data = "#cloud-config\nruncmd:\n\
@@ -427,7 +427,7 @@ fn loopback_services() -> (u16, Vec<TcpListener>, Vec<UdpSocket>) {
 
 /// `roost-conformance` tries more addresses, without a guest and away from the host's own network.
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows net.reach-lan on kvm-x86_64"]
 async fn guest_cannot_reach_the_loopback_of_its_host() {
     let (port, connections, datagrams) = loopback_services();
     let node = start(Target::Qemu).await;

@@ -337,7 +337,7 @@ impl Guest {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows console.serial lifecycle.readopt vm.console vm.log on kvm-x86_64"]
 async fn a_console_is_shared_and_outlives_everything_but_the_vm() {
     let (mut guest, mut first) = Guest::boot().await;
     let mut second = guest.console(0).await;
@@ -388,7 +388,7 @@ async fn a_console_is_shared_and_outlives_everything_but_the_vm() {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows console.serial vm.console on kvm-x86_64"]
 async fn a_client_that_does_not_read_is_dropped_and_the_others_stay() {
     /// Of 64 KiB. The proxy keeps the last 20.
     const PIECES: usize = 24;
@@ -441,7 +441,7 @@ fn the_first_reply_after_cloud_init_keeps_every_key() {
 
 /// The CLI believes that it has a terminal, and keys reach it one by one.
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows console.serial vm.console on kvm-x86_64"]
 async fn the_escape_key_leaves_the_console_and_not_the_guest() {
     let (guest, mut console) = Guest::boot().await;
     // The instance's own directory is `<home>/roost/<instance>`.
@@ -507,7 +507,7 @@ fn memory(pid: u32) -> u64 {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows guest-channel.vsock on kvm-x86_64; refuses vm.exec on kvm-x86_64"]
 async fn a_hostile_agent_costs_roostd_no_memory() {
     const ATTACK: Duration = Duration::from_secs(20);
     const MAY_GROW: u64 = 8 << 10;
@@ -542,7 +542,7 @@ async fn a_hostile_agent_costs_roostd_no_memory() {
 /// The host asks for an agent while the guest is in its firmware, which must not break the way to
 /// it.
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows guest-channel.vsock on kvm-x86_64"]
 async fn a_guest_that_restarts_is_reached_again() {
     let (guest, mut console) = Guest::boot().await;
     for round in 1..=2 {

@@ -181,7 +181,7 @@ fn request_stop(executor: &Executor<MemoryUnits>, vm: VmId, graceful: Millis) {
 }
 
 #[tokio::test]
-#[ignore = "requires an entitled HVF QEMU in ROOST_BUNDLE and ROOST_EFI_DISK from scripts/macos/fixtures/efi-disk"]
+#[ignore = "requires an entitled HVF QEMU in ROOST_BUNDLE and ROOST_EFI_DISK from scripts/macos/fixtures/efi-disk; shows boot.uefi boot.cloud-init abi.disk-serial console.serial lifecycle.pause on hvf-arm64"]
 async fn hvf_runs_a_networkless_efi_guest_with_qmp_and_persistent_storage() {
     let root = tempfile::tempdir_in("/tmp").unwrap();
     let bundle = Bundle::load(Path::new(&std::env::var_os("ROOST_BUNDLE").unwrap())).unwrap();

@@ -125,13 +125,13 @@ async fn rollback(backend: &str) {
 }
 
 #[tokio::test]
-#[ignore = "e2e; shows vm.snapshot.create vm.snapshot.list vm.snapshot.restore vm.snapshot.delete storage.snapshot on vz-arm64"]
+#[ignore = "e2e; shows vm.snapshot.create vm.snapshot.list vm.snapshot.restore vm.snapshot.delete storage.snapshot on vz-arm64; refuses vm.snapshot.create vm.snapshot.restore vm.autostart on vz-arm64"]
 async fn guest_vz_restores_disk_and_efi() {
     rollback("vz").await;
 }
 
 #[tokio::test]
-#[ignore = "e2e; shows vm.snapshot.create vm.snapshot.list vm.snapshot.restore vm.snapshot.delete storage.snapshot on hvf-arm64"]
+#[ignore = "e2e; shows vm.snapshot.create vm.snapshot.list vm.snapshot.restore vm.snapshot.delete storage.snapshot on hvf-arm64; refuses vm.snapshot.create vm.snapshot.restore vm.autostart on hvf-arm64"]
 async fn guest_hvf_restores_disk_and_efi() {
     rollback("qemu").await;
 }

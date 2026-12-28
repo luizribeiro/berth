@@ -158,7 +158,7 @@ fn archive_process_keeps_the_vm_down_and_restores_encrypted_raw_bytes() {
 }
 
 #[test]
-#[ignore = "starts disposable launchd archive jobs, requires ROOST_BUNDLE with a sibling roost-archive"]
+#[ignore = "starts disposable launchd archive jobs, requires ROOST_BUNDLE with a sibling roost-archive; shows backup.archive on any"]
 fn launchd_archives_restore_encrypted_raw_bytes() {
     use roost_hostfx::{Launchd, UnitKind, UnitManager};
     use roost_privd_proto::RefusalKind;

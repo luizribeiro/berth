@@ -26,7 +26,7 @@ async fn names_on(home: &Instance, node: &str) -> Vec<String> {
 }
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows whoami whoami.get grant.create grant.show fleet.join vm.create vm.console vm.exec vm.delete on kvm-x86_64 kvm-arm64"]
 async fn a_guest_runs_a_vm_on_another_node() {
     let home = listening("home").await;
     let attic = listening("attic").await;

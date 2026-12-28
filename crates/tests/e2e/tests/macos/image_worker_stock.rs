@@ -6,7 +6,7 @@ use super::markers::refused;
 use super::*;
 
 #[test]
-#[ignore = "e2e, requires the stock node package"]
+#[ignore = "e2e, requires the stock node package; shows volume.set volume.show volume.delete on any; refuses image.import image.pull on any"]
 fn stock_refuses_cli_images_and_allows_a_blank_volume() {
     let lab = Lab::new("stock-images");
     lab.up("vz");

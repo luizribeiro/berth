@@ -51,7 +51,7 @@ impl Hash {
 }
 
 #[test]
-#[ignore = "requires a local pinned Debian 13 ARM64 cloud image in ROOST_CODEC_DEBIAN_QCOW2"]
+#[ignore = "requires a local pinned Debian 13 ARM64 cloud image in ROOST_CODEC_DEBIAN_QCOW2; shows image.inspect image.expand on any"]
 fn pinned_debian_cloud_image() -> io::Result<()> {
     let path = env::var_os("ROOST_CODEC_DEBIAN_QCOW2")
         .ok_or_else(|| io::Error::other("set ROOST_CODEC_DEBIAN_QCOW2 to the pinned image"))?;
