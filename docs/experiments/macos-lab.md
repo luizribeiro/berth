@@ -35,6 +35,7 @@ with initramfs, devtmpfs, virtio PCI, console, block, network, GPIO keys and
 evdev built in, plus a static ARM64 BusyBox with networking applets.
 
 ```sh
+unset ROOST_GUEST_AGENT
 kernel=/nix/store/7fpxjsg1qa5sw9xcghvyh3wwklv48yy1-linux-6.12.49/Image
 busybox=/nix/store/28nzi2v91ncawdkjvi3n5cxkr5h56y20-busybox-static-aarch64-unknown-linux-musl-1.37.0/bin/busybox
 bootloader=/nix/store/psk3q50fzri1v50qigq5ffbmkcw67d1h-systemd-257.8/lib/systemd/boot/efi/systemd-bootaa64.efi
@@ -75,9 +76,14 @@ development shell. Run the remaining commands there so that `just`,
 `cargo-nextest` and `flock` are available.
 
 ```sh
-unset ROOST_GUEST_AGENT
 export kernel busybox bootloader
 nix develop --option builders '' --option post-build-hook '' --no-write-lock-file
+```
+
+In the development shell, use the signed helper from the probe and build
+the Rust binaries from the same checkout.
+
+```sh
 export TMPDIR=/private/tmp CARGO_BUILD_JOBS=6 CARGO_INCREMENTAL=0
 cargo build --locked -p roostd -p roost -p roost-vmm-proxy -p roost-archive
 just test roost-backend-vz
@@ -88,8 +94,6 @@ runtime=$(mktemp -d "$PWD/target/vz.XXXXXXXX")
 export ROOST_BIN_DIR="$runtime" ROOST_FIXTURES="$runtime/fixtures"
 mkdir "$ROOST_FIXTURES"
 cp target/debug/{roost,roostd,roost-vz,roost-vmm-proxy,roost-archive} "$ROOST_BIN_DIR/"
-ln -s roost "$ROOST_BIN_DIR/roost"
-ln -s roostd "$ROOST_BIN_DIR/roostd"
 cp -L "$busybox" "$ROOST_FIXTURES/busybox"
 scripts/macos/fixtures/initrd "$busybox" "$runtime/initrd"
 export ROOST_BUNDLE="$runtime/bundle.toml"
@@ -122,15 +126,12 @@ Each test uses the binaries from those paths. Rebuild them and make
 a fresh bundle after changing the runtime.
 
 `just test-macos-helpers` checks the harness without starting a guest.
-`just e2e macos` runs all the guest cases. Append a module or test
-name for a subset. Start with these cases using only the direct boot
-bundle.
+`just e2e macos` runs all the guest cases. Append one or more module
+or test names to select a subset. To test direct boot alone, run
+these four cases.
 
 ```sh
-just e2e macos node::vz_direct
-just e2e macos node::crossed_instances
-just e2e macos fleet::
-just e2e macos pause::vz_direct
+just e2e macos node::vz_direct node::crossed_instances fleet:: pause::vz_direct
 ```
 
 For the full suite, prepare the inputs in the next sections, including
@@ -138,6 +139,8 @@ the older proxy, the guest that ignores shutdown and the agent.
 Then build the [NoCloud image](macos-cloud-init.md) and [nested fixtures](macos-nested.md#run-through-roost-and-launchd).
 Run `just e2e macos` with `ROOST_BUNDLE="$ROOST_FIXTURES/nested.toml"`.
 The default suite expects nested virtualization on both backends.
+If you have every fixture except the protocol 2.0 proxy, run
+`just e2e macos -- --skip pause::old_proxy_` to omit its three cases.
 
 The direct node test verifies an interactive serial command, a random TCP
 response over VZ NAT and a synced disk write. It kills its temporary
@@ -151,7 +154,7 @@ A signed client reaches it through a home node using the fake backend.
 Placement sends direct Linux boot to VZ and an explicit EFI boot order to
 the fake node.
 Only the ARM guest boots. It has no NIC. The signed client reads its
-console, pauses and resumes the same VM via the home node, then shuts
+console log, pauses and resumes the same VM via the home node, then shuts
 it down and checks that incompatible placements and moves are refused.
 
 ## Test both EFI backends
@@ -173,21 +176,21 @@ qemu = "$qemu/bin/qemu-system-aarch64"
 ovmf-code = "$qemu/share/qemu/edk2-aarch64-code.fd"
 ovmf-vars = "$qemu/share/qemu/edk2-arm-vars.fd"
 EOF
-just e2e macos node::
-just e2e macos pause::vz_efi
-just e2e macos pause::hvf_efi
-just e2e macos snapshot::
+just e2e macos node:: fleet:: pause::vz_direct pause::vz_efi pause::hvf_efi snapshot::
 ```
 
-The 97 MiB EFI input uses an initramfs shell. Each test copies it to the
-start of a new 1 GiB disk. The pause test writes beyond the EFI partition,
-disconnects the daemon, reattaches the console while paused and confirms
-the same Linux boot ID and RAM after resume. It also checks a guest reboot.
-The snapshot test restores both disk and EFI data to the same VM.
+This selection includes the four cases above, VZ EFI, QEMU/HVF EFI
+and both backend orders. The EFI cases copy the 97 MiB image to the start
+of a new 1 GiB disk. The pause tests restart the daemon, attach a console
+to the paused VM and queue a command. The guest must answer only after
+resume, with the same Linux boot ID and RAM contents. The tests also
+check a guest reboot. The snapshot tests restore disk and EFI data to
+the same VM.
 
 For a compatibility check, copy the EFI bundle to
 `$ROOST_FIXTURES/old.toml` and change only its `vmm-proxy` entry to
-the absolute path of a trusted protocol 2.0 proxy. Keep `ROOST_BUNDLE`
+the absolute path of a trusted protocol 2.0 proxy that uses Roost's
+state paths and environment variables. Keep `ROOST_BUNDLE`
 pointing to the current EFI bundle. Run `just e2e macos pause::old_proxy_`
 to check both commands are refused and the guest stays running on
 direct VZ, EFI VZ and EFI HVF.
@@ -306,9 +309,8 @@ The host check verifies the packaged code signatures, program versions
 and the signed VZ probe. Nesting is expected on ferrum. Keep the guest
 inputs and the signed QEMU and firmware paths available separately.
 For packaged tests, use a fresh bundle with `vz` and `vmm-proxy` under
-`$node/bin`. The test harness looks for the compatibility names. In a
-fresh private directory, link `roost` from `$client/bin` and `roostd`,
-`roost-vmm-proxy`, `roost-archive` and `roost-vz` from `$node/bin`.
+`$node/bin`. In a fresh private directory, link `roost` from `$client/bin`
+and `roostd`, `roost-vmm-proxy`, `roost-archive` and `roost-vz` from `$node/bin`.
 Set `ROOST_BIN_DIR` to that directory's absolute path. The package
 checks do not boot guests or activate a service.
 
