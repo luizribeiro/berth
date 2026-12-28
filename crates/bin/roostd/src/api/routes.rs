@@ -13,6 +13,13 @@ type Handler = Box<dyn Fn(Call) -> Answer + Send + Sync>;
 #[derive(Default)]
 pub struct Routes(BTreeMap<&'static str, Handler>);
 
+const fn is_raw(payload: PayloadKind) -> bool {
+    match payload {
+        PayloadKind::Empty | PayloadKind::Json => false,
+        PayloadKind::Bytes | PayloadKind::Ndjson | PayloadKind::Upgrade => true,
+    }
+}
+
 impl Routes {
     /// The types of the path, the query, the body and the reply are those of the operation.
     pub fn add<P, Q, B, R, F, Fut>(&mut self, op: &Op<P, Q, B, R>, handler: F)
@@ -24,8 +31,7 @@ impl Routes {
         F: Fn(Call, P, Q, B) -> Fut + Copy + Send + Sync + 'static,
         Fut: Future<Output = Result<R, Problem>> + Send + 'static,
     {
-        const { assert!(!matches!(B::KIND, PayloadKind::Bytes)) };
-        const { assert!(matches!(R::KIND, PayloadKind::Json | PayloadKind::Empty)) };
+        const { assert!(!is_raw(B::KIND) && !is_raw(R::KIND), "use add_raw") };
         let spec = op.spec;
         self.insert(spec, move |call| async move {
             let (path, query, body) = (call.path()?, call.query()?, parse(&call.body)?);
@@ -41,9 +47,12 @@ impl Routes {
     where
         P: PathParams + DeserializeOwned + Send + 'static,
         Q: DeserializeOwned + Send + 'static,
+        B: Payload,
+        R: Payload,
         F: Fn(Call, P, Q) -> Fut + Copy + Send + Sync + 'static,
         Fut: Future<Output = Result<Reply, Problem>> + Send + 'static,
     {
+        const { assert!(is_raw(B::KIND) || is_raw(R::KIND), "use add") };
         self.insert(op.spec, move |call| async move {
             if !call.body.is_empty() {
                 return Err(no_body());
