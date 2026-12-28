@@ -24,6 +24,7 @@ mod settings;
 mod storage;
 mod streams;
 mod telemetry;
+mod trace;
 mod vms;
 
 use std::{

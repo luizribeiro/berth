@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Temporary. Compares every decision of the route walk with those before the migration of
+# docs/feature-plan.md. A migration changes no line. A new test and its lines land in a commit before
+# the migration, and existing lines never change with one. --accept replaces the baseline.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+# The order of the lines and of the tests is that of the baseline everywhere.
+export LC_ALL=C
+baseline=crates/bin/roostd/tests/baseline/decisions.txt
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+export ROOST_TRACE_AUTHORIZATION=$work/tests CARGO_INCREMENTAL=${CARGO_INCREMENTAL:-0}
+mkdir "$ROOST_TRACE_AUTHORIZATION"
+# Only the tests of the library can declare a manifest. How far a caller comes that hangs up depends on
+# the timing.
+walk='(binary(=route_walk) + test(/^route_walk::manifest::/))
+  - test(=limits::a_caller_who_hangs_up_leaves_no_vm_locked)'
+failed=0
+scripts/slot build 4 cargo nextest run -p roostd --features trace-authorization --lib --test route_walk \
+  --no-fail-fast -E "$walk" || failed=$?
+# The decisions often explain why a test failed. Nothing else leaves any.
+if (( failed && failed != 100 )); then exit "$failed"; fi
+
+# One line for each question of a test, with the answers in the order in which they came. A test that
+# waits asks as often as it has to, so an answer that repeats the last one does not count.
+# Every run makes other ids. They get the names of the test world, and numbers where it has none.
+read -r -d '' by_test <<'AWK' || true
+function named(text,    id, all, known, out) {
+  while (match(text, ids)) {
+    id = substr(text, RSTART, RLENGTH)
+    if (id in names) known = names[id]
+    else { if (!(id in number)) number[id] = ++all; known = "<" number[id] ">" }
+    out = out substr(text, 1, RSTART - 1) known
+    text = substr(text, RSTART + RLENGTH)
+  }
+  delete number
+  return out text
+}
+BEGIN {
+  FS = "\t"; h = "[0-9a-f]"; b = "[a-z2-7]"
+  h4 = h h h h; b5 = b b b b b
+  ids = h4 h4 "-" h4 "-" h4 "-" h4 "-" h4 h4 h4 "|[a-z]_" b5 b5 b5 b5 b5 b
+}
+NR == FNR {
+  if ($1 == "name" && !($2 in names)) names[$2] = $3 (++taken[$3] > 1 ? "#" taken[$3] : "")
+  next
+}
+$1 == "decision" {
+  question = named($2)
+  if (!(question in last) || question ~ /^[^ ]+ Still /) answers[question] = $3
+  else if (last[question] != $3) answers[question] = answers[question] "; " $3
+  last[question] = $3
+}
+END { for (question in answers) print question " -> " answers[question] }
+AWK
+for test in "$work"/tests/*; do
+  lines=$(awk "$by_test" "$test" "$test" | sort)
+  if [[ $lines ]]; then printf '# %s\n%s\n\n' "${test##*/}" "$lines"; fi
+done > "$work/now"
+
+different=0
+: > "$work/new"
+awk -v new="$work/new" 'NR == FNR { if (/^# /) known[$0]; next }
+  /^# / { is_new = !($0 in known) }
+  is_new { print > new; next }
+  { print }' "$baseline" "$work/now" > "$work/known"
+diff --unified=0 --show-function-line='^# ' "$baseline" "$work/known" || different=1
+if (( different )); then echo 'Decisions of known tests changed or are missing, see above.' >&2; fi
+if [[ -s $work/new ]]; then
+  different=1
+  printf 'Tests that are not in the baseline yet:\n%s\n' "$(grep '^# ' "$work/new")" >&2
+fi
+
+if [[ ${1:-} != --accept ]]; then exit $(( failed || different )); fi
+if (( failed )); then exit 1; fi
+cp "$work/now" "$baseline"

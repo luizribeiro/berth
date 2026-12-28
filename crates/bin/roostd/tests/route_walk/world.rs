@@ -3,6 +3,10 @@
 use std::{
     collections::BTreeMap,
     convert::Infallible,
+    env,
+    fs::OpenOptions,
+    io::Write as _,
+    path::Path,
     sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
 };
@@ -85,6 +89,19 @@ pub struct World {
 
 pub fn name(name: &str) -> Name {
     name.parse().unwrap()
+}
+
+/// Tells `scripts/trace-authorization` what an id stands for, because every run makes others.
+fn is_called(id: impl ToString, name: &str) {
+    let Some(directory) = env::var_os("ROOST_TRACE_AUTHORIZATION") else {
+        return;
+    };
+    let test = env::var("NEXTEST_TEST_NAME").unwrap();
+    let mut options = OpenOptions::new();
+    let file = options.append(true).create(true);
+    let mut file = file.open(Path::new(&directory).join(test)).unwrap();
+    let line = format!("name\t{}\t{name}\n", id.to_string());
+    file.write_all(line.as_bytes()).unwrap();
 }
 
 fn local(uid: u32) -> PeerIdentity {
@@ -330,6 +347,8 @@ impl World {
         recovery.start();
         let api = Arc::new(new_api(deps.clone()).await);
         let attic = fleet.add_node("attic", ATTIC);
+        is_called(attic, "attic");
+        is_called(deps.node.id, "home");
         let world = Self {
             _services: services,
             _root: root,
@@ -366,7 +385,9 @@ impl World {
                 spec.local_uids.insert(name("home"), uid);
             }
             fleet.put(called, &PolicySpec::User(spec));
-            fleet.add_key(fleet.device(called, device_name, n));
+            let device = fleet.device(called, device_name, n);
+            is_called(device.id(), device_name);
+            fleet.add_key(device);
         }
         fleet.put("alice", &acl("/", user("alice"), "admin"));
         fleet.put("vera", &acl("/", user("vera"), "viewer"));
@@ -379,11 +400,15 @@ impl World {
         };
         fleet.put("keyless", &PolicySpec::Role(role));
         fleet.put("kay", &acl("/", user("kay"), "keyless"));
-        fleet.add_key(KeyGrant {
+        let phone = KeyGrant {
             roles_ceiling: Some(fleet.unique(PolicyKind::Role, "viewer")),
             ..fleet.device("alice", "alice-phone", PHONE)
-        });
-        fleet.add_key(fleet.token("alice", "ci", CI));
+        };
+        is_called(phone.id(), "alice-phone");
+        fleet.add_key(phone);
+        let token = fleet.token("alice", "ci", CI);
+        is_called(token.id(), "ci");
+        fleet.add_key(token);
         fleet.put(
             "ci",
             &PolicySpec::Token(TokenSpec {
@@ -406,11 +431,13 @@ impl World {
     /// Now the node has this backup of a VM that nobody has any more.
     pub fn back_up(&self, id: BackupId, project: Option<&str>) {
         let project = project.map(|project| self.fleet.unique(PolicyKind::Project, project));
+        let former = VmId::new(UnixMillis(5), [5; 10]);
+        is_called(former, "former");
         let backup = json!({
             "id": id,
             "node": self.me(),
             "root": "usb",
-            "vm": VmId::new(UnixMillis(5), [5; 10]),
+            "vm": former,
             "project": project.as_ref().map(|project| &project.name),
             "madeBy": self.me(),
             "origin": "former",
@@ -607,10 +634,16 @@ impl World {
         } else {
             Bytes::new()
         };
+        let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+        for metadata in [&body["metadata"], &body["vm"]["metadata"]] {
+            if let (Some(id), Some(name)) = (metadata["id"].as_str(), metadata["name"].as_str()) {
+                is_called(id, name);
+            }
+        }
         Answer {
             status: parts.status,
             headers: parts.headers,
-            body: serde_json::from_slice(&body).unwrap_or_default(),
+            body,
         }
     }
 

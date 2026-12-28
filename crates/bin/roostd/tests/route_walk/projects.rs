@@ -69,6 +69,9 @@ impl World {
         for _ in 0..1000 {
             let answer = self.as_root("GET", &path, &Value::Null).await;
             if answer.status == StatusCode::NOT_FOUND {
+                // The last one can have found the VM just before it was gone, and then other
+                // decisions are on record than usual.
+                self.as_root("GET", &path, &Value::Null).await;
                 return;
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;

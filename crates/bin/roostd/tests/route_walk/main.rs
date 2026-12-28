@@ -122,6 +122,7 @@ async fn everybody_gets_what_the_operation_declares() {
     let web = world.vm("web").await;
     // Whoever passes changes this one.
     let mut spare = world.vm("spare").await;
+    let mut spares = 1..;
     let mut wrong = Vec::new();
     for spec in OPS.iter().filter(|spec| asks_who(spec)) {
         for caller in Caller::ALL {
@@ -129,7 +130,8 @@ async fn everybody_gets_what_the_operation_declares() {
             let request = world.call(spec, if passes { &spare } else { &web });
             let answer = world.ask(caller, spec, request).await;
             if passes && spec.id == "vm.delete" {
-                spare = world.vm(&format!("spare-{}", rand::random::<u32>())).await;
+                let next = spares.next().unwrap();
+                spare = world.vm(&format!("spare-{next}")).await;
             }
             let as_declared = if caller == Caller::Node && spec.scope == OpScope::Place {
                 // No proof of a node is one for this.
