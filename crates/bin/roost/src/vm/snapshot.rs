@@ -2,11 +2,10 @@ use roost_api::{NoBody, OpKind, ProjectQuery, SnapshotVm, VmPath, VmSnapshot, Vm
 use roost_client::Client;
 use roost_types::{HowTaken, Name, VmRef};
 
-use super::Which;
+use super::{Which, report_operation};
 use crate::{
     app::App,
     exit::usage,
-    history::print_operation,
     output::{self, Row},
 };
 
@@ -46,11 +45,8 @@ pub struct Named {
 }
 
 async fn list(client: &Client, which: &Which) -> anyhow::Result<VmSnapshots> {
-    let query = ProjectQuery {
-        project: which.project.clone(),
-    };
     let list = client
-        .call(&ops::VM_SNAPSHOT_LIST, which.path(), query, NoBody)
+        .call(&ops::VM_SNAPSHOT_LIST, which.path(), which.query(), NoBody)
         .await?;
     if let VmRef::Id(id) = which.vm
         && list.vm != id
@@ -104,18 +100,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
     if operation.vm != Some(current.vm) || operation.kind != kind {
         anyhow::bail!("the node did not confirm {kind} for VM {}", current.vm);
     }
-    if snapshot.no_wait {
-        return print_operation(app, &operation);
-    }
-    let done = app.finish_operation(&client, &operation).await?;
-    if done.id != operation.id
-        || done.node != operation.node
-        || done.vm != operation.vm
-        || done.kind != kind
-    {
-        anyhow::bail!("the node returned a different operation while waiting for {kind}");
-    }
-    print_operation(app, &done)
+    report_operation(app, &client, &operation, snapshot.no_wait).await
 }
 
 impl Row for VmSnapshot {

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use roost_api::{Backup, BackupQuery, BackupVm, NoBody, NoPath, Operation, ProjectQuery, ops};
+use roost_api::{Backup, BackupQuery, BackupVm, NoBody, NoPath, Operation, ops};
 use roost_client::Client;
 use roost_types::{HowTaken, Name};
 
@@ -58,10 +58,7 @@ pub async fn make(app: &App, options: Make) -> anyhow::Result<()> {
         graceful_seconds: grace.map(seconds).transpose()?,
         same_disk,
     };
-    let query = ProjectQuery {
-        project: which.project.clone(),
-    };
-    let operation = client.call(&ops::VM_BACKUP, which.path(), query, body);
+    let operation = client.call(&ops::VM_BACKUP, which.path(), which.query(), body);
     let operation = operation.await?;
     if no_wait {
         return print_operation(app, &operation);

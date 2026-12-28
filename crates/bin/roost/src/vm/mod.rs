@@ -58,25 +58,13 @@ pub enum Command {
     /// Change a VM. Some changes apply when it restarts.
     Set(Box<set::Set>),
     /// Start a VM.
-    Start {
-        #[command(flatten)]
-        which: Which,
-        /// Return at once.
-        #[arg(long)]
-        no_wait: bool,
-    },
+    Start(StartOrReset),
     /// Shut a VM down.
     Stop(Power),
     /// Shut a VM down and start it with its current spec.
     Restart(Power),
     /// Reset a VM without shutting it down, as the button on a computer does.
-    Reset {
-        #[command(flatten)]
-        which: Which,
-        /// Return at once.
-        #[arg(long)]
-        no_wait: bool,
-    },
+    Reset(StartOrReset),
     /// Pause a running VM in memory. Stopping the VM discards its memory.
     Pause(PauseOptions),
     /// Continue a VM paused by a user on this run.
@@ -240,9 +228,24 @@ impl Which {
         }
     }
 
+    pub fn query(&self) -> ProjectQuery {
+        ProjectQuery {
+            project: self.project.clone(),
+        }
+    }
+
     pub async fn get(&self, client: &Client) -> Result<Vm, ClientError> {
         get(client, self.path(), self.project.clone()).await
     }
+}
+
+#[derive(Debug, clap::Args)]
+pub struct StartOrReset {
+    #[command(flatten)]
+    which: Which,
+    /// Return at once.
+    #[arg(long)]
+    no_wait: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -272,7 +275,6 @@ pub struct Power {
 type PowerOp = Op<VmPath, PowerQuery, NoBody, Operation>;
 
 pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
-    let more = |no_wait: bool| (!no_wait).then_some(Duration::ZERO);
     match command {
         Command::Create(options) => create::create(app, *options).await,
         Command::List { project } => {
@@ -287,30 +289,12 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
         Command::Show(which) => print(app, &which.get(&app.client().await?).await?),
         Command::Compatibility(which) => compatibility::run(app, which).await,
         Command::Set(options) => set::set(app, *options).await,
-        Command::Start { which, no_wait } => {
-            power(
-                app,
-                &ops::VM_START,
-                &which,
-                PowerQuery::default(),
-                more(no_wait),
-            )
-            .await
-        }
+        Command::Start(options) => options.run(app, &ops::VM_START).await,
         Command::Stop(options) => options.run(app, &ops::VM_STOP).await,
         Command::Restart(options) => options.run(app, &ops::VM_RESTART).await,
         Command::Pause(options) => set_paused(app, options, true).await,
         Command::Resume(options) => set_paused(app, options, false).await,
-        Command::Reset { which, no_wait } => {
-            power(
-                app,
-                &ops::VM_RESET,
-                &which,
-                PowerQuery::default(),
-                more(no_wait),
-            )
-            .await
-        }
+        Command::Reset(options) => options.run(app, &ops::VM_RESET).await,
         Command::Delete {
             which,
             force,
@@ -371,32 +355,24 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
                 project: to_project,
                 labels: labels.labels(),
             };
-            let query = ProjectQuery {
-                project: which.project.clone(),
-            };
             let client = app.client().await?;
-            let created = client.call(&ops::VM_CLONE, which.path(), query, body);
+            let created = client.call(&ops::VM_CLONE, which.path(), which.query(), body);
             created_vm(app, &client, created.await?, !no_wait).await
         }
         Command::Rename { which, name } => {
-            let query = ProjectQuery {
-                project: which.project.clone(),
-            };
             let client = reconfiguration_client(app, &app.client().await?);
-            let vm = client.call(&ops::VM_RENAME, which.path(), query, RenameVm { name });
+            let body = RenameVm { name };
+            let vm = client.call(&ops::VM_RENAME, which.path(), which.query(), body);
             print(app, &vm.await?)
         }
         Command::Snapshot(command) => snapshot::run(app, command).await,
         Command::Backup(options) => backup::make(app, options).await,
         Command::Restore(options) => backup::restore(app, *options).await,
         Command::Unlock(which) => {
-            let query = ProjectQuery {
-                project: which.project.clone(),
-            };
             let client = app.client().await?;
             let before = which.get(&client).await;
             let was_free = before.is_ok_and(|vm| vm.status.lock.is_none());
-            let vm = client.call(&ops::VM_UNLOCK, which.path(), query, NoBody);
+            let vm = client.call(&ops::VM_UNLOCK, which.path(), which.query(), NoBody);
             let vm = vm.await?;
             if was_free {
                 output::note("nothing had locked it");
@@ -489,9 +465,6 @@ async fn switch_backend(
 }
 
 async fn move_vm(app: &App, which: Which, request: MoveVm) -> anyhow::Result<()> {
-    let query = ProjectQuery {
-        project: which.project.clone(),
-    };
     let client = app.client().await?;
     let client = match app.timeout() {
         Some(limit) => client.within(limit),
@@ -500,7 +473,7 @@ async fn move_vm(app: &App, which: Which, request: MoveVm) -> anyhow::Result<()>
     let (dry_run, cancel) = (request.dry_run, request.cancel);
     let switching = request.switch_backend.is_some();
     let reply = client
-        .move_vm(which.path(), query, request)
+        .move_vm(which.path(), which.query(), request)
         .await
         .inspect_err(|error| {
             if error.leaves_outcome_open() {
@@ -542,6 +515,13 @@ async fn move_vm(app: &App, which: Which, request: MoveVm) -> anyhow::Result<()>
         anyhow::bail!("the move has not finished, repeat the same command to continue");
     }
     Ok(())
+}
+
+impl StartOrReset {
+    async fn run(self, app: &App, op: &PowerOp) -> anyhow::Result<()> {
+        let more = (!self.no_wait).then_some(Duration::ZERO);
+        power(app, op, &self.which, PowerQuery::default(), more).await
+    }
 }
 
 impl Power {
@@ -599,15 +579,25 @@ async fn set_paused(app: &App, options: PauseOptions, paused: bool) -> anyhow::R
     {
         anyhow::bail!("the node did not confirm {kind} for the requested VM");
     }
-    if options.no_wait {
-        return print_operation(app, &operation);
+    report_operation(app, &client, &operation, options.no_wait).await
+}
+
+async fn report_operation(
+    app: &App,
+    client: &Client,
+    operation: &Operation,
+    no_wait: bool,
+) -> anyhow::Result<()> {
+    if no_wait {
+        return print_operation(app, operation);
     }
-    let done = app.finish_operation(&client, &operation).await?;
+    let done = app.finish_operation(client, operation).await?;
     if done.id != operation.id
         || done.node != operation.node
         || done.vm != operation.vm
-        || done.kind != kind
+        || done.kind != operation.kind
     {
+        let kind = operation.kind;
         anyhow::bail!("the node returned a different operation while waiting for {kind}");
     }
     print_operation(app, &done)
