@@ -783,9 +783,10 @@ Try `just fast -E 'package(=roost-node) & binary(=admission)'` or
 `just fast -E 'test(the_exit_code)'`.
 
 Use `just features --feature vm.snapshot` to find the tests for a workflow,
-or `just features --target vz-arm64 --missing-tests` to find gaps. See
-[testing Roost](docs/testing.md) for running a selection, combining reports
-and adding a feature or backend.
+or `just features --target vz-arm64 --missing-tests` to find gaps.
+[How Roost features get built](docs/features.md) traces a command through
+the API, daemon and catalogue. See [testing Roost](docs/testing.md) for
+running a selection, combining reports and adding a feature or backend.
 
 [Backend capabilities](docs/guide/backend-support.md) compares reference
 configurations. Workspace tests check this page for drift. List scenarios

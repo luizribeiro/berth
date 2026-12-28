@@ -1,5 +1,7 @@
 # Finding and testing Roost features
 
+See [how Roost features get built](features.md) for where commands, API operations and capabilities get their catalogue keys.
+
 Start in the development shell at the repository root. Listing the catalogue needs neither a hypervisor nor a guest image.
 
 ```sh
