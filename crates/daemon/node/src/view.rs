@@ -12,7 +12,9 @@ use roost_ops::host_problem;
 use roost_privd_proto::{ActiveState, CoreRequest, ExitRecord, HostReply, RefusalKind, UnitState};
 use roost_spec::{CpuModel, RunStrategy, VmPhase};
 use roost_store::{Expect, Versioned};
-use roost_types::{DeviceSlot, Incarnation, Name, NicReport, USUAL_CPU_WEIGHT, UnixMillis, VmId};
+use roost_types::{
+    DeviceSlot, Incarnation, Millis, Name, NicReport, USUAL_CPU_WEIGHT, UnixMillis, VmId,
+};
 
 use crate::{
     Node,
@@ -53,6 +55,73 @@ fn nic_status(
     spec.nics().keys().filter_map(status).collect()
 }
 
+fn failed_condition(kind: &str, message: impl Into<String>, since: UnixMillis) -> Condition {
+    Condition {
+        kind: kind.into(),
+        ok: false,
+        message: message.into(),
+        since,
+    }
+}
+
+fn disk_status(
+    row: &VmRow,
+    earlier: Option<&RunningAs>,
+    conditions: &mut Vec<Condition>,
+) -> Vec<DiskStatus> {
+    let definition = &row.definition;
+    let status = |(name, spec): (&Name, &roost_spec::DiskSpec)| {
+        let serial = definition
+            .identity
+            .disk_serials
+            .get(&DeviceSlot::disk(name))?;
+        let disk = definition.disks.get(name);
+        let volume = disk.filter(|disk| disk.own().keep);
+        let mut size = disk.and_then(|disk| disk.size);
+        // Only the VMM can grow an overlay. The host cannot read its header to tell
+        // whether a writable start has taken place since the last growth.
+        let read_only = spec.read_only
+            || earlier.is_some_and(|run| {
+                run.spec.disks.get(name).is_some_and(|disk| disk.read_only)
+                    && disk.is_some_and(|disk| run.has_disk(disk))
+            });
+        if read_only
+            && disk.is_some_and(|disk| disk.base.is_some())
+            && let Some(wanted) = size.take()
+        {
+            conditions.push(failed_condition(
+                "diskSize",
+                format!(
+                    "the guest may see less than {wanted} GiB while disk {name} is \
+                     read-only. Start the VM with this disk writable to apply any growth"
+                ),
+                row.created_at,
+            ));
+        }
+        Some(DiskStatus {
+            name: name.clone(),
+            serial: serial.clone(),
+            size,
+            volume: volume.map(|disk| disk.volume),
+        })
+    };
+    row.spec().disks.iter().filter_map(status).collect()
+}
+
+fn pending_hardware(earlier: &RunningAs, definition: &Definition) -> Vec<String> {
+    let mut changes = hardware_changes(
+        (&earlier.spec, &earlier.has),
+        (&definition.spec, &definition.has),
+    );
+    for name in grown(&earlier.disks, &definition.disks).into_keys() {
+        let field = format!("disks.{name}.size");
+        if !changes.contains(&field) {
+            changes.push(field);
+        }
+    }
+    changes
+}
+
 impl Node {
     pub async fn view(&self, stored: Versioned<VmRow>, units: &[UnitState]) -> Result<Vm, Problem> {
         let row = stored.record;
@@ -72,25 +141,14 @@ impl Node {
         let nodes = self.deps.late.fleet()?.node_facts();
         let node = nodes.get(&self.deps.node.id);
         let definition = &row.definition;
-        let started = running.and_then(|unit| {
-            let started = row.running.as_ref();
-            let started = started.filter(|started| started.launch == unit.generation)?;
-            Some((unit, started))
-        });
+        let started = running
+            .zip(row.running.as_ref())
+            .filter(|(unit, started)| started.launch == unit.generation);
         let active = started.map(|(_, started)| started);
         let earlier = active.filter(|earlier| earlier.launch != definition.launch);
-        let mut pending_restart = earlier.map_or_else(Vec::new, |earlier| {
-            let mut changes = hardware_changes(
-                (&earlier.spec, &earlier.has),
-                (&definition.spec, &definition.has),
-            );
-            let grown = grown(&earlier.disks, &definition.disks).into_keys();
-            let grown = grown.map(|name| format!("disks.{name}.size"));
-            let unsaid: Vec<_> = grown.filter(|field| !changes.contains(field)).collect();
-            changes.extend(unsaid);
-            changes
-        });
-        let (heard, nics, mut from_link) = self.link_status(row.id, running);
+        let mut pending_restart =
+            earlier.map_or_else(Vec::new, |run| pending_hardware(run, definition));
+        let (heard, nics, from_link) = self.link_status(row.id, running);
         let incarnation = running.and_then(|unit| unit.incarnation);
         let agent = row.agent_status(incarnation, heard, self.deps.clock.now());
         if let Some((unit, started)) = started {
@@ -100,129 +158,33 @@ impl Node {
             if is_coming || self.has_keys(row.id, unit, keys) {
                 pending_restart.retain(|path| path != "cloudInit.sshAuthorizedKeys");
             }
-            for field in self.beyond_vmm(unit, started, definition) {
-                let is_in = |known: &String| {
-                    let rest = field.strip_prefix(known.as_str());
-                    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
-                };
-                if !pending_restart.iter().any(is_in) {
-                    pending_restart.push(field);
-                }
-            }
+            self.add_unsupported_changes(unit, started, definition, &mut pending_restart);
         }
         let observed_generation = (started.filter(|_| !pending_restart.is_empty()))
             .map_or(definition.generation, |(_, started)| started.generation);
         let forwards = row.spec().forwards().zip(&definition.forwards);
-        let mut conditions: Vec<Condition> = row.failure.iter().cloned().collect();
-        let lacking = self.cannot_run(definition);
-        if !lacking.0.is_empty() {
-            conditions.push(Condition {
-                kind: "unsupported".into(),
-                ok: false,
-                message: format!("this host cannot start the VM any more: {lacking}"),
-                since: self.platform.since,
-            });
-        }
-        conditions.extend(self.over_limit_now(&row)?);
-        let roster = self.deps.late.fleet()?.roster();
-        if let Err(error) = roster.policy().find(PolicyKind::Project, &row.project) {
-            let later = roster.policy().projects.get(&row.project.name);
-            conditions.push(Condition {
-                kind: "project".into(),
-                ok: false,
-                message: format!("{error}, so rights on the project do not count for this VM"),
-                since: later.map_or(row.created_at, |later| later.created_at),
-            });
-        }
+        let mut conditions = self.definition_conditions(&row)?;
         let expires_at = row.expires_at();
         let nics = nic_status(&row, active, &nics, &agent);
-        conditions.append(&mut from_link);
-        if let Some(unit) = running
-            && row.spec().run_strategy() == RunStrategy::RerunOnFailure
-            && let Err(problem) = self.check_cap(unit, definition, Cap::GuestPanicEvent)
-        {
-            conditions.push(Condition {
-                kind: "rerunOnFailure".into(),
-                ok: false,
-                message: problem.detail,
-                since: row.created_at,
-            });
-        }
-        if row.spec().cpu_weight() != USUAL_CPU_WEIGHT
-            && let Ok(offer) = self.platform.offer_for(definition)
-            && let Err(message) = offer.has(Cap::CpuWeight)
-        {
-            conditions.push(Condition {
-                kind: "cpuWeight".into(),
-                ok: false,
-                message,
-                since: self.platform.since,
-            });
-        }
-        let wants_network = !active
-            .map_or(row.spec(), |running| &running.spec)
-            .nics()
-            .is_empty();
-        let lost_network = unit.filter(|unit| {
-            wants_network && unit.vmm == ActiveState::Active && unit.net == ActiveState::Failed
-        });
-        conditions.extend(lost_network.map(|_| {
-            Condition {
-                kind: "networkReady".into(),
-                ok: false,
-                message:
-                    "the program that is the network of the VM ended, and its log on the node says \
-                      why; the guest reaches nothing, and nothing reaches it, until the VM stops \
-                      and starts"
-                        .into(),
-                since: self.deps.clock.now(),
-            }
-        }));
+        conditions.extend(from_link);
+        self.runtime_conditions(&row, running, active, &mut conditions);
         let last_stop = stop.unwrap_or_else(|problem| {
-            conditions.push(Condition {
-                kind: "lastStop".into(),
-                ok: false,
-                message: problem.detail,
-                since: self.deps.clock.now(),
-            });
+            conditions.push(failed_condition(
+                "lastStop",
+                problem.detail,
+                self.deps.clock.now(),
+            ));
             row.last_stop.clone()
         });
-        conditions.extend(
-            unit.and_then(|unit| unit.damage.as_ref())
-                .map(|damage| Condition {
-                    kind: "hostRecords".into(),
-                    ok: false,
-                    message: format!("{damage}; stop and start the VM"),
-                    since: self.deps.clock.now(),
-                }),
-        );
-        let mut phase = phase(&row, unit);
-        if phase == VmPhase::Running
-            && self.heard(row.id).is_some_and(|link| {
-                (link.waiting_for_observation || link.lost) && Some(link.run) == incarnation
-            })
-        {
-            phase = VmPhase::Unknown;
-        } else if phase == VmPhase::Running
-            && let Some(mut why) = incarnation.and_then(|run| self.pause(&row, run))
-        {
-            phase = VmPhase::Paused;
-            conditions.append(&mut why);
+        if let Some(damage) = unit.and_then(|unit| unit.damage.as_ref()) {
+            conditions.push(failed_condition(
+                "hostRecords",
+                format!("{damage}; stop and start the VM"),
+                self.deps.clock.now(),
+            ));
         }
-        let ended_well = (last_stop.as_ref()).is_some_and(|stop| stop.reason == StopReason::Guest);
-        let restarts = running.is_none()
-            && row.lock.is_none()
-            && row.desired_power == DesiredPower::Running
-            && !row.is_over(self.deps.clock.now())
-            && starts_again(row.spec().run_strategy(), ended_well);
-        let restarts_in = if restarts {
-            let now = self.deps.clock.monotonic();
-            let state = self.state();
-            let watch = state.watches.get(&row.id);
-            watch.and_then(|watch| watch.restarts_in(now))
-        } else {
-            None
-        };
+        let phase = self.phase(&row, unit, &mut conditions);
+        let restarts_in = self.restarts_in(&row, running, last_stop.as_ref());
         let in_use = earlier.map_or(&definition.spec, |earlier| &earlier.spec);
         let status = VmStatus {
             phase,
@@ -234,43 +196,7 @@ impl Node {
             observed_generation,
             incarnation,
             last_stop,
-            disks: (row.spec().disks.iter())
-                .filter_map(|(name, spec)| {
-                    let serial = definition
-                        .identity
-                        .disk_serials
-                        .get(&DeviceSlot::disk(name))?;
-                    let disk = definition.disks.get(name);
-                    let volume = disk.filter(|disk| disk.own().keep);
-                    let mut size = disk.and_then(|disk| disk.size);
-                    // Only the VMM can grow an overlay. The host cannot read its header to tell
-                    // whether a writable start has taken place since the last growth.
-                    let read_only = spec.read_only || earlier.is_some_and(|run| {
-                        run.spec.disks.get(name).is_some_and(|disk| disk.read_only)
-                            && disk.is_some_and(|disk| run.has_disk(disk))
-                    });
-                    if read_only && disk.is_some_and(|disk| disk.base.is_some())
-                        && let Some(wanted) = size
-                    {
-                        size = None;
-                        conditions.push(Condition {
-                            kind: "diskSize".into(),
-                            ok: false,
-                            message: format!(
-                                "the guest may see less than {wanted} GiB while disk {name} is \
-                                 read-only. Start the VM with this disk writable to apply any growth"
-                            ),
-                            since: row.created_at,
-                        });
-                    }
-                    Some(DiskStatus {
-                        name: name.clone(),
-                        serial: serial.clone(),
-                        size,
-                        volume: volume.map(|disk| disk.volume),
-                    })
-                })
-                .collect(),
+            disks: disk_status(&row, earlier, &mut conditions),
             nics,
             agent,
             forwards: forwards
@@ -313,20 +239,151 @@ impl Node {
         })
     }
 
-    /// The fields that ask for something that the VM did not have when it was `started`, and that its
-    /// VMM cannot do. Such a VMM is older than the one that this node would start now.
-    fn beyond_vmm(
+    fn definition_conditions(&self, row: &VmRow) -> Result<Vec<Condition>, Problem> {
+        let mut conditions: Vec<_> = row.failure.iter().cloned().collect();
+        let lacking = self.cannot_run(&row.definition);
+        if !lacking.0.is_empty() {
+            conditions.push(failed_condition(
+                "unsupported",
+                format!("this host cannot start the VM any more: {lacking}"),
+                self.platform.since,
+            ));
+        }
+        conditions.extend(self.over_limit_now(row)?);
+        let roster = self.deps.late.fleet()?.roster();
+        if let Err(error) = roster.policy().find(PolicyKind::Project, &row.project) {
+            let later = roster.policy().projects.get(&row.project.name);
+            conditions.push(failed_condition(
+                "project",
+                format!("{error}, so rights on the project do not count for this VM"),
+                later.map_or(row.created_at, |later| later.created_at),
+            ));
+        }
+        Ok(conditions)
+    }
+
+    fn runtime_conditions(
+        &self,
+        row: &VmRow,
+        running: Option<&UnitState>,
+        active: Option<&RunningAs>,
+        conditions: &mut Vec<Condition>,
+    ) {
+        let definition = &row.definition;
+        if let Some(unit) = running
+            && row.spec().run_strategy() == RunStrategy::RerunOnFailure
+            && let Err(problem) = self.check_cap(unit, definition, Cap::GuestPanicEvent)
+        {
+            conditions.push(failed_condition(
+                "rerunOnFailure",
+                problem.detail,
+                row.created_at,
+            ));
+        }
+        if row.spec().cpu_weight() != USUAL_CPU_WEIGHT
+            && let Ok(offer) = self.platform.offer_for(definition)
+            && let Err(message) = offer.has(Cap::CpuWeight)
+        {
+            conditions.push(failed_condition("cpuWeight", message, self.platform.since));
+        }
+        let spec = active.map_or(row.spec(), |running| &running.spec);
+        if !spec.nics().is_empty()
+            && let Some(unit) = running
+            && unit.vmm == ActiveState::Active
+            && unit.net == ActiveState::Failed
+        {
+            conditions.push(failed_condition(
+                "networkReady",
+                "the program that is the network of the VM ended, and its log on the node says \
+                 why; the guest reaches nothing, and nothing reaches it, until the VM stops \
+                 and starts",
+                self.deps.clock.now(),
+            ));
+        }
+    }
+
+    fn phase(
+        &self,
+        row: &VmRow,
+        unit: Option<&UnitState>,
+        conditions: &mut Vec<Condition>,
+    ) -> VmPhase {
+        match unit.map_or(ActiveState::Inactive, |unit| unit.vmm) {
+            ActiveState::Activating => VmPhase::Starting,
+            ActiveState::Active => {
+                let incarnation = unit.and_then(|unit| unit.incarnation);
+                if self.heard(row.id).is_some_and(|link| {
+                    (link.waiting_for_observation || link.lost) && Some(link.run) == incarnation
+                }) {
+                    VmPhase::Unknown
+                } else if let Some(why) = incarnation.and_then(|run| self.pause(row, run)) {
+                    conditions.extend(why);
+                    VmPhase::Paused
+                } else {
+                    VmPhase::Running
+                }
+            }
+            ActiveState::Deactivating => VmPhase::Stopping,
+            // A guest that did not stop in time was stopped nevertheless.
+            ActiveState::Failed if row.desired_power == DesiredPower::Stopped => VmPhase::Stopped,
+            ActiveState::Failed => VmPhase::Failed,
+            ActiveState::Inactive => {
+                let makes = |reason: &str| {
+                    [OpKind::Create, OpKind::Clone, OpKind::Restore]
+                        .map(OpKind::key)
+                        .contains(&reason)
+                };
+                let is_new = row.definition.launch.0 == 1 && row.last_stop.is_none();
+                if is_new && row.lock.as_ref().is_some_and(|lock| makes(&lock.reason)) {
+                    VmPhase::Pending
+                } else {
+                    VmPhase::Stopped
+                }
+            }
+        }
+    }
+
+    fn restarts_in(
+        &self,
+        row: &VmRow,
+        running: Option<&UnitState>,
+        last_stop: Option<&StopRecord>,
+    ) -> Option<Millis> {
+        let ended_well = last_stop.is_some_and(|stop| stop.reason == StopReason::Guest);
+        if running.is_some()
+            || row.lock.is_some()
+            || row.desired_power != DesiredPower::Running
+            || row.is_over(self.deps.clock.now())
+            || !starts_again(row.spec().run_strategy(), ended_well)
+        {
+            return None;
+        }
+        let now = self.deps.clock.monotonic();
+        self.state().watches.get(&row.id)?.restarts_in(now)
+    }
+
+    // The running VMM can be older than the one that this node would start now.
+    fn add_unsupported_changes(
         &self,
         unit: &UnitState,
         started: &RunningAs,
         definition: &Definition,
-    ) -> Vec<String> {
+        changes: &mut Vec<String>,
+    ) {
         let had = needs(&started.spec, &started.disks).caps;
         let asked = definition.needs().caps.into_iter().filter(|(cap, _)| {
             let is_new = !had.contains_key(cap) && !started.has.caps.contains(cap);
             is_new && self.check_cap(unit, definition, *cap).is_err()
         });
-        asked.map(|(_, field)| field).collect()
+        for (_, field) in asked {
+            let is_in = |known: &String| {
+                let rest = field.strip_prefix(known.as_str());
+                rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+            };
+            if !changes.iter().any(is_in) {
+                changes.push(field);
+            }
+        }
     }
 
     /// The wishes of the VM that were not granted when it was made. If it still runs as `earlier`,
@@ -522,30 +579,6 @@ impl Node {
             detail,
             incarnation: exit.incarnation,
             at: exit.at,
-        }
-    }
-}
-
-fn phase(row: &VmRow, unit: Option<&UnitState>) -> VmPhase {
-    match unit.map_or(ActiveState::Inactive, |unit| unit.vmm) {
-        ActiveState::Activating => VmPhase::Starting,
-        ActiveState::Active => VmPhase::Running,
-        ActiveState::Deactivating => VmPhase::Stopping,
-        // A guest that did not stop in time was stopped nevertheless.
-        ActiveState::Failed if row.desired_power == DesiredPower::Stopped => VmPhase::Stopped,
-        ActiveState::Failed => VmPhase::Failed,
-        ActiveState::Inactive => {
-            let makes = |reason: &str| {
-                [OpKind::Create, OpKind::Clone, OpKind::Restore]
-                    .map(OpKind::key)
-                    .contains(&reason)
-            };
-            let is_new = row.definition.launch.0 == 1 && row.last_stop.is_none();
-            if is_new && row.lock.as_ref().is_some_and(|lock| makes(&lock.reason)) {
-                VmPhase::Pending
-            } else {
-                VmPhase::Stopped
-            }
         }
     }
 }
