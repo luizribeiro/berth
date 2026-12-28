@@ -769,7 +769,7 @@ Common tasks are available through [just](https://github.com/casey/just):
 | `just docs-serve`         | Preview the [website and guides](website/README.md) locally |
 | `just docs-check`         | Build the site and check the reference, examples and links |
 | `just conformance <name>` | Run the VMM cases against `fake` or `qemu`           |
-| `just matrix`             | Regenerate the backend capability guide              |
+| `just matrix`             | Regenerate the backend guide and test catalogue      |
 | `just e2e <file>`         | Run one end-to-end suite (Linux guest tests use KVM) |
 | `just vm <name>`          | Run one test in virtual machines (needs KVM)         |
 

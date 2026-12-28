@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use std::{env, fmt::Write, fs, path::Path};
+use std::{collections::BTreeMap, env, fmt::Write, fs, path::Path, process::Command};
 
 use roost_backend_fake::FakeLower;
 use roost_backend_qemu::{QemuHvfLower, QemuLower};
@@ -12,6 +12,7 @@ use roost_lower::{
 };
 use roost_spec::{FirmwareKind, ResolvedVmSpec};
 use roost_types::Arch;
+use serde_json::{Value, json};
 
 const X86: &[u8] = include_bytes!("../../../backends/qemu/tests/data/probe-11.1.2.jsonl");
 const ARM: &str = include_str!("../../../backends/qemu/tests/data/probe-virt-11.1.2.jsonl");
@@ -82,22 +83,87 @@ struct Column {
 }
 
 impl Column {
-    fn cell(&self, cap: Cap) -> &'static str {
+    fn cell(&self, cap: Cap) -> (&'static str, &'static str) {
         let count = self.offers.iter().filter(|o| o.caps.contains(&cap)).count();
         match count {
-            _ if cap == Cap::DiskMaterialize => "Node",
+            _ if cap == Cap::DiskMaterialize => ("Node", "node"),
             0 if self
                 .offers
                 .iter()
                 .any(|o| o.lacking.contains_key(cap.key())) =>
             {
-                "Unavailable"
+                ("Unavailable", "unavailable")
             }
-            0 => "—",
-            n if n == self.offers.len() => "Yes",
-            _ => "Varies",
+            0 => ("—", "no"),
+            n if n == self.offers.len() => ("Yes", "yes"),
+            _ => ("Varies", "varies"),
         }
     }
+
+    fn target(&self) -> Value {
+        let first = &self.offers[0];
+        for offer in &self.offers {
+            assert_eq!(offer.backend, first.backend);
+            assert_eq!(offer.accelerator, first.accelerator);
+            assert_eq!(offer.arch, first.arch);
+        }
+        let backend = first.backend.as_str();
+        let accelerator = first.accelerator.as_deref();
+        let offers: BTreeMap<_, _> = Cap::ALL
+            .iter()
+            .map(|&cap| (cap.key(), self.cell(cap).1))
+            .collect();
+        // The conformance guest contains x86 instructions and expects a Q35 machine.
+        let (cases, external) = match (backend, accelerator, first.arch) {
+            ("qemu", Some("kvm"), Arch::X86_64) | ("fake", None, Arch::X86_64) => {
+                listed_cases(backend, accelerator)
+            }
+            _ => (vec![], vec![]),
+        };
+        json!({
+            "id": format!("{}-{}", accelerator.unwrap_or(backend), match first.arch { Arch::X86_64 => "x86_64", Arch::Aarch64 => "arm64" }),
+            "external": external,
+            "backend": backend,
+            "accelerator": accelerator,
+            "arch": first.arch,
+            "offers": offers,
+            "cases": cases,
+        })
+    }
+}
+
+fn listed_cases(backend: &str, accelerator: Option<&str>) -> (Vec<Value>, Vec<Value>) {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    // An executed report omits the capabilities unavailable on the machine that ran it.
+    let output = Command::new(env!("CARGO_BIN_EXE_roost-conformance"))
+        .args([backend, "--list", "--report"])
+        .arg(file.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_reader(file).unwrap();
+    assert_eq!(report["backend"], backend);
+    assert_eq!(report["accelerator"], json!(accelerator));
+    assert!(report["offer"].is_null());
+    let mut cases = Vec::new();
+    let mut external = Vec::new();
+    for row in report["results"].as_array().unwrap() {
+        assert_eq!(row["status"], "not-run");
+        if row["kind"] == "external" {
+            external.extend_from_slice(row["shows"].as_array().unwrap());
+        }
+        if matches!(row["kind"].as_str(), Some("scenario" | "contract"))
+            && !row["shows"].as_array().unwrap().is_empty()
+        {
+            cases.push(json!({
+                "name": row["name"],
+                "kind": row["kind"],
+                "shows": row["shows"],
+            }));
+        }
+    }
+    assert!(!cases.is_empty());
+    (cases, external)
 }
 
 fn kvm(arch: Arch, name: &'static str, probe: &[u8]) -> Column {
@@ -195,7 +261,7 @@ A blocked backend offers nothing. The table excludes blocked configurations.
     for &cap in Cap::ALL {
         write!(page, "| `{cap}` |").unwrap();
         for column in &columns {
-            write!(page, " {} |", column.cell(cap)).unwrap();
+            write!(page, " {} |", column.cell(cap).0).unwrap();
         }
         page.push('\n');
     }
@@ -213,9 +279,22 @@ A blocked backend offers nothing. The table excludes blocked configurations.
     for &cap in Cap::ALL {
         writeln!(page, "- `{cap}` — {}", cap.meta().doc).unwrap();
     }
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/guide/backend-support.md");
-    if env::var("ROOST_UPDATE_MATRIX").as_deref() == Ok("1") {
-        fs::write(&path, &page).unwrap();
+    let targets: Vec<_> = columns.iter().map(Column::target).collect();
+    let mut catalogue = json!({ "targets": targets });
+    catalogue.sort_all_objects();
+    let catalogue = serde_json::to_string_pretty(&catalogue).unwrap() + "\n";
+    for (file, expected) in [
+        ("../../../docs/guide/backend-support.md", page),
+        ("catalogue.json", catalogue),
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+        if env::var("ROOST_UPDATE_MATRIX").as_deref() == Ok("1") {
+            fs::write(&path, &expected).unwrap();
+        }
+        assert_eq!(
+            fs::read_to_string(path).unwrap(),
+            expected,
+            "{file}: run `just matrix`"
+        );
     }
-    assert_eq!(fs::read_to_string(path).unwrap(), page, "run `just matrix`");
 }

@@ -1,0 +1,431 @@
+{
+  "targets": [
+    {
+      "accelerator": "kvm",
+      "arch": "x86_64",
+      "backend": "qemu",
+      "cases": [
+        {
+          "kind": "scenario",
+          "name": "hardware_is_as_declared",
+          "shows": [
+            "abi.disk-serial",
+            "abi.mac",
+            "abi.smbios",
+            "identity.vmgenid"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "pause_stops_the_guest",
+          "shows": [
+            "lifecycle.pause"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "reset_boots_again",
+          "shows": [
+            "lifecycle.reset"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "power_button_reaches_the_guest",
+          "shows": [
+            "stop.acpi"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_poweroff_is_reported",
+          "shows": [
+            "stop.cause.guest"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_crash_is_reported",
+          "shows": [
+            "stop.cause.panic"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "console_works_both_ways",
+          "shows": [
+            "console.serial"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "controller_comes_back",
+          "shows": [
+            "lifecycle.readopt"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "nvram_and_identity_survive_a_restart",
+          "shows": [
+            "boot.uefi",
+            "nvram.persistent"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "boots_from_the_disk_that_the_spec_names",
+          "shows": [
+            "boot.order"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_writes_only_where_it_may",
+          "shows": [
+            "disk.overlay",
+            "boot.cloud-init"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "a_disk_grows_and_never_shrinks",
+          "shows": [
+            "disk.grow"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_cannot_run_vms",
+          "shows": [
+            "cpu.nested-off"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "nested_guest_can_run_vms",
+          "shows": [
+            "cpu.nested"
+          ]
+        },
+        {
+          "kind": "contract",
+          "name": "no_field_of_a_spec_is_ignored",
+          "shows": [
+            "boot.order",
+            "cpu.models"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_reaches_only_what_its_vm_may",
+          "shows": [
+            "net.reach-internet",
+            "net.reach-lan",
+            "net.forward"
+          ]
+        }
+      ],
+      "external": [
+        "cpu.weight",
+        "guest-channel.vsock"
+      ],
+      "id": "kvm-x86_64",
+      "offers": {
+        "abi.disk-serial": "yes",
+        "abi.mac": "yes",
+        "abi.smbios": "yes",
+        "boot.cloud-init": "yes",
+        "boot.direct-kernel": "no",
+        "boot.order": "yes",
+        "boot.uefi": "yes",
+        "console.serial": "yes",
+        "cpu.models": "varies",
+        "cpu.nested": "varies",
+        "cpu.nested-off": "yes",
+        "cpu.weight": "varies",
+        "disk.grow": "yes",
+        "disk.materialize": "node",
+        "disk.overlay": "yes",
+        "guest-channel.vsock": "yes",
+        "identity.vmgenid": "yes",
+        "lifecycle.pause": "yes",
+        "lifecycle.readopt": "yes",
+        "lifecycle.reset": "yes",
+        "net.forward": "yes",
+        "net.reach-internet": "yes",
+        "net.reach-lan": "yes",
+        "nvram.persistent": "yes",
+        "stop.acpi": "yes",
+        "stop.cause.guest": "yes",
+        "stop.cause.panic": "yes"
+      }
+    },
+    {
+      "accelerator": "kvm",
+      "arch": "aarch64",
+      "backend": "qemu",
+      "cases": [],
+      "external": [],
+      "id": "kvm-arm64",
+      "offers": {
+        "abi.disk-serial": "yes",
+        "abi.mac": "yes",
+        "abi.smbios": "no",
+        "boot.cloud-init": "yes",
+        "boot.direct-kernel": "no",
+        "boot.order": "yes",
+        "boot.uefi": "yes",
+        "console.serial": "yes",
+        "cpu.models": "no",
+        "cpu.nested": "no",
+        "cpu.nested-off": "yes",
+        "cpu.weight": "varies",
+        "disk.grow": "yes",
+        "disk.materialize": "node",
+        "disk.overlay": "yes",
+        "guest-channel.vsock": "yes",
+        "identity.vmgenid": "no",
+        "lifecycle.pause": "yes",
+        "lifecycle.readopt": "yes",
+        "lifecycle.reset": "yes",
+        "net.forward": "yes",
+        "net.reach-internet": "yes",
+        "net.reach-lan": "yes",
+        "nvram.persistent": "yes",
+        "stop.acpi": "yes",
+        "stop.cause.guest": "yes",
+        "stop.cause.panic": "yes"
+      }
+    },
+    {
+      "accelerator": "hvf",
+      "arch": "aarch64",
+      "backend": "qemu",
+      "cases": [],
+      "external": [],
+      "id": "hvf-arm64",
+      "offers": {
+        "abi.disk-serial": "yes",
+        "abi.mac": "no",
+        "abi.smbios": "no",
+        "boot.cloud-init": "yes",
+        "boot.direct-kernel": "no",
+        "boot.order": "yes",
+        "boot.uefi": "yes",
+        "console.serial": "yes",
+        "cpu.models": "no",
+        "cpu.nested": "varies",
+        "cpu.nested-off": "yes",
+        "cpu.weight": "no",
+        "disk.grow": "unavailable",
+        "disk.materialize": "node",
+        "disk.overlay": "unavailable",
+        "guest-channel.vsock": "no",
+        "identity.vmgenid": "no",
+        "lifecycle.pause": "yes",
+        "lifecycle.readopt": "yes",
+        "lifecycle.reset": "yes",
+        "net.forward": "no",
+        "net.reach-internet": "no",
+        "net.reach-lan": "no",
+        "nvram.persistent": "yes",
+        "stop.acpi": "yes",
+        "stop.cause.guest": "yes",
+        "stop.cause.panic": "yes"
+      }
+    },
+    {
+      "accelerator": null,
+      "arch": "aarch64",
+      "backend": "vz",
+      "cases": [],
+      "external": [],
+      "id": "vz-arm64",
+      "offers": {
+        "abi.disk-serial": "yes",
+        "abi.mac": "yes",
+        "abi.smbios": "no",
+        "boot.cloud-init": "varies",
+        "boot.direct-kernel": "varies",
+        "boot.order": "no",
+        "boot.uefi": "varies",
+        "console.serial": "yes",
+        "cpu.models": "no",
+        "cpu.nested": "varies",
+        "cpu.nested-off": "yes",
+        "cpu.weight": "no",
+        "disk.grow": "no",
+        "disk.materialize": "node",
+        "disk.overlay": "no",
+        "guest-channel.vsock": "varies",
+        "identity.vmgenid": "no",
+        "lifecycle.pause": "varies",
+        "lifecycle.readopt": "yes",
+        "lifecycle.reset": "no",
+        "net.forward": "no",
+        "net.reach-internet": "no",
+        "net.reach-lan": "no",
+        "nvram.persistent": "varies",
+        "stop.acpi": "yes",
+        "stop.cause.guest": "no",
+        "stop.cause.panic": "no"
+      }
+    },
+    {
+      "accelerator": null,
+      "arch": "x86_64",
+      "backend": "fake",
+      "cases": [
+        {
+          "kind": "scenario",
+          "name": "hardware_is_as_declared",
+          "shows": [
+            "abi.disk-serial",
+            "abi.mac",
+            "abi.smbios",
+            "identity.vmgenid"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "pause_stops_the_guest",
+          "shows": [
+            "lifecycle.pause"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "reset_boots_again",
+          "shows": [
+            "lifecycle.reset"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "power_button_reaches_the_guest",
+          "shows": [
+            "stop.acpi"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_poweroff_is_reported",
+          "shows": [
+            "stop.cause.guest"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_crash_is_reported",
+          "shows": [
+            "stop.cause.panic"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "console_works_both_ways",
+          "shows": [
+            "console.serial"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "controller_comes_back",
+          "shows": [
+            "lifecycle.readopt"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "nvram_and_identity_survive_a_restart",
+          "shows": [
+            "boot.uefi",
+            "nvram.persistent"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "boots_from_the_disk_that_the_spec_names",
+          "shows": [
+            "boot.order"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_writes_only_where_it_may",
+          "shows": [
+            "disk.overlay",
+            "boot.cloud-init"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "a_disk_grows_and_never_shrinks",
+          "shows": [
+            "disk.grow"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_cannot_run_vms",
+          "shows": [
+            "cpu.nested-off"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "nested_guest_can_run_vms",
+          "shows": [
+            "cpu.nested"
+          ]
+        },
+        {
+          "kind": "contract",
+          "name": "no_field_of_a_spec_is_ignored",
+          "shows": [
+            "boot.order",
+            "cpu.models"
+          ]
+        }
+      ],
+      "external": [
+        "net.reach-internet",
+        "net.reach-lan",
+        "cpu.weight",
+        "guest-channel.vsock",
+        "net.forward"
+      ],
+      "id": "fake-x86_64",
+      "offers": {
+        "abi.disk-serial": "yes",
+        "abi.mac": "yes",
+        "abi.smbios": "yes",
+        "boot.cloud-init": "yes",
+        "boot.direct-kernel": "no",
+        "boot.order": "yes",
+        "boot.uefi": "yes",
+        "console.serial": "yes",
+        "cpu.models": "yes",
+        "cpu.nested": "yes",
+        "cpu.nested-off": "yes",
+        "cpu.weight": "yes",
+        "disk.grow": "yes",
+        "disk.materialize": "node",
+        "disk.overlay": "yes",
+        "guest-channel.vsock": "yes",
+        "identity.vmgenid": "yes",
+        "lifecycle.pause": "yes",
+        "lifecycle.readopt": "yes",
+        "lifecycle.reset": "yes",
+        "net.forward": "yes",
+        "net.reach-internet": "yes",
+        "net.reach-lan": "yes",
+        "nvram.persistent": "yes",
+        "stop.acpi": "yes",
+        "stop.cause.guest": "yes",
+        "stop.cause.panic": "yes"
+      }
+    }
+  ]
+}

@@ -123,7 +123,7 @@ fixtures +names:
         $slot {{ nix }} build --out-link "{{ fixture_dir }}/$name" ".#$name"
     done
 
-# Regenerate the capability guide from backend contract tests.
+# Regenerate the capability guide and offline conformance catalogue.
 matrix:
     ROOST_UPDATE_MATRIX=1 {{ build_slot }} cargo test -p roost-conformance --test matrix
 
