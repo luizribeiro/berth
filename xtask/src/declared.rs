@@ -141,6 +141,8 @@ pub fn fleet_wide(properties: &BTreeSet<String>) -> anyhow::Result<Vec<&'static 
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use roost_api::Manifest;
     use schemars::{SchemaGenerator, schema_for};
     use serde_json::Value;
@@ -170,6 +172,29 @@ mod tests {
         names.insert("firewalls".into());
         let error = fleet_wide(&names).unwrap_err().to_string();
         assert!(error.contains("firewalls"), "{error}");
+    }
+
+    /// What each operation was in a manifest before the declarations moved to their resources.
+    #[test]
+    fn nothing_moved_in_or_out_of_the_manifest() {
+        let frozen = include_str!("../../crates/portable/api/tests/baseline/operations.jsonl");
+        let frozen: BTreeMap<_, _> = (frozen.lines())
+            .map(|row| {
+                let row: Value = serde_json::from_str(row).unwrap();
+                let text = |field: &str| row[field].as_str().map(str::to_owned);
+                (text("id").unwrap(), text("declaredUnder"))
+            })
+            .collect();
+        let under = DECLARED
+            .iter()
+            .flat_map(|(property, ids)| ids.iter().map(|id| (*id, *property)));
+        let never = NOT_DECLARED.iter().flat_map(|(_, ids)| *ids);
+        let known: BTreeMap<_, _> = under.chain(never.map(|id| (*id, "never"))).collect();
+        let now = OPS.iter().map(|op| {
+            let declared = known.get(op.id).map(|under| (*under).to_owned());
+            (op.id.to_owned(), declared)
+        });
+        assert_eq!(now.collect::<BTreeMap<_, _>>(), frozen);
     }
 
     /// Whatever a caller can put in a request, a manifest can say too.

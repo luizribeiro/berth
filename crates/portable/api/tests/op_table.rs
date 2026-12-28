@@ -198,36 +198,36 @@ fn a_spec_is_checked_for_everything_it_names() {
 
 #[test]
 fn a_change_that_shows_an_object_takes_the_right_to_read_it() {
-    let reads: Vec<_> = (OPS.iter())
+    let reads: BTreeSet<_> = (OPS.iter())
         .filter_map(|op| Some(format!("{} {}", op.id, op.reads()?)))
         .collect();
-    assert_eq!(
-        reads,
-        [
-            "vm.put vm.read",
-            "vm.patch vm.read",
-            "vm.unlock vm.read",
-            "vm.rename vm.read",
-            "image.put image.read",
-            "image.import image.read",
-            "image.convert image.read",
-            "volume.put volume.read",
-            "storage.put storage.read",
-            "node.put node.read",
-            "node.settings.put node.read",
-            "project.put project.read",
-            "user.put access.read",
-            "group.put access.read",
-            "role.put access.read",
-            "acl.put access.read",
-            "grant.put grant.read",
-            "token.put key.read",
-            "device.put key.read",
-            "relay.put relay.read",
-            "fleet.settings.put fleet.read",
-            "backup.key.put fleet.read",
-        ]
-    );
+    let expected: BTreeSet<_> = [
+        "vm.put vm.read",
+        "vm.patch vm.read",
+        "vm.unlock vm.read",
+        "vm.rename vm.read",
+        "image.put image.read",
+        "image.import image.read",
+        "image.convert image.read",
+        "volume.put volume.read",
+        "storage.put storage.read",
+        "node.put node.read",
+        "node.settings.put node.read",
+        "project.put project.read",
+        "user.put access.read",
+        "group.put access.read",
+        "role.put access.read",
+        "acl.put access.read",
+        "grant.put grant.read",
+        "token.put key.read",
+        "device.put key.read",
+        "relay.put relay.read",
+        "fleet.settings.put fleet.read",
+        "backup.key.put fleet.read",
+    ]
+    .map(str::to_owned)
+    .into();
+    assert_eq!(reads, expected);
     for op in OPS.iter().filter(|op| op.method == Method::Put) {
         assert!(op.reads().is_some(), "{op:?}");
     }
