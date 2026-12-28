@@ -24,13 +24,11 @@ defaults:
     shell: nix develop --command bash -euo pipefail {0}
 
 jobs:
-  # What exists to run. A job without work is skipped, so it cannot be mistaken for a passed one.
   plan:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     outputs:
       vm: ${{ steps.plan.outputs.vm }}
-      dist: ${{ steps.plan.outputs.dist }}
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,9 +40,8 @@ jobs:
           shopt -s nullglob
           tests=(nix/tests/*.nix) tests=("${tests[@]##*/}")
           vm=$(jq --null-input --compact-output '$ARGS.positional' --args -- "${tests[@]%.nix}")
-          dist=$(grep -o '^dist-check' justfile || true)
-          printf '%s\n' "vm=$vm" "dist=$dist" >> "$GITHUB_OUTPUT"
-          echo "VM tests: $vm. Release checks: ${dist:-none yet}." >> "$GITHUB_STEP_SUMMARY"
+          echo "vm=$vm" >> "$GITHUB_OUTPUT"
+          echo "VM tests: $vm." >> "$GITHUB_STEP_SUMMARY"
 
   lint:
     runs-on: ubuntu-26.04
@@ -54,6 +51,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cargo-cache: lint
+      - run: scripts/test-changed-tests
       - run: .github/each just 'fmt --ci' lint wasm
 
   test:
@@ -183,8 +181,7 @@ jobs:
         run: nix copy --to "file://$HOME/qemu" ${{ steps.qemu.outputs.path }}
 
   dist:
-    needs: plan
-    if: needs.plan.outputs.dist != '' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
     timeout-minutes: 180
     steps:

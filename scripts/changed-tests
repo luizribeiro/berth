@@ -16,19 +16,26 @@ esac
         git ls-files --others --exclude-standard -z
     } | jq -Rs 'split("\u0000")'
 } | jq -rs --arg selector "$select" '
+    # Cargo metadata cannot see tests reading files from outside their own crate.
+    def shared_with:
+        if . == "crates/tests/lifecycle.rs" then ["roost-conformance", "roost-e2e"]
+        elif . == "docs/guide/backend-support.md"
+            or (startswith("crates/backends/qemu/tests/data/probe-") and endswith(".jsonl"))
+        then ["roost-conformance"]
+        elif . == "crates/platform/transport/tests/fleet/mod.rs"
+        then ["roost-relay", "roost-transport-iroh", "roost-e2e"]
+        else [] end;
+
     .[0] as $workspace | .[1] as $paths |
     if any($paths[]; test("^(Cargo[.](toml|lock)|rust-toolchain[.]toml|[.]cargo/.*|[.]config/nextest[.]toml)$"))
     then "all()"
     else
+        [$paths[] | shared_with[]] as $extra |
         [
             $workspace.packages[] |
             (.manifest_path | ltrimstr($workspace.workspace_root + "/") | rtrimstr("Cargo.toml")) as $crate |
             .name as $name |
-            select(any($paths[];
-                startswith($crate)
-                or (. == "crates/tests/lifecycle.rs" and ($name == "roost-conformance" or $name == "roost-e2e"))
-                or (. == "docs/guide/backend-support.md" and $name == "roost-conformance")
-            )) |
+            select(($extra | index($name)) or any($paths[]; startswith($crate))) |
             "\($selector)(=\($name))"
         ] | sort | join(" | ")
     end

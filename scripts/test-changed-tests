@@ -6,30 +6,51 @@ repo=$(mktemp -d)
 trap 'rm -rf "$repo"' EXIT
 cd "$repo"
 git init --quiet
-printf '%s\n' '[workspace]' 'members=["crates/*"]' 'exclude=["crates/tests"]' 'resolver="3"' >Cargo.toml
-for name in one one-more two e2e conformance; do
-    mkdir -p "crates/$name/src"
-    printf '[package]\nname="roost-%s"\nversion="0.1.0"\nedition="2024"\n' "$name" >"crates/$name/Cargo.toml"
-    touch "crates/$name/src/lib.rs"
+printf '%s\n' '[workspace]' 'members=["crates/*/*"]' 'resolver="3"' >Cargo.toml
+for crate in tests/{one,one-more,two,e2e,conformance} backends/qemu platform/{transport,transport-iroh} bin/relay; do
+    name=${crate##*/}
+    if [[ $crate == backends/qemu ]]; then name=backend-qemu; fi
+    mkdir -p "crates/$crate/src"
+    printf '[package]\nname="roost-%s"\nversion="0.1.0"\nedition="2024"\n' "$name" >"crates/$crate/Cargo.toml"
+    touch "crates/$crate/src/lib.rs"
 done
-touch crates/one/src/old.rs
+touch crates/tests/one/src/old.rs
 git add .
 git -c user.name=Test -c user.email=test@example.invalid commit --no-gpg-sign -qm initial
 
 [[ -z $("$filter") ]]
-echo 'new' >crates/one-more/src/$'a\nb.rs'
+
+check_fixture() {
+    local path=$1 expected=$2 actual
+    mkdir -p "${path%/*}"
+    touch "$path"
+    actual=$("$filter")
+    if [[ $actual != "$expected" ]]; then
+        echo "$path: expected $expected, got $actual" >&2
+        exit 1
+    fi
+    [[ $("$filter" --dependents) == "${expected//package/rdeps}" ]]
+    rm "$path"
+}
+
+check_fixture docs/guide/backend-support.md 'package(=roost-conformance)'
+check_fixture crates/tests/lifecycle.rs 'package(=roost-conformance) | package(=roost-e2e)'
+for probe in probe-1.0.0 probe-virt-1.0.0; do
+    check_fixture "crates/backends/qemu/tests/data/$probe.jsonl" \
+        'package(=roost-backend-qemu) | package(=roost-conformance)'
+done
+check_fixture crates/backends/qemu/tests/data/other.jsonl 'package(=roost-backend-qemu)'
+check_fixture crates/platform/transport/tests/fleet/mod.rs \
+    'package(=roost-e2e) | package(=roost-relay) | package(=roost-transport) | package(=roost-transport-iroh)'
+check_fixture crates/platform/transport/tests/other.rs 'package(=roost-transport)'
+
+echo 'new' >crates/tests/one-more/src/$'a\nb.rs'
 [[ $("$filter") == 'package(=roost-one-more)' ]]
-git mv crates/one/src/old.rs crates/two/src/new.rs
-echo modified >crates/two/src/lib.rs
+git mv crates/tests/one/src/old.rs crates/tests/two/src/new.rs
+echo modified >crates/tests/two/src/lib.rs
 [[ $("$filter") == 'package(=roost-one) | package(=roost-one-more) | package(=roost-two)' ]]
 
 [[ $("$filter" --dependents) == 'rdeps(=roost-one) | rdeps(=roost-one-more) | rdeps(=roost-two)' ]]
-mkdir -p docs/guide
-touch docs/guide/backend-support.md
-[[ $("$filter") == 'package(=roost-conformance) | package(=roost-one) | package(=roost-one-more) | package(=roost-two)' ]]
-mkdir -p crates/tests
-touch crates/tests/lifecycle.rs
-[[ $("$filter") == 'package(=roost-conformance) | package(=roost-e2e) | package(=roost-one) | package(=roost-one-more) | package(=roost-two)' ]]
 touch Cargo.lock
 [[ $("$filter") == 'all()' ]]
 [[ $("$filter" --dependents) == 'all()' ]]
