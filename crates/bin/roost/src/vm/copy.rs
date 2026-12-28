@@ -377,18 +377,13 @@ impl Guest {
             vm: self.vm.clone(),
         };
         let mut patience = Patience::new(self.wait);
-        let stream = loop {
-            let stream = self
-                .client
-                .stream(&ops::VM_EXEC, path.clone(), query.clone());
-            match stream.await {
-                Ok(stream) => break stream,
-                Err(error) => patience
-                    .forgives(error)
-                    .await
-                    .map_err(|error| self.explained(argv, error))?,
-            }
-        };
+        let stream = patience
+            .open(|| {
+                self.client
+                    .stream(&ops::VM_EXEC, path.clone(), query.clone())
+            })
+            .await
+            .map_err(|error| self.explained(argv, error))?;
         let (sender, receiver) = stream.split();
         let mut feeding = pin!(feed(sender, input));
         let mut listening = pin!(listen(receiver, output));

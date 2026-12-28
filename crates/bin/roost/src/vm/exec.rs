@@ -64,12 +64,9 @@ pub async fn exec(app: &App, options: Exec) -> anyhow::Result<()> {
     };
     let client = app.client().await?;
     let mut patience = Patience::new(options.wait.limit(app));
-    let stream = loop {
-        match (client.stream(&ops::VM_EXEC, which.path(), query.clone())).await {
-            Ok(stream) => break stream,
-            Err(error) => patience.forgives(error).await?,
-        }
-    };
+    let stream = patience
+        .open(|| client.stream(&ops::VM_EXEC, which.path(), query.clone()))
+        .await?;
     let session = Session {
         // A shell has its own way out.
         escape: Escape::new(EscapeKey::None),

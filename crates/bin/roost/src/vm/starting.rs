@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use roost_api::ProblemCode;
-use roost_client::ClientError;
+use roost_client::{ApiStream, ClientError};
 use tokio::time::{Instant, sleep};
 
 use crate::{app::App, output};
@@ -65,12 +65,15 @@ impl Patience {
         true
     }
 
-    /// Waits before the next try if the guest is still starting. Any other error stays one.
-    pub async fn forgives(&mut self, error: ClientError) -> Result<(), ClientError> {
-        if is_starting(&error) && self.lasts(AGENT).await {
-            Ok(())
-        } else {
-            Err(error)
+    pub async fn open<F>(&mut self, attempt: impl Fn() -> F) -> Result<ApiStream, ClientError>
+    where
+        F: Future<Output = Result<ApiStream, ClientError>>,
+    {
+        loop {
+            match attempt().await {
+                Err(error) if is_starting(&error) && self.lasts(AGENT).await => continue,
+                result => return result,
+            }
         }
     }
 }

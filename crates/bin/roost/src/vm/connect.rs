@@ -4,10 +4,10 @@ use std::{
 };
 
 use anyhow::{Context as _, anyhow, bail};
-use roost_api::{AgentState, ConnectQuery, ProblemCode, StreamChannel, Vm, VmPath, ops};
+use roost_api::{AgentState, ConnectQuery, ProblemCode, StreamChannel, Vm, ops};
 use roost_client::{ApiStream, Client, ClientError};
 use roost_spec::VmPhase;
-use roost_types::{Millis, Name, Protocol, StreamControl};
+use roost_types::{Millis, Protocol, StreamControl};
 use serde_json::json;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
@@ -16,7 +16,7 @@ use tokio::{
 };
 
 use super::{
-    Which, get,
+    Which,
     starting::{Patience, Wait, has_code, is_starting},
 };
 use crate::{app::App, output, parse};
@@ -49,12 +49,9 @@ pub struct Connect {
 }
 
 pub async fn connect(app: &App, options: Connect) -> anyhow::Result<()> {
-    let which = &options.which;
-    let client = app.client().await?;
     let guest = Guest {
-        client,
-        path: which.path(),
-        project: which.project.clone(),
+        client: app.client().await?,
+        which: options.which,
         port: options.port,
         wait: options.wait.limit(app),
     };
@@ -63,7 +60,7 @@ pub async fn connect(app: &App, options: Connect) -> anyhow::Result<()> {
         let (stream, greeting) = if options.greeted {
             guest.open_to_server(&mut patience).await?
         } else {
-            (guest.open_once_started(&mut patience).await?, Vec::new())
+            (patience.open(|| guest.open()).await?, Vec::new())
         };
         let (stdin, mut stdout) = (tokio::io::stdin(), tokio::io::stdout());
         let greeted = async {
@@ -74,6 +71,7 @@ pub async fn connect(app: &App, options: Connect) -> anyhow::Result<()> {
         // Whoever reads the output learns that there is no more only when this process ends.
         return relay(stream, stdin, stdout, Until::GuestIsDone).await;
     }
+    let which = &guest.which;
     match which.get(&guest.client).await {
         Ok(vm) => check(&vm, options.port)?,
         // Whoever may only connect finds out by connecting.
@@ -147,8 +145,7 @@ fn check(vm: &Vm, port: u16) -> anyhow::Result<()> {
 #[derive(Clone)]
 struct Guest {
     client: Client,
-    path: VmPath,
-    project: Option<Name>,
+    which: Which,
     port: u16,
     wait: Option<Duration>,
 }
@@ -156,21 +153,12 @@ struct Guest {
 impl Guest {
     async fn open(&self) -> Result<ApiStream, ClientError> {
         let query = ConnectQuery {
-            project: self.project.clone(),
+            project: self.which.project.clone(),
             port: self.port,
         };
         self.client
-            .stream(&ops::VM_CONNECT, self.path.clone(), query)
+            .stream(&ops::VM_CONNECT, self.which.path(), query)
             .await
-    }
-
-    async fn open_once_started(&self, patience: &mut Patience) -> Result<ApiStream, ClientError> {
-        loop {
-            match self.open().await {
-                Ok(stream) => return Ok(stream),
-                Err(error) => patience.forgives(error).await?,
-            }
-        }
     }
 
     /// Tries again until the server in the guest has said something, which is returned too. A port of
@@ -193,7 +181,7 @@ impl Guest {
                 // What a guest starts when it boots is there once it is ready, so a guest that was
                 // ready before it refused has no such server.
                 Err(error) if has_code(&error, ProblemCode::GuestRefused) && !is_ready => {
-                    let vm = get(&self.client, self.path.clone(), self.project.clone()).await?;
+                    let vm = self.which.get(&self.client).await?;
                     is_ready = vm.status.agent.state == AgentState::Ready;
                     error.into()
                 }
@@ -208,7 +196,7 @@ impl Guest {
 
     async fn serve(&self, connection: TcpStream) -> anyhow::Result<()> {
         let mut patience = Patience::new(self.wait);
-        let stream = self.open_once_started(&mut patience).await?;
+        let stream = patience.open(|| self.open()).await?;
         let (reader, writer) = connection.into_split();
         relay(stream, reader, writer, Until::BothAreDone).await
     }
