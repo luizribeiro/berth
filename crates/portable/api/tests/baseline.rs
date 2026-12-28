@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use roost_api::{AuthKind, OPS, OpScope, OpSpec, PayloadKind};
+use roost_api::{AuthKind, IfMatch, OPS, OpScope, OpSpec, PayloadKind};
 use roost_auth::GuestExposure;
 use serde_json::{Value, json};
 
@@ -38,11 +38,10 @@ fn facts(op: &OpSpec) -> Value {
         PayloadKind::Ndjson => "ndjson",
         PayloadKind::Upgrade => "upgrade",
     };
-    // Which operations insist on it is only in their handlers.
-    let version = match (op.takes_version(), op.id) {
-        (false, _) => "never",
-        (true, "vm.snapshot.create" | "vm.snapshot.restore" | "vm.snapshot.delete") => "required",
-        (true, _) => "optional",
+    let version = match op.version {
+        IfMatch::Never => "never",
+        IfMatch::Optional => "optional",
+        IfMatch::Required => "required",
     };
     let alternate = (op.alternate).map(|(target, privilege)| format!("{privilege} on {target}"));
     json!({

@@ -18,7 +18,7 @@ pub use manifest::{
     Declaration, KeyEntry, Manifest, ManifestEntry, ManifestImage, ManifestImageSource, OnRemove,
     RestartPolicy, VmEntry, VolumeEntry,
 };
-pub use op::{AuthKind, Method, Op, OpScope, OpSpec, find};
+pub use op::{AuthKind, IfMatch, Method, Op, OpScope, OpSpec, find};
 pub use openapi::openapi;
 pub use ops::{Collection, OPS};
 pub use params::*;

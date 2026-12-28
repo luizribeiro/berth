@@ -11,7 +11,7 @@ use roost_types::Name;
 use serde_json::Value;
 
 use crate::{
-    AuthKind, Declaration, Manifest, Method, Op, OpScope, OpSpec,
+    AuthKind, Declaration, IfMatch, Manifest, Method, Op, OpScope, OpSpec,
     params::*,
     payload::{Bytes, NoBody, Payload, PayloadKind, Upgrade, json_schema},
     resources::*,
@@ -30,7 +30,7 @@ macro_rules! ops {
     )*) => {
         $(
             #[doc = $summary]
-            pub const $name: Op<$params, $query, $body, $reply> = Op::new(&OpSpec {
+            pub const $name: Op<$params, $query, $body, $reply> = Op::new(const { &OpSpec {
                 id: $id,
                 method: Method::$method,
                 path: $path,
@@ -48,36 +48,42 @@ macro_rules! ops {
                 request_schema: <$body as Payload>::schema,
                 response_schema: <$reply as Payload>::schema,
                 $($($field: $value,)*)?
-                ..COMMON
-            });
+                ..like(Method::$method)
+            } });
         )*
 
         pub static OPS: &[&OpSpec] = &[$($name.spec),*];
     };
 }
 
-const COMMON: OpSpec = OpSpec {
-    id: "",
-    method: Method::Get,
-    path: "",
-    path_params: &[],
-    path_schemas: <NoPath as PathParams>::schemas,
-    auth: AuthKind::Principal,
-    privilege: None,
-    uses: &[],
-    alternate: None,
-    target: TargetKind::System,
-    guest: GuestExposure::Never,
-    scope: OpScope::Local,
-    body: PayloadKind::Empty,
-    reply: PayloadKind::Empty,
-    shows_object: false,
-    success: 200,
-    summary: "",
-    query_schema: json_schema::<NoQuery>,
-    request_schema: <NoBody as Payload>::schema,
-    response_schema: <NoBody as Payload>::schema,
-};
+const fn like(method: Method) -> OpSpec {
+    OpSpec {
+        id: "",
+        method,
+        path: "",
+        path_params: &[],
+        path_schemas: <NoPath as PathParams>::schemas,
+        auth: AuthKind::Principal,
+        privilege: None,
+        uses: &[],
+        alternate: None,
+        target: TargetKind::System,
+        guest: GuestExposure::Never,
+        scope: OpScope::Local,
+        version: match method {
+            Method::Put | Method::Patch | Method::Delete => IfMatch::Optional,
+            Method::Get | Method::Post => IfMatch::Never,
+        },
+        body: PayloadKind::Empty,
+        reply: PayloadKind::Empty,
+        shows_object: false,
+        success: 200,
+        summary: "",
+        query_schema: json_schema::<NoQuery>,
+        request_schema: <NoBody as Payload>::schema,
+        response_schema: <NoBody as Payload>::schema,
+    }
+}
 
 /// What a spec can name: images, volumes, storage pools, networks and nodes. And whether the VM may run
 /// VMs of its own.
@@ -248,6 +254,7 @@ ops! {
         (VmPath, ProjectQuery, SnapshotVm) -> Operation
         [BackupCreate, Vm, Never, Host] {
             success: 202,
+            version: IfMatch::Required,
             uses: &[Privilege::VmCredentials, Privilege::StorageUse]
         }
         "Save the disks and EFI variables of a stopped VM on its node";
@@ -256,6 +263,7 @@ ops! {
         (VmPath, ProjectQuery, SnapshotVm) -> Operation
         [BackupRestore, Vm, Never, Host] {
             success: 202,
+            version: IfMatch::Required,
             uses: &[Privilege::VmConfigure, Privilege::VmPower, Privilege::VmCredentials, Privilege::StorageUse]
         }
         "Restore the disks and EFI variables of a stopped VM from a local snapshot";
@@ -264,6 +272,7 @@ ops! {
         (VmPath, ProjectQuery, SnapshotVm) -> Operation
         [VmConfigure, Vm, Never, Host] {
             success: 202,
+            version: IfMatch::Required,
             uses: &[Privilege::VmCredentials]
         }
         "Delete a local disk snapshot of one VM";
@@ -333,7 +342,7 @@ ops! {
 
     IMAGE_IMPORT: "image.import" Post "/v1/images/{image}/content"
         (ImagePath, ImportQuery, Bytes) -> Image
-        [ImageImport, Image, Never, Local] { success: 201, uses: &[Privilege::StorageUse] }
+        [ImageImport, Image, Never, Local] { success: 201, version: IfMatch::Optional, uses: &[Privilege::StorageUse] }
         "Upload an image";
 
     IMAGE_CONVERT: "image.convert" Post "/v1/images/{image}/convert"
@@ -673,7 +682,7 @@ ops! {
 
     INVITE_DELETE: "invite.delete" Delete "/v1/fleet/invites/{invite}"
         (InvitePath, NoQuery, NoBody) -> NoBody
-        [FleetModify, Fleet, Never, Home] { success: 204, alternate: DEVICE_INVITE }
+        [FleetModify, Fleet, Never, Home] { success: 204, version: IfMatch::Never, alternate: DEVICE_INVITE }
         "Revoke an invite";
 
     INVITE_ACCEPT: "invite.accept" Post "/v1/fleet/accept"
@@ -698,7 +707,7 @@ ops! {
 
     BACKUP_DELETE: "backup.delete" Delete "/v1/nodes/{node}/backups/{backup}"
         (BackupPath, NoQuery, NoBody) -> NoBody
-        [BackupDelete, Backup, Never, Host] { success: 204 }
+        [BackupDelete, Backup, Never, Host] { success: 204, version: IfMatch::Never }
         "Delete a backup that is old enough";
 
     BACKUP_KEY_LIST: "backup.key.list" Get "/v1/backup-keys"
@@ -763,7 +772,7 @@ ops! {
 
     SELF_DELETE: "self.delete" Delete "/v1/self"
         (NoPath, NoQuery, NoBody) -> Operation
-        [SelfDelete, Workload, SelfOnly, Local] { success: 202 }
+        [SelfDelete, Workload, SelfOnly, Local] { success: 202, version: IfMatch::Never }
         "Delete the calling VM";
 
     NODERPC_QUOTE: "noderpc.quote" Post "/v1/node/quote"

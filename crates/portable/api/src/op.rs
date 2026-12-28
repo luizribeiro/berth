@@ -41,6 +41,16 @@ impl AuthKind {
     }
 }
 
+/// Whether `If-Match` can hold an operation to one version of its object. Where it cannot, the header
+/// is an error, because nobody would look at it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IfMatch {
+    Never,
+    Optional,
+    /// The handler asks for it only after the permit, so that a refusal says nothing about the object.
+    Required,
+}
+
 /// Which node executes the operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpScope {
@@ -75,6 +85,7 @@ pub struct OpSpec {
     pub alternate: Option<(TargetKind, Privilege)>,
     pub guest: GuestExposure,
     pub scope: OpScope,
+    pub version: IfMatch,
     pub body: PayloadKind,
     pub reply: PayloadKind,
     /// Whether the reply has the object that the operation is about.
@@ -94,22 +105,8 @@ impl OpSpec {
         self.method != Method::Get && self.privilege.is_some_and(guards)
     }
 
-    /// Whether `If-Match` can hold the operation to one version of its object. Everywhere else the
-    /// header is an error, because nobody would look at it.
     pub fn takes_version(&self) -> bool {
-        match self.method {
-            Method::Put | Method::Patch | Method::Delete => {
-                !matches!(self.id, "invite.delete" | "self.delete" | "backup.delete")
-            }
-            Method::Post => matches!(
-                self.id,
-                "image.import"
-                    | "vm.snapshot.create"
-                    | "vm.snapshot.restore"
-                    | "vm.snapshot.delete"
-            ),
-            Method::Get => false,
-        }
+        self.version != IfMatch::Never
     }
 
     /// The right that a change takes besides its own because the answer has the whole object. To
