@@ -9,6 +9,7 @@ mod fakes;
 mod guests;
 mod images;
 mod limits;
+mod moving;
 mod nesting;
 mod order;
 mod permits;

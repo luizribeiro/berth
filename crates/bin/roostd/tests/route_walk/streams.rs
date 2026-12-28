@@ -14,7 +14,7 @@ use serde_json::Value;
 use crate::fakes::LOGOUT;
 use crate::world::{Caller, PATIENCE, World, acl, name, present, request, root, user};
 
-async fn open(world: &World, caller: Caller, spec: &OpSpec, vm: &Vm) -> Result<ApiStream, u16> {
+pub async fn open(world: &World, caller: Caller, spec: &OpSpec, vm: &Vm) -> Result<ApiStream, u16> {
     let mut request = world.call(spec, vm);
     if let (Some(signer), Some(key)) = (caller.signer(), caller.key()) {
         let proof = world.proof(signer, spec, &request);

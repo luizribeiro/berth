@@ -20,7 +20,9 @@ use roost_fleet_core::{ImageFacts, VmRecord};
 use roost_service::{
     About, BoxRead, DeleteOptions, Growth, GuestRefusals, ImageContent, ImportImage, PowerOptions,
     PowerVerb, StreamFrame, StreamRequest, VmService, VmStream, WriteOptions,
-    projects::ProjectsAfterJoin, testing::ready_image,
+    moving::{Destination, depart::Source},
+    projects::ProjectsAfterJoin,
+    testing::ready_image,
 };
 use roost_spec::{CloudInitSpec, GuestIdentity, ImageRef};
 use roost_store::{StoreError, Tx};
@@ -209,6 +211,14 @@ impl Echo {
 
 #[async_trait]
 impl VmService for Echo {
+    fn source(&self) -> Result<&dyn Source, Problem> {
+        self.vms.source()
+    }
+
+    fn destination(&self) -> Result<&dyn Destination, Problem> {
+        self.vms.destination()
+    }
+
     fn join_fleet(&self, _: &mut Tx<'_>, _: &mut ProjectsAfterJoin<'_>) -> Result<(), StoreError> {
         Ok(())
     }

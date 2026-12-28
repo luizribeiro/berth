@@ -57,7 +57,7 @@ const OSCAR: u8 = 22;
 /// A device of alice that may only look.
 const PHONE: u8 = 23;
 /// A token of alice that may only look.
-const CI: u8 = 24;
+pub const CI: u8 = 24;
 const LOST: u8 = 25;
 const KAY: u8 = 26;
 pub const NOBODY: u8 = 99;

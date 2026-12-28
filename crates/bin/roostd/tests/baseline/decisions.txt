@@ -2902,6 +2902,126 @@ node.settings.put Screen oscar with oscar-laptop: node.modify on node /nodes/hom
 node.settings.put Screen oscar with oscar-laptop: node.modify on node /nodes/home of tofu [node.read] as hand -> ManagedByOther
 node.settings.put Screen oscar with oscar-laptop: node.modify on node /nodes/home of tofu [node.read] as tofu -> allow
 
+# moving::a_destination_decides_about_whoever_asked_at_the_source
+audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
+noderpc.move Permit node attic: node.rpc on node /nodes/home [] -> allow by NodeRpc
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [storage.use on storage /storage/default, network.use on network /projects/lab] for disk=1 memory=128 networks=[user] nodes=[attic,home] reach=lan storage=[default] vcpus=2 -> allow by LocalAdmin
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [storage.use on storage /storage/default, network.use on network /projects/lab] for disk=1 memory=128 networks=[user] nodes=[attic,home] reach=lan storage=[default] vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+vm.move Permit root at attic through attic: vm.configure on vm /vms/<1> in lab at attic [vm.power, vm.create on vm /projects/lab, node.target on node /nodes/home, storage.use on storage /storage/default, network.use on network /projects/lab] -> NoRole; allow by LocalAdmin
+vm.move Permit token ci of alice: vm.configure on vm /vms/<1> in lab at attic [vm.power, vm.create on vm /projects/lab, node.target on node /nodes/home, storage.use on storage /storage/default, network.use on network /projects/lab] -> NoRole; allow by acl alice
+
+# moving::a_destination_looks_for_rights_on_itself
+noderpc.move Permit node attic: node.rpc on node /nodes/home [] -> allow by NodeRpc
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [storage.use on storage /storage/default, network.use on network /projects/lab] for disk=1 memory=128 networks=[user] nodes=[attic,home] reach=lan storage=[default] vcpus=2 -> allow by LocalAdmin
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [storage.use on storage /storage/default, network.use on network /projects/lab] for disk=1 memory=128 networks=[user] nodes=[attic,home] reach=lan storage=[default] vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+vm.move Permit oscar with oscar-laptop: vm.configure on vm /vms/<1> in lab at attic [vm.power, vm.create on vm /projects/lab, node.target on node /nodes/home, storage.use on storage /storage/default, network.use on network /projects/lab] -> UseDenied { index: 2 }; allow by acl oscar-moves
+
+# moving::a_destination_refuses_a_move_that_its_source_allows
+audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
+noderpc.move Permit node attic: node.rpc on node /nodes/home [] -> allow by NodeRpc
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [storage.use on storage /storage/default, network.use on network /projects/lab] for disk=1 memory=128 networks=[user] nodes=[attic,home] reach=lan storage=[default] vcpus=2 -> allow by LocalAdmin
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [storage.use on storage /storage/default, network.use on network /projects/lab] for disk=1 memory=128 networks=[user] nodes=[attic,home] reach=lan storage=[default] vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+vm.move Permit kay with kay-laptop: vm.configure on vm /vms/<1> in lab at attic [vm.power, vm.create on vm /projects/lab, node.target on node /nodes/home, storage.use on storage /storage/default, network.use on network /projects/lab] -> allow by acl kay; UseDenied { index: 0 }; UseDenied { index: 1 }; UseDenied { index: 2 }; UseDenied { index: 3 }; UseDenied { index: 4 }
+
+# moving::a_destination_takes_a_switch_of_the_backend_only_from_whoever_may_ask_for_it
+audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
+noderpc.move Permit node attic: node.rpc on node /nodes/home [] -> allow by NodeRpc
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [storage.use on storage /storage/default, network.use on network /projects/lab] for disk=1 memory=128 networks=[user] nodes=[attic,home] reach=lan storage=[default] vcpus=2 -> allow by LocalAdmin
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [storage.use on storage /storage/default, network.use on network /projects/lab] for disk=1 memory=128 networks=[user] nodes=[attic,home] reach=lan storage=[default] vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+vm.move Permit kay with kay-laptop: vm.configure on vm /vms/<1> in lab at attic [vm.power, vm.create on vm /projects/lab, node.target on node /nodes/home, storage.use on storage /storage/default, network.use on network /projects/lab] -> allow by acl kay
+vm.move Permit kay with kay-laptop: vm.configure on vm /vms/<1> in lab at attic [vm.power, vm.create on vm /projects/lab, node.target on node /nodes/home, vm.credentials, storage.use on storage /storage/default, network.use on network /projects/lab] -> UseDenied { index: 3 }
+
+# moving::a_destination_takes_only_the_request_for_this_move
+audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
+noderpc.move Permit node attic: node.rpc on node /nodes/home [] -> allow by NodeRpc
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [storage.use on storage /storage/default, network.use on network /projects/lab] for disk=1 memory=128 networks=[user] nodes=[attic,home] reach=lan storage=[default] vcpus=2 -> allow by LocalAdmin
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [storage.use on storage /storage/default, network.use on network /projects/lab] for disk=1 memory=128 networks=[user] nodes=[attic,home] reach=lan storage=[default] vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+vm.move Permit alice with alice-laptop: vm.configure on vm /vms/<1> in lab at attic [vm.power, vm.create on vm /projects/lab, node.target on node /nodes/home, storage.use on storage /storage/default, network.use on network /projects/lab] -> allow by acl alice
+
+# moving::only_a_person_or_a_token_moves_a_vm
+audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
+noderpc.move Permit node attic: node.rpc on node /nodes/home [] -> allow by NodeRpc
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [storage.use on storage /storage/default, network.use on network /projects/lab] for disk=1 memory=128 networks=[user] nodes=[attic,home] reach=lan storage=[default] vcpus=2 -> allow by LocalAdmin
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [storage.use on storage /storage/default, network.use on network /projects/lab] for disk=1 memory=128 networks=[user] nodes=[attic,home] reach=lan storage=[default] vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+vm.move Deny node attic through attic: vm /vms/<1> in lab at attic -> NoRole
+vm.move Deny root at attic for nix through attic: vm /vms/<1> in lab at attic -> NoRole
+vm.move Deny service nix: vm /vms/web in lab -> NoRole
+vm.move Screen service nix: vm.configure on vm /vms/web in lab [] -> allow
+
+# moving::rights_on_one_node_move_a_vm_to_that_node_only
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [storage.use on storage /storage/default, network.use on network /projects/lab] for disk=1 memory=128 networks=[user] nodes=[attic,home] reach=lan storage=[default] vcpus=2 -> allow by LocalAdmin
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [storage.use on storage /storage/default, network.use on network /projects/lab] for disk=1 memory=128 networks=[user] nodes=[attic,home] reach=lan storage=[default] vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+vm.move Permit oscar with oscar-laptop: vm.configure on vm /vms/web in lab [vm.power, vm.create on vm /projects/lab at <1>, node.target on node /nodes/cellar at <1>, storage.use on storage /storage/default at <1>, network.use on network /projects/lab at <1>] -> UseDenied { index: 2 }; UseDenied { index: 3 }
+vm.move Permit oscar with oscar-laptop: vm.configure on vm /vms/web in lab [vm.power, vm.create on vm /projects/lab at attic, node.target on node /nodes/attic at attic, storage.use on storage /storage/default at attic, network.use on network /projects/lab at attic] -> allow by acl oscar-moves
+vm.move Screen oscar with oscar-laptop: vm.configure on vm /vms/web in lab [] -> allow
+
+# moving::whoever_may_not_change_a_vm_does_not_learn_which_nodes_there_are
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [storage.use on storage /storage/default, network.use on network /projects/lab] for disk=1 memory=128 networks=[user] nodes=[attic,home] reach=lan storage=[default] vcpus=2 -> allow by LocalAdmin
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [storage.use on storage /storage/default, network.use on network /projects/lab] for disk=1 memory=128 networks=[user] nodes=[attic,home] reach=lan storage=[default] vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+vm.move Deny oscar with oscar-laptop: vm /vms/web in lab -> NoRole
+vm.move Screen oscar with oscar-laptop: vm.configure on vm /vms/web in lab [] -> NoRole
+
+# moving::whoever_may_stop_a_vm_may_give_its_move_up
+audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [storage.use on storage /storage/default, network.use on network /projects/lab] for disk=1 memory=128 networks=[user] nodes=[attic,home] reach=lan storage=[default] vcpus=2 -> allow by LocalAdmin
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [storage.use on storage /storage/default, network.use on network /projects/lab] for disk=1 memory=128 networks=[user] nodes=[attic,home] reach=lan storage=[default] vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+vm.move Permit oscar with oscar-laptop: vm.configure on vm /vms/web in lab [vm.power] -> UseDenied { index: 0 }; allow by acl oscar-some
+vm.move Screen oscar with oscar-laptop: vm.configure on vm /vms/web in lab [] -> allow
+
 # nesting::a_new_vm_that_runs_vms_takes_a_right_of_its_own
 vm.create Has alice with alice-laptop: vm.credentials on vm /projects/lab -> yes
 vm.create Has alice with alice-laptop: vm.read on vm /projects/lab -> yes
