@@ -11,35 +11,35 @@ Roost generates this table from offline tests that check placement, launch plans
 
 A blocked backend offers nothing. The table excludes blocked configurations.
 
-| Capability | KVM x86_64 | KVM ARM64 | HVF ARM64 | VZ ARM64 | Fake x86_64 |
-| --- | --- | --- | --- | --- | --- |
-| `boot.uefi` | Yes | Yes | Yes | Varies | Yes |
-| `nvram.persistent` | Yes | Yes | Yes | Varies | Yes |
-| `boot.direct-kernel` | — | — | — | Varies | — |
-| `console.serial` | Yes | Yes | Yes | Yes | Yes |
-| `abi.mac` | Yes | Yes | — | Yes | Yes |
-| `net.reach-internet` | Yes | Yes | — | — | Yes |
-| `net.reach-lan` | Yes | Yes | — | — | Yes |
-| `abi.disk-serial` | Yes | Yes | Yes | Yes | Yes |
-| `abi.smbios` | Yes | — | — | — | Yes |
-| `identity.vmgenid` | Yes | — | — | — | Yes |
-| `disk.overlay` | Yes | Yes | Unavailable | — | Yes |
-| `disk.grow` | Yes | Yes | Unavailable | — | Yes |
-| `boot.order` | Yes | Yes | Yes | — | Yes |
-| `cpu.models` | Varies | — | — | — | Yes |
-| `cpu.nested-off` | Yes | Yes | Yes | Yes | Yes |
-| `cpu.nested` | Varies | — | Varies | Varies | Yes |
-| `cpu.weight` | Varies | Varies | — | — | Yes |
-| `stop.acpi` | Yes | Yes | Yes | Yes | Yes |
-| `lifecycle.pause` | Yes | Yes | Yes | Varies | Yes |
-| `lifecycle.reset` | Yes | Yes | Yes | — | Yes |
-| `guest-channel.vsock` | Yes | Yes | — | Varies | Yes |
-| `lifecycle.readopt` | Yes | Yes | Yes | Yes | Yes |
-| `stop.cause.guest` | Yes | Yes | Yes | — | Yes |
-| `stop.cause.panic` | Yes | Yes | Yes | — | Yes |
-| `boot.cloud-init` | Yes | Yes | Yes | Varies | Yes |
-| `net.forward` | Yes | Yes | — | — | Yes |
-| `disk.materialize` | Node | Node | Node | Node | Node |
+| Capability | KVM x86_64 | KVM ARM64 | HVF ARM64 | VZ ARM64 | Fake x86_64 | Fake ARM64 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `boot.uefi` | Yes | Yes | Yes | Varies | Yes | Yes |
+| `nvram.persistent` | Yes | Yes | Yes | Varies | Yes | Yes |
+| `boot.direct-kernel` | — | — | — | Varies | — | — |
+| `console.serial` | Yes | Yes | Yes | Yes | Yes | Yes |
+| `abi.mac` | Yes | Yes | — | Yes | Yes | Yes |
+| `net.reach-internet` | Yes | Yes | — | — | Yes | Yes |
+| `net.reach-lan` | Yes | Yes | — | — | Yes | Yes |
+| `abi.disk-serial` | Yes | Yes | Yes | Yes | Yes | Yes |
+| `abi.smbios` | Yes | — | — | — | Yes | Yes |
+| `identity.vmgenid` | Yes | — | — | — | Yes | Yes |
+| `disk.overlay` | Yes | Yes | Unavailable | — | Yes | Yes |
+| `disk.grow` | Yes | Yes | Unavailable | — | Yes | Yes |
+| `boot.order` | Yes | Yes | Yes | — | Yes | Yes |
+| `cpu.models` | Varies | — | — | — | Yes | Yes |
+| `cpu.nested-off` | Yes | Yes | Yes | Yes | Yes | Yes |
+| `cpu.nested` | Varies | — | Varies | Varies | Yes | Yes |
+| `cpu.weight` | Varies | Varies | — | — | Yes | Yes |
+| `stop.acpi` | Yes | Yes | Yes | Yes | Yes | Yes |
+| `lifecycle.pause` | Yes | Yes | Yes | Varies | Yes | Yes |
+| `lifecycle.reset` | Yes | Yes | Yes | — | Yes | Yes |
+| `guest-channel.vsock` | Yes | Yes | — | Varies | Yes | Yes |
+| `lifecycle.readopt` | Yes | Yes | Yes | Yes | Yes | Yes |
+| `stop.cause.guest` | Yes | Yes | Yes | — | Yes | Yes |
+| `stop.cause.panic` | Yes | Yes | Yes | — | Yes | Yes |
+| `boot.cloud-init` | Yes | Yes | Yes | Varies | Yes | Yes |
+| `net.forward` | Yes | Yes | — | — | Yes | Yes |
+| `disk.materialize` | Node | Node | Node | Node | Node | Node |
 
 ## What varies
 

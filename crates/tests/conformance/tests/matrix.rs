@@ -228,6 +228,7 @@ fn vz() -> Column {
 #[test]
 fn backend_support_is_current() {
     let fake = FakeLower::interpret(&props::host(Arch::X86_64), &[]).unwrap();
+    let fake_arm = FakeLower::interpret(&props::host(Arch::Aarch64), &[]).unwrap();
     let columns = [
         kvm(Arch::X86_64, "KVM x86_64", X86),
         kvm(Arch::Aarch64, "KVM ARM64", ARM.as_bytes()),
@@ -236,6 +237,10 @@ fn backend_support_is_current() {
         Column {
             name: "Fake x86_64",
             offers: vec![contract::<FakeLower>(&fake, Devices::Host)],
+        },
+        Column {
+            name: "Fake ARM64",
+            offers: vec![contract::<FakeLower>(&fake_arm, Devices::Host)],
         },
     ];
     let mut page = String::from(

@@ -426,6 +426,43 @@
         "stop.cause.guest": "yes",
         "stop.cause.panic": "yes"
       }
+    },
+    {
+      "accelerator": null,
+      "arch": "aarch64",
+      "backend": "fake",
+      "cases": [],
+      "external": [],
+      "id": "fake-arm64",
+      "offers": {
+        "abi.disk-serial": "yes",
+        "abi.mac": "yes",
+        "abi.smbios": "yes",
+        "boot.cloud-init": "yes",
+        "boot.direct-kernel": "no",
+        "boot.order": "yes",
+        "boot.uefi": "yes",
+        "console.serial": "yes",
+        "cpu.models": "yes",
+        "cpu.nested": "yes",
+        "cpu.nested-off": "yes",
+        "cpu.weight": "yes",
+        "disk.grow": "yes",
+        "disk.materialize": "node",
+        "disk.overlay": "yes",
+        "guest-channel.vsock": "yes",
+        "identity.vmgenid": "yes",
+        "lifecycle.pause": "yes",
+        "lifecycle.readopt": "yes",
+        "lifecycle.reset": "yes",
+        "net.forward": "yes",
+        "net.reach-internet": "yes",
+        "net.reach-lan": "yes",
+        "nvram.persistent": "yes",
+        "stop.acpi": "yes",
+        "stop.cause.guest": "yes",
+        "stop.cause.panic": "yes"
+      }
     }
   ]
 }

@@ -126,6 +126,7 @@ fixtures +names:
 # Regenerate the capability guide and offline conformance catalogue.
 matrix:
     ROOST_UPDATE_MATRIX=1 {{ build_slot }} cargo test -p roost-conformance --test matrix
+    ROOST_UPDATE_MATRIX=1 {{ build_slot }} cargo test -p roost --bin roost catalogue_commands
 
 # Run VMM cases on fake or qemu. Pass --list to inspect cases without a host.
 [positional-arguments]
