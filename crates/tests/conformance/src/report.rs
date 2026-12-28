@@ -1,6 +1,7 @@
 use std::{
     path::Path,
     sync::{Arc, OnceLock},
+    time::Instant,
 };
 
 use libtest_mimic::{Completion, Failed, Trial};
@@ -12,13 +13,19 @@ struct Record {
     name: String,
     kind: &'static str,
     shows: Vec<Cap>,
-    result: Arc<OnceLock<(&'static str, Option<String>)>>,
+    result: Arc<OnceLock<Outcome>>,
+}
+
+struct Outcome {
+    status: &'static str,
+    reason: Option<String>,
+    duration_ms: u128,
 }
 
 impl Record {
     fn json(&self, list: bool) -> Value {
         let (status, reason) = match self.result.get() {
-            Some((status, why)) => (*status, why.as_deref()),
+            Some(result) => (result.status, result.reason.as_deref()),
             None if list => ("not-run", None),
             // libtest-mimic catches a panic outside our runner.
             None => ("failed", Some("test panicked")),
@@ -29,6 +36,7 @@ impl Record {
             "shows": self.shows,
             "status": status,
             "reason": reason,
+            "duration_ms": self.result.get().map(|r| r.duration_ms),
         })
     }
 }
@@ -53,11 +61,17 @@ impl Report {
             result: result.clone(),
         });
         Trial::ignorable_test(name, move || {
+            let start = Instant::now();
             let outcome = run().map_err(|error| Failed::from(format!("{error:#}")));
-            let _ = result.set(match &outcome {
+            let (status, reason) = match &outcome {
                 Ok(Completion::Completed) => ("passed", None),
                 Ok(Completion::Ignored { reason }) => ("skipped", reason.clone()),
                 Err(error) => ("failed", error.message().map(str::to_owned)),
+            };
+            let _ = result.set(Outcome {
+                status,
+                reason,
+                duration_ms: start.elapsed().as_millis(),
             });
             outcome
         })

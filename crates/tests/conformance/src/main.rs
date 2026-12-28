@@ -32,6 +32,9 @@ struct Cli {
     /// Run the cases demonstrating this capability or check its refusal.
     #[arg(long, conflicts_with = "filter")]
     cap: Option<Cap>,
+    /// Run only named cases. Repeat for more than one exact name.
+    #[arg(long = "case", value_name = "NAME", conflicts_with_all = ["filter", "cap"])]
+    cases: Vec<String>,
     /// List matching tests without probing the host or running a guest.
     #[arg(long)]
     list: bool,
@@ -71,10 +74,22 @@ fn run<B: Bench>(
     own: Vec<Case>,
     test_threads: Option<usize>,
 ) -> anyhow::Result<ExitCode> {
+    let mut cases = cases::catalogue::<B>();
+    cases.extend(own);
+    for name in &cli.cases {
+        ensure!(
+            cases.iter().any(|case| case.name == name),
+            "unknown case {name}, use --list to see available tests"
+        );
+    }
     let matches = |name: &str| {
-        cli.filter
-            .as_ref()
-            .is_none_or(|filter| name.contains(filter))
+        if cli.cases.is_empty() {
+            cli.filter
+                .as_ref()
+                .is_none_or(|filter| name.contains(filter))
+        } else {
+            cli.cases.iter().any(|case| case == name)
+        }
     };
     let caps: CapSet = Cap::ALL
         .iter()
@@ -83,8 +98,6 @@ fn run<B: Bench>(
             cli.cap.is_none_or(|key| key == cap) && matches(&format!("capability::{cap}"))
         })
         .collect();
-    let mut cases = cases::catalogue::<B>();
-    cases.extend(own);
     cases.retain(|case| {
         (cli.cap.is_none() && matches(case.name)) || case.shows.iter().any(|cap| caps.contains(cap))
     });
@@ -217,6 +230,40 @@ mod tests {
     }
 
     #[test]
+    fn exact_case_selection_runs_once_and_rejects_partial_matches() {
+        let report = results(
+            &[
+                "fake",
+                "--list",
+                "--case",
+                "pause_stops_the_guest",
+                "--case",
+                "reset_boots_again",
+                "--case",
+                "reset_boots_again",
+            ],
+            vec![],
+            ExitCode::SUCCESS,
+        );
+        let rows = report["results"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["name"], "pause_stops_the_guest");
+        assert_eq!(rows[1]["name"], "reset_boots_again");
+        assert!(rows.iter().all(|row| row["duration_ms"].is_null()));
+
+        let cli = Cli::parse_from([
+            "roost-conformance",
+            "fake",
+            "--list",
+            "--case",
+            "pause_stops_the_guest",
+            "--case",
+            "reset",
+        ]);
+        assert!(run::<fake::FakeBench>(&cli, Vec::new(), None).is_err());
+    }
+
+    #[test]
     fn a_mapping_cannot_hide_a_failed_scenario() {
         let broken =
             Case::new("broken", &[], || anyhow::bail!("too slow")).shows(&[Cap::CpuWeight]);
@@ -232,6 +279,7 @@ mod tests {
         assert_eq!(rows[1]["kind"], "scenario");
         assert_eq!(rows[1]["status"], "failed");
         assert_eq!(rows[1]["reason"], "too slow");
+        assert!(rows[1]["duration_ms"].is_u64());
     }
 
     #[test]
