@@ -1,9 +1,10 @@
-use std::{sync::atomic::Ordering, time::Duration};
+use std::{collections::BTreeMap, sync::atomic::Ordering, time::Duration};
 
 use roost_api::{LeaseRequest, PeerKind, ProblemCode, SettleRequest, Verdict};
 use roost_auth::{
-    Ceilings, DelegateSpec, Demand, DenyCode, GUEST_GRANTABLE, LEASE_LIFETIME, Lease, PolicySpec,
-    Principal, Privilege, Signed, Signer as _, Usage, WorkloadId,
+    AclSpec, Ceilings, Creator, DelegateSpec, Demand, DenyCode, GUEST_GRANTABLE, LEASE_LIFETIME,
+    Lease, PolicyKind, PolicySpec, Principal, Privilege, PrivilegeSet, RoleSpec, Signed,
+    Signer as _, Subject, Usage, WorkloadId,
 };
 use roost_fleet_core::RosterOp;
 use roost_service::{Clock as _, GuestRefusals, WorkloadService as _};
@@ -18,6 +19,7 @@ use tokio::{
 
 use crate::{
     children::{Child, Gone},
+    guests::reach,
     ledger::{Homes, LeaseRow, Tenure},
     service::{Ready, run_in_background},
     testing::{
@@ -231,6 +233,73 @@ mod access {
             let who = lab.parent().await;
             let lease = ask_lease(&lab.attic, &who, CELLAR).await;
             assert_eq!(lease.unwrap_err(), ProblemCode::Forbidden);
+        }
+    }
+
+    /// A user with one right on all VMs of the project.
+    fn author(lab: &Lab, called: &str, privilege: Privilege) -> Creator {
+        let role = RoleSpec {
+            privileges: [privilege].into(),
+            ..RoleSpec::default()
+        };
+        let entry = AclSpec {
+            path: "/projects/lab".parse().unwrap(),
+            subject: Subject::User(name(called)),
+            role: name(called),
+            propagate: true,
+        };
+        lab.put(called, &user(false));
+        lab.put(called, &PolicySpec::Role(role));
+        lab.put(called, &PolicySpec::Acl(entry));
+        let roster = lab.roster();
+        let user = roster.policy().unique(PolicyKind::User, &name(called));
+        Creator::User(user.unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_guest_reaches_no_further_than_its_grant_and_the_author_of_that() {
+        use Privilege::{VmPower, VmRead};
+        let lab = Lab::new();
+        let who = lab.parent().await;
+        let looks = author(&lab, "bob", VmRead);
+        let switches = author(&lab, "carol", VmPower);
+        let root = Creator::LocalAdmin {
+            node: node(ATTIC),
+            uid: 0,
+        };
+        let PolicySpec::Grant { resolved, .. } = lab.grant(ceilings()) else {
+            panic!("a grant");
+        };
+        let alice = resolved.creator;
+        let (read, power, both) = (&[VmRead][..], &[VmPower][..], &[VmRead, VmPower][..]);
+        for (author, given, [home, attic, cellar]) in [
+            (&alice, read, [read; 3]),
+            (&alice, power, [power; 3]),
+            (&alice, both, [both; 3]),
+            (&looks, both, [read; 3]),
+            (&switches, both, [power; 3]),
+            (&switches, read, [&[]; 3]),
+            // Whoever is root on one node is nobody on the others.
+            (&root, both, [&[], both, &[]]),
+            (&root, power, [&[], power, &[]]),
+        ] {
+            let mut grant = lab.grant(ceilings());
+            let PolicySpec::Grant { spec, resolved } = &mut grant else {
+                panic!("a grant");
+            };
+            spec.privileges = given.iter().copied().collect();
+            resolved.creator = author.clone();
+            lab.put("agents", &grant);
+            let roster = lab.roster();
+            let reach = reach(&roster.auth(node(ATTIC), lab.clock.now()), &who);
+            let reach: BTreeMap<_, _> = (reach.into_iter())
+                .map(|((grant, node), held)| ((grant.name, node), held))
+                .collect();
+            let expected = [(HOME, home), (ATTIC, attic), (CELLAR, cellar)];
+            let expected: BTreeMap<_, PrivilegeSet> = (expected.into_iter())
+                .map(|(at, held)| ((name("agents"), node(at)), held.iter().copied().collect()))
+                .collect();
+            assert_eq!(reach, expected, "{author:?} gives {given:?}");
         }
     }
 
