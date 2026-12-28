@@ -281,7 +281,7 @@ impl Run<'_> {
         }
         let existing = self.existing::<K>().await;
         for wanted in wanted {
-            let entry = format!("{}.{}", K::FIELD, wanted.name);
+            let entry = format!("{}.{}", K::PROPERTY, wanted.name);
             let (project, on_remove) = (wanted.project.clone(), wanted.on_remove);
             let applied = match &existing {
                 Ok(existing) => match self.current::<K>(&wanted, existing).await {
@@ -383,7 +383,7 @@ impl Run<'_> {
             Ok(existing) => existing,
             // What cannot be listed because it does not exist yet has nothing to prune.
             Err(error) if is_code(&error, ProblemCode::NotImplemented) => return,
-            Err(error) => return self.record(K::FIELD.into(), None, Err(error)),
+            Err(error) => return self.record(K::PROPERTY.into(), None, Err(error)),
         };
         let wanted = K::wanted(manifest);
         for object in existing {
@@ -391,7 +391,7 @@ impl Run<'_> {
             if !self.is_mine(K::REACH, metadata) || object.deleted {
                 continue;
             }
-            let entry = format!("{}.{}", K::FIELD, metadata.name);
+            let entry = format!("{}.{}", K::PROPERTY, metadata.name);
             let project = metadata.project.clone();
             let (wish, id) = (self.last_wish::<K>(metadata), metadata.id.clone());
             let outcome = match self.is_left_behind::<K>(metadata).await {

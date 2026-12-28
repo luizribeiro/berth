@@ -12,7 +12,7 @@ mod vm;
 mod volume;
 mod workload;
 
-use roost_auth::{OwnerChain, Signed};
+use roost_auth::{OwnerChain, PolicyKind, Signed};
 use roost_fleet_core::KeyBinding;
 use roost_spec::VmSpec;
 use roost_types::{Generation, Labels, Manager, Name, NodeId, ObjectId, UnixMillis, VmId};
@@ -63,6 +63,22 @@ roost_types::keyed_enum!(Kind {
     /// A kind from a newer release.
     Unknown => "unknown",
 } else Unknown);
+
+impl From<PolicyKind> for Kind {
+    fn from(kind: PolicyKind) -> Self {
+        match kind {
+            PolicyKind::Project => Self::Project,
+            PolicyKind::User => Self::User,
+            PolicyKind::Group => Self::Group,
+            PolicyKind::Role => Self::Role,
+            PolicyKind::Acl => Self::AclEntry,
+            PolicyKind::Token => Self::Token,
+            PolicyKind::Device => Self::Device,
+            PolicyKind::Grant => Self::Grant,
+            PolicyKind::Settings => Self::FleetSettings,
+        }
+    }
+}
 
 /// The shape of everything the API stores: what was asked for, and what is.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]

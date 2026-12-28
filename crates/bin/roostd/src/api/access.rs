@@ -11,16 +11,15 @@ use roost_api::{
     AclEntry, Applied, AuditQuery, AuditRecord, BoundVm, Collection, DeleteQuery, Device,
     DeviceStatus, EffectiveAccess, EffectiveQuery, FleetSettingsObject, Grant, GrantStatus, Group,
     KeyPath, Kind, List, ListQuery, Metadata, NamePath, NoBody, NoPath, NoQuery, NoStatus, Problem,
-    ProblemCode, Project, PutQuery, PutRequest, Resource, RevokeQuery, RevokedKey, Role,
+    ProblemCode, Project, PutKey, PutQuery, PutRequest, Resource, RevokeQuery, RevokedKey, Role,
     RoleStatus, Token, TokenStatus, User, Validate, ops,
 };
 use roost_auth::{
-    BuiltinRole, Creator, Denied, DenyCode, FleetSettings, GrantResolved, ObjectRef, PolicyKind,
-    PolicySpec, Privilege, ScopePath, Signed, Subject, Target, TargetKind, effective_of,
+    BuiltinRole, Creator, Denied, DenyCode, FleetSettings, GrantResolved, GrantSpec, ObjectRef,
+    PolicyKind, PolicySpec, Privilege, ScopePath, Subject, Target, TargetKind, effective_of,
 };
-use roost_fleet_core::KeyBinding;
 use roost_service::NamedPolicy;
-use roost_types::{Labels, Name, NodeId, VmId, VmRef};
+use roost_types::{Name, NodeId, VmId, VmRef};
 use tokio::time::{Instant, timeout_at};
 
 use super::{
@@ -36,11 +35,12 @@ const NAMES_AT_ONCE: usize = 32;
 
 /// The resource of one kind of policy object.
 trait Declared: Send + Sized + 'static {
-    type Body: Validate + Send + 'static;
+    type Spec;
+    type Body: Into<PutKey<Self::Spec>> + Validate + Send + 'static;
 
     const KIND: PolicyKind;
 
-    fn read(body: Self::Body) -> (Labels, PolicySpec, Option<Signed<KeyBinding>>);
+    fn policy(spec: Self::Spec) -> PolicySpec;
     /// `None` if the service returned another kind than it was asked for.
     fn show(object: NamedPolicy) -> Option<Self>;
 }
@@ -70,12 +70,13 @@ fn resource<S, T>(kind: Kind, object: &NamedPolicy, spec: S, status: T) -> Resou
 macro_rules! declared {
     ($($resource:ident: $variant:ident, |$object:ident, $read:ident| $status:expr;)*) => {
         $(impl Declared for $resource {
+            type Spec = <$resource as Collection>::Spec;
             type Body = <$resource as Collection>::Body;
 
             const KIND: PolicyKind = PolicyKind::$variant;
 
-            fn read(body: Self::Body) -> (Labels, PolicySpec, Option<Signed<KeyBinding>>) {
-                declared!(@read $variant body)
+            fn policy(spec: Self::Spec) -> PolicySpec {
+                PolicySpec::$variant(spec)
             }
 
             fn show($object: NamedPolicy) -> Option<Self> {
@@ -95,24 +96,6 @@ macro_rules! declared {
                 routes.add(&$resource::DELETE, delete::<$resource>);
             )*
         }
-
-        pub(super) fn policy_kind(kind: Kind) -> Option<PolicyKind> {
-            match kind {
-                $(Kind::$resource => Some($resource::KIND),)*
-                Kind::Grant => Some(Grant::KIND),
-                Kind::FleetSettings => Some(FleetSettingsObject::KIND),
-                _ => None,
-            }
-        }
-    };
-    (@read Token $body:ident) => {
-        ($body.labels, PolicySpec::Token($body.spec), $body.binding)
-    };
-    (@read Device $body:ident) => {
-        ($body.labels, PolicySpec::Device($body.spec), $body.binding)
-    };
-    (@read $variant:ident $body:ident) => {
-        ($body.labels, PolicySpec::$variant($body.spec), None)
     };
 }
 
@@ -135,12 +118,13 @@ declared! {
 }
 
 impl Declared for FleetSettingsObject {
+    type Spec = FleetSettings;
     type Body = PutRequest<FleetSettings>;
 
     const KIND: PolicyKind = PolicyKind::Settings;
 
-    fn read(body: Self::Body) -> (Labels, PolicySpec, Option<Signed<KeyBinding>>) {
-        (body.labels, PolicySpec::Settings(body.spec), None)
+    fn policy(spec: FleetSettings) -> PolicySpec {
+        PolicySpec::Settings(spec)
     }
 
     fn show(object: NamedPolicy) -> Option<Self> {
@@ -162,26 +146,26 @@ fn author(creator: &Creator) -> String {
 }
 
 impl Declared for Grant {
+    type Spec = GrantSpec;
     type Body = <Grant as Collection>::Body;
 
     const KIND: PolicyKind = PolicyKind::Grant;
 
-    fn read(body: Self::Body) -> (Labels, PolicySpec, Option<Signed<KeyBinding>>) {
+    fn policy(spec: GrantSpec) -> PolicySpec {
         // The service finds out what the names mean and who asks. Until then nobody does, so a grant
         // that skipped the service would give nothing.
         let nobody = Creator::LocalAdmin {
             node: NodeId::new([0; 16]),
             uid: u32::MAX,
         };
-        let spec = PolicySpec::Grant {
-            spec: Box::new(body.spec),
+        PolicySpec::Grant {
+            spec: Box::new(spec),
             resolved: GrantResolved {
                 creator: nobody,
                 bound: BTreeMap::new(),
                 images: BTreeMap::new(),
             },
-        };
-        (body.labels, spec, None)
+        }
     }
 
     fn show(object: NamedPolicy) -> Option<Self> {
@@ -310,7 +294,12 @@ async fn write<K: Declared>(
     if !query.release {
         validated(&body)?;
     }
-    let (labels, spec, binding) = K::read(body);
+    let PutKey {
+        labels,
+        spec,
+        binding,
+    } = body.into();
+    let spec = K::policy(spec);
     let access = call.deps().late.access()?;
     let target = match (&spec, access.target(K::KIND, &name).await) {
         // A grant can move to another project, which takes rights in both of them.

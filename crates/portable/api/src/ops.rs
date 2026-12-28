@@ -7,12 +7,11 @@ use roost_auth::{
 use roost_fleet_core::{
     CommitReply, OutcomeReply, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, VmRecord,
 };
-use roost_types::Name;
 use serde_json::Value;
 
 use crate::{
-    AuthKind, Declaration, IfMatch, Manifest, Method, Op, OpScope, OpSpec, Owner, Rule,
-    declare::join,
+    AuthKind, CollectionSpec, IfMatch, Method, Op, OpScope, OpSpec, Owner, Rule,
+    declare::{collected, join},
     params::*,
     payload::{NoBody, Upgrade},
     resources::*,
@@ -670,110 +669,45 @@ pub use crate::resources::ops::*;
 
 pub static OPS: &[&OpSpec] = join![HERE, crate::resources::ops::ALL];
 
-/// Resources with the same list, get, put and delete operations in the CLI and manifests.
-pub trait Collection: Sized {
-    type Spec;
-    type Path: PathParams;
-    type Query;
-    type Body: From<PutRequest<Self::Spec>>;
-
-    const LIST: Op<NoPath, ListQuery, NoBody, List<Self>>;
-    const GET: Op<Self::Path, Self::Query, NoBody, Self>;
-    const PUT: Op<Self::Path, PutQuery, Self::Body, Applied<Self>>;
-    const DELETE: Op<Self::Path, DeleteQuery, NoBody, NoBody>;
-}
-
 macro_rules! collections {
-    ($($resource:ident($spec:ty, $path:ty, $query:ty, $body:ident):
-        $list:ident $get:ident $put:ident $delete:ident;)*) => {
-        $(impl Collection for $resource {
-            type Spec = $spec;
-            type Path = $path;
-            type Query = $query;
-            type Body = $body<$spec>;
-
-            const LIST: Op<NoPath, ListQuery, NoBody, List<Self>> = $list;
-            const GET: Op<Self::Path, Self::Query, NoBody, Self> = $get;
-            const PUT: Op<Self::Path, PutQuery, Self::Body, Applied<Self>> = $put;
-            const DELETE: Op<Self::Path, DeleteQuery, NoBody, NoBody> = $delete;
+    ($($resource:ident($spec:ty, $path:ty, $query:ty, $body:ident) in $entries:ident as $property:literal
+        [$list:ident, $get:ident, $put:ident, $delete:ident];)*) => {
+        $(collected! {
+            $resource($spec, $path, $query, $body) in $entries as $property,
+            [$list, $get, $put, $delete]
         })*
 
-        impl OpSpec {
-            /// Only these whole-object operations can be authorized by a manifest entry.
-            pub fn manifest_kind(&self) -> Option<Kind> {
-                let is = |op: &OpSpec| op.id == self.id;
-                $(if is($put.spec) || is($delete.spec) {
-                    return Some(Kind::$resource);
-                })*
-                if is(VM_PUT.spec) || is(VM_DELETE.spec) {
-                    Some(Kind::Vm)
-                } else if is(NODE_SETTINGS_PUT.spec) {
-                    Some(Kind::NodeSettings)
-                } else if is(FLEET_SETTINGS_PUT.spec) {
-                    Some(Kind::FleetSettings)
-                } else {
-                    None
-                }
-            }
-        }
-
-        impl Manifest {
-            /// Compare the values after the same defaults and strict parsing as the PUT handler.
-            pub fn declares_put(
-                &self,
-                kind: Kind,
-                project: Option<&Name>,
-                name: &Name,
-                body: &[u8],
-            ) -> Result<Declaration<'_>, serde_json::Error> {
-                use serde_json::from_slice;
-                Ok(match kind {
-                    $(Kind::$resource => {
-                        // A key's binding is its approval, checked separately by the home node.
-                        let body = from_slice::<$body<$spec>>(body)?;
-                        let put = PutRequest { labels: body.labels, spec: body.spec };
-                        self.declares(kind, project, name, &put)
-                    })*
-                    Kind::Vm => self.declares(kind, project, name, &from_slice::<PutVm>(body)?),
-                    Kind::NodeSettings => {
-                        let put = from_slice::<PutRequest<NodeSettings>>(body)?;
-                        self.declares(kind, project, name, &put)
-                    }
-                    Kind::FleetSettings => {
-                        let put = from_slice::<PutRequest<FleetSettings>>(body)?;
-                        self.declares(kind, project, name, &put)
-                    }
-                    Kind::Invite | Kind::Unknown => Declaration::No,
-                })
-            }
-        }
-
-        #[test]
-        fn each_collection_writes_and_deletes_at_its_own_path() {
-            // Several collections accept exactly the same delete parameters.
-            $(
-                let path = $resource::GET.spec.path;
-                assert_eq!($resource::PUT.spec.path, path);
-                assert_eq!($resource::DELETE.spec.path, path);
-                assert_eq!(path.rsplit_once('/').unwrap().0, $resource::LIST.spec.path);
-            )*
-        }
+        pub static COLLECTIONS: &[&CollectionSpec] = &[$(&CollectionSpec::of::<$resource>()),*];
     };
 }
 
 collections! {
-    Project(ProjectSpec, NamePath, NoQuery, PutRequest): PROJECT_LIST PROJECT_GET PROJECT_PUT PROJECT_DELETE;
-    User(UserSpec, NamePath, NoQuery, PutRequest): USER_LIST USER_GET USER_PUT USER_DELETE;
-    Group(GroupSpec, NamePath, NoQuery, PutRequest): GROUP_LIST GROUP_GET GROUP_PUT GROUP_DELETE;
-    Role(RoleSpec, NamePath, NoQuery, PutRequest): ROLE_LIST ROLE_GET ROLE_PUT ROLE_DELETE;
-    AclEntry(AclSpec, NamePath, NoQuery, PutRequest): ACL_LIST ACL_GET ACL_PUT ACL_DELETE;
-    Token(TokenSpec, NamePath, NoQuery, PutKey): TOKEN_LIST TOKEN_GET TOKEN_PUT TOKEN_DELETE;
-    Device(DeviceSpec, NamePath, NoQuery, PutKey): DEVICE_LIST DEVICE_GET DEVICE_PUT DEVICE_DELETE;
-    Grant(GrantSpec, NamePath, NoQuery, PutRequest): GRANT_LIST GRANT_GET GRANT_PUT GRANT_DELETE;
-    Relay(RelaySpec, NamePath, NoQuery, PutRequest): RELAY_LIST RELAY_GET RELAY_PUT RELAY_DELETE;
-    BackupKey(BackupKeySpec, NamePath, NoQuery, PutRequest): BACKUP_KEY_LIST BACKUP_KEY_GET BACKUP_KEY_PUT BACKUP_KEY_DELETE;
-    Node(NodeSpec, NodePath, ProjectQuery, PutRequest): NODE_LIST NODE_GET NODE_PUT NODE_DELETE;
-    StoragePool(StoragePoolSpec, PoolPath, ProjectQuery, PutRequest): STORAGE_LIST STORAGE_GET STORAGE_PUT STORAGE_DELETE;
-    Image(ImageSpec, ImagePath, ProjectQuery, PutRequest): IMAGE_LIST IMAGE_GET IMAGE_PUT IMAGE_DELETE;
-    Volume(VolumeSpec, VolumePath, ProjectQuery, PutRequest): VOLUME_LIST VOLUME_GET VOLUME_PUT VOLUME_DELETE;
+    Project(ProjectSpec, NamePath, NoQuery, PutRequest) in projects as "projects"
+        [PROJECT_LIST, PROJECT_GET, PROJECT_PUT, PROJECT_DELETE];
+    User(UserSpec, NamePath, NoQuery, PutRequest) in users as "users"
+        [USER_LIST, USER_GET, USER_PUT, USER_DELETE];
+    Group(GroupSpec, NamePath, NoQuery, PutRequest) in groups as "groups"
+        [GROUP_LIST, GROUP_GET, GROUP_PUT, GROUP_DELETE];
+    Role(RoleSpec, NamePath, NoQuery, PutRequest) in roles as "roles"
+        [ROLE_LIST, ROLE_GET, ROLE_PUT, ROLE_DELETE];
+    AclEntry(AclSpec, NamePath, NoQuery, PutRequest) in acl as "acl"
+        [ACL_LIST, ACL_GET, ACL_PUT, ACL_DELETE];
+    Token(TokenSpec, NamePath, NoQuery, PutKey) in tokens as "tokens"
+        [TOKEN_LIST, TOKEN_GET, TOKEN_PUT, TOKEN_DELETE];
+    Device(DeviceSpec, NamePath, NoQuery, PutKey) in devices as "devices"
+        [DEVICE_LIST, DEVICE_GET, DEVICE_PUT, DEVICE_DELETE];
+    Grant(GrantSpec, NamePath, NoQuery, PutRequest) in grants as "grants"
+        [GRANT_LIST, GRANT_GET, GRANT_PUT, GRANT_DELETE];
+    Relay(RelaySpec, NamePath, NoQuery, PutRequest) in relays as "relays"
+        [RELAY_LIST, RELAY_GET, RELAY_PUT, RELAY_DELETE];
+    BackupKey(BackupKeySpec, NamePath, NoQuery, PutRequest) in backup_keys as "backupKeys"
+        [BACKUP_KEY_LIST, BACKUP_KEY_GET, BACKUP_KEY_PUT, BACKUP_KEY_DELETE];
+    Node(NodeSpec, NodePath, ProjectQuery, PutRequest) in nodes as "nodes"
+        [NODE_LIST, NODE_GET, NODE_PUT, NODE_DELETE];
+    StoragePool(StoragePoolSpec, PoolPath, ProjectQuery, PutRequest) in storage_pools as "storagePools"
+        [STORAGE_LIST, STORAGE_GET, STORAGE_PUT, STORAGE_DELETE];
+    Image(ImageSpec, ImagePath, ProjectQuery, PutRequest) in images as "images"
+        [IMAGE_LIST, IMAGE_GET, IMAGE_PUT, IMAGE_DELETE];
+    Volume(VolumeSpec, VolumePath, ProjectQuery, PutRequest) in volumes as "volumes"
+        [VOLUME_LIST, VOLUME_GET, VOLUME_PUT, VOLUME_DELETE];
 }

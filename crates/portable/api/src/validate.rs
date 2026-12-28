@@ -21,7 +21,7 @@ use roost_types::{
 };
 
 use crate::{
-    BackupKeySpec, BackupVm, CloneVm, CreateVm, ImageSpec, Manifest, ManifestImageSource,
+    BackupKeySpec, BackupVm, CloneVm, CreateVm, Entry, ImageSpec, Manifest, ManifestImageSource,
     NodeSettings, NodeSpec, PatchVm, PlanRequest, PortRange, PutKey, PutRequest, RelaySpec,
     RelayTls, RestoreBackup, RestoreVm, StoragePoolSpec, VolumeSpec,
 };

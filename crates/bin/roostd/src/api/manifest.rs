@@ -16,7 +16,7 @@ use roost_api::{
     OpSpec, PlanRequest, PoolPath, PowerQuery, Problem, ProblemCode, PutQuery, PutRequest,
     RestartPolicy, Validate, VmPath, VolumePath, ops,
 };
-use roost_auth::{CONVERGER, NodeRef, Principal};
+use roost_auth::{CONVERGER, NodeRef, PolicyKind, Principal};
 use roost_privd_proto::HostMode;
 use roost_service::Deps;
 use roost_spec::ImageRef;
@@ -248,23 +248,12 @@ impl ManifestFile {
 
 /// Whether the manifest lets its writer take over an object that nobody manages.
 fn may_adopt(manifest: &Manifest, kind: Kind, name: &Name) -> bool {
-    match kind {
-        // They exist before anybody can declare them.
-        Kind::Device | Kind::Node | Kind::NodeSettings | Kind::FleetSettings => true,
-        Kind::Project => manifest.projects.get(name).is_some_and(|entry| entry.adopt),
-        Kind::User => manifest.users.get(name).is_some_and(|entry| entry.adopt),
-        Kind::Group => manifest.groups.get(name).is_some_and(|entry| entry.adopt),
-        Kind::Role => manifest.roles.get(name).is_some_and(|entry| entry.adopt),
-        Kind::AclEntry => manifest.acl.get(name).is_some_and(|entry| entry.adopt),
-        Kind::Token => manifest.tokens.get(name).is_some_and(|entry| entry.adopt),
-        Kind::Grant => manifest.grants.get(name).is_some_and(|entry| entry.adopt),
-        Kind::Relay => manifest.relays.get(name).is_some_and(|entry| entry.adopt),
-        Kind::BackupKey => (manifest.backup_keys.get(name)).is_some_and(|entry| entry.adopt),
-        Kind::StoragePool => (manifest.storage_pools.get(name)).is_some_and(|entry| entry.adopt),
-        Kind::Image => manifest.images.get(name).is_some_and(|entry| entry.adopt),
-        Kind::Volume => manifest.volumes.get(name).is_some_and(|entry| entry.adopt),
-        Kind::Vm | Kind::Invite | Kind::Unknown => false,
-    }
+    // They exist before anybody can declare them.
+    let is_first = matches!(
+        kind,
+        Kind::Device | Kind::Node | Kind::NodeSettings | Kind::FleetSettings
+    );
+    is_first || manifest.adopts(kind, name)
 }
 
 /// The digests of images are not compared: they come from the plan, and the node that runs the VM
@@ -670,10 +659,13 @@ impl Call {
             Kind::Node => self.node_and_manager(&NodeRef::Name(name.clone())).await,
             // Whoever writes them compares the manager, and says who it is only for a permit.
             Kind::NodeSettings => return Ok(true),
-            kind => match super::access::policy_kind(*kind) {
-                Some(kind) => late.access()?.target(kind, name).await,
-                None => return Ok(false),
-            },
+            kind => {
+                let mut policies = PolicyKind::ALL.iter().copied();
+                match policies.find(|policy| Kind::from(*policy) == *kind) {
+                    Some(kind) => late.access()?.target(kind, name).await,
+                    None => return Ok(false),
+                }
+            }
         };
         match target {
             Ok(target) => Ok(target.managed_by.as_ref() == Some(service)),

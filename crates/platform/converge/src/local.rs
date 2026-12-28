@@ -23,7 +23,7 @@ use tokio::{
 
 use crate::{
     Outcome,
-    kinds::{Declarable, Entry, Existing, Reach},
+    kinds::{Declarable, Existing, Reach, Wanted},
     report::{differences, document},
     run::{Run, no_node, patiently},
 };
@@ -274,7 +274,7 @@ impl Run<'_> {
         image: &ManifestImage,
         known: Option<&Existing<ImageSpec>>,
     ) -> Result<Outcome, ClientError> {
-        let outcome = self.apply_one::<Image>(image.wanted(name), known);
+        let outcome = self.apply_one::<Image>(Wanted::of(name, image), known);
         let (outcome, _) = outcome.await?;
         if self.options.dry_run {
             return Ok(outcome);
@@ -287,7 +287,7 @@ impl Run<'_> {
             // This failure is from before. The same PUT starts another download, and the next run
             // sees how that went.
             let put = async || {
-                let body = image.wanted(name).body;
+                let body = Wanted::of(name, image).body;
                 Image::put(self.client, name, PutQuery::default(), body).await
             };
             patiently(put).await?;

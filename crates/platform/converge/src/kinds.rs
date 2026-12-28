@@ -1,21 +1,20 @@
 use std::fmt::Debug;
 
 use roost_api::{
-    AclEntry, Applied, BackupKey, Collection, DeleteQuery, Device, DeviceStatus, Grant, Group,
-    Image, ImagePath, ImageSpec, KeyEntry, ListQuery, Manifest, ManifestEntry, ManifestImage,
-    Metadata, NamePath, NoBody, NoPath, Node, NodePath, OnRemove, PoolPath, ProblemCode, Project,
-    ProjectQuery, PutKey, PutQuery, PutRequest, Relay, Resource, Role, StoragePool, Token,
-    TokenStatus, User, Volume, VolumeEntry, VolumePath, VolumeSpec,
+    AclEntry, Applied, BackupKey, Collection, DeleteQuery, Device, DeviceStatus, Entry, Grant,
+    Group, Image, ImagePath, ListQuery, Manifest, Metadata, NamePath, NoBody, NoPath, Node,
+    NodePath, OnRemove, OpScope, OpSpec, PoolPath, ProblemCode, Project, ProjectQuery, PutQuery,
+    Relay, Resource, Role, StoragePool, Token, TokenStatus, User, Volume, VolumePath,
 };
 use roost_auth::NodeRef;
 use roost_client::{Client, ClientError};
-use roost_types::{Name, Sha256, VolumeRef};
-use serde::Serialize;
+use roost_types::{Name, VolumeRef};
 use serde_json::Value;
 
 use crate::{report::document, run::is_code};
 
-/// Whose the objects of a kind are, which decides what the tag of this manager looks like.
+/// Whose the objects of a kind are, which decides what the tag of this manager looks like. roostd goes
+/// by the scope of the operation as well.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reach {
     /// Only the home node's converger may write these, so its tag names no node.
@@ -54,13 +53,13 @@ pub struct Wanted<B> {
 }
 
 impl<B> Wanted<B> {
-    fn new(project: Option<&Name>, name: &Name, adopt: bool, body: B) -> Self {
+    pub fn of(name: &Name, entry: &impl Entry<B>) -> Self {
         Self {
-            project: project.cloned(),
+            project: entry.project().cloned(),
             name: name.clone(),
-            adopt,
-            on_remove: None,
-            body,
+            adopt: entry.adopt(),
+            on_remove: entry.on_remove(),
+            body: entry.put(),
         }
     }
 
@@ -70,19 +69,30 @@ impl<B> Wanted<B> {
     }
 }
 
-pub trait Declarable: Collection<Spec: Debug + Serialize, Body: Clone> {
+const fn reach_of(put: &OpSpec) -> Reach {
+    match put.scope {
+        OpScope::Home => Reach::Fleet,
+        OpScope::Local | OpScope::Host | OpScope::Place | OpScope::Fanout => Reach::Node,
+    }
+}
+
+pub trait Declarable: Collection<Spec: Debug, Body: Clone> {
     fn document(body: &Self::Body) -> Value;
 
-    /// Its field in the manifest.
-    const FIELD: &'static str;
-    const REACH: Reach;
+    const REACH: Reach = reach_of(Self::PUT.spec);
     /// Joined or logged in, rather than declared: such an object is always there already, and it
     /// outlives its entry.
     const ENROLLED: bool = false;
     /// It holds data that nobody can make again, so it goes only if its last entry said so.
     const HAS_DATA: bool = false;
 
-    fn wanted(manifest: &Manifest) -> Vec<Wanted<Self::Body>>;
+    fn wanted(manifest: &Manifest) -> Vec<Wanted<Self::Body>> {
+        let entries = Self::entries(manifest).iter();
+        entries
+            .map(|(name, entry)| Wanted::of(name, entry))
+            .collect()
+    }
+
     async fn list(client: &Client) -> Result<Vec<Existing<Self::Spec>>, ClientError>;
     async fn put(
         client: &Client,
@@ -99,44 +109,12 @@ pub trait Declarable: Collection<Spec: Debug + Serialize, Body: Clone> {
     }
 }
 
-/// The entries of the manifest have different shapes that say the same.
-pub trait Entry<B> {
-    fn wanted(&self, name: &Name) -> Wanted<B>;
-}
-
-impl<S: Clone> Entry<PutRequest<S>> for ManifestEntry<S> {
-    fn wanted(&self, name: &Name) -> Wanted<PutRequest<S>> {
-        Wanted::new(None, name, self.adopt, self.put())
-    }
-}
-
-impl Entry<PutRequest<VolumeSpec>> for VolumeEntry {
-    fn wanted(&self, name: &Name) -> Wanted<PutRequest<VolumeSpec>> {
-        Wanted {
-            on_remove: Some(self.on_remove),
-            ..Wanted::new(Some(&self.project), name, self.adopt, self.put())
-        }
-    }
-}
-
-impl<S: Clone> Entry<PutKey<S>> for KeyEntry<S> {
-    fn wanted(&self, name: &Name) -> Wanted<PutKey<S>> {
-        Wanted::new(None, name, self.adopt, self.put())
-    }
-}
-
-/// The digest of a local file must have been filled in.
-impl Entry<PutRequest<ImageSpec>> for ManifestImage {
-    fn wanted(&self, name: &Name) -> Wanted<PutRequest<ImageSpec>> {
-        let sha256 = self.sha256.unwrap_or(Sha256::new([0; 32]));
-        Wanted::new(None, name, self.adopt, self.put(sha256))
-    }
-}
-
+/// Every kind says how a name becomes a path, and a key also when it is there only for the record.
 macro_rules! declarable {
+    (@deleted) => { |_| false };
+    (@deleted $deleted:expr) => { $deleted };
     ($(
-        $resource:ident = $field:ident $name:literal, $reach:ident $({ $($extra:tt)* })?;
-        $var:ident => $path:expr, $deleted:expr;
+        $resource:ident $({ $($extra:tt)* })?: $path:expr $(, deleted: $deleted:expr)?;
     )*) => {
         $(
             impl Declarable for $resource {
@@ -144,14 +122,7 @@ macro_rules! declarable {
                     document(&body.labels, &body.spec)
                 }
 
-                const FIELD: &'static str = $name;
-                const REACH: Reach = Reach::$reach;
                 $($($extra)*)?
-
-                fn wanted(manifest: &Manifest) -> Vec<Wanted<Self::Body>> {
-                    let entries = manifest.$field.iter();
-                    entries.map(|(name, entry)| entry.wanted(name)).collect()
-                }
 
                 async fn list(client: &Client) -> Result<Vec<Existing<Self::Spec>>, ClientError> {
                     let query = ListQuery {
@@ -159,64 +130,60 @@ macro_rules! declarable {
                         local: Self::REACH == Reach::Node,
                     };
                     let list = client.call(&$resource::LIST, NoPath {}, query, NoBody).await?;
-                    let existing = |object| Existing::new(object, $deleted);
+                    let existing =
+                        |object| Existing::new(object, declarable!(@deleted $($deleted)?));
                     Ok(list.items.into_iter().map(existing).collect())
                 }
 
                 async fn put(
                     client: &Client,
-                    $var: &Name,
+                    name: &Name,
                     query: PutQuery,
                     body: Self::Body,
                 ) -> Result<Applied<Existing<Self::Spec>>, ClientError> {
-                    let applied = client.call(&$resource::PUT, $path, query, body).await?;
+                    let path = $path(name.clone());
+                    let applied = client.call(&$resource::PUT, path, query, body).await?;
                     Ok(Applied {
                         changed: applied.changed,
-                        object: Existing::new(applied.object, $deleted),
+                        object: Existing::new(
+                            applied.object,
+                            declarable!(@deleted $($deleted)?),
+                        ),
                     })
                 }
 
                 async fn delete(
                     client: &Client,
-                    $var: &Name,
+                    name: &Name,
                     query: DeleteQuery,
                 ) -> Result<(), ClientError> {
-                    client.call(&$resource::DELETE, $path, query, NoBody).await.map(|_: NoBody| ())
+                    let path = $path(name.clone());
+                    client.call(&$resource::DELETE, path, query, NoBody).await.map(|_: NoBody| ())
                 }
             }
         )*
     };
 }
 
-fn named(name: &Name) -> NamePath {
-    NamePath { name: name.clone() }
+fn named(name: Name) -> NamePath {
+    NamePath { name }
 }
 
 declarable! {
-    Project = projects "projects", Fleet; name => named(name), |_| false;
-    User = users "users", Fleet; name => named(name), |_| false;
-    Group = groups "groups", Fleet; name => named(name), |_| false;
-    Role = roles "roles", Fleet; name => named(name), |_| false;
-    AclEntry = acl "acl", Fleet; name => named(name), |_| false;
-    Token = tokens "tokens", Fleet;
-    name => named(name), |token: &TokenStatus| token.revoked;
-
-    Device = devices "devices", Fleet { const ENROLLED: bool = true; };
-    name => named(name), |device: &DeviceStatus| device.revoked;
-
-    Relay = relays "relays", Fleet; name => named(name), |_| false;
-    BackupKey = backup_keys "backupKeys", Fleet; name => named(name), |_| false;
-    Node = nodes "nodes", Fleet { const ENROLLED: bool = true; };
-    name => NodePath { node: NodeRef::Name(name.clone()) }, |_| false;
-
-    Grant = grants "grants", Fleet; name => named(name), |_| false;
-    StoragePool = storage_pools "storagePools", Node;
-    name => PoolPath { pool: name.clone() }, |_| false;
-
-    Image = images "images", Node;
-    name => ImagePath { image: name.clone() }, |_| false;
-
-    Volume = volumes "volumes", Node {
+    Project: named;
+    User: named;
+    Group: named;
+    Role: named;
+    AclEntry: named;
+    Token: named, deleted: |token: &TokenStatus| token.revoked;
+    Device { const ENROLLED: bool = true; }: named, deleted: |device: &DeviceStatus| device.revoked;
+    Relay: named;
+    BackupKey: named;
+    Node { const ENROLLED: bool = true; }: |name| NodePath { node: NodeRef::Name(name) };
+    Grant: named;
+    StoragePool: |pool| PoolPath { pool };
+    Image: |image| ImagePath { image };
+    Volume {
         const HAS_DATA: bool = true;
 
         async fn is_left_behind(client: &Client, volume: &Metadata) -> Result<bool, ClientError> {
@@ -229,6 +196,5 @@ declarable! {
                 Err(error) => Err(error),
             }
         }
-    };
-    name => VolumePath { volume: VolumeRef::Name(name.clone()) }, |_| false;
+    }: |name| VolumePath { volume: VolumeRef::Name(name) };
 }

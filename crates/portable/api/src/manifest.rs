@@ -8,12 +8,12 @@ use roost_fleet_core::KeyBinding;
 use roost_spec::VmSpec;
 use roost_types::{Arch, ImageFormat, Labels, Name, Sha256};
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{
     AppendChange, BackupKeySpec, ImageSpec, Kind, NodeSettings, NodeSpec, PutKey, PutRequest,
-    RelaySpec, StoragePoolSpec, VolumeSpec,
+    PutVm, RelaySpec, StoragePoolSpec, VolumeSpec, collection,
 };
 
 /// A complete set of declared objects: what `roost apply` reads and the Nix module writes.
@@ -184,46 +184,75 @@ pub enum RestartPolicy {
     Apply,
 }
 
-impl<S: Clone> ManifestEntry<S> {
-    pub fn put(&self) -> PutRequest<S> {
+/// An entry about an object of a [`crate::Collection`]. The kinds have entries of different shapes.
+pub trait Entry<B> {
+    /// What creates the object or makes it what the entry says.
+    fn put(&self) -> B;
+    /// Whether to take over an object that exists already and has no manager.
+    fn adopt(&self) -> bool;
+
+    /// `None` for a kind that has no project.
+    fn project(&self) -> Option<&Name> {
+        None
+    }
+
+    /// `None` for a kind that has no data.
+    fn on_remove(&self) -> Option<OnRemove> {
+        None
+    }
+}
+
+impl<S: Clone> Entry<PutRequest<S>> for ManifestEntry<S> {
+    fn put(&self) -> PutRequest<S> {
         PutRequest {
             labels: self.labels.clone(),
             spec: self.spec.clone(),
         }
     }
+
+    fn adopt(&self) -> bool {
+        self.adopt
+    }
 }
 
-impl<S: Clone> KeyEntry<S> {
-    pub fn put(&self) -> PutKey<S> {
+impl<S: Clone> Entry<PutKey<S>> for KeyEntry<S> {
+    fn put(&self) -> PutKey<S> {
         PutKey {
             labels: self.labels.clone(),
             spec: self.spec.clone(),
             binding: self.binding.clone(),
         }
     }
+
+    fn adopt(&self) -> bool {
+        self.adopt
+    }
 }
 
-impl VolumeEntry {
-    pub fn put(&self) -> PutRequest<VolumeSpec> {
+impl Entry<PutRequest<VolumeSpec>> for VolumeEntry {
+    fn put(&self) -> PutRequest<VolumeSpec> {
         PutRequest {
             labels: self.labels.clone(),
             spec: self.spec.clone(),
         }
     }
-}
 
-impl VmEntry {
-    pub fn put(&self) -> PutRequest<VmSpec> {
-        PutRequest {
-            labels: self.labels.clone(),
-            spec: self.spec.clone(),
-        }
+    fn adopt(&self) -> bool {
+        self.adopt
+    }
+
+    fn project(&self) -> Option<&Name> {
+        Some(&self.project)
+    }
+
+    fn on_remove(&self) -> Option<OnRemove> {
+        Some(self.on_remove)
     }
 }
 
-impl ManifestImage {
-    /// The object that the image becomes once its digest is known.
-    pub fn put(&self, sha256: Sha256) -> PutRequest<ImageSpec> {
+/// The digest of a local file has to be filled in first. Without one it is all zeros.
+impl Entry<PutRequest<ImageSpec>> for ManifestImage {
+    fn put(&self) -> PutRequest<ImageSpec> {
         PutRequest {
             labels: self.labels.clone(),
             spec: ImageSpec {
@@ -231,11 +260,24 @@ impl ManifestImage {
                     ManifestImageSource::Url(url) => Some(url.clone()),
                     ManifestImageSource::File(_) => None,
                 },
-                sha256,
+                sha256: self.sha256.unwrap_or(Sha256::new([0; 32])),
                 format: self.format,
                 arch: self.arch,
                 storage: self.storage.clone(),
             },
+        }
+    }
+
+    fn adopt(&self) -> bool {
+        self.adopt
+    }
+}
+
+impl VmEntry {
+    pub fn put(&self) -> PutVm {
+        PutRequest {
+            labels: self.labels.clone(),
+            spec: self.spec.clone(),
         }
     }
 }
@@ -254,19 +296,29 @@ impl Manifest {
     /// In bytes. Larger files are refused before they are parsed.
     pub const MAX_LEN: usize = 16 << 20;
 
-    /// Compares a write with the manifest. The project matters only for kinds that have one.
-    pub fn declares<S: Serialize>(
+    /// Whether the entry of an object says the same as the body of its PUT. The project matters only
+    /// for kinds that have one. Fails for a body that the handler of the PUT would refuse as well.
+    pub fn declares_put(
         &self,
         kind: Kind,
         project: Option<&Name>,
         name: &Name,
-        put: &PutRequest<S>,
-    ) -> Declaration<'_> {
-        let Some(declared) = self.entry(kind, project, name) else {
-            return Declaration::No;
+        body: &[u8],
+    ) -> Result<Declaration<'_>, serde_json::Error> {
+        fn plain<S: DeserializeOwned + Serialize>(body: &[u8]) -> Result<Value, serde_json::Error> {
+            serde_json::to_value(serde_json::from_slice::<PutRequest<S>>(body)?)
+        }
+        let mut asked = match kind {
+            Kind::Vm => plain::<VmSpec>(body)?,
+            Kind::NodeSettings => plain::<NodeSettings>(body)?,
+            Kind::FleetSettings => plain::<FleetSettings>(body)?,
+            kind => match collection(kind) {
+                Some(collection) => (collection.asked)(body)?,
+                None => return Ok(Declaration::No),
+            },
         };
-        let Ok(mut put) = serde_json::to_value(put) else {
-            return Declaration::No;
+        let Some(declared) = self.entry(kind, project, name) else {
+            return Ok(Declaration::No);
         };
         let mut yes = Declaration::Yes;
         if kind == Kind::Image
@@ -274,14 +326,14 @@ impl Manifest {
             && image.sha256.is_none()
             && let ManifestImageSource::File(path) = &image.source
         {
-            put["spec"]["sha256"] = declared["spec"]["sha256"].clone();
+            asked["spec"]["sha256"] = declared["spec"]["sha256"].clone();
             yes = Declaration::IfFile(path);
         }
-        if put == declared {
+        Ok(if asked == declared {
             yes
         } else {
             Declaration::No
-        }
+        })
     }
 
     /// Whether the manifest has an entry for the object, whatever it says.
@@ -289,52 +341,38 @@ impl Manifest {
         self.entry(kind, project, name).is_some()
     }
 
-    /// The declared [`PutRequest`] as JSON, so every kind can be compared in the same way.
+    /// Whether an entry asks to take over the object if nobody manages it.
+    pub fn adopts(&self, kind: Kind, name: &Name) -> bool {
+        let entry = collection(kind).and_then(|collection| (collection.entry)(self, name));
+        entry.is_some_and(|entry| entry.adopt)
+    }
+
+    /// The declared [`PutRequest`] as JSON.
     fn entry(&self, kind: Kind, project: Option<&Name>, name: &Name) -> Option<Value> {
-        fn json<S: Serialize>(put: PutRequest<S>) -> Option<Value> {
+        fn settings<S: Clone + Serialize>(spec: &Option<S>) -> Option<Value> {
+            let put = PutRequest {
+                labels: Labels::default(),
+                spec: spec.clone()?,
+            };
             serde_json::to_value(put).ok()
         }
-        fn key<S: Clone + Serialize>(entry: &KeyEntry<S>) -> Option<Value> {
-            json(PutRequest {
-                labels: entry.labels.clone(),
-                spec: entry.spec.clone(),
-            })
-        }
-        match kind {
-            Kind::Project => json(self.projects.get(name)?.put()),
-            Kind::User => json(self.users.get(name)?.put()),
-            Kind::Group => json(self.groups.get(name)?.put()),
-            Kind::Role => json(self.roles.get(name)?.put()),
-            Kind::AclEntry => json(self.acl.get(name)?.put()),
-            Kind::Token => key(self.tokens.get(name)?),
-            Kind::Device => key(self.devices.get(name)?),
-            Kind::Relay => json(self.relays.get(name)?.put()),
-            Kind::BackupKey => json(self.backup_keys.get(name)?.put()),
-            Kind::Node => json(self.nodes.get(name)?.put()),
-            Kind::Grant => json(self.grants.get(name)?.put()),
-            Kind::StoragePool => json(self.storage_pools.get(name)?.put()),
-            Kind::NodeSettings => json(PutRequest {
-                labels: Labels::default(),
-                spec: self.node_settings.clone()?,
-            }),
-            Kind::FleetSettings => json(PutRequest {
-                labels: Labels::default(),
-                spec: self.fleet_settings.clone()?,
-            }),
-            Kind::Image => {
-                let image = self.images.get(name)?;
-                json(image.put(image.sha256.unwrap_or(Sha256::new([0; 32]))))
-            }
-            Kind::Volume => {
-                let volume = self.volumes.get(name)?;
-                (Some(&volume.project) == project).then(|| json(volume.put()))?
-            }
+        let (own, put) = match kind {
+            Kind::NodeSettings => return settings(&self.node_settings),
+            Kind::FleetSettings => return settings(&self.fleet_settings),
             Kind::Vm => {
                 let vm = self.vms.get(name)?;
-                (Some(&vm.project) == project).then(|| json(vm.put()))?
+                (
+                    Some(vm.project.clone()),
+                    serde_json::to_value(vm.put()).ok()?,
+                )
             }
-            Kind::Invite | Kind::Unknown => None,
-        }
+            kind => {
+                let entry = (collection(kind)?.entry)(self, name)?;
+                (entry.project, entry.put)
+            }
+        };
+        let is_meant = own.is_none() || own.as_ref() == project;
+        is_meant.then_some(put)
     }
 }
 
@@ -422,7 +460,11 @@ mod tests {
         assert!(declares(&lab, &put).is_err());
 
         let mut node = manifest.nodes[&name("attic")].put();
-        let declares = |node: &_| manifest.declares(Kind::Node, None, &name("attic"), node);
+        let declares = |node: &PutRequest<NodeSpec>| {
+            let body = serde_json::to_vec(node).unwrap();
+            let declared = manifest.declares_put(Kind::Node, None, &name("attic"), &body);
+            declared.unwrap()
+        };
         assert_eq!(declares(&node), Declaration::Yes);
         node.labels = Labels::default();
         assert_eq!(declares(&node), Declaration::No);

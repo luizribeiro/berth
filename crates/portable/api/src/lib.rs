@@ -1,6 +1,7 @@
 //! One table of operations drives the router, the client, the OpenAPI document and the Nix options.
 
 mod changes;
+mod collection;
 mod declare;
 mod lenient;
 mod manifest;
@@ -16,13 +17,14 @@ mod stream;
 mod validate;
 
 pub use changes::changed_fields;
+pub use collection::{Collection, CollectionSpec, collection};
 pub use manifest::{
-    Declaration, KeyEntry, Manifest, ManifestEntry, ManifestImage, ManifestImageSource, OnRemove,
-    RestartPolicy, VmEntry, VolumeEntry,
+    Declaration, Entry, KeyEntry, Manifest, ManifestEntry, ManifestImage, ManifestImageSource,
+    OnRemove, RestartPolicy, VmEntry, VolumeEntry,
 };
 pub use op::{AuthKind, IfMatch, Method, Op, OpScope, OpSpec, find};
 pub use openapi::openapi;
-pub use ops::{Collection, OPS};
+pub use ops::{COLLECTIONS, OPS};
 pub use params::*;
 pub use payload::{Bytes, MAX_JSON_BODY, NoBody, Payload, PayloadKind, Upgrade};
 pub use problem::{Problem, ProblemCode};
