@@ -21,6 +21,7 @@ pub struct GuestRefusals {
 }
 
 /// Guests as callers. A guest is known by the socket it speaks on.
+#[cfg_attr(feature = "testing", roost_test_double::double(TestWorkload))]
 #[async_trait]
 pub trait WorkloadService: Send + Sync {
     /// Serves a connection the VM's proxy accepted. Ends when the incarnation does.
@@ -62,4 +63,22 @@ pub trait WorkloadService: Send + Sync {
     ) -> Result<LeaseReply, Problem>;
     async fn settle_lease(&self, permit: &Permit, request: SettleRequest) -> Result<(), Problem>;
     async fn end_lease(&self, permit: &Permit, request: UnleaseRequest) -> Result<(), Problem>;
+}
+
+#[cfg(all(test, feature = "testing"))]
+#[tokio::test]
+async fn doubles_preserve_service_defaults_and_decline_unhandled_requests() {
+    struct Guest;
+
+    #[async_trait]
+    impl TestWorkload for Guest {
+        async fn attach(&self, _: VmId, _: Incarnation, _: BoxIo) {}
+    }
+
+    let service: &dyn WorkloadService = &Guest;
+    let name = Name::default_storage();
+    assert!(service.usage(&name).await.unwrap().is_none());
+    let vm = VmId::new(roost_types::UnixMillis(1), [1; 10]);
+    let error = service.release(vm).await.unwrap_err();
+    assert_eq!(error.code, roost_api::ProblemCode::NotImplemented);
 }

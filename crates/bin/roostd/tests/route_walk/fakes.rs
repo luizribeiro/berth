@@ -1,7 +1,7 @@
 //! Services of which a test decides what they say.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     net::{Ipv4Addr, SocketAddrV4},
     path::Path,
     pin::Pin,
@@ -10,18 +10,16 @@ use std::{
 
 use async_trait::async_trait;
 use roost_api::{
-    Applied, Backup, BackupAccess, BackupVm, CloneVm, Event, EventQuery, Image, ImageSpec,
-    LeaseReply, LeaseRequest, LocateReply, LocateRequest, OpenedBackup, Operation, PatchVm,
-    Problem, ProblemCode, PutRequest, PutVm, Quota, RestoreBackup, SelfInfo, SelfMetadata,
-    SettleRequest, StoragePool, StoragePoolSpec, UnleaseRequest, Vm, VmCreated, VmLog, Volume,
-    VolumeSpec,
+    Applied, Backup, BackupAccess, BackupVm, CloneVm, Event, EventQuery, Image, LeaseReply,
+    LeaseRequest, LocateReply, LocateRequest, OpenedBackup, Operation, PatchVm, Problem,
+    ProblemCode, PutVm, Quota, RestoreBackup, SelfInfo, SelfMetadata, SettleRequest,
+    UnleaseRequest, Vm, VmCreated, VmLog,
 };
-use roost_auth::{Demand, Lease, Permit, Principal, Signed, Target, WorkloadId};
+use roost_auth::{Permit, Principal, Signed, Target, WorkloadId};
 use roost_fleet_core::{ImageFacts, VmRecord};
 use roost_service::{
-    About, BackupService, BoxRead, DeleteOptions, FillVolumes, Growth, GuestRefusals, ImageContent,
-    ImageSource, ImportImage, PowerOptions, PowerVerb, StorageService, StreamRequest, TakeBackup,
-    VmService, VmStream, WantedBackup, WorkloadService, WriteOptions, projects::ProjectsAfterJoin,
+    About, BoxRead, DeleteOptions, Growth, GuestRefusals, ImportImage, PowerOptions, PowerVerb,
+    StreamRequest, VmService, VmStream, WriteOptions, projects::ProjectsAfterJoin,
     testing::ready_image,
 };
 use roost_spec::{CloudInitSpec, GuestIdentity, ImageRef};
@@ -29,7 +27,7 @@ use roost_store::{StoreError, Tx};
 use roost_transport::BoxIo;
 use roost_types::{
     BackupId, GuestMetadata, ImageFormat, Incarnation, Manager, Name, NodeId, OperationId, Sha256,
-    UniqueName, UnixMillis, VmId, VmRef, VolumeId, VolumeRef,
+    UniqueName, UnixMillis, VmId, VmRef, VolumeId,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -55,19 +53,7 @@ impl SomeBackups {
 }
 
 #[async_trait]
-impl BackupService for SomeBackups {
-    async fn choose_root(&self, _wanted: WantedBackup<'_>) -> Result<Name, Problem> {
-        unsupported()
-    }
-
-    async fn take(&self, _backup: TakeBackup) -> Result<(), Problem> {
-        unsupported()
-    }
-
-    async fn finish(&self, _root: &Name, _vm: VmId, _backup: BackupId) -> Result<(), Problem> {
-        unsupported()
-    }
-
+impl roost_service::testing::TestBackup for SomeBackups {
     async fn give_up(&self, _root: &Name, _vm: VmId, _backup: BackupId) {}
 
     async fn list(&self) -> Result<(Vec<Backup>, Vec<String>), Problem> {
@@ -110,10 +96,6 @@ impl BackupService for SomeBackups {
     }
 
     fn forget_key(&self, _door: &str) {}
-
-    async fn fill(&self, _volumes: FillVolumes) -> Result<(), Problem> {
-        unsupported()
-    }
 }
 
 fn unsupported<T>() -> Result<T, Problem> {
@@ -121,7 +103,7 @@ fn unsupported<T>() -> Result<T, Problem> {
 }
 
 #[async_trait]
-impl WorkloadService for OneGuest {
+impl roost_service::testing::TestWorkload for OneGuest {
     async fn attach(&self, _vm: VmId, _incarnation: Incarnation, _conn: BoxIo) {}
 
     async fn identity(&self, vm: VmId, incarnation: Incarnation) -> Result<WorkloadId, Problem> {
@@ -156,15 +138,6 @@ impl WorkloadService for OneGuest {
 
     async fn delete_self(&self, permit: &Permit) -> Result<Operation, Problem> {
         permit.require("self.delete")?;
-        unsupported()
-    }
-
-    async fn lease(
-        &self,
-        _who: &WorkloadId,
-        _grant: Option<&Name>,
-        _demand: &Demand,
-    ) -> Result<Signed<Lease>, Problem> {
         unsupported()
     }
 
@@ -426,7 +399,7 @@ impl Pictures {
 }
 
 #[async_trait]
-impl StorageService for Pictures {
+impl roost_service::testing::TestStorage for Pictures {
     fn join_fleet(&self, _: &mut Tx<'_>, _: &mut ProjectsAfterJoin<'_>) -> Result<(), StoreError> {
         Ok(())
     }
@@ -445,15 +418,6 @@ impl StorageService for Pictures {
     async fn image(&self, permit: &Permit) -> Result<Image, Problem> {
         permit.require("image.get")?;
         Ok(self.0.lock().unwrap()[0].clone())
-    }
-
-    async fn put_image(
-        &self,
-        _permit: &Permit,
-        _image: PutRequest<ImageSpec>,
-        _options: WriteOptions,
-    ) -> Result<Applied<Image>, Problem> {
-        unsupported()
     }
 
     async fn import_image(
@@ -485,89 +449,8 @@ impl StorageService for Pictures {
         ))
     }
 
-    async fn delete_image(&self, _permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
-        unsupported()
-    }
-
-    async fn pin_images(&self, _names: &BTreeSet<Name>) -> Result<BTreeMap<Name, Sha256>, Problem> {
-        unsupported()
-    }
-
-    async fn ensure_image(
-        &self,
-        _image: &ImageRef,
-        _pin: Sha256,
-        _storage: &Name,
-        _sources: &[ImageSource],
-    ) -> Result<ImageFacts, Problem> {
-        unsupported()
-    }
-
-    async fn open_content(
-        &self,
-        _permit: &Permit,
-        _digest: &Sha256,
-        _name: Option<&Name>,
-    ) -> Result<ImageContent, Problem> {
-        unsupported()
-    }
-
-    async fn volume_target(&self, _volume: &VolumeRef, _project: &Name) -> Result<Target, Problem> {
-        unsupported()
-    }
-
-    async fn volumes(&self, _principal: &Principal) -> Result<Vec<Volume>, Problem> {
-        unsupported()
-    }
-
-    async fn volume(&self, _permit: &Permit) -> Result<Volume, Problem> {
-        unsupported()
-    }
-
-    async fn put_volume(
-        &self,
-        _permit: &Permit,
-        _volume: PutRequest<VolumeSpec>,
-        _options: WriteOptions,
-    ) -> Result<Applied<Volume>, Problem> {
-        unsupported()
-    }
-
-    async fn delete_volume(&self, _permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
-        unsupported()
-    }
-
     fn remember(&self, _: &mut Tx<'_>, _: VolumeId, _: GuestIdentity) -> Result<(), StoreError> {
         Ok(unsupported()?)
-    }
-
-    async fn remembered(&self, _volume: VolumeId) -> Result<Option<GuestIdentity>, Problem> {
-        unsupported()
-    }
-
-    async fn pool_target(&self, _pool: &Name) -> Result<Target, Problem> {
-        unsupported()
-    }
-
-    async fn pools(&self, _principal: &Principal) -> Result<Vec<StoragePool>, Problem> {
-        unsupported()
-    }
-
-    async fn pool(&self, _permit: &Permit) -> Result<StoragePool, Problem> {
-        unsupported()
-    }
-
-    async fn put_pool(
-        &self,
-        _permit: &Permit,
-        _pool: PutRequest<StoragePoolSpec>,
-        _options: WriteOptions,
-    ) -> Result<Applied<StoragePool>, Problem> {
-        unsupported()
-    }
-
-    async fn delete_pool(&self, _permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
-        unsupported()
     }
 
     async fn build_seed(

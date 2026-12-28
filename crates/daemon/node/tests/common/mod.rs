@@ -16,9 +16,9 @@ use std::{
 
 use async_trait::async_trait;
 use roost_api::{
-    Applied, AuditRecord, CloneVm, CreateVm, Image, ImageSpec, Kind, Metadata, OpState, Operation,
-    PatchVm, Problem, ProblemCode, PutRequest, StoragePool, StoragePoolSpec, StoragePoolStatus, Vm,
-    VmCreated, Volume, VolumeSpec, VolumeStatus, find,
+    Applied, AuditRecord, CloneVm, CreateVm, Image, Kind, Metadata, OpState, Operation, PatchVm,
+    Problem, ProblemCode, StoragePool, StoragePoolSpec, StoragePoolStatus, Vm, VmCreated, Volume,
+    VolumeSpec, VolumeStatus, find,
 };
 use roost_archive::pretend::Pretend;
 use roost_auth::{
@@ -38,12 +38,11 @@ use roost_privd_proto::{
     StorageRequest, UnitVerb, VolumeOp, VolumeReply,
 };
 use roost_service::{
-    Admission, Backend, BoxRead, Clock, Deps, FleetService, GuestRefusals, ImageContent,
-    ImageSource, ImportImage, KeptVolume, Late, NodeConfig, NodeIdentity, PlacementService,
-    PowerOptions, PowerVerb, Services, StorageService, SystemClock, VmService, VolumeBase,
-    WriteOptions,
+    Admission, Backend, Clock, Deps, FleetService, GuestRefusals, ImageSource, KeptVolume, Late,
+    NodeConfig, NodeIdentity, PlacementService, PowerOptions, PowerVerb, Services, SystemClock,
+    VmService, VolumeBase, WriteOptions,
     projects::ProjectsAfterJoin,
-    testing::{TestFleet, TestPlacement, TestWorkload, metadata, ready_image},
+    testing::{TestFleet, TestPlacement, metadata, ready_image},
 };
 use roost_spec::{CloudInitSpec, GuestIdentity, ImageRef, VmPhase};
 use roost_store::{Expect, Record, Store, StoreError, Tx};
@@ -51,7 +50,7 @@ use roost_transport::{BoxIo, MemoryTransport};
 use roost_types::{
     AgentHello, Arch, Blake3, Bytes64, Epoch, GiB, GuestMetadata, GuestReport, ImageFormat,
     Incarnation, Labels, Mac, MiB, Millis, Name, NicReport, NodeId, OperationId, RuntimeId, Sha256,
-    UniqueName, UnixMillis, VmId, VmRef, VolumeId, VolumeRef,
+    UniqueName, UnixMillis, VmId, VmRef, VolumeId,
 };
 use roost_vmm_proto::{
     ClientRole, CloseReason, EndpointHello, FromBackend, Hosting, PROTO, ToBackend, VmmEvent,
@@ -1139,18 +1138,12 @@ impl Storage {
     }
 }
 
-fn unused<T>() -> Result<T, Problem> {
-    Err(Problem::not_implemented("a service that the test needs"))
-}
-
 #[async_trait]
-impl StorageService for Storage {
+impl roost_service::testing::TestStorage for Storage {
+    const UNSUPPORTED: &str = "a service that the test needs";
+
     fn join_fleet(&self, _: &mut Tx<'_>, _: &mut ProjectsAfterJoin<'_>) -> Result<(), StoreError> {
         Ok(())
-    }
-
-    async fn image_target(&self, _image: &ImageRef) -> Result<Target, Problem> {
-        unused()
     }
 
     async fn images(&self, _principal: &Principal) -> Result<Vec<Image>, Problem> {
@@ -1161,33 +1154,6 @@ impl StorageService for Storage {
             image
         });
         Ok(images.collect())
-    }
-
-    async fn image(&self, _permit: &Permit) -> Result<Image, Problem> {
-        unused()
-    }
-
-    async fn put_image(
-        &self,
-        _permit: &Permit,
-        _image: PutRequest<ImageSpec>,
-        _options: WriteOptions,
-    ) -> Result<Applied<Image>, Problem> {
-        unused()
-    }
-
-    async fn import_image(
-        &self,
-        _permit: &Permit,
-        _import: ImportImage,
-        _bytes: BoxRead,
-        _options: WriteOptions,
-    ) -> Result<Image, Problem> {
-        unused()
-    }
-
-    async fn delete_image(&self, _permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
-        unused()
     }
 
     async fn pin_images(&self, names: &BTreeSet<Name>) -> Result<BTreeMap<Name, Sha256>, Problem> {
@@ -1243,19 +1209,6 @@ impl StorageService for Storage {
                 .any(|image| image.digest == digest && image.format == ImageFormat::Raw)
         );
         Ok(digest)
-    }
-
-    async fn open_content(
-        &self,
-        _permit: &Permit,
-        _digest: &Sha256,
-        _name: Option<&Name>,
-    ) -> Result<ImageContent, Problem> {
-        unused()
-    }
-
-    async fn volume_target(&self, _volume: &VolumeRef, _project: &Name) -> Result<Target, Problem> {
-        unused()
     }
 
     fn keep_volume(&self, _: &mut Tx<'_>, volume: KeptVolume) -> Result<(), StoreError> {
@@ -1325,46 +1278,8 @@ impl StorageService for Storage {
         Ok(self.volumes.lock().unwrap().clone())
     }
 
-    async fn volume(&self, _permit: &Permit) -> Result<Volume, Problem> {
-        unused()
-    }
-
-    async fn put_volume(
-        &self,
-        _permit: &Permit,
-        _volume: PutRequest<VolumeSpec>,
-        _options: WriteOptions,
-    ) -> Result<Applied<Volume>, Problem> {
-        unused()
-    }
-
-    async fn delete_volume(&self, _permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
-        unused()
-    }
-
-    async fn pool_target(&self, _pool: &Name) -> Result<Target, Problem> {
-        unused()
-    }
-
     async fn pools(&self, _principal: &Principal) -> Result<Vec<StoragePool>, Problem> {
         Ok(self.pools.lock().unwrap().clone())
-    }
-
-    async fn pool(&self, _permit: &Permit) -> Result<StoragePool, Problem> {
-        unused()
-    }
-
-    async fn put_pool(
-        &self,
-        _permit: &Permit,
-        _pool: PutRequest<StoragePoolSpec>,
-        _options: WriteOptions,
-    ) -> Result<Applied<StoragePool>, Problem> {
-        unused()
-    }
-
-    async fn delete_pool(&self, _permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
-        unused()
     }
 
     async fn build_seed(
@@ -1387,21 +1302,20 @@ pub struct Workload {
     pub attached: Mutex<Vec<(VmId, Incarnation, BoxIo)>>,
 }
 
-impl TestWorkload for Workload {
-    fn unsupported<T>() -> Result<T, Problem> {
-        unused()
-    }
+#[async_trait]
+impl roost_service::testing::TestWorkload for Workload {
+    const UNSUPPORTED: &str = "a service that the test needs";
 
-    fn on_attach(&self, vm: VmId, incarnation: Incarnation, conn: BoxIo) {
+    async fn attach(&self, vm: VmId, incarnation: Incarnation, conn: BoxIo) {
         self.attached.lock().unwrap().push((vm, incarnation, conn));
     }
 
-    fn on_refused(&self, refusals: GuestRefusals) -> Result<(), Problem> {
+    async fn refused(&self, refusals: GuestRefusals) -> Result<(), Problem> {
         self.refused.lock().unwrap().push(refusals);
         Ok(())
     }
 
-    fn on_release(&self, vm: VmId) -> Result<(), Problem> {
+    async fn release(&self, vm: VmId) -> Result<(), Problem> {
         if self.unreachable.lock().unwrap().contains(&vm) {
             let detail = "the home node does not answer";
             return Err(Problem::new(ProblemCode::Unavailable, detail));

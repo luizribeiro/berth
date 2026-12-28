@@ -57,6 +57,7 @@ pub struct FillVolumes {
 }
 
 /// The backups that lie in the directories of this node.
+#[cfg_attr(feature = "testing", roost_test_double::double(TestBackup))]
 #[async_trait]
 pub trait BackupService: Send + Sync {
     /// Finds the directory for a new backup, and refuses what could not be backed up into it. Nobody

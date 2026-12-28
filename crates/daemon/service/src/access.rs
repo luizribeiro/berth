@@ -66,6 +66,7 @@ pub fn policy_op(kind: PolicyKind, verb: PolicyVerb) -> Option<&'static OpSpec> 
 }
 
 /// Projects, users, groups, roles, ACL entries, tokens, devices and grants, and the audit log.
+#[cfg_attr(feature = "testing", roost_test_double::double(TestAccess))]
 #[async_trait]
 pub trait AccessService: Send + Sync {
     fn policy(&self) -> Arc<Policy>;

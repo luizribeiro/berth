@@ -42,6 +42,7 @@ crates = [
   "roost-sandbox",
   "roost-service",
   "roost-store",
+  "roost-test-double",
   "roost-transport",
   "roost-transport-iroh",
 ]

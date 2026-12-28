@@ -37,8 +37,11 @@ use crate::{
     ImageContent, NodeIdentity, PlacementService, WriteOptions,
 };
 
-mod workload;
-pub use workload::TestWorkload;
+#[cfg(feature = "testing")]
+pub use crate::{
+    access::TestAccess, backup::TestBackup, storage::TestStorage, vm::TestVm,
+    workload::TestWorkload,
+};
 
 pub fn key(n: u8) -> SoftwareKey {
     SoftwareKey::from_secret(&[n; 32]).expect("every secret is a key")

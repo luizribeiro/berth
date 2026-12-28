@@ -88,6 +88,7 @@ pub struct Growth {
 }
 
 /// The VMs of this node.
+#[cfg_attr(feature = "testing", roost_test_double::double(TestVm))]
 #[async_trait]
 pub trait VmService: Send + Sync {
     async fn snapshots(&self, _permit: &Permit) -> Result<roost_api::VmSnapshots, Problem> {

@@ -4196,6 +4196,7 @@ dependencies = [
  "roost-privd-proto",
  "roost-spec",
  "roost-store",
+ "roost-test-double",
  "roost-transport",
  "roost-types",
  "roost-vmm-proto",
@@ -4275,6 +4276,14 @@ dependencies = [
  "thiserror 2.0.24",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "roost-test-double"
+version = "0.1.0-rc.2"
+dependencies = [
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

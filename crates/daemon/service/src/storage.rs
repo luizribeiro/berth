@@ -70,6 +70,7 @@ pub struct KeptVolume {
 
 /// Images, volumes and storage pools of this node. Lists return everything, and the caller
 /// authorizes each item.
+#[cfg_attr(feature = "testing", roost_test_double::double(TestStorage))]
 #[async_trait]
 pub trait StorageService: Send + Sync {
     /// Finds the project of each volume again. Part of the step in which the node joins another
@@ -150,7 +151,7 @@ pub trait StorageService: Send + Sync {
         Ok(())
     }
     /// A VM has made a volume larger that it has as a disk, in the step in which it says so itself.
-    fn has_grown(&self, _tx: &mut Tx<'_>, _volume: VolumeId, _: GiB) -> Result<(), StoreError> {
+    fn has_grown(&self, _tx: &mut Tx<'_>, _volume: VolumeId, _size: GiB) -> Result<(), StoreError> {
         Err(Problem::not_implemented("growing the volumes of a VM").into())
     }
     /// What [`Self::keep_volume`] said about the volume.

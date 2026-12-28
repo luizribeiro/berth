@@ -47,6 +47,7 @@ roost-ops = { path = "crates/portable/ops" }
 roost-privd-proto = { path = "crates/portable/privd-proto" }
 roost-sandbox = { path = "crates/platform/sandbox" }
 roost-service = { path = "crates/daemon/service" }
+roost-test-double = { path = "crates/daemon/test-double" }
 roost-spec = { path = "crates/portable/spec" }
 roost-storage = { path = "crates/daemon/storage" }
 roost-store = { path = "crates/platform/store" }
@@ -102,6 +103,7 @@ p256 = { version = "0.14.0", default-features = false, features = [
 plist = "1.11.0"
 postcard = { version = "1.2", default-features = false, features = ["use-std"] }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+quote = "1.0.47"
 rand = "0.10.5"
 rand_core = "0.10.1"
 rcgen = { version = "0.14.12", default-features = false, features = [
@@ -127,6 +129,7 @@ serde_urlencoded = "0.7.1"
 sha2 = { version = "0.11.3", default-features = false }
 similar = "3.3.0"
 subtle = { version = "2.6.1", default-features = false }
+syn = "2.0.119"
 tar = { version = "0.4.46", default-features = false }
 tempfile = "3.27.0"
 thiserror = "2.0.24"

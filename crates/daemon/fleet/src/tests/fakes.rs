@@ -9,24 +9,22 @@ use std::{
 use async_trait::async_trait;
 use roost_api::*;
 use roost_auth::{
-    KeyDirectory, OwnerChain, OwnerLink, Permit, Policy, PolicyKind, PolicySpec, Principal, Signed,
-    SignerId, Target,
+    KeyDirectory, OwnerChain, OwnerLink, Permit, Policy, PolicyKind, Principal, Signed, Target,
 };
 use roost_caps::{Cap, Limits, Offer};
 use roost_fleet_core::{
-    AdvertFacts, Capacity, CommitReply, ImageFacts, KeyBinding, NodeAdvert, OutcomeReply,
-    PoolFacts, QuoteReply, QuoteRequest, RESERVATION_TTL, Refusal, RefusalClass, Reservation,
-    ReserveReply, ReserveRequest, Roster, VmRecord,
+    AdvertFacts, Capacity, CommitReply, ImageFacts, NodeAdvert, OutcomeReply, PoolFacts,
+    QuoteReply, QuoteRequest, RESERVATION_TTL, Refusal, RefusalClass, Reservation, ReserveReply,
+    ReserveRequest, Roster, VmRecord,
 };
 use roost_service::{projects::ProjectsAfterJoin, *};
-use roost_spec::{CompleteSpec, GuestIdentity, ImageRef, VmPhase, spec_hash};
+use roost_spec::{CompleteSpec, GuestIdentity, VmPhase, spec_hash};
 use roost_store::{StoreError, Tx};
 use roost_transport::BoxIo;
 use roost_types::{
-    Blake3, Epoch, Generation, GiB, Incarnation, Labels, Manager, Millis, Name, OperationId,
-    Origins, ReservationId, Sha256, UniqueName, VmId, VmRef, VolumeId, VolumeRef,
+    Blake3, Epoch, Generation, GiB, Incarnation, Manager, Millis, Name, OperationId, Origins,
+    ReservationId, Sha256, UniqueName, VmId, VmRef, VolumeId, VolumeRef,
 };
-use tokio::sync::mpsc;
 
 fn unused<T>() -> Result<T, Problem> {
     Err(Problem::not_implemented("this part of the fake"))
@@ -464,7 +462,9 @@ impl Admission for Fake {
 }
 
 #[async_trait]
-impl VmService for Fake {
+impl roost_service::testing::TestVm for Fake {
+    const UNSUPPORTED: &str = "this part of the fake";
+
     fn join_fleet(
         &self,
         _: &mut Tx<'_>,
@@ -479,107 +479,12 @@ impl VmService for Fake {
         Ok(())
     }
 
-    async fn list(&self, _principal: &Principal) -> Result<Vec<Vm>, Problem> {
-        unused()
-    }
-
     async fn target(&self, vm: &VmRef, _project: &Name) -> Result<Target, Problem> {
         let VmRef::Id(id) = vm else { return unused() };
         let guest = self.state().vms.get(id).cloned();
         let guest =
             guest.ok_or_else(|| Problem::new(ProblemCode::NotFound, "there is no such VM"))?;
         Ok(target(&guest.signed.peek_unverified()?))
-    }
-
-    async fn targets(&self) -> Result<BTreeMap<VmId, Target>, Problem> {
-        unused()
-    }
-
-    async fn get(&self, _permit: &Permit) -> Result<Vm, Problem> {
-        unused()
-    }
-
-    async fn put(
-        &self,
-        _permit: &Permit,
-        _vm: PutVm,
-        _options: WriteOptions,
-    ) -> Result<Applied<Vm>, Problem> {
-        unused()
-    }
-
-    async fn patch(
-        &self,
-        _permit: &Permit,
-        _patch: PatchVm,
-        _options: WriteOptions,
-    ) -> Result<Applied<Vm>, Problem> {
-        unused()
-    }
-
-    async fn delete(
-        &self,
-        _permit: &Permit,
-        _options: DeleteOptions,
-    ) -> Result<Operation, Problem> {
-        unused()
-    }
-
-    async fn power(
-        &self,
-        _permit: &Permit,
-        _verb: PowerVerb,
-        _options: PowerOptions,
-    ) -> Result<Operation, Problem> {
-        unused()
-    }
-
-    async fn set_paused(&self, _permit: &Permit, _paused: bool) -> Result<Operation, Problem> {
-        unused()
-    }
-    async fn unlock(&self, _permit: &Permit) -> Result<Vm, Problem> {
-        unused()
-    }
-
-    async fn rename(&self, _: &Permit, _: Name) -> Result<Vm, Problem> {
-        unused()
-    }
-
-    async fn clone_vm(&self, _: &Permit, _: CloneVm, _: &str) -> Result<VmCreated, Problem> {
-        unused()
-    }
-
-    async fn back_up(&self, _: &Permit, _: BackupVm) -> Result<Operation, Problem> {
-        unused()
-    }
-
-    async fn restore_over(
-        &self,
-        _: &Permit,
-        _: &Permit,
-        _: BackupAccess,
-    ) -> Result<Operation, Problem> {
-        unused()
-    }
-
-    async fn restore_beside(&self, _: &Permit, _: RestoreBackup) -> Result<VmCreated, Problem> {
-        unused()
-    }
-
-    async fn stream(&self, _permit: &Permit, _request: StreamRequest) -> Result<VmStream, Problem> {
-        unused()
-    }
-
-    async fn processes(&self, _: &Permit) -> Result<roost_api::VmProcesses, Problem> {
-        unused()
-    }
-
-    async fn log(&self, _: &Permit, _: bool) -> Result<VmLog, Problem> {
-        unused()
-    }
-
-    async fn grow_volume(&self, _: Growth, _: bool) -> Result<(), Problem> {
-        unused()
     }
 
     async fn operations(&self, _principal: &Principal) -> Result<Vec<Operation>, Problem> {
@@ -598,18 +503,6 @@ impl VmService for Fake {
         Ok(failed.next().unwrap().1.clone())
     }
 
-    async fn operation(&self, _permit: &Permit) -> Result<Operation, Problem> {
-        unused()
-    }
-
-    async fn events(
-        &self,
-        _principal: &Principal,
-        _query: EventQuery,
-    ) -> Result<mpsc::Receiver<Event>, Problem> {
-        unused()
-    }
-
     async fn records(&self) -> Result<Vec<Signed<VmRecord>>, Problem> {
         // A node that has joined another fleet signs its records for that one.
         let guests: Vec<_> = self.state().vms.values().cloned().collect();
@@ -626,7 +519,7 @@ impl VmService for Fake {
     async fn held(&self, permit: &Permit, request: LocateRequest) -> Result<LocateReply, Problem> {
         permit.require("noderpc.locate")?;
         let roster = self.deps.late.fleet()?.roster();
-        let mut records = self.records().await?;
+        let mut records = VmService::records(self).await?;
         records.extend(self.state().forged.iter().cloned());
         records.retain(|record| {
             let record = record.peek_unverified().unwrap();
@@ -642,7 +535,9 @@ impl VmService for Fake {
 }
 
 #[async_trait]
-impl StorageService for Fake {
+impl roost_service::testing::TestStorage for Fake {
+    const UNSUPPORTED: &str = "this part of the fake";
+
     fn join_fleet(
         &self,
         _: &mut Tx<'_>,
@@ -656,10 +551,6 @@ impl StorageService for Fake {
         Ok(())
     }
 
-    async fn image_target(&self, _image: &ImageRef) -> Result<Target, Problem> {
-        unused()
-    }
-
     async fn images(&self, _principal: &Principal) -> Result<Vec<Image>, Problem> {
         let images = self.state().images.clone();
         let now = self.deps.clock.now();
@@ -671,33 +562,6 @@ impl StorageService for Fake {
         Ok(view.collect())
     }
 
-    async fn image(&self, _permit: &Permit) -> Result<Image, Problem> {
-        unused()
-    }
-
-    async fn put_image(
-        &self,
-        _permit: &Permit,
-        _image: PutRequest<ImageSpec>,
-        _options: WriteOptions,
-    ) -> Result<Applied<Image>, Problem> {
-        unused()
-    }
-
-    async fn import_image(
-        &self,
-        _permit: &Permit,
-        _import: ImportImage,
-        _bytes: BoxRead,
-        _options: WriteOptions,
-    ) -> Result<Image, Problem> {
-        unused()
-    }
-
-    async fn delete_image(&self, _permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
-        unused()
-    }
-
     async fn pin_images(&self, names: &BTreeSet<Name>) -> Result<BTreeMap<Name, Sha256>, Problem> {
         let images = self.state().images.clone();
         let pin = |name: &Name| {
@@ -706,16 +570,6 @@ impl StorageService for Fake {
             Ok((name.clone(), found.ok_or_else(missing)?.1.digest))
         };
         names.iter().map(pin).collect()
-    }
-
-    async fn ensure_image(
-        &self,
-        _image: &ImageRef,
-        _pin: Sha256,
-        _storage: &Name,
-        _sources: &[ImageSource],
-    ) -> Result<ImageFacts, Problem> {
-        unused()
     }
 
     async fn open_content(
@@ -744,148 +598,21 @@ impl StorageService for Fake {
         ))
     }
 
-    async fn volumes(&self, _principal: &Principal) -> Result<Vec<Volume>, Problem> {
-        unused()
-    }
-
-    async fn volume(&self, _permit: &Permit) -> Result<Volume, Problem> {
-        unused()
-    }
-
-    async fn put_volume(
-        &self,
-        _permit: &Permit,
-        _volume: PutRequest<VolumeSpec>,
-        _options: WriteOptions,
-    ) -> Result<Applied<Volume>, Problem> {
-        unused()
-    }
-
-    async fn delete_volume(&self, _permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
-        unused()
-    }
-
     fn remember(&self, _: &mut Tx<'_>, _: VolumeId, _: GuestIdentity) -> Result<(), StoreError> {
         Ok(unused()?)
-    }
-
-    async fn remembered(&self, _volume: VolumeId) -> Result<Option<GuestIdentity>, Problem> {
-        unused()
-    }
-
-    async fn pool_target(&self, _pool: &Name) -> Result<Target, Problem> {
-        unused()
-    }
-
-    async fn pools(&self, _principal: &Principal) -> Result<Vec<StoragePool>, Problem> {
-        unused()
-    }
-
-    async fn pool(&self, _permit: &Permit) -> Result<StoragePool, Problem> {
-        unused()
-    }
-
-    async fn put_pool(
-        &self,
-        _permit: &Permit,
-        _pool: PutRequest<StoragePoolSpec>,
-        _options: WriteOptions,
-    ) -> Result<Applied<StoragePool>, Problem> {
-        unused()
-    }
-
-    async fn delete_pool(&self, _permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
-        unused()
-    }
-
-    async fn build_seed(
-        &self,
-        _metadata: &roost_types::GuestMetadata,
-        _cloud_init: &roost_spec::CloudInitSpec,
-        _agent: Option<&std::path::Path>,
-    ) -> Result<Vec<u8>, Problem> {
-        unused()
     }
 }
 
 #[async_trait]
-impl AccessService for Fake {
+impl roost_service::testing::TestAccess for Fake {
+    const UNSUPPORTED: &str = "this part of the fake";
+
     fn policy(&self) -> Arc<Policy> {
         Arc::new(self.deps.late.fleet().unwrap().roster().policy().clone())
     }
 
     fn directory(&self) -> Arc<dyn KeyDirectory> {
         self.deps.late.fleet().unwrap().roster()
-    }
-
-    async fn local_principal(&self, _peer: UnixPeer) -> Result<Principal, Problem> {
-        unused()
-    }
-
-    async fn target(&self, _kind: PolicyKind, _name: &Name) -> Result<Target, Problem> {
-        unused()
-    }
-
-    async fn key_target(&self, _key: SignerId) -> Result<Target, Problem> {
-        unused()
-    }
-
-    async fn list(
-        &self,
-        _principal: &Principal,
-        _kind: PolicyKind,
-    ) -> Result<Vec<NamedPolicy>, Problem> {
-        unused()
-    }
-
-    async fn get(&self, _permit: &Permit) -> Result<NamedPolicy, Problem> {
-        unused()
-    }
-
-    async fn put(
-        &self,
-        _permit: &Permit,
-        _labels: Labels,
-        _spec: PolicySpec,
-        _binding: Option<Signed<KeyBinding>>,
-        _options: WriteOptions,
-    ) -> Result<Applied<NamedPolicy>, Problem> {
-        unused()
-    }
-
-    async fn delete(&self, _permit: &Permit, _options: WriteOptions) -> Result<(), Problem> {
-        unused()
-    }
-
-    async fn revoke_key(
-        &self,
-        _permit: &Permit,
-        _query: RevokeQuery,
-    ) -> Result<Applied<RevokedKey>, Problem> {
-        unused()
-    }
-
-    async fn backup_keys(&self, _: &Principal) -> Result<Vec<BackupKey>, Problem> {
-        unused()
-    }
-
-    async fn put_backup_key(
-        &self,
-        _: &Permit,
-        _: Name,
-        _: PutRequest<BackupKeySpec>,
-        _: WriteOptions,
-    ) -> Result<Applied<BackupKey>, Problem> {
-        unused()
-    }
-
-    async fn delete_backup_key(
-        &self,
-        _: &Permit,
-        _: &Name,
-        _: WriteOptions,
-    ) -> Result<(), Problem> {
-        unused()
     }
 
     async fn answer_project(
@@ -907,24 +634,15 @@ impl AccessService for Fake {
         self.state().audit.push(record);
         Ok(())
     }
-
-    async fn audit_list(
-        &self,
-        _permit: &Permit,
-        _query: AuditQuery,
-    ) -> Result<Vec<AuditRecord>, Problem> {
-        unused()
-    }
 }
 
-impl testing::TestWorkload for Fake {
-    fn unsupported<T>() -> Result<T, Problem> {
-        unused()
-    }
+#[async_trait]
+impl roost_service::testing::TestWorkload for Fake {
+    const UNSUPPORTED: &str = "this part of the fake";
 
-    fn on_attach(&self, _vm: VmId, _incarnation: Incarnation, _conn: BoxIo) {}
+    async fn attach(&self, _vm: VmId, _incarnation: Incarnation, _conn: BoxIo) {}
 
-    fn on_settle(&self, record: Signed<VmRecord>) -> Result<(), Problem> {
+    async fn settle(&self, record: Signed<VmRecord>) -> Result<(), Problem> {
         let vm = record.peek_unverified()?.vm;
         let mut state = self.state();
         if state.unsettled == Some(vm) {
@@ -934,7 +652,7 @@ impl testing::TestWorkload for Fake {
         Ok(())
     }
 
-    fn on_release(&self, vm: VmId) -> Result<(), Problem> {
+    async fn release(&self, vm: VmId) -> Result<(), Problem> {
         self.state().returned.push(vm);
         Ok(())
     }
