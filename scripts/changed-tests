@@ -19,6 +19,17 @@ esac
     # Cargo metadata cannot see tests reading files from outside their own crate.
     def shared_with:
         if startswith("crates/tests/checks/") then ["roost-conformance", "roost-e2e"]
+        elif startswith("crates/tests/e2e/tests/") or startswith("nix/tests/")
+            or startswith("crates/bin/vmm-proxy/src/tests/")
+            or . == "crates/bin/archive/tests/darwin.rs"
+            or . == "crates/daemon/backup/src/tests/darwin.rs"
+            or . == "crates/daemon/backup/src/tests.rs"
+            or . == "crates/daemon/storage/src/inspect.rs"
+            or . == "crates/bin/image-worker/src/broker/guest_tests.rs"
+            or . == "crates/portable/image-codec/tests/debian.rs"
+            or . == "crates/tests/conformance/catalogue.json"
+            or . == "crates/bin/roost/commands.json"
+        then ["xtask"]
         elif . == "docs/guide/backend-support.md"
             or (startswith("crates/backends/qemu/tests/data/probe-") and endswith(".jsonl"))
         then ["roost-conformance"]

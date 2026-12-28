@@ -12,14 +12,15 @@ anyhow.workspace = true
 roost-api.workspace = true
 roost-auth.workspace = true
 roost-spec.workspace = true
+roost-caps.workspace = true
+roost-types.workspace = true
 cargo_metadata.workspace = true
 clap.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
-
-[dev-dependencies]
+syn = { workspace = true, features = ["full"] }
 tempfile.workspace = true
 
 [lints]

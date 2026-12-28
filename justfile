@@ -50,7 +50,7 @@ fast *args:
 
 [doc("Test the Mac guest harness on any host without starting launchd jobs")]
 test-macos-helpers:
-    {{ build_slot }} cargo nextest run -p roost-e2e --test macos
+    {{ build_slot }} cargo nextest run -p roost-e2e --lib --test macos
 
 lint:
     {{ build_slot }} cargo clippy --workspace --all-targets -- --deny warnings
@@ -123,6 +123,14 @@ fixtures +names:
         $slot {{ nix }} build --out-link "{{ fixture_dir }}/$name" ".#$name"
     done
 
+# Inspect features, reference offers and behavioral tests without starting guests.
+[positional-arguments]
+features *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    {{ build_slot }} cargo build --quiet -p xtask
+    exec "{{ justfile_directory() }}/target/debug/xtask" features "$@"
+
 # Regenerate the capability guide and offline conformance catalogue.
 matrix:
     ROOST_UPDATE_MATRIX=1 {{ build_slot }} cargo test -p roost-conformance --test matrix
@@ -136,14 +144,45 @@ conformance backend *args:
     packages=(-p roost-conformance)
     runner=()
     if [[ $1 == qemu && " $* " != *" --list "* ]]; then
-        just fixtures roost-bundle
-        export ROOST_BUNDLE="$(readlink -f "{{ fixture_dir }}/roost-bundle")"
-        export ROOST_BIN_DIR="{{ justfile_directory() }}/target/debug"
-        packages+=(-p roost-launch)
+        if [[ -z ${ROOST_BUNDLE:-} || -z ${ROOST_BIN_DIR:-} ]]; then
+            just fixtures roost-bundle
+            export ROOST_BUNDLE="$(readlink -f "{{ fixture_dir }}/roost-bundle")"
+            export ROOST_BIN_DIR="{{ justfile_directory() }}/target/debug"
+            packages+=(-p roost-launch)
+        fi
         runner=({{ vm_slot }})
     fi
     {{ build_slot }} cargo build --bins "${packages[@]}"
     exec "${runner[@]}" "{{ justfile_directory() }}/target/debug/roost-conformance" "$@"
+
+[private]
+[positional-arguments]
+e2e-prepare products *files:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    products=$1
+    shift
+    declare -A inputs=()
+    for file; do
+        if [[ $file == +* ]]; then
+            inputs[${file#+}]=1
+            continue
+        fi
+        source="crates/tests/e2e/tests/$file.rs"
+        [[ -f $source ]] || { echo "no such test: $source" >&2; exit 2; }
+        fixtures=$(sed -n 's|^//! fixtures: *||p' "$source")
+        if [[ $fixtures != none ]]; then
+            for name in roost-bundle $fixtures; do inputs[$name]=1; done
+        fi
+    done
+    # Private destinations prevent concurrent workspace builds from replacing test binaries.
+    build=$(cargo metadata --format-version=1 --no-deps | jq -er .build_directory)
+    CARGO_BUILD_BUILD_DIR="$build" {{ build_slot }} cargo build --workspace --bins \
+        --exclude xtask --exclude roost-conformance \
+        --target-dir "$products" --features roostd/failpoints,roost/failpoints
+    if (( ${#inputs[@]} )); then
+        "{{ just_executable() }}" fixtures "${!inputs[@]}"
+    fi
 
 # Run an end-to-end suite. Linux tests declare their flake inputs on a `//! fixtures:` line.
 [positional-arguments]
@@ -157,29 +196,35 @@ e2e file *args:
         for key in ROOST_BIN_DIR ROOST_FIXTURES ROOST_BUNDLE; do
             [[ ${!key:-} == /* ]] || { echo "Set $key to an absolute path (docs/experiments/macos-lab.md)" >&2; exit 2; }
         done
-    else
-        source="crates/tests/e2e/tests/$file.rs"
-        [[ -f $source ]] || { echo "no such test: $source" >&2; exit 2; }
-        # Private destinations prevent concurrent workspace builds from replacing test binaries.
-        build=$(cargo metadata --format-version=1 --no-deps | jq -er .build_directory)
-        mkdir -p "$build"
-        products=$(mktemp -d "$build/e2e-bin.XXXXXX")
-        trap 'rm -rf "$products"' EXIT
-        CARGO_BUILD_BUILD_DIR="$build" {{ build_slot }} cargo build --workspace --bins \
-            --target-dir "$products" --features roostd/failpoints,roost/failpoints
-        export ROOST_BIN_DIR="$products/debug" ROOST_FIXTURES="{{ fixture_dir }}"
-
-        fixtures=$(sed -n 's|^//! fixtures: *||p' "$source")
-        if [[ $fixtures != none ]]; then
-            "{{ just_executable() }}" fixtures roost-bundle $fixtures
-            ROOST_BUNDLE="$(readlink -f "$ROOST_FIXTURES/roost-bundle")"
-            export ROOST_BUNDLE
+    elif [[ $file != physical && ( -z ${ROOST_BIN_DIR:-} || -z ${ROOST_FIXTURES:-} ) ]]; then
+        products=${ROOST_E2E_PRODUCTS:-}
+        if [[ -z $products ]]; then
+            mkdir -p "{{ justfile_directory() }}/target"
+            products=$(mktemp -d "{{ justfile_directory() }}/target/e2e-bin.XXXXXX")
+            trap 'rm -rf "$products"' EXIT
+            "{{ just_executable() }}" e2e-prepare "$products" "$file"
         fi
+        export ROOST_BIN_DIR="$products/debug" ROOST_FIXTURES="{{ fixture_dir }}"
+        unset ROOST_BUNDLE
+    fi
+    if [[ $file != physical && -z ${ROOST_BUNDLE:-} && -e $ROOST_FIXTURES/roost-bundle ]]; then
+        ROOST_BUNDLE="$(readlink -f "$ROOST_FIXTURES/roost-bundle")"
+        export ROOST_BUNDLE
     fi
     run=(cargo nextest run --profile e2e -p roost-e2e --test "$file" --run-ignored only)
     # Compile before taking a VM slot, which must not wait for a compiler.
-    {{ build_slot }} "${run[@]}" --no-run
-    {{ vm_slot }} "${run[@]}" "$@"
+    args=("${run[@]}" "$@")
+    build_args=("${run[@]}" --no-run)
+    while (( $# )); do
+        case $1 in
+            --) break ;;
+            --features) build_args+=("$1" "$2"); shift ;;
+            --features=*|--all-features|--no-default-features) build_args+=("$1") ;;
+        esac
+        shift
+    done
+    {{ build_slot }} "${build_args[@]}"
+    {{ vm_slot }} "${args[@]}"
 
 # Remove instances of end-to-end tests that were killed before they could clean up.
 e2e-gc:

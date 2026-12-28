@@ -1,0 +1,743 @@
+mod run;
+mod scan;
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context as _, Result, ensure};
+use roost_api::ops::OPS;
+use roost_caps::Cap;
+use roost_types::StorageCapability;
+use serde::{Deserialize, Serialize};
+
+#[derive(clap::Args, Default)]
+pub(super) struct Options {
+    /// A feature key or family, such as vm.snapshot.
+    #[arg(long)]
+    feature: Option<String>,
+    /// Backend or accelerator, such as qemu, kvm, hvf, vz or fake.
+    #[arg(long)]
+    backend: Option<String>,
+    /// Exact configuration, or a directed pair like 'vz-arm64>hvf-arm64'.
+    #[arg(long)]
+    target: Option<String>,
+    /// Select one exact test name, including its Rust module path.
+    #[arg(long)]
+    test: Option<String>,
+    /// Limit tests to local, virtual or physical environments.
+    #[arg(long, value_parser = ["local", "virtual", "physical"])]
+    env: Option<String>,
+    /// Show features without a positive behavioral test in this selection.
+    #[arg(long, conflicts_with = "run")]
+    missing_tests: bool,
+    /// Print the full catalogue as JSON.
+    #[arg(long)]
+    json: bool,
+    /// Execute selected tests. Physical hosts require --env physical.
+    #[arg(long, requires = "report", conflicts_with = "results")]
+    run: bool,
+    /// Save execution results, including failures.
+    #[arg(long, requires = "run")]
+    report: Option<PathBuf>,
+    /// Show observations from a saved report. Repeat to compare runs.
+    #[arg(long)]
+    results: Vec<PathBuf>,
+}
+
+#[derive(Clone, Default, Debug, Deserialize, Serialize, Eq, PartialEq, Ord, PartialOrd)]
+struct Case {
+    target: String,
+    kind: String,
+    suite: String,
+    name: String,
+    variant: String,
+    shows: Vec<String>,
+    refuses: Vec<String>,
+    condition: String,
+}
+
+impl Case {
+    fn environment(&self) -> &'static str {
+        if self.suite == "physical" {
+            "physical"
+        } else if self.kind == "nix" {
+            "virtual"
+        } else {
+            "local"
+        }
+    }
+
+    fn supports(&self, key: &str) -> bool {
+        self.shows.iter().any(|k| k == key)
+    }
+
+    fn behavior(&self, key: &str) -> bool {
+        self.kind != "contract" && self.condition != "conditional" && self.supports(key)
+    }
+
+    fn covers(&self, key: &str) -> bool {
+        self.supports(key) || self.refuses.iter().any(|k| k == key)
+    }
+
+    fn matches(&self, result: &Case) -> bool {
+        self.target == result.target
+            && self.kind == result.kind
+            && self.suite == result.suite
+            && self.variant == result.variant
+            && self.name == result.name
+            && self.condition == result.condition
+            && self.refuses == result.refuses
+            && result.shows.iter().all(|k| self.supports(k))
+    }
+}
+
+#[derive(Deserialize)]
+struct Matrix {
+    targets: Vec<Target>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Target {
+    id: String,
+    backend: String,
+    accelerator: Option<String>,
+    arch: String,
+    offers: BTreeMap<String, String>,
+    external: Vec<String>,
+    #[serde(skip_serializing)]
+    cases: Vec<Scenario>,
+}
+
+#[derive(Deserialize)]
+struct Scenario {
+    name: String,
+    kind: String,
+    shows: Vec<String>,
+    refuses: Vec<String>,
+}
+
+#[derive(Serialize, Default)]
+struct Feature {
+    sources: BTreeSet<&'static str>,
+    description: Option<&'static str>,
+}
+
+struct Catalogue {
+    features: BTreeMap<String, Feature>,
+    targets: Vec<Target>,
+    tests: scan::Tests,
+}
+
+impl Catalogue {
+    fn read(root: &Path) -> Result<Self> {
+        let mut features = BTreeMap::<String, Feature>::new();
+        let mut add = |key: &str, source, doc| {
+            let feature = features.entry(key.to_owned()).or_default();
+            feature.sources.insert(source);
+            feature.description = feature.description.or(doc);
+        };
+        for cap in Cap::ALL {
+            add(cap.key(), "backend", Some(cap.meta().doc));
+        }
+        for cap in StorageCapability::ALL {
+            add(cap.key(), "pool", None);
+        }
+        for op in OPS.iter().filter(|op| !op.node_only) {
+            add(op.id, "api", Some(op.summary));
+        }
+        let commands: Vec<String> =
+            serde_json::from_slice(&fs::read(root.join("crates/bin/roost/commands.json"))?)?;
+        for cmd in commands {
+            add(&cmd, "cli", None);
+        }
+        for key in [
+            "fleet.relay",
+            "fleet.transport",
+            "image.inspect",
+            "image.expand",
+            "cli.json",
+            "cli.exit-codes",
+            "cli.compatibility",
+            "access.authorization",
+            "node.system-mode",
+            "roostd.run",
+            "roostop.overview",
+            "roostop.nodes",
+            "roostop.vms",
+            "roostop.storage",
+            "roostop.activity",
+            "vm.expiration",
+            "vm.run-strategy",
+            "vm.delegation",
+            "vm.move.cancel",
+            "vm.stop.timeout",
+            "net.reach-host",
+            "net.port-auto",
+            "net.ssh",
+            "node.seed",
+            "lifecycle.bringup",
+            "lifecycle.probe",
+            "lifecycle.quit",
+            "lifecycle.guest-reset",
+            "lifecycle.control",
+            "lifecycle.stats",
+            "stop.cause.killed",
+            "abi.limits",
+            "abi.devices",
+            "boot.default-order",
+            "isolation.account",
+            "guest-channel.recovery",
+            "net.isolation",
+            "net.dns",
+            "net.address",
+            "net.reconnect",
+            "backup.archive",
+            "vm.move.preflight",
+            "vm.autostart",
+            "vm.protection",
+            "roostd.user.up",
+            "roostd.user.down",
+            "roostd.user.status",
+            "roostop.processes",
+            "agent.exec",
+            "agent.connect",
+            "agent.metadata",
+            "agent.shutdown",
+            "agent.reboot",
+            "agent.recovery",
+            "agent.install",
+            "agent.update",
+            "agent.uninstall",
+            "fleet.declarative",
+            "node.appliance",
+        ] {
+            add(key, "workflow", None);
+        }
+        let Matrix { mut targets } = serde_json::from_slice(&fs::read(
+            root.join("crates/tests/conformance/catalogue.json"),
+        )?)?;
+        // NixOS replaces KVM with TCG for one-vCPU guests. The emulator has no Roost offer.
+        targets.push(Target {
+            id: "tcg-x86_64".into(),
+            backend: "qemu".into(),
+            accelerator: Some("tcg".into()),
+            arch: "x86_64".into(),
+            offers: BTreeMap::new(),
+            external: vec![],
+            cases: vec![],
+        });
+        let mut tests = scan::Tests::read(root)?;
+        for target in &mut targets {
+            for scenario in target.cases.drain(..) {
+                tests.cases.push(Case {
+                    target: target.id.clone(),
+                    kind: scenario.kind,
+                    suite: target.backend.clone(),
+                    name: scenario.name,
+                    shows: scenario.shows,
+                    refuses: scenario.refuses,
+                    ..Case::default()
+                });
+            }
+        }
+        tests.cases.sort();
+        let catalogue = Self {
+            features,
+            targets,
+            tests,
+        };
+        catalogue.validate()?;
+        Ok(catalogue)
+    }
+
+    fn validate(&self) -> Result<()> {
+        let mut ids = BTreeSet::new();
+        for target in &self.targets {
+            ensure!(ids.insert(&target.id), "duplicate target {}", target.id);
+            if target.accelerator.as_deref() == Some("tcg") {
+                continue;
+            }
+            for cap in Cap::ALL {
+                ensure!(
+                    target.offers.contains_key(cap.key()),
+                    "{} missing {cap}, run just matrix",
+                    target.id
+                );
+            }
+        }
+        for case in &self.tests.cases {
+            ensure!(
+                matches!(
+                    case.kind.as_str(),
+                    "contract"
+                        | "negative"
+                        | "refusal"
+                        | "scenario"
+                        | "proxy"
+                        | "package"
+                        | "e2e"
+                        | "nix"
+                ),
+                "unknown test kind {}",
+                case.kind
+            );
+            let endpoints: Vec<_> = case.target.split('>').collect();
+            ensure!(
+                case.target == "any"
+                    || (endpoints.len() <= 2
+                        && endpoints
+                            .iter()
+                            .all(|id| self.targets.iter().any(|t| t.id == *id))),
+                "{} unknown target {}",
+                case.name,
+                case.target
+            );
+            for key in case.shows.iter().chain(&case.refuses) {
+                ensure!(
+                    self.features.contains_key(key),
+                    "{}::{} unknown feature {key}",
+                    case.suite,
+                    case.name
+                );
+            }
+            ensure!(
+                (case.condition == "physical") == (case.suite == "physical"),
+                "{} invalid physical host selection",
+                case.name
+            );
+            ensure!(
+                case.kind != "nix" || case.condition != "conditional",
+                "{} Nix reports identify builds, not individual branches",
+                case.name
+            );
+        }
+        Ok(())
+    }
+
+    fn select(&self, opts: &Options) -> Result<Selection<'_>> {
+        let targets: Vec<_> = self
+            .targets
+            .iter()
+            .filter(|t| {
+                opts.backend
+                    .as_ref()
+                    .is_none_or(|b| *b == t.backend || t.accelerator.as_ref() == Some(b))
+                    && opts
+                        .target
+                        .as_ref()
+                        .is_none_or(|id| id.split('>').any(|endpoint| endpoint == t.id))
+            })
+            .collect();
+        ensure!(
+            !targets.is_empty()
+                || (opts.target.as_deref() == Some("any") && opts.backend.is_none()),
+            "unknown target or backend"
+        );
+        let mut features: BTreeMap<_, _> = self
+            .features
+            .iter()
+            .filter(|(k, _)| {
+                opts.feature.as_ref().is_none_or(|prefix| {
+                    *k == prefix
+                        || k.strip_prefix(prefix)
+                            .is_some_and(|suffix| suffix.starts_with('.'))
+                })
+            })
+            .map(|(k, f)| (k.as_str(), f))
+            .collect();
+        ensure!(!features.is_empty(), "unknown feature");
+        let cases: Vec<_> = self
+            .tests
+            .cases
+            .iter()
+            .filter(|case| {
+                opts.test.as_ref().is_none_or(|name| *name == case.name)
+                    && opts.target.as_ref().is_none_or(|id| *id == case.target)
+                    && (opts.backend.is_none()
+                        || case
+                            .target
+                            .split('>')
+                            .any(|id| targets.iter().any(|t| id == t.id)))
+                    && opts
+                        .env
+                        .as_ref()
+                        .is_none_or(|env| env == case.environment())
+                    && (!opts.run || opts.env.is_some() || case.environment() != "physical")
+                    && case
+                        .shows
+                        .iter()
+                        .chain(&case.refuses)
+                        .any(|k| features.contains_key(k.as_str()))
+            })
+            .collect();
+        ensure!(opts.test.is_none() || !cases.is_empty(), "no matching test");
+        if let Some(id) = &opts.target {
+            ensure!(
+                id == "any"
+                    || targets.iter().any(|t| *id == t.id)
+                    || self.tests.cases.iter().any(|c| c.target == *id),
+                "unknown route {id}"
+            );
+        }
+        if opts.test.is_some() {
+            features.retain(|key, _| cases.iter().any(|c| c.covers(key)));
+        }
+        if opts.missing_tests {
+            features.retain(|key, _| !cases.iter().any(|c| c.behavior(key)));
+        }
+        let tests = cases
+            .into_iter()
+            .filter(|c| features.keys().any(|key| c.covers(key)))
+            .map(Test::from)
+            .collect();
+        Ok(Selection {
+            targets,
+            features,
+            tests,
+            results: vec![],
+            stale: vec![],
+            unmapped: &self.tests.unmapped,
+        })
+    }
+}
+
+#[derive(Serialize)]
+struct Test<'a> {
+    #[serde(flatten)]
+    case: &'a Case,
+    command: String,
+    environment: &'static str,
+    mode: &'static str,
+}
+
+impl<'a> From<&'a Case> for Test<'a> {
+    fn from(case: &'a Case) -> Self {
+        Self {
+            case,
+            command: run::command(case),
+            environment: case.environment(),
+            mode: run::mode(case),
+        }
+    }
+}
+
+#[derive(Serialize, Default)]
+struct Selection<'a> {
+    targets: Vec<&'a Target>,
+    features: BTreeMap<&'a str, &'a Feature>,
+    tests: Vec<Test<'a>>,
+    results: Vec<run::Outcome>,
+    stale: Vec<String>,
+    unmapped: &'a [String],
+}
+
+impl Selection<'_> {
+    fn observe(&mut self, catalogue: &Catalogue, mut row: run::Outcome) -> Result<()> {
+        if !catalogue.tests.cases.iter().any(|c| c.matches(&row.case))
+            || row.mode != run::mode(&row.case)
+        {
+            self.stale.push(format!(
+                "{} {}::{} at {}",
+                row.case.target, row.case.suite, row.case.name, row.revision
+            ));
+        } else if self.tests.iter().any(|t| t.case.matches(&row.case)) {
+            run::validate(&row)?;
+            self.narrow(&mut row);
+            self.results.push(row);
+        }
+        Ok(())
+    }
+
+    fn narrow(&self, row: &mut run::Outcome) {
+        if row.status == "passed" && !self.features.keys().any(|k| row.case.covers(k)) {
+            row.status = "skipped".into();
+            row.reason = Some("no selected behavior available on this host".into());
+        }
+    }
+
+    fn print(&self, detailed: bool) {
+        println!(
+            "{:<30} {:<16} {:>5} {:>7}  Offers by configuration",
+            "Feature", "Source", "Tests", "Refuses"
+        );
+        for (key, feature) in &self.features {
+            let tests: Vec<_> = self.tests.iter().filter(|t| t.case.covers(key)).collect();
+            let offers = self
+                .targets
+                .iter()
+                .filter_map(|t| t.offers.get(*key).map(|v| format!("{}={v}", t.id)))
+                .collect::<Vec<_>>();
+            let shows = tests.iter().filter(|t| t.case.behavior(key)).count();
+            let refuses = tests
+                .iter()
+                .filter(|t| t.case.refuses.iter().any(|k| k == key))
+                .count();
+            println!(
+                "{key:<30} {:<16} {shows:>5} {refuses:>7}  {}",
+                feature
+                    .sources
+                    .iter()
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(","),
+                if offers.is_empty() {
+                    "—".into()
+                } else {
+                    offers.join(" ")
+                }
+            );
+            if detailed {
+                for test in tests {
+                    let case = test.case;
+                    let claim = match (case.supports(key), case.refuses.iter().any(|k| k == key)) {
+                        _ if case.kind == "contract" => "checks contract",
+                        (true, true) => "checks success and refusal",
+                        (true, false) => "checks success",
+                        _ => "checks refusal",
+                    };
+                    let condition = if case.condition.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", case.condition)
+                    };
+                    println!(
+                        "  {} {} {claim}{condition}   {}",
+                        case.target, case.kind, test.command
+                    );
+                }
+            }
+        }
+        for row in &self.results {
+            let mut claims = Vec::new();
+            if !row.case.shows.is_empty() {
+                claims.push(format!("shows {}", row.case.shows.join(", ")));
+            }
+            if !row.case.refuses.is_empty() {
+                claims.push(format!("refuses {}", row.case.refuses.join(", ")));
+            }
+            println!(
+                "{} {} {}::{}  {}  {}ms  {}{}  {} {}",
+                row.case.target,
+                row.mode,
+                row.case.suite,
+                row.case.name,
+                row.status,
+                row.duration_ms,
+                row.revision,
+                if row.prebuilt { " (prebuilt)" } else { "" },
+                claims.join(" / "),
+                row.reason.as_deref().unwrap_or("")
+            );
+        }
+        for stale in &self.stale {
+            eprintln!("Excluded stale result for {stale}");
+        }
+        if !self.unmapped.is_empty() {
+            eprintln!("{} tests have no feature links", self.unmapped.len());
+        }
+    }
+}
+
+pub(super) fn catalogue(root: &Path, opts: Options) -> Result<()> {
+    let catalogue = Catalogue::read(root)?;
+    let mut selection = catalogue.select(&opts)?;
+    let failed = if opts.run {
+        let (results, failed) = run::execute(
+            root,
+            &selection,
+            opts.report.as_deref().context("--report is required")?,
+        )?;
+        selection.results = results;
+        failed
+    } else {
+        false
+    };
+    for path in &opts.results {
+        for row in run::load(path).with_context(|| path.display().to_string())? {
+            selection.observe(&catalogue, row)?;
+        }
+    }
+    if opts.json {
+        println!("{}", serde_json::to_string_pretty(&selection)?);
+    } else {
+        selection.print(opts.feature.is_some() || opts.test.is_some());
+    }
+    ensure!(
+        !failed,
+        "some tests failed or did not run, see the execution report"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_and_unavailable_claims_cannot_pass_a_filtered_query() -> Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let catalogue = Catalogue::read(&root)?;
+        let mut selection = catalogue.select(&Options {
+            feature: Some("cpu.models".into()),
+            target: Some("kvm-x86_64".into()),
+            test: Some("no_field_of_a_spec_is_ignored".into()),
+            ..Options::default()
+        })?;
+        let case = selection.tests[0].case;
+        let row = |case| run::Outcome {
+            case,
+            status: "passed".into(),
+            reason: None,
+            duration_ms: 1,
+            mode: "contract".into(),
+            revision: "test".into(),
+            prebuilt: false,
+            host_os: "linux".into(),
+            host_arch: "x86_64".into(),
+            started_at: 1,
+        };
+        let mut old = case.clone();
+        old.name = "removed".into();
+        selection.observe(&catalogue, row(old))?;
+        let mut old_mode = row(case.clone());
+        old_mode.mode = "guest".into();
+        selection.observe(&catalogue, old_mode)?;
+        let mut limited = case.clone();
+        limited.shows.retain(|key| key != "cpu.models");
+        assert!(!limited.shows.is_empty());
+        selection.observe(&catalogue, row(limited))?;
+        selection.observe(&catalogue, row(case.clone()))?;
+        assert_eq!(selection.stale.len(), 2);
+        assert_eq!(selection.results.len(), 2);
+        assert_eq!(selection.results[0].status, "skipped");
+        assert_eq!(selection.results[1].status, "passed");
+        Ok(())
+    }
+
+    #[test]
+    fn repository_links_are_complete_and_queries_keep_claims_separate() -> Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut catalogue = Catalogue::read(&root)?;
+        assert!(
+            catalogue.tests.unmapped.is_empty(),
+            "missing feature links for {:?}",
+            catalogue.tests.unmapped
+        );
+        for target in &catalogue.targets {
+            if target.backend != "fake" {
+                for key in &target.external {
+                    assert!(
+                        catalogue
+                            .tests
+                            .cases
+                            .iter()
+                            .any(|c| c.kind == "e2e" && c.target == target.id && c.supports(key)),
+                        "{} lacks external evidence for {key}",
+                        target.id
+                    );
+                }
+            }
+        }
+
+        let opts = Options {
+            feature: Some("vm.snapshot".into()),
+            backend: Some("qemu".into()),
+            ..Options::default()
+        };
+        let selection = catalogue.select(&opts)?;
+        assert_eq!(selection.features.len(), 4);
+        for target in ["kvm-x86_64", "hvf-arm64"] {
+            assert!(
+                selection
+                    .tests
+                    .iter()
+                    .any(|t| t.case.target == target && t.case.supports("vm.snapshot.restore"))
+            );
+        }
+        assert!(selection.tests.iter().all(|t| t.case.target != "vz-arm64"));
+        assert!(selection.results.is_empty());
+
+        let conditional = Options {
+            feature: Some("cpu.nested".into()),
+            target: Some("vz-arm64".into()),
+            missing_tests: true,
+            ..Options::default()
+        };
+        assert!(
+            catalogue
+                .select(&conditional)?
+                .features
+                .contains_key("cpu.nested")
+        );
+        let emulated = Options {
+            target: Some("tcg-x86_64>tcg-x86_64".into()),
+            feature: Some("vm.move".into()),
+            ..Options::default()
+        };
+        let rows = catalogue.select(&emulated)?;
+        assert_eq!(rows.tests.len(), 1);
+        assert_eq!(rows.tests[0].environment, "virtual");
+        assert!(rows.targets[0].offers.is_empty());
+        let unsupported = Options {
+            feature: Some("lifecycle.reset".into()),
+            backend: Some("vz".into()),
+            missing_tests: true,
+            ..Options::default()
+        };
+        let selection = catalogue.select(&unsupported)?;
+        assert!(selection.features.contains_key("lifecycle.reset"));
+        assert!(
+            selection
+                .tests
+                .iter()
+                .any(|t| t.case.refuses.iter().any(|r| r == "lifecycle.reset"))
+        );
+        let mut opts = Options {
+            feature: Some("vm.move.preflight".into()),
+            run: true,
+            ..Options::default()
+        };
+        assert!(
+            catalogue
+                .select(&opts)?
+                .tests
+                .iter()
+                .all(|t| t.environment != "physical")
+        );
+        opts.env = Some("physical".into());
+        let physical = catalogue.select(&opts)?;
+        assert_eq!(physical.tests.len(), 1);
+        assert_eq!(physical.tests[0].case.name, "preflight");
+        for invalid in [
+            Options {
+                feature: Some("typo".into()),
+                ..Options::default()
+            },
+            Options {
+                target: Some("kvm-x86_64>typo".into()),
+                ..Options::default()
+            },
+            Options {
+                backend: Some("typo".into()),
+                ..Options::default()
+            },
+            Options {
+                test: Some("typo".into()),
+                ..Options::default()
+            },
+        ] {
+            assert!(catalogue.select(&invalid).is_err());
+        }
+
+        let case = &catalogue.tests.cases[0];
+        let mut unrelated = case.clone();
+        unrelated.shows.push("unknown".into());
+        assert!(!case.matches(&unrelated));
+        catalogue.tests.cases[0] = unrelated;
+        assert!(catalogue.validate().is_err());
+        Ok(())
+    }
+}

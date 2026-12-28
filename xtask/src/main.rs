@@ -1,5 +1,6 @@
 mod declared;
 mod deps;
+mod features;
 mod options;
 mod schema;
 
@@ -10,6 +11,8 @@ use clap::Parser;
 
 #[derive(Parser)]
 enum Task {
+    /// Inspect features and their tests, or run a selection.
+    Features(features::Options),
     /// Check which crates may depend on which, and which files may name what.
     Deps,
     /// Build the portable crates for WebAssembly, where there is no OS to depend on.
@@ -27,6 +30,7 @@ fn main() -> anyhow::Result<()> {
         .parent()
         .context("xtask is outside the workspace")?;
     match Task::parse() {
+        Task::Features(options) => features::catalogue(root, options),
         Task::Deps => deps::check(root),
         Task::Wasm => deps::wasm(root),
         Task::Schema { check: false } => schema::write(root, &schema::generated()?),

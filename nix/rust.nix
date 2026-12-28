@@ -73,7 +73,10 @@
           cargoClippyExtraArgs = "--all-targets -- --deny warnings";
         });
         nextest = craneLib.cargoNextest (withArtifacts {
-          src = sourceWith [ ../docs/guide/backend-support.md ];
+          src = sourceWith [
+            ../docs/guide/backend-support.md
+            ../nix/tests
+          ];
         });
         doc = craneLib.cargoDoc (withArtifacts {
           env.RUSTDOCFLAGS = "--deny warnings";

@@ -6,7 +6,10 @@ repo=$(mktemp -d)
 trap 'rm -rf "$repo"' EXIT
 cd "$repo"
 git init --quiet
-printf '%s\n' '[workspace]' 'members=["crates/*/*"]' 'resolver="3"' >Cargo.toml
+printf '%s\n' '[workspace]' 'members=["crates/*/*","xtask"]' 'resolver="3"' >Cargo.toml
+mkdir -p xtask/src
+printf '%s\n' '[package]' 'name="xtask"' 'version="0.1.0"' 'edition="2024"' >xtask/Cargo.toml
+touch xtask/src/lib.rs
 for crate in tests/{one,one-more,two,checks,e2e,conformance} backends/qemu platform/{transport,transport-iroh} bin/relay; do
     name=${crate##*/}
     if [[ $crate == backends/qemu ]]; then name=backend-qemu; fi
@@ -33,6 +36,9 @@ check_fixture() {
     rm "$path"
 }
 
+check_fixture crates/tests/e2e/tests/rollback.rs 'package(=roost-e2e) | package(=xtask)'
+check_fixture crates/tests/conformance/catalogue.json 'package(=roost-conformance) | package(=xtask)'
+check_fixture nix/tests/moving.nix 'package(=xtask)'
 check_fixture docs/guide/backend-support.md 'package(=roost-conformance)'
 check_fixture crates/tests/checks/src/lifecycle.rs 'package(=roost-checks) | package(=roost-conformance) | package(=roost-e2e)'
 for probe in probe-1.0.0 probe-virt-1.0.0; do

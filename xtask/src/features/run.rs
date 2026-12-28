@@ -1,0 +1,754 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env::consts::{ARCH, OS},
+    fs,
+    path::Path,
+    process::{Command, Stdio},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use anyhow::{Context, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::Case;
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct Outcome {
+    pub(super) case: Case,
+    pub(super) status: String,
+    pub(super) reason: Option<String>,
+    pub(super) duration_ms: u64,
+    pub(super) mode: String,
+    pub(super) revision: String,
+    pub(super) prebuilt: bool,
+    pub(super) host_os: String,
+    pub(super) host_arch: String,
+    pub(super) started_at: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Report {
+    results: Vec<Outcome>,
+}
+
+pub(super) fn load(path: &Path) -> anyhow::Result<Vec<Outcome>> {
+    let report: Report = serde_json::from_slice(&fs::read(path)?)?;
+    Ok(report.results)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+enum Suite<'a> {
+    Conformance(&'a str),
+    E2e(&'a str, &'a str),
+    Package(&'a str, &'a str),
+    Nix(&'a str),
+}
+
+impl<'a> Suite<'a> {
+    fn of(case: &'a Case) -> Self {
+        match case.kind.as_str() {
+            "scenario" | "contract" | "negative" | "refusal" => Self::Conformance(&case.suite),
+            "e2e" => Self::E2e(&case.suite, &case.variant),
+            "proxy" | "package" => Self::Package(&case.suite, &case.variant),
+            "nix" => Self::Nix(&case.suite),
+            _ => unreachable!("unknown case kind {}", case.kind),
+        }
+    }
+
+    fn prebuilt(self) -> bool {
+        let set = |key| std::env::var_os(key).is_some_and(|value| !value.is_empty());
+        match self {
+            Self::E2e("macos" | "physical", _) => true,
+            Self::E2e(..) => set("ROOST_FIXTURES") && set("ROOST_BIN_DIR"),
+            Self::Conformance("qemu") => set("ROOST_BUNDLE") && set("ROOST_BIN_DIR"),
+            _ => false,
+        }
+    }
+
+    fn needs_build(self) -> Option<&'a str> {
+        match self {
+            Self::E2e(file, _) if file != "physical" && !self.prebuilt() => Some(file),
+            _ => None,
+        }
+    }
+
+    fn args(self, names: BTreeSet<&'a str>, capture: bool) -> Vec<&'a str> {
+        let mut args = match self {
+            Self::Conformance(backend) => {
+                let mut args = vec!["just", "conformance", backend];
+                for name in names {
+                    args.extend(["--case", name]);
+                }
+                return args;
+            }
+            Self::Nix(test) => return vec!["just", "vm", test],
+            Self::E2e(suite, variant) => {
+                let mut args = vec!["just", "e2e", suite];
+                if !variant.is_empty() {
+                    args.extend(["--features", variant]);
+                }
+                args
+            }
+            Self::Package(package, variant) => {
+                let mut args = vec![
+                    "cargo",
+                    "nextest",
+                    "run",
+                    "--profile",
+                    "e2e",
+                    "-p",
+                    package,
+                    "--run-ignored",
+                    "only",
+                ];
+                if !variant.is_empty() {
+                    args.extend(["--features", variant]);
+                }
+                args
+            }
+        };
+        if capture {
+            args.extend(["--message-format", "libtest-json-plus"]);
+        }
+        args.extend(["--", "--exact"]);
+        args.extend(names);
+        args
+    }
+
+    fn collect(
+        self,
+        root: &Path,
+        cases: &[&Case],
+        products: &anyhow::Result<Option<tempfile::TempDir>>,
+    ) -> anyhow::Result<(bool, BTreeMap<String, Trial>)> {
+        let names = cases.iter().map(|case| case.name.as_str()).collect();
+        let args = self.args(names, true);
+        let mut run = if matches!(self, Self::Package(..)) {
+            let flags = args.iter().take_while(|s| **s != "--message-format");
+            let status = Command::new(root.join("scripts/slot"))
+                .current_dir(root)
+                .args(["build", "4"])
+                .args(flags)
+                .arg("--no-run")
+                .stdout(Stdio::null())
+                .status()?;
+            ensure!(status.success(), "probe build failed: {status}");
+            let mut slot = Command::new(root.join("scripts/slot"));
+            slot.args(["vm", "2", args[0]]);
+            slot
+        } else {
+            Command::new(args[0])
+        };
+        run.current_dir(root)
+            .args(&args[1..])
+            .stderr(Stdio::inherit());
+        if self.needs_build().is_some() {
+            let dir = products
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!("{e:#}"))?
+                .as_ref()
+                .context("missing E2E products")?;
+            run.env("ROOST_E2E_PRODUCTS", dir.path());
+        }
+        eprintln!("{}", args.join(" "));
+        match self {
+            Self::Conformance(backend) => {
+                let file = tempfile::NamedTempFile::new()?;
+                let status = run.arg("--report").arg(file.path()).output()?.status;
+                let result: Value =
+                    serde_json::from_reader(file).context("missing conformance report")?;
+                Ok((
+                    status.success(),
+                    conformance_trials(backend, &result, cases)?,
+                ))
+            }
+            Self::E2e(..) | Self::Package(..) => {
+                let output = run.env("NEXTEST_EXPERIMENTAL_LIBTEST_JSON", "1").output()?;
+                Ok((
+                    output.status.success(),
+                    nextest_trials(self, &output.stdout)?,
+                ))
+            }
+            Self::Nix(_) => {
+                let start = Instant::now();
+                let status = run.output()?.status;
+                // Nix may reuse a cached derivation, so the elapsed time is the build check.
+                let trial = Trial {
+                    status: if status.success() { "built" } else { "failed" }.into(),
+                    reason: (!status.success()).then(|| status.to_string()),
+                    duration_ms: Some(start.elapsed().as_millis() as u64),
+                    shows: None,
+                };
+                Ok((
+                    status.success(),
+                    cases
+                        .iter()
+                        .map(|c| (c.name.clone(), trial.clone()))
+                        .collect(),
+                ))
+            }
+        }
+    }
+}
+
+pub(super) fn command(case: &Case) -> String {
+    Suite::of(case)
+        .args([case.name.as_str()].into(), false)
+        .join(" ")
+}
+
+#[derive(Clone, Deserialize)]
+struct Trial {
+    status: String,
+    reason: Option<String>,
+    duration_ms: Option<u64>,
+    shows: Option<Vec<String>>,
+}
+
+fn conformance_trials(
+    backend: &str,
+    report: &Value,
+    cases: &[&Case],
+) -> anyhow::Result<BTreeMap<String, Trial>> {
+    let arch = match report["arch"].as_str().context("missing architecture")? {
+        "aarch64" => "arm64",
+        arch => arch,
+    };
+    let id = format!(
+        "{}-{arch}",
+        report["accelerator"].as_str().unwrap_or(backend)
+    );
+    ensure!(
+        report["backend"] == backend && cases.iter().all(|case| case.target == id),
+        "unexpected conformance target {id}"
+    );
+    let mut trials = BTreeMap::new();
+    for row in report["results"].as_array().context("missing results")? {
+        let name = row["name"].as_str().context("missing test name")?;
+        ensure!(
+            cases.iter().any(|case| case.name == name
+                && row["kind"] == case.kind
+                && row["refuses"] == serde_json::json!(case.refuses)),
+            "unexpected conformance case {name}"
+        );
+        let trial: Trial = serde_json::from_value(row.clone())?;
+        ensure!(
+            trial.shows.is_some()
+                && matches!(trial.status.as_str(), "passed" | "failed" | "skipped"),
+            "incomplete result for {name}"
+        );
+        ensure!(
+            trials.insert(name.to_owned(), trial).is_none(),
+            "duplicate case {name}"
+        );
+    }
+    Ok(trials)
+}
+
+fn nextest_trials(suite: Suite<'_>, output: &[u8]) -> anyhow::Result<BTreeMap<String, Trial>> {
+    let prefix = match suite {
+        Suite::E2e(binary, _) => format!("roost-e2e::{binary}$"),
+        Suite::Package(package, _) => format!("{package}::"),
+        _ => unreachable!(),
+    };
+    let mut trials = BTreeMap::new();
+    for line in output
+        .split(|b| *b == b'\n')
+        .filter(|l| l.starts_with(b"{"))
+    {
+        let row: Value = serde_json::from_slice(line)?;
+        if row["type"] != "test" || row["event"] == "started" {
+            continue;
+        }
+        let full_name = row["name"].as_str().context("missing test name")?;
+        ensure!(
+            full_name.starts_with(&prefix),
+            "unexpected test {full_name}"
+        );
+        let (_, name) = full_name
+            .split_once('$')
+            .context("expected nextest binary$test name")?;
+        let status = match row["event"].as_str() {
+            Some("ok") => "passed",
+            Some("failed") => "failed",
+            Some("ignored") => "skipped",
+            _ => anyhow::bail!("unexpected nextest event for {name}"),
+        };
+        // Guest and daemon logs can contain credentials. Leave those in nextest's local diagnostics.
+        let reason = match status {
+            "failed" => Some("nextest failed, rerun the exact command for diagnostics".into()),
+            "skipped" => Some("ignored by nextest".into()),
+            _ => None,
+        };
+        let trial = Trial {
+            status: status.into(),
+            reason,
+            duration_ms: row["exec_time"]
+                .as_f64()
+                .map(Duration::try_from_secs_f64)
+                .transpose()?
+                .map(|d| d.as_millis() as u64),
+            shows: None,
+        };
+        ensure!(
+            trials.insert(name.to_owned(), trial).is_none(),
+            "ambiguous test name {name}"
+        );
+    }
+    Ok(trials)
+}
+
+fn runnable(case: &Case, os: &str, arch: &str) -> bool {
+    // The physical suite checks both remote nodes, which may differ from its own host.
+    if case.suite == "physical" {
+        return case.condition == "physical" && case.target == "kvm-x86_64>kvm-x86_64";
+    }
+    if case.kind == "nix" && arch != "x86_64" {
+        return false;
+    }
+    let apple = case.kind == "proxy" || case.suite == "macos";
+    let platform = if apple {
+        os == "macos" && arch == "aarch64"
+    } else {
+        os == "linux"
+    };
+    platform
+        && case.target.split('>').all(|target| match target {
+            // The fake conformance bench and the portable ARM fixture force their guest architecture.
+            "fake-x86_64" => !apple && (case.kind != "e2e" || arch == "x86_64"),
+            "fake-arm64" => !apple || case.target.contains('>'),
+            "any" => true,
+            "vz-arm64" | "hvf-arm64" => apple,
+            "kvm-x86_64" | "tcg-x86_64" => !apple && arch == "x86_64",
+            "kvm-arm64" => !apple && arch == "aarch64",
+            _ => false,
+        })
+}
+
+pub(super) fn mode(case: &Case) -> &'static str {
+    match case.kind.as_str() {
+        "e2e" if case.suite == "physical" => "physical",
+        "e2e" if case.condition == "direct-qemu" => "direct-qemu",
+        "contract" => "contract",
+        "refusal" | "scenario"
+            if case.suite != "fake" && case.shows.is_empty() && !case.refuses.is_empty() =>
+        {
+            "refusal"
+        }
+        "nix" if case.target.starts_with("tcg-") => "emulation",
+        _ if case.condition == "host-only" => "host",
+        "nix" => "virtual",
+        _ if case.target == "any" => "host",
+        _ if case.target.split('>').all(|t| t.starts_with("fake-")) => "simulation",
+        _ if case.target.split('>').any(|t| t.starts_with("fake-")) => "mixed",
+        _ => "guest",
+    }
+}
+
+pub(super) fn validate(row: &Outcome) -> anyhow::Result<()> {
+    let case = &row.case;
+    ensure!(
+        row.mode == mode(case),
+        "inconsistent execution mode for {}",
+        case.name
+    );
+    ensure!(
+        matches!(
+            row.status.as_str(),
+            "passed" | "failed" | "skipped" | "not-run" | "conditional" | "built"
+        ),
+        "unknown result status {}",
+        row.status
+    );
+    if matches!(row.status.as_str(), "passed" | "built" | "conditional") {
+        ensure!(
+            runnable(case, &row.host_os, &row.host_arch),
+            "incompatible host for {}",
+            case.target
+        );
+        ensure!(
+            (row.status == "built") == (case.kind == "nix"),
+            "a Nix build cannot prove an uncached test run"
+        );
+        ensure!(
+            (row.status == "conditional") == (case.condition == "conditional"),
+            "unconfirmed conditional behavior"
+        );
+        ensure!(
+            !case.shows.is_empty() || !case.refuses.is_empty(),
+            "missing claims for {}",
+            case.name
+        );
+    }
+    Ok(())
+}
+
+fn outcome(case: &Case, trial: Option<&Trial>, revision: &str, started_at: u64) -> Outcome {
+    let mut result = Outcome {
+        case: case.clone(),
+        mode: mode(case).into(),
+        revision: revision.into(),
+        prebuilt: case.kind == "proxy"
+            || case.condition == "wasmi-image-worker"
+            || Suite::of(case).prebuilt(),
+        host_os: OS.into(),
+        host_arch: ARCH.into(),
+        started_at,
+        status: "not-run".into(),
+        reason: Some("no result from the test runner".into()),
+        duration_ms: 0,
+    };
+    if let Some(trial) = trial {
+        result.status.clone_from(&trial.status);
+        result.reason.clone_from(&trial.reason);
+        result.duration_ms = trial.duration_ms.unwrap_or_default();
+        if let Some(shown) = &trial.shows {
+            result.case.shows.retain(|k| shown.contains(k));
+            result.mode = mode(&result.case).into();
+            if result.status == "passed"
+                && result.case.shows.is_empty()
+                && result.case.refuses.is_empty()
+            {
+                result.status = "skipped".into();
+                result.reason = Some("host did not offer the requested capability".into());
+            }
+        }
+        if case.condition == "conditional" && result.status == "passed" {
+            result.status = "conditional".into();
+            result.reason = Some("test passed, exercised branch unknown".into());
+        }
+    }
+    result
+}
+
+fn revision(root: &Path) -> anyhow::Result<String> {
+    let git = |args: &[&str]| -> anyhow::Result<String> {
+        let output = Command::new("git").args(args).current_dir(root).output()?;
+        ensure!(output.status.success(), "git {args:?} failed");
+        Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+    };
+    let mut head = git(&["rev-parse", "HEAD"])?;
+    if !git(&["status", "--porcelain"])?.is_empty() {
+        head.push_str("-dirty");
+    }
+    Ok(head)
+}
+
+fn fixture_input(case: &Case) -> Option<&str> {
+    let suite = Suite::of(case).needs_build()?;
+    match case.condition.as_str() {
+        "xorriso" => Some("+xorriso"),
+        "roost-bundle" => Some("+roost-bundle"),
+        _ if case.target == "any" || case.target.split('>').all(|t| t.starts_with("fake-")) => None,
+        _ => Some(suite),
+    }
+}
+
+fn prepare(root: &Path, suites: BTreeSet<&str>) -> anyhow::Result<Option<tempfile::TempDir>> {
+    let target = root.join("target");
+    fs::create_dir_all(&target)?;
+    let products = tempfile::Builder::new()
+        .prefix("e2e-bin.")
+        .tempdir_in(target)?;
+    let status = Command::new("just")
+        .current_dir(root)
+        .arg("e2e-prepare")
+        .arg(products.path())
+        .args(suites)
+        .stderr(Stdio::inherit())
+        .output()?
+        .status;
+    ensure!(status.success(), "E2E preparation failed: {status}");
+    Ok(Some(products))
+}
+
+pub(super) fn execute(
+    root: &Path,
+    selection: &super::Selection<'_>,
+    report: &Path,
+) -> anyhow::Result<(Vec<Outcome>, bool)> {
+    ensure!(!selection.tests.is_empty(), "no matching tests");
+    let revision = revision(root).unwrap_or_else(|_| "unknown".into());
+    // Discover an unusable destination before booting the first guest.
+    ensure!(!report.is_dir(), "expected a report file");
+    let parent = report
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(parent)?;
+    let output = tempfile::NamedTempFile::new_in(parent)?;
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    let mut results = Vec::new();
+    let mut failed = false;
+    for test in &selection.tests {
+        let case = test.case;
+        if runnable(case, OS, ARCH) {
+            groups.entry(Suite::of(case)).or_default().push(case);
+        } else {
+            let start = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+            let mut row = outcome(case, None, &revision, start);
+            row.status = "skipped".into();
+            row.reason = Some(format!("{} cannot run on {OS}/{ARCH}", case.target));
+            results.push(row);
+            failed = true;
+        }
+    }
+    let products = if groups.keys().any(|s| s.needs_build().is_some()) {
+        let inputs = groups
+            .values()
+            .flatten()
+            .filter_map(|c| fixture_input(c))
+            .collect();
+        prepare(root, inputs)
+    } else {
+        Ok(None)
+    };
+    for (suite, cases) in groups {
+        let start = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        let run = suite.collect(root, &cases, &products);
+        let (success, trials, error) = match run {
+            Ok((ok, rows)) => (ok, rows, None),
+            Err(e) => (false, BTreeMap::new(), Some(format!("{e:#}"))),
+        };
+        failed |= !success;
+        for case in cases {
+            let mut row = outcome(case, trials.get(&case.name), &revision, start);
+            validate(&row)?;
+            if error.is_some() {
+                row.reason.clone_from(&error);
+            }
+            if matches!(row.status.as_str(), "not-run" | "failed") {
+                failed = true;
+                eprintln!(
+                    "{} {}: {}",
+                    case.target,
+                    case.name,
+                    row.reason.as_deref().unwrap_or("failed")
+                );
+                eprintln!("rerun: {}", command(case));
+            }
+            results.push(row);
+        }
+    }
+    // A case may prove a different feature than the one that selected it.
+    let mut saved = Report { results };
+    serde_json::to_writer_pretty(&output, &saved)?;
+    output.persist(report)?;
+    for row in &mut saved.results {
+        selection.narrow(row);
+    }
+    failed |= saved.results.iter().all(|row| row.status == "skipped");
+    Ok((saved.results, failed))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::features::Selection;
+
+    fn snapshot(target: &str) -> Case {
+        Case {
+            target: target.into(),
+            kind: "e2e".into(),
+            suite: "macos".into(),
+            name: "disk::rollback".into(),
+            variant: String::new(),
+            shows: vec!["snapshot.rollback".into()],
+            refuses: vec![],
+            condition: String::new(),
+        }
+    }
+
+    #[test]
+    fn batch_by_suite_and_build_variant() {
+        let mut case = snapshot("vz-arm64");
+        assert_eq!(command(&case), "just e2e macos -- --exact disk::rollback");
+        let before = case.clone();
+        case.variant = "wasmi-image-worker".into();
+        let suite = Suite::of(&case);
+        assert_ne!(Suite::of(&before), suite);
+        let names = ["disk::rollback", "disk::create", "disk::rollback"].into();
+        assert_eq!(
+            suite.args(names, true).join(" "),
+            "just e2e macos --features wasmi-image-worker --message-format libtest-json-plus -- --exact disk::create disk::rollback"
+        );
+        assert_eq!(
+            Suite::Conformance("fake").args(["a", "b"].into(), true),
+            ["just", "conformance", "fake", "--case", "a", "--case", "b"]
+        );
+    }
+
+    #[test]
+    fn distinguish_simulations_and_check_every_endpoint() {
+        let mut case = snapshot("vz-arm64>hvf-arm64");
+        assert!(runnable(&case, "macos", "aarch64"));
+        assert!(!runnable(&case, "linux", "aarch64"));
+        assert!(!runnable(&case, "macos", "x86_64"));
+        case.target = "vz-arm64>kvm-arm64".into();
+        assert!(!runnable(&case, "macos", "aarch64"));
+        case.suite = "disk".into();
+        case.target = "fake-x86_64>fake-arm64".into();
+        assert!(runnable(&case, "linux", "x86_64"));
+        assert!(!runnable(&case, "linux", "aarch64"));
+        assert_eq!(mode(&case), "simulation");
+        case.target = "fake-arm64>fake-arm64".into();
+        assert!(runnable(&case, "linux", "x86_64"));
+        case.target = "kvm-arm64".into();
+        assert!(!runnable(&case, "linux", "x86_64"));
+        assert!(runnable(&case, "linux", "aarch64"));
+        case.target = "unknown".into();
+        assert!(!runnable(&case, "linux", "aarch64"));
+        case.suite = "physical".into();
+        case.target = "kvm-x86_64>kvm-x86_64".into();
+        assert!(!runnable(&case, "linux", "x86_64"));
+        case.condition = "physical".into();
+        assert!(runnable(&case, "macos", "aarch64"));
+        assert_eq!(mode(&case), "physical");
+    }
+
+    #[test]
+    fn distinguish_refusals_and_prebuilt_helpers() {
+        let mut case = snapshot("kvm-x86_64");
+        case.kind = "scenario".into();
+        case.suite = "qemu".into();
+        case.refuses = std::mem::take(&mut case.shows);
+        assert_eq!(mode(&case), "refusal");
+        case.kind = "proxy".into();
+        case.suite = "roost-vmm-proxy".into();
+        assert!(outcome(&case, None, "test", 0).prebuilt);
+    }
+
+    #[test]
+    fn refuse_impossible_evidence() {
+        let mut case = snapshot("tcg-x86_64>tcg-x86_64");
+        case.kind = "nix".into();
+        case.suite = "moving".into();
+        assert!(!runnable(&case, "linux", "aarch64"));
+        let mut row = outcome(&case, None, "test", 0);
+        row.host_os = "linux".into();
+        row.host_arch = "x86_64".into();
+        row.status = "built".into();
+        assert_eq!(row.mode, "emulation");
+        assert!(validate(&row).is_ok());
+        row.status = "passed".into();
+        assert!(validate(&row).is_err());
+        row.mode = "physical".into();
+        assert!(validate(&row).is_err());
+    }
+
+    #[test]
+    fn an_unsupported_target_is_reported_even_when_the_command_fails() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let report = directory.path().join("reports/outcomes.json");
+        let case = snapshot("unknown");
+        let selection = Selection {
+            tests: vec![(&case).into()],
+            ..Default::default()
+        };
+        let (results, failed) = execute(directory.path(), &selection, &report)?;
+        assert!(failed);
+        let rows = load(&report)?;
+        assert_eq!(results[0].case, rows[0].case);
+        assert_eq!(rows[0].status, "skipped");
+        assert_eq!(rows[0].duration_ms, 0);
+        assert!(rows[0].reason.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn nextest_needs_a_terminal_event_for_the_exact_case() -> anyhow::Result<()> {
+        let events = br#"{"type":"suite","event":"started","test_count":4}
+{"type":"test","event":"started","name":"roost-e2e::macos$disk::rollback"}
+{"type":"test","event":"ok","name":"roost-e2e::macos$disk::rollback_all","exec_time":0.125}
+{"type":"test","event":"ignored","name":"roost-e2e::macos$other"}
+{"type":"test","event":"failed","name":"roost-e2e::macos$fail","stdout":"sensitive logs"}
+{"type":"suite","event":"failed","passed":1}"#;
+        let mut case = snapshot("vz-arm64");
+        let trials = nextest_trials(Suite::of(&case), events)?;
+        assert_eq!(
+            outcome(&case, trials.get(&case.name), "test", 0).status,
+            "not-run"
+        );
+        assert_eq!(trials["other"].status, "skipped");
+        assert_eq!(trials["fail"].status, "failed");
+        assert!(
+            !trials["fail"]
+                .reason
+                .as_deref()
+                .is_some_and(|s| s.contains("sensitive"))
+        );
+        case.name.push_str("_all");
+        let passed = outcome(&case, trials.get(&case.name), "test", 0);
+        assert_eq!(passed.status, "passed");
+        assert_eq!(passed.duration_ms, 125);
+        case.condition = "conditional".into();
+        assert_eq!(
+            outcome(&case, trials.get(&case.name), "test", 0).status,
+            "conditional"
+        );
+        assert!(nextest_trials(Suite::E2e("disk", ""), events).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_negative_case_can_pass_without_any_positive_claims() -> anyhow::Result<()> {
+        let case = Case {
+            kind: "negative".into(),
+            suite: "fake".into(),
+            target: "fake-x86_64".into(),
+            name: "without::lifecycle.pause".into(),
+            refuses: vec!["lifecycle.pause".into()],
+            ..Case::default()
+        };
+        let mut report = json!({
+            "backend":"fake", "accelerator":null, "arch":"x86_64",
+            "results":[{"kind":"negative", "name":case.name, "status":"passed",
+                        "shows":[], "refuses":case.refuses}]
+        });
+        let trials = conformance_trials("fake", &report, &[&case])?;
+        let row = outcome(&case, trials.get(&case.name), "test", 42);
+        assert_eq!(row.mode, "simulation");
+        assert_eq!(row.status, "passed");
+        assert!(row.case.shows.is_empty());
+        report["results"][0]["refuses"] = json!([]);
+        assert!(conformance_trials("fake", &report, &[&case]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn conformance_report_narrows_evidence_to_the_runtime_offer() -> anyhow::Result<()> {
+        let case = Case {
+            kind: "scenario".into(),
+            suite: "qemu".into(),
+            name: "hardware_is_as_declared".into(),
+            shows: vec!["abi.mac".into(), "abi.smbios".into()],
+            ..snapshot("kvm-x86_64")
+        };
+        let mut report = json!({
+            "backend": "qemu", "accelerator": "kvm", "arch": "x86_64",
+            "results": [{"kind":"scenario", "name":case.name, "shows":["abi.mac"], "refuses":[],
+                         "status":"passed", "duration_ms":17}]
+        });
+        let trials = conformance_trials("qemu", &report, &[&case])?;
+        let row = outcome(&case, trials.get(&case.name), "test", 42);
+        assert_eq!(row.case.shows, ["abi.mac"]);
+        let file = tempfile::NamedTempFile::new()?;
+        serde_json::to_writer(&file, &Report { results: vec![row] })?;
+        assert_eq!(load(file.path())?[0].duration_ms, 17);
+        report["results"][0]["shows"] = json!([]);
+        let trials = conformance_trials("qemu", &report, &[&case])?;
+        assert_eq!(
+            outcome(&case, trials.get(&case.name), "test", 0).status,
+            "skipped"
+        );
+        report["results"][0]["shows"] = Value::Null;
+        assert!(conformance_trials("qemu", &report, &[&case]).is_err());
+        report["results"][0]["shows"] = json!(["abi.mac"]);
+        report["arch"] = json!("aarch64");
+        assert!(conformance_trials("qemu", &report, &[&case]).is_err());
+        Ok(())
+    }
+}
