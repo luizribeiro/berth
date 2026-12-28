@@ -11,8 +11,8 @@ use anyhow::Context as _;
 use clap::ValueEnum;
 use roost_caps::{BackendId, CapKey};
 use roost_spec::{
-    CloudInitSpec, CpuModel, DiskSource, DiskSpec, ImageRef, NicSpec, PlacementTarget, PortForward,
-    RunStrategy, VmSpec,
+    CloudInitSpec, CpuModel, DiskSource, DiskSpec, ImageRef, MAX_CLOUD_INIT_TEXT, NicSpec,
+    PlacementTarget, PortForward, RunStrategy, VmSpec,
 };
 use roost_types::{AgentInstall, GiB, MiB, Name, NetworkName, OnExpire, Reach};
 
@@ -22,19 +22,10 @@ use crate::{
     parse::{self, Label},
 };
 
-/// The server refuses more user data than this.
-const MAX_USER_DATA: u64 = 64 << 10;
-
 #[derive(Debug, Default, clap::Args)]
 pub struct SpecOptions {
-    /// How many virtual CPUs the VM gets.
-    #[arg(long)]
-    pub cpus: Option<u16>,
     #[command(flatten)]
-    cpu: CpuOptions,
-    /// For example 512M or 2G.
-    #[arg(long, value_parser = parse::memory)]
-    pub memory: Option<MiB>,
+    compute: ComputeOptions,
     /// The size of the root disk, as 20G. Without one it is as large as its image, which often has
     /// little room left. Or another disk, as NAME=20G for a blank one, or NAME=volume:VOLUME, or
     /// NAME=image:IMAGE.
@@ -123,7 +114,10 @@ impl BootOption {
 }
 
 #[derive(Debug, Default, clap::Args)]
-pub struct CpuOptions {
+pub struct ComputeOptions {
+    /// How many virtual CPUs the VM gets.
+    #[arg(long)]
+    pub cpus: Option<u16>,
     /// What the guest sees as its CPU. `host`, the CPU of the node, is the fastest and safest choice.
     /// A model such as EPYC-v4 hides what it lacks, and runs only on nodes that have all of it.
     #[arg(long, value_name = "TYPE")]
@@ -144,9 +138,12 @@ pub struct CpuOptions {
     /// gets twice as much as one with 100, which a VM has if nobody says it.
     #[arg(long, value_name = "WEIGHT")]
     pub cpu_weight: Option<u16>,
+    /// For example 512M or 2G.
+    #[arg(long, value_parser = parse::memory)]
+    pub memory: Option<MiB>,
 }
 
-impl CpuOptions {
+impl ComputeOptions {
     pub fn nested(&self) -> Option<bool> {
         self.nested.map(|switch| switch == Switch::On)
     }
@@ -302,11 +299,11 @@ impl SpecOptions {
         let from_file = self.file.read::<VmSpec>()?;
         let plain = from_file.is_none();
         let mut spec = from_file.unwrap_or_default();
-        spec.cpu.vcpus = self.cpus.or(spec.cpu.vcpus);
-        spec.cpu.nested = self.cpu.nested().or(spec.cpu.nested);
-        spec.cpu.weight = self.cpu.cpu_weight.or(spec.cpu.weight);
-        spec.cpu.model = self.cpu.cpu_type.or(spec.cpu.model);
-        spec.memory.mib = self.memory.or(spec.memory.mib);
+        spec.cpu.vcpus = self.compute.cpus.or(spec.cpu.vcpus);
+        spec.cpu.nested = self.compute.nested().or(spec.cpu.nested);
+        spec.cpu.weight = self.compute.cpu_weight.or(spec.cpu.weight);
+        spec.cpu.model = self.compute.cpu_type.or(spec.cpu.model);
+        spec.memory.mib = self.compute.memory.or(spec.memory.mib);
         spec.run_strategy = self.run_strategy.map(Into::into).or(spec.run_strategy);
         let autostart = self.autostart.map(|switch| switch == Switch::On);
         spec.autostart.enabled = autostart.or(spec.autostart.enabled);
@@ -444,7 +441,7 @@ fn cloud_init(
         cloud_init.ssh_authorized_keys.extend(keys);
     }
     if let Some(path) = user_data {
-        cloud_init.user_data = Some(parse::read(&path, MAX_USER_DATA)?);
+        cloud_init.user_data = Some(parse::read(&path, MAX_CLOUD_INIT_TEXT as u64)?);
     }
     Ok(())
 }
@@ -457,7 +454,7 @@ pub fn public_keys(path: &str) -> anyhow::Result<Vec<String>> {
             "--ssh-key takes the file of a public key, such as {path}.pub; {path} was not read"
         )));
     }
-    let text = parse::read(Path::new(path), MAX_USER_DATA)?;
+    let text = parse::read(Path::new(path), MAX_CLOUD_INIT_TEXT as u64)?;
     if text.contains("PRIVATE KEY") {
         return Err(usage(format!("{path} holds a private key")));
     }

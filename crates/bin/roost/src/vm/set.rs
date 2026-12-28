@@ -5,14 +5,14 @@ use roost_api::{AgentState, MAX_JSON_BODY, PatchVm, ProblemCode, Vm, ops};
 use roost_caps::CapKey;
 use roost_client::ClientError;
 use roost_spec::{DiskSource, PlacementRequire, VmPhase, VmSpec};
-use roost_types::{AgentInstall, MiB, Name, OnExpire, Reach, SettingOrigin, VmRef};
+use roost_types::{AgentInstall, Name, OnExpire, Reach, SettingOrigin, VmRef};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::{
     Which,
     parts::PartOptions,
-    spec::{BootOption, CpuOptions, EndOptions, RunStrategyOption, Switch},
+    spec::{BootOption, ComputeOptions, EndOptions, RunStrategyOption, Switch},
 };
 use crate::{
     app::App,
@@ -25,14 +25,8 @@ use crate::{
 pub struct Set {
     #[command(flatten)]
     which: Which,
-    /// How many virtual CPUs the VM gets.
-    #[arg(long)]
-    cpus: Option<u16>,
     #[command(flatten)]
-    cpu: CpuOptions,
-    /// For example 512M or 2G.
-    #[arg(long, value_parser = parse::memory)]
-    memory: Option<MiB>,
+    compute: ComputeOptions,
     #[command(flatten)]
     parts: PartOptions,
     #[command(flatten)]
@@ -80,19 +74,19 @@ impl Set {
         let spec = patch
             .as_object_mut()
             .ok_or_else(|| usage("the file must hold a JSON object"))?;
-        if let Some(cpus) = self.cpus {
+        if let Some(cpus) = self.compute.cpus {
             field(spec, &["cpu", "vcpus"], cpus.into())?;
         }
-        if let Some(model) = &self.cpu.cpu_type {
+        if let Some(model) = &self.compute.cpu_type {
             field(spec, &["cpu", "model"], serde_json::to_value(model)?)?;
         }
-        if let Some(nested) = self.cpu.nested() {
+        if let Some(nested) = self.compute.nested() {
             field(spec, &["cpu", "nested"], nested.into())?;
         }
-        if let Some(weight) = self.cpu.cpu_weight {
+        if let Some(weight) = self.compute.cpu_weight {
             field(spec, &["cpu", "weight"], weight.into())?;
         }
-        if let Some(memory) = self.memory {
+        if let Some(memory) = self.compute.memory {
             field(spec, &["memory", "mib"], memory.0.into())?;
         }
         if let Some(strategy) = self.run_strategy {

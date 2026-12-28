@@ -32,7 +32,9 @@ pub use resolved::{
     mint_copy, mint_with_cards,
 };
 pub use roost_auth::DelegateSpec;
-pub use validate::{FieldError, Issues, MAX_TTL_SECONDS, code, spec_hash, validate};
+pub use validate::{
+    FieldError, Issues, MAX_CLOUD_INIT_TEXT, MAX_TTL_SECONDS, code, spec_hash, validate,
+};
 use validate::{MIN_MEMORY, canonical_json};
 pub use vm::{
     AgentSpec, AutostartSpec, CloudInitSpec, CpuSpec, DiskSource, DiskSpec, FirmwareKind,
