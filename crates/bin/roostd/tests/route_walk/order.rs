@@ -496,3 +496,68 @@ async fn a_vm_from_a_backup_needs_what_a_copy_does_and_can_name_nothing_else() {
         assert_eq!(decided().await, before, "{wrong}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_needs_the_power_then_the_node_and_what_the_vm_takes_there() {
+    let same = [
+        "0 vm.power VM",
+        "1 vm.create /projects/lab",
+        "2 node.target /nodes/attic",
+        // The volume goes along, and is in this pool.
+        "3 storage.use /storage/default",
+        "4 storage.use /storage/fast",
+        "5 network.use /projects/lab",
+        "6 network.expose /projects/lab",
+        "7 vm.nest /projects/lab",
+    ];
+    let other = [
+        "0 vm.power VM",
+        "1 vm.create /projects/lab",
+        "2 node.target /nodes/attic",
+        "3 vm.credentials VM",
+        "4 storage.use /storage/default",
+        "5 storage.use /storage/fast",
+        "6 network.use /projects/lab",
+        "7 network.expose /projects/lab",
+        "8 vm.nest /projects/lab",
+    ];
+    for (how, expected) in [
+        (json!({ "dryRun": true }), &same[..]),
+        (json!({}), &same),
+        (
+            json!({ "dryRun": true, "switchBackend": { "to": "vz" } }),
+            &other,
+        ),
+    ] {
+        let world = World::new().await;
+        new_pool(&world, "fast").await;
+        new_volume(&world, "data").await;
+        let spec = json!({
+            "cpu": { "nested": true },
+            "disks": {
+                "a": { "source": "blank", "size": 1, "storage": "fast" },
+                "b": { "source": { "volume": "data" } },
+            },
+            "nics": { "lan": { "reach": "all" } },
+        });
+        let web = web(&world, json!({ "spec": spec })).await;
+        let path = format!("/vms/{}", web.metadata.id);
+        let mut body = how;
+        body["to"] = json!(world.attic);
+        let ask = || request("POST", &format!("/v1{path}/move"), &body);
+        give(&world, "vm.configure", &path);
+        let (needed, _) = all_missing(&world, ops::VM_MOVE.spec, ask).await;
+        assert_eq!(needed, on(&path, expected), "{body}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_gives_a_move_up_needs_only_the_power() {
+    let world = World::new().await;
+    let path = web_in(&world, &["default"]).await;
+    let body = json!({ "to": world.attic, "cancel": true });
+    let ask = || request("POST", &format!("/v1{path}/move"), &body);
+    give(&world, "vm.configure", &path);
+    let (needed, _) = all_missing(&world, ops::VM_MOVE.spec, ask).await;
+    assert_eq!(needed, on(&path, &["0 vm.power VM"]));
+}
