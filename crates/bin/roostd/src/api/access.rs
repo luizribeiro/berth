@@ -11,13 +11,12 @@ use roost_api::{
     AclEntry, Applied, AuditQuery, AuditRecord, BoundVm, Collection, DeleteQuery, Device,
     DeviceStatus, EffectiveAccess, EffectiveQuery, FleetSettingsObject, Grant, GrantStatus, Group,
     KeyPath, Kind, List, ListQuery, Metadata, NamePath, NoBody, NoPath, NoQuery, NoStatus, Problem,
-    ProblemCode, Project, PutKey, PutQuery, PutRequest, Resource, RevokeQuery, RevokedKey, Role,
+    ProblemCode, Project, PutQuery, PutRequest, Resource, RevokeQuery, RevokedKey, Role,
     RoleStatus, Token, TokenStatus, User, Validate, ops,
 };
 use roost_auth::{
-    AclSpec, BuiltinRole, Creator, Denied, DenyCode, DeviceSpec, FleetSettings, GrantResolved,
-    GrantSpec, GroupSpec, ObjectRef, PolicyKind, PolicySpec, Privilege, ProjectSpec, RoleSpec,
-    ScopePath, Signed, Subject, Target, TargetKind, TokenSpec, UserSpec, effective_of,
+    BuiltinRole, Creator, Denied, DenyCode, FleetSettings, GrantResolved, ObjectRef, PolicyKind,
+    PolicySpec, Privilege, ScopePath, Signed, Subject, Target, TargetKind, effective_of,
 };
 use roost_fleet_core::KeyBinding;
 use roost_service::NamedPolicy;
@@ -69,9 +68,9 @@ fn resource<S, T>(kind: Kind, object: &NamedPolicy, spec: S, status: T) -> Resou
 }
 
 macro_rules! declared {
-    ($($resource:ident: $variant:ident($spec:ident) as $kind:ident, |$object:ident, $read:ident| $status:expr;)*) => {
+    ($($resource:ident: $variant:ident, |$object:ident, $read:ident| $status:expr;)*) => {
         $(impl Declared for $resource {
-            type Body = declared!(@body $variant $spec);
+            type Body = <$resource as Collection>::Body;
 
             const KIND: PolicyKind = PolicyKind::$variant;
 
@@ -84,13 +83,28 @@ macro_rules! declared {
                     return None;
                 };
                 let status = $status;
-                Some(resource(Kind::$kind, &$object, $read, status))
+                Some(resource(Kind::$resource, &$object, $read, status))
             }
         })*
+
+        fn add_collections(routes: &mut Routes) {
+            $(
+                routes.add(&$resource::LIST, list::<$resource>);
+                routes.add(&$resource::GET, get::<$resource>);
+                routes.add(&$resource::PUT, put::<$resource>);
+                routes.add(&$resource::DELETE, delete::<$resource>);
+            )*
+        }
+
+        pub(super) fn policy_kind(kind: Kind) -> Option<PolicyKind> {
+            match kind {
+                $(Kind::$resource => Some($resource::KIND),)*
+                Kind::Grant => Some(Grant::KIND),
+                Kind::FleetSettings => Some(FleetSettingsObject::KIND),
+                _ => None,
+            }
+        }
     };
-    (@body Token $spec:ident) => { PutKey<$spec> };
-    (@body Device $spec:ident) => { PutKey<$spec> };
-    (@body $variant:ident $spec:ident) => { PutRequest<$spec> };
     (@read Token $body:ident) => {
         ($body.labels, PolicySpec::Token($body.spec), $body.binding)
     };
@@ -103,22 +117,38 @@ macro_rules! declared {
 }
 
 declared! {
-    Project: Project(ProjectSpec) as Project, |object, spec| NoStatus {};
-    User: User(UserSpec) as User, |object, spec| NoStatus {};
-    Group: Group(GroupSpec) as Group, |object, spec| NoStatus {};
-    Role: Role(RoleSpec) as Role, |object, spec| RoleStatus {
+    Project: Project, |object, spec| NoStatus {};
+    User: User, |object, spec| NoStatus {};
+    Group: Group, |object, spec| NoStatus {};
+    Role: Role, |object, spec| RoleStatus {
         builtin: BuiltinRole::named(&object.name).is_some(),
     };
-    AclEntry: Acl(AclSpec) as AclEntry, |object, spec| NoStatus {};
-    Token: Token(TokenSpec) as Token, |object, spec| TokenStatus {
+    AclEntry: Acl, |object, spec| NoStatus {};
+    Token: Token, |object, spec| TokenStatus {
         id: spec.id(),
         revoked: object.entry.revoked,
     };
-    Device: Device(DeviceSpec) as Device, |object, spec| DeviceStatus {
+    Device: Device, |object, spec| DeviceStatus {
         id: spec.id(),
         revoked: object.entry.revoked,
     };
-    FleetSettingsObject: Settings(FleetSettings) as FleetSettings, |object, spec| NoStatus {};
+}
+
+impl Declared for FleetSettingsObject {
+    type Body = PutRequest<FleetSettings>;
+
+    const KIND: PolicyKind = PolicyKind::Settings;
+
+    fn read(body: Self::Body) -> (Labels, PolicySpec, Option<Signed<KeyBinding>>) {
+        (body.labels, PolicySpec::Settings(body.spec), None)
+    }
+
+    fn show(object: NamedPolicy) -> Option<Self> {
+        let PolicySpec::Settings(spec) = object.entry.spec.clone() else {
+            return None;
+        };
+        Some(resource(Kind::FleetSettings, &object, spec, NoStatus {}))
+    }
 }
 
 /// Like the subject of an ACL entry, in one word.
@@ -132,7 +162,7 @@ fn author(creator: &Creator) -> String {
 }
 
 impl Declared for Grant {
-    type Body = PutRequest<GrantSpec>;
+    type Body = <Grant as Collection>::Body;
 
     const KIND: PolicyKind = PolicyKind::Grant;
 
@@ -176,19 +206,8 @@ impl Declared for Grant {
     }
 }
 
-macro_rules! add {
-    ($routes:ident: $($resource:ident),*) => {
-        $(
-            $routes.add(&$resource::LIST, list::<$resource>);
-            $routes.add(&$resource::GET, get::<$resource>);
-            $routes.add(&$resource::PUT, put::<$resource>);
-            $routes.add(&$resource::DELETE, delete::<$resource>);
-        )*
-    };
-}
-
 pub fn add(routes: &mut Routes) {
-    add!(routes: Project, User, Group, Role, AclEntry, Token, Device);
+    add_collections(routes);
     routes.add(&ops::FLEET_SETTINGS_GET, fleet_settings);
     routes.add(&ops::FLEET_SETTINGS_PUT, put_fleet_settings);
     routes.add(&ops::GRANT_LIST, grants);

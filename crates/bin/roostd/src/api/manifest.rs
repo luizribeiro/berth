@@ -16,7 +16,7 @@ use roost_api::{
     OpSpec, PlanRequest, PoolPath, PowerQuery, Problem, ProblemCode, PutQuery, PutRequest,
     RestartPolicy, Validate, VmPath, VolumePath, ops,
 };
-use roost_auth::{CONVERGER, NodeRef, PolicyKind, Principal};
+use roost_auth::{CONVERGER, NodeRef, Principal};
 use roost_privd_proto::HostMode;
 use roost_service::Deps;
 use roost_spec::ImageRef;
@@ -244,21 +244,6 @@ impl ManifestFile {
             }
         }
     }
-}
-
-const fn policy_kind(kind: Kind) -> Option<PolicyKind> {
-    Some(match kind {
-        Kind::Project => PolicyKind::Project,
-        Kind::User => PolicyKind::User,
-        Kind::Group => PolicyKind::Group,
-        Kind::Role => PolicyKind::Role,
-        Kind::AclEntry => PolicyKind::Acl,
-        Kind::Token => PolicyKind::Token,
-        Kind::Device => PolicyKind::Device,
-        Kind::Grant => PolicyKind::Grant,
-        Kind::FleetSettings => PolicyKind::Settings,
-        _ => return None,
-    })
 }
 
 /// Whether the manifest lets its writer take over an object that nobody manages.
@@ -685,7 +670,7 @@ impl Call {
             Kind::Node => self.node_and_manager(&NodeRef::Name(name.clone())).await,
             // Whoever writes them compares the manager, and says who it is only for a permit.
             Kind::NodeSettings => return Ok(true),
-            kind => match policy_kind(*kind) {
+            kind => match super::access::policy_kind(*kind) {
                 Some(kind) => late.access()?.target(kind, name).await,
                 None => return Ok(false),
             },
