@@ -18,8 +18,7 @@ use roost_types::{
 use roost_vmm_proto::{Ack, BackendError, VmmCommand};
 
 use crate::{
-    Define, Effect, Errand, OwnVolume, Pause, Rendered, Saga, SagaIn, StepRecord, StepState, VmOp,
-    VmSaga,
+    Define, Effect, Errand, OwnVolume, Pause, Rendered, SagaIn, StepRecord, StepState, VmOp, VmSaga,
 };
 
 fn id(n: u8) -> VolumeId {
@@ -450,14 +449,12 @@ enum Fault {
 /// Runs the operation to its end. Faults hit the first effects, one each.
 fn run(world: &mut World, op: &VmOp, faults: &[Fault]) -> Result<(), Problem> {
     let mut faults = faults.iter().copied();
-    let mut saga = VmSaga::new(op);
+    let mut saga = VmSaga::resume(op, &[]);
     let mut input = SagaIn::Begin;
     for _ in 0..2_000 {
-        let mut effects = saga.step(world.now, input);
-        assert_eq!(effects.len(), 1, "one effect at a time");
-        let effect = effects.remove(0);
+        let effect = saga.step(world.now, input).expect("one effect at a time");
         if let Effect::Finish(result) = effect {
-            assert_eq!(saga.step(world.now, SagaIn::Tick), []);
+            assert_eq!(saga.step(world.now, SagaIn::Tick), None);
             return result;
         }
         let fault = faults.next().unwrap_or(Fault::None);
@@ -466,7 +463,7 @@ fn run(world: &mut World, op: &VmOp, faults: &[Fault]) -> Result<(), Problem> {
         input = match (fault, answer) {
             (Fault::None | Fault::Refuse, Some(answer)) => {
                 // Not for this effect.
-                assert_eq!(saga.step(world.now, SagaIn::Begin), []);
+                assert_eq!(saga.step(world.now, SagaIn::Begin), None);
                 answer
             }
             _ => {

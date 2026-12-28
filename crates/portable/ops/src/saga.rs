@@ -1,4 +1,4 @@
-use roost_api::{OpKind, Problem, ProblemCode};
+use roost_api::{Problem, ProblemCode};
 use roost_fleet_core::ImageFacts;
 use roost_privd_proto::{
     HostRefusal, HostRequest, HostResult, RefusalKind, RenderedLaunch, VolumeOp,
@@ -81,11 +81,6 @@ pub enum StepState {
     /// Comes before anything is rolled back, so the reason survives a crash.
     Failed(Problem),
     RolledBack,
-}
-
-pub trait Saga: Send {
-    fn kind(&self) -> OpKind;
-    fn step(&mut self, now: Millis, input: SagaIn) -> Vec<Effect>;
 }
 
 /// What to tell a user when the host refuses something that roostd asked for.

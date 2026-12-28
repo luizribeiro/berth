@@ -6,7 +6,7 @@ use roost_api::{
     Condition, EventAction, Kind, LockInfo, OpKind, OpState, Operation, Problem, ProblemCode, Step,
 };
 use roost_fleet_core::Capacity;
-use roost_ops::{Effect, Saga, SagaIn, StepRecord, StepState, VmOp, VmSaga};
+use roost_ops::{Effect, SagaIn, StepRecord, StepState, VmOp, VmSaga};
 use roost_privd_proto::{ActiveState, CoreRequest, HostRequest, UnitState, UnitVerb};
 use roost_service::{KeptVolume, failpoint};
 use roost_store::{Expect, NewEvent, Record, StoreError, Tx, Version, Versioned};
@@ -356,7 +356,7 @@ impl Node {
         let mut has_started = row.reached("start", &StepState::Intent);
         let mut saga = VmSaga::resume(&row.op, &row.journal);
         let now = || self.deps.clock.monotonic();
-        let mut effect = saga.step(now(), SagaIn::Begin).into_iter().next();
+        let mut effect = saga.step(now(), SagaIn::Begin);
         loop {
             let next = effect.ok_or_else(|| internal("an operation waits for nothing"))?;
             let input = match next {
@@ -458,7 +458,7 @@ impl Node {
                     return self.finish(id, started, result).await;
                 }
             };
-            effect = saga.step(now(), input).into_iter().next();
+            effect = saga.step(now(), input);
         }
     }
 

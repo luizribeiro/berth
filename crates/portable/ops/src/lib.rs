@@ -11,9 +11,9 @@ mod tests;
 mod vm;
 
 pub use roost_api::OpKind;
-pub use runner::may_have_worked;
+pub use runner::{VmSaga, may_have_worked};
 pub use saga::{
-    Effect, Errand, Rendered, Saga, SagaIn, StepRecord, StepState, host_problem, vmm_problem,
+    Effect, Errand, Rendered, SagaIn, StepRecord, StepState, host_problem, vmm_problem,
 };
 pub use stop::{QUIT_GRACE, StopLadder, StopRung};
-pub use vm::{Define, OwnVolume, Pause, SnapshotCopy, VmOp, VmSaga};
+pub use vm::{Define, OwnVolume, Pause, SnapshotCopy, VmOp};

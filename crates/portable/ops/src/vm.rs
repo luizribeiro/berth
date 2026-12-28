@@ -6,8 +6,8 @@ use roost_vmm_proto::VmmCommand;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Effect, Errand, Saga, SagaIn, StepRecord,
-    runner::{Action, OnFailure, Runner, Step},
+    Errand,
+    runner::{Action, OnFailure, Step},
     task::{Abandon, Calls, Down, Prepare, Start, Task, Up},
 };
 
@@ -271,7 +271,7 @@ impl VmOp {
         }
     }
 
-    fn steps(&self) -> Vec<Step> {
+    pub(crate) fn steps(&self) -> Vec<Step> {
         match self {
             Self::Create { vm, define, start }
             | Self::Clone {
@@ -513,46 +513,4 @@ fn remove(vm: VmId, volumes: &[OwnVolume]) -> Vec<HostRequest> {
     take_back(vm, volumes)
         .chain([CoreRequest::Forget { vm }.into()])
         .collect()
-}
-
-/// Has exactly one effect in flight until it finishes.
-#[derive(Clone, Debug)]
-pub struct VmSaga {
-    kind: OpKind,
-    runner: Runner,
-}
-
-impl VmSaga {
-    pub fn new(op: &VmOp) -> Self {
-        Self::resume(op, &[])
-    }
-
-    /// Continues, or rolls back, what the journal shows was in flight.
-    pub fn resume(op: &VmOp, journal: &[StepRecord]) -> Self {
-        Self {
-            kind: op.kind(),
-            runner: Runner::resume(op.steps(), journal),
-        }
-    }
-
-    /// Whether the VM is on its way down, and nothing else happened to it yet.
-    pub fn is_stopping(&self) -> bool {
-        self.runner.is_stopping()
-    }
-
-    /// Gives the guest less time to shut down. What it returns takes the place of a wait, so it is
-    /// for whoever is about to answer one.
-    pub fn hurry(&mut self, now: Millis, graceful: Millis) -> Option<Effect> {
-        self.runner.hurry(now, graceful)
-    }
-}
-
-impl Saga for VmSaga {
-    fn kind(&self) -> OpKind {
-        self.kind
-    }
-
-    fn step(&mut self, now: Millis, input: SagaIn) -> Vec<Effect> {
-        self.runner.step(now, input).into_iter().collect()
-    }
 }

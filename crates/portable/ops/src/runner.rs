@@ -3,7 +3,7 @@ use roost_privd_proto::{CoreRequest, HostRequest, VolumeOp};
 use roost_types::{Autostart, Millis, VmId};
 
 use crate::{
-    Effect, OwnVolume, Rendered, SagaIn, StepRecord, StepState,
+    Effect, OwnVolume, Rendered, SagaIn, StepRecord, StepState, VmOp,
     task::{Calls, Progress, Task},
 };
 
@@ -93,7 +93,7 @@ fn bug(what: &str) -> Problem {
 
 /// Runs steps in order, and undoes them in reverse when one fails.
 #[derive(Clone, Debug)]
-pub struct Runner {
+pub struct VmSaga {
     steps: Vec<Step>,
     /// How many steps ever began, in this process or before a crash. A resumed operation starts
     /// over at times, and then a step fails while later ones have something to undo.
@@ -131,8 +131,9 @@ struct Failure {
     pending: Vec<usize>,
 }
 
-impl Runner {
-    pub fn resume(steps: Vec<Step>, journal: &[StepRecord]) -> Self {
+impl VmSaga {
+    pub fn resume(op: &VmOp, journal: &[StepRecord]) -> Self {
+        let steps = op.steps();
         let state = |step: &Step| {
             let mut latest = journal.iter().rev();
             latest

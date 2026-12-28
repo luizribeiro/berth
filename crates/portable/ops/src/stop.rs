@@ -1,13 +1,12 @@
 use std::collections::VecDeque;
 
-use roost_api::OpKind;
 use roost_privd_proto::{CoreRequest, LaunchStop, UnitVerb};
 use roost_types::{Millis, VmId};
 use roost_vmm_proto::{
     AgentCommand, AgentEvent, ErrorKind, RunState, StopMode, VmmCommand, VmmEvent,
 };
 
-use crate::{Effect, Saga, SagaIn};
+use crate::{Effect, SagaIn};
 
 pub const QUIT_GRACE: Millis = Millis(5_000);
 
@@ -198,12 +197,8 @@ fn is_over(input: &SagaIn) -> bool {
     }
 }
 
-impl Saga for StopLadder {
-    fn kind(&self) -> OpKind {
-        OpKind::Stop
-    }
-
-    fn step(&mut self, now: Millis, input: SagaIn) -> Vec<Effect> {
+impl StopLadder {
+    pub fn step(&mut self, now: Millis, input: SagaIn) -> Vec<Effect> {
         if self.finished {
             return Vec::new();
         }

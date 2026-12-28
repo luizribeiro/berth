@@ -6,7 +6,7 @@ use roost_host::ctl::{
     blocking::{CtlClient, Happening},
 };
 use roost_hostfx::{Paths, StopNote, read_stop_request, stop_of_run};
-use roost_ops::{Effect, Saga, SagaIn, StopLadder, StopRung};
+use roost_ops::{Effect, SagaIn, StopLadder, StopRung};
 use roost_privd_proto::{LaunchStop, StopStep};
 use roost_types::{Millis, VmId};
 use roost_vmm_proto::{ClientRole, VmmCommand};
