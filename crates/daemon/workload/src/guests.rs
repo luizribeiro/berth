@@ -2,10 +2,7 @@
 
 use std::{
     collections::BTreeMap,
-    io,
-    pin::Pin,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    task::{Context, Poll},
 };
 
 use async_trait::async_trait;
@@ -13,15 +10,14 @@ use roost_auth::{
     AccessRequest, AuthContext, GrantEntry, GuestExposure, OwnerLink, PolicyKind, Principal,
     PrivilegeSet, Target, WorkloadId, authorize, grant_of,
 };
-use roost_transport::{BoxIo, Incoming, Listener};
+use roost_transport::{BoxIo, Incoming, Listener, cuttable};
 use roost_types::{Millis, NodeId, UniqueName, VmId};
 use roost_vmm_proto::{BudgetMeter, GuestBudget, GuestRefusal};
 use tokio::{
-    io::{AsyncRead, AsyncWrite, ReadBuf},
     sync::{Mutex as AsyncMutex, mpsc},
     time::Instant,
 };
-use tokio_util::sync::{CancellationToken, DropGuard, WaitForCancellationFutureOwned};
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 const BACKLOG: usize = 64;
 
@@ -56,16 +52,6 @@ impl Listener for GuestListener {
     }
 }
 
-/// A connection that can be cut from outside, also after it became a console.
-///
-/// Each direction waits for the cut on its own, because they may be polled by different tasks.
-struct Tether {
-    io: BoxIo,
-    read_cut: Pin<Box<WaitForCancellationFutureOwned>>,
-    write_cut: Pin<Box<WaitForCancellationFutureOwned>>,
-    _closed: DropGuard,
-}
-
 /// The end of a connection that its guard holds.
 pub struct Leash {
     /// Cancelled once nobody uses the connection any more.
@@ -76,60 +62,12 @@ pub struct Leash {
 
 pub fn tether(io: BoxIo) -> (BoxIo, Leash) {
     let (cut, closed) = (CancellationToken::new(), CancellationToken::new());
-    let wait = || Box::pin(cut.clone().cancelled_owned());
-    let tether = Tether {
-        io,
-        read_cut: wait(),
-        write_cut: wait(),
-        _closed: closed.clone().drop_guard(),
-    };
+    let io = cuttable(io, [cut.clone()], Some(closed.clone().drop_guard()));
     let leash = Leash {
         closed,
         _cut: cut.drop_guard(),
     };
-    (Box::new(tether), leash)
-}
-
-fn check(
-    cut: &mut Pin<Box<WaitForCancellationFutureOwned>>,
-    cx: &mut Context<'_>,
-) -> io::Result<()> {
-    match cut.as_mut().poll(cx) {
-        Poll::Ready(()) => Err(io::ErrorKind::ConnectionReset.into()),
-        Poll::Pending => Ok(()),
-    }
-}
-
-impl AsyncRead for Tether {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buffer: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        check(&mut self.read_cut, cx)?;
-        Pin::new(&mut self.io).poll_read(cx, buffer)
-    }
-}
-
-impl AsyncWrite for Tether {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        bytes: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        check(&mut self.write_cut, cx)?;
-        Pin::new(&mut self.io).poll_write(cx, bytes)
-    }
-
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        check(&mut self.write_cut, cx)?;
-        Pin::new(&mut self.io).poll_flush(cx)
-    }
-
-    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        check(&mut self.write_cut, cx)?;
-        Pin::new(&mut self.io).poll_shutdown(cx)
-    }
+    (io, leash)
 }
 
 /// Who a guest was and what it could do at some moment.
@@ -264,6 +202,8 @@ pub fn guest_of(target: Target, me: NodeId) -> Option<WorkloadId> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::ErrorKind;
+
     use roost_types::UnixMillis;
     use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
 
@@ -275,15 +215,19 @@ mod tests {
 
     #[tokio::test]
     async fn a_cut_ends_both_directions_while_they_wait() {
-        let (ours, theirs) = duplex(16);
+        let (ours, theirs) = duplex(1);
         let (io, leash) = tether(Box::new(theirs));
         let (mut read, mut write) = tokio::io::split(io);
-        write.write_all(b"before").await.unwrap();
+        write.write_u8(1).await.unwrap();
         let reader = tokio::spawn(async move { read.read_u8().await });
+        let writer = tokio::spawn(async move { write.write_u8(2).await });
         tokio::task::yield_now().await;
+        assert!(!reader.is_finished() && !writer.is_finished());
         drop(leash);
-        assert!(reader.await.unwrap().is_err());
-        assert!(write.write_all(b"after").await.is_err());
+        let read_error = reader.await.unwrap().unwrap_err();
+        let write_error = writer.await.unwrap().unwrap_err();
+        assert_eq!(read_error.kind(), ErrorKind::ConnectionReset);
+        assert_eq!(write_error.kind(), ErrorKind::ConnectionReset);
         drop(ours);
     }
 
@@ -291,8 +235,10 @@ mod tests {
     async fn the_leash_learns_that_the_connection_was_closed() {
         let (_ours, theirs) = duplex(16);
         let (io, leash) = tether(Box::new(theirs));
+        let (read, write) = tokio::io::split(io);
+        drop(read);
         assert!(!leash.closed.is_cancelled());
-        drop(io);
+        drop(write);
         leash.closed.cancelled().await;
     }
 

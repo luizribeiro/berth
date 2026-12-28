@@ -1,21 +1,21 @@
 use std::{
     collections::BTreeMap,
     io,
-    pin::Pin,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    task::{Context, Poll},
 };
 
 use async_trait::async_trait;
 use roost_fleet_core::NodeAddr;
 use roost_types::NodeId;
 use tokio::{
-    io::{AsyncRead, AsyncWrite, DuplexStream, ReadBuf, duplex},
+    io::duplex,
     sync::{Mutex as AsyncMutex, mpsc},
 };
-use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
+use tokio_util::sync::CancellationToken;
 
-use crate::{BoxIo, Connection, DialError, Dialer, Incoming, Listener, PathInfo, PeerIdentity};
+use crate::{
+    BoxIo, Connection, DialError, Dialer, Incoming, Listener, PathInfo, PeerIdentity, cuttable,
+};
 
 const STREAM_BUFFER: usize = 64 << 10;
 const BACKLOG: usize = 64;
@@ -106,7 +106,7 @@ impl Dialer for MemoryDialer {
 struct MemoryConnection {
     incoming: mpsc::Sender<Incoming>,
     /// Of the node that was dialed and of the one that dials.
-    cuts: Cuts,
+    cuts: [CancellationToken; 2],
     as_peer: PeerIdentity,
 }
 
@@ -122,14 +122,14 @@ impl Connection for MemoryConnection {
         }
         let (ours, theirs) = duplex(STREAM_BUFFER);
         let incoming = Incoming {
-            io: Box::new(CuttableStream::new(theirs, &self.cuts)),
+            io: cuttable(theirs, self.cuts.clone(), None),
             peer: self.as_peer,
         };
         self.incoming
             .send(incoming)
             .await
             .map_err(|_| io::ErrorKind::ConnectionRefused)?;
-        Ok(Box::new(CuttableStream::new(ours, &self.cuts)))
+        Ok(cuttable(ours, self.cuts.clone(), None))
     }
 
     fn path(&self) -> PathInfo {
@@ -151,68 +151,6 @@ impl Listener for MemoryListener {
             () = self.lost.cancelled() => None,
             next = incoming.recv() => next,
         }
-    }
-}
-
-/// Each direction waits for the cut on its own, because they may be polled by different tasks.
-struct CuttableStream {
-    stream: DuplexStream,
-    read_cut: Cut,
-    write_cut: Cut,
-}
-
-type Cuts = [CancellationToken; 2];
-type Cut = [Pin<Box<WaitForCancellationFutureOwned>>; 2];
-
-impl CuttableStream {
-    fn new(stream: DuplexStream, cuts: &Cuts) -> Self {
-        let cut = || cuts.clone().map(|cut| Box::pin(cut.cancelled_owned()));
-        Self {
-            stream,
-            read_cut: cut(),
-            write_cut: cut(),
-        }
-    }
-}
-
-fn check(cut: &mut Cut, cx: &mut Context<'_>) -> io::Result<()> {
-    // Each has to be polled, or it would not wake this task.
-    let is_cut = cut.each_mut().map(|cut| cut.as_mut().poll(cx).is_ready());
-    if is_cut.contains(&true) {
-        return Err(io::ErrorKind::ConnectionReset.into());
-    }
-    Ok(())
-}
-
-impl AsyncRead for CuttableStream {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buffer: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        check(&mut self.read_cut, cx)?;
-        Pin::new(&mut self.stream).poll_read(cx, buffer)
-    }
-}
-
-impl AsyncWrite for CuttableStream {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        bytes: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        check(&mut self.write_cut, cx)?;
-        Pin::new(&mut self.stream).poll_write(cx, bytes)
-    }
-
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        check(&mut self.write_cut, cx)?;
-        Pin::new(&mut self.stream).poll_flush(cx)
-    }
-
-    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        check(&mut self.write_cut, cx)?;
-        Pin::new(&mut self.stream).poll_shutdown(cx)
     }
 }
 
@@ -279,8 +217,15 @@ mod tests {
         let answer = tokio::spawn(async move { ours.read_u8().await });
         tokio::task::yield_now().await;
         transport.disconnect(&node(2));
-        assert!(theirs.write_all(b"late").await.is_err());
-        assert!(answer.await.unwrap().is_err());
+        for result in [
+            theirs.write_all(b"late").await,
+            theirs.flush().await,
+            theirs.shutdown().await,
+        ] {
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::ConnectionReset);
+        }
+        let error = answer.await.unwrap().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::ConnectionReset);
         assert!(connection.open().await.is_err());
     }
 
