@@ -665,3 +665,75 @@ async fn a_backup_of_a_vm_needs_rights_on_that_vm() {
         assert_eq!(needed, on(&path, expected), "{} {body}", op.id);
     }
 }
+
+/// Whether somebody may write grants is decided before anybody looks at what this one gives. So the
+/// log says first that he may, and then why he was refused after all.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_grant_needs_every_right_that_it_gives() {
+    let world = World::new().await;
+    let path = web_in(&world, &["default"]).await;
+    let vm = path.strip_prefix("/vms/").unwrap();
+    let grant = json!({ "spec": {
+        "project": "lab",
+        "bind": [vm],
+        "privileges": ["vm.create", "vm.exec"],
+        "ceilings": {
+            "networks": ["user"],
+            "nested": true,
+            "nodes": { "named": ["home"] },
+            "reach": "all",
+            "storage": ["default"],
+        },
+    } });
+    let op = ops::GRANT_PUT.spec;
+    give(&world, "grant.modify", "/projects/lab");
+    give(&world, "grant.read", "/projects/lab");
+    let ask = || {
+        let put = request("PUT", "/v1/access/grants/agents", &grant);
+        world.ask(OSCAR, op, put)
+    };
+    // The reason names what there is, which not everybody may know who may write grants.
+    let silent = ask().await;
+    assert_eq!(silent.status, StatusCode::FORBIDDEN, "{}", silent.body);
+    assert!(!silent.body.to_string().contains("vm.create"));
+
+    give(&world, "access.read", "/access");
+    let mut needed = Vec::new();
+    loop {
+        let answer = ask().await;
+        if answer.status == StatusCode::OK {
+            break;
+        }
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+        assert!(world.fleet.roster().policy().grants.is_empty());
+        let detail = answer.body["detail"].as_str().unwrap();
+        let log = world.audit().await;
+        let of_this = |record: &&AuditRecord| answer.body["requestId"] == record.request_id;
+        let verdicts = log.iter().filter(of_this).map(|record| &record.verdict);
+        let verdicts: Vec<_> = verdicts.collect();
+        let [Verdict::Allow { .. }, Verdict::Refused { reason }] = verdicts[..] else {
+            panic!("{verdicts:?}");
+        };
+        assert_eq!(reason, detail);
+        let what = detail.strip_prefix("the grant gives ").unwrap();
+        let what = what.strip_suffix(", which you do not have there yourself");
+        let (privilege, on) = what.unwrap().split_once(" on ").unwrap();
+        give(&world, privilege, on);
+        needed.push(format!("{privilege} {on}"));
+    }
+    let expected = on(
+        &path,
+        &[
+            "vm.create /projects/lab",
+            "vm.exec /projects/lab",
+            "network.use /projects/lab",
+            "vm.nest /projects/lab",
+            "network.expose /projects/lab",
+            "storage.use /storage/default",
+            "node.target /nodes/home",
+            "grant.bind VM",
+        ],
+    );
+    assert_eq!(needed, expected);
+    assert_eq!(world.fleet.roster().policy().grants.len(), 1);
+}
