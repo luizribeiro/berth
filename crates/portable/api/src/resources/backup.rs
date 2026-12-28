@@ -8,7 +8,7 @@ use roost_types::{BackupId, Bytes64, FleetId, HowTaken, Labels, Name, NodeId, Un
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{NoStatus, Resource, payload::json_payload};
+use crate::payload::json_payload;
 
 roost_types::keyed_enum!(
     /// What this fleet knows of the node that made a backup.
@@ -148,19 +148,6 @@ pub struct RestoreBackup {
     /// Only the device positions carry over. The new VM gets fresh addresses and serial numbers.
     pub identity: SavedIdentity,
     pub access: BackupAccess,
-}
-
-pub type BackupKey = Resource<BackupKeySpec, NoStatus>;
-
-/// The public half of a key that opens backups. The other half never reaches a node.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct BackupKeySpec {
-    /// Begins with `age1pq1`.
-    pub recipient: String,
-    /// Opens only the backups of this project.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project: Option<Name>,
 }
 
 json_payload!(Backup, BackupVm, OpenedBackup, RestoreVm, RestoreBackup);

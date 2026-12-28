@@ -1,33 +1,12 @@
-use std::{
-    collections::BTreeSet,
-    net::{IpAddr, SocketAddr},
-};
-
 use roost_auth::{FleetSettings, PublicKey, Signed};
-use roost_fleet_core::{Assurance, Change, Genesis, InviteAccept, InviteGrant, Tombstone};
-use roost_types::{Blake3, Epoch, FleetId, InviteId, Labels, Name, NodeId, UnixMillis};
+use roost_fleet_core::{Assurance, Change, Genesis, Tombstone};
+use roost_types::{Blake3, Epoch, FleetId, Name, NodeId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{NoStatus, Resource, lenient::open_enum, payload::json_payload};
+use crate::{NoStatus, Resource, payload::json_payload};
 
-pub type Relay = Resource<RelaySpec, NoStatus>;
 pub type FleetSettingsObject = Resource<FleetSettings, NoStatus>;
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RelaySpec {
-    pub url: String,
-    /// Addresses for the URL's host, for clients that cannot or should not resolve it.
-    #[serde(default)]
-    #[schemars(with = "Vec<String>")]
-    pub host_hints: Vec<IpAddr>,
-    /// The node that runs the relay, if it is one of the fleet's.
-    #[serde(default)]
-    pub node: Option<Name>,
-    #[serde(default)]
-    pub disabled: bool,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -123,71 +102,10 @@ pub struct JoinFleet {
     pub name: Option<Name>,
 }
 
-/// Announces an invite that the caller signed. The one-time secret never reaches the server.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CreateInvite {
-    pub invite: Signed<InviteGrant>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct Invite {
-    pub id: InviteId,
-    pub kind: InviteSummary,
-    pub not_after: UnixMillis,
-    pub state: InviteState,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    remote = "Self"
-)]
-pub enum InviteSummary {
-    Node {
-        labels: Labels,
-        pools: BTreeSet<Name>,
-        explicit_only: bool,
-    },
-    Device {
-        user: Name,
-        roles_ceiling: Option<Name>,
-    },
-    Unknown,
-}
-
-open_enum!(InviteSummary);
-
-roost_types::keyed_enum!(InviteState {
-    Open => "open",
-    Used => "used",
-    Revoked => "revoked",
-    Expired => "expired",
-    /// The user or the role that it names was deleted.
-    Void => "void",
-    Unknown => "unknown",
-} else Unknown);
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AcceptInvite {
-    pub invite: Signed<InviteGrant>,
-    pub accept: Signed<InviteAccept>,
-    /// Where a node listens. Not signed, because the transport key decides who answers there.
-    #[serde(default)]
-    #[schemars(with = "Vec<String>")]
-    pub addrs: Vec<SocketAddr>,
-}
-
 json_payload!(
-    AcceptInvite,
     AppendChange,
     ClaimFleet,
-    CreateInvite,
     Fleet,
-    Invite,
     JoinFleet,
     RosterHead,
     RosterPage,

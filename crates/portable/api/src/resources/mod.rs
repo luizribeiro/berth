@@ -1,12 +1,15 @@
 mod access;
 mod backup;
+mod backup_key;
 mod event;
 mod fleet;
 mod grant;
 mod image;
+mod invite;
 mod node;
 mod operation;
 mod pool;
+mod relay;
 mod settings;
 mod telemetry;
 mod vm;
@@ -26,13 +29,16 @@ use serde_json::Value;
 
 pub use access::*;
 pub use backup::*;
+pub use backup_key::*;
 pub use event::*;
 pub use fleet::*;
 pub use grant::*;
 pub use image::*;
+pub use invite::*;
 pub use node::*;
 pub use operation::*;
 pub use pool::*;
+pub use relay::*;
 pub use settings::*;
 pub use telemetry::*;
 pub use vm::*;
@@ -42,7 +48,8 @@ pub use workload::*;
 use crate::{Payload, payload};
 
 crate::declare::families![
-    vm, access, settings, grant, pool, volume, image, event, telemetry
+    vm, access, settings, relay, invite, backup_key, node, grant, pool, volume, image, event,
+    telemetry
 ];
 
 roost_types::keyed_enum!(Kind {

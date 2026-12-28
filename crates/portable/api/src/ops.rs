@@ -86,10 +86,6 @@ const RENAME_USES: &[Privilege] = &[Privilege::VmCreate];
 /// Whoever has another copy of a VM sees everything that was on its disks, and can let others into it.
 const RESTORE_USES: &[Privilege] = CLONE_USES;
 
-/// Whoever may manage a user's keys may also invite a device of that user.
-const DEVICE_INVITE: Option<(TargetKind, Privilege)> =
-    Some((TargetKind::Key, Privilege::KeyManage));
-
 ops! {
     VERSION_GET: "version.get" Get "/v1/version"
         (NoPath, NoQuery, NoBody) -> Version
@@ -226,26 +222,6 @@ ops! {
         [VmCreate, Vm, Granted, Local] { listed: SPEC_USES }
         "Show where a VM would run, and why";
 
-    NODE_LIST: "node.list" Get "/v1/nodes"
-        (NoPath, ListQuery, NoBody) -> List<Node>
-        [NodeRead, Node, Never, Fanout]
-        "List nodes";
-
-    NODE_GET: "node.get" Get "/v1/nodes/{node}"
-        (NodePath, ProjectQuery, NoBody) -> Node
-        [NodeRead, Node, Never, Local]
-        "Show a node";
-
-    NODE_PUT: "node.put" Put "/v1/nodes/{node}"
-        (NodePath, PutQuery, PutRequest<NodeSpec>) -> Applied<Node>
-        [FleetModify, Node, Never, Home]
-        "Change what the fleet says about a node";
-
-    NODE_DELETE: "node.delete" Delete "/v1/nodes/{node}"
-        (NodePath, DeleteQuery, NoBody) -> NoBody
-        [FleetModify, Node, Never, Home] { success: 204 }
-        "Remove a node from the fleet";
-
     NODE_SETTINGS_GET: "node.settings.get" Get "/v1/nodes/{node}/settings"
         (NodePath, NoQuery, NoBody) -> NodeSettingsObject
         [NodeRead, Node, Never, Host]
@@ -260,26 +236,6 @@ ops! {
         (NodePath, NoQuery, SystemAction) -> NoBody
         [NodeModify, Node, Never, Host] { success: 204 }
         "Begin to update or roll back a node running the Roost appliance";
-
-    RELAY_LIST: "relay.list" Get "/v1/fleet/relays"
-        (NoPath, ListQuery, NoBody) -> List<Relay>
-        [RelayRead, Relay, Never, Local]
-        "List relays";
-
-    RELAY_GET: "relay.get" Get "/v1/fleet/relays/{name}"
-        (NamePath, NoQuery, NoBody) -> Relay
-        [RelayRead, Relay, Never, Local]
-        "Show a relay";
-
-    RELAY_PUT: "relay.put" Put "/v1/fleet/relays/{name}"
-        (NamePath, PutQuery, PutRequest<RelaySpec>) -> Applied<Relay>
-        [RelayModify, Relay, Never, Home]
-        "Create or replace a relay";
-
-    RELAY_DELETE: "relay.delete" Delete "/v1/fleet/relays/{name}"
-        (NamePath, DeleteQuery, NoBody) -> NoBody
-        [RelayModify, Relay, Never, Home] { success: 204 }
-        "Delete a relay";
 
     FLEET_GET: "fleet.get" Get "/v1/fleet"
         (NoPath, NoQuery, NoBody) -> Fleet
@@ -316,26 +272,6 @@ ops! {
         [NodeModify, Node, Never, Local] { auth: AuthKind::LocalAdmin }
         "Move this node into the fleet that issued an invite";
 
-    INVITE_LIST: "invite.list" Get "/v1/fleet/invites"
-        (NoPath, NoQuery, NoBody) -> List<Invite>
-        [FleetModify, Fleet, Never, Home] { alternate: DEVICE_INVITE }
-        "List invites";
-
-    INVITE_CREATE: "invite.create" Post "/v1/fleet/invites"
-        (NoPath, NoQuery, CreateInvite) -> Invite
-        [FleetModify, Fleet, Never, Home] { success: 201, alternate: DEVICE_INVITE }
-        "Announce an invite signed by an authority";
-
-    INVITE_DELETE: "invite.delete" Delete "/v1/fleet/invites/{invite}"
-        (InvitePath, NoQuery, NoBody) -> NoBody
-        [FleetModify, Fleet, Never, Home] { success: 204, version: IfMatch::Never, alternate: DEVICE_INVITE }
-        "Revoke an invite";
-
-    INVITE_ACCEPT: "invite.accept" Post "/v1/fleet/accept"
-        (NoPath, NoQuery, AcceptInvite) -> RosterPage
-        [Any, Fleet, Never, Home] { auth: AuthKind::Invite }
-        "Join the fleet with an invite";
-
     BACKUP_LIST: "backup.list" Get "/v1/backups"
         (NoPath, BackupQuery, NoBody) -> List<Backup>
         [BackupRead, Backup, Never, Fanout]
@@ -355,26 +291,6 @@ ops! {
         (BackupPath, NoQuery, NoBody) -> NoBody
         [BackupDelete, Backup, Never, Host] { success: 204, version: IfMatch::Never }
         "Delete a backup that is old enough";
-
-    BACKUP_KEY_LIST: "backup.key.list" Get "/v1/backup-keys"
-        (NoPath, ListQuery, NoBody) -> List<BackupKey>
-        [FleetRead, Fleet, Never, Local]
-        "List the recovery keys, as far as the fleet knows them";
-
-    BACKUP_KEY_GET: "backup.key.get" Get "/v1/backup-keys/{name}"
-        (NamePath, NoQuery, NoBody) -> BackupKey
-        [FleetRead, Fleet, Never, Local]
-        "Show the public half of a recovery key";
-
-    BACKUP_KEY_PUT: "backup.key.put" Put "/v1/backup-keys/{name}"
-        (NamePath, PutQuery, PutRequest<BackupKeySpec>) -> Applied<BackupKey>
-        [FleetModify, Fleet, Never, Home]
-        "Create or replace a recovery key; later backups open with it";
-
-    BACKUP_KEY_DELETE: "backup.key.delete" Delete "/v1/backup-keys/{name}"
-        (NamePath, DeleteQuery, NoBody) -> NoBody
-        [FleetModify, Fleet, Never, Home] { success: 204 }
-        "Take back a recovery key; it still opens earlier backups";
 
     OPERATION_LIST: "operation.list" Get "/v1/operations"
         (NoPath, ListQuery, NoBody) -> List<Operation>
@@ -499,12 +415,6 @@ macro_rules! collections {
 }
 
 collections! {
-    Relay(RelaySpec, NamePath, NoQuery, PutRequest) in relays as "relays"
-        [RELAY_LIST, RELAY_GET, RELAY_PUT, RELAY_DELETE];
-    BackupKey(BackupKeySpec, NamePath, NoQuery, PutRequest) in backup_keys as "backupKeys"
-        [BACKUP_KEY_LIST, BACKUP_KEY_GET, BACKUP_KEY_PUT, BACKUP_KEY_DELETE];
-    Node(NodeSpec, NodePath, ProjectQuery, PutRequest) in nodes as "nodes"
-        [NODE_LIST, NODE_GET, NODE_PUT, NODE_DELETE];
     StoragePool(StoragePoolSpec, PoolPath, ProjectQuery, PutRequest) in storage_pools as "storagePools"
         [STORAGE_LIST, STORAGE_GET, STORAGE_PUT, STORAGE_DELETE];
     Image(ImageSpec, ImagePath, ProjectQuery, PutRequest) in images as "images"

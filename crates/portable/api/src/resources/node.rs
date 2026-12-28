@@ -15,10 +15,44 @@ use roost_types::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{NoStatus, Resource, payload::json_payload};
+use crate::{
+    Applied, DeleteQuery, List, ListQuery, NoBody, NoPath, NoStatus, NodePath, ProjectQuery,
+    PutQuery, PutRequest, Resource, declare::ops, payload::json_payload,
+};
 
 pub type Node = Resource<NodeSpec, NodeStatus>;
 pub type NodeSettingsObject = Resource<NodeSettings, NoStatus>;
+
+ops! {
+    collection: Node(NodeSpec, NodePath, ProjectQuery, PutRequest) in nodes
+        [NODE_LIST, NODE_GET, NODE_PUT, NODE_DELETE],
+    target: Node, runs_on: Home, guests: Never;
+
+    /// List nodes
+    NODE_LIST: "node.list" Get "/v1/nodes"
+        (NoPath, ListQuery, NoBody) -> List<Node>
+        { requires: NodeRead, runs_on: Fanout }
+
+    /// Show a node
+    NODE_GET: "node.get" Get "/v1/nodes/{node}"
+        (NodePath, ProjectQuery, NoBody) -> Node
+        { requires: NodeRead, runs_on: Local }
+
+    /// Change what the fleet says about a node
+    NODE_PUT: "node.put" Put "/v1/nodes/{node}"
+        (NodePath, PutQuery, PutRequest<NodeSpec>) -> Applied<Node>
+        { requires: FleetModify, shown_by: NODE_GET, manifest: "nodes" }
+
+    /// Remove a node from the fleet
+    NODE_DELETE: "node.delete" Delete "/v1/nodes/{node}"
+        (NodePath, DeleteQuery, NoBody) -> NoBody
+        {
+            requires: FleetModify,
+            success: 204,
+            not_in_manifest: "A node leaves the fleet for good, so a line missing from a file must not \
+                do it.",
+        }
+}
 
 /// What the fleet says about a node. Labels are in the metadata.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -10,9 +10,6 @@ use roost_api::{AuthKind, InManifest, Method, OpScope, OpSpec, ops::OPS};
 /// The calls behind each property of a manifest.
 const DECLARED: &[(&str, &[&str])] = &[
     ("fleetSettings", &["fleet.settings.put"]),
-    ("relays", &["relay.put", "relay.delete"]),
-    ("backupKeys", &["backup.key.put", "backup.key.delete"]),
-    ("nodes", &["node.put"]),
     ("nodeSettings", &["node.settings.put"]),
     ("vms", &["vm.create", "vm.put", "vm.patch", "vm.delete"]),
     ("signedChanges", &["roster.append"]),
@@ -49,20 +46,12 @@ const NOT_DECLARED: &[(&str, &[&str])] = &[
     ),
     ("It changes nothing.", &["placement.plan"]),
     (
-        "A node leaves the fleet for good, so a line missing from a file must not do it.",
-        &["node.delete"],
-    ),
-    (
         "A person signs each system of a node, and says when the node restarts.",
         &["node.system"],
     ),
     (
         "It happens once, from fleet.admins or fleet.joinTokenFile in the node's own settings.",
         &["fleet.claim", "fleet.join"],
-    ),
-    (
-        "An invite is a secret, and a manifest is not.",
-        &["invite.create", "invite.delete", "invite.accept"],
     ),
     (
         "Only a guest calls it, about itself.",
