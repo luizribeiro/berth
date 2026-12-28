@@ -32,7 +32,8 @@ struct Cli {
     /// Run the cases demonstrating this capability or check its refusal.
     #[arg(long, conflicts_with = "filter")]
     cap: Option<Cap>,
-    /// Run only named cases. Repeat for more than one exact name.
+    /// Run only named cases. Repeat for more than one exact name. Use
+    /// `refusal::<capability>` to check a refusal only when the host lacks it.
     #[arg(long = "case", value_name = "NAME", conflicts_with_all = ["filter", "cap"])]
     cases: Vec<String>,
     /// List matching tests without probing the host or running a guest.
@@ -81,7 +82,12 @@ fn run<B: Bench>(
         .copied()
         .filter(|_| matches!(cli.backend, Backend::Fake) && cli.cap.is_none())
         .map(|cap| (format!("without::{cap}"), cap));
+    let mut refusals = CapSet::new();
     for name in &cli.cases {
+        if let Some(key) = name.strip_prefix("refusal::") {
+            refusals.insert(key.parse()?);
+            continue;
+        }
         ensure!(
             cases.iter().any(|case| case.name == name)
                 || negatives.clone().any(|(key, _)| key == *name),
@@ -109,10 +115,11 @@ fn run<B: Bench>(
     });
     // A case that starts this program again in a namespace has no place there to ask the host.
     let probe = !caps.is_empty()
+        || !refusals.is_empty()
         || cases.iter().any(|case| case.shape.is_some())
         || (!cli.cases.is_empty() && cli.report.is_some());
     let offer = (!cli.list && probe).then(bench::offer::<B>).transpose()?;
-    let mut report = Report::default();
+    let mut report = Report::new(offer.as_ref());
     let mut trials = Vec::new();
     for cap in caps {
         trials.push(capabilities::trial::<B>(
@@ -121,6 +128,9 @@ fn run<B: Bench>(
             offer.as_ref(),
             &cases,
         ));
+    }
+    for cap in refusals {
+        trials.push(capabilities::refusal::<B>(&mut report, cap, offer.as_ref()));
     }
     for case in cases {
         let transcript = cli
@@ -178,7 +188,11 @@ fn run<B: Bench>(
     if let Some(path) = &cli.report {
         report.write::<LowerOf<B>>(path, offer.as_ref(), cli.list)?;
     }
-    Ok(result.exit_code())
+    Ok(if report.blocked() {
+        ExitCode::FAILURE
+    } else {
+        result.exit_code()
+    })
 }
 
 /// Shows on the fake what a backend without the capability has to do, and that the refusals above
@@ -294,7 +308,59 @@ mod tests {
     }
 
     #[test]
-    fn exact_refusals_are_executable_only_on_the_fake() {
+    fn a_blocked_host_cannot_prove_a_refusal_or_run_a_guest() {
+        type B = fake::FakeBench;
+        let mut offer = bench::offer::<B>().unwrap();
+        offer.blocked.push("no accelerator".into());
+        let mut report = Report::new(Some(&offer));
+        let trials = vec![
+            capabilities::trial::<B>(&mut report, Cap::Pause, Some(&offer), &[]),
+            capabilities::refusal::<B>(&mut report, Cap::DirectKernel, Some(&offer)),
+            report.trial("guest", "scenario", [], [], || panic!("blocked")),
+        ];
+        let result = libtest_mimic::run(&Arguments::default(), trials);
+        assert_eq!(result.num_ignored, 3);
+        assert!(report.blocked());
+    }
+
+    #[test]
+    fn an_exact_refusal_does_not_select_the_positive_scenarios() {
+        let offered = "refusal::lifecycle.pause";
+        let absent = "refusal::boot.direct-kernel";
+        let listed = results(
+            &["qemu", "--list", "--case", offered],
+            vec![],
+            ExitCode::SUCCESS,
+        );
+        assert!(listed["offer"].is_null());
+        let cases = listed["results"].as_array().unwrap();
+        assert_eq!(cases.len(), 1);
+        assert_eq!(cases[0]["name"], offered);
+        assert_eq!(cases[0]["status"], "not-run");
+
+        let report = results(
+            &[
+                "fake", "--case", offered, "--case", absent, "--case", absent,
+            ],
+            vec![],
+            ExitCode::SUCCESS,
+        );
+        let rows = report["results"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for (name, status) in [(offered, "skipped"), (absent, "passed")] {
+            let row = rows.iter().find(|row| row["name"] == name).unwrap();
+            assert_eq!(row["kind"], "refusal");
+            assert_eq!(row["status"], status);
+            assert_eq!(row["shows"], serde_json::json!([]));
+            assert_eq!(
+                row["refuses"],
+                serde_json::json!([name.trim_start_matches("refusal::")])
+            );
+        }
+    }
+
+    #[test]
+    fn forced_absence_is_executable_only_on_the_fake() {
         let name = "without::boot.direct-kernel";
         let report = results(&["fake", "--case", name], vec![], ExitCode::SUCCESS);
         assert_eq!(report["arch"], "x86_64");
@@ -331,6 +397,8 @@ mod tests {
     fn unmatched_selectors_fail() {
         assert!(Cli::try_parse_from(["roost-conformance", "fake", "--cap", "absent"]).is_err());
         let cli = Cli::parse_from(["roost-conformance", "fake", "absent"]);
+        assert!(run::<fake::FakeBench>(&cli, Vec::new(), None).is_err());
+        let cli = Cli::parse_from(["roost-conformance", "fake", "--case", "refusal::absent"]);
         assert!(run::<fake::FakeBench>(&cli, Vec::new(), None).is_err());
     }
 }

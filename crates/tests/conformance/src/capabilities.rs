@@ -22,6 +22,22 @@ const NEVER_NEEDED: [Cap; 4] = [
     Cap::DiskMaterialize,
 ];
 
+pub fn refusal<B: Bench>(report: &mut Report, cap: Cap, offer: Option<&Offer>) -> Trial {
+    let offered = offer.is_some_and(|o| o.caps.contains(&cap));
+    report.trial(
+        format!("refusal::{cap}"),
+        "refusal",
+        [],
+        [cap.key()],
+        move || {
+            if offered {
+                return Ok(Completion::ignored_with(format!("the host offers {cap}")));
+            }
+            is_refused::<B>(cap)
+        },
+    )
+}
+
 pub fn trial<B: Bench>(
     report: &mut Report,
     cap: Cap,

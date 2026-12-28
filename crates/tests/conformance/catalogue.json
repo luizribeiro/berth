@@ -466,6 +466,46 @@
           "shows": [
             "net.isolation"
           ]
+        },
+        {
+          "kind": "refusal",
+          "name": "refusal::boot.direct-kernel",
+          "refuses": [
+            "boot.direct-kernel"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "refusal",
+          "name": "refusal::cpu.models",
+          "refuses": [
+            "cpu.models"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "refusal",
+          "name": "refusal::cpu.nested",
+          "refuses": [
+            "cpu.nested"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "refusal",
+          "name": "refusal::cpu.weight",
+          "refuses": [
+            "cpu.weight"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "refusal",
+          "name": "refusal::disk.materialize",
+          "refuses": [
+            "disk.materialize"
+          ],
+          "shows": []
         }
       ],
       "external": [
@@ -1122,6 +1162,22 @@
         {
           "kind": "negative",
           "name": "without::disk.materialize",
+          "refuses": [
+            "disk.materialize"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "refusal",
+          "name": "refusal::boot.direct-kernel",
+          "refuses": [
+            "boot.direct-kernel"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "refusal",
+          "name": "refusal::disk.materialize",
           "refuses": [
             "disk.materialize"
           ],

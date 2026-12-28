@@ -43,10 +43,23 @@ impl Record {
     }
 }
 
-#[derive(Default)]
-pub struct Report(Vec<Record>);
+pub struct Report {
+    records: Vec<Record>,
+    blocked: Option<String>,
+}
 
 impl Report {
+    pub fn new(offer: Option<&Offer>) -> Self {
+        Self {
+            records: Vec::new(),
+            blocked: offer.and_then(|o| o.blocked.first().cloned()),
+        }
+    }
+
+    pub fn blocked(&self) -> bool {
+        self.blocked.is_some()
+    }
+
     pub fn trial(
         &mut self,
         name: impl Into<String>,
@@ -57,16 +70,21 @@ impl Report {
     ) -> Trial {
         let name = name.into();
         let result = Arc::new(OnceLock::new());
-        self.0.push(Record {
+        self.records.push(Record {
             name: name.clone(),
             kind,
             shows: shows.into(),
             refuses: refuses.into(),
             result: result.clone(),
         });
+        let blocked = self.blocked.clone();
         Trial::ignorable_test(name, move || {
             let start = Instant::now();
-            let outcome = run().map_err(|error| Failed::from(format!("{error:#}")));
+            // A host-wide block cannot establish even a capability-specific refusal.
+            let outcome = match blocked {
+                Some(why) => Ok(Completion::ignored_with(why)),
+                None => run().map_err(|error| Failed::from(format!("{error:#}"))),
+            };
             let (status, reason) = match &outcome {
                 Ok(Completion::Completed) => ("passed", None),
                 Ok(Completion::Ignored { reason }) => ("skipped", reason.clone()),
@@ -88,7 +106,7 @@ impl Report {
         offer: Option<&Offer>,
         list: bool,
     ) -> anyhow::Result<()> {
-        let results: Vec<_> = self.0.iter().map(|entry| entry.json(list)).collect();
+        let results: Vec<_> = self.records.iter().map(|entry| entry.json(list)).collect();
         let report = json!({
             "backend": L::ID,
             "accelerator": L::ACCELERATOR,

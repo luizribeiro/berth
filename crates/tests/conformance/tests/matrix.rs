@@ -116,7 +116,7 @@ impl Column {
         // The conformance guest contains x86 instructions and expects a Q35 machine.
         let (cases, external) = match (backend, accelerator, first.arch) {
             ("qemu", Some("kvm"), Arch::X86_64) | ("fake", None, Arch::X86_64) => {
-                listed_cases(backend, accelerator)
+                listed_cases(backend, accelerator, &self.offers)
             }
             _ => (vec![], vec![]),
         };
@@ -132,29 +132,52 @@ impl Column {
     }
 }
 
-fn listed_cases(backend: &str, accelerator: Option<&str>) -> (Vec<Value>, Vec<Value>) {
+fn list(backend: &str, accelerator: Option<&str>, names: &[String]) -> Vec<Value> {
     let file = tempfile::NamedTempFile::new().unwrap();
     // An executed report omits the capabilities unavailable on the machine that ran it.
-    let output = Command::new(env!("CARGO_BIN_EXE_roost-conformance"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_roost-conformance"));
+    command
         .args([backend, "--list", "--report"])
-        .arg(file.path())
-        .output()
-        .unwrap();
+        .arg(file.path());
+    for name in names {
+        command.args(["--case", name]);
+    }
+    let output = command.output().unwrap();
     assert!(output.status.success(), "{output:?}");
-    let report: Value = serde_json::from_reader(file).unwrap();
+    let mut report: Value = serde_json::from_reader(file).unwrap();
     assert_eq!(report["backend"], backend);
     assert_eq!(report["accelerator"], json!(accelerator));
     assert!(report["offer"].is_null());
+    serde_json::from_value(report["results"].take()).unwrap()
+}
+
+fn listed_cases(
+    backend: &str,
+    accelerator: Option<&str>,
+    offers: &[Offer],
+) -> (Vec<Value>, Vec<Value>) {
+    let mut rows = list(backend, accelerator, &[]);
+    // A capability can be missing on one reference host and offered on another.
+    let refusals: Vec<_> = Cap::ALL
+        .iter()
+        .filter(|&&cap| offers.iter().any(|offer| offer.has(cap).is_err()))
+        .map(|cap| format!("refusal::{cap}"))
+        .collect();
+    if !refusals.is_empty() {
+        let checks = list(backend, accelerator, &refusals);
+        assert_eq!(checks.len(), refusals.len());
+        rows.extend(checks);
+    }
     let mut cases = Vec::new();
     let mut external = Vec::new();
-    for row in report["results"].as_array().unwrap() {
+    for row in rows {
         assert_eq!(row["status"], "not-run");
         if row["kind"] == "external" {
             external.extend_from_slice(row["shows"].as_array().unwrap());
         }
         if matches!(
             row["kind"].as_str(),
-            Some("scenario" | "contract" | "negative")
+            Some("scenario" | "contract" | "negative" | "refusal")
         ) {
             assert!(
                 ["shows", "refuses"]
