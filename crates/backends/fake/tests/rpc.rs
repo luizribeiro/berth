@@ -11,7 +11,8 @@ use roost_backend_fake::{
 use roost_translate::{ChannelId, Codec, CodecError, In, NativeIn, Out, TimerId, Translate};
 use roost_types::{Millis, SemVer};
 use roost_vmm_proto::{
-    Ack, CloseReason, CmdId, ErrorKind, Hint, RunClass, StopMode, VmmCommand, VmmEvent,
+    Ack, BackendError, CloseReason, CmdId, ErrorKind, Hint, Phase, RunClass, StopMode, VmmCommand,
+    VmmEvent,
 };
 
 struct Rig {
@@ -221,6 +222,22 @@ fn quitting_is_done_when_the_connection_closes() {
     let closed = NativeIn::Closed(CloseReason::PeerClosed);
     let out = rig.native(ChannelId::Control, closed);
     assert!(out.contains(&Out::Ack(CmdId(1), Ok(Ack::Done))));
+}
+
+#[test]
+fn a_quit_that_times_out_is_not_acknowledged_again_when_control_closes() {
+    let mut rig = Rig::running();
+    rig.put(In::Cmd(CmdId(1), &VmmCommand::Stop(StopMode::Quit)));
+    rig.reply(3, FakeReply::Done);
+    rig.now = Millis(5_000);
+    let timed_out = rig.put(In::Timer(TimerId(0)));
+    let error = BackendError::timeout(Phase::Stop);
+    assert!(timed_out.contains(&Out::Ack(CmdId(1), Err(error))));
+    let closed = rig.native(
+        ChannelId::Control,
+        NativeIn::Closed(CloseReason::PeerClosed),
+    );
+    assert!(!closed.iter().any(|out| matches!(out, Out::Ack(..))));
 }
 
 #[test]

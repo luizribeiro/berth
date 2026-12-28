@@ -3,10 +3,7 @@ use std::fmt::Debug;
 use roost_lower::{Lower, RuntimeView};
 use roost_privd_proto::SocketFile;
 use roost_types::Millis;
-use roost_vmm_proto::{
-    Ack, BackendError, CloseReason, CmdId, ExitInfo, Hint, StopCause, StreamKind, VmmCommand,
-    VmmEvent,
-};
+use roost_vmm_proto::{Ack, BackendError, CloseReason, CmdId, StreamKind, VmmCommand, VmmEvent};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// A connection to the VMM. At the start, and after every [`Out::Reconnect`], the shell dials it and
@@ -109,9 +106,4 @@ pub trait Translate: Sized + 'static {
     );
     /// For `Serial` and `Vsock` streams.
     fn stream(&self, kind: &StreamKind) -> Result<StreamRecipe, BackendError>;
-    /// Names the cause from the exit status and the recorded hints. Also for whoever cleans up after
-    /// a VMM, without a live translator.
-    fn stop_cause(exit: &ExitInfo, hints: &[Hint]) -> StopCause {
-        exit.explain(hints)
-    }
 }

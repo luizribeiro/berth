@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use roost_lower::{Lower, RuntimeView};
+use roost_privd_proto::SocketFile;
 use roost_types::Millis;
 use roost_vmm_proto::{
-    Ack, BackendError, CloseReason, CmdId, ExitInfo, Hint, Observed, RunClass, RunState, StopCause,
-    StopMode, StreamKind, VmmCommand, VmmEvent,
+    Ack, BackendError, CloseReason, CmdId, Hint, Observed, RunState, StopMode, StreamKind,
+    VmmCommand, VmmEvent,
 };
 
 use crate::{ChannelId, Codec, In, NativeIn, Out, StreamRecipe, TimerId, Translate};
@@ -12,16 +13,6 @@ use crate::{ChannelId, Codec, In, NativeIn, Out, StreamRecipe, TimerId, Translat
 type NativeOf<R> = <<R as Rpc>::Codec as Codec>::In;
 type RequestOf<R> = <<R as Rpc>::Codec as Codec>::Out;
 type Outs<R> = Vec<Out<RequestOf<R>>>;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EventSource {
-    /// A connection of their own. While it is down, those on the control channel count.
-    Channel(ChannelId),
-    /// The VMM sends none, so its state is compared this often.
-    Poll { every: Millis },
-    /// Between the replies on the control channel.
-    InBand,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Correlation {
@@ -44,14 +35,10 @@ pub enum Signal {
 pub trait Rpc: Sized + 'static {
     type L: Lower;
     type Codec: Codec;
-    const EVENTS: EventSource;
-    /// A VMM that takes longer for an answer counts as lost.
-    const REPLY_TIMEOUT: Millis = Millis(10_000);
 
     fn attach(plan: &<Self::L as Lower>::Native, runtime: &RuntimeView) -> Self;
     fn correlate(msg: &NativeOf<Self>) -> Correlation;
-    /// Puts a serial number into a request whose protocol has room for one.
-    fn stamp(_request: &mut RequestOf<Self>, _serial: u64) {}
+    fn stamp(request: &mut RequestOf<Self>, serial: u64);
     /// Sent first on every connection.
     fn handshake(&self) -> Vec<RequestOf<Self>>;
     /// Queries whose replies build an [`Observed`].
@@ -65,40 +52,22 @@ pub trait Rpc: Sized + 'static {
         cmd: &VmmCommand,
         replies: &[NativeOf<Self>],
     ) -> Result<Completion<Self>, BackendError>;
-    fn stream(&self, kind: &StreamKind) -> Result<StreamRecipe, BackendError>;
     fn event(&mut self, msg: &NativeOf<Self>) -> Option<Signal>;
-    /// For polled backends: the hints that explain the change.
-    fn diff(&mut self, _before: &Observed, _now: &Observed) -> Vec<Hint> {
-        Vec::new()
-    }
-    fn stop_cause(exit: &ExitInfo, hints: &[Hint]) -> StopCause {
-        exit.explain(hints)
-    }
 }
 
 /// A reply is often not completion: `quit` is answered before the VMM ends.
 pub enum Completion<R: Rpc> {
     Done(Ack),
-    /// Answers `then` once the condition holds. The command is never sent again.
-    Await {
-        until: Condition,
-        within: Millis,
-        then: Ack,
-    },
+    AwaitClose(Millis),
     /// Sends more and calls [`Rpc::complete`] again.
     Then(Vec<RequestOf<R>>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Condition {
-    Run(RunClass),
-    ControlClosed,
-}
-
+const REPLY_TIMEOUT: Millis = Millis(10_000);
 const WAKE: TimerId = TimerId(0);
 const FIRST_BACKOFF: Millis = Millis(100);
 const MAX_BACKOFF: Millis = Millis(5_000);
-/// How often the state is read while a command waits for one, or while events cannot arrive.
+/// How often the state is read while events cannot arrive.
 const RECHECK: Millis = Millis(500);
 const MAX_ROUNDS: u32 = 8;
 const MAX_HELD_HINTS: usize = 64;
@@ -113,7 +82,7 @@ pub struct RpcTranslator<R: Rpc> {
     in_flight: VecDeque<Flight<R>>,
     commands: BTreeMap<CmdId, Active>,
     /// `None` until the VMM has told its state on the current connection.
-    observed: Option<Observed>,
+    run: Option<RunState>,
     /// The VMM does not know that somebody pressed its power button.
     stopping: Option<StopMode>,
     /// Probes that the next observation answers.
@@ -160,24 +129,10 @@ enum Job {
 struct Active {
     command: VmmCommand,
     rounds: u32,
-    waiting: Option<Waiting>,
-}
-
-struct Waiting {
-    until: Condition,
-    deadline: Millis,
-    then: Ack,
+    close_deadline: Option<Millis>,
 }
 
 impl<R: Rpc> RpcTranslator<R> {
-    pub fn rpc(&self) -> &R {
-        &self.rpc
-    }
-
-    pub fn observed(&self) -> Option<&Observed> {
-        self.observed.as_ref()
-    }
-
     fn send(
         &mut self,
         now: Millis,
@@ -192,7 +147,7 @@ impl<R: Rpc> RpcTranslator<R> {
             first_serial: self.serial,
             expected: requests.len(),
             replies: Vec::new(),
-            deadline: now.saturating_add(R::REPLY_TIMEOUT),
+            deadline: now.saturating_add(REPLY_TIMEOUT),
         };
         for mut msg in requests {
             R::stamp(&mut msg, self.serial);
@@ -263,14 +218,13 @@ impl<R: Rpc> RpcTranslator<R> {
 
     fn event(&mut self, now: Millis, channel: ChannelId, msg: &NativeOf<R>, out: &mut Outs<R>) {
         // The VMM may send every event to every connection.
-        if matches!(R::EVENTS, EventSource::Channel(source) if source != channel) && self.events.up
-        {
+        if channel == ChannelId::Control && self.events.up {
             return;
         }
         match self.rpc.event(msg) {
             None => {}
             Some(Signal::StateChanged) => self.refresh(now, out),
-            Some(Signal::Hint(hint)) if self.observed.is_some() => {
+            Some(Signal::Hint(hint)) if self.run.is_some() => {
                 out.push(Out::Event(VmmEvent::Hint(hint)));
             }
             Some(Signal::Hint(hint)) if self.held_hints.len() < MAX_HELD_HINTS => {
@@ -342,25 +296,18 @@ impl<R: Rpc> RpcTranslator<R> {
             observed.run = RunState::Stopping { mode };
         }
         self.control.failures = 0;
-        let before = self.observed.replace(observed.clone());
-        let hints = match &before {
-            Some(before) => self.rpc.diff(before, &observed),
-            None => Vec::new(),
-        };
-        let changed = before.as_ref().map(|before| &before.run) != Some(&observed.run);
+        let before = self.run.replace(observed.run.clone());
         if before.is_none() || !probes.is_empty() {
             out.push(Out::Event(VmmEvent::Observed(observed)));
-        } else if changed {
+        } else if before.as_ref() != Some(&observed.run) {
             out.push(Out::Event(VmmEvent::State(observed.run)));
         }
-        let held = std::mem::take(&mut self.held_hints);
         out.extend(
-            held.into_iter()
-                .chain(hints)
+            self.held_hints
+                .drain(..)
                 .map(|hint| Out::Event(VmmEvent::Hint(hint))),
         );
         out.extend(probes.into_iter().map(|id| Out::Ack(id, Ok(Ack::Done))));
-        self.settle_waits(out);
         if self.observe_again {
             self.observe(now, out);
         }
@@ -371,16 +318,16 @@ impl<R: Rpc> RpcTranslator<R> {
             RunState::Stopping { mode } => Some(mode),
             _ => None,
         };
-        if let Some(observed) = &mut self.observed
-            && observed.run != run
+        if let Some(previous) = &mut self.run
+            && *previous != run
         {
-            observed.run = run.clone();
+            *previous = run.clone();
             out.push(Out::Event(VmmEvent::State(run)));
         }
     }
 
     fn command(&mut self, now: Millis, id: CmdId, command: &VmmCommand, out: &mut Outs<R>) {
-        if self.observed.is_none() {
+        if self.run.is_none() {
             return out.push(Out::Ack(id, Err(BackendError::control_lost())));
         }
         if *command == VmmCommand::Probe {
@@ -392,7 +339,7 @@ impl<R: Rpc> RpcTranslator<R> {
                 let active = Active {
                     command: command.clone(),
                     rounds: 0,
-                    waiting: None,
+                    close_deadline: None,
                 };
                 self.commands.insert(id, active);
                 self.send(now, ChannelId::Control, Job::Command(id), requests, out);
@@ -409,36 +356,20 @@ impl<R: Rpc> RpcTranslator<R> {
             Ok(completion) => completion,
             Err(error) => return out.push(Out::Ack(id, Err(error))),
         };
-        let next = self
-            .observed
-            .as_ref()
-            .and_then(|observed| observed.run.after(&active.command));
+        let next = self.run.as_ref().and_then(|run| run.after(&active.command));
         match completion {
             Completion::Done(ack) => {
                 if let Some(run) = next {
                     self.set_run(run, out);
                 }
                 out.push(Out::Ack(id, Ok(ack)));
-                self.settle_waits(out);
             }
-            Completion::Await {
-                until,
-                within,
-                then,
-            } => {
+            Completion::AwaitClose(within) => {
                 if let Some(run @ RunState::Stopping { .. }) = next {
                     self.set_run(run, out);
                 }
-                active.waiting = Some(Waiting {
-                    until,
-                    deadline: now.saturating_add(within),
-                    then,
-                });
+                active.close_deadline = Some(now.saturating_add(within));
                 self.commands.insert(id, active);
-                self.settle_waits(out);
-                if matches!(until, Condition::Run(_)) {
-                    self.refresh(now, out);
-                }
             }
             Completion::Then(_) if active.rounds == MAX_ROUNDS => {
                 let error = BackendError::bug("a command needs too many rounds");
@@ -450,26 +381,6 @@ impl<R: Rpc> RpcTranslator<R> {
                 self.send(now, ChannelId::Control, Job::Command(id), requests, out);
             }
         }
-    }
-
-    /// Answers the commands that waited for the state that the VMM is in now.
-    fn settle_waits(&mut self, out: &mut Outs<R>) {
-        let Some(class) = self.observed.as_ref().map(|observed| observed.run.class()) else {
-            return;
-        };
-        self.answer_waits(Condition::Run(class), out);
-    }
-
-    fn answer_waits(&mut self, condition: Condition, out: &mut Outs<R>) {
-        let met = |active: &mut Active| {
-            let waiting = active.waiting.as_ref();
-            waiting.is_some_and(|waiting| waiting.until == condition)
-        };
-        let done = self.commands.extract_if(.., |_, active| met(active));
-        out.extend(done.filter_map(|(id, active)| {
-            let waiting = active.waiting?;
-            Some(Out::Ack(id, Ok(waiting.then)))
-        }));
     }
 
     fn disconnect(
@@ -501,14 +412,17 @@ impl<R: Rpc> RpcTranslator<R> {
         }
         self.observe_again = false;
         self.observe_at = None;
-        self.answer_waits(Condition::ControlClosed, out);
+        let finished = self
+            .commands
+            .extract_if(.., |_, active| active.close_deadline.is_some());
+        out.extend(finished.map(|(id, _)| Out::Ack(id, Ok(Ack::Done))));
         let probes = std::mem::take(&mut self.probes);
         let cut_off = std::mem::take(&mut self.commands).into_keys().chain(probes);
         out.extend(cut_off.map(|id| {
             let error = BackendError::indeterminate("the VMM went away before it answered");
             Out::Ack(id, Err(error))
         }));
-        if self.observed.take().is_some() {
+        if self.run.take().is_some() {
             let reason = reason.clone();
             out.push(Out::Event(VmmEvent::ControlLost { reason }));
         }
@@ -522,8 +436,7 @@ impl<R: Rpc> RpcTranslator<R> {
             self.disconnect(now, channel, &reason, out);
         }
         let expired = self.commands.extract_if(.., |_, active| {
-            let waiting = active.waiting.as_ref();
-            waiting.is_some_and(|waiting| waiting.deadline <= now)
+            active.close_deadline.is_some_and(|at| at <= now)
         });
         out.extend(
             expired.map(|(id, active)| {
@@ -536,33 +449,16 @@ impl<R: Rpc> RpcTranslator<R> {
         }
     }
 
-    /// How long the state may go unread.
-    fn recheck(&self) -> Option<Millis> {
-        let waits = self.commands.values().any(|active| {
-            let waiting = active.waiting.as_ref();
-            waiting.is_some_and(|waiting| matches!(waiting.until, Condition::Run(_)))
-        });
-        match R::EVENTS {
-            _ if waits => Some(RECHECK),
-            EventSource::Poll { every } => Some(every),
-            EventSource::Channel(_) if !self.events.up => Some(RECHECK),
-            _ => None,
-        }
-    }
-
     fn schedule(&mut self, now: Millis, out: &mut Outs<R>) {
-        self.observe_at = match (self.observed.is_some(), self.recheck()) {
-            (true, Some(every)) => {
-                let latest = now.saturating_add(every);
-                Some(self.observe_at.map_or(latest, |at| at.min(latest)))
-            }
-            _ => None,
-        };
-        let replies = self.in_flight.iter().map(|flight| flight.deadline);
-        let waits = self.commands.values().filter_map(|active| {
-            let waiting = active.waiting.as_ref();
-            waiting.map(|waiting| waiting.deadline)
+        self.observe_at = (self.run.is_some() && !self.events.up).then(|| {
+            let latest = now.saturating_add(RECHECK);
+            self.observe_at.map_or(latest, |at| at.min(latest))
         });
+        let replies = self.in_flight.iter().map(|flight| flight.deadline);
+        let waits = self
+            .commands
+            .values()
+            .filter_map(|active| active.close_deadline);
         let next = replies.chain(waits).chain(self.observe_at).min();
         if next == self.wake {
             return;
@@ -587,7 +483,7 @@ impl<R: Rpc> Translate for RpcTranslator<R> {
             serial: 1,
             in_flight: VecDeque::new(),
             commands: BTreeMap::new(),
-            observed: None,
+            run: None,
             stopping: None,
             probes: Vec::new(),
             observe_again: false,
@@ -607,10 +503,15 @@ impl<R: Rpc> Translate for RpcTranslator<R> {
     }
 
     fn stream(&self, kind: &StreamKind) -> Result<StreamRecipe, BackendError> {
-        self.rpc.stream(kind)
-    }
-
-    fn stop_cause(exit: &ExitInfo, hints: &[Hint]) -> StopCause {
-        R::stop_cause(exit, hints)
+        match kind {
+            StreamKind::Serial { .. } => Ok(StreamRecipe::Connect {
+                socket: SocketFile::Serial,
+            }),
+            StreamKind::Vsock { port } => Ok(StreamRecipe::HybridVsock {
+                socket: SocketFile::VsockBase,
+                port: *port,
+            }),
+            _ => Err(BackendError::bug("not a stream of the VMM")),
+        }
     }
 }

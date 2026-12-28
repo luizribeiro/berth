@@ -11,7 +11,7 @@ pub use endpoint::{
     AgentCall, Endpoint, EndpointIn, EndpointInfo, EndpointOut, FdToken, SessionId,
 };
 pub use in_process::{Happening, InProcess, Vmm};
-pub use rpc::{Completion, Condition, Correlation, EventSource, Rpc, RpcTranslator, Signal};
+pub use rpc::{Completion, Correlation, Rpc, RpcTranslator, Signal};
 pub use translate::{
     ChannelId, Codec, CodecError, CodecIn, CodecOut, In, NativeIn, NativePlanOf, Out, StreamRecipe,
     TimerId, Translate,

@@ -1,12 +1,9 @@
-use roost_lower::{RuntimeView, SocketFile};
-use roost_translate::{
-    ChannelId, Codec, CodecError, Completion, Condition, Correlation, EventSource, Rpc, Signal,
-    StreamRecipe,
-};
+use roost_lower::RuntimeView;
+use roost_translate::{Codec, CodecError, Completion, Correlation, Rpc, Signal};
 use roost_types::{DeviceSlot, GiB, Millis, SemVer};
 use roost_vmm_proto::{
-    Ack, BackendError, Hint, NativeError, Observed, PauseReason, RunState, StopMode, StreamKind,
-    VmStats, VmmCommand,
+    Ack, BackendError, Hint, NativeError, Observed, PauseReason, RunState, StopMode, VmStats,
+    VmmCommand,
 };
 use serde::{Deserialize, Serialize};
 
@@ -136,7 +133,6 @@ fn reply(message: Option<&FakeIn>) -> Result<FakeReply, BackendError> {
 impl Rpc for FakeRpc {
     type L = FakeLower;
     type Codec = FakeCodec;
-    const EVENTS: EventSource = EventSource::Channel(ChannelId::Events);
 
     fn attach(plan: &FakePlan, runtime: &RuntimeView) -> Self {
         Self {
@@ -209,11 +205,7 @@ impl Rpc for FakeRpc {
         }
         Ok(match (cmd, last) {
             (VmmCommand::Bringup, _) => Completion::Done(Ack::BroughtUp),
-            (VmmCommand::Stop(StopMode::Quit), _) => Completion::Await {
-                until: Condition::ControlClosed,
-                within: Millis(5_000),
-                then: Ack::Done,
-            },
+            (VmmCommand::Stop(StopMode::Quit), _) => Completion::AwaitClose(Millis(5_000)),
             (VmmCommand::QueryStats, FakeReply::Stats(stats)) => {
                 Completion::Done(Ack::Stats(stats))
             }
@@ -227,19 +219,6 @@ impl Rpc for FakeRpc {
             (VmmCommand::QueryStats, _) => return Err(BackendError::protocol("not statistics")),
             _ => Completion::Done(Ack::Done),
         })
-    }
-
-    fn stream(&self, kind: &StreamKind) -> Result<StreamRecipe, BackendError> {
-        match kind {
-            StreamKind::Serial { .. } => Ok(StreamRecipe::Connect {
-                socket: SocketFile::Serial,
-            }),
-            StreamKind::Vsock { port } => Ok(StreamRecipe::HybridVsock {
-                socket: SocketFile::VsockBase,
-                port: *port,
-            }),
-            _ => Err(BackendError::bug("not a stream of the VMM")),
-        }
     }
 
     fn event(&mut self, msg: &FakeIn) -> Option<Signal> {

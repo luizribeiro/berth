@@ -1,13 +1,11 @@
 use std::collections::BTreeMap;
 
-use roost_lower::{Arg, RuntimeView, SocketFile};
-use roost_translate::{
-    ChannelId, Completion, Condition, Correlation, EventSource, Rpc, Signal, StreamRecipe,
-};
+use roost_lower::{Arg, RuntimeView};
+use roost_translate::{Completion, Correlation, Rpc, Signal};
 use roost_types::{DeviceSlot, MachineType, Millis, SemVer};
 use roost_vmm_proto::{
-    Ack, BackendError, Hint, NativeError, Observed, PauseReason, RunState, StopMode, StreamKind,
-    VmStats, VmmCommand,
+    Ack, BackendError, Hint, NativeError, Observed, PauseReason, RunState, StopMode, VmStats,
+    VmmCommand,
 };
 use serde_json::{Value, json};
 
@@ -28,10 +26,6 @@ pub struct QemuRpc {
 }
 
 impl QemuRpc {
-    pub const fn runtime(&self) -> &RuntimeView {
-        &self.runtime
-    }
-
     /// The disk whose last request failed. QEMU does not say it in its state.
     fn failed_disk(&self, blocks: &Value) -> Option<DeviceSlot> {
         let failed = |block: &&Value| {
@@ -139,7 +133,6 @@ fn stats(reply: &Value) -> VmStats {
 impl Rpc for QemuRpc {
     type L = QemuLower;
     type Codec = QmpCodec;
-    const EVENTS: EventSource = EventSource::Channel(ChannelId::Events);
 
     fn attach(plan: &QemuArgv, runtime: &RuntimeView) -> Self {
         Self {
@@ -226,11 +219,7 @@ impl Rpc for QemuRpc {
             VmmCommand::Reset if std::mem::take(&mut self.resetting) => {
                 Completion::Then(vec![QmpOut::new("cont")])
             }
-            VmmCommand::Stop(StopMode::Quit) => Completion::Await {
-                until: Condition::ControlClosed,
-                within: QUIT_TIME,
-                then: Ack::Done,
-            },
+            VmmCommand::Stop(StopMode::Quit) => Completion::AwaitClose(QUIT_TIME),
             VmmCommand::QueryStats => Completion::Done(Ack::Stats(stats(reply))),
             // QEMU would also make a disk smaller, and cut off what is on it.
             VmmCommand::GrowDisk { disk, size } if std::mem::take(&mut self.measuring) => {
@@ -246,19 +235,6 @@ impl Rpc for QemuRpc {
             }
             _ => Completion::Done(Ack::Done),
         })
-    }
-
-    fn stream(&self, kind: &StreamKind) -> Result<StreamRecipe, BackendError> {
-        match kind {
-            StreamKind::Serial { .. } => Ok(StreamRecipe::Connect {
-                socket: SocketFile::Serial,
-            }),
-            StreamKind::Vsock { port } => Ok(StreamRecipe::HybridVsock {
-                socket: SocketFile::VsockBase,
-                port: *port,
-            }),
-            _ => Err(BackendError::bug("not a stream of the VMM")),
-        }
     }
 
     fn event(&mut self, msg: &QmpIn) -> Option<Signal> {

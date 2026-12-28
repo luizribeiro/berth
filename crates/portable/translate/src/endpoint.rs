@@ -444,7 +444,7 @@ impl<T: Translate> Endpoint<T> {
         if self.policy.take().is_some() {
             out.push(EndpointOut::GuestPolicy(None));
         }
-        let cause = T::stop_cause(&exit, self.hints.make_contiguous());
+        let cause = exit.explain(self.hints.make_contiguous());
         let observed = self
             .observed
             .get_or_insert_with(|| Observed::new(RunState::Unknown, self.runtime.incarnation));
