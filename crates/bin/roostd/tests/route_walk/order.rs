@@ -9,7 +9,7 @@ use roost_service::FleetService as _;
 use roost_types::{UnixMillis, VmId};
 use serde_json::{Value, json};
 
-use crate::world::{Answer, Caller, World, acl, name, request, root, user};
+use crate::world::{Answer, BACKUP, Caller, World, acl, name, request, root, user};
 
 /// Has no rights in the project `lab` but those that a test gives him.
 const OSCAR: Caller = Caller::ForeignOperator;
@@ -560,4 +560,108 @@ async fn whoever_gives_a_move_up_needs_only_the_power() {
     give(&world, "vm.configure", &path);
     let (needed, _) = all_missing(&world, ops::VM_MOVE.spec, ask).await;
     assert_eq!(needed, on(&path, &["0 vm.power VM"]));
+}
+
+/// The variables of UEFI are in the default pool, wherever the disks are.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_snapshot_needs_rights_on_the_vm_and_then_every_pool() {
+    for (op, own, expected) in [
+        (
+            ops::VM_SNAPSHOT_CREATE.spec,
+            "backup.create",
+            &[
+                "0 vm.credentials VM",
+                "1 storage.use /storage/default",
+                "2 storage.use /storage/fast",
+                "3 storage.use /storage/slow",
+            ][..],
+        ),
+        (
+            ops::VM_SNAPSHOT_RESTORE.spec,
+            "backup.restore",
+            &[
+                "0 vm.configure VM",
+                "1 vm.power VM",
+                "2 vm.credentials VM",
+                "3 storage.use /storage/default",
+                "4 storage.use /storage/fast",
+                "5 storage.use /storage/slow",
+            ],
+        ),
+        (
+            ops::VM_SNAPSHOT_DELETE.spec,
+            "vm.configure",
+            &["0 vm.credentials VM"],
+        ),
+    ] {
+        let world = World::new().await;
+        let path = web_in(&world, &["slow", "fast"]).await;
+        let web = world.vm_named("web").await;
+        give(&world, own, &path);
+        let (needed, _) = all_missing(&world, op, || world.call(op, &web)).await;
+        assert_eq!(needed, on(&path, expected), "{}", op.id);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_snapshot_is_restored_only_by_whoever_may_use_all_of_its_pools() {
+    let op = ops::VM_SNAPSHOT_RESTORE.spec;
+    for (may_use, needed) in [
+        ("/storage/default", "4 storage.use /storage/fast"),
+        ("/storage/fast", "3 storage.use /storage/default"),
+    ] {
+        for in_pools in [&["default", "fast"][..], &["fast"]] {
+            let world = World::new().await;
+            let path = web_in(&world, in_pools).await;
+            let web = world.vm_named("web").await;
+            for privilege in [
+                "backup.restore",
+                "vm.configure",
+                "vm.power",
+                "vm.credentials",
+            ] {
+                give(&world, privilege, &path);
+            }
+            give(&world, "storage.use", may_use);
+            let (missing, _) = all_missing(&world, op, || world.call(op, &web)).await;
+            assert_eq!(missing, [needed], "{in_pools:?}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_of_a_vm_needs_rights_on_that_vm() {
+    let backup = format!("/vms/{}", VmId::new(UnixMillis(5), [5; 10]));
+    let access = json!({ "door": "age1pq1", "key": "" });
+    for (op, action, own, body, expected) in [
+        (
+            ops::VM_BACKUP.spec,
+            "backup",
+            "backup.create",
+            json!({ "stop": true }),
+            &["0 vm.power VM"][..],
+        ),
+        (
+            ops::VM_BACKUP.spec,
+            "backup",
+            "backup.create",
+            json!({ "stop": false }),
+            &[],
+        ),
+        (
+            ops::VM_RESTORE.spec,
+            "restore",
+            "backup.restore",
+            json!({ "backup": BACKUP, "access": access }),
+            &["0 vm.configure VM", "1 vm.credentials VM"],
+        ),
+    ] {
+        let world = World::new().await;
+        let path = web_in(&world, &["default"]).await;
+        give(&world, own, &path);
+        give(&world, "backup.restore", &backup);
+        let ask = || request("POST", &format!("/v1{path}/{action}"), &body);
+        let (needed, _) = all_missing(&world, op, ask).await;
+        assert_eq!(needed, on(&path, expected), "{} {body}", op.id);
+    }
 }
