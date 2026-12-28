@@ -591,7 +591,14 @@ impl roost_service::testing::TestStorage for Fake {
         })
     }
 
-    async fn volume_target(&self, volume: &VolumeRef, _project: &Name) -> Result<Target, Problem> {
+    async fn volume_target(&self, volume: &VolumeRef, project: &Name) -> Result<Target, Problem> {
+        let is_it = |(name, of): &(Name, UniqueName)| {
+            VolumeRef::Name(name.clone()) == *volume && of.name == *project
+        };
+        if self.state().volumes.iter().any(is_it) {
+            let node = self.deps.node.id;
+            return Ok(Target::new_volume(volume.clone(), node, project.clone()));
+        }
         Err(Problem::new(
             ProblemCode::NotFound,
             format!("there is no volume {volume}"),

@@ -7,22 +7,22 @@ use std::{
 };
 
 use roost_api::{
-    CreateVm, Method, NodeSpec, PlanRequest, Problem, ProblemCode, PutRequest, VmCreated,
+    CreateVm, Method, NodeSpec, PlanRequest, Problem, ProblemCode, PutRequest, Verdict, VmCreated,
 };
 use roost_auth::{
-    AccessRequest, AclSpec, CONVERGER, Ceilings, ChannelPrincipal, GrantResolved, GrantSpec,
-    GuestExposure, Lease, NodeCeiling, NodeRef, OwnerChain, PolicyKind, PolicyObject, PolicySpec,
-    Principal, Privilege, RequestTarget, RoleSpec, ScopePath, Signed, Subject, Target, Use,
-    UserSpec, UserVia, WorkloadId, authorize,
+    AccessRequest, AclSpec, CONVERGER, Ceilings, ChannelPrincipal, DenyCode, GrantResolved,
+    GrantSpec, GuestExposure, Lease, NodeCeiling, NodeRef, OwnerChain, Permit, PolicyKind,
+    PolicyObject, PolicySpec, Principal, Privilege, RequestTarget, RoleSpec, ScopePath, Signed,
+    Subject, Target, Use, UserSpec, UserVia, WorkloadId, authorize,
 };
 use roost_fleet_core::{
-    CallerEvidence, ImageFacts, QUOTE_DEADLINE, REPLY_DEADLINE, RESERVATION_TTL, RejectedNode,
-    RosterOp,
+    CallerEvidence, ImageFacts, QUOTE_DEADLINE, REPLY_DEADLINE, RESERVATION_TTL, RefusalClass,
+    RejectedNode, ReserveReply, ReserveRequest, RosterOp,
 };
 use roost_service::{Ask, Clock as _, Needs, SystemClock, WriteOptions, settings};
 use roost_spec::PlacementTarget;
 use roost_types::{
-    GiB, ImageFormat, Incarnation, Labels, LeaseId, Manager, MiB, Millis, Name, NodeId,
+    Bytes64, GiB, ImageFormat, Incarnation, Labels, LeaseId, Manager, MiB, Millis, Name, NodeId,
     ReservationId, Sha256, UnixMillis, VmId, VmRef,
 };
 use serde_json::json;
@@ -975,38 +975,162 @@ async fn a_plan_says_why_a_node_was_not_chosen() {
     assert_eq!(rejected, ["roost-1", "roost-3"].into());
 }
 
+async fn put(world: &World, called: &str, spec: PolicySpec) {
+    let object = PolicyObject::new(name(called), Labels::default(), None, &spec).unwrap();
+    let put = RosterOp::PutPolicy(Box::new(object));
+    submit(&world.nodes[0], put).await.unwrap();
+    world.agree().await;
+}
+
+/// Gives bob a role with this privilege.
+async fn give_bob(world: &World, called: &str, privilege: Privilege, path: ScopePath) {
+    let role = RoleSpec {
+        description: String::new(),
+        privileges: [privilege].into(),
+    };
+    put(world, called, PolicySpec::Role(role)).await;
+    let acl = AclSpec {
+        path,
+        subject: Subject::User(name("bob")),
+        role: name(called),
+        propagate: true,
+    };
+    let entry = format!("bob-{called}");
+    put(world, &entry, PolicySpec::Acl(acl)).await;
+}
+
 /// Bob, who may create VMs and look at none, at the first node.
 async fn maker(world: &World) -> Principal {
-    let home = &world.nodes[0];
-    let put = |called: &str, spec: PolicySpec| {
-        let object = PolicyObject::new(name(called), Labels::default(), None, &spec).unwrap();
-        submit(home, RosterOp::PutPolicy(Box::new(object)))
-    };
     let bob = UserSpec {
         local_uids: [(name("roost-1"), 1000)].into(),
         ..UserSpec::default()
     };
-    put("bob", PolicySpec::User(bob)).await.unwrap();
-    let maker = RoleSpec {
-        description: String::new(),
-        privileges: [Privilege::VmCreate].into(),
-    };
-    put("maker", PolicySpec::Role(maker)).await.unwrap();
-    let acl = AclSpec {
-        path: ScopePath::Root,
-        subject: Subject::User(name("bob")),
-        role: name("maker"),
-        propagate: true,
-    };
-    put("bob-makes", PolicySpec::Acl(acl)).await.unwrap();
-    world.agree().await;
+    put(world, "bob", PolicySpec::User(bob)).await;
+    give_bob(world, "maker", Privilege::VmCreate, ScopePath::Root).await;
     Principal::User {
         user: name("bob"),
         via: UserVia::LocalSocket {
-            node: home.id(),
+            node: world.nodes[0].id(),
             uid: 1000,
         },
     }
+}
+
+/// What the first node, which bob has asked for the VM, asks the others.
+fn for_bob(world: &World, create: &CreateVm) -> ReserveRequest {
+    let home = &world.nodes[0];
+    let body = serde_json::to_vec(create).unwrap();
+    let mut request = request(Method::Post, "/v1/vms", body.clone().into()).unwrap();
+    let target = RequestTarget::Place {
+        via: home.id(),
+        nodes: world.nodes.iter().map(|node| node.id()).collect(),
+    };
+    let on_behalf = Some(ChannelPrincipal::LocalUser {
+        uid: 1000,
+        user: name("bob"),
+    });
+    let evidence = CallerEvidence {
+        proof: world.sign(&home.signer(), &mut request, target, &body, on_behalf),
+        headers: vec![("content-type".into(), "application/json".into())],
+        lease: None,
+    };
+    ReserveRequest {
+        vm: create.id.unwrap(),
+        create: Bytes64(body),
+        evidence,
+        manager: None,
+    }
+}
+
+fn asked_by_home(world: &World, at: usize, op: &'static str) -> Permit {
+    let (home, node) = (&world.nodes[0], &world.nodes[at]);
+    let home = Principal::Node { node: home.id() };
+    let target = node.node_target(node.id());
+    node.permit(op, &home, &target).unwrap()
+}
+
+/// They get the same request, and each has its own volumes and its own idea of what bob may use.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_node_decides_by_itself_who_may_create_a_vm() {
+    let world = World::fleet(&["roost-1", "roost-2", "roost-3", "roost-4"]).await;
+    let bob = maker(&world).await;
+    give_bob(&world, "network", Privilege::NetworkUse, ScopePath::Root).await;
+    give_bob(&world, "volume", Privilege::VolumeUse, ScopePath::Root).await;
+    for (called, node) in [("two", "roost-2"), ("four", "roost-4")] {
+        let node = ScopePath::Node(NodeRef::Name(name(node)));
+        give_bob(&world, called, Privilege::StorageUse, node).await;
+    }
+    for at in [1, 2] {
+        let node = &world.nodes[at];
+        let volume = (name("data"), node.project("default"));
+        node.fake.state().volumes.push(volume);
+    }
+    let mut create = vm("web", 1024);
+    create.spec.disks = serde_json::from_value(json!({
+        "root": { "source": { "volume": "data" } },
+        "swap": { "source": "blank", "size": 1 },
+    }))
+    .unwrap();
+    let request = for_bob(&world, &create);
+    let ask = async |at: usize| {
+        let node = &world.nodes[at];
+        let permit = asked_by_home(&world, at, "noderpc.reserve");
+        let reply = node.fleet.fleet.answer_reserve(&permit, request.clone());
+        let reply = reply.await.unwrap();
+        let state = node.fake.state();
+        let [record] = &state.audit[..] else {
+            panic!("{:?}", state.audit);
+        };
+        assert_eq!(record.op, "vm.create");
+        assert_eq!(record.principal.as_ref(), Some(&bob));
+        let is_held = state.held.contains_key(&create.id.unwrap());
+        assert_eq!(is_held, matches!(reply, ReserveReply::Reserved(_)));
+        (reply, record.verdict.clone())
+    };
+    let refused = |reply: ReserveReply| match reply {
+        ReserveReply::Refuse(refusal) => (refusal.class, refusal.reason),
+        reply => panic!("{reply:?}"),
+    };
+
+    let (reply, verdict) = ask(1).await;
+    assert!(matches!(reply, ReserveReply::Reserved(_)), "{reply:?}");
+    assert!(matches!(verdict, Verdict::Allow { .. }), "{verdict:?}");
+
+    let (reply, verdict) = ask(2).await;
+    let reason = "storage.use on /storage/default is not allowed".to_owned();
+    assert_eq!(refused(reply), (RefusalClass::Policy, reason));
+    // After the right to use the volume.
+    let code = DenyCode::UseDenied { index: 1 };
+    assert_eq!(verdict, Verdict::Deny { code });
+
+    // Bob does not hear that it is the volume that is not there.
+    let (reply, verdict) = ask(3).await;
+    let reason = "it does not know everything that the VM needs".to_owned();
+    assert_eq!(refused(reply), (RefusalClass::Policy, reason));
+    assert!(matches!(verdict, Verdict::Refused { .. }), "{verdict:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_vm_that_is_there_is_shown_only_to_whoever_may_read_it() {
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
+    maker(&world).await;
+    let create = vm("web", 1024);
+    let other = &world.nodes[1];
+    other.fake.run(&create, &World::alice());
+    let request = for_bob(&world, &create);
+    let ask = || {
+        let permit = asked_by_home(&world, 1, "noderpc.created");
+        let request = request.clone();
+        async move { other.fleet.fleet.answer_created(&permit, request).await }
+    };
+    let refused = ask().await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::Forbidden, "{refused:?}");
+    assert_eq!(refused.detail, "no role gives vm.read here");
+
+    let id = create.id.unwrap();
+    give_bob(&world, "reader", Privilege::VmRead, ScopePath::Vm(id)).await;
+    let shown = ask().await.unwrap();
+    assert_eq!(shown.vm.metadata.id, id.to_string());
 }
 
 #[tokio::test(flavor = "multi_thread")]
