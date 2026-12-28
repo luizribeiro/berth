@@ -124,11 +124,10 @@ fn guests_reach_exactly_these_operations() {
 fn node_rpc_is_for_nodes_and_nodes_have_nothing_else() {
     for op in OPS {
         let internal = op.path.starts_with("/v1/node/") || op.id == "image.content";
-        assert_eq!(op.node_only, internal, "{op:?}");
+        assert_eq!(op.auth == AuthKind::Node, internal, "{op:?}");
         assert_eq!(op.privilege == Some(Privilege::NodeRpc), internal, "{op:?}");
         if internal {
             assert_eq!(op.guest, GuestExposure::Never, "{op:?}");
-            assert_eq!(op.auth, AuthKind::Principal, "{op:?}");
         }
     }
 }

@@ -10,7 +10,7 @@ use std::{
     },
 };
 
-use roost_api::{OPS, ProblemCode};
+use roost_api::{AuthKind, OPS, ProblemCode};
 use serde_json::{Value, json};
 
 use crate::{
@@ -216,7 +216,7 @@ async fn no_operation_is_forgotten() {
     covered.extend(WITHOUT_COMMAND);
     let for_people = OPS.iter().filter(|op| {
         let of_a_guest = op.id.starts_with("self.");
-        !op.node_only && !of_a_guest
+        op.auth != AuthKind::Node && !of_a_guest
     });
     let forgotten: Vec<_> = for_people
         .map(|op| op.id)

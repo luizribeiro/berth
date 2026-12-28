@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, ensure};
-use roost_api::ops::OPS;
+use roost_api::{AuthKind, ops::OPS};
 use roost_caps::Cap;
 use roost_types::StorageCapability;
 use serde::{Deserialize, Serialize};
@@ -145,7 +145,7 @@ impl Catalogue {
         for cap in StorageCapability::ALL {
             add(cap.key(), "pool", None);
         }
-        for op in OPS.iter().filter(|op| !op.node_only) {
+        for op in OPS.iter().filter(|op| op.auth != AuthKind::Node) {
             add(op.id, "api", Some(op.summary));
         }
         let commands: Vec<String> =

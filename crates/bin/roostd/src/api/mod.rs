@@ -162,7 +162,7 @@ impl Api {
                 self.budget.charge(&spender, now);
                 (None, arriving)
             }
-            AuthKind::LocalAdmin | AuthKind::Principal => {
+            AuthKind::LocalAdmin | AuthKind::Node | AuthKind::Principal => {
                 let caller = self.authenticate(&parts, body.as_deref(), &peer).await;
                 // What goes wrong in here says nothing about the caller.
                 if let Err(problem) = caller.as_ref()
@@ -243,9 +243,10 @@ fn forgotten_project(params: &Params, parts: &Parts) -> Option<String> {
 
 /// What some peers may never call, for the operations that nobody asks who calls.
 fn check_peer(spec: &OpSpec, peer: &PeerIdentity) -> Result<(), (Verdict, Problem)> {
-    let asks_who = matches!(spec.auth, AuthKind::Principal | AuthKind::LocalAdmin);
     let detail = match peer {
-        PeerIdentity::Guest { .. } if spec.guest == GuestExposure::Never && !asks_who => {
+        PeerIdentity::Guest { .. }
+            if spec.guest == GuestExposure::Never && !spec.auth.asks_who() =>
+        {
             format!("no guest may call {}", spec.id)
         }
         // An invite is for joining. Whoever joined comes back with its own key.

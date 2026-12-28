@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use anyhow::{Context as _, ensure};
-use roost_api::{Method, OpScope, OpSpec, ops::OPS};
+use roost_api::{AuthKind, Method, OpScope, OpSpec, ops::OPS};
 
 /// The calls behind each property of a manifest.
 const DECLARED: &[(&str, &[&str])] = &[
@@ -93,7 +93,7 @@ const NOT_DECLARED: &[(&str, &[&str])] = &[
 
 /// The calls that people make to change something.
 fn writes() -> impl Iterator<Item = &'static OpSpec> {
-    let writes = |op: &&OpSpec| !op.node_only && op.method != Method::Get;
+    let writes = |op: &&OpSpec| op.auth != AuthKind::Node && op.method != Method::Get;
     OPS.iter().copied().filter(writes)
 }
 

@@ -5,7 +5,9 @@ use std::time::Duration;
 use http::{Request, StatusCode};
 use http_body_util::{BodyExt as _, StreamBody};
 use hyper::body::Frame;
-use roost_api::{AuditRecord, Grant, List, MANAGER_HEADER, OPS, PeerKind, ProblemCode, Verdict};
+use roost_api::{
+    AuditRecord, AuthKind, Grant, List, MANAGER_HEADER, OPS, PeerKind, ProblemCode, Verdict,
+};
 use roost_auth::{
     BuiltinRole, Creator, GrantResolved, PolicyKind, PolicySpec, Principal, Privilege, RoleSpec,
 };
@@ -104,7 +106,7 @@ async fn a_name_that_another_node_has_too_is_no_name() {
     // Whoever looks, logs in to what it has seen, or copies it.
     let about_a_vm = OPS
         .iter()
-        .filter(|spec| spec.path_params.contains(&"vm") && !spec.node_only);
+        .filter(|spec| spec.path_params.contains(&"vm") && spec.auth != AuthKind::Node);
     let mut asked = 0;
     for spec in about_a_vm {
         let mut request = world.call(spec, &web);

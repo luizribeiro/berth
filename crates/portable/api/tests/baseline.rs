@@ -16,7 +16,7 @@ fn facts(op: &OpSpec) -> Value {
         AuthKind::Invite => "invite",
         AuthKind::Authority => "authority",
         AuthKind::LocalAdmin => "localAdmin",
-        AuthKind::Principal if op.node_only => "node",
+        AuthKind::Node => "node",
         AuthKind::Principal => "principal",
     };
     let guest = match op.guest {

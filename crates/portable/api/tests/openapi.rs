@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use roost_api::{OPS, openapi};
+use roost_api::{AuthKind, OPS, openapi};
 use serde_json::Value;
 
 fn references<'a>(value: &'a Value, found: &mut BTreeSet<&'a str>) {
@@ -27,8 +27,9 @@ fn exporting_image_bytes_requires_a_pin_and_permission_to_use_the_image() {
     assert_eq!(export["parameters"][1]["required"], true);
     let op = roost_api::find("image.export").unwrap();
     assert_eq!(op.uses, &[roost_auth::Privilege::ImageUse]);
-    assert!(!op.node_only);
-    assert!(roost_api::find("image.content").unwrap().node_only);
+    assert_eq!(op.auth, AuthKind::Principal);
+    let content = roost_api::find("image.content").unwrap();
+    assert_eq!(content.auth, AuthKind::Node);
 }
 
 #[test]

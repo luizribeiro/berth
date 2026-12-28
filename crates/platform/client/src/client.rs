@@ -11,9 +11,9 @@ use http_body_util::{BodyExt, Limited};
 use hyper::body::Incoming;
 use iroh::SecretKey;
 use roost_api::{
-    AuthKind, ExportQuery, Image, ImagePath, Metadata, MoveReply, MoveVm, NoBody, NoPath, Op,
-    OpScope, OpState, Operation, OperationPath, OperationQuery, PathParams, Payload, PayloadKind,
-    PlanReply, Problem, ProblemCode, ProjectQuery, RosterPage, RosterQuery, Upgrade, VmPath,
+    ExportQuery, Image, ImagePath, Metadata, MoveReply, MoveVm, NoBody, NoPath, Op, OpScope,
+    OpState, Operation, OperationPath, OperationQuery, PathParams, Payload, PayloadKind, PlanReply,
+    Problem, ProblemCode, ProjectQuery, RosterPage, RosterQuery, Upgrade, VmPath,
     ops::{IMAGE_EXPORT, OPERATION_GET, ROSTER_GET, VM_LOCATE, VM_MOVE},
 };
 use roost_auth::{NodeRef, RequestTarget, Signed, SignerId, SoftwareKey};
@@ -871,7 +871,7 @@ impl Client {
         let upgrade = draft.spec.reply == PayloadKind::Upgrade;
         let (mut head, digest) = draft.head(&self.extras, upgrade)?;
         if let (Route::Fleet { signer, .. }, Some(target), true) =
-            (&self.shared.route, &to.target, needs_proof(draft.spec.auth))
+            (&self.shared.route, &to.target, draft.spec.auth.asks_who())
         {
             signer.sign(&mut head, ProofScope::new(target.clone(), digest))?;
         }
@@ -987,11 +987,6 @@ fn lookup(roster: &Roster, node: NodeId, saved: Option<&NodeAddr>) -> Option<Nod
         extend(&mut address.direct, &saved.direct);
     }
     Some(address)
-}
-
-/// The other kinds are public, or carry their proof in the body.
-fn needs_proof(auth: AuthKind) -> bool {
-    matches!(auth, AuthKind::Principal | AuthKind::LocalAdmin)
 }
 
 async fn bind(

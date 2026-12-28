@@ -112,7 +112,7 @@ fn auth(op: &OpSpec) -> &'static str {
         AuthKind::Invite => "invite",
         AuthKind::Authority => "authority",
         AuthKind::LocalAdmin => "localAdmin",
-        AuthKind::Principal if op.node_only => "node",
+        AuthKind::Node => "node",
         AuthKind::Principal => "principal",
     }
 }

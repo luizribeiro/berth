@@ -387,7 +387,12 @@ async fn a_peer_that_fails_to_sign_is_slowed_down() {
 async fn what_nobody_signs_is_not_free() {
     let world = World::new().await;
     let web = world.vm("web").await;
-    let is_signed = |spec: &OpSpec| matches!(spec.auth, AuthKind::LocalAdmin | AuthKind::Principal);
+    let is_signed = |spec: &OpSpec| {
+        matches!(
+            spec.auth,
+            AuthKind::LocalAdmin | AuthKind::Node | AuthKind::Principal
+        )
+    };
     let unsigned = OPS.iter().filter(|spec| !is_signed(spec));
     for (n, spec) in (0..).zip(unsigned) {
         let peer = PeerIdentity::Endpoint {
@@ -522,10 +527,13 @@ async fn a_version_is_compared_or_refused() {
     let web = world.vm("web").await;
     let changes = OPS.iter().filter(|spec| {
         spec.method != Method::Get
-            && matches!(spec.auth, AuthKind::LocalAdmin | AuthKind::Principal)
+            && matches!(
+                spec.auth,
+                AuthKind::LocalAdmin | AuthKind::Node | AuthKind::Principal
+            )
     });
     for spec in changes {
-        let caller = if spec.node_only {
+        let caller = if spec.auth == AuthKind::Node {
             Caller::Node
         } else {
             Caller::Root

@@ -24,8 +24,21 @@ pub enum AuthKind {
     Authority,
     /// Administrative access on this node's local socket.
     LocalAdmin,
+    /// The key of another node of the fleet.
+    Node,
     /// Any authenticated principal, which `authorize` then checks.
     Principal,
+}
+
+impl AuthKind {
+    /// Whether the caller proves who it is before anything else is looked at. The other kinds are
+    /// public, or carry their proof in the body.
+    pub const fn asks_who(self) -> bool {
+        match self {
+            Self::Public | Self::Invite | Self::Authority => false,
+            Self::LocalAdmin | Self::Node | Self::Principal => true,
+        }
+    }
 }
 
 /// Which node executes the operation.
@@ -61,8 +74,6 @@ pub struct OpSpec {
     /// What to check instead when the request is about another kind of target.
     pub alternate: Option<(TargetKind, Privilege)>,
     pub guest: GuestExposure,
-    /// Only other nodes of the fleet may call it.
-    pub node_only: bool,
     pub scope: OpScope,
     pub body: PayloadKind,
     pub reply: PayloadKind,

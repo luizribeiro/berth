@@ -260,7 +260,7 @@ impl Call {
                 is_local && matches!(principal, Principal::LocalAdmin { .. }),
                 "an administrator of this node, on its own socket",
             )
-        } else if self.spec.node_only {
+        } else if self.spec.auth == AuthKind::Node {
             (
                 matches!(principal, Principal::Node { .. }),
                 "another node of the fleet",

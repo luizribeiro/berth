@@ -68,7 +68,6 @@ const COMMON: OpSpec = OpSpec {
     alternate: None,
     target: TargetKind::System,
     guest: GuestExposure::Never,
-    node_only: false,
     scope: OpScope::Local,
     body: PayloadKind::Empty,
     reply: PayloadKind::Empty,
@@ -349,7 +348,7 @@ ops! {
 
     IMAGE_CONTENT: "image.content" Get "/v1/images/by-digest/{sha256}/content"
         (DigestPath, ContentQuery, NoBody) -> Bytes
-        [NodeRpc, Image, Never, Local] { node_only: true }
+        [NodeRpc, Image, Never, Local] { auth: AuthKind::Node }
         "Download an image to another node";
 
     VOLUME_LIST: "volume.list" Get "/v1/volumes"
@@ -769,72 +768,72 @@ ops! {
 
     NODERPC_QUOTE: "noderpc.quote" Post "/v1/node/quote"
         (NoPath, NoQuery, QuoteRequest) -> QuoteReply
-        [NodeRpc, Node, Never, Local] { node_only: true }
+        [NodeRpc, Node, Never, Local] { auth: AuthKind::Node }
         "Ask whether this node can take a VM";
 
     NODERPC_RESERVE: "noderpc.reserve" Post "/v1/node/reserve"
         (NoPath, NoQuery, ReserveRequest) -> ReserveReply
-        [NodeRpc, Node, Never, Local] { node_only: true }
+        [NodeRpc, Node, Never, Local] { auth: AuthKind::Node }
         "Hold capacity on this node";
 
     NODERPC_COMMIT: "noderpc.commit" Post "/v1/node/commit"
         (NoPath, NoQuery, CommitRequest) -> CommitReply
-        [NodeRpc, Node, Never, Local] { node_only: true }
+        [NodeRpc, Node, Never, Local] { auth: AuthKind::Node }
         "Turn a reservation into a VM";
 
     NODERPC_RELEASE: "noderpc.release" Post "/v1/node/release"
         (NoPath, NoQuery, ReleaseRequest) -> NoBody
-        [NodeRpc, Node, Never, Local] { node_only: true, success: 204 }
+        [NodeRpc, Node, Never, Local] { auth: AuthKind::Node, success: 204 }
         "Give a reservation back";
 
     NODERPC_OUTCOME: "noderpc.outcome" Post "/v1/node/outcome"
         (NoPath, NoQuery, OutcomeRequest) -> OutcomeReply
-        [NodeRpc, Node, Never, Local] { node_only: true }
+        [NodeRpc, Node, Never, Local] { auth: AuthKind::Node }
         "Ask what became of a commit";
 
     NODERPC_ADVERT: "noderpc.advert" Post "/v1/node/advert"
         (NoPath, NoQuery, NoBody) -> AdvertReply
-        [NodeRpc, Node, Never, Local] { node_only: true }
+        [NodeRpc, Node, Never, Local] { auth: AuthKind::Node }
         "Ask a node what it offers";
 
     NODERPC_CREATED: "noderpc.created" Post "/v1/node/created"
         (NoPath, NoQuery, ReserveRequest) -> VmCreated
-        [NodeRpc, Node, Never, Local] { node_only: true }
+        [NodeRpc, Node, Never, Local] { auth: AuthKind::Node }
         "Show a new VM to the node that placed it, which proves for whom";
 
     NODERPC_ROSTER: "noderpc.roster" Post "/v1/node/roster"
         (NoPath, NoQuery, RosterSync) -> RosterPage
-        [NodeRpc, Node, Never, Local] { node_only: true }
+        [NodeRpc, Node, Never, Local] { auth: AuthKind::Node }
         "Exchange the signed changes that the other node lacks";
 
     NODERPC_LOCATE: "noderpc.locate" Post "/v1/node/locate"
         (NoPath, NoQuery, LocateRequest) -> LocateReply
-        [NodeRpc, Node, Never, Local] { node_only: true }
+        [NodeRpc, Node, Never, Local] { auth: AuthKind::Node }
         "Ask a node which VMs it holds under an id or a name";
 
     NODERPC_MOVE: "noderpc.move" Get "/v1/node/move"
         (NoPath, NoQuery, NoBody) -> Upgrade
-        [NodeRpc, Node, Never, Local] { node_only: true, success: 101 }
+        [NodeRpc, Node, Never, Local] { auth: AuthKind::Node, success: 101 }
         "Transfer a stopped VM between nodes";
 
     NODERPC_PROJECT: "noderpc.project" Post "/v1/node/project"
         (NoPath, NoQuery, AskProject) -> ProjectContents
-        [NodeRpc, Node, Never, Local] { node_only: true }
+        [NodeRpc, Node, Never, Local] { auth: AuthKind::Node }
         "Ask a node what it has in a project that is about to be deleted";
 
     NODERPC_LEASE: "noderpc.lease" Post "/v1/node/lease"
         (NoPath, NoQuery, LeaseRequest) -> LeaseReply
-        [NodeRpc, Grant, Never, Home] { node_only: true }
+        [NodeRpc, Grant, Never, Home] { auth: AuthKind::Node }
         "Take capacity out of a guest's grant";
 
     NODERPC_SETTLE: "noderpc.settle" Post "/v1/node/settle"
         (NoPath, NoQuery, SettleRequest) -> NoBody
-        [NodeRpc, Grant, Never, Home] { node_only: true, success: 204 }
+        [NodeRpc, Grant, Never, Home] { auth: AuthKind::Node, success: 204 }
         "Report where a leased VM was created";
 
     NODERPC_UNLEASE: "noderpc.unlease" Post "/v1/node/unlease"
         (NoPath, NoQuery, UnleaseRequest) -> NoBody
-        [NodeRpc, Grant, Never, Home] { node_only: true, success: 204 }
+        [NodeRpc, Grant, Never, Home] { auth: AuthKind::Node, success: 204 }
         "Return leased capacity";
 }
 

@@ -51,7 +51,10 @@ fn json<T: serde::de::DeserializeOwned>(value: Value) -> T {
 }
 
 fn asks_who(spec: &OpSpec) -> bool {
-    matches!(spec.auth, AuthKind::LocalAdmin | AuthKind::Principal)
+    matches!(
+        spec.auth,
+        AuthKind::LocalAdmin | AuthKind::Node | AuthKind::Principal
+    )
 }
 
 fn is_list(spec: &OpSpec) -> bool {
@@ -73,7 +76,7 @@ fn passes(caller: Caller, spec: &OpSpec) -> bool {
     if spec.auth == AuthKind::LocalAdmin {
         return caller == Caller::Root;
     }
-    if spec.node_only {
+    if spec.auth == AuthKind::Node {
         // A guest asks for the one, and the home node for the other.
         let is_for_others = ["noderpc.lease", "noderpc.project"].contains(&spec.id);
         return caller == Caller::Node && !is_for_others;
@@ -342,7 +345,7 @@ async fn another_node_than_the_home_changes_no_policy() {
     world.fleet.move_home(world.attic);
     let before = world.fleet.roster().head();
     for spec in OPS.iter().filter(|spec| spec.scope == OpScope::Home) {
-        if !asks_who(spec) || spec.node_only {
+        if !asks_who(spec) || spec.auth == AuthKind::Node {
             continue;
         }
         let answer = world
@@ -398,7 +401,7 @@ async fn a_node_speaks_for_its_own_callers_and_not_for_others() {
         world.send(world.peer(Caller::Node), request).await
     };
     let guest = ChannelPrincipal::Workload;
-    for spec in OPS.iter().filter(|spec| spec.node_only) {
+    for spec in OPS.iter().filter(|spec| spec.auth == AuthKind::Node) {
         let answer = speak(spec, guest(on_attic.clone())).await;
         let body = answer.body;
         assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}: {body}", spec.id);
@@ -428,7 +431,7 @@ async fn a_node_speaks_for_its_own_callers_and_not_for_others() {
             },
         },
     );
-    for spec in OPS.iter().filter(|spec| spec.node_only) {
+    for spec in OPS.iter().filter(|spec| spec.auth == AuthKind::Node) {
         let answer = speak(spec, guest(on_attic.clone())).await;
         let gets_through = is_unwritten(&answer);
         assert_eq!(gets_through, spec.id == "noderpc.lease", "{}", answer.body);
