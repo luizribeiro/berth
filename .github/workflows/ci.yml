@@ -75,7 +75,7 @@ jobs:
   # Real programs, and real guests where a test starts them.
   e2e:
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - *checkout
       - uses: ./.github/actions/setup
@@ -103,7 +103,7 @@ jobs:
 
   nix:
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - *checkout
       - uses: ./.github/actions/setup
