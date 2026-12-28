@@ -1,11 +1,9 @@
 use std::{
     io::{Read, Write},
     net::UdpSocket,
-    process::{Child, Stdio},
+    process::Stdio,
     thread,
 };
-
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 use super::*;
 
@@ -157,38 +155,19 @@ impl Lab {
     }
 
     pub(super) fn replay(&self, name: &str, bytes: u32) -> Console {
-        let child = self
-            .command(bin("roost"))
-            .args(["vm", "console", name, "--replay", &bytes.to_string()])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        Console {
-            child,
-            pending: Vec::new(),
-        }
+        Console::replay(self.command(bin("roost")), name, bytes)
     }
 
     pub(super) fn console(&self, name: &str) -> Console {
         let until = Instant::now() + Duration::from_secs(10);
         loop {
             let mut console = self.replay(name, 0);
-            if console.line("printf 'SHELL-%s\\n' READY").is_ok() {
-                match console.observe("SHELL-READY", until) {
-                    Some(true) => return console,
-                    Some(false) => panic!("console handshake timed out"),
-                    None => {}
-                }
+            if console.handshake("printf 'SHELL-%s\\n' READY", "SHELL-READY", until) {
+                return console;
             }
-            let status = wait_for(|| console.child.try_wait().unwrap());
-            let reason = read(console.child.stderr.take().unwrap());
-            let text = String::from_utf8_lossy(&reason);
+            let text = wait_for(|| console.failure());
             assert!(
-                !status.success()
-                    && text.contains("its proxy does not answer yet")
-                    && Instant::now() < until,
+                text.contains("its proxy does not answer yet") && Instant::now() < until,
                 "console: {text}"
             );
             thread::sleep(Duration::from_millis(100));
@@ -230,79 +209,6 @@ fn incarnation(machine: &Value, uid: &str, previous: Option<&str>) -> Option<Str
             Some(current.to_owned())
         }
         phase => panic!("expected running, got {phase}"),
-    }
-}
-
-pub(super) struct Console {
-    child: Child,
-    pending: Vec<u8>,
-}
-
-impl Drop for Console {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-impl Console {
-    fn line(&mut self, command: &str) -> std::io::Result<()> {
-        writeln!(self.child.stdin.as_mut().unwrap(), "{command}")
-    }
-
-    pub(super) fn write(&mut self, command: &str) {
-        self.line(command).unwrap();
-    }
-
-    pub(super) fn send(&mut self, command: &str, wanted: &str) {
-        self.write(command);
-        self.expect(wanted);
-    }
-
-    pub(super) fn expect(&mut self, wanted: &str) {
-        assert_eq!(
-            self.observe(wanted, Instant::now() + Duration::from_secs(10)),
-            Some(true),
-            "console did not return {wanted}"
-        );
-    }
-
-    pub(super) fn heard(&mut self, marker: &str, interval: Duration) -> anyhow::Result<bool> {
-        self.observe(marker, Instant::now() + interval)
-            .ok_or_else(|| anyhow::anyhow!("console closed while waiting for {marker}"))
-    }
-
-    // An EOF during a quiet interval is a failure, even if no matching text arrived.
-    fn observe(&mut self, marker: &str, until: Instant) -> Option<bool> {
-        let pipe = self.child.stdout.as_mut().unwrap();
-        let mut chunk = [0; 4096];
-        let mut from = 0;
-        loop {
-            if let Some(offset) = self.pending[from..]
-                .windows(marker.len())
-                .position(|s| s == marker.as_bytes())
-            {
-                self.pending.drain(..from + offset + marker.len());
-                return Some(true);
-            }
-            let Some(left) = until.checked_duration_since(Instant::now()) else {
-                return Some(false);
-            };
-            let timeout = Timespec::try_from(left).unwrap();
-            if poll(&mut [PollFd::new(pipe, PollFlags::IN)], Some(&timeout)).unwrap() == 0 {
-                return Some(false);
-            }
-            let count = pipe.read(&mut chunk).unwrap();
-            if count == 0 {
-                return None;
-            }
-            from = (self.pending.len() + 1).saturating_sub(marker.len());
-            self.pending.extend_from_slice(&chunk[..count]);
-            assert!(
-                self.pending.len() <= 1 << 20,
-                "excessive guest console output"
-            );
-        }
     }
 }
 
@@ -355,47 +261,6 @@ mod tests {
         started_vm("vm", &machine("running", Some("requested")), None, || {
             machine("running", Some("replacement"))
         });
-    }
-
-    #[test]
-    fn console_distinguishes_a_pause_from_eof_and_keeps_buffered_replies() {
-        let child = Command::new("cat")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut console = Console {
-            child,
-            pending: Vec::new(),
-        };
-        console.write("noise");
-        assert_eq!(console.observe("missing", Instant::now()), Some(false));
-        console.send("FIRST NEXT", "FIRST");
-        console.expect("NEXT");
-        console.write("EARLY");
-        let queued = |console: &mut Console| {
-            lifecycle::queued_input(
-                console,
-                "EARLY",
-                Duration::from_secs(1),
-                Console::heard,
-                |_| panic!("resumed after a premature answer or console failure"),
-            )
-        };
-        assert!(
-            queued(&mut console)
-                .unwrap_err()
-                .to_string()
-                .contains("paused")
-        );
-        assert!(!console.heard("missing", Duration::from_millis(10)).unwrap());
-        drop(console.child.stdin.take());
-        assert!(
-            queued(&mut console)
-                .unwrap_err()
-                .to_string()
-                .contains("closed")
-        );
     }
 
     #[test]

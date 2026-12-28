@@ -7,26 +7,13 @@ const READ_DISK: &str = "dd if=/dev/vda bs=1M skip=133 count=1 2>/dev/null | hea
 const WRITE_DISK: &str = "dd of=/dev/vda bs=1M seek=133 conv=notrunc && sync";
 
 fn queued_input(lab: &Lab, uid: &str, nonce: &str, resume: impl FnOnce()) {
-    let mut queued = lab.replay(uid, 4096);
-    // Silence only proves the VM is paused once the new console has attached.
-    queued.expect(&format!("BEFORE-{nonce}"));
-    queued.write(&format!(
+    let command = format!(
         "{SAME_BOOT} && {READ_DISK} && \
          test \"$(head -1 /tmp/prior)\" = \"$(cat /tmp/boot)\" && \
          test \"$(tail -1 /tmp/prior)\" = \"$(cat /tmp/nonce)\" && \
          echo QUEUED-$(cat /tmp/nonce)"
-    ));
-    lifecycle::queued_input(
-        &mut queued,
-        &format!("QUEUED-{nonce}"),
-        Duration::from_secs(10),
-        Console::heard,
-        |_| {
-            resume();
-            Ok(())
-        },
-    )
-    .unwrap();
+    );
+    lab.replay(uid, 4096).queued_input(nonce, &command, resume);
 }
 
 fn guest_reboot(lab: &Lab, uid: &str, nonce: &str) {
@@ -206,7 +193,7 @@ fn exercise(backend: &str, efi: bool, legacy: bool) {
         );
         let restarted = node::start(&lab, uid, Some(first));
         let second = restarted["incarnation"].as_str().unwrap();
-        assert_ne!(first, second);
+        lifecycle::restarted((first, &original["abi"]), (second, &restarted["abi"])).unwrap();
         assert!(node::ready(&lab, uid, &restarted).is_none());
         wait_for(|| verify("running", second).then_some(()));
         lab.console(uid).send(
@@ -231,37 +218,37 @@ fn exercise(backend: &str, efi: bool, legacy: bool) {
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows lifecycle.pause lifecycle.readopt console.serial boot.direct-kernel vm.pause vm.resume vm.restart on vz-arm64"]
 fn vz_direct() {
     exercise("vz", false, false);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows lifecycle.pause lifecycle.readopt console.serial boot.uefi vm.pause vm.resume vm.restart on vz-arm64"]
 fn vz_efi() {
     exercise("vz", true, false);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows lifecycle.pause lifecycle.readopt console.serial boot.uefi vm.pause vm.resume vm.restart on hvf-arm64"]
 fn hvf_efi() {
     exercise("qemu", true, false);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; refuses vm.pause vm.resume on vz-arm64 when old-proxy"]
 fn old_proxy_vz_direct() {
     exercise("vz", false, true);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; refuses vm.pause vm.resume on vz-arm64 when old-proxy"]
 fn old_proxy_vz_efi() {
     exercise("vz", true, true);
 }
 
 #[test]
-#[ignore = "e2e"]
+#[ignore = "e2e; refuses vm.pause vm.resume on hvf-arm64 when old-proxy"]
 fn old_proxy_hvf_efi() {
     exercise("qemu", true, true);
 }

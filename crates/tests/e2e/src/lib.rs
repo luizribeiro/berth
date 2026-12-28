@@ -2,6 +2,7 @@
 //! `just e2e <file>` builds what they need and runs them.
 
 mod client_env;
+mod console;
 mod env;
 mod fleet;
 mod guests;
@@ -10,6 +11,7 @@ mod lab;
 mod snapshot;
 
 pub use client_env::{ClientEnv, run};
+pub use console::Console;
 pub use env::{bin, bundle, fixture};
 pub use fleet::Member;
 pub use guests::BOOT_ID;
