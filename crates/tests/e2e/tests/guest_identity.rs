@@ -83,9 +83,16 @@ async fn a_guest_runs_a_vm_on_another_node() {
     assert_eq!(names_on(&home, "attic").await, ["child"]);
     assert_eq!(names_on(&home, "home").await, ["parent"]);
 
-    // A pipe would keep the script waiting for the console after the line has come.
-    let console = "{ grep --text --max-count 1 login: \
-                   < <(timeout 180 roost vm console child --replay 65536 < <(sleep 180)); } 2>/dev/null";
+    // The login prompt has no newline. The console also needs its input held open until then.
+    let console = r#"
+        coproc { exec timeout 180 roost vm console child --replay 65536; }
+        reader=$COPROC_PID
+        trap 'kill "$reader" 2>/dev/null; wait "$reader" 2>/dev/null' EXIT
+        while IFS= read -r -d : chunk; do
+            [[ $chunk == *login ]] && exit 0
+        done <&"${COPROC[0]}"
+        exit 1
+    "#;
     inside(&home, console).await;
     agent(&home, "child").await;
     let boot_id = "cat /proc/sys/kernel/random/boot_id";
