@@ -1,0 +1,94 @@
+# Finding and testing Roost features
+
+Start in the development shell at the repository root. Listing the catalogue needs neither a hypervisor nor a guest image.
+
+```sh
+just features
+just features --feature vm.snapshot
+just features --backend hvf --missing-tests
+just features --target kvm-arm64 --feature lifecycle.pause
+just features --feature vm.move --env virtual
+just features --json | jq '.targets[] | [.id, .backend, .accelerator, .arch]'
+```
+
+A feature is a behavior someone can ask Roost to provide. A backend capability is the subset that placement can require of a VMM. A pool advertises storage operations separately. For example, `vm.snapshot.restore` is a command and an API call. Its tests also exercise `storage.snapshot`. Neither needs a new flag in the VMM protocol.
+
+## Reading the results
+
+- **Offers** describe the reference configurations in the [backend guide](guide/backend-support.md). Yes, no, varies and unavailable come from offline probes and lowering checks. Node means the host supplies the operation. A blank declaration says nothing about support. Use `roost node capabilities` and `roost storage capabilities` on the actual fleet.
+- **Tests** count positive behavioral links in the selection. A contract checks the plan or specification. A refusal checks that an invalid or unsupported request is rejected. One case can check both success and refusal. Conditional branches and contracts alone leave a gap in `--missing-tests`.
+- **Results** are observations from individual executions. There are none until you run tests or load reports. A skipped test, an unconfirmed conditional branch or a cached build cannot establish a pass. The fake exercises a simulation. A test under TCG exercises emulation. A host check may never boot a guest.
+
+Use an exact target to see gaps for one configuration. `--backend qemu` includes multiple accelerators. `--target any` selects backend-independent checks. A directed pair, such as `'vz-arm64>hvf-arm64'`, describes both ends of a move or switch. Quote it in a shell. Tests that exercise both directions have two links and run once per suite and build variant.
+
+## Running tests and saving evidence
+
+```sh
+just features --target fake-x86_64 --feature lifecycle.pause --run --report target/pause.json
+just features --target kvm-x86_64 --feature vm.snapshot.restore --run --report target/linux.json
+just features --test paused_guest_outlives_the_daemon_and_restarts --target kvm-arm64
+```
+
+Inspect the selection first. A feature filter includes its children. Use `--test` with the exact name, including Rust modules, to narrow the selection. A full run can be expensive. Physical suites require an explicit `--env physical`. An incompatible target is recorded as skipped and returns a failing command. A runtime skip can be normal, for example when a refusal check finds that the host offers the feature. A run with only skips fails. The report includes failures even if another suite cannot start.
+
+For Apple silicon, prepare the [signed runtime and inputs](experiments/macos-lab.md). For example, run the following in the lab and copy the report to your laptop.
+
+```sh
+just features --target vz-arm64 --feature vm.snapshot.restore --run --report target/vz.json
+just features --feature vm.snapshot.restore --results target/linux.json --results target/vz.json --json
+```
+
+Use a separate `--report` path for each run. The runner replaces that file on completion. It contains all `results` from the selected tests. If a case verifies only some of its claims on this host, a query for a missing claim will show a skip. You can still query the file for the other claims.
+
+The JSON view includes `features`, `targets`, `tests`, `unmapped` and the selected `results`. When reading saved files, the CLI lists renamed tests and incompatible claims separately under `stale` and excludes them from the results. Each observation preserves the case and its claims, execution mode, status, reason, duration in milliseconds, start time in Unix seconds, driver OS and architecture, source revision and whether binaries were supplied. A dirty or unknown revision and prebuilt binaries limit reproducibility. The revision identifies the checkout running the tests. It cannot identify a separately built daemon. Raw guest output is excluded. Use the printed command to investigate a failure.
+
+The runner groups exact selectors and prepares the Linux binaries and fixture union once. A fake-only selection usually needs no Nix images. For repeated local runs with trusted matching binaries, set absolute `ROOST_BIN_DIR` and `ROOST_FIXTURES` paths and point `ROOST_BUNDLE` at the corresponding bundle. Linux daemon and CLI tests require the failpoints build. On macOS the archive worker must sit beside both the daemon and proxy. The VZ agent proxy test requires a bundle with the agent initramfs. The EFI proxy tests also need `ROOST_EFI_DISK`. The old-proxy tests need a matching protocol 2.0 fixture.
+
+For the [image worker probes](experiments/image-worker.md#reproduce-the-checks), set `ROOST_IMAGE_WORKER_GUEST` to the compiled Wasm module, `ROOST_WASMI_PACKAGED_DAEMON` to the packaged daemon beside its worker and `ROOST_CODEC_DEBIAN_QCOW2` to the [pinned ARM64 image](../crates/tests/e2e/tests/macos/image_worker.rs). The Linux backup recovery script needs age 1.3 or later, OpenSSL, jq, zstd and GNU coreutils.
+
+## Adding a feature or backend
+
+1. Define the capability, storage operation, public API operation or CLI action where Roost implements it. The inventory reads `Cap::ALL`, `StorageCapability::ALL`, public `OPS` and Clap commands. Add a key for a cross-cutting workflow in [the inventory](../xtask/src/features/mod.rs) if none of these describes it. Untested keys are visible immediately.
+2. Put the assertion at the lowest level that can observe the behavior. Keep product-specific unit tests with their crates. Put reusable guest assertions in [checks](../crates/tests/checks/src) and real daemon scenarios in [e2e](../crates/tests/e2e). For example, the [snapshot helper](../crates/tests/e2e/src/snapshot.rs) checks the same typed VM and snapshot records on Linux and macOS. Each test supplies its own CLI invocation and verifies its own disk and firmware changes.
+3. For a new backend or accelerator, add a reference column in [matrix.rs](../crates/tests/conformance/tests/matrix.rs) using the backend's own offers. Include blocked and limited hosts. Register which runner can actually execute it. Check host eligibility in [run.rs](../xtask/src/features/run.rs). An emulated probe or a reference offer never enables a hardware pass. The small conformance boot guest uses x86 instructions. Native ARM Linux and Apple tests use their own guests with the shared lifecycle assertions.
+4. Regenerate changed reference data with `just matrix`. Run `just test xtask features::` and the affected tests. The workspace checks selectors, unknown keys, missing links and generated file drift. Use `just lint`, `just test` and `just check` before handoff.
+
+### Linking a test
+
+Keep the original Rust test and add its claims to the ignore reason. A clause names the asserted behaviors and the configurations that exercise them. For example, a test that restores a stopped VM and verifies that a running restore fails can use this attribute.
+
+```rust
+#[ignore = "e2e; shows vm.snapshot.restore on vz-arm64; refuses vm.snapshot.restore on vz-arm64"]
+```
+
+List space-separated keys after `shows` or `refuses`. List space-separated targets after `on`. Only name behavior the test asserts. List multiple targets only when the test checks all of them in one invocation or when their native host architectures are mutually exclusive. If a host-dependent branch might not execute, put that claim in a separate clause ending in `when conditional`.
+
+Keep a suite's Linux image inputs on its `//! fixtures:` line. The feature runner skips those inputs for `any` and all-fake cases. Use `when xorriso` or `when roost-bundle` to request just that input. A named package probe can require its own build feature and tools. The [scanner](../xtask/src/features/scan.rs) records these exceptions. [NixOS links](../nix/tests/evidence.toml) use the same clauses and are checked against test filenames. Link only unconditional assertions in a NixOS build.
+
+A VMM conformance scenario lists prerequisite capabilities in brackets. For example, `pause_stops_the_guest [SerialConsole, Pause] shows [Pause]` needs the console to observe pause. It proves pause. The focused `--cap` command selects the primary witnesses. Additional assertions and refusals are searchable through `just features`. Runtime offers narrow the claims in a result. Keep `just conformance qemu --list` for the raw VMM catalogue and `just e2e snapshots` to run a whole integration suite directly.
+
+## Multiple nodes
+
+Local tests can join two disposable instances after creating the VM. The shared handle uses the Roost client and checks the VM ID, owner, stopped state, locks and dry-run resource version. Tests that check CLI behavior or disk contents keep those observations next to the scenario.
+
+```rust
+let lab = Lab::pair(&home, &attic).await?;
+let vm = lab.vm(id);
+vm.preflight(from, to).await?;
+```
+
+`just vm moving` exercises recovery after a power loss in two NixOS VMs. The test bundle uses TCG for the one-vCPU guest. A successful Nix derivation has status `built` because Nix may reuse its output.
+
+For a physical lab, prepare a dedicated context, two online physical x86 Linux nodes offering KVM and an unprotected disposable stopped VM with autostart disabled. Set `ROOST_TEST_CONTEXT`, `ROOST_TEST_FROM`, `ROOST_TEST_TO` and `ROOST_TEST_DISPOSABLE_VM` to the saved context, node selectors and VM ID. Confirm distinct physical machines with `ROOST_TEST_PHYSICAL_PAIR=1`. The harness checks the node IDs and each node's own status. Only the operator can attest that the machines are separate.
+
+```sh
+just features --env physical --test preflight --run --report target/preflight.json
+```
+
+The following command moves the disposable VM and attempts to return it. A failure can leave it on the destination or locked. Inspect the VM and the operation before retrying.
+
+```sh
+ROOST_TEST_ALLOW_MOVE=1 just features --env physical --test stopped_round_trip --run --report target/pair.json
+```
+
+This verifies a stopped transfer and return. It does not validate live migration or guest data integrity. A future running transfer can reuse the endpoint selection and client while supplying its own assertions.

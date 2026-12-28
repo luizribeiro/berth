@@ -769,6 +769,7 @@ Common tasks are available through [just](https://github.com/casey/just):
 | `just docs-serve`         | Preview the [website and guides](website/README.md) locally |
 | `just docs-check`         | Build the site and check the reference, examples and links |
 | `just conformance <name>` | Run the VMM cases against `fake` or `qemu`           |
+| `just features`           | List features, reference offers and tests             |
 | `just matrix`             | Regenerate the backend guide and test catalogue      |
 | `just e2e <file>`         | Run one end-to-end suite (Linux guest tests use KVM) |
 | `just vm <name>`          | Run one test in virtual machines (needs KVM)         |
@@ -780,6 +781,11 @@ manifest, lockfile, toolchain or test configuration changes select all packages.
 Pass a nextest filter to override selection, even on a clean checkout.
 Try `just fast -E 'package(=roost-node) & binary(=admission)'` or
 `just fast -E 'test(the_exit_code)'`.
+
+Use `just features --feature vm.snapshot` to find the tests for a workflow,
+or `just features --target vz-arm64 --missing-tests` to find gaps. See
+[testing Roost](docs/testing.md) for running a selection, combining reports
+and adding a feature or backend.
 
 [Backend capabilities](docs/guide/backend-support.md) compares reference
 configurations. Workspace tests check this page for drift. List scenarios

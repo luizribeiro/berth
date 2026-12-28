@@ -4,7 +4,7 @@ Choose the first row that describes the package's primary job. Keep the Cargo pa
 
 | Directory | When to use it | Examples |
 | --- | --- | --- |
-| `tests/` | Runs a suite across crates or provides its harness | `conformance`, `e2e` |
+| `tests/` | Runs a suite across crates or provides its harness | `checks`, `conformance`, `e2e` |
 | `bin/` | Ships an executable, including a package that also exports a library | `roost`, `roostd`, `archive`, `relay` |
 | `backends/` | Implements a specific virtual machine monitor or simulator | `qemu`, `vz`, `fake` |
 | `daemon/` | Defines or implements an internal service wired into `roostd` | `service`, `storage`, `backup` |
