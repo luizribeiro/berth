@@ -2,6 +2,8 @@
 
 Start with what a user can do. A **command** or **API operation** lets them ask for it. A **capability** describes something a backend or storage pool can provide. A **feature key** is the name `just features` uses to connect a behavior to its tests. One command can expose several behaviors, and many behaviors need no new backend capability.
 
+For a before-and-after walkthrough of the proposed catalogue checks, see [keeping Roost features discoverable](feature-proposal.md).
+
 ## Follow a move from the terminal to the daemon
 
 Suppose you want to find out what would prevent moving the stopped VM `web` to node `attic`, without reserving resources.
