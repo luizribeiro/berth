@@ -59,6 +59,9 @@ fn plain<S: Serialize>(body: impl Into<PutKey<S>>) -> Result<Value, serde_json::
 }
 
 impl CollectionSpec {
+    /// Fills a list until its own entries are in it, for which any collection will do.
+    pub(crate) const NOTHING: Self = Self::of::<crate::User>();
+
     pub(crate) const fn of<C: Collection>() -> Self {
         Self {
             kind: C::KIND,

@@ -105,6 +105,9 @@ pub struct OpSpec {
 }
 
 impl OpSpec {
+    pub(crate) const NOTHING: Self =
+        Self::of::<crate::NoPath, crate::NoQuery, crate::NoBody, crate::NoBody>(Method::Get);
+
     /// What the types say, and what is so unless a declaration says something else.
     pub(crate) const fn of<P: PathParams, Q: JsonSchema, B: Payload, R: Payload>(
         method: Method,

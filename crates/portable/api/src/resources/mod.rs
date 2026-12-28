@@ -39,7 +39,7 @@ pub use workload::*;
 
 use crate::{Payload, payload};
 
-crate::declare::families![event, image, pool, telemetry, vm, volume];
+crate::declare::families![vm, access, pool, volume, image, event, telemetry];
 
 roost_types::keyed_enum!(Kind {
     Vm => "vm",

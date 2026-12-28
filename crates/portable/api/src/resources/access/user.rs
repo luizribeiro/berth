@@ -1,0 +1,16 @@
+use roost_auth::UserSpec;
+
+use crate::{NoStatus, Resource, declare::collection};
+
+pub type User = Resource<UserSpec, NoStatus>;
+
+collection! {
+    User(UserSpec, PutRequest),
+    id: "user", path: "/v1/access/users", manifest: users as "users",
+    target: Access, guests: Never,
+    read: (AccessRead, Local), write: (AccessModify, Home),
+    USER_LIST: "List users",
+    USER_GET: "Show a user",
+    USER_PUT: "Create or replace a user",
+    USER_DELETE: "Delete a user",
+}

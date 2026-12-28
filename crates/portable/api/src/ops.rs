@@ -1,8 +1,8 @@
 //! Every route of the API. A route that is not here does not exist.
 
 use roost_auth::{
-    AclSpec, DeviceSpec, FleetSettings, GrantSpec, GroupSpec, GuestExposure, Privilege,
-    ProjectSpec, RoleSpec, Signed, TargetKind, TokenSpec, UserSpec,
+    AclSpec, DeviceSpec, FleetSettings, GrantSpec, GuestExposure, Privilege, ProjectSpec, Signed,
+    TargetKind, TokenSpec,
 };
 use roost_fleet_core::{
     CommitReply, OutcomeReply, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, VmRecord,
@@ -293,66 +293,6 @@ ops! {
         (NamePath, SettingsQuery, NoBody) -> SettingsInForce
         [ProjectRead, Project, Never, Host]
         "Show which defaults and limits count for the VMs of a project, and who set them";
-
-    USER_LIST: "user.list" Get "/v1/access/users"
-        (NoPath, ListQuery, NoBody) -> List<User>
-        [AccessRead, Access, Never, Local]
-        "List users";
-
-    USER_GET: "user.get" Get "/v1/access/users/{name}"
-        (NamePath, NoQuery, NoBody) -> User
-        [AccessRead, Access, Never, Local]
-        "Show a user";
-
-    USER_PUT: "user.put" Put "/v1/access/users/{name}"
-        (NamePath, PutQuery, PutRequest<UserSpec>) -> Applied<User>
-        [AccessModify, Access, Never, Home]
-        "Create or replace a user";
-
-    USER_DELETE: "user.delete" Delete "/v1/access/users/{name}"
-        (NamePath, DeleteQuery, NoBody) -> NoBody
-        [AccessModify, Access, Never, Home] { success: 204 }
-        "Delete a user";
-
-    GROUP_LIST: "group.list" Get "/v1/access/groups"
-        (NoPath, ListQuery, NoBody) -> List<Group>
-        [AccessRead, Access, Never, Local]
-        "List groups";
-
-    GROUP_GET: "group.get" Get "/v1/access/groups/{name}"
-        (NamePath, NoQuery, NoBody) -> Group
-        [AccessRead, Access, Never, Local]
-        "Show a group";
-
-    GROUP_PUT: "group.put" Put "/v1/access/groups/{name}"
-        (NamePath, PutQuery, PutRequest<GroupSpec>) -> Applied<Group>
-        [AccessModify, Access, Never, Home]
-        "Create or replace a group";
-
-    GROUP_DELETE: "group.delete" Delete "/v1/access/groups/{name}"
-        (NamePath, DeleteQuery, NoBody) -> NoBody
-        [AccessModify, Access, Never, Home] { success: 204 }
-        "Delete a group";
-
-    ROLE_LIST: "role.list" Get "/v1/access/roles"
-        (NoPath, ListQuery, NoBody) -> List<Role>
-        [AccessRead, Access, Never, Local]
-        "List roles";
-
-    ROLE_GET: "role.get" Get "/v1/access/roles/{name}"
-        (NamePath, NoQuery, NoBody) -> Role
-        [AccessRead, Access, Never, Local]
-        "Show a role";
-
-    ROLE_PUT: "role.put" Put "/v1/access/roles/{name}"
-        (NamePath, PutQuery, PutRequest<RoleSpec>) -> Applied<Role>
-        [AccessModify, Access, Never, Home]
-        "Create or replace a role";
-
-    ROLE_DELETE: "role.delete" Delete "/v1/access/roles/{name}"
-        (NamePath, DeleteQuery, NoBody) -> NoBody
-        [AccessModify, Access, Never, Home] { success: 204 }
-        "Delete a role";
 
     ACL_LIST: "acl.list" Get "/v1/access/acl"
         (NoPath, ListQuery, NoBody) -> List<AclEntry>
@@ -669,6 +609,10 @@ pub use crate::resources::ops::*;
 
 pub static OPS: &[&OpSpec] = join![HERE, crate::resources::ops::ALL];
 
+pub static COLLECTIONS: &[&CollectionSpec] =
+    join![CollectionSpec: COLLECTIONS_HERE, crate::resources::ops::COLLECTIONS];
+
+/// For resources whose rows are still in this file.
 macro_rules! collections {
     ($($resource:ident($spec:ty, $path:ty, $query:ty, $body:ident) in $entries:ident as $property:literal
         [$list:ident, $get:ident, $put:ident, $delete:ident];)*) => {
@@ -677,19 +621,14 @@ macro_rules! collections {
             [$list, $get, $put, $delete]
         })*
 
-        pub static COLLECTIONS: &[&CollectionSpec] = &[$(&CollectionSpec::of::<$resource>()),*];
+        const COLLECTIONS_HERE: &[&CollectionSpec] =
+            &[$(&CollectionSpec::of::<$resource>()),*];
     };
 }
 
 collections! {
     Project(ProjectSpec, NamePath, NoQuery, PutRequest) in projects as "projects"
         [PROJECT_LIST, PROJECT_GET, PROJECT_PUT, PROJECT_DELETE];
-    User(UserSpec, NamePath, NoQuery, PutRequest) in users as "users"
-        [USER_LIST, USER_GET, USER_PUT, USER_DELETE];
-    Group(GroupSpec, NamePath, NoQuery, PutRequest) in groups as "groups"
-        [GROUP_LIST, GROUP_GET, GROUP_PUT, GROUP_DELETE];
-    Role(RoleSpec, NamePath, NoQuery, PutRequest) in roles as "roles"
-        [ROLE_LIST, ROLE_GET, ROLE_PUT, ROLE_DELETE];
     AclEntry(AclSpec, NamePath, NoQuery, PutRequest) in acl as "acl"
         [ACL_LIST, ACL_GET, ACL_PUT, ACL_DELETE];
     Token(TokenSpec, NamePath, NoQuery, PutKey) in tokens as "tokens"

@@ -11,9 +11,6 @@ use roost_api::{AuthKind, InManifest, Method, OpScope, OpSpec, ops::OPS};
 const DECLARED: &[(&str, &[&str])] = &[
     ("fleetSettings", &["fleet.settings.put"]),
     ("projects", &["project.put", "project.delete"]),
-    ("users", &["user.put", "user.delete"]),
-    ("groups", &["group.put", "group.delete"]),
-    ("roles", &["role.put", "role.delete"]),
     ("acl", &["acl.put", "acl.delete"]),
     ("tokens", &["token.put", "token.delete"]),
     ("devices", &["device.put", "device.delete"]),

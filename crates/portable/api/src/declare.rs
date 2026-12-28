@@ -10,15 +10,19 @@ use crate::{AuthKind, InManifest, Method, OpSpec};
 /// everybody who proves what `caller` asks for.
 ///
 /// A module that has others below it names them in `with`, and hands their operations on. One that
-/// declares none of its own uses [`families!`].
+/// declares none of its own uses [`families!`]. `collection` binds four of the rows to the resource
+/// that they list, show, write and delete, with the types of its spec, path, query and body and the
+/// field of the manifest that has its entries. [`collection!`] writes such rows itself.
 macro_rules! ops {
     (
         $(with: [$($child:ident),* $(,)?],)?
+        $(collection: $resource:ident($spec:ty, $path:ty, $query:ty, $body:ident) in $entries:ident
+            [$list:ident, $get:ident, $put:ident, $delete:ident],)?
         target: $target:ident, runs_on: $scope:ident, guests: $guest:ident;
         $(
             $(#[doc = $summary:literal])+
-            $name:ident: $id:literal $method:ident $path:literal
-                ($params:ty, $query:ty, $body:ty) -> $reply:ty
+            $name:ident: $($id:literal)+ $method:ident $($at:literal)+
+                ($params:ty, $asks:ty, $sends:ty) -> $reply:ty
                 { requires: $privilege:ident $(, $field:ident: $value:tt)* $(,)? }
         )*
     ) => {
@@ -30,7 +34,7 @@ macro_rules! ops {
 
             $(
                 $(#[doc = $summary])+
-                pub const $name: $crate::Op<$params, $query, $body, $reply> = $crate::Op::new(const {
+                pub const $name: $crate::Op<$params, $asks, $sends, $reply> = $crate::Op::new(const {
                     &{
                         // The last of two values would win, and a list of checks would be gone.
                         #[allow(dead_code, non_snake_case)]
@@ -40,14 +44,14 @@ macro_rules! ops {
 
                         #[allow(unused_mut, reason = "most operations are like their family")]
                         let mut spec = $crate::OpSpec {
-                            id: $id,
-                            path: $path,
+                            id: concat!($($id),+),
+                            path: concat!($($at),+),
                             summary: $crate::rule::text_of(concat!($($summary),+)),
                             privilege: $crate::declare::privilege!($privilege),
                             target: ::roost_auth::TargetKind::$target,
                             scope: $crate::OpScope::$scope,
                             guest: ::roost_auth::GuestExposure::$guest,
-                            ..$crate::OpSpec::of::<$params, $query, $body, $reply>(
+                            ..$crate::OpSpec::of::<$params, $asks, $sends, $reply>(
                                 $crate::Method::$method,
                             )
                         };
@@ -62,6 +66,63 @@ macro_rules! ops {
                 &[$($name.spec),*],
                 $($(super::$child::ops::ALL),*)?
             ];
+
+            $($crate::declare::collected! {
+                $resource($spec, $path, $query, $body) in $entries
+                    as $crate::declare::property($put.spec),
+                [$list, $get, $put, $delete]
+            })?
+
+            pub(crate) const COLLECTIONS: &[&$crate::CollectionSpec] = $crate::declare::join![
+                CollectionSpec:
+                &[$(&$crate::CollectionSpec::of::<$resource>())?],
+                $($(super::$child::ops::COLLECTIONS),*)?
+            ];
+        }
+    };
+}
+
+/// Declares a resource whose objects are listed and shown to whoever may `read` them, and written and
+/// deleted by whoever may `write` them, each with the node that answers. `path` is that of the list,
+/// and an object is below it by its name. `manifest` is the field of [`crate::Manifest`] with its
+/// entries, as Rust and as JSON call it. The operations come last, with their summaries.
+///
+/// Whatever has another rule, path or condition for one of the four has rows of its own in [`ops!`].
+macro_rules! collection {
+    (
+        $resource:ident($spec:ty, $body:ident),
+        id: $id:literal, path: $path:literal, manifest: $entries:ident as $property:literal,
+        target: $target:ident, guests: $guest:ident,
+        read: ($read:ident, $reads_on:ident), write: ($write:ident, $writes_on:ident),
+        $list:ident: $listed:literal,
+        $get:ident: $shown:literal,
+        $put:ident: $written:literal,
+        $delete:ident: $deleted:literal $(,)?
+    ) => {
+        $crate::declare::ops! {
+            collection: $resource($spec, $crate::NamePath, $crate::NoQuery, $body) in $entries
+                [$list, $get, $put, $delete],
+            target: $target, runs_on: $writes_on, guests: $guest;
+
+            #[doc = $listed]
+            $list: $id ".list" Get $path
+                ($crate::NoPath, $crate::ListQuery, $crate::NoBody) -> $crate::List<$resource>
+                { requires: $read, runs_on: $reads_on }
+
+            #[doc = $shown]
+            $get: $id ".get" Get $path "/{name}"
+                ($crate::NamePath, $crate::NoQuery, $crate::NoBody) -> $resource
+                { requires: $read, runs_on: $reads_on }
+
+            #[doc = $written]
+            $put: $id ".put" Put $path "/{name}"
+                ($crate::NamePath, $crate::PutQuery, $crate::$body<$spec>) -> $crate::Applied<$resource>
+                { requires: $write, shown_by: $get, manifest: $property }
+
+            #[doc = $deleted]
+            $delete: $id ".delete" Delete $path "/{name}"
+                ($crate::NamePath, $crate::DeleteQuery, $crate::NoBody) -> $crate::NoBody
+                { requires: $write, success: 204, manifest: $property }
         }
     };
 }
@@ -209,7 +270,17 @@ pub(crate) const fn complete(spec: &OpSpec) {
     );
 }
 
-pub(crate) const fn count(lists: &[&[&OpSpec]]) -> usize {
+/// Where a manifest has the objects that a PUT writes.
+pub(crate) const fn property(put: &OpSpec) -> &'static str {
+    match put.manifest {
+        InManifest::Under(property) => property,
+        InManifest::Unrelated | InManifest::Never(_) => {
+            panic!("a manifest has the objects of every collection: name the property in the PUT")
+        }
+    }
+}
+
+pub(crate) const fn count<T>(lists: &[&[T]]) -> usize {
     let (mut at, mut count) = (0, 0);
     while at < lists.len() {
         count += lists[at].len();
@@ -218,10 +289,9 @@ pub(crate) const fn count(lists: &[&[&OpSpec]]) -> usize {
     count
 }
 
-pub(crate) const fn joined<const N: usize>(lists: &[&[&'static OpSpec]]) -> [&'static OpSpec; N] {
-    const NOTHING: &OpSpec =
-        &OpSpec::of::<crate::NoPath, crate::NoQuery, crate::NoBody, crate::NoBody>(Method::Get);
-    let mut all = [NOTHING; N];
+/// `nothing` is only there until the array is full.
+pub(crate) const fn joined<T: Copy, const N: usize>(nothing: T, lists: &[&[T]]) -> [T; N] {
+    let mut all = [nothing; N];
     let (mut list, mut at) = (0, 0);
     while list < lists.len() {
         let mut row = 0;
@@ -235,13 +305,17 @@ pub(crate) const fn joined<const N: usize>(lists: &[&[&'static OpSpec]]) -> [&'s
     all
 }
 
-/// One list of operations out of several.
+/// One list of operations, or of what the prefix says, out of several.
 macro_rules! join {
-    ($($list:expr),* $(,)?) => {
+    ($item:ident: $($list:expr),* $(,)?) => {
         const {
-            const LISTS: &[&[&$crate::OpSpec]] = &[$($list),*];
-            &$crate::declare::joined::<{ $crate::declare::count(LISTS) }>(LISTS)
+            const LISTS: &[&[&$crate::$item]] = &[$($list),*];
+            const COUNT: usize = $crate::declare::count(LISTS);
+            &$crate::declare::joined::<_, COUNT>(&$crate::$item::NOTHING, LISTS)
         }
+    };
+    ($($list:expr),* $(,)?) => {
+        $crate::declare::join![OpSpec: $($list),*]
     };
 }
 
@@ -253,11 +327,14 @@ macro_rules! families {
 
             pub(crate) const ALL: &[&$crate::OpSpec] =
                 $crate::declare::join![$(super::$family::ops::ALL),*];
+
+            pub(crate) const COLLECTIONS: &[&$crate::CollectionSpec] =
+                $crate::declare::join![CollectionSpec: $(super::$family::ops::COLLECTIONS),*];
         }
     };
 }
 
-pub(crate) use {collected, families, join, ops, privilege, rule, set};
+pub(crate) use {collected, collection, families, join, ops, privilege, rule, set};
 
 #[cfg(test)]
 mod tests {
@@ -317,6 +394,7 @@ mod tests {
             let [show, change, ask] = ops::ALL else {
                 panic!("three rows are three operations");
             };
+            assert!(ops::COLLECTIONS.is_empty());
             assert_eq!(
                 (show.version, change.version),
                 (IfMatch::Never, IfMatch::Optional)
@@ -393,6 +471,16 @@ mod tests {
             privilege: None,
             rules,
             ..LOOK
+        });
+    }
+
+    #[test]
+    #[should_panic(expected = "name the property in the PUT")]
+    fn a_collection_is_in_a_manifest() {
+        assert_eq!(property(&CHANGE), "vms");
+        property(&OpSpec {
+            manifest: InManifest::Never("a secret"),
+            ..CHANGE
         });
     }
 

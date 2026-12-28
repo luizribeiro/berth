@@ -1,29 +1,30 @@
+mod group;
+mod role;
+mod user;
+
 use std::collections::BTreeMap;
 
 use roost_auth::{
-    AclSpec, AllowReason, DenyCode, DeviceSpec, GrantSpec, GroupSpec, Principal, PrivilegeSet,
-    ProjectSpec, RoleSpec, ScopePath, SignerId, TokenSpec, Usage, UserSpec,
+    AclSpec, AllowReason, DenyCode, DeviceSpec, GrantSpec, Principal, PrivilegeSet, ProjectSpec,
+    ScopePath, SignerId, TokenSpec, Usage,
 };
 use roost_types::{Blake3, DeviceId, Name, NodeId, Sha256, TokenId, UnixMillis, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub use group::*;
+pub use role::*;
+pub use user::*;
+
 use crate::{NoStatus, Resource, lenient::open_enum, payload::json_payload};
 
+crate::declare::families![user, group, role];
+
 pub type Project = Resource<ProjectSpec, NoStatus>;
-pub type User = Resource<UserSpec, NoStatus>;
-pub type Group = Resource<GroupSpec, NoStatus>;
-pub type Role = Resource<RoleSpec, RoleStatus>;
 pub type AclEntry = Resource<AclSpec, NoStatus>;
 pub type Token = Resource<TokenSpec, TokenStatus>;
 pub type Device = Resource<DeviceSpec, DeviceStatus>;
 pub type Grant = Resource<GrantSpec, GrantStatus>;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct RoleStatus {
-    pub builtin: bool,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
