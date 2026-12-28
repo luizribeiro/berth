@@ -1,7 +1,7 @@
 use roost_caps::{Cap, CapSet};
 use roost_privd_proto::{
     LAUNCH_VERSION, LaunchError, LaunchLimits, LaunchProcess, LaunchResource, LaunchStop,
-    NetProcess, RenderedLaunch, SocketFile,
+    NetProcess, RenderedLaunch,
 };
 use roost_spec::{AbiPin, GuestAbi};
 use roost_types::{Blake3, Epoch, Generation, Incarnation, MiB, Millis, RuntimeId, VmId};
@@ -14,8 +14,6 @@ pub trait NativePlan: Serialize + DeserializeOwned + Clone + std::fmt::Debug + E
     fn process(&self) -> LaunchProcess;
     /// The inverse of [`Self::process`]. The proxy knows a VM only from its launch file.
     fn from_process(process: &LaunchProcess) -> Result<Self, ReadError>;
-    /// How the proxy talks to the VMM.
-    fn control(&self) -> ControlPlan;
     /// What this VM can do. A device may take away what the backend can do for others.
     fn caps(&self) -> CapSet;
 }
@@ -129,21 +127,6 @@ pub fn native_plan<L: Lower>(launch: &RenderedLaunch) -> Result<L::Native, ReadE
         ));
     }
     Ok(native)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum ControlPlan {
-    /// One QMP monitor for commands, and a second one that only sends events.
-    Qmp {
-        control: SocketFile,
-        events: SocketFile,
-    },
-    Rest {
-        control: SocketFile,
-    },
-    InProcess,
 }
 
 /// What a translator knows about the instance it attaches to.

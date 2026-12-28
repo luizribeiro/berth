@@ -2,9 +2,9 @@ use roost_caps::{
     Cap, CapReport, CapSet, HostFacts, Limits, Need, PlatformFacts, Rejections, Unavailability,
 };
 use roost_lower::{
-    Arg, BundleProgram, ControlPlan, HostForward, LaunchPlan, LaunchProcess, LaunchResource,
-    LaunchResourceKind, Lower, LowerInput, NativePlan, NetProcess, Probe, ProcessRole, ReadError,
-    SidecarRole, SlotName, SocketFile, StopHints, VmmLimits, check, resources, slot_name,
+    Arg, BundleProgram, HostForward, LaunchPlan, LaunchProcess, LaunchResource, LaunchResourceKind,
+    Lower, LowerInput, NativePlan, NetProcess, Probe, ProcessRole, ReadError, SidecarRole,
+    SlotName, SocketFile, StopHints, VmmLimits, check, resources, slot_name,
 };
 use roost_spec::{CpuModel, FirmwareAbi, GuestAbi, PciDevice, ResolvedVmSpec, SEED_SERIAL};
 use roost_types::{
@@ -186,13 +186,6 @@ impl NativePlan for QemuArgv {
         Ok(Self {
             args: process.argv.clone(),
         })
-    }
-
-    fn control(&self) -> ControlPlan {
-        ControlPlan::Qmp {
-            control: SocketFile::Qmp,
-            events: SocketFile::Events,
-        }
     }
 
     fn caps(&self) -> CapSet {

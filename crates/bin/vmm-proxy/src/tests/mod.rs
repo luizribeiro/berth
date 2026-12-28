@@ -23,7 +23,7 @@ use roost_host::{
     ctl::{CtlClient, CtlEvent, CtlEvents},
 };
 use roost_hostfx::{Paths, StartRecord, prepare_runtime, write_exit, write_start};
-use roost_lower::{ControlPlan, Lower, LowerInput, props};
+use roost_lower::{Lower, LowerInput, props};
 use roost_privd_proto::{ExitRecord, HostMode, HostRequest, HostResult, SocketFile};
 use roost_translate::{ChannelId, Happening, Vmm, campaign::Simulation};
 use roost_types::{Arch, Generation, Incarnation, Millis, UnixMillis, VmId};
@@ -45,10 +45,6 @@ use crate::{hub::Site, serve_backend, serve_runs};
 /// Other builds may have the machine at the same time.
 const SOON: Duration = Duration::from_secs(60);
 const COMMAND: Millis = Millis(10_000);
-const CONTROL: ControlPlan = ControlPlan::Qmp {
-    control: SocketFile::Qmp,
-    events: SocketFile::Events,
-};
 
 /// Reaches the proxy's real socket, and nothing else.
 struct Host(Paths);
@@ -192,7 +188,7 @@ impl Rig {
         let task = spawn_local(async move {
             let run = async |site: &Site, start, waiting| {
                 check(start).await?;
-                serve_backend::<FakeTranslate>(site, &plan, CONTROL, start, waiting).await
+                serve_backend::<FakeTranslate>(site, &plan, start, waiting).await
             };
             serve_runs(paths, vm, stopped, ready, run).await.unwrap();
         });

@@ -18,8 +18,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 pub use check::{check, resources, slot_name};
 pub use plan::{
-    ControlPlan, LaunchContext, LaunchPlan, NativePlan, RuntimeView, StopHints, VmmLimits,
-    native_plan,
+    LaunchContext, LaunchPlan, NativePlan, RuntimeView, StopHints, VmmLimits, native_plan,
 };
 
 pub fn host_facts(raw: &roost_privd_proto::HostFactsRaw) -> HostFacts {

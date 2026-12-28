@@ -21,9 +21,7 @@ use roost_agent_proto::GUEST_API_PORT;
 use roost_backend_vz::{VzLower, VzPlan};
 use roost_caps::Cap;
 use roost_hostfx::{Paths, Purpose, Ring, StartRecord, darwin, find_volume, runtime};
-use roost_lower::{
-    Arg, ControlPlan, Lower, NativePlan, RenderedLaunch, RuntimeView, SocketFile, native_plan,
-};
+use roost_lower::{Arg, Lower, NativePlan, RenderedLaunch, RuntimeView, SocketFile, native_plan};
 #[cfg(test)]
 use roost_privd_proto::HostMode;
 use roost_privd_proto::{BundleProgram, LaunchResourceKind, StopStep, VolumeFormat};
@@ -343,15 +341,7 @@ async fn launch_guest(
             })
         }),
     };
-    let serve = Hub::<Vz>::run(
-        &site,
-        &plan,
-        ControlPlan::InProcess,
-        runtime,
-        start,
-        None,
-        Some(direct),
-    );
+    let serve = Hub::<Vz>::run(&site, &plan, runtime, start, None, Some(direct));
     let monitor = async {
         let result = wait(&mut child, pid, paths, vm, &mut terminate).await;
         stop.send_replace(true);

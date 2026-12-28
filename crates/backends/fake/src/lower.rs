@@ -2,9 +2,8 @@ use std::{collections::BTreeMap, fmt::Display, str::FromStr};
 
 use roost_caps::{Cap, CapReport, CapSet, HostFacts, PlatformFacts, Rejections, Unavailability};
 use roost_lower::{
-    Arg, BundleProgram, ControlPlan, HostForward, LaunchPlan, LaunchProcess, Lower, LowerInput,
-    NativePlan, NetProcess, ProcessRole, ReadError, SocketFile, StopHints, VmmLimits, check,
-    resources,
+    Arg, BundleProgram, HostForward, LaunchPlan, LaunchProcess, Lower, LowerInput, NativePlan,
+    NetProcess, ProcessRole, ReadError, SocketFile, StopHints, VmmLimits, check, resources,
 };
 use roost_spec::{CpuModel, FirmwareAbi, GuestAbi, PciDevice};
 use roost_types::{DeviceSlot, GiB, Mac, MiB, Millis, PciAddr, SemVer};
@@ -137,10 +136,6 @@ impl NativePlan for FakePlan {
         }
         args.remove(0);
         Ok(Self { args })
-    }
-
-    fn control(&self) -> ControlPlan {
-        ControlPlan::InProcess
     }
 
     fn caps(&self) -> CapSet {

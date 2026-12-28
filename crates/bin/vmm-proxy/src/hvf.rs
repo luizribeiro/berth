@@ -18,8 +18,8 @@ use roost_hostfx::{
     Paths, Purpose, StartRecord, darwin, find_volume, read_launch, read_start, runtime,
 };
 use roost_lower::{
-    Arg, BundleProgram, LaunchResourceKind, Lower, NativePlan, RenderedLaunch, SlotName,
-    SocketFile, native_plan,
+    Arg, BundleProgram, LaunchResourceKind, Lower, RenderedLaunch, SlotName, SocketFile,
+    native_plan,
 };
 use roost_privd_proto::{StopStep, VolumeFormat};
 use roost_types::{ARM_VIRT_FLASH_BANK_BYTES, Incarnation, VmId, VolumeId};
@@ -414,13 +414,7 @@ async fn launch_guest(
         owner,
     )?;
     drop(lock);
-    let serve = Box::pin(serve_backend::<QemuTranslate>(
-        &site,
-        &plan,
-        plan.control(),
-        start,
-        None,
-    ));
+    let serve = Box::pin(serve_backend::<QemuTranslate>(&site, &plan, start, None));
     let monitor = async {
         let outcome = Box::pin(supervise(&mut child, host, launch, terminate)).await;
         let (status, step) = match outcome {

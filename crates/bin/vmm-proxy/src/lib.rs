@@ -30,7 +30,7 @@ use roost_agent_proto::GUEST_API_PORT;
 use roost_backend_qemu::QemuTranslate;
 use roost_host::ctl::split;
 use roost_hostfx::{Paths, StartRecord, read_launch, read_start};
-use roost_lower::{ControlPlan, Lower, NativePlan, RuntimeView, native_plan};
+use roost_lower::{Lower, RuntimeView, native_plan};
 use roost_privd_proto::SocketFile;
 use roost_translate::{CodecIn, CodecOut, NativePlanOf, Translate};
 use roost_types::{Epoch, VmId};
@@ -180,8 +180,7 @@ async fn run(site: &Site, start: StartRecord, waiting: Option<UnixStream>) -> an
     match launch.backend.as_str() {
         <QemuTranslate as Translate>::L::ID => {
             let plan = native_plan::<<QemuTranslate as Translate>::L>(&launch)?;
-            let control = plan.control();
-            serve_backend::<QemuTranslate>(site, &plan, control, start, waiting).await
+            serve_backend::<QemuTranslate>(site, &plan, start, waiting).await
         }
         other => anyhow::bail!("this proxy cannot speak to the backend {other}"),
     }
@@ -190,7 +189,6 @@ async fn run(site: &Site, start: StartRecord, waiting: Option<UnixStream>) -> an
 async fn serve_backend<T>(
     site: &Site,
     plan: &NativePlanOf<T>,
-    control: ControlPlan,
     start: StartRecord,
     waiting: Option<UnixStream>,
 ) -> anyhow::Result<End>
@@ -206,7 +204,7 @@ where
         incarnation: start.incarnation,
         epoch: epoch()?,
     };
-    Ok(Hub::<T>::run(site, plan, control, runtime, start, waiting, None).await)
+    Ok(Hub::<T>::run(site, plan, runtime, start, waiting, None).await)
 }
 
 /// Higher than any that an earlier proxy of this VM has used: a client does not attach a thousand

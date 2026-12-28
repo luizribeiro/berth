@@ -12,7 +12,7 @@ use std::{
 use roost_agent_proto::{AGENT_CONTROL_PORT, AGENT_STREAM_PORT};
 use roost_host::ctl::read_first;
 use roost_hostfx::{Paths, Ring, StartRecord, daemon_uid, read_exit, read_start};
-use roost_lower::{ControlPlan, NativePlan, RuntimeView};
+use roost_lower::{NativePlan, RuntimeView, SocketFile};
 use roost_translate::{
     ChannelId, CodecIn, CodecOut, Endpoint, EndpointIn, EndpointInfo, EndpointOut, FdToken,
     NativeIn, NativePlanOf, SessionId, StreamRecipe, Translate,
@@ -141,7 +141,6 @@ pub struct Hub<'a, T: Translate> {
     site: &'a Site,
     endpoint: Endpoint<T>,
     start: StartRecord,
-    control: ControlPlan,
     console: Option<Console>,
     console_up: Option<watch::Receiver<bool>>,
     agent: Agent,
@@ -184,7 +183,6 @@ where
     pub async fn run(
         site: &'a Site,
         plan: &NativePlanOf<T>,
-        control: ControlPlan,
         runtime: RuntimeView,
         start: StartRecord,
         waiting: Option<UnixStream>,
@@ -207,7 +205,6 @@ where
             site,
             endpoint,
             start,
-            control,
             console: None,
             console_up: None,
             agent,
@@ -239,7 +236,7 @@ where
             }
         } else {
             hub.open_console(plan);
-            for channel in hub.channels() {
+            for channel in [ChannelId::Control, ChannelId::Events] {
                 hub.link(channel, Millis(0));
             }
         }
@@ -381,21 +378,10 @@ where
         }
     }
 
-    fn channels(&self) -> Vec<ChannelId> {
-        match self.control {
-            ControlPlan::Qmp { .. } => vec![ChannelId::Control, ChannelId::Events],
-            _ => vec![ChannelId::Control],
-        }
-    }
-
     fn link(&mut self, channel: ChannelId, after: Millis) {
-        let socket = match (self.control, channel) {
-            (
-                ControlPlan::Qmp { control, .. } | ControlPlan::Rest { control },
-                ChannelId::Control,
-            ) => control,
-            (ControlPlan::Qmp { events, .. }, ChannelId::Events) => events,
-            _ => return,
+        let socket = match channel {
+            ChannelId::Control => SocketFile::Qmp,
+            ChannelId::Events => SocketFile::Events,
         };
         self.serial += 1;
         let target = Target {
@@ -720,7 +706,7 @@ where
             }
             EndpointOut::Reconnect { channel, after } => {
                 self.links.remove(&channel);
-                if matches!(self.exit, Exit::None) {
+                if self.dispatch.is_none() && matches!(self.exit, Exit::None) {
                     self.link(channel, after);
                 }
             }

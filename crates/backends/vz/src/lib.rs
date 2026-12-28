@@ -4,9 +4,9 @@ use roost_caps::{
     Cap, CapReport, CapSet, HostFacts, Limits, Need, PlatformFacts, Rejections, Unavailability,
 };
 use roost_lower::{
-    Arg, BundleProgram, ControlPlan, LaunchPlan, LaunchProcess, LaunchResource, LaunchResourceKind,
-    Lower, LowerInput, NativePlan, Probe, ProcessRole, ReadError, SocketFile, StopHints, VmmLimits,
-    check, resources, slot_name,
+    Arg, BundleProgram, LaunchPlan, LaunchProcess, LaunchResource, LaunchResourceKind, Lower,
+    LowerInput, NativePlan, Probe, ProcessRole, ReadError, SocketFile, StopHints, VmmLimits, check,
+    resources, slot_name,
 };
 use roost_spec::{FirmwareAbi, FirmwareKind, GuestAbi, SEED_SERIAL};
 use roost_types::{
@@ -257,10 +257,6 @@ impl NativePlan for VzPlan {
             return Err(ReadError("expected one VZ plan".into()));
         };
         serde_json::from_str(plan).map_err(|e| ReadError(format!("invalid VZ plan: {e}")))
-    }
-
-    fn control(&self) -> ControlPlan {
-        ControlPlan::InProcess
     }
 
     fn caps(&self) -> CapSet {
