@@ -217,62 +217,114 @@ impl BuiltinRole {
 mod tests {
     use super::*;
 
-    /// A new privilege must be put into the right roles on purpose.
+    /// Each privilege, all roles that hold it, and what else is so about it. Written down apart from
+    /// the declaration, so that a slip there shows up as a difference. Whoever forgets that a privilege
+    /// guards the manager or has limits lets somebody do more, so a line also says `unguarded` and
+    /// `unlimited` where one could expect it. Sets of privileges are written in this order.
+    const DESIGN: &str = "\
+vm.read          | admin operator viewer converger        | grantable unlimited
+vm.create        | admin operator                         | grantable unguarded limited makes-vms
+vm.configure     | admin operator                         | guards-manager limited makes-vms
+vm.nest          | admin                                  | unguarded unlimited
+vm.credentials   | admin operator                         | unguarded unlimited
+vm.power         | admin operator                         | grantable unguarded unlimited
+vm.console       | admin operator                         | grantable unguarded limited
+vm.exec          | admin operator                         | grantable unguarded limited
+vm.process.read  | admin                                  | limited
+vm.connect       | admin operator                         | grantable unguarded limited
+vm.delete        | admin operator                         | grantable guards-manager unlimited
+vm.unlock        | admin                                  | unguarded unlimited
+backup.read      | admin operator viewer converger        |
+backup.create    | admin operator                         | unguarded
+backup.restore   | admin operator                         | unguarded
+backup.delete    | admin                                  | guards-manager
+volume.read      | admin operator viewer converger        |
+volume.create    | admin operator                         | guards-manager
+volume.use       | admin operator                         | unguarded
+volume.delete    | admin operator                         | guards-manager
+image.read       | admin operator viewer tenant converger |
+image.import     | admin operator                         | guards-manager
+image.use        | admin operator tenant                  | unguarded
+image.delete     | admin operator                         | guards-manager
+storage.read     | admin operator viewer tenant converger |
+storage.use      | admin operator tenant                  | unguarded
+storage.modify   | admin                                  | guards-manager
+network.use      | admin operator                         | unguarded
+network.expose   | admin                                  | unguarded
+node.read        | admin operator viewer converger        |
+node.modify      | admin                                  | guards-manager
+node.target      | admin operator                         | unguarded
+project.read     | admin operator viewer converger        |
+project.modify   | admin                                  | guards-manager
+fleet.read       | admin operator viewer converger        |
+fleet.modify     | admin                                  | guards-manager
+access.read      | admin operator viewer converger        |
+access.modify    | admin                                  | guards-manager
+grant.read       | admin operator viewer converger        |
+grant.modify     | admin                                  | guards-manager
+grant.bind       | admin                                  | unguarded
+key.read         | admin operator viewer converger        |
+key.manage       | admin                                  | guards-manager
+relay.read       | admin operator viewer converger        |
+relay.modify     | admin                                  | guards-manager
+audit.read       | admin                                  |
+operation.read   | admin operator viewer converger        | grantable
+managed.override | admin                                  | unguarded
+self.read        |                                        |
+self.write       |                                        |
+self.delete      |                                        |
+node.rpc         |                                        |
+";
+
     #[test]
-    fn builtin_roles_hold_exactly_what_the_design_says() {
-        let missing_from = |role: BuiltinRole| {
-            let held = role.privileges();
-            Privilege::ALL
-                .iter()
-                .filter(|privilege| !held.contains(privilege))
-                .map(|privilege| privilege.key())
-                .collect::<Vec<_>>()
+    fn every_privilege_is_what_the_design_says() {
+        let words = |facts: &mut dyn Iterator<Item = (&'static str, bool)>| {
+            let so = facts.filter_map(|(word, is_so)| is_so.then_some(word));
+            so.collect::<Vec<_>>().join(" ")
         };
-        assert_eq!(
-            missing_from(BuiltinRole::Admin),
-            ["self.read", "self.write", "self.delete", "node.rpc"]
-        );
-        assert_eq!(
-            missing_from(BuiltinRole::Operator),
-            [
-                "vm.nest",
-                "vm.process.read",
-                "vm.unlock",
-                "backup.delete",
-                "storage.modify",
-                "network.expose",
-                "node.modify",
-                "project.modify",
-                "fleet.modify",
-                "access.modify",
-                "grant.modify",
-                "grant.bind",
-                "key.manage",
-                "relay.modify",
-                "audit.read",
-                "managed.override",
-                "self.read",
-                "self.write",
-                "self.delete",
-                "node.rpc",
+        for (&privilege, row) in Privilege::ALL.iter().zip(DESIGN.lines()) {
+            let mut roles = (BuiltinRole::ALL.iter())
+                .map(|role| (role.key(), role.privileges().contains(&privilege)));
+            let key = privilege.key();
+            let guards = guards_manager("any.other", privilege);
+            let changes = privilege.fits_a_role() && !key.ends_with(".read");
+            let limited = privilege.has_limits();
+            let mut facts = [
+                ("grantable", GUEST_GRANTABLE.contains(&privilege)),
+                ("guards-manager", guards),
+                ("unguarded", changes && !guards),
+                ("limited", limited),
+                ("unlimited", key.starts_with("vm.") && !limited),
+                ("makes-vms", privilege.makes_vms()),
             ]
-        );
-        for role in [BuiltinRole::Viewer, BuiltinRole::Converger] {
-            assert!(role.privileges().iter().all(|p| p.key().ends_with(".read")));
-            assert!(!role.privileges().contains(&Privilege::AuditRead));
-            assert_eq!(role.privileges().len(), 13);
+            .into_iter();
+            let (roles, facts) = (words(&mut roles), words(&mut facts));
+            let design: Vec<_> = row.split('|').map(str::trim).collect();
+            assert_eq!([key, &roles, &facts], *design);
+            assert_eq!(
+                format!("{privilege:?}").to_lowercase(),
+                key.replace('.', "")
+            );
+            assert_eq!(privilege.fits_a_role(), !roles.is_empty(), "{row}");
+            assert!(limited || !privilege.makes_vms(), "{row}");
+            assert!(!guards_manager("key.revoke", privilege), "{row}");
         }
-        let tenant = BuiltinRole::Tenant.privileges();
-        assert_eq!(
-            tenant.iter().map(|p| p.key()).collect::<Vec<_>>(),
-            ["image.read", "image.use", "storage.read", "storage.use"]
-        );
-        assert!(tenant.is_subset(&BuiltinRole::Operator.privileges()));
+        assert_eq!(Privilege::ALL.len(), DESIGN.lines().count());
+        assert!(GUEST_GRANTABLE.is_sorted_by(|one, next| one < next));
     }
 
     #[test]
-    fn grants_give_nothing_that_operators_lack() {
+    fn viewers_only_read_and_never_the_audit_log() {
+        for role in [BuiltinRole::Viewer, BuiltinRole::Converger] {
+            assert!(role.privileges().iter().all(|p| p.key().ends_with(".read")));
+            assert!(!role.privileges().contains(&Privilege::AuditRead));
+        }
+    }
+
+    #[test]
+    fn tenants_and_grants_have_nothing_that_operators_lack() {
         let operator = BuiltinRole::Operator.privileges();
+        assert!(BuiltinRole::Tenant.privileges().is_subset(&operator));
         assert!(GUEST_GRANTABLE.iter().all(|p| operator.contains(p)));
     }
 }
