@@ -53,9 +53,11 @@ const SPEC_USES: &[Privilege] = &[
     Privilege::NodeTarget,
 ];
 
-/// What a changed spec can name, and `vm.credentials` if it changes who gets into the guest.
+/// What a changed spec can name, `vm.credentials` if it changes who gets into the guest, and
+/// `vm.power` or `vm.delete` if it brings the end of the VM closer.
 const CHANGE_USES: &[Privilege] = &[
     Privilege::VmPower,
+    Privilege::VmDelete,
     Privilege::VmCredentials,
     Privilege::ImageUse,
     Privilege::VolumeUse,

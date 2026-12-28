@@ -15501,6 +15501,7 @@
         "x-roost-uses": [
           "vm.read",
           "vm.power",
+          "vm.delete",
           "vm.credentials",
           "image.use",
           "volume.use",
@@ -15624,6 +15625,7 @@
         "x-roost-uses": [
           "vm.read",
           "vm.power",
+          "vm.delete",
           "vm.credentials",
           "image.use",
           "volume.use",
