@@ -1,7 +1,7 @@
 //! The rules that writes of images, volumes and storage pools share.
 
 use roost_api::{Applied, EventAction, Kind, Metadata, Problem, ProblemCode, Resource};
-use roost_service::WriteOptions;
+use roost_service::{ManagedObject, WriteOptions};
 use roost_store::{Expect, NewEvent, Record, Store, StoreError, Tx, Version, Versioned};
 use roost_types::{Generation, Labels, Manager, Name, UniqueName, UnixMillis};
 use serde::{Deserialize, Serialize};
@@ -62,22 +62,6 @@ fn check_version(current: Option<Version>, options: &WriteOptions) -> Result<(),
     }
 }
 
-fn check_manager(current: &Meta, options: &WriteOptions) -> Result<(), Problem> {
-    match (&current.managed_by, &options.manager) {
-        (Some(manager), caller)
-            if caller.as_ref() != Some(manager) && !options.overrides(manager) =>
-        {
-            let detail = format!("{manager} manages this object");
-            Err(Problem::new(ProblemCode::ManagedByOther, detail))
-        }
-        (None, Some(manager)) if !options.adopt => {
-            let detail = format!("the object exists, and {manager} did not make it");
-            Err(Problem::new(ProblemCode::ExistsUnmanaged, detail))
-        }
-        _ => Ok(()),
-    }
-}
-
 /// Refuses a write that the conditions of the request do not allow.
 pub fn check<R: Object>(
     current: Option<&Versioned<R>>,
@@ -85,7 +69,10 @@ pub fn check<R: Object>(
 ) -> Result<(), Problem> {
     check_version(current.map(|current| current.version), options)?;
     match current {
-        Some(current) => check_manager(current.record.meta(), options),
+        Some(current) => options.check_manager(
+            ManagedObject::Storage,
+            current.record.meta().managed_by.as_ref(),
+        ),
         None if options.release => Err(missing(R::API_KIND)),
         None => Ok(()),
     }

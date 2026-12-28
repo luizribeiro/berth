@@ -10,7 +10,7 @@ use roost_node_core::{HostPort, Ledger, LedgerError, LedgerState};
 use roost_ops::{Define, OwnVolume, VmOp};
 use roost_privd_proto::UnitState;
 use roost_service::{
-    About, Growth, HOW_TO_OVERRIDE, KeptVolume, WriteOptions,
+    About, Growth, KeptVolume, ManagedObject, WriteOptions,
     projects::{hear_of_project, project_named},
     settings,
 };
@@ -45,19 +45,7 @@ pub fn version(resource_version: &str) -> Result<Version, Problem> {
 
 /// Whether the caller may change a VM that somebody else looks after.
 pub fn check_manager(row: &VmRow, options: &WriteOptions) -> Result<(), Problem> {
-    match (&row.manager, &options.manager) {
-        (Some(manager), caller)
-            if caller.as_ref() != Some(manager) && !options.overrides(manager) =>
-        {
-            let detail = format!("{manager} manages this VM");
-            Err(Problem::new(ProblemCode::ManagedByOther, detail).with_hint(HOW_TO_OVERRIDE))
-        }
-        (None, Some(manager)) if !options.adopt => {
-            let detail = format!("the VM exists, and {manager} did not make it");
-            Err(Problem::new(ProblemCode::ExistsUnmanaged, detail))
-        }
-        _ => Ok(()),
-    }
+    options.check_manager(ManagedObject::Vm, row.manager.as_ref())
 }
 
 /// The parts of a spec that a running VM was started with. The pattern names every field, so that a

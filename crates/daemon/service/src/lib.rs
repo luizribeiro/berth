@@ -52,6 +52,13 @@ pub const HOW_TO_OVERRIDE: &str =
     "`--force` changes it all the same, and for `roost vm delete` that is `--override-manager`";
 const HOW_TO_ADOPT: &str = "`--adopt` takes it over, or `adopt = true` in a manifest";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ManagedObject {
+    Roster,
+    Vm,
+    Storage,
+}
+
 /// Conditions that every write shares.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WriteOptions {
@@ -100,37 +107,58 @@ impl WriteOptions {
         self.force && self.permitted.as_ref() == Some(manager)
     }
 
-    /// Who manages an object after the write. `current` is absent for a new object, and holds the
-    /// manager of one that exists.
+    /// Roster edits may release an already unmanaged entry. VM and storage writes still
+    /// require adoption when a manager asks for that release.
+    pub fn check_manager(
+        &self,
+        object: ManagedObject,
+        current: Option<&Manager>,
+    ) -> Result<(), Problem> {
+        use ManagedObject::{Roster, Storage, Vm};
+        let noun = if object == Vm { "VM" } else { "object" };
+        match (current, self.manager.as_ref()) {
+            (Some(owner), caller) if caller != Some(owner) && !self.overrides(owner) => {
+                let detail = format!("{owner} manages this {noun}");
+                let problem = Problem::new(ProblemCode::ManagedByOther, detail);
+                Err(match object {
+                    Storage => problem,
+                    Vm | Roster => problem.with_hint(HOW_TO_OVERRIDE),
+                })
+            }
+            (None, Some(manager)) if !self.adopt => match object {
+                Roster if self.release => Ok(()),
+                Roster => Err(Problem::new(
+                    ProblemCode::ExistsUnmanaged,
+                    "the object exists and has no manager",
+                )
+                .with_hint(HOW_TO_ADOPT)),
+                Vm | Storage => {
+                    let detail = format!("the {noun} exists, and {manager} did not make it");
+                    Err(Problem::new(ProblemCode::ExistsUnmanaged, detail))
+                }
+            },
+            _ => Ok(()),
+        }
+    }
+
+    /// Who manages a roster entry after the write. `current` is absent for a new entry.
     pub fn manager_after(
         &self,
         current: Option<Option<&Manager>>,
     ) -> Result<Option<Manager>, Problem> {
-        let Some(current) = current else {
-            return if self.release {
-                Err(Problem::new(
-                    ProblemCode::NotFound,
-                    "there is nothing to release",
-                ))
-            } else {
-                Ok(self.manager.clone())
-            };
-        };
-        match (current, &self.manager) {
-            (Some(current), manager)
-                if manager.as_ref() != Some(current) && !self.overrides(current) =>
-            {
-                let detail = format!("{current} manages this object");
-                Err(Problem::new(ProblemCode::ManagedByOther, detail).with_hint(HOW_TO_OVERRIDE))
-            }
-            _ if self.release => Ok(None),
-            (None, Some(_)) if !self.adopt => Err(Problem::new(
-                ProblemCode::ExistsUnmanaged,
-                "the object exists and has no manager",
-            )
-            .with_hint(HOW_TO_ADOPT)),
-            (current, manager) => Ok(manager.as_ref().or(current).cloned()),
+        if let Some(owner) = current {
+            self.check_manager(ManagedObject::Roster, owner)?;
+        } else if self.release {
+            return Err(Problem::new(
+                ProblemCode::NotFound,
+                "there is nothing to release",
+            ));
         }
+        Ok(if self.release {
+            None
+        } else {
+            self.manager.as_ref().or(current.flatten()).cloned()
+        })
     }
 }
 
@@ -165,6 +193,7 @@ mod tests {
                 Err(ProblemCode::ExistsUnmanaged),
             ),
             (free, by(Some(&nix), "adopt"), Ok(Some(&nix))),
+            (free, by(Some(&nix), "release"), Ok(None)),
             (managed, by(Some(&nix), ""), Ok(Some(&nix))),
             (managed, by(Some(&nix), "release"), Ok(None)),
             (managed, by(None, ""), Err(ProblemCode::ManagedByOther)),
@@ -200,6 +229,33 @@ mod tests {
                 "{current:?} {options:?}"
             );
         }
+    }
+
+    #[test]
+    fn releasing_a_vm_or_storage_object_checks_its_owner_even_when_unmanaged() {
+        use ManagedObject::{Storage, Vm};
+        let owner = "nix".parse().unwrap();
+        let mut options = WriteOptions {
+            manager: Some("tofu".parse().unwrap()),
+            release: true,
+            ..WriteOptions::default()
+        };
+        for (object, noun, hint) in [(Vm, "VM", Some(HOW_TO_OVERRIDE)), (Storage, "object", None)] {
+            let error = options.check_manager(object, Some(&owner)).unwrap_err();
+            assert_eq!(error.code, ProblemCode::ManagedByOther);
+            assert_eq!(error.detail, format!("nix manages this {noun}"));
+            assert_eq!(error.hint.as_deref(), hint);
+            let error = options.check_manager(object, None).unwrap_err();
+            assert_eq!(error.code, ProblemCode::ExistsUnmanaged);
+            assert_eq!(
+                error.detail,
+                format!("the {noun} exists, and tofu did not make it")
+            );
+            assert_eq!(error.hint, None);
+        }
+        options.adopt = true;
+        assert_eq!(options.check_manager(Vm, None), Ok(()));
+        assert_eq!(options.check_manager(Storage, None), Ok(()));
     }
 
     #[test]
