@@ -6,7 +6,7 @@ use http_body_util::{BodyExt, Full};
 use roost_api::{
     AuthKind, List, MANAGER_HEADER, Method, OPS, OpSpec, ProblemCode, Verdict, Vm, ops,
 };
-use roost_auth::{PolicySpec, Privilege, RoleSpec, Use};
+use roost_auth::{DenyCode, PolicySpec, Privilege, RoleSpec, Use};
 use roost_fleet_core::Admitted;
 use roost_privd_proto::{CoreRequest, HostRefusal, HostRequest, RefusalKind};
 use roost_service::WriteOptions;
@@ -17,7 +17,7 @@ use tokio::time::timeout;
 
 use crate::{
     permits::permit_also,
-    world::{Caller, World, acl, code, is_unwritten, name, present, request, root, user},
+    world::{Answer, Caller, World, acl, code, is_unwritten, name, present, request, root, user},
 };
 
 #[tokio::test]
@@ -370,6 +370,52 @@ async fn only_an_end_that_comes_sooner_needs_the_right_to_end_the_vm() {
             allowed(oscar, none, true).await;
         }
     }
+}
+
+/// Whoever is not a guest has no grant that a VM could get from them, whatever their rights.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_guest_passes_a_grant_on() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let spec = json!({ "nics": {}, "delegate": { "privileges": ["vm.create"] } });
+    let refused = |what: &str, answer: &Answer| {
+        assert_eq!(
+            answer.status,
+            StatusCode::FORBIDDEN,
+            "{what}: {}",
+            answer.body
+        );
+        let detail = "only a guest can pass a grant on; bind a grant to the VM instead";
+        assert_eq!(answer.body["detail"], detail, "{what}");
+    };
+    // The plan for a VM comes first for root, who signs nothing.
+    for (caller, decided) in [
+        (Caller::Root, "placement.plan"),
+        (Caller::Admin, "vm.create"),
+    ] {
+        refused("create", &world.create_as(caller, "new", &spec).await);
+        let log = world.audit().await;
+        let last = log
+            .iter()
+            .rfind(|record| record.op != "audit.list")
+            .unwrap();
+        let code = DenyCode::Escalation;
+        assert_eq!(
+            (last.op.as_str(), &last.verdict),
+            (decided, &Verdict::Deny { code })
+        );
+        let plan = json!({ "project": "lab", "spec": spec });
+        let plan = request("POST", "/v1/placement/plan", &plan);
+        refused(
+            "plan",
+            &world.ask(caller, ops::PLACEMENT_PLAN.spec, plan).await,
+        );
+        refused("patch", &world.change_as(caller, &web, &spec).await);
+        let path = format!("/v1/vms/{}", web.metadata.id);
+        let put = request("PUT", &path, &json!({ "spec": spec }));
+        refused("put", &world.ask(caller, ops::VM_PUT.spec, put).await);
+    }
+    assert_eq!(world.idle(&web).await.spec, web.spec);
 }
 
 /// A clock that is ahead makes proofs that are newer than the next start of this node.
