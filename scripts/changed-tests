@@ -18,7 +18,7 @@ esac
 } | jq -rs --arg selector "$select" '
     # Cargo metadata cannot see tests reading files from outside their own crate.
     def shared_with:
-        if . == "crates/tests/lifecycle.rs" then ["roost-conformance", "roost-e2e"]
+        if startswith("crates/tests/checks/") then ["roost-conformance", "roost-e2e"]
         elif . == "docs/guide/backend-support.md"
             or (startswith("crates/backends/qemu/tests/data/probe-") and endswith(".jsonl"))
         then ["roost-conformance"]

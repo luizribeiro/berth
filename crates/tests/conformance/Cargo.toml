@@ -9,6 +9,7 @@ description = "One case catalogue that every VMM backend must pass"
 
 [dependencies]
 anyhow.workspace = true
+roost-checks.workspace = true
 roost-backend-fake.workspace = true
 roost-backend-qemu = { workspace = true, features = ["endpoint"] }
 roost-caps.workspace = true

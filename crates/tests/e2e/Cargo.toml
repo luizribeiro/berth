@@ -12,6 +12,7 @@ wasmi-image-worker = []
 
 [dependencies]
 anyhow.workspace = true
+roost-checks.workspace = true
 roost-api.workspace = true
 roost-auth.workspace = true
 roost-client.workspace = true

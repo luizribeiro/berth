@@ -7,7 +7,7 @@ trap 'rm -rf "$repo"' EXIT
 cd "$repo"
 git init --quiet
 printf '%s\n' '[workspace]' 'members=["crates/*/*"]' 'resolver="3"' >Cargo.toml
-for crate in tests/{one,one-more,two,e2e,conformance} backends/qemu platform/{transport,transport-iroh} bin/relay; do
+for crate in tests/{one,one-more,two,checks,e2e,conformance} backends/qemu platform/{transport,transport-iroh} bin/relay; do
     name=${crate##*/}
     if [[ $crate == backends/qemu ]]; then name=backend-qemu; fi
     mkdir -p "crates/$crate/src"
@@ -34,7 +34,7 @@ check_fixture() {
 }
 
 check_fixture docs/guide/backend-support.md 'package(=roost-conformance)'
-check_fixture crates/tests/lifecycle.rs 'package(=roost-conformance) | package(=roost-e2e)'
+check_fixture crates/tests/checks/src/lifecycle.rs 'package(=roost-checks) | package(=roost-conformance) | package(=roost-e2e)'
 for probe in probe-1.0.0 probe-virt-1.0.0; do
     check_fixture "crates/backends/qemu/tests/data/$probe.jsonl" \
         'package(=roost-backend-qemu) | package(=roost-conformance)'

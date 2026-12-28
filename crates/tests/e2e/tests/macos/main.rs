@@ -16,8 +16,7 @@ mod image_worker;
 mod image_worker;
 mod install;
 mod lab;
-#[path = "../../../lifecycle.rs"]
-mod lifecycle;
+use roost_checks::lifecycle;
 mod markers;
 mod moving;
 mod nested;

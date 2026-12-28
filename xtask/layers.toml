@@ -78,6 +78,11 @@ crates = [
 ]
 
 [[layer]]
+name = "guest checks"
+peers = false
+crates = ["roost-checks"]
+
+[[layer]]
 name = "tools"
 peers = false
 crates = ["roost-conformance", "roost-e2e", "xtask"]

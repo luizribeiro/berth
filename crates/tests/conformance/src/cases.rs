@@ -16,8 +16,7 @@ use roost_vmm_proto::{
 
 use crate::bench::{Bench, Disk, Hardware, LowerOf, Nesting, Shape, Vm, World, offer, report};
 
-#[path = "../../lifecycle.rs"]
-mod lifecycle;
+use roost_checks::lifecycle;
 
 pub struct Case {
     pub contract: bool,

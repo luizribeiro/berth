@@ -3739,6 +3739,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "roost-checks"
+version = "0.1.0-rc.2"
+dependencies = [
+ "anyhow",
+]
+
+[[package]]
 name = "roost-client"
 version = "0.1.0-rc.2"
 dependencies = [
@@ -3782,6 +3789,7 @@ dependencies = [
  "roost-backend-qemu",
  "roost-backend-vz",
  "roost-caps",
+ "roost-checks",
  "roost-hostfx",
  "roost-lower",
  "roost-privd-proto",
@@ -3837,6 +3845,7 @@ dependencies = [
  "rand",
  "roost-api",
  "roost-auth",
+ "roost-checks",
  "roost-client",
  "roost-fleet-core",
  "roost-spec",

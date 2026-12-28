@@ -30,6 +30,7 @@ roost-backend-qemu = { path = "crates/backends/qemu" }
 roost-backend-vz = { path = "crates/backends/vz" }
 roost-backup = { path = "crates/daemon/backup" }
 roost-backup-core = { path = "crates/portable/backup-core" }
+roost-checks = { path = "crates/tests/checks" }
 roost-caps = { path = "crates/portable/caps" }
 roost-client = { path = "crates/platform/client" }
 roost-converge = { path = "crates/platform/converge" }

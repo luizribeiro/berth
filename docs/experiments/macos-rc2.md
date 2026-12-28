@@ -24,7 +24,7 @@ cases needed a Roost-compatible protocol 2.0 proxy that was unavailable.
 All six separate Darwin proxy guest tests passed, including refusal to
 pause a legacy VZ launch plan with the current proxy.
 
-The [shared lifecycle checks](../../crates/tests/lifecycle.rs) passed on
+The [shared lifecycle checks](../../crates/tests/checks/src/lifecycle.rs) passed on
 direct VZ, VZ EFI and QEMU 11.1.2 with HVF and EFI. A command queued
 while paused produced its reply after resume with the same Linux boot ID
 and RAM marker. Restart changed the incarnation and preserved the guest
