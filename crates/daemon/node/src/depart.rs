@@ -119,6 +119,23 @@ fn restrictions(
 }
 
 impl Node {
+    fn revalidate_departure(
+        &self,
+        tx: &Tx<'_>,
+        row: &VmRow,
+        roster: &Roster,
+        plan: &Move,
+    ) -> Result<(), StoreError> {
+        if self.signed(row)? != plan.source {
+            return Err(StoreError::Stale);
+        }
+        let blockers = restrictions(tx, row, roster, self, plan.switch_backend.is_some())?;
+        if let Some(reason) = blockers.first() {
+            return Err(conflict(reason).into());
+        }
+        Ok(())
+    }
+
     async fn decide<T: Send + 'static>(
         &self,
         change: impl FnOnce(&mut Tx<'_>, Moves<'_>) -> Result<T, StoreError> + Send + 'static,
@@ -260,20 +277,10 @@ impl Source for Handle {
         self.decide(move |tx, moves| {
             let stored = tx.get::<VmRow>(&vm.to_string())?.ok_or_else(no_vm)?;
             let mut row = stored.record;
-            if stored.version != expected || local.signed(&row)? != plan.source {
+            if stored.version != expected {
                 return Err(StoreError::Stale);
             }
-            if let Some(reason) = restrictions(
-                tx,
-                &row,
-                moves.roster,
-                &local,
-                plan.switch_backend.is_some(),
-            )?
-            .first()
-            {
-                return Err(conflict(reason).into());
-            }
+            local.revalidate_departure(tx, &row, moves.roster, &plan)?;
             if plan.switch_backend.is_some() {
                 super::switch::portable_efi(row.spec())?;
             }
@@ -331,20 +338,7 @@ impl Source for Handle {
             let stored = tx.get::<VmRow>(&key)?.ok_or_else(no_vm)?;
             let row = stored.record;
             require_locked(&row, &plan)?;
-            if local.signed(&row)? != plan.source {
-                return Err(StoreError::Stale);
-            }
-            if let Some(reason) = restrictions(
-                tx,
-                &row,
-                moves.roster,
-                &local,
-                plan.switch_backend.is_some(),
-            )?
-            .first()
-            {
-                return Err(conflict(reason).into());
-            }
+            local.revalidate_departure(tx, &row, moves.roster, &plan)?;
             let content = departure(tx, operation)?
                 .content
                 .ok_or(StoreError::Missing)?;
