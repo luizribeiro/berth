@@ -10,7 +10,7 @@ use roost_auth::{NodeRef, Principal};
 use roost_privd_proto::{CoreRequest, HostRequest};
 use roost_service::WriteOptions;
 use roost_transport::RelayConfig;
-use roost_types::{Labels, MiB, Millis, Reach};
+use roost_types::{Arch, Labels, MiB, Millis, Reach};
 use serde_json::json;
 
 use super::world::{TestNode, World, eventually, name};
@@ -120,15 +120,38 @@ async fn look(near: &TestNode, at: &str) -> NodeStatus {
 async fn an_offline_only_backend_does_not_offer_unrestricted_networking() {
     let world = World::fleet(&["roost-1", "roost-2"]).await;
     world.nodes[1].fake.state().speaks = Some(|facts| {
-        facts["hostArch"] = json!("aarch64");
         let mut blocked = facts["offers"][0].clone();
         blocked["blocked"] = json!(["unavailable"]);
         facts["offers"][0]["limits"]["maxNics"] = json!(0);
         facts["offers"].as_array_mut().unwrap().push(blocked);
     });
     let status = look(&world.nodes[0], "roost-2").await;
+    assert!(status.online && status.problem.is_none(), "{status:?}");
     assert!(status.guest_reach.is_empty());
-    assert!(status.problem.unwrap().contains("joined as x86_64"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_warns_when_a_peer_reports_a_different_host_architecture() {
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
+    let [near, far] = [0, 1].map(|at| &world.nodes[at]);
+    let joined = near.roster().node(&far.id()).unwrap().arch;
+
+    far.fake.state().speaks = Some(|facts| facts["hostArch"] = json!("x86_64"));
+    let x86 = look(near, "roost-2").await;
+    far.fake.state().speaks = Some(|facts| facts["hostArch"] = json!("aarch64"));
+    let arm = look(near, "roost-2").await;
+
+    let (same, changed) = match joined {
+        Arch::X86_64 => (x86, arm),
+        Arch::Aarch64 => (arm, x86),
+    };
+    assert!(same.problem.is_none(), "{same:?}");
+    assert_eq!(changed.arch, joined);
+    let why = format!("joined as {joined}");
+    assert!(
+        changed.problem.as_deref().is_some_and(|p| p.contains(&why)),
+        "{changed:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
