@@ -5,12 +5,12 @@
 mod common;
 
 use common::{inside, leaves_nothing, ok, read, settled, start};
-use roost_api::{Vm, VmSnapshots};
-use roost_e2e::fixture;
+use roost_api::Vm;
+use roost_e2e::{Snapshot, fixture};
 use roost_spec::VmPhase;
 
 #[tokio::test]
-#[ignore = "e2e"]
+#[ignore = "e2e; shows vm.snapshot.create vm.snapshot.list vm.snapshot.restore vm.snapshot.delete storage.snapshot on kvm-x86_64"]
 async fn guest_debian_can_restore_the_same_snapshot_twice() {
     let mut node = start(false).await;
     let file = fixture("debian-cloud-image");
@@ -52,15 +52,12 @@ async fn guest_debian_can_restore_the_same_snapshot_twice() {
     );
     let original = inside(&node, "web", &check).await;
     ok(&node, &["vm", "stop", "web"]).await;
-    ok(&node, &["vm", "snapshot", "create", "web", "saved"]).await;
+    let snapshot = Snapshot::create(&web, "web", async |args| read(&node, args).await).await;
     node.stop_daemon().await.unwrap();
     node.start_daemon().await.unwrap();
 
-    let list = ["vm", "snapshot", "list", "web"];
-    let snapshots: VmSnapshots = read(&node, &list).await;
-    assert_eq!(snapshots.vm.to_string(), web.metadata.id);
-    assert_eq!(snapshots.snapshots.len(), 1);
-    assert!(snapshots.snapshots[0].ready);
+    let run = async |args: &[&str]| read(&node, args).await;
+    snapshot.assert_unchanged(&run).await;
     let change = format!(
         r"set -e
         printf '\x07\x00\x00\x00later' > {later}
@@ -72,18 +69,15 @@ async fn guest_debian_can_restore_the_same_snapshot_twice() {
     for _ in 0..2 {
         inside(&node, "web", &change).await;
         ok(&node, &["vm", "stop", "web"]).await;
-        let restore = ["vm", "snapshot", "restore", "web", "saved", "--yes"];
-        ok(&node, &restore).await;
-        let restored = settled(&node, "web", VmPhase::Stopped).await;
-        roost_e2e::assert_vm_identity(&web, &restored);
+        snapshot
+            .restore(&run, async || settled(&node, "web", VmPhase::Stopped).await)
+            .await;
         ok(&node, &["vm", "start", "web"]).await;
         assert_eq!(inside(&node, "web", &check).await, original);
     }
 
     ok(&node, &["vm", "stop", "web"]).await;
-    let delete = ["vm", "snapshot", "delete", "web", "saved", "--yes"];
-    ok(&node, &delete).await;
-    assert!(read::<VmSnapshots>(&node, &list).await.snapshots.is_empty());
+    snapshot.delete(&run).await;
     ok(&node, &["vm", "delete", "web"]).await;
     leaves_nothing(node).await;
 }

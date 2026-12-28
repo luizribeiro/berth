@@ -1,6 +1,7 @@
 use super::markers::{Guest, marker, refused};
 use super::*;
 use roost_api::{VmSnapshot, VmSnapshots};
+use roost_e2e::Snapshot;
 use roost_types::{GiB, Incarnation};
 
 fn require_apfs(lab: &Lab) {
@@ -66,7 +67,7 @@ fn saved_volume(state: &Path, kind: &str, checksum: &str) -> PathBuf {
     path
 }
 
-fn rollback(backend: &str) {
+async fn rollback(backend: &str) {
     let lab = Lab::new("snapshot");
     require_apfs(&lab);
     lab.up(backend);
@@ -82,13 +83,10 @@ fn rollback(backend: &str) {
     let identity = guest.identity();
     let runner = lab.job(&guest.directory().join("runner.plist"));
     let original = storage(&lab.state, uid, backend);
-    lab.cli(&["vm", "snapshot", "create", uid, "saved"]);
-    let saved = snapshots(&guest);
-    assert_eq!(saved.len(), 1);
-    assert!(saved[0].ready);
-    assert_eq!(saved[0].name.to_string(), "saved");
-    assert_eq!(saved[0].backend, backend);
-    assert_eq!(saved[0].size, GiB(1));
+    let run = async |args: &[&str]| lab.cli(args);
+    let snapshot = Snapshot::create(&machine, uid, &run).await;
+    assert_eq!(snapshot.saved.backend, backend);
+    assert_eq!(snapshot.saved.size, GiB(1));
 
     let second = boot(&guest, Some(&before), Some(&after));
     assert_eq!(guest.identity(), identity);
@@ -100,11 +98,8 @@ fn rollback(backend: &str) {
         let copy = saved_volume(&lab.state, kind, checksum);
         retired.extend([copy.with_file_name(name), copy]);
     }
-    lab.cli(&["vm", "snapshot", "restore", uid, "saved", "--yes"]);
-    assert_eq!(snapshots(&guest), saved);
-    assert_vm_identity(&machine, &guest.stopped());
-    lab.cli(&["vm", "snapshot", "delete", uid, "saved", "--yes"]);
-    assert!(snapshots(&guest).is_empty());
+    snapshot.restore(&run, async || guest.stopped()).await;
+    snapshot.delete(&run).await;
     let restored = storage(&lab.state, uid, backend);
     for (kind, (name, checksum)) in original {
         assert_ne!(restored[&kind].0, name);
@@ -129,14 +124,14 @@ fn rollback(backend: &str) {
     lab.wait_unloaded(&runner);
 }
 
-#[test]
-#[ignore = "e2e"]
-fn guest_vz_restores_disk_and_efi() {
-    rollback("vz");
+#[tokio::test]
+#[ignore = "e2e; shows vm.snapshot.create vm.snapshot.list vm.snapshot.restore vm.snapshot.delete storage.snapshot on vz-arm64"]
+async fn guest_vz_restores_disk_and_efi() {
+    rollback("vz").await;
 }
 
-#[test]
-#[ignore = "e2e"]
-fn guest_hvf_restores_disk_and_efi() {
-    rollback("qemu");
+#[tokio::test]
+#[ignore = "e2e; shows vm.snapshot.create vm.snapshot.list vm.snapshot.restore vm.snapshot.delete storage.snapshot on hvf-arm64"]
+async fn guest_hvf_restores_disk_and_efi() {
+    rollback("qemu").await;
 }
