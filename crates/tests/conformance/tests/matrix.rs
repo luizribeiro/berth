@@ -152,13 +152,22 @@ fn listed_cases(backend: &str, accelerator: Option<&str>) -> (Vec<Value>, Vec<Va
         if row["kind"] == "external" {
             external.extend_from_slice(row["shows"].as_array().unwrap());
         }
-        if matches!(row["kind"].as_str(), Some("scenario" | "contract"))
-            && !row["shows"].as_array().unwrap().is_empty()
-        {
+        if matches!(
+            row["kind"].as_str(),
+            Some("scenario" | "contract" | "negative")
+        ) {
+            assert!(
+                ["shows", "refuses"]
+                    .iter()
+                    .any(|key| !row[*key].as_array().unwrap().is_empty()),
+                "missing feature links for {}",
+                row["name"]
+            );
             cases.push(json!({
                 "name": row["name"],
                 "kind": row["kind"],
                 "shows": row["shows"],
+                "refuses": row["refuses"],
             }));
         }
     }

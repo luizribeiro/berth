@@ -30,17 +30,19 @@ pub fn trial<B: Bench>(
 ) -> Trial {
     let name = format!("capability::{cap}");
     if offer.is_some_and(|o| o.has(cap).is_err()) {
-        return report.trial(name, "refusal", [cap], move || is_refused::<B>(cap));
+        return report.trial(name, "refusal", [], [cap.key()], move || {
+            is_refused::<B>(cap)
+        });
     }
     let mapped = cases
         .iter()
         .any(|case| case.shows.contains(&cap) && offer.is_none_or(|o| case.lacks(o).is_none()));
     if !mapped && let Some((_, what)) = B::SHOWN_ELSEWHERE.iter().find(|(shown, _)| *shown == cap) {
-        return report.trial(name, "external", [cap], move || {
+        return report.trial(name, "external", [cap.key()], [], move || {
             Ok(Completion::ignored_with(format!("not shown here: {what}")))
         });
     }
-    report.trial(name, "mapping", [cap], move || {
+    report.trial(name, "mapping", [cap.key()], [], move || {
         ensure!(
             mapped,
             "the backend declares {cap}, and no case shows that it is true"

@@ -42,6 +42,7 @@ use crate::{
 pub fn catalogue() -> Vec<Case> {
     let mut cases = vec![Case {
         shape: None,
+        checks: &["isolation.account"],
         ..Case::new(
             "vmm_has_an_account_of_its_own",
             &[],
@@ -49,34 +50,39 @@ pub fn catalogue() -> Vec<Case> {
         )
     }];
     macro_rules! add {
-        ($($case:ident [$($cap:ident),*] $(shows [$($shown:ident),+])?),+ $(,)?) => {
+        ($($case:ident [$($cap:ident),*] $(shows [$($shown:ident),+])?
+           $(checks [$($check:literal),+])? $(refuses [$($refusal:literal),+])?
+        ),+ $(,)?) => {
             cases.extend([$(
                 Case::new(stringify!($case), &[$(Cap::$cap),*], $case)
                     $(.shows(&[$(Cap::$shown),+]))?
+                    $(.checks(&[$($check),+]))?
+                    $(.refuses(&[$($refusal),+]))?
             ),+]);
         };
     }
     add![
-        vmm_has_every_part_that_roost_asks_for [SerialConsole],
-        launcher_refuses_a_crafted_overlay [],
-        vm_never_runs_with_less_than_its_launch_file_says [],
-        nested_vm_never_runs_where_the_host_has_no_nesting [],
-        full_pool_pauses_the_guest [SerialConsole, Pause],
-        vm_survives_its_vsock_sidecar [SerialConsole, Pause, VsockChannel],
-        statistics [],
-        guest_cannot_reach_the_hosts_loopback [],
-        guest_reaches_the_hosts_resolver [],
-        guest_learns_nothing_about_its_host [],
-        guest_has_a_network_before_its_host [],
-        guest_has_the_same_address_without_a_network_of_its_host [],
-        guest_finds_names_once_its_host_does [],
+        vmm_has_every_part_that_roost_asks_for [SerialConsole] checks ["abi.devices"],
+        launcher_refuses_a_crafted_overlay [] refuses ["disk.overlay"],
+        vm_never_runs_with_less_than_its_launch_file_says [] refuses ["cpu.models"],
+        nested_vm_never_runs_where_the_host_has_no_nesting [] refuses ["cpu.nested"],
+        full_pool_pauses_the_guest [SerialConsole, Pause] checks ["lifecycle.pause"],
+        vm_survives_its_vsock_sidecar [SerialConsole, Pause, VsockChannel]
+            checks ["guest-channel.recovery"],
+        statistics [] checks ["lifecycle.stats"],
+        guest_cannot_reach_the_hosts_loopback [] checks ["net.isolation"],
+        guest_reaches_the_hosts_resolver [] checks ["net.dns"],
+        guest_learns_nothing_about_its_host [] checks ["net.isolation"],
+        guest_has_a_network_before_its_host [] checks ["net.address"],
+        guest_has_the_same_address_without_a_network_of_its_host [] checks ["net.address"],
+        guest_finds_names_once_its_host_does [] checks ["net.dns"],
         guest_reaches_only_what_its_vm_may [] shows [ReachInternet, ReachLan, PortForward],
-        guest_reaches_no_more_when_its_host_changes [],
-        guest_keeps_its_connections_when_the_way_is_back [],
-        guest_reaches_the_internet_through_a_vpn_of_its_host [],
-        guest_does_not_reach_what_is_behind_a_vpn_of_its_host [],
-        guest_answers_whoever_calls_it [],
-        guest_cannot_end_its_network [],
+        guest_reaches_no_more_when_its_host_changes [] checks ["net.isolation"],
+        guest_keeps_its_connections_when_the_way_is_back [] checks ["net.reconnect"],
+        guest_reaches_the_internet_through_a_vpn_of_its_host [] checks ["net.reach-internet"],
+        guest_does_not_reach_what_is_behind_a_vpn_of_its_host [] checks ["net.isolation"],
+        guest_answers_whoever_calls_it [] checks ["net.forward"],
+        guest_cannot_end_its_network [] checks ["net.isolation"],
     ];
     cases
 }

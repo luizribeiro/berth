@@ -5,14 +5,15 @@ use std::{
 };
 
 use libtest_mimic::{Completion, Failed, Trial};
-use roost_caps::{Cap, Offer};
+use roost_caps::Offer;
 use roost_lower::Lower;
 use serde_json::{Value, json};
 
 struct Record {
     name: String,
     kind: &'static str,
-    shows: Vec<Cap>,
+    shows: Vec<&'static str>,
+    refuses: Vec<&'static str>,
     result: Arc<OnceLock<Outcome>>,
 }
 
@@ -34,6 +35,7 @@ impl Record {
             "name": self.name,
             "kind": self.kind,
             "shows": self.shows,
+            "refuses": self.refuses,
             "status": status,
             "reason": reason,
             "duration_ms": self.result.get().map(|r| r.duration_ms),
@@ -49,7 +51,8 @@ impl Report {
         &mut self,
         name: impl Into<String>,
         kind: &'static str,
-        shows: impl Into<Vec<Cap>>,
+        shows: impl Into<Vec<&'static str>>,
+        refuses: impl Into<Vec<&'static str>>,
         run: impl FnOnce() -> anyhow::Result<Completion> + Send + 'static,
     ) -> Trial {
         let name = name.into();
@@ -58,6 +61,7 @@ impl Report {
             name: name.clone(),
             kind,
             shows: shows.into(),
+            refuses: refuses.into(),
             result: result.clone(),
         });
         Trial::ignorable_test(name, move || {

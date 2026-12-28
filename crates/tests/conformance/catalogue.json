@@ -7,7 +7,24 @@
       "cases": [
         {
           "kind": "scenario",
+          "name": "guest_waits_for_bringup",
+          "refuses": [],
+          "shows": [
+            "lifecycle.bringup"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "probe_tells_the_shape",
+          "refuses": [],
+          "shows": [
+            "lifecycle.probe"
+          ]
+        },
+        {
+          "kind": "scenario",
           "name": "hardware_is_as_declared",
+          "refuses": [],
           "shows": [
             "abi.disk-serial",
             "abi.mac",
@@ -18,13 +35,66 @@
         {
           "kind": "scenario",
           "name": "pause_stops_the_guest",
+          "refuses": [],
           "shows": [
             "lifecycle.pause"
           ]
         },
         {
           "kind": "scenario",
+          "name": "asking_twice_changes_nothing",
+          "refuses": [],
+          "shows": [
+            "lifecycle.bringup",
+            "lifecycle.pause"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "wrong_state_is_a_conflict",
+          "refuses": [
+            "lifecycle.pause",
+            "lifecycle.reset",
+            "stop.acpi"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "scenario",
           "name": "reset_boots_again",
+          "refuses": [],
+          "shows": [
+            "lifecycle.reset"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "reset_wakes_a_paused_vm",
+          "refuses": [],
+          "shows": [
+            "lifecycle.reset"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "reset_revives_a_hung_guest",
+          "refuses": [],
+          "shows": [
+            "lifecycle.reset"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_reset_keeps_the_vmm",
+          "refuses": [],
+          "shows": [
+            "lifecycle.guest-reset"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "repeated_command_runs_once",
+          "refuses": [],
           "shows": [
             "lifecycle.reset"
           ]
@@ -32,13 +102,56 @@
         {
           "kind": "scenario",
           "name": "power_button_reaches_the_guest",
+          "refuses": [],
           "shows": [
             "stop.acpi"
           ]
         },
         {
           "kind": "scenario",
+          "name": "hung_guest_ignores_the_power_button",
+          "refuses": [],
+          "shows": [
+            "stop.acpi",
+            "lifecycle.quit"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "quit_ends_a_running_vm",
+          "refuses": [],
+          "shows": [
+            "lifecycle.quit"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "quit_ends_a_paused_vm",
+          "refuses": [],
+          "shows": [
+            "lifecycle.quit"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "quit_ends_a_vm_that_never_ran",
+          "refuses": [],
+          "shows": [
+            "lifecycle.quit"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "killed_vmm_is_reported",
+          "refuses": [],
+          "shows": [
+            "stop.cause.killed"
+          ]
+        },
+        {
+          "kind": "scenario",
           "name": "guest_poweroff_is_reported",
+          "refuses": [],
           "shows": [
             "stop.cause.guest"
           ]
@@ -46,6 +159,7 @@
         {
           "kind": "scenario",
           "name": "guest_crash_is_reported",
+          "refuses": [],
           "shows": [
             "stop.cause.panic"
           ]
@@ -53,6 +167,7 @@
         {
           "kind": "scenario",
           "name": "console_works_both_ways",
+          "refuses": [],
           "shows": [
             "console.serial"
           ]
@@ -60,13 +175,31 @@
         {
           "kind": "scenario",
           "name": "controller_comes_back",
+          "refuses": [],
           "shows": [
             "lifecycle.readopt"
           ]
         },
         {
           "kind": "scenario",
+          "name": "vm_survives_a_cut_control_channel",
+          "refuses": [],
+          "shows": [
+            "lifecycle.control"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "vm_survives_garbage_on_the_control_channel",
+          "refuses": [],
+          "shows": [
+            "lifecycle.control"
+          ]
+        },
+        {
+          "kind": "scenario",
           "name": "nvram_and_identity_survive_a_restart",
+          "refuses": [],
           "shows": [
             "boot.uefi",
             "nvram.persistent"
@@ -74,14 +207,40 @@
         },
         {
           "kind": "scenario",
+          "name": "as_many_devices_as_declared",
+          "refuses": [],
+          "shows": [
+            "abi.limits"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "boots_from_the_disk_called_root",
+          "refuses": [],
+          "shows": [
+            "boot.default-order"
+          ]
+        },
+        {
+          "kind": "scenario",
           "name": "boots_from_the_disk_that_the_spec_names",
+          "refuses": [],
           "shows": [
             "boot.order"
           ]
         },
         {
           "kind": "scenario",
+          "name": "boots_from_the_disk_that_was_there_first",
+          "refuses": [],
+          "shows": [
+            "boot.default-order"
+          ]
+        },
+        {
+          "kind": "scenario",
           "name": "guest_writes_only_where_it_may",
+          "refuses": [],
           "shows": [
             "disk.overlay",
             "boot.cloud-init"
@@ -90,6 +249,9 @@
         {
           "kind": "scenario",
           "name": "a_disk_grows_and_never_shrinks",
+          "refuses": [
+            "disk.grow"
+          ],
           "shows": [
             "disk.grow"
           ]
@@ -97,6 +259,15 @@
         {
           "kind": "scenario",
           "name": "guest_cannot_run_vms",
+          "refuses": [],
+          "shows": [
+            "cpu.nested-off"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_with_a_named_cpu_cannot_run_vms",
+          "refuses": [],
           "shows": [
             "cpu.nested-off"
           ]
@@ -104,6 +275,7 @@
         {
           "kind": "scenario",
           "name": "nested_guest_can_run_vms",
+          "refuses": [],
           "shows": [
             "cpu.nested"
           ]
@@ -111,18 +283,188 @@
         {
           "kind": "contract",
           "name": "no_field_of_a_spec_is_ignored",
+          "refuses": [],
           "shows": [
             "boot.order",
             "cpu.models"
           ]
         },
         {
+          "kind": "contract",
+          "name": "more_than_a_limit_is_refused",
+          "refuses": [
+            "abi.limits"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "scenario",
+          "name": "vmm_has_an_account_of_its_own",
+          "refuses": [],
+          "shows": [
+            "isolation.account"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "vmm_has_every_part_that_roost_asks_for",
+          "refuses": [],
+          "shows": [
+            "abi.devices"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "launcher_refuses_a_crafted_overlay",
+          "refuses": [
+            "disk.overlay"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "scenario",
+          "name": "vm_never_runs_with_less_than_its_launch_file_says",
+          "refuses": [
+            "cpu.models"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "scenario",
+          "name": "nested_vm_never_runs_where_the_host_has_no_nesting",
+          "refuses": [
+            "cpu.nested"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "scenario",
+          "name": "full_pool_pauses_the_guest",
+          "refuses": [],
+          "shows": [
+            "lifecycle.pause"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "vm_survives_its_vsock_sidecar",
+          "refuses": [],
+          "shows": [
+            "guest-channel.recovery"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "statistics",
+          "refuses": [],
+          "shows": [
+            "lifecycle.stats"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_cannot_reach_the_hosts_loopback",
+          "refuses": [],
+          "shows": [
+            "net.isolation"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_reaches_the_hosts_resolver",
+          "refuses": [],
+          "shows": [
+            "net.dns"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_learns_nothing_about_its_host",
+          "refuses": [],
+          "shows": [
+            "net.isolation"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_has_a_network_before_its_host",
+          "refuses": [],
+          "shows": [
+            "net.address"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_has_the_same_address_without_a_network_of_its_host",
+          "refuses": [],
+          "shows": [
+            "net.address"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_finds_names_once_its_host_does",
+          "refuses": [],
+          "shows": [
+            "net.dns"
+          ]
+        },
+        {
           "kind": "scenario",
           "name": "guest_reaches_only_what_its_vm_may",
+          "refuses": [],
           "shows": [
             "net.reach-internet",
             "net.reach-lan",
             "net.forward"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_reaches_no_more_when_its_host_changes",
+          "refuses": [],
+          "shows": [
+            "net.isolation"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_keeps_its_connections_when_the_way_is_back",
+          "refuses": [],
+          "shows": [
+            "net.reconnect"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_reaches_the_internet_through_a_vpn_of_its_host",
+          "refuses": [],
+          "shows": [
+            "net.reach-internet"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_does_not_reach_what_is_behind_a_vpn_of_its_host",
+          "refuses": [],
+          "shows": [
+            "net.isolation"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_answers_whoever_calls_it",
+          "refuses": [],
+          "shows": [
+            "net.forward"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_cannot_end_its_network",
+          "refuses": [],
+          "shows": [
+            "net.isolation"
           ]
         }
       ],
@@ -279,7 +621,24 @@
       "cases": [
         {
           "kind": "scenario",
+          "name": "guest_waits_for_bringup",
+          "refuses": [],
+          "shows": [
+            "lifecycle.bringup"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "probe_tells_the_shape",
+          "refuses": [],
+          "shows": [
+            "lifecycle.probe"
+          ]
+        },
+        {
+          "kind": "scenario",
           "name": "hardware_is_as_declared",
+          "refuses": [],
           "shows": [
             "abi.disk-serial",
             "abi.mac",
@@ -290,13 +649,66 @@
         {
           "kind": "scenario",
           "name": "pause_stops_the_guest",
+          "refuses": [],
           "shows": [
             "lifecycle.pause"
           ]
         },
         {
           "kind": "scenario",
+          "name": "asking_twice_changes_nothing",
+          "refuses": [],
+          "shows": [
+            "lifecycle.bringup",
+            "lifecycle.pause"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "wrong_state_is_a_conflict",
+          "refuses": [
+            "lifecycle.pause",
+            "lifecycle.reset",
+            "stop.acpi"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "scenario",
           "name": "reset_boots_again",
+          "refuses": [],
+          "shows": [
+            "lifecycle.reset"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "reset_wakes_a_paused_vm",
+          "refuses": [],
+          "shows": [
+            "lifecycle.reset"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "reset_revives_a_hung_guest",
+          "refuses": [],
+          "shows": [
+            "lifecycle.reset"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_reset_keeps_the_vmm",
+          "refuses": [],
+          "shows": [
+            "lifecycle.guest-reset"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "repeated_command_runs_once",
+          "refuses": [],
           "shows": [
             "lifecycle.reset"
           ]
@@ -304,13 +716,56 @@
         {
           "kind": "scenario",
           "name": "power_button_reaches_the_guest",
+          "refuses": [],
           "shows": [
             "stop.acpi"
           ]
         },
         {
           "kind": "scenario",
+          "name": "hung_guest_ignores_the_power_button",
+          "refuses": [],
+          "shows": [
+            "stop.acpi",
+            "lifecycle.quit"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "quit_ends_a_running_vm",
+          "refuses": [],
+          "shows": [
+            "lifecycle.quit"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "quit_ends_a_paused_vm",
+          "refuses": [],
+          "shows": [
+            "lifecycle.quit"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "quit_ends_a_vm_that_never_ran",
+          "refuses": [],
+          "shows": [
+            "lifecycle.quit"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "killed_vmm_is_reported",
+          "refuses": [],
+          "shows": [
+            "stop.cause.killed"
+          ]
+        },
+        {
+          "kind": "scenario",
           "name": "guest_poweroff_is_reported",
+          "refuses": [],
           "shows": [
             "stop.cause.guest"
           ]
@@ -318,6 +773,7 @@
         {
           "kind": "scenario",
           "name": "guest_crash_is_reported",
+          "refuses": [],
           "shows": [
             "stop.cause.panic"
           ]
@@ -325,6 +781,7 @@
         {
           "kind": "scenario",
           "name": "console_works_both_ways",
+          "refuses": [],
           "shows": [
             "console.serial"
           ]
@@ -332,13 +789,31 @@
         {
           "kind": "scenario",
           "name": "controller_comes_back",
+          "refuses": [],
           "shows": [
             "lifecycle.readopt"
           ]
         },
         {
           "kind": "scenario",
+          "name": "vm_survives_a_cut_control_channel",
+          "refuses": [],
+          "shows": [
+            "lifecycle.control"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "vm_survives_garbage_on_the_control_channel",
+          "refuses": [],
+          "shows": [
+            "lifecycle.control"
+          ]
+        },
+        {
+          "kind": "scenario",
           "name": "nvram_and_identity_survive_a_restart",
+          "refuses": [],
           "shows": [
             "boot.uefi",
             "nvram.persistent"
@@ -346,14 +821,40 @@
         },
         {
           "kind": "scenario",
+          "name": "as_many_devices_as_declared",
+          "refuses": [],
+          "shows": [
+            "abi.limits"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "boots_from_the_disk_called_root",
+          "refuses": [],
+          "shows": [
+            "boot.default-order"
+          ]
+        },
+        {
+          "kind": "scenario",
           "name": "boots_from_the_disk_that_the_spec_names",
+          "refuses": [],
           "shows": [
             "boot.order"
           ]
         },
         {
           "kind": "scenario",
+          "name": "boots_from_the_disk_that_was_there_first",
+          "refuses": [],
+          "shows": [
+            "boot.default-order"
+          ]
+        },
+        {
+          "kind": "scenario",
           "name": "guest_writes_only_where_it_may",
+          "refuses": [],
           "shows": [
             "disk.overlay",
             "boot.cloud-init"
@@ -362,6 +863,9 @@
         {
           "kind": "scenario",
           "name": "a_disk_grows_and_never_shrinks",
+          "refuses": [
+            "disk.grow"
+          ],
           "shows": [
             "disk.grow"
           ]
@@ -369,6 +873,15 @@
         {
           "kind": "scenario",
           "name": "guest_cannot_run_vms",
+          "refuses": [],
+          "shows": [
+            "cpu.nested-off"
+          ]
+        },
+        {
+          "kind": "scenario",
+          "name": "guest_with_a_named_cpu_cannot_run_vms",
+          "refuses": [],
           "shows": [
             "cpu.nested-off"
           ]
@@ -376,6 +889,7 @@
         {
           "kind": "scenario",
           "name": "nested_guest_can_run_vms",
+          "refuses": [],
           "shows": [
             "cpu.nested"
           ]
@@ -383,10 +897,235 @@
         {
           "kind": "contract",
           "name": "no_field_of_a_spec_is_ignored",
+          "refuses": [],
           "shows": [
             "boot.order",
             "cpu.models"
           ]
+        },
+        {
+          "kind": "contract",
+          "name": "more_than_a_limit_is_refused",
+          "refuses": [
+            "abi.limits"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::boot.uefi",
+          "refuses": [
+            "boot.uefi"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::nvram.persistent",
+          "refuses": [
+            "nvram.persistent"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::boot.direct-kernel",
+          "refuses": [
+            "boot.direct-kernel"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::console.serial",
+          "refuses": [
+            "console.serial"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::abi.mac",
+          "refuses": [
+            "abi.mac"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::net.reach-internet",
+          "refuses": [
+            "net.reach-internet"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::net.reach-lan",
+          "refuses": [
+            "net.reach-lan"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::abi.disk-serial",
+          "refuses": [
+            "abi.disk-serial"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::abi.smbios",
+          "refuses": [
+            "abi.smbios"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::identity.vmgenid",
+          "refuses": [
+            "identity.vmgenid"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::disk.overlay",
+          "refuses": [
+            "disk.overlay"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::disk.grow",
+          "refuses": [
+            "disk.grow"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::boot.order",
+          "refuses": [
+            "boot.order"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::cpu.models",
+          "refuses": [
+            "cpu.models"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::cpu.nested-off",
+          "refuses": [
+            "cpu.nested-off"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::cpu.nested",
+          "refuses": [
+            "cpu.nested"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::cpu.weight",
+          "refuses": [
+            "cpu.weight"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::stop.acpi",
+          "refuses": [
+            "stop.acpi"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::lifecycle.pause",
+          "refuses": [
+            "lifecycle.pause"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::lifecycle.reset",
+          "refuses": [
+            "lifecycle.reset"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::guest-channel.vsock",
+          "refuses": [
+            "guest-channel.vsock"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::lifecycle.readopt",
+          "refuses": [
+            "lifecycle.readopt"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::stop.cause.guest",
+          "refuses": [
+            "stop.cause.guest"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::stop.cause.panic",
+          "refuses": [
+            "stop.cause.panic"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::boot.cloud-init",
+          "refuses": [
+            "boot.cloud-init"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::net.forward",
+          "refuses": [
+            "net.forward"
+          ],
+          "shows": []
+        },
+        {
+          "kind": "negative",
+          "name": "without::disk.materialize",
+          "refuses": [
+            "disk.materialize"
+          ],
+          "shows": []
         }
       ],
       "external": [

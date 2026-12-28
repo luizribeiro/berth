@@ -76,9 +76,15 @@ fn run<B: Bench>(
 ) -> anyhow::Result<ExitCode> {
     let mut cases = cases::catalogue::<B>();
     cases.extend(own);
+    let negatives = Cap::ALL
+        .iter()
+        .copied()
+        .filter(|_| matches!(cli.backend, Backend::Fake) && cli.cap.is_none())
+        .map(|cap| (format!("without::{cap}"), cap));
     for name in &cli.cases {
         ensure!(
-            cases.iter().any(|case| case.name == name),
+            cases.iter().any(|case| case.name == name)
+                || negatives.clone().any(|(key, _)| key == *name),
             "unknown case {name}, use --list to see available tests"
         );
     }
@@ -102,7 +108,9 @@ fn run<B: Bench>(
         (cli.cap.is_none() && matches(case.name)) || case.shows.iter().any(|cap| caps.contains(cap))
     });
     // A case that starts this program again in a namespace has no place there to ask the host.
-    let probe = !caps.is_empty() || cases.iter().any(|case| case.shape.is_some());
+    let probe = !caps.is_empty()
+        || cases.iter().any(|case| case.shape.is_some())
+        || (!cli.cases.is_empty() && cli.report.is_some());
     let offer = (!cli.list && probe).then(bench::offer::<B>).transpose()?;
     let mut report = Report::default();
     let mut trials = Vec::new();
@@ -129,10 +137,14 @@ fn run<B: Bench>(
         let shows: Vec<_> = case
             .shows
             .iter()
-            .copied()
-            .filter(|&cap| offer.as_ref().is_none_or(|o| o.has(cap).is_ok()))
+            .map(|cap| cap.key())
+            .chain(case.checks.iter().copied())
+            .filter(|key| match (&offer, key.parse::<Cap>()) {
+                (Some(offer), Ok(cap)) => offer.has(cap).is_ok(),
+                _ => true,
+            })
             .collect();
-        trials.push(report.trial(case.name, kind, shows, move || {
+        trials.push(report.trial(case.name, kind, shows, case.refuses, move || {
             if let Some(why) = lacks {
                 return Ok(Completion::ignored_with(why));
             }
@@ -143,12 +155,11 @@ fn run<B: Bench>(
             Ok(Completion::Completed)
         }));
     }
-    if matches!(cli.backend, Backend::Fake) && cli.cap.is_none() {
-        for &cap in Cap::ALL {
-            let name = format!("without::{cap}");
-            if matches(&name) {
-                trials.push(report.trial(name, "negative", [cap], move || a_lack_is_refused(cap)));
-            }
+    for (name, cap) in negatives {
+        if matches(&name) {
+            trials.push(report.trial(name, "negative", [], [cap.key()], move || {
+                a_lack_is_refused(cap)
+            }));
         }
     }
     ensure!(
@@ -280,6 +291,24 @@ mod tests {
         assert_eq!(rows[1]["status"], "failed");
         assert_eq!(rows[1]["reason"], "too slow");
         assert!(rows[1]["duration_ms"].is_u64());
+    }
+
+    #[test]
+    fn exact_refusals_are_executable_only_on_the_fake() {
+        let name = "without::boot.direct-kernel";
+        let report = results(&["fake", "--case", name], vec![], ExitCode::SUCCESS);
+        assert_eq!(report["arch"], "x86_64");
+        let rows = report["results"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row["name"], name);
+        assert_eq!(row["kind"], "negative");
+        assert_eq!(row["status"], "passed");
+        assert_eq!(row["shows"], serde_json::json!([]));
+        assert_eq!(row["refuses"], serde_json::json!(["boot.direct-kernel"]));
+
+        let cli = Cli::parse_from(["roost-conformance", "qemu", "--list", "--case", name]);
+        assert!(run::<qemu::QemuBench>(&cli, qemu::catalogue(), None).is_err());
     }
 
     #[test]

@@ -26,6 +26,9 @@ pub struct Case {
     /// What it proves of a backend that passes. A case can need a capability on the way to something
     /// else, and say nothing about it.
     pub shows: &'static [Cap],
+    /// Additional behavior is discoverable without expanding a focused `--cap` run.
+    pub checks: &'static [&'static str],
+    pub refuses: &'static [&'static str],
     /// `None` for a case that has no place to ask what the backend offers.
     pub shape: Option<fn(&Offer) -> Shape>,
     pub run: fn() -> anyhow::Result<()>,
@@ -38,6 +41,8 @@ impl Case {
             contract: false,
             needs,
             shows: &[],
+            checks: &[],
+            refuses: &[],
             shape: Some(|_| Shape::small()),
             run,
         }
@@ -59,6 +64,14 @@ impl Case {
         Self { shows, ..self }
     }
 
+    pub fn checks(self, checks: &'static [&'static str]) -> Self {
+        Self { checks, ..self }
+    }
+
+    pub fn refuses(self, refuses: &'static [&'static str]) -> Self {
+        Self { refuses, ..self }
+    }
+
     /// Why it cannot run where the backend offers this.
     pub fn lacks(&self, offer: &Offer) -> Option<String> {
         let mut needs = self.needs.iter();
@@ -75,58 +88,63 @@ pub const QUIET: Millis = Millis(2_000);
 /// For an answer of a guest that is up.
 pub const ANSWER: Duration = Duration::from_secs(60);
 
-/// `name [what it needs] on a shape shows [what it proves]`
 macro_rules! catalogue {
-    ($($case:ident [$($cap:ident),*] $(as $kind:ident)? $(on $shape:ident)? $(shows [$($shown:ident),+])?),+ $(,)?) => {
+    ($($case:ident [$($cap:ident),*] $(as $kind:ident)? $(on $shape:ident)?
+       $(shows [$($shown:ident),+])? $(checks [$($check:literal),+])? $(refuses [$($refusal:literal),+])?
+    ),+ $(,)?) => {
         pub fn catalogue<B: Bench>() -> Vec<Case> {
             vec![$(
                 Case::new(stringify!($case), &[$(Cap::$cap),*], $case::<B>)
                     $(.$kind())?
                     $(.on(Shape::$shape))?
                     $(.shows(&[$(Cap::$shown),+]))?
+                    $(.checks(&[$($check),+]))?
+                    $(.refuses(&[$($refusal),+]))?
             ),+]
         }
     };
 }
 
 catalogue![
-    guest_waits_for_bringup [SerialConsole],
-    probe_tells_the_shape [] on of_each,
+    guest_waits_for_bringup [SerialConsole] checks ["lifecycle.bringup"],
+    probe_tells_the_shape [] on of_each checks ["lifecycle.probe"],
     hardware_is_as_declared [SerialConsole] on of_each
         shows [DiskSerial, StableMac, SmbiosIdentity, VmGenId],
     pause_stops_the_guest [SerialConsole, Pause] shows [Pause],
-    asking_twice_changes_nothing [Pause],
-    wrong_state_is_a_conflict [Pause, Reset, AcpiShutdown],
+    asking_twice_changes_nothing [Pause] checks ["lifecycle.bringup", "lifecycle.pause"],
+    wrong_state_is_a_conflict [Pause, Reset, AcpiShutdown]
+        refuses ["lifecycle.pause", "lifecycle.reset", "stop.acpi"],
     reset_boots_again [SerialConsole, Reset] shows [Reset],
-    reset_wakes_a_paused_vm [SerialConsole, Pause, Reset],
-    reset_revives_a_hung_guest [SerialConsole, Reset],
-    guest_reset_keeps_the_vmm [SerialConsole, Reset],
-    repeated_command_runs_once [SerialConsole, Reset],
+    reset_wakes_a_paused_vm [SerialConsole, Pause, Reset] checks ["lifecycle.reset"],
+    reset_revives_a_hung_guest [SerialConsole, Reset] checks ["lifecycle.reset"],
+    guest_reset_keeps_the_vmm [SerialConsole, Reset] checks ["lifecycle.guest-reset"],
+    repeated_command_runs_once [SerialConsole, Reset] checks ["lifecycle.reset"],
     power_button_reaches_the_guest [SerialConsole, AcpiShutdown] shows [AcpiShutdown],
-    hung_guest_ignores_the_power_button [SerialConsole, AcpiShutdown],
-    quit_ends_a_running_vm [],
-    quit_ends_a_paused_vm [Pause],
-    quit_ends_a_vm_that_never_ran [],
-    killed_vmm_is_reported [],
+    hung_guest_ignores_the_power_button [SerialConsole, AcpiShutdown] checks ["stop.acpi", "lifecycle.quit"],
+    quit_ends_a_running_vm [] checks ["lifecycle.quit"],
+    quit_ends_a_paused_vm [Pause] checks ["lifecycle.quit"],
+    quit_ends_a_vm_that_never_ran [] checks ["lifecycle.quit"],
+    killed_vmm_is_reported [] checks ["stop.cause.killed"],
     guest_poweroff_is_reported [SerialConsole, GuestShutdownEvent] shows [GuestShutdownEvent],
     guest_crash_is_reported [SerialConsole, GuestPanicEvent] shows [GuestPanicEvent],
     console_works_both_ways [SerialConsole] shows [SerialConsole],
     controller_comes_back [SerialConsole] shows [ReadoptAfterControllerCrash],
-    vm_survives_a_cut_control_channel [SerialConsole, Pause],
-    vm_survives_garbage_on_the_control_channel [SerialConsole],
+    vm_survives_a_cut_control_channel [SerialConsole, Pause] checks ["lifecycle.control"],
+    vm_survives_garbage_on_the_control_channel [SerialConsole] checks ["lifecycle.control"],
     nvram_and_identity_survive_a_restart [SerialConsole] shows [BootUefi, PersistentNvram],
-    as_many_devices_as_declared [SerialConsole] on largest,
-    boots_from_the_disk_called_root [SerialConsole] on stranger_first,
+    as_many_devices_as_declared [SerialConsole] on largest checks ["abi.limits"],
+    boots_from_the_disk_called_root [SerialConsole] on stranger_first checks ["boot.default-order"],
     boots_from_the_disk_that_the_spec_names [SerialConsole]
         on stranger_called_root shows [BootOrder],
-    boots_from_the_disk_that_was_there_first [SerialConsole] on stranger_came_last,
+    boots_from_the_disk_that_was_there_first [SerialConsole] on stranger_came_last checks ["boot.default-order"],
     guest_writes_only_where_it_may [SerialConsole] on with_and_without_writing shows [DiskOverlay, CloudInit],
-    a_disk_grows_and_never_shrinks [SerialConsole, Reset, DiskGrow] on of_each shows [DiskGrow],
+    a_disk_grows_and_never_shrinks [SerialConsole, Reset, DiskGrow] on of_each
+        shows [DiskGrow] refuses ["disk.grow"],
     guest_cannot_run_vms [SerialConsole, NestedOff] shows [NestedOff],
-    guest_with_a_named_cpu_cannot_run_vms [SerialConsole, NestedOff] on named_cpu,
+    guest_with_a_named_cpu_cannot_run_vms [SerialConsole, NestedOff] on named_cpu checks ["cpu.nested-off"],
     nested_guest_can_run_vms [SerialConsole] on nested shows [Nested],
     no_field_of_a_spec_is_ignored [] as contract shows [BootOrder, CpuModels],
-    more_than_a_limit_is_refused [] as contract,
+    more_than_a_limit_is_refused [] as contract refuses ["abi.limits"],
 ];
 
 pub fn running<B: Bench>() -> anyhow::Result<Vm<B>> {
