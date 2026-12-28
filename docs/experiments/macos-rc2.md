@@ -18,6 +18,20 @@ uses 0.1.0-rc.2 for compatibility testing.
 
 ## Rust guest suite
 
+At `e7bcf59ce` on ferrum (macOS 27.0.1), 40 of the 43 stock `macos`
+cases ran and passed on the first attempt. The three `pause::old_proxy_`
+cases needed a Roost-compatible protocol 2.0 proxy that was unavailable.
+All six separate Darwin proxy guest tests passed, including refusal to
+pause a legacy VZ launch plan with the current proxy.
+
+The [shared lifecycle checks](../../crates/tests/lifecycle.rs) passed on
+direct VZ, VZ EFI and QEMU 11.1.2 with HVF and EFI. A command queued
+while paused produced its reply after resume with the same Linux boot ID
+and RAM marker. Restart changed the incarnation and preserved the guest
+ABI. All three configurations also ran nested KVM. The move tests used
+two isolated nodes on this Mac. The shared offline contract test on
+Darwin reproduced the [capability table](../guide/backend-support.md).
+
 On ferrum the first integrated end-to-end run at `6fb2fdbee` passed
 41 of 42 cases. The Alpine clone booted in both backend orders. VZ and
 HVF each restored encrypted backups and disk plus EFI snapshots. Offline cloud-init, pause and resume,
