@@ -144,6 +144,56 @@ async fn an_image_or_a_volume_takes_rights_on_all_that_goes_into_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn whoever_names_a_pool_needs_the_right_to_that_one() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let maker = {
+        use Privilege::*;
+        [ImageImport, ImageRead, ImageUse, VolumeCreate, VolumeRead]
+    };
+    for (called, privileges) in [("maker", &maker[..]), ("pool", &[Privilege::StorageUse])] {
+        let role = RoleSpec {
+            privileges: privileges.iter().copied().collect(),
+            ..RoleSpec::default()
+        };
+        world.fleet.put(called, &PolicySpec::Role(role));
+    }
+    for (called, path) in [("images", "/images"), ("volumes", "/projects/lab")] {
+        world.fleet.put(called, &acl(path, user("oscar"), "maker"));
+    }
+    let refused = Some("storage.use on /storage/fast is not allowed");
+    for (pool, expected) in [("default", refused), ("fast", None)] {
+        let entry = acl(&format!("/storage/{pool}"), user("oscar"), "pool");
+        world.fleet.put("pool", &entry);
+        for spec in [
+            ops::IMAGE_PUT.spec,
+            ops::IMAGE_IMPORT.spec,
+            ops::IMAGE_CONVERT.spec,
+            ops::VOLUME_PUT.spec,
+        ] {
+            let mut call = world.call(spec, &web);
+            if spec.id == "image.import" {
+                *call.uri_mut() = format!("{}&storage=fast", call.uri()).parse().unwrap();
+            } else {
+                call = call.map(|body| {
+                    let mut body: Value = serde_json::from_slice(&body).unwrap();
+                    match body.get_mut("spec") {
+                        Some(spec) => spec["storage"] = json!("fast"),
+                        None => body["storage"] = json!("fast"),
+                    }
+                    body.to_string().into()
+                });
+            }
+            let answer = world.ask(Caller::ForeignOperator, spec, call).await;
+            assert!(!answer.status.is_server_error(), "{}", answer.body);
+            let is_refused = answer.status == StatusCode::FORBIDDEN;
+            let detail = is_refused.then(|| answer.body["detail"].as_str().unwrap());
+            assert_eq!(detail, expected, "{} {pool}: {}", spec.id, answer.body);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_upload_says_what_it_is_and_arrives_whole() {
     let (world, _) = world().await;
     let sha256 = "0".repeat(64);

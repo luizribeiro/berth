@@ -2603,6 +2603,20 @@ image.import Permit root: image.import on image /images/debian at <1> [storage.u
 # images::an_upload_that_breaks_off_is_never_taken_for_all_of_it
 image.import Permit root: image.import on image /images/debian at <1> [storage.use on storage /storage/default, image.read] -> allow by LocalAdmin
 
+# images::whoever_names_a_pool_needs_the_right_to_that_one
+image.convert Permit oscar with oscar-laptop: image.import on image /images/some [image.read on image /images/original, image.use on image /images/original, storage.use on storage /storage/fast, image.read] -> UseDenied { index: 2 }; allow by acl images
+image.import Permit oscar with oscar-laptop: image.import on image /images/some [storage.use on storage /storage/fast, image.read] -> UseDenied { index: 0 }; allow by acl images
+image.put Permit oscar with oscar-laptop: image.import on image /images/some [storage.use on storage /storage/fast, image.read] -> UseDenied { index: 0 }; allow by acl images
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+volume.put Permit oscar with oscar-laptop: volume.create on volume /volumes/some in lab [storage.use on storage /storage/fast, volume.read] -> UseDenied { index: 0 }; allow by acl volumes
+
 # limits::a_change_can_ask_for_the_version_that_was_read
 project.get Permit root: project.read on project /projects/shop project shop in shop [] -> allow by LocalAdmin
 project.put Permit root: project.modify on project /projects/shop project shop in shop [project.read] -> allow by LocalAdmin
