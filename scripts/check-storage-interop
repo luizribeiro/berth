@@ -6,7 +6,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -90,6 +92,11 @@ def exercise(directory, image):
 
 
 if __name__ == "__main__":
+    missing = [name for name in ("roost", "roostd") if not (BIN / name).is_file()]
+    if missing:
+        sys.exit(f"{BIN} has no {' and no '.join(missing)}, run `cargo build -p roost -p roostd`")
+    if not shutil.which("qemu-img"):
+        sys.exit("this needs qemu-img, which is in the dev shell on Linux")
     print(run("qemu-img", "--version").splitlines()[0])
     with tempfile.TemporaryDirectory(prefix="roost-interop-") as temp:
         with node(Path(temp)) as image:

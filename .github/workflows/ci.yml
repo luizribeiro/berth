@@ -59,8 +59,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cargo-cache: lint
-      - run: scripts/test-changed-tests
-      - run: scripts/test-retired-features
+      # Those that need built programs are called check-*.
+      - run: .github/each env scripts/test-*
       - run: .github/each just 'fmt --ci' lint wasm
 
   # Nothing that people use may go without a commit that says so.

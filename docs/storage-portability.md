@@ -84,7 +84,7 @@ On Linux with Python 3 and `qemu-img`, run the following from a checkout.
 
 ```sh
 cargo build -p roost -p roostd
-scripts/test-storage-interop
+scripts/check-storage-interop
 ```
 
 This starts a disposable fake node with a private socket and creates a synthetic
