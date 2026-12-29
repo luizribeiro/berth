@@ -126,20 +126,6 @@ const REFUSED: [StatusCode; 4] = [
     StatusCode::INTERNAL_SERVER_ERROR,
 ];
 
-/// In the order of the frozen facts. Each operation changes what the next ones find, and where one is
-/// declared must not show in the recorded decisions.
-fn in_frozen_order() -> Vec<&'static OpSpec> {
-    let frozen = include_str!("../../../../portable/api/tests/baseline/operations.jsonl");
-    let at = |spec: &OpSpec| {
-        let id = format!(r#""id":"{}""#, spec.id);
-        let mut rows = frozen.lines();
-        rows.position(|row| row.contains(&id)).unwrap_or(usize::MAX)
-    };
-    let mut all = OPS.to_vec();
-    all.sort_by_key(|spec| at(spec));
-    all
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn everybody_gets_what_the_operation_declares() {
     let world = World::new().await;
@@ -151,7 +137,7 @@ async fn everybody_gets_what_the_operation_declares() {
     let mut spare = world.vm("spare").await;
     let mut spares = 1..;
     let mut wrong = Vec::new();
-    for spec in in_frozen_order().into_iter().filter(|spec| asks_who(spec)) {
+    for spec in OPS.iter().filter(|spec| asks_who(spec)) {
         for caller in Caller::ALL {
             let passes = passes(caller, spec);
             let request = world.call(spec, if passes { &spare } else { &web });
@@ -168,6 +154,9 @@ async fn everybody_gets_what_the_operation_declares() {
             if passes && spec.id == "vm.delete" {
                 let next = spares.next().unwrap();
                 spare = world.vm(&format!("spare-{next}")).await;
+            }
+            if passes && spec.id == "backup.delete" {
+                world.back_up(world::BACKUP.parse().unwrap(), Some("lab"));
             }
             let as_declared = if caller == Caller::Node && spec.scope == OpScope::Place {
                 // No proof of a node is one for this.
