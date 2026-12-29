@@ -217,6 +217,91 @@ fn a_spec_is_checked_for_everything_it_names() {
     }
 }
 
+/// What it takes to look at the objects of each collection, to write one and to delete one.
+const COLLECTED: &[(&str, Privilege, Privilege, Privilege)] = {
+    use Privilege::*;
+    &[
+        ("acl", AccessRead, AccessModify, AccessModify),
+        ("backupKeys", FleetRead, FleetModify, FleetModify),
+        ("devices", KeyRead, KeyManage, KeyManage),
+        ("grants", GrantRead, GrantModify, GrantModify),
+        ("groups", AccessRead, AccessModify, AccessModify),
+        ("images", ImageRead, ImageImport, ImageDelete),
+        ("nodes", NodeRead, FleetModify, FleetModify),
+        ("projects", ProjectRead, ProjectModify, ProjectModify),
+        ("relays", RelayRead, RelayModify, RelayModify),
+        ("roles", AccessRead, AccessModify, AccessModify),
+        ("storagePools", StorageRead, StorageModify, StorageModify),
+        ("tokens", KeyRead, KeyManage, KeyManage),
+        ("users", AccessRead, AccessModify, AccessModify),
+        ("volumes", VolumeRead, VolumeCreate, VolumeDelete),
+    ]
+};
+
+/// A list shows as much of each object as a look at it does, so both take the same right.
+#[test]
+fn a_collection_is_read_written_and_deleted_with_its_own_rights() {
+    let there: BTreeSet<_> = COLLECTIONS.iter().map(|found| found.property).collect();
+    let said: BTreeSet<_> = COLLECTED.iter().map(|(property, ..)| *property).collect();
+    assert_eq!(there, said, "`COLLECTED` has the rights of each collection");
+    for &(property, read, write, delete) in COLLECTED {
+        let found = COLLECTIONS.iter().find(|found| found.property == property);
+        let found = found.unwrap();
+        let ops = [found.list, found.get, found.put, found.delete];
+        let rights = [read, read, write, delete].map(Some);
+        assert_eq!(ops.map(|op| op.privilege), rights, "{property}");
+    }
+}
+
+/// Most rights belong to a role together with others, so whoever has the role notices no difference
+/// when an operation asks for another one of these.
+#[test]
+fn whoever_does_this_needs_exactly_this_right() {
+    use Privilege::*;
+    let needs: &[(_, &[&str])] = &[
+        (
+            VmRead,
+            &[
+                "vm.list",
+                "vm.locate",
+                "vm.snapshot.list",
+                "telemetry.list",
+                "event.watch",
+            ],
+        ),
+        (
+            VmPower,
+            &[
+                "vm.start",
+                "vm.stop",
+                "vm.restart",
+                "vm.reset",
+                "vm.pause",
+                "vm.resume",
+            ],
+        ),
+        // What a guest writes there can be a secret, as much as what somebody types.
+        (VmConsole, &["vm.console", "vm.log"]),
+        (VmExec, &["vm.exec"]),
+        (VmConnect, &["vm.connect"]),
+        (VmUnlock, &["vm.unlock"]),
+        (ImageImport, &["image.import", "image.convert"]),
+        (BackupRead, &["backup.list"]),
+        (OperationRead, &["operation.list", "operation.get"]),
+        (ProjectRead, &["settings.show"]),
+        (NodeModify, &["node.system", "fleet.join"]),
+        (FleetRead, &["fleet.get"]),
+        (FleetModify, &["fleet.claim"]),
+        (KeyManage, &["key.revoke"]),
+        (AuditRead, &["audit.list"]),
+    ];
+    for &(right, ids) in needs {
+        for id in ids {
+            assert_eq!(find(id).unwrap().privilege, Some(right), "{id}");
+        }
+    }
+}
+
 #[test]
 fn a_change_that_shows_an_object_takes_the_right_to_read_it() {
     for found in COLLECTIONS {
