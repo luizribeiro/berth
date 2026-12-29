@@ -1,12 +1,15 @@
 use roost_auth::{FleetSettings, PublicKey, Signed};
 use roost_fleet_core::{Assurance, Change, Genesis, Tombstone};
+use roost_spec::{code, validate_defaults, validate_limits};
 use roost_types::{Blake3, Epoch, FleetId, Name, NodeId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     Applied, NoBody, NoPath, NoQuery, NoStatus, PutQuery, PutRequest, Resource, RosterQuery,
-    declare::ops, payload::json_payload,
+    declare::ops,
+    payload::json_payload,
+    validate::{prefixed, validate},
 };
 
 pub type FleetSettingsObject = Resource<FleetSettings, NoStatus>;
@@ -56,6 +59,26 @@ ops! {
     FLEET_JOIN: "fleet.join" Post "/v1/fleet/join"
         (NoPath, NoQuery, JoinFleet) -> Fleet
         { requires: NodeModify, target: Node, caller: LocalAdmin, not_in_manifest: BY_THE_NODE }
+}
+
+validate! {
+    FleetSettings: |settings, issues| {
+        let FleetSettings { defaults, limits, project_limits } = settings;
+        prefixed(issues, "defaults", validate_defaults(defaults));
+        prefixed(issues, "limits", validate_limits(limits));
+        for (project, of_project) in project_limits {
+            let path = format!("projectLimits.{project}");
+            prefixed(issues, &path, validate_limits(of_project));
+            if let (Some(all), Some(own)) = (&limits.agent.install, &of_project.agent.install)
+                && !own.is_empty()
+                && own.is_disjoint(all)
+            {
+                let message = "the limits of the fleet allow none of this, so the project could \
+                               have no VM";
+                issues.add(format!("{path}.agent.install"), code::CONFLICT, message);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

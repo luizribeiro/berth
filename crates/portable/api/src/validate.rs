@@ -1,24 +1,14 @@
 //! What the types of request bodies cannot express. Every handler calls [`Validate::validate`]
 //! before it does anything else.
 
-use std::{
-    collections::BTreeSet,
-    net::{Ipv4Addr, Ipv6Addr},
-};
+use std::collections::BTreeSet;
 
-use roost_auth::FleetSettings;
-use roost_spec::{
-    DiskSource, FieldError, Issues, PlacementTarget, VmSpec, code, validate_defaults,
-    validate_limits,
-};
-use roost_types::{
-    AgentDefaults, GiB, Labels, MAX_GRACEFUL_SECONDS, MAX_SHUTDOWN_SECONDS, MiB, Name, OnExpire,
-    Overcommit, StopDefaults, VmDefaults,
-};
+use roost_spec::{DiskSource, FieldError, Issues, PlacementTarget, VmSpec, code};
+use roost_types::{Labels, MAX_GRACEFUL_SECONDS, Name, OnExpire};
 
 use crate::{
-    BackupVm, COLLECTIONS, CloneVm, CreateVm, Kind, Manifest, ManifestImageSource, NodeSettings,
-    PatchVm, PlanRequest, PortRange, PutKey, PutRequest, RelayTls, RestoreBackup, RestoreVm,
+    BackupVm, COLLECTIONS, CloneVm, CreateVm, Kind, Manifest, ManifestImageSource, PatchVm,
+    PlanRequest, PutKey, PutRequest, RestoreBackup, RestoreVm,
 };
 
 const MAX_TEXT: usize = 1024;
@@ -27,8 +17,6 @@ const MAX_URL: usize = 2048;
 pub(crate) const IMAGE: &[&str] = &["https"];
 pub(crate) const RELAY: &[&str] = &["https", "http"];
 const MAX_LABELS: usize = 64;
-/// With less, roost itself has no room beside its VMs.
-const LEAST_HOST_RESERVE: MiB = MiB(128);
 
 pub trait Validate {
     /// Reports every problem at once, with paths relative to the object. The types of some objects
@@ -71,29 +59,6 @@ pub(crate) fn url(issues: &mut Issues, path: &str, url: &str, schemes: &[&str]) 
             let message = format!("must be a URL of {}", schemes.join(" or "));
             issues.add(path, code::INVALID, message);
         }
-    }
-}
-
-/// Only what a URL says after it was read, or nobody would notice that the name never matches.
-fn host(issues: &mut Issues, path: &str, host: &str) {
-    let is_v4 = || host.parse::<Ipv4Addr>().is_ok();
-    // Rust writes the last part of some of them with dots, and a URL never does.
-    let is_v6 =
-        || !host.contains('.') && (host.parse::<Ipv6Addr>()).is_ok_and(|ip| ip.to_string() == host);
-    // Whatever ends like this is a number for a URL, which writes `10.5` as `10.0.0.5`.
-    let last = host.trim_end_matches('.').rsplit('.').next();
-    let last = last.unwrap_or_default();
-    let is_number = last.bytes().all(|b| b.is_ascii_digit())
-        || (last.strip_prefix("0x"))
-            .is_some_and(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit()));
-    let is_name = !is_number
-        && host.len() <= 253
-        && host
-            .bytes()
-            .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_'));
-    if !is_name && !is_v4() && !is_v6() {
-        let message = "must be a host as in a URL, in lower case and without a port or brackets";
-        issues.add(path, code::INVALID, message);
     }
 }
 
@@ -191,87 +156,6 @@ validate! {
         }
     }
 
-    NodeSettings: |settings, issues| {
-        let capacity = &settings.capacity;
-        for (path, times, most) in [
-            ("capacity.cpuOvercommit", capacity.cpu_overcommit, Overcommit::MAX_CPU),
-            ("capacity.memoryOvercommit", capacity.memory_overcommit, Overcommit::MAX_MEMORY),
-        ] {
-            if times.is_some_and(|times| times > most) {
-                issues.add(path, code::OUT_OF_RANGE, format!("must be at most {most}"));
-            }
-        }
-        if capacity.host_reserve_mib.is_some_and(|reserve| reserve < LEAST_HOST_RESERVE) {
-            let message = format!("must be at least {LEAST_HOST_RESERVE}");
-            issues.add("capacity.hostReserveMib", code::OUT_OF_RANGE, message);
-        }
-        if (settings.shutdown_timeout_seconds).is_some_and(|limit| limit > MAX_SHUTDOWN_SECONDS) {
-            let message = format!("must be at most {MAX_SHUTDOWN_SECONDS}");
-            issues.add("shutdownTimeoutSeconds", code::OUT_OF_RANGE, message);
-        }
-        if let Some(PortRange { first, last }) = settings.forward_ports {
-            if first < 1024 {
-                issues.add("forwardPorts.first", code::OUT_OF_RANGE, "must be at least 1024");
-            }
-            if last < first {
-                let message = format!("must be at least {first}, the first one");
-                issues.add("forwardPorts.last", code::OUT_OF_RANGE, message);
-            }
-        }
-        if settings.images.max_size_gib == Some(GiB(0)) {
-            issues.add("images.maxSizeGib", code::OUT_OF_RANGE, "must be at least 1");
-        }
-        // A new VM needs an image for a moment before anything shows that it does.
-        if settings.images.keep_unused_hours == Some(0) {
-            issues.add("images.keepUnusedHours", code::OUT_OF_RANGE, "must be at least 1");
-        }
-        for (index, name) in settings.images.private_hosts.iter().enumerate() {
-            host(issues, &format!("images.privateHosts.{index}"), name);
-        }
-        if let Some(relay) = &settings.relay {
-            url(issues, "relay.url", &relay.url, RELAY);
-            if let RelayTls::Files { cert, key } = &relay.tls {
-                absolute(issues, "relay.tls.files.cert", cert);
-                absolute(issues, "relay.tls.files.key", key);
-            }
-            let limits = relay.limits;
-            for (path, limit) in [
-                ("relay.limits.maxConnections", limits.max_connections),
-                ("relay.limits.connectionsPerEndpoint", limits.connections_per_endpoint),
-                ("relay.limits.bytesPerSecond", limits.bytes_per_second),
-            ] {
-                if limit == 0 {
-                    issues.add(path, code::OUT_OF_RANGE, "must be at least 1");
-                }
-            }
-        }
-        // What decides about rights, or about which node takes a VM, is settled before the VM has a
-        // node. The pattern names every field, so that nobody adds such a one here by accident.
-        let VmDefaults {
-            agent: AgentDefaults { install: _ },
-            stop: StopDefaults { graceful_timeout_seconds: _ },
-        } = &settings.defaults;
-        prefixed(issues, "defaults", validate_defaults(&settings.defaults));
-    }
-
-    FleetSettings: |settings, issues| {
-        let FleetSettings { defaults, limits, project_limits } = settings;
-        prefixed(issues, "defaults", validate_defaults(defaults));
-        prefixed(issues, "limits", validate_limits(limits));
-        for (project, of_project) in project_limits {
-            let path = format!("projectLimits.{project}");
-            prefixed(issues, &path, validate_limits(of_project));
-            if let (Some(all), Some(own)) = (&limits.agent.install, &of_project.agent.install)
-                && !own.is_empty()
-                && own.is_disjoint(all)
-            {
-                let message = "the limits of the fleet allow none of this, so the project could \
-                               have no VM";
-                issues.add(format!("{path}.agent.install"), code::CONFLICT, message);
-            }
-        }
-    }
-
     Manifest: |manifest, issues| {
         if manifest.version != Manifest::VERSION {
             issues.add(
@@ -340,12 +224,12 @@ impl<S: Validate> Validate for PutKey<S> {
 
 #[cfg(test)]
 mod tests {
-    use roost_auth::{GrantSpec, ProjectSpec, Signer as _, SoftwareKey};
+    use roost_auth::{FleetSettings, GrantSpec, ProjectSpec, Signer as _, SoftwareKey};
     use serde::de::DeserializeOwned;
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::{ImageSpec, StoragePoolSpec};
+    use crate::{ImageSpec, NodeSettings, StoragePoolSpec};
 
     /// `path code` of every problem.
     fn problems<T: Validate + DeserializeOwned>(object: Value) -> Vec<String> {
