@@ -1,16 +1,24 @@
 //! Whoever lacks several rights hears of the first one, and the audit log has its position. So the
 //! order in which an operation asks for them is part of what it answers.
 
+use std::sync::Arc;
+
 use bytes::Bytes;
 use http::{Request, StatusCode};
 use roost_api::{AuditRecord, OpSpec, Verdict, Vm, VmCreated, ops};
-use roost_auth::{AclSpec, BuiltinRole, DenyCode, PolicySpec, Principal, Privilege, RoleSpec};
-use roost_service::FleetService as _;
+use roost_auth::{
+    AclSpec, BuiltinRole, DenyCode, PolicySpec, Principal, Privilege, RequestTarget, RoleSpec,
+};
+use roost_fleet_core::RosterOp;
+use roost_service::{FleetService as _, NodeConfig};
 use roost_spec::VmPhase;
-use roost_types::{UnixMillis, VmId};
+use roost_types::{Labels, UnixMillis, VmId};
 use serde_json::{Value, json};
 
-use crate::world::{Answer, BACKUP, Caller, World, acl, name, request, root, user};
+use crate::{
+    fakes::Pictures,
+    world::{Answer, BACKUP, Caller, World, acl, name, present, request, root, user},
+};
 
 /// Has no rights in the project `lab` but those that a test gives him.
 const OSCAR: Caller = Caller::ForeignOperator;
@@ -808,4 +816,92 @@ async fn a_restored_vm_is_shown_to_whoever_may_read_that_one() {
     }
     give(&world, "vm.read", &former());
     assert_eq!(phase("lab").await, VmPhase::Unknown);
+}
+
+/// The proof names the nodes that may run the VM.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signed_create_needs_the_right_to_choose_each_node_that_it_names() {
+    let world = World::new().await;
+    let op = ops::VM_CREATE.spec;
+    give(&world, "vm.create", "/projects/lab");
+    let id = VmId::new(world.deps.clock.now(), rand::random());
+    let create = json!({ "id": id, "name": "web", "project": "lab", "spec": {
+        "nics": {}, "placement": { "target": { "node": "home" } },
+    } });
+    for (chosen, expected) in [
+        ("/nodes/home", StatusCode::FORBIDDEN),
+        ("/nodes/attic", StatusCode::ACCEPTED),
+    ] {
+        give(&world, "node.target", chosen);
+        let mut create = request("POST", "/v1/vms", &create);
+        let mut proof = world.proof(OSCAR.signer().unwrap(), op, &create);
+        proof.target = RequestTarget::Place {
+            via: world.me(),
+            nodes: vec![world.me(), world.attic],
+        };
+        present(&mut create, &proof, &OSCAR.key().unwrap());
+        let answer = world.send(world.peer(OSCAR), create).await;
+        assert_eq!(answer.status, expected, "{chosen}: {}", answer.body);
+    }
+}
+
+/// The plan needs the same rights, but somebody can lose one before the VM is made.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_create_is_decided_for_each_node_that_its_plan_chose() {
+    let pictures = Arc::new(Pictures::default());
+    let world = World::build(NodeConfig::default(), Some(pictures.clone())).await;
+    pictures.add(world.me(), "debian", vec![]);
+    let cellar = world.fleet.add_node("cellar", 3);
+    for (node, called) in [(world.attic, "attic"), (cellar, "cellar")] {
+        world.fleet.apply(RosterOp::SetNode {
+            node,
+            name: name(called),
+            labels: Labels::default(),
+            pools: [name("rack")].into(),
+            explicit_only: false,
+            managed_by: None,
+        });
+    }
+    for (privilege, path) in [
+        ("vm.create", "/projects/lab"),
+        ("image.use", "/images/debian"),
+        ("storage.use", "/storage/default"),
+        ("node.target", "/nodes/home"),
+        ("node.target", "/nodes/attic"),
+        ("node.target", "/nodes/cellar"),
+    ] {
+        let role: RoleSpec = serde_json::from_value(json!({ "privileges": [privilege] })).unwrap();
+        let called = name(&path.replace('/', "-")[1..]);
+        world.fleet.put(called.as_str(), &PolicySpec::Role(role));
+        let entry = acl(path, user("vera"), called.as_str());
+        world.fleet.put(called.as_str(), &entry);
+    }
+    let fleet = world.fleet.clone();
+    let loses = move || {
+        let elsewhere = acl("/nodes/home", user("vera"), "nodes-attic");
+        fleet.put("nodes-attic", &elsewhere);
+    };
+    // The first look at the images is for the plan.
+    *pictures.after_looks.lock().unwrap() = Some((1, Box::new(loses)));
+    let create = json!({
+        "name": "web", "project": "lab", "pins": { "debian": EMPTY },
+        "spec": {
+            "disks": { "root": { "source": { "image": "debian" } } },
+            "nics": {}, "placement": { "target": { "pool": "rack" } },
+        },
+    });
+    let create = request("POST", "/v1/vms", &create);
+    let refused = world
+        .ask(Caller::LocalViewer, ops::VM_CREATE.spec, create)
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    let detail = refused.body["detail"].as_str().unwrap();
+    assert!(detail.starts_with("node.target on /nodes/"), "{detail}");
+    let log = world.audit().await;
+    let decided = |op: &str| {
+        let last = log.iter().rfind(|record| record.op == op);
+        last.unwrap().is_allowed()
+    };
+    assert!(decided("placement.plan"));
+    assert!(!decided("vm.create"));
 }

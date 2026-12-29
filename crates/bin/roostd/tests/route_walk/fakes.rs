@@ -399,6 +399,9 @@ impl VmService for Echo {
     }
 }
 
+/// Happens when somebody looks at all images, after so many others have.
+pub type AfterLooks = (usize, Box<dyn FnOnce() + Send>);
+
 /// Knows images, and nothing else that storage does.
 #[derive(Default)]
 pub struct Pictures {
@@ -406,6 +409,7 @@ pub struct Pictures {
     pub upload: watch::Sender<Upload>,
     /// What the next download finds, and how long it is said to be.
     pub content: Mutex<Option<(u64, BoxRead)>>,
+    pub after_looks: Mutex<Option<AfterLooks>>,
 }
 
 /// What the last upload has brought so far.
@@ -454,6 +458,12 @@ impl roost_service::testing::TestStorage for Pictures {
     }
 
     async fn images(&self, _principal: &Principal) -> Result<Vec<Image>, Problem> {
+        let mut after_looks = self.after_looks.lock().unwrap();
+        match after_looks.take() {
+            Some((0, happens)) => happens(),
+            Some((others, happens)) => *after_looks = Some((others - 1, happens)),
+            None => {}
+        }
         Ok(self.images.lock().unwrap().clone())
     }
 

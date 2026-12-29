@@ -3346,6 +3346,12 @@ vm.stop Permit root: vm.power on vm /vms/web in lab [] -> allow by LocalAdmin
 vm.stop Screen root: vm.power on vm /vms/web in lab [] -> allow
 volume.put Permit root: volume.create on volume /volumes/data in lab [storage.use on storage /storage/default, volume.read] -> allow by LocalAdmin
 
+# order::a_create_is_decided_for_each_node_that_its_plan_chose
+audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
+placement.plan Permit within vm.create vera on a socket: vm.create on vm /projects/lab [image.use on image /images/debian, storage.use on storage /storage/default, node.target on node /nodes/cellar at <1>, node.target on node /nodes/attic at attic] for disk=1 images={debian:30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58} memory=2048 nodes=[attic,cellar] storage=[default] vcpus=2 -> allow by acl projects-lab
+vm.create Permit vera on a socket: vm.create on vm /projects/lab [image.use on image /images/debian, storage.use on storage /storage/default, node.target on node /nodes/cellar at <1>, node.target on node /nodes/attic at attic] for disk=1 images={debian:30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58} memory=2048 nodes=[attic,cellar] storage=[default] vcpus=2 -> UseDenied { index: 3 }
+vm.create Screen vera on a socket: vm.create on vm /projects/lab [] -> allow
+
 # order::a_grant_needs_every_right_that_it_gives
 audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
 grant.put Permit oscar with oscar-laptop: grant.modify on grant /projects/lab grant agents in lab [grant.read] -> allow by acl right-4
@@ -3411,6 +3417,11 @@ vm.create Screen root: vm.create on vm /projects/lab [] -> allow
 vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
 vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
 vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+
+# order::a_signed_create_needs_the_right_to_choose_each_node_that_it_names
+vm.create Has oscar with oscar-laptop: vm.read on vm /projects/lab -> no
+vm.create Permit oscar with oscar-laptop: vm.create on vm /projects/lab [node.target on node /nodes/home, node.target on node /nodes/attic at attic] for memory=2048 nodes=[attic,home] vcpus=2 -> UseDenied { index: 1 }; allow by acl right-4
+vm.create Screen oscar with oscar-laptop: vm.create on vm /projects/lab [] -> allow
 
 # order::a_snapshot_is_restored_only_by_whoever_may_use_all_of_its_pools
 audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
