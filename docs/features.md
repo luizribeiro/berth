@@ -48,7 +48,7 @@ The comment is the summary in the reference. The types are those of the path, th
 `switch_backend` and `dry_run` are options of a move.
 
 1. Add the field to the type of the request, here [`MoveVm`](../crates/portable/api/src/resources/vm/moving.rs). Make it an `Option` with `skip_serializing_if = "Option::is_none"`, like `switch_backend`.
-2. The build stops wherever something makes such a request. Add an argument to [the command](../crates/bin/roost/src/vm/mod.rs) and pass it on there. Other commands and the tests can say `None`.
+2. The build stops wherever something makes such a request. Add an argument to [the command](../crates/bin/roost/src/vm/mod.rs) and pass it on there. Other commands and the tests can say `None`. A type with a `Default`, such as `PatchVm`, is made with `..Default::default()`, so the build says nothing: look for those places yourself.
 3. Refuse a wrong value in `validate!` beside the type, as [`RelaySpec`](../crates/portable/api/src/resources/relay.rs) does. `MoveVm` has `nothing to check`, because [its handler](../crates/bin/roostd/src/api/vm/moving/auth.rs) refuses options that don't fit together only once the caller may see the VM.
 4. Implement it. If it takes a right that the operation doesn't ask for yet, go on with [the next section](#a-new-permission-of-an-operation).
 
