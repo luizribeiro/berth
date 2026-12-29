@@ -4,9 +4,43 @@ use roost_types::{Blake3, Epoch, FleetId, Name, NodeId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{NoStatus, Resource, payload::json_payload};
+use crate::{
+    NoBody, NoPath, NoQuery, NoStatus, Resource, RosterQuery, declare::ops, payload::json_payload,
+};
 
 pub type FleetSettingsObject = Resource<FleetSettings, NoStatus>;
+
+const ONCE: &str =
+    "It happens once, from fleet.admins or fleet.joinTokenFile in the node's own settings.";
+
+ops! {
+    target: Fleet, runs_on: Local, guests: Never;
+
+    /// Show the fleet this node belongs to
+    FLEET_GET: "fleet.get" Get "/v1/fleet"
+        (NoPath, NoQuery, NoBody) -> Fleet
+        { requires: FleetRead }
+
+    /// Show the signed changes of the fleet
+    ROSTER_GET: "roster.get" Get "/v1/fleet/roster"
+        (NoPath, RosterQuery, NoBody) -> RosterPage
+        { requires: FleetRead }
+
+    /// Take in a change or a removal that an authority signed
+    ROSTER_APPEND: "roster.append" Post "/v1/fleet/roster"
+        (NoPath, NoQuery, AppendChange) -> RosterHead
+        { requires: Nothing, caller: Authority, manifest: "signedChanges" }
+
+    /// Give this node's new fleet its first administrator
+    FLEET_CLAIM: "fleet.claim" Post "/v1/fleet/claim"
+        (NoPath, NoQuery, ClaimFleet) -> Fleet
+        { requires: FleetModify, caller: LocalAdmin, not_in_manifest: ONCE }
+
+    /// Move this node into the fleet that issued an invite
+    FLEET_JOIN: "fleet.join" Post "/v1/fleet/join"
+        (NoPath, NoQuery, JoinFleet) -> Fleet
+        { requires: NodeModify, target: Node, caller: LocalAdmin, not_in_manifest: ONCE }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

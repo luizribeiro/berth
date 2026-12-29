@@ -2,10 +2,9 @@
 
 use roost_auth::{FleetSettings, GuestExposure, Privilege, Signed, TargetKind};
 use roost_fleet_core::VmRecord;
-use serde_json::Value;
 
 use crate::{
-    AuthKind, CollectionSpec, IfMatch, Method, Op, OpScope, OpSpec,
+    CollectionSpec, IfMatch, Method, Op, OpScope, OpSpec,
     declare::join,
     params::*,
     payload::{NoBody, Upgrade},
@@ -85,16 +84,6 @@ const RENAME_USES: &[Privilege] = &[Privilege::VmCreate];
 const RESTORE_USES: &[Privilege] = CLONE_USES;
 
 ops! {
-    VERSION_GET: "version.get" Get "/v1/version"
-        (NoPath, NoQuery, NoBody) -> Version
-        [Any, System, SelfOnly, Local] { auth: AuthKind::Public }
-        "Show the Roost version and API version";
-
-    OPENAPI_GET: "openapi.get" Get "/v1/openapi.json"
-        (NoPath, NoQuery, NoBody) -> Value
-        [Any, System, Never, Local] { auth: AuthKind::Public }
-        "Show the OpenAPI document";
-
     VM_LIST: "vm.list" Get "/v1/vms"
         (NoPath, ListQuery, NoBody) -> List<Vm>
         [VmRead, Vm, Granted, Fanout]
@@ -235,11 +224,6 @@ ops! {
         [NodeModify, Node, Never, Host] { success: 204 }
         "Begin to update or roll back a node running the Roost appliance";
 
-    FLEET_GET: "fleet.get" Get "/v1/fleet"
-        (NoPath, NoQuery, NoBody) -> Fleet
-        [FleetRead, Fleet, Never, Local]
-        "Show the fleet this node belongs to";
-
     FLEET_SETTINGS_GET: "fleet.settings.get" Get "/v1/fleet/settings"
         (NoPath, NoQuery, NoBody) -> FleetSettingsObject
         [FleetRead, Fleet, Never, Local]
@@ -249,26 +233,6 @@ ops! {
         (NoPath, PutQuery, PutRequest<FleetSettings>) -> Applied<FleetSettingsObject>
         [FleetModify, Fleet, Never, Home]
         "Replace the defaults and limits of the fleet";
-
-    ROSTER_GET: "roster.get" Get "/v1/fleet/roster"
-        (NoPath, RosterQuery, NoBody) -> RosterPage
-        [FleetRead, Fleet, Never, Local]
-        "Show the signed changes of the fleet";
-
-    ROSTER_APPEND: "roster.append" Post "/v1/fleet/roster"
-        (NoPath, NoQuery, AppendChange) -> RosterHead
-        [Any, Fleet, Never, Local] { auth: AuthKind::Authority }
-        "Take in a change or a removal that an authority signed";
-
-    FLEET_CLAIM: "fleet.claim" Post "/v1/fleet/claim"
-        (NoPath, NoQuery, ClaimFleet) -> Fleet
-        [FleetModify, Fleet, Never, Local] { auth: AuthKind::LocalAdmin }
-        "Give this node's new fleet its first administrator";
-
-    FLEET_JOIN: "fleet.join" Post "/v1/fleet/join"
-        (NoPath, NoQuery, JoinFleet) -> Fleet
-        [NodeModify, Node, Never, Local] { auth: AuthKind::LocalAdmin }
-        "Move this node into the fleet that issued an invite";
 
     BACKUP_LIST: "backup.list" Get "/v1/backups"
         (NoPath, BackupQuery, NoBody) -> List<Backup>

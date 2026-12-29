@@ -386,11 +386,4 @@ impl Default for RelayLimits {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct Version {
-    pub version: String,
-    pub api: String,
-}
-
-json_payload!(SystemAction, Version);
+json_payload!(SystemAction);

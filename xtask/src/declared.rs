@@ -12,7 +12,6 @@ const DECLARED: &[(&str, &[&str])] = &[
     ("fleetSettings", &["fleet.settings.put"]),
     ("nodeSettings", &["node.settings.put"]),
     ("vms", &["vm.create", "vm.put", "vm.patch", "vm.delete"]),
-    ("signedChanges", &["roster.append"]),
 ];
 
 /// Calls that no manifest makes, by what keeps them out.
@@ -48,10 +47,6 @@ const NOT_DECLARED: &[(&str, &[&str])] = &[
     (
         "A person signs each system of a node, and says when the node restarts.",
         &["node.system"],
-    ),
-    (
-        "It happens once, from fleet.admins or fleet.joinTokenFile in the node's own settings.",
-        &["fleet.claim", "fleet.join"],
     ),
 ];
 
