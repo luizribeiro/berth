@@ -2,7 +2,7 @@
 
 A **command** of `roost` or an **API operation** lets someone ask Roost for something. A **capability** is what a backend or a storage pool can provide. A **feature key** is the name under which `just features` connects a behavior to its tests.
 
-Find your change below and follow its steps in order. The build and the tests ask for most of them. Where a section ends with what nothing asks for, read that before you call the change done.
+Find your change below and follow its steps in order. The build and the tests ask for most of them. Read what nothing asks for before you call the change done.
 
 - [A new option of an operation](#a-new-option-of-an-operation)
 - [A new permission of an operation](#a-new-permission-of-an-operation)
@@ -49,14 +49,14 @@ The comment is the summary in the reference. The types are those of the path, th
 `switch_backend` and `dry_run` are options of a move.
 
 1. Add the field to the type of the request, here [`MoveVm`](../crates/portable/api/src/resources/vm/moving.rs). Make it an `Option` with `skip_serializing_if = "Option::is_none"`, like `switch_backend`.
-2. The build stops wherever something makes such a request. Add an argument to [the command](../crates/bin/roost/src/vm/mod.rs) and pass it on there. Other commands and the tests can say `None`. A type with a `Default`, such as `PatchVm`, is made with `..Default::default()`, so the build says nothing: look for those places yourself.
-3. Refuse a wrong value in `validate!` beside the type, as [`RelaySpec`](../crates/portable/api/src/resources/relay.rs) does. `MoveVm` has `nothing to check`, because [its handler](../crates/bin/roostd/src/api/vm/moving/auth.rs) refuses options that don't fit together only once the caller may see the VM.
-4. Implement it. If the build stops in the handler with "pattern does not mention field", say there whether the option names an object: add its target, or write `field: _`. If it takes a right that the operation doesn't ask for yet, go on with [the next section](#a-new-permission-of-an-operation).
+2. The build stops wherever something makes such a request. Add an argument to [the command](../crates/bin/roost/src/vm/mod.rs) and pass it on there. The build says nothing about a type with a `Default`, such as `PatchVm`: look for those places yourself.
+3. Refuse a wrong value in `validate!` beside the type, as [`RelaySpec`](../crates/portable/api/src/resources/relay.rs) does, or in the handler once the caller may see the object, as [a move](../crates/bin/roostd/src/api/vm/moving/auth.rs) does.
+4. Implement it. If the build stops in the handler with "pattern does not mention field", say there whether the option names an object. If it takes a right that the operation doesn't ask for yet, go on with [the next section](#a-new-permission-of-an-operation).
 
 Nothing asks for the rest.
 
 - **Effect.** All tests pass while the daemon ignores the option. Write the one that fails.
-- **Older daemons.** They refuse a field that they don't know. A Boolean with a plain `#[serde(default)]` is always sent, so an older daemon refuses every request of a new client. That is fine only for a field that comes together with its operation, like `dry_run`.
+- **Older daemons.** They refuse a field that they don't know, and a Boolean with a plain `#[serde(default)]` is in every request. That is fine only for a field that comes together with its operation, like `dry_run`.
 
 ## A new permission of an operation
 
@@ -67,7 +67,7 @@ Add it to `uses`, in the order in which the rights are checked. Whoever is refus
 | The target of the operation, in every request | `OnTarget(VmPower)` |
 | Another object, or the target in some requests only | `On(RenameObject::Project)`, or `Every(MoveObject)` for a whole family |
 | What the spec of a VM names | `Spec(ByMove)`, see `Named` in [rule.rs](../crates/portable/api/src/rule.rs) |
-| What only the handler or the service can find out | `Outside(BackupRestore on "the backup")`, or `Outside(Handout)` for a write that can give somebody a right. [permits.rs](../crates/bin/roostd/tests/route_walk/permits.rs) asks for a test of it. |
+| What only the handler or the service can find out | `Outside(BackupRestore on "the backup")`, or `Outside(Handout)` for a write that can give somebody a right. |
 
 An object is a line in a family beside the declaration.
 
@@ -86,24 +86,24 @@ object_family! {
 MoveObject::Switched => when(request.switch_backend.is_some(), source),
 ```
 
-The first object of an operation needs more. Its handler calls `permit_with(target, &facts)` in place of `permit(target)` or `permit_found()`, where `call.found()?` is the target that the latter takes. Until then it builds, and every request fails with "nobody said what vm.unlock touches".
+For the first object of an operation, its handler also has to call `permit_with(target, &facts)` in place of `permit(target)`, or of `permit_found()` with `call.found()?` as the target. Until then every request fails with "nobody said what vm.unlock touches".
 
 A right that Roost doesn't have yet is a line in `privileges!` in [privilege.rs](../crates/portable/auth/src/privilege.rs), with the roles that hold it, and one in the table of its tests. `just bless` records how policies write it, see [ADR 55](adr/0055-what-may-grow.md).
 
 Nothing asks for the rest.
 
-- **A test that somebody is refused**, for every rule but `Outside`. The tests that go over all operations take much of what they expect from the declaration, so they follow a wrong one. Show the order of the rights in [order.rs](../crates/bin/roostd/tests/route_walk/order.rs), and beside `facts` when an object counts.
-- **A rule that a handler has besides**, such as that only people, tokens and root can move a VM. The head of [what each operation asks for](permissions.md) names those, and it is written by hand in `HEAD` in [permissions.rs](../xtask/src/permissions.rs).
-- **A question of your own.** `call.has(..)` ignores who manages the object and leaves no audit record, and no check finds it. It is for a hint, or for what an answer leaves out, and never decides whether somebody may do something.
+- **A test that somebody is refused**, for every rule but `Outside`. The tests that go over all operations follow a wrong declaration. Show the order of the rights in [order.rs](../crates/bin/roostd/tests/route_walk/order.rs), and beside `facts` when an object counts.
+- **A rule that a handler has besides**, such as that only people, tokens and root can move a VM. Add it to `HEAD` in [permissions.rs](../xtask/src/permissions.rs), the part of [what each operation asks for](permissions.md) that is written by hand.
+- **A question of your own.** `call.has(..)` ignores who manages the object and leaves no audit record. Use it for a hint or for what an answer leaves out, never to decide whether somebody may do something. A handler that still has to refuse by it uses `call.deny`, which leaves that record.
 
 ## A new field of a VM, or a setting
 
-`cpu.nested` is a field that takes a capability and a right. One like it changes about 20 files, without the generated ones.
+`cpu.nested` takes a capability and a right. A field like it changes about 20 files, without the generated ones.
 
-1. Add it to its type in [vm.rs](../crates/portable/spec/src/vm.rs), as an `Option` with `skip_serializing_if`. "Pattern does not mention field" then stops the build wherever somebody has to decide about it: [what a VM gets without it](../crates/portable/spec/src/resolve.rs), [which capability it needs](../crates/portable/spec/src/needs.rs), [whether the backend hears of it](../crates/daemon/node/src/definition.rs) and [whether it waits for a restart](../crates/daemon/node/src/reconfigure.rs). A field of the spec itself, a disk, an interface or the placement also stops in `SpecTargets::of` in [the service](../crates/daemon/service/src/needs.rs), until you say whether it names an object. If there is nothing to do, write `field: _`, but never `..`.
-2. A default also needs a line in `each_field` in resolve.rs. The field then "is missing in a complete spec" of every stored VM, so a node can't read the VMs that it has. [ADR 55](adr/0055-what-may-grow.md) says when that is fine.
-3. If a backend has to know the field, add it to [`ResolvedVmSpec`](../crates/portable/spec/src/resolved.rs), and another value of it to `variations` in [props.rs](../crates/portable/lower/src/props.rs). A test says "makes the same VM whatever these fields say" until each backend that offers the capability uses it.
-4. If it takes a right, add a line to `SpecUse` in [rule.rs](../crates/portable/api/src/rule.rs) for new VMs, copies and moves, and one to `ChangeObject` in [vm/change.rs](../crates/portable/api/src/resources/vm/change.rs) for a VM that exists. The build and the tests lead from there to the rest.
+1. Add it to its type in [vm.rs](../crates/portable/spec/src/vm.rs), as an `Option` with `skip_serializing_if`. "Pattern does not mention field" then stops the build wherever somebody has to decide about it, and the comment there says what: whether a backend has to know the field, or whether a change waits for a restart. If there is nothing to do, write `field: _`, but never `..`.
+2. A default also needs a line in `each_field` in [resolve.rs](../crates/portable/spec/src/resolve.rs). The field then "is missing in a complete spec" of every stored VM, so a node can't read the VMs that it has. [ADR 55](adr/0055-what-may-grow.md) says when that is fine.
+3. If a backend has to know the field, add it to [`ResolvedVmSpec`](../crates/portable/spec/src/resolved.rs), and another value of it to the list in `variations` in [props.rs](../crates/portable/lower/src/props.rs). A test then says "makes the same VM whatever these fields say" until each backend that offers the capability uses it. The build is content with `_` there, and then no test notices a backend that ignores the field.
+4. If it takes a right, add a line to `SpecUse` in [rule.rs](../crates/portable/api/src/rule.rs) for new VMs, copies and moves, and one to `ChangeObject` in [vm/change.rs](../crates/portable/api/src/resources/vm/change.rs) for a VM that exists. The build and the tests lead from there to the handlers.
 5. Add an argument to [vm/spec.rs](../crates/bin/roost/src/vm/spec.rs), pass it on in `patch` in [vm/set.rs](../crates/bin/roost/src/vm/set.rs) too, and show it in [`roost vm show`](../crates/bin/roost/src/vm/mod.rs).
 
 A setting asks for less.
@@ -113,12 +113,12 @@ A setting asks for less.
 | Default or limit for VMs | `VmDefaults` or `VmLimits` in [settings.rs](../crates/portable/types/src/settings.rs) | Its checks, and that `roost settings show` has it |
 | Of a node | `NodeSettings` in [node.rs](../crates/portable/api/src/resources/node.rs) | Its `Default` |
 | Of the fleet | `FleetSettings` in [policy.rs](../crates/portable/auth/src/policy.rs) | Its checks, and a sample in [vectors.rs](../crates/portable/auth/src/vectors.rs) |
-| In `node.toml` | `NodeConfig` in [config.rs](../crates/daemon/service/src/config.rs) | Nothing. Add it to `view` there, and to [the options for NixOS](../nix/module/settings.nix), which are written by hand for this file. |
+| In `node.toml` | `NodeConfig` in [config.rs](../crates/daemon/service/src/config.rs) | Nothing. Add it to `view` there, and by hand to [the options for NixOS](../nix/module/settings.nix). |
 
 Nothing asks for the rest.
 
-- **The right** that a field in a group such as `cpu` takes. Even with both lines, a handler that never asks for it in a change passes. Write tests like [nesting.rs](../crates/bin/roostd/tests/route_walk/nesting.rs).
-- **The command.** `vm set` shares its options with `vm create`, so it accepts a new one and ignores it.
+- **The right.** [`SpecTargets::of`](../crates/daemon/service/src/needs.rs) stops for a field of the spec itself, a disk, an interface or the placement, until you say whether it names an object. It doesn't stop for one in a group such as `cpu`. A handler that never asks for the right in a change passes, too. Write tests like [nesting.rs](../crates/bin/roostd/tests/route_walk/nesting.rs).
+- **The command.** `vm set` shares its options with `vm create`, so it accepts a new one and ignores it. An option for a setting goes into [settings.rs](../crates/bin/roost/src/settings.rs) or [node.rs](../crates/bin/roost/src/node.rs).
 - **What the guest sees**, in [`GuestAbi`](../crates/portable/spec/src/abi.rs). Nothing else notices when a VM starts on other hardware than before.
 - **Wrong values**, in [validate.rs](../crates/portable/spec/src/validate.rs) for a VM, and beside the type for a setting.
 - **Effect** of a setting. All tests pass while the daemon ignores it.
@@ -127,12 +127,12 @@ Nothing asks for the rest.
 
 `vm.rename` is a small one to copy.
 
-1. Add a row to `ops!` beside the types, here in [vm/change.rs](../crates/portable/api/src/resources/vm/change.rs). The head of `ops!` says what holds for all its rows, and a row can differ. The build asks for what is missing, but not always by name. "No rules expected" the ID means that the `///` summary is missing. "No rules expected" a field means that `requires` doesn't come first.
-2. Put each new type of a body or a reply in `json_payload!`. The build says what to do about its checks.
-3. Register a handler in [the daemon](../crates/bin/roostd/src/api/vm/change.rs) with `routes.add`, which checks the body first. [Its variants](../crates/bin/roostd/src/api/routes.rs) are for other cases: `add_releasable` accepts a wrong body when a write releases the object, `add_late` lets the handler find the object and check the caller first, and `add_raw` is for streams.
+1. Add a row to `ops!` beside the types, here in [vm/change.rs](../crates/portable/api/src/resources/vm/change.rs). The head of `ops!` says what holds for all its rows, and a row can differ. If the build says "no rules expected" about the ID, the `///` summary is missing. About a field, it means that `requires` doesn't come first.
+2. Put each new type of a body or a reply in `json_payload!`.
+3. Register a handler in [the daemon](../crates/bin/roostd/src/api/vm/change.rs) with `routes.add`, which checks the body first. [Its variants](../crates/bin/roostd/src/api/routes.rs) are for streams, for a write that can release the object, and for a handler that has to check the caller before the body.
 4. Add what it does to the trait of [the service](../crates/daemon/service/src/vm.rs), to [its implementation](../crates/daemon/node/src/vms.rs) and to the [fakes](../crates/bin/roostd/tests/route_walk/fakes.rs).
 5. Add an example of the body to `body` in [world.rs](../crates/bin/roostd/tests/route_walk/world.rs). The tests there say "EOF while parsing a value" without it.
-6. Say in `NEEDED` in [op_table.rs](../crates/portable/api/tests/op_table.rs) which right it takes. The other tests follow a wrong `requires`. If guests may call the operation or it has `shown_by`, add it to the lists there.
+6. Say in `NEEDED` in [op_table.rs](../crates/portable/api/tests/op_table.rs) which right it takes. The other tests follow a wrong `requires`.
 7. Add [a command](#a-new-command). If it has none, or needs more than a line in `commands` to run, say so in `NOT_IN_COMMANDS` in [commands.rs](../crates/bin/roost/tests/cli/commands.rs).
 
 Nothing asks for the rest.
@@ -144,12 +144,12 @@ Nothing asks for the rest.
 
 A collection is a kind of object that people list, show, write and delete, and that a manifest can declare. [relay.rs](../crates/portable/api/src/resources/relay.rs) says in one short file all that the API knows about a relay.
 
-1. Write such a file with the type, `collection!`, `validate!` and the spec. If one of the four operations is special, write rows in `ops!`, as [volume.rs](../crates/portable/api/src/resources/volume.rs) does.
+1. Write such a file with the type, `collection!`, `validate!` and the spec. If one of the four operations is special, write rows in `ops!`, as [volume.rs](../crates/portable/api/src/resources/volume.rs) does. Add `enrolled: true` if the objects join or log in, as devices and nodes do. They are there before their entry, and the converger lets them go instead of deleting them.
 2. In [resources/mod.rs](../crates/portable/api/src/resources/mod.rs) add `mod`, `pub use`, a variant of `Kind` and the name in `families!`. Until then the file isn't compiled, and nothing says so.
-3. Add the field to `Manifest` and its `Default` in [manifest.rs](../crates/portable/api/src/manifest.rs), and an example to `spec` in [collections.rs](../crates/portable/api/tests/collections.rs).
-4. Let the converger apply it. It needs a line in `declarable!` in [kinds.rs](../crates/platform/converge/src/kinds.rs), and `apply` and `prune` in [run.rs](../crates/platform/converge/src/run.rs). Add an object to `everything` in [its tests](../crates/platform/converge/tests/apply/main.rs), where some tests count or list all of them, and the spec to `normal` in [node.rs](../crates/platform/converge/tests/apply/node.rs).
+3. Add the field to `Manifest` in [manifest.rs](../crates/portable/api/src/manifest.rs), and an example to [everything.json](../crates/portable/api/tests/everything.json), which the tests of the API, the converger and roostd share. `ManifestEntry` is only for a kind without a project and without data. Any other needs a type of its own, like `VolumeEntry`, and its `Entry` says where the project is and what happens to the data. Add a kind without data to the list of them in [collections.rs](../crates/portable/api/tests/collections.rs). Only volumes may have data so far, because the ledger of the converger knows no other.
+4. Let the converger apply it. It needs a line in `declarable!` in [kinds.rs](../crates/platform/converge/src/kinds.rs), and `apply` and `prune` in [run.rs](../crates/platform/converge/src/run.rs). A kind in a project also needs `is_left_behind` in `declarable!`, as volumes have. Add the spec to `normal` in [node.rs](../crates/platform/converge/tests/apply/node.rs). Some of [its tests](../crates/platform/converge/tests/apply/main.rs) count all objects.
 5. Write the four handlers as for [a new operation](#a-new-operation). Those of a relay are in [fleet.rs](../crates/bin/roostd/src/api/fleet.rs). Add an object to `fill_lists` in [world.rs](../crates/bin/roostd/tests/route_walk/world.rs), so that the list has something to show.
-6. Say who manages an object, in `is_managed` in [api/manifest.rs](../crates/bin/roostd/src/api/manifest.rs). The arm for the access policy is only for a `PolicyKind`. Any other kind compiles there too, but the converger can't remove its objects.
+6. Say who manages an object, in `is_managed` in [api/manifest.rs](../crates/bin/roostd/src/api/manifest.rs). The arm for the access policy is only for a `PolicyKind`. With any other kind there, the converger can't remove its objects, and a test in [manifest.rs](../crates/bin/roostd/tests/route_walk/manifest.rs) says so.
 7. Say who hears of a change, in `about` in [events.rs](../crates/bin/roostd/src/api/events.rs), unless the target is `Fleet` or `Access`.
 8. Say who may read, write and delete an object, in `COLLECTED` in [op_table.rs](../crates/portable/api/tests/op_table.rs).
 9. Add the commands. `objects::<Volume>("volume")` in [volume.rs](../crates/bin/roost/src/volume.rs) says for all four what they are for.
@@ -166,7 +166,7 @@ A collection is a kind of object that people list, show, write and delete, and t
    ```
 
 3. Run `just schema`, because the tests read what a command is for from [commands.json](../crates/bin/roost/commands.json).
-4. Add a line that runs it to `commands` in [commands.rs](../crates/bin/roost/tests/cli/commands.rs), and what the fake node answers in [replies.rs](../crates/bin/roost/tests/cli/replies.rs). The test fails if the command changes something that it isn't for, asks for nothing that it is for, or prints no JSON with `--output json`.
+4. Add a line that runs it to `commands` in [commands.rs](../crates/bin/roost/tests/cli/commands.rs), and what the fake node answers in [replies.rs](../crates/bin/roost/tests/cli/replies.rs).
 
 Nothing asks for the line in `commands` if another command is already for the same operation. Then no test ever runs the new one.
 
@@ -184,9 +184,9 @@ A test that shows a feature says so beside itself. An ignored test has the claim
 fn fleet_charts_and_their_time_window_only_appear_on_overview() {
 ```
 
-`shows` is for a behavior that works, and `refuses` for a request that has to fail. After `on` comes a target such as `kvm-x86_64`, or `any` if no backend matters. [Linking a test](testing.md#linking-a-test) has the rest. `just features --feature vm.move` lists the tests of a feature, and `--missing-tests` the features without one.
+`shows` is for a behavior that works, and `refuses` for a request that has to fail. After `on` comes a target such as `kvm-x86_64`, or `any` if no backend matters. [Linking a test](testing.md#linking-a-test) has the rest. `just features --feature vm.move` lists the tests of a feature.
 
-Most mistakes in a claim are errors. So is an ignored test or a NixOS test without one: `just test xtask` says "missing feature links for" its name. Nothing asks for the claim of any other test, and nothing notices when one goes, even the last of its feature. `--missing-tests` shows what is left without one.
+An ignored test or a NixOS test without a claim is an error, and so are most mistakes in one. Nothing asks for the claim of any other test, and nothing notices when one goes, even the last of its feature. Only `just features --missing-tests` shows what is left without one.
 
 ## What gets a key
 
