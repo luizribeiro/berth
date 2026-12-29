@@ -11,8 +11,8 @@ use crate::{
 
 pub type FleetSettingsObject = Resource<FleetSettings, NoStatus>;
 
-const ONCE: &str =
-    "It happens once, from fleet.admins or fleet.joinTokenFile in the node's own settings.";
+const BY_THE_NODE: &str =
+    "The configuration of roostd does it for a new node, with fleet.admins or fleet.joinTokenFile.";
 
 ops! {
     target: Fleet, runs_on: Local, guests: Never;
@@ -50,12 +50,12 @@ ops! {
     /// Give this node's new fleet its first administrator
     FLEET_CLAIM: "fleet.claim" Post "/v1/fleet/claim"
         (NoPath, NoQuery, ClaimFleet) -> Fleet
-        { requires: FleetModify, caller: LocalAdmin, not_in_manifest: ONCE }
+        { requires: FleetModify, caller: LocalAdmin, not_in_manifest: BY_THE_NODE }
 
     /// Move this node into the fleet that issued an invite
     FLEET_JOIN: "fleet.join" Post "/v1/fleet/join"
         (NoPath, NoQuery, JoinFleet) -> Fleet
-        { requires: NodeModify, target: Node, caller: LocalAdmin, not_in_manifest: ONCE }
+        { requires: NodeModify, target: Node, caller: LocalAdmin, not_in_manifest: BY_THE_NODE }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
