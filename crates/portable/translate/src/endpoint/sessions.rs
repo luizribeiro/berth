@@ -83,11 +83,9 @@ impl<T: Translate> Endpoint<T> {
                     let reason = CloseReason::Protocol("the first message must be a hello".into());
                     return self.close(session, reason, out);
                 };
-                if !PROTO.understands(*proto) {
-                    let reason = CloseReason::Protocol(format!(
-                        "this endpoint speaks version {}",
-                        PROTO.major
-                    ));
+                if *proto != PROTO {
+                    let reason =
+                        CloseReason::Protocol(format!("this endpoint speaks version {PROTO}"));
                     return self.close(session, reason, out);
                 }
                 let taken = self

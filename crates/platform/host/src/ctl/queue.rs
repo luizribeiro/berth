@@ -91,7 +91,8 @@ impl Drop for EventQueue {
 pub struct CtlEvents(Arc<Shared>);
 
 impl CtlEvents {
-    /// `None` once every [`super::CtlClient`] is dropped. Cancel safe.
+    /// `None` once every [`super::CtlClient`] is dropped, or the proxy came back with another version
+    /// of the protocol. Cancel safe.
     pub async fn next(&mut self) -> Option<CtlEvent> {
         loop {
             {

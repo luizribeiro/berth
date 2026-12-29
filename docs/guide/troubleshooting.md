@@ -48,6 +48,16 @@ roost vm console web
 
 Look for a line starting with `roost:` during boot. Leave the console with **Ctrl+]** followed by **.**. Check the [agent status](/docs/guest-agent/#check-whether-its-ready). A working agent can reach the guest's SSH server, but you still need a public key authorized for the user you're logging in as.
 
+## Another version of Roost started my VM
+
+The daemon talks only to a proxy of its own protocol version, and a running VM keeps the proxy it started with. If the `control` condition in `roost vm show web` says that another version of Roost started the VM, the guest may still run well, but console, exec, pause and graceful stop don't work. Shut the guest down from inside, for example over SSH on a forwarded port, then start it again.
+
+```sh
+roost vm start web
+```
+
+If you can't reach the guest, `roost vm stop web --force` cuts its power. Unsaved work is lost.
+
 ## A guest cannot reach a service
 
 First check whether the VM has a network card and which [outbound policy](/docs/networking/#limit-outbound-access) it uses. The network service records rejected destinations in the journal.

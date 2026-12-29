@@ -175,8 +175,7 @@ fn claims(base: &Case, text: &str) -> Result<Vec<Case>> {
         ensure!(
             matches!(
                 condition,
-                "" | "old-proxy"
-                    | "conditional"
+                "" | "conditional"
                     | "physical"
                     | "legacy-plan"
                     | "host-only"

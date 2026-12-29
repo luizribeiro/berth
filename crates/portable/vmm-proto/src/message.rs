@@ -1,3 +1,5 @@
+use std::fmt;
+
 use roost_caps::{BackendId, CapSet, known};
 use roost_types::{Epoch, Generation, Incarnation, Millis, VmId};
 use serde::{Deserialize, Serialize};
@@ -7,6 +9,7 @@ use crate::{
     VmmCommand, VmmEvent, clean, wire,
 };
 
+/// Both ends of a control socket speak exactly this version.
 pub const PROTO: ProtoVersion = ProtoVersion { major: 2, minor: 2 };
 
 /// Commands that may wait for an answer at the same time.
@@ -22,18 +25,9 @@ pub struct ProtoVersion {
     pub minor: u16,
 }
 
-impl ProtoVersion {
-    pub const fn processes(self) -> bool {
-        self.major == PROTO.major && self.minor >= 2
-    }
-
-    pub const fn guarded_pause(self) -> bool {
-        self.major == PROTO.major && self.minor >= 1
-    }
-
-    /// Minor versions only add messages, which the other side recognises as unknown.
-    pub const fn understands(self, other: Self) -> bool {
-        self.major == other.major
+impl fmt::Display for ProtoVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.major, self.minor)
     }
 }
 

@@ -53,7 +53,7 @@ nix shell nixpkgs#sqlite --command sqlite3 :memory: "SELECT feature.value, test.
   GROUP BY 1, 2"
 ```
 
-The runner groups exact selectors and prepares the Linux binaries and fixture union once. A fake-only selection usually needs no Nix images. For repeated local runs with trusted matching binaries, set absolute `ROOST_BIN_DIR` and `ROOST_FIXTURES` paths and point `ROOST_BUNDLE` at the corresponding bundle. Linux daemon and CLI tests require the failpoints build. On macOS the archive worker must sit beside both the daemon and proxy. The VZ agent proxy test requires a bundle with the agent initramfs. The EFI proxy tests also need `ROOST_EFI_DISK`. The old-proxy tests need a matching protocol 2.0 fixture.
+The runner groups exact selectors and prepares the Linux binaries and fixture union once. A fake-only selection usually needs no Nix images. For repeated local runs with trusted matching binaries, set absolute `ROOST_BIN_DIR` and `ROOST_FIXTURES` paths and point `ROOST_BUNDLE` at the corresponding bundle. Linux daemon and CLI tests require the failpoints build. On macOS the archive worker must sit beside both the daemon and proxy. The VZ agent proxy test requires a bundle with the agent initramfs. The EFI proxy tests also need `ROOST_EFI_DISK`.
 
 Before a Mac release, run `just dist-check` and the [image worker checks](experiments/image-worker.md#reproduce-the-checks) on Apple silicon with Darwin 27. The hosted build cannot establish hardware support. The Mac image tests in `just e2e macos` need the packaged `roost-image-worker` with its embedded guest beside the real `roostd`. HVF also needs `debian-arm64.qcow2` in `ROOST_FIXTURES`.
 

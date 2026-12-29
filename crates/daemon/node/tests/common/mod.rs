@@ -1349,15 +1349,6 @@ impl Proxy {
     }
 
     pub async fn with_caps(world: &World, vm: VmId, caps: CapSet) -> Self {
-        Self::with_version(world, vm, caps, PROTO).await
-    }
-
-    pub async fn with_version(
-        world: &World,
-        vm: VmId,
-        caps: CapSet,
-        proto: roost_vmm_proto::ProtoVersion,
-    ) -> Self {
         loop {
             let (of, socket) = world.host.fake.accept_ctl().await.unwrap();
             if of != vm {
@@ -1372,7 +1363,7 @@ impl Proxy {
             assert_eq!(client, ClientRole::Controller);
             let record = read_start(world.host.fake.paths(), &vm).unwrap().unwrap();
             let hello = EndpointHello {
-                proto,
+                proto: PROTO,
                 endpoint: "test".into(),
                 backend: "fake".parse().unwrap(),
                 hosting: Hosting::PerVmProxy,
@@ -1394,16 +1385,18 @@ impl Proxy {
         }
     }
 
-    /// Hangs up on whoever connects to a VM.
     pub async fn refuse(world: &World, reason: CloseReason) {
-        loop {
-            let (_, socket) = world.host.fake.accept_ctl().await.unwrap();
-            let closing = FromBackend::Closing {
-                reason: reason.clone(),
-            };
-            // Fails for a client that left while it waited here.
-            let _ = split(socket).1.write(&closing).await;
-        }
+        let (_, socket) = world.host.fake.accept_ctl().await.unwrap();
+        let (mut reader, mut writer) = split(socket);
+        let frame = reader.read().await.unwrap();
+        assert!(matches!(
+            frame.message::<ToBackend>().unwrap(),
+            Some(ToBackend::Hello { .. })
+        ));
+        writer
+            .write(&FromBackend::Closing { reason })
+            .await
+            .unwrap();
     }
 
     pub async fn next(&mut self) -> ToBackend {

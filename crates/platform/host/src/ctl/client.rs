@@ -60,7 +60,7 @@ pub enum CtlError {
     Stale,
     #[error("the proxy hung up: {0:?}")]
     Refused(CloseReason),
-    #[error("the proxy speaks another version of the protocol")]
+    #[error("the proxy speaks another version of the protocol, stop the VM and start it again")]
     Version,
     #[error("the proxy broke the protocol: {0}")]
     Protocol(&'static str),
@@ -85,6 +85,7 @@ pub enum CtlEvent {
     Guest(CtlStream),
     Refused(GuestRefused),
     /// The connection to the proxy is gone, and a new one is being made. Says nothing about the VM.
+    /// The last event if the proxy comes back with another version of the protocol.
     Lost,
     /// Always followed by an `Observed` event, once the proxy knows the state of the VMM.
     Back(EndpointHello),
@@ -188,6 +189,7 @@ impl CtlClient {
         let connection = loop {
             match greet(&target).await {
                 Ok(connection) => break connection,
+                Err(CtlError::Version) => return Err(CtlError::Version),
                 Err(error) if Instant::now() + backoff > deadline => return Err(error),
                 Err(_) => sleep(backoff).await,
             }
@@ -345,7 +347,7 @@ async fn greet(target: &Target) -> Result<Connection, CtlError> {
     };
     let handshake = timeout(PATIENCE, handshake).await;
     let (reader, writer, hello) = handshake.map_err(|_| CtlError::Timeout)??;
-    if !PROTO.understands(hello.proto) {
+    if hello.proto != PROTO {
         return Err(CtlError::Version);
     }
     let said = StartRecord {
@@ -438,6 +440,11 @@ impl Driver {
                     Ok(Ok(connection)) => break connection,
                     Ok(Err(error)) => {
                         tracing::debug!(vm = %target.vm, %error, "cannot reach the proxy");
+                        if matches!(error, CtlError::Version) {
+                            // Trying again cannot help. Whoever waits for an answer is told that
+                            // control is lost, because its channel closes with the driver.
+                            return;
+                        }
                     }
                 }
                 backoff = (backoff * 2).min(MAX_BACKOFF);
@@ -565,17 +572,7 @@ impl Driver {
             timeout: pending
                 .deadline
                 .map(|deadline| Millis::from_duration(deadline - now)),
-            // RC1 guests must still recover from a full disk. Only the connection
-            // receiving this frame can tell whether an old proxy serves this run.
-            cmd: match &pending.command {
-                VmmCommand::RetryDisk { incarnation, .. }
-                    if *incarnation == connection.hello.incarnation
-                        && !connection.hello.proto.guarded_pause() =>
-                {
-                    VmmCommand::Resume
-                }
-                other => other.clone(),
-            },
+            cmd: pending.command.clone(),
         };
         let frame = match encode(&message) {
             Ok(frame) => frame,

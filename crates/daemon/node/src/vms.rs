@@ -91,7 +91,7 @@ impl Node {
             let graceful = patience(row, &options, node.deps.clock.now());
             match (verb, &unit) {
                 (PowerVerb::Reset, Some(unit)) => {
-                    node.check_cap(unit, &row.definition, Cap::Reset)?
+                    node.check_command(unit, &row.definition, Cap::Reset)?
                 }
                 (PowerVerb::Stop | PowerVerb::Restart, Some(unit)) if !is_system => {
                     node.check_graceful(unit, &row.definition, graceful)?;

@@ -136,7 +136,7 @@ fleet on the same revision.
   `vm.exec`. Bound sampling and omit arguments and environment variables.
   Verify that neither `vm.read` nor `vm.exec` alone exposes process data
   through this API, ordinary status or logs. Check disconnected guests,
-  older agents, a daemon reattaching to an older live proxy, PID reuse
+  older agents, rejection of an incompatible proxy on reconnect, PID reuse
   and a new guest boot ID within the same VM incarnation.
 * Validate small SSH terminals, wide displays, resizing and clean exit.
   Check the installed binary on Linux and macOS, including a mixed fleet
@@ -144,7 +144,7 @@ fleet on the same revision.
 
 ### Release sequence
 
-1. Merge only reviewed changes. Compare compatibility fixtures, generated API,
+1. Merge only reviewed changes. Compare format fixtures, generated API,
    manifests, current offers and backend denial paths. Keep the [parity
    audit](rc2-parity.md) with the release notes.
 2. Run workspace, conformance and guest suites independently. Retain each

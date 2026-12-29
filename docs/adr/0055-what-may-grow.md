@@ -24,7 +24,7 @@ The table describes how to extend a format when retaining compatibility.
 | Everything else that is signed | the domain, such as `roost/key-binding/v3` | Nothing. The bytes are in the order of the fields, so another field is another type with the next number. The type before stays, as long as something can still have been signed with it. |
 | JSON in what is signed: the policy, what a node offers | none | A field or a value. In the policy an older node takes everything away that depends on it. What a guest asks for is refused if it is not understood whole. |
 | What nodes ask each other | none | An answer may have more. A request may not, because the other node would do only half of it: it refuses what it does not know. So a new field of a request is left out while nobody uses it. |
-| Commands for a proxy, and its events | `PROTO` of `roost-vmm-proto` | A field, a command or an event. A higher major number cuts off all VMs that run, until they are stopped. |
+| Commands for a proxy, and its events | `PROTO` of `roost-vmm-proto` | Both ends require the same major and minor version at every connection. Stop VMs before switching protocol versions. |
 | Requests to the agent in a guest | none | A field or a request. An older agent answers `unsupported`, and roost does without. The ports 1000, 1001 and 1083 stay. |
 | Messages between roostd and roost-privd | `PROTO` of `roost-privd-proto` | Anything with another number. One package has both, and if one of them was not restarted, both say so. The hello stays as it is. |
 | `launch.bin`, and the files next to a disk | the first field | Anything with another number, if the code reads the number before as well. |

@@ -3,10 +3,7 @@
 mod pause;
 
 use std::{
-    sync::{
-        Arc, Weak,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Weak},
     time::Duration,
 };
 
@@ -33,7 +30,7 @@ use tokio::{
 };
 
 use crate::{
-    Node,
+    Node, State,
     definition::metadata,
     records::{Definition, VmRow, grown},
 };
@@ -50,6 +47,9 @@ const ANSWER: Millis = Millis(10_000);
 const MAX_HINTS: usize = 32;
 /// How often a guest whose disk found no space on the host tries again.
 const SPACE_AGAIN: Millis = Millis(30_000);
+const FOREIGN: &str = "the VM was started by another version of roost, which this one cannot talk \
+                       to; the VM itself may run well. Shut it down from inside, or use `roost vm \
+                       stop --force` if a power cut is acceptable, and start it again";
 
 pub struct Link {
     run: Incarnation,
@@ -59,7 +59,7 @@ pub struct Link {
     client: watch::Receiver<Option<CtlClient>>,
     /// The proxy has said hello. The client follows once the proxy knows what the guest may do, and
     /// the VM may have ended by then.
-    greeted: Arc<AtomicBool>,
+    greeted: bool,
     /// The proxy was there and is gone.
     lost: bool,
     /// The VM was started by a version of roost whose proxy this one cannot talk to.
@@ -89,7 +89,7 @@ pub struct Link {
     hints: Vec<Hint>,
     cause: Option<StopCause>,
     /// Ends the connection, and with it everything that the guest asked for through it.
-    _task: JoinSet<()>,
+    task: JoinSet<()>,
 }
 
 pub struct Heard {
@@ -102,6 +102,24 @@ pub struct Heard {
     /// The proxy was there and is gone.
     pub lost: bool,
     pub waiting_for_observation: bool,
+}
+
+impl State {
+    fn control_link(&self, vm: VmId, run: Option<Incarnation>) -> Result<Option<&Link>, Problem> {
+        let Some(link) = self.links.get(&vm) else {
+            return Ok(None);
+        };
+        if Some(link.run) != run {
+            return Err(Problem::new(
+                roost_api::ProblemCode::Conflict,
+                "the VM has restarted",
+            ));
+        }
+        if link.is_foreign {
+            return Err(Problem::new(roost_api::ProblemCode::Unavailable, FOREIGN));
+        }
+        Ok(Some(link))
+    }
 }
 
 impl Link {
@@ -244,46 +262,56 @@ impl Node {
             return;
         };
         let (sender, client) = watch::channel(None);
-        let greeted = Arc::new(AtomicBool::new(false));
-        let greets = Arc::clone(&greeted);
-        let mut task = JoinSet::new();
         let host = self.deps.host.clone();
         let closer = self.closers.of(vm);
         let node = Arc::downgrade(self);
-        task.spawn(async move {
-            let (client, events) = loop {
+        let connect = async move {
+            loop {
                 let role = ClientRole::Controller;
-                match CtlClient::connect_with(host.clone(), vm, role, closer.clone()).await {
-                    Ok(connected) => break connected,
-                    Err(error) => {
-                        tracing::debug!(%vm, %error, "no answer from the proxy");
-                        if let (CtlError::Version, Some(node)) = (error, node.upgrade()) {
-                            node.note_link(vm, run, |link| link.is_foreign = true);
+                let connected =
+                    CtlClient::connect_with(host.clone(), vm, role, closer.clone()).await;
+                let error = match connected {
+                    Ok((client, _)) if client.hello().incarnation != run => break,
+                    Ok((client, events)) => {
+                        let may_ask = node.upgrade().is_some_and(|node| {
+                            let may_ask = node.guests_may_ask();
+                            node.note_link(vm, run, |link| {
+                                link.greeted = true;
+                                link.lost = false;
+                                link.is_foreign = false;
+                                link.may_ask = may_ask;
+                            });
+                            may_ask
+                        });
+                        allow(&client, run, may_ask).await;
+                        sender.send_replace(Some(client.clone()));
+                        match follow(&node, vm, run, &client, events).await {
+                            Ok(()) => break,
+                            Err(error) => error,
                         }
                     }
+                    Err(error) => error,
+                };
+                tracing::debug!(%vm, %error, "cannot control the VM");
+                if matches!(error, CtlError::Version) {
+                    sender.send_replace(None);
+                    let Some(node) = node.upgrade() else { return };
+                    node.note_link(vm, run, |link| link.is_foreign = true);
                 }
                 sleep(RETRY).await;
-            };
-            let hello = client.hello();
-            if hello.incarnation == run {
-                greets.store(true, Ordering::Release);
-                let may_ask = node.upgrade().is_some_and(|node| node.guests_may_ask());
-                allow(&client, run, may_ask).await;
-                sender.send_replace(Some(client.clone()));
-                follow(&node, vm, run, &client, events).await;
             }
             // The unit runs something else by now.
             if let Some(node) = node.upgrade() {
                 node.unlink(vm, run);
                 node.changed.notify_one();
             }
-        });
-        let link = Link {
+        };
+        let mut link = Link {
             run,
             launch: unit.generation,
             since: self.deps.clock.now(),
             client,
-            greeted,
+            greeted: false,
             lost: false,
             is_foreign: false,
             may_ask: self.guests_may_ask(),
@@ -301,9 +329,12 @@ impl Node {
             unmet: None,
             hints: Vec::new(),
             cause: None,
-            _task: task,
+            task: JoinSet::new(),
         };
-        self.state().links.insert(vm, link);
+        // The first greeting or refusal may be the only one the proxy sends.
+        let mut state = self.state();
+        link.task.spawn(connect);
+        state.links.insert(vm, link);
     }
 
     pub fn unlink(&self, vm: VmId, run: Incarnation) {
@@ -350,7 +381,7 @@ impl Node {
             )
         };
         let state = self.state();
-        let link = state.links.get(&vm).ok_or_else(unavailable)?;
+        let link = state.control_link(vm, Some(run))?.ok_or_else(unavailable)?;
         if let Some((reason, _)) = &link.pause {
             return Err(Problem::new(
                 roost_api::ProblemCode::Conflict,
@@ -362,21 +393,11 @@ impl Node {
         }
         let client = link.client.borrow().clone().ok_or_else(unavailable)?;
         let hello = client.hello();
-        if link.run != run
-            || hello.incarnation != run
-            || hello.vm != vm
-            || hello.generation != link.launch
-        {
+        if hello.incarnation != run || hello.vm != vm || hello.generation != link.launch {
             return Err(Problem::new(
                 roost_api::ProblemCode::Conflict,
                 "the VM has restarted",
             ));
-        }
-        if !hello.proto.processes() {
-            return Err(Problem::unsupported(vec![FieldError::unsupported(
-                "",
-                "this VM runs an older proxy, stop and start it before inspecting processes",
-            )]));
         }
         Ok(client)
     }
@@ -394,6 +415,16 @@ impl Node {
     pub async fn command(&self, vm: VmId, command: VmmCommand) -> Result<Ack, BackendError> {
         let client = self.client(vm).await?;
         client.command(command, ANSWER).await
+    }
+
+    pub fn check_command(
+        &self,
+        unit: &UnitState,
+        definition: &Definition,
+        cap: Cap,
+    ) -> Result<(), Problem> {
+        self.state().control_link(unit.vm, unit.incarnation)?;
+        self.check_cap(unit, definition, cap)
     }
 
     /// Whether a VM that runs can do something. Its own VMM counts, which may be older than the one
@@ -429,7 +460,7 @@ impl Node {
         }
         {
             let state = self.state();
-            let link = state.links.get(&unit.vm).filter(|link| link.is_of(unit));
+            let link = state.control_link(unit.vm, unit.incarnation)?;
             if link.map_or(!self.deps.backends.is_fake(), |link| {
                 link.lost || link.waiting_for_observation
             }) {
@@ -469,22 +500,21 @@ impl Node {
         };
         // The fake backend starts no proxy that could answer.
         let never_came = link.client.borrow().is_none() && !self.deps.backends.is_fake();
-        let is_silent = link.waiting_for_observation || link.lost || link.is_foreign || never_came;
+        let is_silent = link.waiting_for_observation || link.lost || never_came;
         let now = self.deps.clock.now();
-        let silent = (is_silent && now > link.since.after(SILENCE)).then(|| Condition {
-            kind: "control".into(),
-            ok: false,
-            message: match link.is_foreign {
-                true => {
-                    "the VM was started by another version of roost, which this one cannot \
-                         talk to; the VM itself may run well. Shut it down from inside and start \
-                         it again"
+        let silent =
+            (link.is_foreign || (is_silent && now > link.since.after(SILENCE))).then(|| {
+                Condition {
+                    kind: "control".into(),
+                    ok: false,
+                    message: match link.is_foreign {
+                        true => FOREIGN,
+                        false => "the proxy of the VM does not answer; the VM itself may run well",
+                    }
+                    .into(),
+                    since: link.since,
                 }
-                false => "the proxy of the VM does not answer; the VM itself may run well",
-            }
-            .into(),
-            since: link.since,
-        });
+            });
         let unmet = link.unmet.as_ref().map(|(why, since)| Condition {
             kind: "guestSettings".into(),
             ok: false,
@@ -577,7 +607,7 @@ impl Node {
         state.links.get(&vm).map(|link| Heard {
             run: link.run,
             agent: link.agent.clone(),
-            greeted: link.greeted.load(Ordering::Acquire),
+            greeted: link.greeted,
             lost_vsock: link.lost_vsock,
             lost: link.lost,
             waiting_for_observation: link.waiting_for_observation,
@@ -689,7 +719,7 @@ impl Node {
     pub fn is_heard(&self, vm: VmId) -> bool {
         let state = self.state();
         let link = state.links.get(&vm);
-        link.is_some_and(|link| !link.lost && link.greeted.load(Ordering::Acquire))
+        link.is_some_and(|link| !link.lost && link.greeted)
     }
 
     /// Waits for what the proxy of a VM that ended said last. It hears of the end later than
@@ -799,14 +829,13 @@ async fn tell(
     answer
 }
 
-/// Ends when the proxy serves another run.
 async fn follow(
     this: &Weak<Node>,
     vm: VmId,
     run: Incarnation,
     client: &CtlClient,
     mut events: CtlEvents,
-) {
+) -> Result<(), CtlError> {
     let mut guests = JoinSet::new();
     let there = Arc::new(Notify::new());
     let introduction = introduce(
@@ -819,9 +848,13 @@ async fn follow(
     guests.spawn(introduction);
     while let Some(event) = events.next().await {
         while guests.try_join_next().is_some() {}
-        let Some(node) = this.upgrade() else { return };
+        let Some(node) = this.upgrade() else {
+            return Ok(());
+        };
         match event {
-            CtlEvent::Back(EndpointHello { incarnation, .. }) if incarnation != run => return,
+            CtlEvent::Back(EndpointHello { incarnation, .. }) if incarnation != run => {
+                return Ok(());
+            }
             CtlEvent::Back(_) => node.note_link(vm, run, |link| link.lost = false),
             CtlEvent::Lost => {
                 let now = node.deps.clock.now();
@@ -870,6 +903,8 @@ async fn follow(
             }
         }
     }
+    // We still hold a client. Only an incompatible greeting closes the event stream this early.
+    Err(CtlError::Version)
 }
 
 /// `step` is the last thing that was done to stop the VM, if anything was. The proxy may be gone

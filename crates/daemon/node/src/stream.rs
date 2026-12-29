@@ -133,7 +133,7 @@ impl Node {
             StreamRequest::Exec(request) => StreamKind::Exec(request),
             StreamRequest::Connect { port } => StreamKind::Connect { port },
         };
-        self.check_cap(&unit, &row.definition, kind.needs())?;
+        self.check_command(&unit, &row.definition, kind.needs())?;
         let client = self.client(vm).await;
         let client = client.map_err(|error| self.no_proxy(&row, &unit, error))?;
         let stream = match client.open_stream(kind).await {

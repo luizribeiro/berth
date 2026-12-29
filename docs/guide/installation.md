@@ -25,7 +25,11 @@ These guides cover Roost 0.1.0-rc.2. Compare `roost --version` and `roostd --ver
 
 **Plan for a fresh instance.** The node refuses to start if the database contains VM records outside schema 10 or operation records outside schema 9. Earlier builds routinely wrote schemas 9 and 8 respectively. Even a node with no VMs left can have old operations. There is no automatic migration.
 
-Finish any moves and copy the data you need outside Roost using the original build. VMs and backups created with a VM profile may not load. Remove `--profile` from your scripts and `placement.profile` from your manifests.
+Using the original build, finish any moves, copy the data you need outside Roost and run `roost vm stop NAME` for each VM. This also prevents host autostart. A running VM keeps its original proxy. If you switch to a different control protocol while the VM is running, Roost loses control of it and a host shutdown can cut power to the guest.
+
+Review saved [contexts](/docs/connections/), scripts and `ROOST_CONTEXT` before issuing commands. The names `local` and `system` always point to this computer, even if a deleted fleet once used that name.
+
+VMs and backups created with a VM profile may not load. Remove `--profile` from your scripts and `placement.profile` from your manifests.
 
 ## Run as your own user
 

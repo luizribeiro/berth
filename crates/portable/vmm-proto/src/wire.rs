@@ -1,5 +1,5 @@
 //! Reading what the other side wrote. A proxy runs as its VM's account, so its text may come from a
-//! hostile guest, and it may be older or newer than roostd.
+//! hostile guest. Its hello may come from another version, which must be readable to be refused.
 
 use std::{collections::BTreeMap, fmt, marker::PhantomData, net::IpAddr};
 

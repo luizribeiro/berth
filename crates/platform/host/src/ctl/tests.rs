@@ -157,6 +157,22 @@ impl Stage {
         (client, events, proxy)
     }
 
+    /// Why a client gives up that gets this answer every time.
+    async fn turn_away(&self, reply: FromBackend) -> CtlError {
+        let proxy = async {
+            loop {
+                let mut proxy = self.accept().await;
+                proxy.read().await;
+                proxy.write(&reply).await;
+            }
+        };
+        let connect = CtlClient::connect(self.host.clone(), self.vm, ClientRole::Controller);
+        tokio::select! {
+            result = connect => result.err().unwrap(),
+            () = proxy => unreachable!(),
+        }
+    }
+
     fn policy(&self) -> GuestPolicy {
         GuestPolicy {
             incarnation: self.hello().incarnation,
@@ -164,6 +180,16 @@ impl Stage {
             budget: GuestBudget::default(),
         }
     }
+}
+
+fn other_versions() -> [ProtoVersion; 3] {
+    let ProtoVersion { major, minor } = PROTO;
+    [
+        (major, minor.wrapping_sub(1)),
+        (major, minor + 1),
+        (major + 1, minor),
+    ]
+    .map(|(major, minor)| ProtoVersion { major, minor })
 }
 
 struct Proxy {
@@ -746,32 +772,67 @@ async fn a_vmctl_gets_nothing_about_the_guest() {
 #[tokio::test]
 async fn connecting_fails_for_the_right_reason() {
     let stage = Stage::new().await;
-    let connect = || CtlClient::connect(stage.host.clone(), stage.vm, ClientRole::Controller);
     let mut wrong_vm = stage.hello();
     wrong_vm.vm = VmId::new(UnixMillis(3), [3; 10]);
-    let mut wrong_version = stage.hello();
-    wrong_version.proto = ProtoVersion { major: 9, minor: 0 };
     let reason = CloseReason::Refused;
-    let too_new = CloseReason::Protocol("this endpoint speaks version 1".into());
+    let version = CloseReason::Protocol("this endpoint speaks version 9.0".into());
     for (reply, wanted) in [
-        (FromBackend::Closing { reason: too_new }, "another version"),
+        (FromBackend::Closing { reason: version }, "another version"),
         (FromBackend::Hello(wrong_vm), "does not serve"),
-        (FromBackend::Hello(wrong_version), "another version"),
         (FromBackend::Closing { reason }, "Refused"),
         (FromBackend::GuestRequest { conn: 1 }, "hello"),
     ] {
-        let proxy = async {
-            loop {
-                let mut proxy = stage.accept().await;
-                proxy.read().await;
-                proxy.write(&reply).await;
-            }
-        };
-        let error = tokio::select! {
-            result = connect() => result.err().unwrap(),
-            () = proxy => unreachable!(),
-        };
+        let error = stage.turn_away(reply).await;
         assert!(error.to_string().contains(wanted), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn a_client_speaks_only_its_own_version() {
+    let refuses = async |proto: ProtoVersion| {
+        let stage = Stage::new().await;
+        let hello = EndpointHello {
+            proto,
+            vm: VmId::new(UnixMillis(3), [3; 10]),
+            ..stage.hello()
+        };
+        let error = stage.turn_away(FromBackend::Hello(hello)).await;
+        assert!(matches!(error, CtlError::Version), "{proto}: {error}");
+        assert!(error.to_string().contains("start it again"), "{error}");
+    };
+    for version in other_versions() {
+        refuses(version).await;
+    }
+}
+
+#[tokio::test]
+async fn a_proxy_that_comes_back_with_another_version_gets_no_commands() {
+    let stage = Stage::new().await;
+    let hellos = other_versions().map(|proto| {
+        FromBackend::Hello(EndpointHello {
+            proto,
+            ..stage.hello()
+        })
+    });
+    let reason = CloseReason::Protocol("this endpoint speaks version 9.0".into());
+    let closing = FromBackend::Closing { reason };
+    for reply in hellos.into_iter().chain([closing]) {
+        let (client, mut events, mut proxy) = stage.connect().await;
+        let command = client.command(VmmCommand::Probe, COMMAND);
+        let replaced = async {
+            proxy.command().await;
+            drop(proxy);
+            let mut proxy = stage.accept().await;
+            proxy.read().await;
+            proxy.write(&reply).await;
+            assert_eq!(proxy.read().await, None);
+        };
+        let (failed, ()) = tokio::join!(command, replaced);
+        assert_eq!(failed.unwrap_err().kind, ErrorKind::ControlLost);
+        assert!(matches!(next(&mut events).await, CtlEvent::Lost));
+        assert!(timeout(SOON, events.next()).await.unwrap().is_none());
+        let later = client.command(VmmCommand::Probe, COMMAND).await;
+        assert_eq!(later.unwrap_err().kind, ErrorKind::ControlLost);
     }
 }
 

@@ -135,12 +135,10 @@ just e2e macos node::vz_direct node::crossed_instances fleet:: pause::vz_direct
 ```
 
 For the full suite, prepare the inputs in the next sections, including
-the older proxy, the guest that ignores shutdown and the agent.
+the guest that ignores shutdown and the agent.
 Then build the [NoCloud image](macos-cloud-init.md) and [nested fixtures](macos-nested.md#run-through-roost-and-launchd).
 Run `just e2e macos` with `ROOST_BUNDLE="$ROOST_FIXTURES/nested.toml"`.
 The default suite expects nested virtualization on both backends.
-If you have every fixture except the protocol 2.0 proxy, run
-`just e2e macos -- --skip pause::old_proxy_` to omit its three cases.
 
 The direct node test verifies an interactive serial command, a random TCP
 response over VZ NAT and a synced disk write. It kills its temporary
@@ -186,14 +184,6 @@ to the paused VM and queue a command. The guest must answer only after
 resume, with the same Linux boot ID and RAM contents. The tests also
 check a guest reboot. The snapshot tests restore disk and EFI data to
 the same VM.
-
-For a compatibility check, copy the EFI bundle to
-`$ROOST_FIXTURES/old.toml` and change only its `vmm-proxy` entry to
-the absolute path of a trusted protocol 2.0 proxy that uses Roost's
-state paths and environment variables. Keep `ROOST_BUNDLE`
-pointing to the current EFI bundle. Run `just e2e macos pause::old_proxy_`
-to check both commands are refused and the guest stays running on
-direct VZ, EFI VZ and EFI HVF.
 
 ### Test a guest that ignores shutdown
 

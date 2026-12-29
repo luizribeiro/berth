@@ -208,7 +208,7 @@ use `roostd --backend vz`.
   offline. VZ guests with the agent can use
   [temporary TCP connections](guide/networking.md#reach-a-guest-service-from-your-laptop).
 * **Lifecycle.** [Pause and resume](vm-lifecycle.md#pause-a-running-vm)
-  require a running proxy with protocol 2.1 or later. Pausing retains
+  require a proxy that speaks the daemon’s exact protocol version. Pausing retains
   guest memory in the VMM. User jobs require a login session. Host boot
   autostart, VZ live migration and macOS guests are unavailable.
 

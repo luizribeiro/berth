@@ -81,20 +81,13 @@ impl Node {
         }
         let state = self.state();
         let link = state
-            .links
-            .get(&vm)
-            .filter(|link| link.is_of(&unit) && !link.lost && !link.waiting_for_observation)
+            .control_link(vm, unit.incarnation)?
+            .filter(|link| !link.lost && !link.waiting_for_observation)
             .ok_or_else(no_control)?;
         let client = link.client.borrow().clone().ok_or_else(no_control)?;
         let hello = client.hello();
         if hello.vm != vm || hello.incarnation != link.run || hello.generation != unit.generation {
             return Err(no_control());
-        }
-        if !hello.proto.guarded_pause() {
-            return Err(Problem::unsupported(vec![FieldError::unsupported(
-                "",
-                "this VM runs an older proxy, stop and start it with this release before using pause or resume",
-            )]));
         }
         if !hello.caps.contains(&Cap::Pause) {
             return Err(Problem::unsupported(vec![FieldError::unsupported(

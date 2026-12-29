@@ -5,7 +5,9 @@ mod common;
 
 use std::{sync::Arc, time::Duration};
 
-use roost_api::{AgentState, Condition, OpState, Problem, ProblemCode, StopReason, StreamChannel};
+use roost_api::{
+    AgentState, Condition, NodeSettings, OpState, Problem, ProblemCode, StopReason, StreamChannel,
+};
 use roost_host::HostEffects;
 use roost_hostfx::{UnitKind, UnitManager as _};
 use roost_privd_proto::{
@@ -16,8 +18,8 @@ use roost_spec::VmPhase;
 use roost_types::{DeviceSlot, GiB, Incarnation, Millis, NicReport, VmId};
 use roost_vmm_proto::{
     Ack, AgentCommand, AgentEvent, AgentRefusal, BackendError, CloseReason, ExecDecoder,
-    FromBackend, GuestRefusal, GuestRefused, Hint, Observed, PROTO, PauseReason, RunState,
-    StopCause, StopMode, StreamKind, ToBackend, VmmCommand, VmmEvent, encode_exec,
+    FromBackend, GuestRefusal, GuestRefused, Hint, Observed, PauseReason, RunState, StopCause,
+    StopMode, StreamKind, ToBackend, VmmCommand, VmmEvent, encode_exec,
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -130,32 +132,6 @@ async fn process_samples_need_their_own_permit_and_identify_the_run() {
         !serde_json::to_string(&node.audit().await)
             .unwrap()
             .contains("private-task")
-    );
-}
-
-#[tokio::test]
-async fn a_live_older_proxy_is_never_asked_for_processes() {
-    let world = World::new();
-    let node = world.boot().await;
-    let vm = id(&node.create("web", json!({"runStrategy":"manual"})).await);
-    start(&node, vm).await;
-    let mut version = PROTO;
-    version.minor = 1;
-    let caps = roost_caps::Cap::ALL.iter().copied().collect();
-    let mut proxy = Proxy::with_version(&world, vm, caps, version).await;
-    assert!(matches!(proxy.next().await, ToBackend::GuestPolicy(_)));
-    proxy
-        .tell(VmmEvent::Agent(AgentEvent::ready("1.0", "boot")))
-        .await;
-    let metadata = answer(&mut proxy, Ok(Ack::Done)).await;
-    assert!(matches!(
-        metadata,
-        VmmCommand::Agent(AgentCommand::SetMetadata(_))
-    ));
-    let permit = node.on("vm.processes", vm).await;
-    assert_eq!(
-        node.vms.processes(&permit).await.unwrap_err().code,
-        ProblemCode::Unsupported
     );
 }
 
@@ -633,64 +609,39 @@ async fn a_pause_is_not_complete_until_the_proxy_confirms_the_new_state() {
 }
 
 #[tokio::test]
-async fn only_the_live_proxy_can_offer_a_guarded_pause() {
-    for legacy in [false, true] {
-        let world = World::new();
-        let node = world.boot().await;
-        let vm = id(&node.create("web", json!({"runStrategy":"manual"})).await);
-        let permit = node.on("vm.pause", vm).await;
+async fn only_the_live_proxy_can_offer_a_pause() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({"runStrategy":"manual"})).await);
+    let permit = node.on("vm.pause", vm).await;
+    assert_eq!(
+        node.vms.set_paused(&permit, true).await.unwrap_err().code,
+        ProblemCode::Conflict
+    );
+    start(&node, vm).await;
+    let mut proxy = Proxy::with_caps(&world, vm, roost_caps::CapSet::new()).await;
+    assert!(matches!(proxy.next().await, ToBackend::GuestPolicy(_)));
+    let run = node.vm(vm).await.status.incarnation.unwrap();
+    report_state(&mut proxy, run, user_paused()).await;
+    node.settled(vm, VmPhase::Paused).await;
+    for (op, paused) in [("vm.pause", true), ("vm.resume", false)] {
+        let permit = node.on(op, vm).await;
         assert_eq!(
-            node.vms.set_paused(&permit, true).await.unwrap_err().code,
-            ProblemCode::Conflict
+            node.vms.set_paused(&permit, paused).await.unwrap_err().code,
+            ProblemCode::Unsupported
         );
-        start(&node, vm).await;
-        let mut version = PROTO;
-        let mut caps = roost_caps::CapSet::new();
-        if legacy {
-            version.minor = 0;
-            caps.insert(roost_caps::Cap::Pause);
-        }
-        let mut proxy = Proxy::with_version(&world, vm, caps, version).await;
-        assert!(matches!(proxy.next().await, ToBackend::GuestPolicy(_)));
-        let run = node.vm(vm).await.status.incarnation.unwrap();
-        report_state(&mut proxy, run, user_paused()).await;
-        node.settled(vm, VmPhase::Paused).await;
-        for (op, paused) in [("vm.pause", true), ("vm.resume", false)] {
-            let permit = node.on(op, vm).await;
-            assert_eq!(
-                node.vms.set_paused(&permit, paused).await.unwrap_err().code,
-                ProblemCode::Unsupported
-            );
-        }
     }
 }
 
 #[tokio::test]
 async fn a_guest_that_waits_for_space_goes_on_by_itself() {
-    retry_full_disk(false).await;
-}
-
-#[tokio::test]
-async fn an_rc1_guest_can_still_retry_a_full_disk() {
-    retry_full_disk(true).await;
-}
-
-async fn retry_full_disk(legacy: bool) {
     let world = World::new();
     let node = world.boot().await;
     let spec = json!({
         "runStrategy": "manual",
         "disks": { "data": { "source": "blank", "size": 1 } },
     });
-    let vm = id(&node.create("web", spec).await);
-    start(&node, vm).await;
-    let mut version = PROTO;
-    if legacy {
-        version.minor = 0;
-    }
-    let caps = roost_caps::Cap::ALL.iter().copied().collect();
-    let mut proxy = Proxy::with_version(&world, vm, caps, version).await;
-    assert!(matches!(proxy.next().await, ToBackend::GuestPolicy(_)));
+    let (vm, mut proxy) = linked_as(&world, &node, spec).await;
     let slot: DeviceSlot = "disk-data".parse().unwrap();
     let paused = VmmEvent::State(RunState::Paused {
         reason: PauseReason::IoError(slot.clone()),
@@ -731,13 +682,9 @@ async fn retry_full_disk(legacy: bool) {
     let incarnation = node.vm(vm).await.status.incarnation.unwrap();
     assert_eq!(
         cmd,
-        if legacy {
-            VmmCommand::Resume
-        } else {
-            VmmCommand::RetryDisk {
-                incarnation,
-                disk: slot.clone(),
-            }
+        VmmCommand::RetryDisk {
+            incarnation,
+            disk: slot.clone(),
         }
     );
     let result = Ok(Ack::Done);
@@ -1735,31 +1682,118 @@ async fn streams_carry_what_the_guest_and_the_caller_say() {
     assert_eq!(stream.output.recv().await, None);
 }
 
+async fn incompatible_greeting(world: &World, node: &Node, vm: VmId) {
+    let reason = CloseReason::Protocol("this endpoint speaks version 1.0".into());
+    // The proxy might never answer a second time.
+    Proxy::refuse(world, reason).await;
+    let condition = node
+        .eventually("the VM says that it is foreign", async || {
+            let conditions = node.vm(vm).await.status.conditions;
+            let foreign = |found: &Condition| found.message.contains("another version of roost");
+            conditions.into_iter().find(foreign)
+        })
+        .await;
+    assert_eq!((condition.kind.as_str(), condition.ok), ("control", false));
+    for way in ["from inside", "`roost vm stop --force`", "start it again"] {
+        assert!(condition.message.contains(way), "{condition:?}");
+    }
+}
+
+async fn becomes_foreign(world: &World, node: &Node, vm: VmId) {
+    let before = node.vm(vm).await.status;
+    let starts = world.host.starts();
+    incompatible_greeting(world, node, vm).await;
+    world.host.looked().await;
+    let during = node.vm(vm).await.status;
+    assert_ne!(during.phase, VmPhase::Stopped);
+    assert_eq!(during.incarnation, before.incarnation);
+    assert_eq!(during.desired_power, before.desired_power);
+    assert_eq!(world.host.starts(), starts);
+
+    let stop = node.on("vm.stop", vm).await;
+    let graceful = PowerOptions::default();
+    let graceful = node.vms.power(&stop, PowerVerb::Stop, graceful).await;
+    let pause = node.on("vm.pause", vm).await;
+    let pause = node.vms.set_paused(&pause, true).await;
+    let console = node.on("vm.console", vm).await;
+    let request = StreamRequest::Console { replay_bytes: 0 };
+    let console = node.vms.stream(&console, request).await;
+    let reset = node.on("vm.reset", vm).await;
+    let reset = node
+        .vms
+        .power(&reset, PowerVerb::Reset, PowerOptions::default())
+        .await;
+    let resume = node.on("vm.resume", vm).await;
+    let resume = node.vms.set_paused(&resume, false).await;
+    let processes = node.on("vm.processes", vm).await;
+    let processes = node.vms.processes(&processes).await;
+    for refused in [
+        graceful.map(drop),
+        pause.map(drop),
+        console.map(drop),
+        reset.map(drop),
+        resume.map(drop),
+        processes.map(drop),
+    ] {
+        let refused = refused.unwrap_err();
+        assert_eq!(refused.code, ProblemCode::Unavailable);
+        let text = "started by another version of roost";
+        assert!(refused.detail.contains(text), "{refused}");
+    }
+    let options = PowerOptions {
+        force: true,
+        ..Default::default()
+    };
+    let stopped = node.vms.power(&stop, PowerVerb::Stop, options).await;
+    assert_eq!(node.finished(&stopped.unwrap()).await.error, None);
+    node.settled(vm, VmPhase::Stopped).await;
+    start(node, vm).await;
+    let again = node.settled(vm, VmPhase::Running).await.status;
+    assert_ne!(again.incarnation, before.incarnation);
+}
+
 #[tokio::test]
 async fn a_vm_whose_proxy_speaks_another_version_says_what_to_do() {
     let world = World::new();
     let node = world.boot().await;
     let vm = id(&node.create("web", json!({ "runStrategy": "manual" })).await);
     start(&node, vm).await;
-    let says = node.eventually("the VM says that it is foreign", async || {
-        world.clock.pass(Millis(10_000));
-        let conditions = node.vm(vm).await.status.conditions;
-        let foreign = |found: &Condition| found.message.contains("another version of roost");
-        conditions.into_iter().find(foreign)
+    becomes_foreign(&world, &node, vm).await;
+}
+
+#[tokio::test]
+async fn a_proxy_that_comes_back_with_another_version_is_noticed() {
+    let world = World::new();
+    let node = world.boot().await;
+    let (vm, proxy) = linked(&world, &node).await;
+    drop(proxy);
+    becomes_foreign(&world, &node, vm).await;
+}
+
+#[tokio::test]
+async fn a_new_controller_applies_later_changes_to_the_guest_policy() {
+    let world = World::new();
+    let (node, fleet) = world.boot_in_fleet().await;
+    let (vm, proxy) = linked(&world, &node).await;
+    drop(proxy);
+    incompatible_greeting(&world, &node, vm).await;
+    fleet.set_settings(NodeSettings {
+        guest_api: false,
+        ..NodeSettings::default()
     });
-    let refuses = Proxy::refuse(
-        &world,
-        CloseReason::Protocol("this endpoint speaks version 1".into()),
-    );
-    let condition = tokio::select! {
-        condition = says => condition,
-        () = refuses => unreachable!(),
+    tokio::time::pause();
+    let mut proxy = Proxy::serve(&world, vm).await;
+    tokio::time::resume();
+    let ToBackend::GuestPolicy(policy) = proxy.next().await else {
+        panic!("no policy")
     };
-    assert_eq!((condition.kind.as_str(), condition.ok), ("control", false));
-    assert!(
-        condition.message.contains("start it again"),
-        "{condition:?}"
-    );
+    assert!(!policy.self_enabled);
+    fleet.set_settings(NodeSettings::default());
+    world.host.looked().await;
+    let ToBackend::GuestPolicy(policy) = proxy.next().await else {
+        panic!("no policy")
+    };
+    assert!(policy.self_enabled);
 }
 
 #[tokio::test]

@@ -16,7 +16,7 @@ a feature. A running VM can have an older plan than the current node offers.
 | Guest reboot | Let the guest OS shut down and boot inside the existing VM. Observe a new boot without applying pending hardware changes. | Guest action. Agent and backend support vary. |
 | Hardware reset | Reset immediately in the same VMM. RAM and outstanding writes can be lost. | `roost vm reset` requires `lifecycle.reset`. VZ lacks it. |
 | Restart or power cycle | Stop and start a fresh VMM, applying pending settings. A forced cycle skips graceful shutdown. | `roost vm restart`, optional `--grace` or `--force` |
-| Pause and resume | Stop vCPU execution and resume the same run. RAM, disks, ownership and capacity remain allocated. | `roost vm pause` and `roost vm resume` require `lifecycle.pause` and the guarded proxy protocol. |
+| Pause and resume | Stop vCPU execution and resume the same run. RAM, disks, ownership and capacity remain allocated. | `roost vm pause` and `roost vm resume` require `lifecycle.pause`. |
 | Sleep and wake | The guest suspends its own devices and execution. Wake it through the appropriate emulated signal. | QEMU reports guest suspension on some machines. Only the standalone x86 S3 test verified wake. |
 | Guest hibernate | The OS writes memory to its own disk and powers off. The next compatible boot restores that image. | Guest-dependent. Preserve disk, firmware and hardware identity. |
 | Save and restore | Persist CPU, RAM and device state, close the VMM and release RAM. Restore against the exact coupled storage state. | Experimental investigation. A stopped disk snapshot cannot recover running applications. |
@@ -61,8 +61,9 @@ A user resume cannot clear guest sleep, a disk fault or a watchdog pause.
 Check the conditions and correct the cause. If control is unknown, wait
 for the controller to reconnect before retrying. Resume the VM before
 asking it to shut down gracefully. A forced stop discards memory.
-An older proxy may advertise pause but lack guarded operations. Schedule
-a stop and start with the updated runtime before using these commands.
+If the `control` condition says that another version of Roost started the
+VM, waiting does not help. Shut the guest down from inside and start the VM
+again.
 
 ## Saving when the guest sleeps
 
@@ -166,7 +167,7 @@ a saved run. Roost has no public operation that writes a saved run today.
 | Linux QEMU/KVM x86_64 | `just conformance qemu pause` checks a silent guest during pause and delivery of queued input after resume. Other cases cover reset, quit and full-disk pauses. | Guest sleep followed by save, VMM exit, restore and wake through Roost. |
 | Linux QEMU/KVM ARM64 | ARM lowering tests and emulated boot tests only. | Repeat lifecycle tests on real ARM64 KVM. |
 | macOS QEMU/HVF | The supervised guest held queued input, survived daemon reattachment while paused, and resumed the same boot and ABI. | Verify actual guest wake and a working inner KVM guest after restore. |
-| macOS VZ | Eight pause cycles, queued input, daemon reattachment and shutdown while paused. Legacy plans reject pause. | Investigate VZ error 11 and require a complete machine-state round trip. |
+| macOS VZ | Eight pause cycles, queued input, daemon reattachment and shutdown while paused. A plan without `lifecycle.pause` rejects pause. | Investigate VZ error 11 and require a complete machine-state round trip. |
 
 On Linux x86_64, a Debian guest kept its boot ID and RAM marker across a public
 pause, daemon restart and resume. A full VM restart kept the disk marker

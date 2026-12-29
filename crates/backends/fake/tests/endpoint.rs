@@ -195,18 +195,12 @@ fn a_client_is_greeted_and_then_told_the_state() {
 
 #[test]
 fn strangers_are_turned_away() {
-    let hello = |proto, client| ToBackend::Hello { proto, client };
-    let newer = ProtoVersion {
-        major: PROTO.major + 1,
-        minor: 0,
+    let hello = |client| ToBackend::Hello {
+        proto: PROTO,
+        client,
     };
     let silent = ToBackend::GuestPolicy(policy());
-    for message in [
-        hello(newer, ClientRole::Controller),
-        hello(PROTO, ClientRole::Vmctl),
-        hello(PROTO, ClientRole::Unknown),
-        silent,
-    ] {
+    for message in [hello(ClientRole::Vmctl), hello(ClientRole::Unknown), silent] {
         let mut rig = Rig::alive();
         rig.put(EndpointIn::Attached {
             session: ROOSTD,
@@ -214,8 +208,33 @@ fn strangers_are_turned_away() {
         });
         let out = rig.put(EndpointIn::Frame(ROOSTD, &message));
         assert!(turned_away(&out, ROOSTD), "{message:?}");
-        let ignored = hello(PROTO, ClientRole::Controller);
+        let ignored = hello(ClientRole::Controller);
         assert_eq!(rig.put(EndpointIn::Frame(ROOSTD, &ignored)), []);
+    }
+}
+
+#[test]
+fn an_endpoint_speaks_only_its_own_version() {
+    let ProtoVersion { major, minor } = PROTO;
+    let reason = CloseReason::Protocol(format!("this endpoint speaks version {major}.{minor}"));
+    let closing = FromBackend::Closing { reason };
+    for (major, minor) in [
+        (major, minor.wrapping_sub(1)),
+        (major, minor + 1),
+        (major + 1, minor),
+    ] {
+        let mut rig = Rig::alive();
+        rig.put(EndpointIn::Attached {
+            session: ROOSTD,
+            roles: [ClientRole::Controller].into(),
+        });
+        let hello = ToBackend::Hello {
+            proto: ProtoVersion { major, minor },
+            client: ClientRole::Vmctl,
+        };
+        let out = rig.put(EndpointIn::Frame(ROOSTD, &hello));
+        assert!(turned_away(&out, ROOSTD), "{major}.{minor}");
+        assert_eq!(frames(&out).collect::<Vec<_>>(), [&closing]);
     }
 }
 

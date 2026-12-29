@@ -76,13 +76,8 @@ fn paused_refusals(lab: &Lab, uid: &str) {
     }
 }
 
-fn exercise(backend: &str, efi: bool, legacy: bool) {
-    let mut lab = Lab::new("test");
-    if legacy {
-        let bundle = fixture("old.toml").canonicalize().unwrap();
-        lab.env
-            .insert("ROOST_BUNDLE".into(), bundle.to_str().unwrap().to_owned());
-    }
+fn exercise(backend: &str, efi: bool) {
+    let lab = Lab::new("test");
     let up = || {
         lab.up(backend);
         lab.loaded(&lab.state.join("node.plist")).unwrap()
@@ -148,63 +143,45 @@ fn exercise(backend: &str, efi: bool, legacy: bool) {
         ),
         &format!("BEFORE-{nonce}"),
     );
-    if legacy {
-        let mut console = lab.console(uid);
-        for action in ["pause", "resume"] {
-            refused(
-                &lab,
-                &["vm", action, uid],
-                "this VM runs an older proxy, stop and start it with this release",
-            );
-            assert!(verify("running", first));
-            console.send(
-                &format!("{SAME_BOOT} && echo {action}-$(cat /tmp/nonce)"),
-                &format!("{action}-{nonce}"),
-            );
-        }
-        drop(console);
-        lab.cli(&["vm", "stop", uid, "--grace", "10s"]);
-    } else {
-        let transition = |action: &str, phase: &str, incarnation: &str| {
-            let op = lab.cli(&["vm", action, uid]);
-            assert_eq!(op["kind"], action);
-            assert_eq!(op["vm"], uid);
-            assert_eq!(op["node"], original["node"]["id"]);
-            assert_eq!(op["state"], "succeeded");
-            assert!(op["error"].is_null());
-            assert!(verify(phase, incarnation), "stale status after {action}");
-        };
-        refused(&lab, &["vm", "resume", uid], "already running");
-        transition("pause", "paused", first);
-        transition("pause", "paused", first);
-        paused_refusals(&lab, uid);
-        assert!(verify("paused", first));
-        lab.down();
-        lab.wait_unloaded(&daemon);
-        assert_eq!(lab.loaded(&plist).as_ref(), Some(&runner));
-        assert_eq!(up(), daemon);
-        wait_for(|| verify("paused", first).then_some(()));
-        queued_input(&lab, uid, &nonce, || transition("resume", "running", first));
-        refused(&lab, &["vm", "resume", uid], "already running");
-        assert!(verify("running", first));
-        lab.console(uid).send(
-            &format!("{SMP} && {SAME_BOOT} && echo RESUMED-$(cat /tmp/nonce)"),
-            &format!("RESUMED-{nonce}"),
-        );
-        let restarted = node::start(&lab, uid, Some(first));
-        let second = restarted["incarnation"].as_str().unwrap();
-        lifecycle::restarted((first, &original["abi"]), (second, &restarted["abi"])).unwrap();
-        assert!(node::ready(&lab, uid, &restarted).is_none());
-        wait_for(|| verify("running", second).then_some(()));
-        lab.console(uid).send(
-            &format!(r"{SMP} && test ! -e /tmp/nonce && printf 'NEW-%s\n' BOOT"),
-            "NEW-BOOT",
-        );
-        guest_reboot(&lab, uid, &nonce);
-        assert!(verify("running", second), "guest reboot replaced the VMM");
-        transition("pause", "paused", second);
-        lab.cli(&["vm", "stop", uid, "--force"]);
-    }
+    let transition = |action: &str, phase: &str, incarnation: &str| {
+        let op = lab.cli(&["vm", action, uid]);
+        assert_eq!(op["kind"], action);
+        assert_eq!(op["vm"], uid);
+        assert_eq!(op["node"], original["node"]["id"]);
+        assert_eq!(op["state"], "succeeded");
+        assert!(op["error"].is_null());
+        assert!(verify(phase, incarnation), "stale status after {action}");
+    };
+    refused(&lab, &["vm", "resume", uid], "already running");
+    transition("pause", "paused", first);
+    transition("pause", "paused", first);
+    paused_refusals(&lab, uid);
+    assert!(verify("paused", first));
+    lab.down();
+    lab.wait_unloaded(&daemon);
+    assert_eq!(lab.loaded(&plist).as_ref(), Some(&runner));
+    assert_eq!(up(), daemon);
+    wait_for(|| verify("paused", first).then_some(()));
+    queued_input(&lab, uid, &nonce, || transition("resume", "running", first));
+    refused(&lab, &["vm", "resume", uid], "already running");
+    assert!(verify("running", first));
+    lab.console(uid).send(
+        &format!("{SMP} && {SAME_BOOT} && echo RESUMED-$(cat /tmp/nonce)"),
+        &format!("RESUMED-{nonce}"),
+    );
+    let restarted = node::start(&lab, uid, Some(first));
+    let second = restarted["incarnation"].as_str().unwrap();
+    lifecycle::restarted((first, &original["abi"]), (second, &restarted["abi"])).unwrap();
+    assert!(node::ready(&lab, uid, &restarted).is_none());
+    wait_for(|| verify("running", second).then_some(()));
+    lab.console(uid).send(
+        &format!(r"{SMP} && test ! -e /tmp/nonce && printf 'NEW-%s\n' BOOT"),
+        "NEW-BOOT",
+    );
+    guest_reboot(&lab, uid, &nonce);
+    assert!(verify("running", second), "guest reboot replaced the VMM");
+    transition("pause", "paused", second);
+    lab.cli(&["vm", "stop", uid, "--force"]);
     let stopped = lab.cli(&["vm", "show", uid]);
     assert_eq!(stopped["status"]["phase"], "stopped");
     assert_eq!(stopped["status"]["desiredPower"], "stopped");
@@ -220,35 +197,17 @@ fn exercise(backend: &str, efi: bool, legacy: bool) {
 #[test]
 #[ignore = "e2e; shows lifecycle.pause lifecycle.readopt console.serial boot.direct-kernel vm.pause vm.resume vm.restart on vz-arm64; refuses vm.pause vm.resume vm.stop vm.snapshot.create vm.backup vm.exec vm.connect on vz-arm64"]
 fn vz_direct() {
-    exercise("vz", false, false);
+    exercise("vz", false);
 }
 
 #[test]
 #[ignore = "e2e; shows lifecycle.pause lifecycle.readopt console.serial boot.uefi vm.pause vm.resume vm.restart on vz-arm64; refuses vm.pause vm.resume vm.stop vm.snapshot.create vm.backup vm.exec vm.connect on vz-arm64"]
 fn vz_efi() {
-    exercise("vz", true, false);
+    exercise("vz", true);
 }
 
 #[test]
 #[ignore = "e2e; shows lifecycle.pause lifecycle.readopt console.serial boot.uefi vm.pause vm.resume vm.restart on hvf-arm64; refuses vm.pause vm.resume vm.stop vm.snapshot.create vm.backup vm.exec vm.connect on hvf-arm64"]
 fn hvf_efi() {
-    exercise("qemu", true, false);
-}
-
-#[test]
-#[ignore = "e2e; refuses vm.pause vm.resume on vz-arm64 when old-proxy"]
-fn old_proxy_vz_direct() {
-    exercise("vz", false, true);
-}
-
-#[test]
-#[ignore = "e2e; refuses vm.pause vm.resume on vz-arm64 when old-proxy"]
-fn old_proxy_vz_efi() {
-    exercise("vz", true, true);
-}
-
-#[test]
-#[ignore = "e2e; refuses vm.pause vm.resume on hvf-arm64 when old-proxy"]
-fn old_proxy_hvf_efi() {
-    exercise("qemu", true, true);
+    exercise("qemu", true);
 }
