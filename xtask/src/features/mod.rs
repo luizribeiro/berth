@@ -62,6 +62,17 @@ struct Case {
     shows: Vec<String>,
     refuses: Vec<String>,
     condition: String,
+    /// The Cargo target that has a Rust test. Older reports do not name it.
+    #[serde(default)]
+    binary: Option<scan::Binary>,
+    /// The only architecture whose builds have the test. `target` says which one a guest has.
+    #[serde(default)]
+    needs_host_arch: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    without_features: BTreeSet<String>,
+    /// The environment variable without which a build leaves out the test.
+    #[serde(default)]
+    needs_env: Option<String>,
     /// The file and line of the claims, for errors.
     #[serde(skip)]
     place: String,
@@ -93,11 +104,17 @@ impl Case {
     }
 
     fn matches(&self, result: &Case) -> bool {
+        // The suite of an end-to-end test is its binary, also in a report that does not name one.
+        let is_named_by_suite = self.kind == "e2e" && result.binary.is_none();
         self.target == result.target
             && self.kind == result.kind
             && self.suite == result.suite
             && self.variant == result.variant
             && self.name == result.name
+            && (is_named_by_suite || self.binary == result.binary)
+            && self.needs_host_arch == result.needs_host_arch
+            && self.without_features == result.without_features
+            && self.needs_env == result.needs_env
             && self.condition == result.condition
             && self.refuses == result.refuses
             && result.shows.iter().all(|k| self.supports(k))
@@ -283,14 +300,12 @@ impl Catalogue {
         }
         let mut names = BTreeSet::new();
         for case in &self.tests.cases {
-            // Two binaries of a package can have a test of the same name, and a command runs both.
+            // A report could not tell them apart.
             ensure!(
                 names.insert((
-                    &case.target,
-                    &case.condition,
-                    &case.kind,
-                    &case.suite,
-                    &case.variant,
+                    (&case.target, &case.condition),
+                    (&case.kind, &case.suite, &case.binary),
+                    (&case.variant, &case.needs_host_arch, &case.needs_env),
                     &case.name
                 )),
                 "{}: another test of {} is {} as well",
@@ -328,6 +343,22 @@ impl Catalogue {
                 case.name,
                 case.target
             );
+            if case.binary.is_some() {
+                let mut runnable = false;
+                for (os, arch) in run::HOSTS {
+                    if run::obstacle(case, &self.targets, os, arch)?.is_none() {
+                        runnable = true;
+                        break;
+                    }
+                }
+                ensure!(
+                    runnable,
+                    "{}: no host can run {} on {}",
+                    case.place,
+                    case.name,
+                    case.target
+                );
+            }
             for key in case.shows.iter().chain(&case.refuses) {
                 ensure!(
                     self.features.contains_key(key),
@@ -680,6 +711,88 @@ mod tests {
         assert_eq!(selection.results.len(), 2);
         assert_eq!(selection.results[0].status, "skipped");
         assert_eq!(selection.results[1].status, "passed");
+        Ok(())
+    }
+
+    #[test]
+    fn an_older_report_counts_only_if_its_suite_is_one_binary() -> Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let catalogue = Catalogue::read(&root)?;
+        for (kind, counts) in [
+            ("test", false),
+            ("package", false),
+            ("proxy", false),
+            ("e2e", true),
+            ("scenario", true),
+            ("nix", true),
+        ] {
+            let mut cases = catalogue.tests.cases.iter();
+            let case = cases.find(|case| case.kind == kind).context(kind)?;
+            let mut row = serde_json::to_value(run::Outcome {
+                case: case.clone(),
+                status: "failed".into(),
+                reason: None,
+                duration_ms: 1,
+                mode: run::mode(case, &catalogue.targets)?.into(),
+                revision: "test".into(),
+                prebuilt: false,
+                host_os: "linux".into(),
+                host_arch: "x86_64".into(),
+                started_at: 1,
+            })?;
+            let fields = row["case"].as_object_mut().context("no case")?;
+            for field in ["binary", "needs_host_arch", "needs_env"] {
+                fields.remove(field).context(field)?;
+            }
+            let file = tempfile::NamedTempFile::new()?;
+            serde_json::to_writer(&file, &json!({ "results": [row] }))?;
+            let mut selection = catalogue.select(&Options::default())?;
+            for row in run::load(file.path())? {
+                let mut gated = case.clone();
+                gated.needs_host_arch = Some("aarch64".into());
+                assert!(!gated.matches(&row.case), "{kind}");
+                selection.observe(&catalogue, row)?;
+            }
+            assert_eq!(selection.results.len(), usize::from(counts), "{kind}");
+            assert_eq!(selection.stale.len(), usize::from(!counts), "{kind}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_claim_needs_a_host_that_can_run_it() -> Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut catalogue = Catalogue::read(&root)?;
+        let mut cases = catalogue.tests.cases.iter();
+        let is_plain = |case: &&Case| case.kind == "test" && case.needs_host_arch.is_none();
+        let plain = cases.find(is_plain).context("no plain test")?.clone();
+        let mut check = |claims: &[(&str, &str, &str)]| {
+            catalogue.tests.cases.retain(|case| case.place != "a.rs:1");
+            catalogue
+                .tests
+                .cases
+                .extend(claims.iter().map(|(kind, target, arch)| Case {
+                    kind: (*kind).into(),
+                    target: (*target).into(),
+                    needs_host_arch: Some((*arch).into()),
+                    place: "a.rs:1".into(),
+                    ..plain.clone()
+                }));
+            catalogue.validate().map_err(|error| error.to_string())
+        };
+        // The two are different tests, although their names are the same.
+        let both = [("test", "any", "aarch64"), ("test", "any", "x86_64")];
+        assert_eq!(check(&both), Ok(()));
+        assert_eq!(check(&[("macos-test", "any", "aarch64")]), Ok(()));
+        for impossible in [
+            ("macos-test", "any", "x86_64"),
+            ("linux-test", "kvm-arm64", "x86_64"),
+        ] {
+            let error = check(&[impossible]).unwrap_err();
+            assert!(error.contains("a.rs:1: no host can run"), "{error}");
+        }
+        let twice = [("test", "any", "aarch64"); 2];
+        assert!(check(&twice).unwrap_err().contains("another test of"));
         Ok(())
     }
 

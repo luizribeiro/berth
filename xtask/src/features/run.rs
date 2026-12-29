@@ -11,7 +11,7 @@ use anyhow::{Context, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Case, Target};
+use super::{Case, Target, scan::Binary};
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Outcome {
@@ -41,21 +41,25 @@ pub(super) fn load(path: &Path) -> anyhow::Result<Vec<Outcome>> {
 enum Suite<'a> {
     Conformance(&'a str, &'a str),
     E2e(&'a str, &'a str),
-    Package(&'a str, &'a str),
+    Package(&'a Binary, &'a str),
     /// Tests that `just test` runs as well.
-    Quick(&'a str, &'a str),
+    Quick(&'a Binary, &'a str),
     Nix(&'a str),
 }
 
 impl<'a> Suite<'a> {
     fn of(case: &'a Case) -> Self {
+        let binary = || match &case.binary {
+            Some(binary) => binary,
+            None => unreachable!("the scan names the binary of {}", case.name),
+        };
         match case.kind.as_str() {
             "scenario" | "contract" | "negative" | "refusal" => {
                 Self::Conformance(&case.suite, &case.target)
             }
             "e2e" => Self::E2e(&case.suite, &case.variant),
-            "proxy" | "package" => Self::Package(&case.suite, &case.variant),
-            "test" | "linux-test" | "macos-test" => Self::Quick(&case.suite, &case.variant),
+            "proxy" | "package" => Self::Package(binary(), &case.variant),
+            "test" | "linux-test" | "macos-test" => Self::Quick(binary(), &case.variant),
             "nix" => Self::Nix(&case.suite),
             _ => unreachable!("unknown case kind {}", case.kind),
         }
@@ -97,8 +101,9 @@ impl<'a> Suite<'a> {
                 }
                 args
             }
-            Self::Package(package, variant) | Self::Quick(package, variant) => {
-                let mut args = vec!["cargo", "nextest", "run", "-p", package];
+            Self::Package(binary, variant) | Self::Quick(binary, variant) => {
+                let mut args = vec!["cargo", "nextest", "run", "-p", &binary.package];
+                args.extend(binary.args());
                 if matches!(self, Self::Package(..)) {
                     args.splice(3..3, ["--profile", "e2e"]);
                     args.extend(["--run-ignored", "only"]);
@@ -252,9 +257,12 @@ fn conformance_trials(
 }
 
 fn nextest_trials(suite: Suite<'_>, output: &[u8]) -> anyhow::Result<BTreeMap<String, Trial>> {
+    // A library and a program can have the same name here, so only the arguments tell them apart.
     let prefix = match suite {
         Suite::E2e(binary, _) => format!("roost-e2e::{binary}$"),
-        Suite::Package(package, _) | Suite::Quick(package, _) => format!("{package}::"),
+        Suite::Package(binary, _) | Suite::Quick(binary, _) => {
+            format!("{}::{}$", binary.package, binary.name)
+        }
         _ => unreachable!(),
     };
     let mut trials = BTreeMap::new();
@@ -267,13 +275,9 @@ fn nextest_trials(suite: Suite<'_>, output: &[u8]) -> anyhow::Result<BTreeMap<St
             continue;
         }
         let full_name = row["name"].as_str().context("missing test name")?;
-        ensure!(
-            full_name.starts_with(&prefix),
-            "unexpected test {full_name}"
-        );
-        let (_, name) = full_name
-            .split_once('$')
-            .context("expected nextest binary$test name")?;
+        let name = full_name
+            .strip_prefix(&prefix)
+            .with_context(|| format!("unexpected test {full_name}"))?;
         let status = match row["event"].as_str() {
             Some("ok") => "passed",
             Some("failed") => "failed",
@@ -338,8 +342,15 @@ fn endpoints<'a>(case: &Case, targets: &'a [Target]) -> anyhow::Result<Vec<&'a T
     .collect()
 }
 
+/// The systems and architectures that some case can run on.
+pub(super) const HOSTS: [(&str, &str); 3] = [
+    ("linux", "x86_64"),
+    ("linux", "aarch64"),
+    ("macos", "aarch64"),
+];
+
 /// Why a host cannot run a case.
-fn obstacle(
+pub(super) fn obstacle(
     case: &Case,
     targets: &[Target],
     os: &str,
@@ -396,6 +407,9 @@ fn obstacle(
         reasons.insert("the test needs Linux".into());
     } else if case.kind == "nix" && arch != "x86_64" {
         reasons.insert("NixOS tests need an x86_64 host".into());
+    }
+    if let Some(needed) = case.needs_host_arch.as_ref().filter(|a| *a != arch) {
+        reasons.insert(format!("only a build for {needed} hosts has the test"));
     }
     let reasons = Vec::from_iter(reasons).join(", ");
     Ok((!reasons.is_empty()).then_some(reasons))
@@ -573,7 +587,10 @@ pub(super) fn execute(
     let mut failed = false;
     for test in &selection.tests {
         let case = test.case;
-        if let Some(why) = obstacle(case, targets, OS, ARCH)? {
+        let env = case.needs_env.as_ref();
+        let env = env.filter(|key| std::env::var_os(key).is_none());
+        let env = env.map(|key| format!("only a build with {key} has the test"));
+        if let Some(why) = obstacle(case, targets, OS, ARCH)?.or(env) {
             let start = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
             let mut row = outcome(case, targets, None, &revision, start)?;
             row.status = "skipped".into();
@@ -639,7 +656,11 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::features::{Selection, Test, targets};
+    use crate::features::{
+        Selection, Test,
+        scan::{Kind, Links},
+        targets,
+    };
 
     static TARGETS: LazyLock<Vec<Target>> = LazyLock::new(|| {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -730,11 +751,16 @@ mod tests {
             kind: "test".into(),
             suite: "roost-types".into(),
             name: "tests::parses".into(),
+            binary: Some(Binary {
+                package: "roost-types".into(),
+                kind: Kind::Lib,
+                name: "roost_types".into(),
+            }),
             ..Case::default()
         };
         assert_eq!(
             command(&case),
-            "cargo nextest run -p roost-types -- --exact tests::parses"
+            "cargo nextest run -p roost-types --lib -- --exact tests::parses"
         );
         assert!(runnable(&case, "linux", "x86_64") && runnable(&case, "macos", "aarch64"));
         case.target = "kvm-arm64".into();
@@ -745,8 +771,209 @@ mod tests {
         case.kind = "package".into();
         assert_eq!(
             command(&case),
-            "cargo nextest run --profile e2e -p roost-types --run-ignored only -- --exact tests::parses"
+            "cargo nextest run --profile e2e -p roost-types --lib --run-ignored only -- --exact tests::parses"
         );
+    }
+
+    /// The claims in the package `worker` with these files.
+    fn scanned(files: &[(&str, &str)]) -> anyhow::Result<Links> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir(root.path().join("nix"))?;
+        let workspace = "[workspace]\nmembers = [\"crates/worker\"]\nresolver = \"3\"";
+        fs::write(root.path().join("Cargo.toml"), workspace)?;
+        let package = "[package]\nname = \"worker\"\nedition = \"2024\"";
+        for (name, text) in [("Cargo.toml", package), ("src/lib.rs", "")]
+            .iter()
+            .chain(files)
+        {
+            let path = root.path().join("crates/worker").join(name);
+            fs::create_dir_all(path.parent().context("no directory")?)?;
+            fs::write(path, text)?;
+        }
+        Links::read(root.path())
+    }
+
+    /// What nextest lists for Linux hosts with `arch`, where each binary has `read_journal` or not.
+    fn listed(arch: &str, binaries: &[(&str, bool)]) -> Value {
+        let suites = binaries.iter().map(|(id, has_test)| {
+            let test = json!({ "read_journal": { "kind": "test", "ignored": false } });
+            let tests = if *has_test { test } else { json!({}) };
+            ((*id).to_owned(), json!({ "testcases": tests }))
+        });
+        let platform = json!({ "triple": format!("{arch}-unknown-linux-gnu") });
+        json!({
+            "rust-build-meta": {
+                "platforms": { "host": { "platform": platform }, "targets": [] }
+            },
+            "rust-suites": serde_json::Map::from_iter(suites),
+        })
+    }
+
+    /// What a Linux host with `arch` saves for a case if `read_journal` passes in `binary`.
+    fn observed(case: &Case, arch: &str, binary: &str) -> anyhow::Result<Outcome> {
+        let event = json!({
+            "type": "test", "event": "ok", "name": format!("{binary}$read_journal"),
+            "exec_time": 0.1
+        });
+        let trials = if runnable(case, "linux", arch) {
+            nextest_trials(Suite::of(case), event.to_string().as_bytes())?
+        } else {
+            BTreeMap::new()
+        };
+        let mut row = outcome(case, trials.get(&case.name));
+        row.host_os = "linux".into();
+        row.host_arch = arch.into();
+        validate(&row, &TARGETS)?;
+        Ok(row)
+    }
+
+    const CLAIMED: &str = r#"
+        #[cfg(target_arch = "aarch64")]
+        /// shows node.limits on any
+        #[test]
+        fn read_journal() { panic!("never ran") }
+    "#;
+    const UNCLAIMED: &str = r#"
+        #[cfg(target_arch = "x86_64")]
+        #[test]
+        fn read_journal() { assert_eq!(2, 2); }
+    "#;
+
+    #[test]
+    fn a_test_for_one_architecture_gets_no_credit_from_another() -> anyhow::Result<()> {
+        let both = format!("{CLAIMED}{UNCLAIMED}");
+        let one_file = scanned(&[("tests/journal.rs", &both)])?;
+        let two_files = scanned(&[("tests/journal.rs", CLAIMED), ("tests/other.rs", UNCLAIMED)])?;
+        for (links, x86) in [
+            (&one_file, "worker::journal"),
+            (&two_files, "worker::other"),
+        ] {
+            let [case] = &links.cases[..] else {
+                bail!("expected one claim, not {:?}", links.cases);
+            };
+            assert_eq!(case.needs_host_arch.as_deref(), Some("aarch64"));
+            assert_eq!(
+                command(case),
+                "cargo nextest run -p worker --test journal -- --exact read_journal"
+            );
+            let arm = "worker::journal";
+            links.compare(&listed("aarch64", &[("worker", false), (arm, true)]))?;
+            links.compare(&listed("x86_64", &[(arm, x86 == arm), (x86, true)]))?;
+            // Another test of that name is no replacement.
+            let missing = listed("aarch64", &[(arm, false), ("worker::other", true)]);
+            assert!(links.compare(&missing).is_err());
+
+            let passed = observed(case, "aarch64", arm)?;
+            assert_eq!(passed.status, "passed");
+            assert!(case.matches(&passed.case));
+            assert_eq!(
+                obstacle(case, &TARGETS, "linux", "x86_64")?.as_deref(),
+                Some("only a build for aarch64 hosts has the test")
+            );
+            let mut unproven = observed(case, "x86_64", x86)?;
+            assert_eq!(unproven.status, "not-run");
+            unproven.status = "passed".into();
+            assert!(validate(&unproven, &TARGETS).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_guest_architecture_says_nothing_about_the_test_binary() -> anyhow::Result<()> {
+        let claim = CLAIMED.replace("on any", "on fake-x86_64");
+        let links = scanned(&[("tests/journal.rs", &claim)])?;
+        let case = &links.cases[0];
+        assert!(runnable(case, "linux", "aarch64") && !runnable(case, "linux", "x86_64"));
+        let links = scanned(&[("tests/journal.rs", &claim.replace("aarch64", "x86_64"))])?;
+        let case = &links.cases[0];
+        assert!(runnable(case, "linux", "x86_64") && !runnable(case, "linux", "aarch64"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_run_has_only_the_binary_of_the_claim() -> anyhow::Result<()> {
+        let claimed = "/// shows node.limits on any\n#[test]\nfn read_journal() {}";
+        let ignored = "#[test]\n#[ignore = \"slow; shows node.limits on any\"]\nfn starts() {}";
+        let links = scanned(&[
+            ("src/lib.rs", claimed),
+            ("src/main.rs", claimed),
+            ("tests/journal.rs", &format!("{claimed}\n{ignored}")),
+            ("tests/other.rs", &format!("{claimed}\n{ignored}")),
+        ])?;
+        let mut commands = Vec::from_iter(links.cases.iter().map(command));
+        commands.sort_unstable();
+        assert_eq!(
+            commands,
+            [
+                "cargo nextest run --profile e2e -p worker --test journal --run-ignored only -- --exact starts",
+                "cargo nextest run --profile e2e -p worker --test other --run-ignored only -- --exact starts",
+                "cargo nextest run -p worker --bin worker -- --exact read_journal",
+                "cargo nextest run -p worker --lib -- --exact read_journal",
+                "cargo nextest run -p worker --test journal -- --exact read_journal",
+                "cargo nextest run -p worker --test other -- --exact read_journal",
+            ]
+        );
+        let suites = BTreeSet::from_iter(links.cases.iter().map(Suite::of));
+        assert_eq!(suites.len(), 6);
+        let mut cases = links.cases.iter();
+        let is_journal = |case: &&Case| command(case).contains("-p worker --test journal --");
+        let journal = cases.find(is_journal).context("no claim in journal")?;
+        assert_eq!(
+            observed(journal, "x86_64", "worker::journal")?.status,
+            "passed"
+        );
+        for other in ["worker::other", "worker::worker", "worker::journals"] {
+            assert!(observed(journal, "x86_64", other).is_err());
+        }
+        for case in &links.cases {
+            assert_eq!(case.matches(&journal.clone()), case == journal);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_test_that_this_build_leaves_out_does_not_start() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let report = directory.path().join("outcomes.json");
+        let other = if ARCH == "aarch64" {
+            "x86_64"
+        } else {
+            "aarch64"
+        };
+        let binary = Binary {
+            package: "worker".into(),
+            kind: Kind::Lib,
+            name: "worker".into(),
+        };
+        let host = Case {
+            target: "any".into(),
+            kind: "test".into(),
+            name: "read_journal".into(),
+            shows: vec!["node.limits".into()],
+            binary: Some(binary),
+            needs_host_arch: Some(other.into()),
+            ..Case::default()
+        };
+        let env = Case {
+            needs_host_arch: None,
+            needs_env: Some("ROOST_NOBODY_SETS_THIS".into()),
+            ..host.clone()
+        };
+        let selection = Selection {
+            tests: vec![Test::new(&host, &TARGETS)?, Test::new(&env, &TARGETS)?],
+            ..Default::default()
+        };
+        let (_, failed) = execute(directory.path(), &TARGETS, &selection, &report)?;
+        assert!(failed);
+        let rows = load(&report)?;
+        for (row, needed) in rows.iter().zip([other, "ROOST_NOBODY_SETS_THIS"]) {
+            assert_eq!(row.status, "skipped");
+            let reason = row.reason.as_deref().unwrap_or_default();
+            assert!(reason.contains(needed), "{reason}");
+        }
+        assert!(host.matches(&rows[0].case) && env.matches(&rows[1].case));
+        assert!(!host.matches(&rows[1].case) && !env.matches(&rows[0].case));
+        Ok(())
     }
 
     #[test]

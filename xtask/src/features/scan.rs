@@ -11,10 +11,59 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, ensure};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::Case;
+
+/// A Cargo target. Each has a test binary of its own.
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq, Ord, PartialOrd)]
+pub(super) struct Binary {
+    pub package: String,
+    pub kind: Kind,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq, Ord, PartialOrd)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum Kind {
+    /// Also a procedural macro.
+    Lib,
+    Bin,
+    Test,
+    Example,
+    Bench,
+}
+
+impl Binary {
+    /// What nextest calls it.
+    pub(super) fn id(&self) -> String {
+        let Self {
+            package,
+            kind,
+            name,
+        } = self;
+        match kind {
+            Kind::Lib => package.clone(),
+            Kind::Bin => format!("{package}::bin/{name}"),
+            Kind::Test => format!("{package}::{name}"),
+            Kind::Example => format!("{package}::example/{name}"),
+            Kind::Bench => format!("{package}::bench/{name}"),
+        }
+    }
+
+    /// What selects it in its package.
+    pub(super) fn args(&self) -> Vec<&str> {
+        let flag = match self.kind {
+            Kind::Lib => return vec!["--lib"],
+            Kind::Bin => "--bin",
+            Kind::Test => "--test",
+            Kind::Example => "--example",
+            Kind::Bench => "--bench",
+        };
+        vec![flag, &self.name]
+    }
+}
 
 /// Where a behavior has its name.
 #[derive(Clone, Debug, Serialize)]
@@ -22,9 +71,9 @@ pub(super) struct Anchor {
     /// The file and line, for errors.
     #[serde(skip)]
     pub place: String,
-    file: PathBuf,
+    pub(super) file: PathBuf,
     /// Nothing for a whole Nix file.
-    item: Option<String>,
+    pub(super) item: Option<String>,
     /// The first sentence about it.
     #[serde(skip)]
     pub description: Option<String>,
@@ -35,8 +84,8 @@ pub(super) struct Links {
     pub cases: Vec<Case>,
     /// Ignored tests and NixOS tests that do not say what they show.
     pub unmapped: Vec<String>,
-    /// All ignored tests, also those that only another test starts.
-    ignored: BTreeSet<String>,
+    /// The binary and the name of all ignored tests, also of those that only another test starts.
+    ignored: BTreeSet<(String, String)>,
     pub keys: Vec<(String, Anchor)>,
     /// What Cargo compiles.
     files: BTreeSet<PathBuf>,
@@ -56,36 +105,58 @@ impl Links {
     pub(super) fn compare(&self, compiled: &Value) -> Result<()> {
         let mut names = BTreeSet::new();
         let binaries = compiled["rust-suites"].as_object();
-        for binary in binaries.context("not a list of tests")?.values() {
+        for (id, binary) in binaries.context("not a list of tests")? {
             for (name, test) in binary["testcases"].as_object().into_iter().flatten() {
-                let suites = ["package-name", "binary-name"].map(|suite| binary[suite].as_str());
                 let is_slow = test["ignored"] == true;
-                let is_known = |suite: &str| self.ignored.contains(&format!("{suite}::{name}"));
                 ensure!(
-                    !is_slow || suites.into_iter().flatten().any(is_known),
+                    !is_slow || self.ignored.contains(&(id.clone(), name.clone())),
                     "the scan does not see the ignored test {name} of {}",
-                    suites[1].unwrap_or_default()
+                    binary["binary-name"].as_str().unwrap_or(id)
                 );
-                names.extend(suites.map(|suite| (suite, name, is_slow)));
+                names.insert((id.clone(), name, is_slow));
             }
         }
+        let arch = compiled_arch(compiled);
         for case in self.cases.iter().filter(|case| !case.is_macos) {
             let is_slow = match case.kind.as_str() {
                 "e2e" | "package" => true,
                 "test" | "linux-test" => false,
                 _ => continue,
             };
+            // Workspace feature unification can hide a test that a package-only build includes.
+            if !case.variant.is_empty() || !case.without_features.is_empty() {
+                continue;
+            }
+            let Case { place, name, .. } = case;
+            if let Some(needed) = &case.needs_host_arch {
+                let arch = arch.with_context(|| {
+                    format!("{place}: {name} needs {needed}, but the list does not name a platform")
+                })?;
+                if arch != needed {
+                    continue;
+                }
+            }
+            let id = case.binary.as_ref().map(Binary::id).unwrap_or_default();
             ensure!(
-                !case.variant.is_empty()
-                    || names.contains(&(Some(&case.suite), &case.name, is_slow)),
-                "{}: {} has no test {}",
-                case.place,
-                case.suite,
-                case.name
+                names.contains(&(id.clone(), name, is_slow)),
+                "{place}: {id} has no test {name}"
             );
         }
         Ok(())
     }
+}
+
+/// The architecture that a list of tests is for.
+fn compiled_arch(compiled: &Value) -> Option<&str> {
+    let build = &compiled["rust-build-meta"];
+    // Only a cross build has a target that is not the host.
+    let platforms = [
+        &build["platforms"]["targets"][0]["platform"],
+        &build["target-platforms"][0],
+        &build["platforms"]["host"]["platform"],
+    ];
+    let triple = platforms.iter().find_map(|p| p["triple"].as_str())?;
+    triple.split('-').next()
 }
 
 fn claims(base: &Case, text: &str) -> Result<Vec<Case>> {
@@ -220,6 +291,8 @@ fn files(root: &Path, dir: impl AsRef<Path>, kind: &str) -> Result<BTreeSet<Path
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -259,13 +332,19 @@ mod tests {
             }
         }}"#;
         let compiled = serde_json::from_str(list)?;
-        let ignored = BTreeSet::from(["disk::moves::back".to_owned()]);
+        let ignored = BTreeSet::from([("roost-e2e::disk".to_owned(), "moves::back".to_owned())]);
         let has = |kind: &str, suite: &str, name: &str, variant: &str| {
+            let binary = if kind == "e2e" {
+                binary("roost-e2e", Kind::Test, suite)
+            } else {
+                binary(suite, Kind::Lib, suite)
+            };
             let case = Case {
                 kind: kind.into(),
                 suite: suite.into(),
                 name: name.into(),
                 variant: variant.into(),
+                binary: Some(binary),
                 is_macos: suite == "macos",
                 ..Case::default()
             };
@@ -287,6 +366,108 @@ mod tests {
         let unseen = Links::default().compare(&compiled).unwrap_err().to_string();
         let expected = "the scan does not see the ignored test moves::back of disk";
         assert_eq!(unseen, expected);
+        // The library of a package that has the name of the suite.
+        let elsewhere = Links {
+            ignored: [("disk".to_owned(), "moves::back".to_owned())].into(),
+            ..Links::default()
+        };
+        assert!(elsewhere.compare(&compiled).is_err());
         Ok(())
+    }
+
+    fn binary(package: &str, kind: Kind, name: &str) -> Binary {
+        Binary {
+            package: package.into(),
+            kind,
+            name: name.into(),
+        }
+    }
+
+    #[test]
+    fn a_test_must_be_in_its_own_binary() {
+        let kinds = [
+            (Kind::Lib, "worker"),
+            (Kind::Bin, "worker::bin/reads"),
+            (Kind::Test, "worker::reads"),
+            (Kind::Example, "worker::example/reads"),
+            (Kind::Bench, "worker::bench/reads"),
+        ];
+        for (kind, id) in kinds {
+            let case = Case {
+                kind: "test".into(),
+                name: "parses".into(),
+                place: "a.rs:1".into(),
+                binary: Some(binary("worker", kind, "reads")),
+                ..Case::default()
+            };
+            let links = Links {
+                cases: vec![case],
+                ..Links::default()
+            };
+            for (_, other) in kinds {
+                let suite = json!({ "testcases": { "parses": { "ignored": false } } });
+                let found = links.compare(&json!({ "rust-suites": { other: suite } }));
+                let found = found.map_err(|error| error.to_string());
+                let missing = format!("a.rs:1: {id} has no test parses");
+                assert_eq!(found, if id == other { Ok(()) } else { Err(missing) });
+            }
+        }
+    }
+
+    #[test]
+    fn a_workspace_build_can_enable_features_the_test_excludes() {
+        let case = Case {
+            kind: "test".into(),
+            name: "stock".into(),
+            binary: Some(binary("worker", Kind::Lib, "worker")),
+            without_features: ["images".into()].into(),
+            ..Case::default()
+        };
+        let mut links = Links {
+            cases: vec![case.clone()],
+            ..Links::default()
+        };
+        let workspace = json!({ "rust-suites": {} });
+        assert!(links.compare(&workspace).is_ok());
+        links.cases[0].without_features.clear();
+        assert!(links.compare(&workspace).is_err());
+        assert!(!links.cases[0].matches(&case));
+    }
+
+    #[test]
+    fn a_list_needs_only_the_tests_of_its_architecture() {
+        let case = Case {
+            kind: "test".into(),
+            name: "parses".into(),
+            place: "a.rs:1".into(),
+            binary: Some(binary("worker", Kind::Lib, "worker")),
+            needs_host_arch: Some("aarch64".into()),
+            ..Case::default()
+        };
+        let links = Links {
+            cases: vec![case],
+            ..Links::default()
+        };
+        let compare = |build: Value| {
+            let list = json!({ "rust-build-meta": build, "rust-suites": {} });
+            links.compare(&list).map_err(|error| error.to_string())
+        };
+        let platform =
+            |arch: &str| json!({ "platform": { "triple": format!("{arch}-unknown-linux-gnu") } });
+        let missing = Err("a.rs:1: worker has no test parses".to_owned());
+        let native = |arch| json!({ "platforms": { "host": platform(arch), "targets": [] } });
+        assert_eq!(compare(native("x86_64")), Ok(()));
+        assert_eq!(compare(native("aarch64")), missing);
+        let cross = |host, target| {
+            let targets = [platform(target)];
+            json!({ "platforms": { "host": platform(host), "targets": targets } })
+        };
+        assert_eq!(compare(cross("aarch64", "x86_64")), Ok(()));
+        assert_eq!(compare(cross("x86_64", "aarch64")), missing);
+        let older = json!({ "target-platforms": [{ "triple": "aarch64-unknown-linux-gnu" }] });
+        assert_eq!(compare(older), missing);
+        let unknown =
+            "a.rs:1: parses needs aarch64, but the list does not name a platform".to_owned();
+        assert_eq!(compare(Value::Null), Err(unknown));
     }
 }

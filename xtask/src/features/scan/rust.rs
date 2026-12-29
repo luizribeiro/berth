@@ -3,7 +3,7 @@ use std::{
     fs,
     num::NonZero,
     path::Path,
-    sync::{Mutex, OnceLock, PoisonError},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
     thread,
 };
 
@@ -15,7 +15,7 @@ use syn::{
 };
 
 use super::{
-    Anchor, Links, STRAY, claims, files, is_claim, is_key,
+    Anchor, Binary, Kind, Links, STRAY, claims, files, is_claim, is_key,
     module::{Module, value},
     resembles_link, strays,
 };
@@ -209,7 +209,7 @@ impl Scan<'_> {
             return Ok(());
         };
         let syn::File { attrs, items, .. } = syn::parse2(tokens)?;
-        file.gate(&attrs)?;
+        file.gate(&attrs);
         self.module(&file, &items, &mut marks)?;
         // Other documentation can have a line that begins with one of the words.
         marks.retain(|_, (word, text)| word != "doc" || resembles_link(text));
@@ -227,7 +227,7 @@ impl Scan<'_> {
                 self.part(module, &name, attributes, marks)?;
             }
             if let Item::Mod(item) = item {
-                for module in module.module(item)? {
+                for module in module.module(item) {
                     match &item.content {
                         Some((_, items)) => self.module(&module, items, marks)?,
                         None => self.files.push(module),
@@ -282,13 +282,15 @@ impl Scan<'_> {
                 place.get_or_insert(at);
             }
         }
-        let suite = module.e2e.as_ref().unwrap_or(&module.package);
-        let test = format!("{suite}::{}{name}", module.name);
         if is_slow {
-            self.links.ignored.insert(test.clone());
+            let binary = module.binary.as_ref().map(Binary::id);
+            let test = (binary.unwrap_or_default(), format!("{}{name}", module.name));
+            self.links.ignored.insert(test);
         }
         if clauses.is_empty() {
             if is_slow && !is_helper {
+                let suite = module.e2e.as_ref().unwrap_or(&module.package);
+                let test = format!("{suite}::{}{name}", module.name);
                 self.links.unmapped.push(test);
             }
             return Ok(());
@@ -356,6 +358,27 @@ fn scan(root: &Path, targets: Vec<Module>) -> Result<Links> {
     Ok(links)
 }
 
+/// Whether a target runs without the `#[test]` functions in it. The metadata do not say.
+fn has_own_harness(manifest: &toml::Table, kind: Kind, name: &str) -> bool {
+    let key = match kind {
+        Kind::Lib => "lib",
+        Kind::Bin => "bin",
+        Kind::Test => "test",
+        Kind::Example => "example",
+        Kind::Bench => "bench",
+    };
+    let targets = manifest.get(key).map(|targets| match targets {
+        toml::Value::Array(targets) => &targets[..],
+        target => std::slice::from_ref(target),
+    });
+    let mut targets = targets.into_iter().flatten();
+    targets.any(|target| {
+        let is_named = |own: &toml::Value| own.as_str() == Some(name);
+        let is_it = kind == Kind::Lib || target.get("name").is_some_and(is_named);
+        is_it && target.get("harness").and_then(toml::Value::as_bool) == Some(false)
+    })
+}
+
 pub(super) fn read(root: &Path) -> Result<Links> {
     let metadata = MetadataCommand::new()
         .manifest_path(root.join("Cargo.toml"))
@@ -363,15 +386,54 @@ pub(super) fn read(root: &Path) -> Result<Links> {
         .exec()?;
     let mut targets = Vec::new();
     for package in &metadata.packages {
-        for target in &package.targets {
-            if target.kind.contains(&TargetKind::CustomBuild) {
-                continue;
+        let name = package.name.to_string();
+        // Each nextest invocation selects one package. Unrelated workspace members can request
+        // extra features that this build does not have.
+        let mut features = package.features.clone();
+        // Strong forwarding enables an optional dependency's implicit feature. Weak forwarding
+        // (`dep?/feature`) and a required dependency with the same name as a feature do not.
+        let optional = package.dependencies.iter().filter(|dep| dep.optional);
+        let optional: BTreeSet<_> = optional
+            .map(|dep| dep.rename.as_deref().unwrap_or(&dep.name))
+            .collect();
+        for next in features.values_mut().flatten() {
+            if let Some((dependency, _)) = next.split_once('/')
+                && optional.contains(dependency)
+                && package.features.contains_key(dependency)
+            {
+                next.truncate(dependency.len());
             }
-            let suite = package.name == "roost-e2e" && target.kind.contains(&TargetKind::Test);
+        }
+        let turns_on = Arc::new(features);
+        let manifest: toml::Table = fs::read_to_string(&package.manifest_path)?.parse()?;
+        for target in &package.targets {
+            let kind = match target.kind.first() {
+                Some(TargetKind::CustomBuild) => continue,
+                Some(TargetKind::Bin) => Kind::Bin,
+                Some(TargetKind::Test) => Kind::Test,
+                Some(TargetKind::Example) => Kind::Example,
+                Some(TargetKind::Bench) => Kind::Bench,
+                _ => Kind::Lib,
+            };
+            let suite = name == "roost-e2e" && kind == Kind::Test;
+            let binary = Binary {
+                package: name.clone(),
+                kind,
+                name: target.name.clone(),
+            };
+            // A feature of a dependency can turn on more, which `Module::features` cannot say.
+            let foreign = target.required_features.iter().filter(|f| f.contains('/'));
+            let mut unclear = BTreeSet::from_iter(foreign.cloned());
+            if has_own_harness(&manifest, kind, &target.name) {
+                unclear.insert("the harness of Rust".into());
+            }
             let module = Module {
-                package: package.name.to_string(),
+                package: name.clone(),
+                binary: Some(binary),
                 e2e: suite.then(|| target.name.clone()),
                 features: target.required_features.iter().cloned().collect(),
+                turns_on: turns_on.clone(),
+                unclear,
                 ..Module::default()
             };
             targets.push(module.file(target.src_path.clone().into(), true));
@@ -482,6 +544,7 @@ mod tests {
             ]
         );
         let quick = &tests.cases[5];
+        assert!(quick.without_features.contains("images"));
         assert_eq!(quick.shows, ["image.inspect"]);
         assert_eq!(quick.refuses, ["image.expand"]);
         Ok(())
@@ -788,5 +851,284 @@ mod tests {
         };
         assert!(suite("macos", "macos") && suite("disk", "linux"));
         assert!(!suite("disk", "macos") && !suite("macos", "linux"));
+    }
+
+    #[test]
+    fn a_claim_has_the_conditions_of_its_build() -> Result<()> {
+        for (condition, variant, arch) in [
+            ("unix", "", None),
+            ("any(test, feature = \"late\")", "", None),
+            ("any(windows, feature = \"late\")", "late", None),
+            ("not(any(feature = \"late\", windows))", "", None),
+            ("target_arch = \"aarch64\"", "", Some("aarch64")),
+            (
+                "all(unix, not(not(target_arch = \"x86_64\")))",
+                "",
+                Some("x86_64"),
+            ),
+        ] {
+            let test = "/// shows vm.start on any\n#[test]\nfn starts() {}";
+            for text in [
+                format!("#![cfg({condition})]\n{test}"),
+                format!("#[cfg({condition})]\nmod tests {{\n{test}\n}}"),
+                format!("#[cfg({condition})]\n{test}"),
+            ] {
+                let found = links(&[("src/lib.rs", &text)])?;
+                let case = found.cases.first().context(text)?;
+                assert_eq!(case.kind, "test");
+                assert_eq!(case.variant, variant, "{condition}");
+                assert_eq!(case.needs_host_arch.as_deref(), arch, "{condition}");
+            }
+        }
+        let guest =
+            "#[cfg(roost_image_worker_guest)]\n/// shows vm.start on any\n#[test]\nfn a() {}";
+        let case = links(&[("src/lib.rs", guest)])?.cases.remove(0);
+        assert_eq!(case.variant, "wasmi-image-worker");
+        assert_eq!(case.needs_env.as_deref(), Some("ROOST_IMAGE_WORKER_GUEST"));
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_claim_needs_conditions_that_the_runner_can_meet() {
+        for (gate, reason) in [
+            ("cfg(debug_assertions)", "cannot ensure debug_assertions"),
+            (
+                "cfg(any(feature = \"a\", feature = \"b\"))",
+                "cannot ensure any(",
+            ),
+            ("cfg(not(all(unix, miri)))", "cannot ensure not(miri)"),
+            (
+                "cfg(not(roost_image_worker_guest))",
+                "cannot ensure not(roost_image_worker_guest)",
+            ),
+            (
+                "cfg(not(target_arch = \"x86_64\"))",
+                "cannot ensure not(target_arch = \"x86_64\")",
+            ),
+            ("cfg(windows)", "cannot ensure windows"),
+            ("cfg(all(unix, not(test)))", "cannot ensure all("),
+            ("cfg_attr(miri, cfg(unix))", "cannot ensure cfg_attr("),
+            ("cfg(target_arch = \"wasm32\")", "no host of the runner"),
+            (
+                "cfg(all(target_arch = \"aarch64\", target_arch = \"x86_64\"))",
+                "no host of the runner",
+            ),
+            (
+                "cfg(all(target_os = \"linux\", target_os = \"macos\"))",
+                "cannot tell which systems",
+            ),
+            (
+                "cfg(all(feature = \"a\", not(feature = \"a\")))",
+                "cannot be without the feature a",
+            ),
+        ] {
+            let claim = "/// shows vm.start on any\n";
+            let test = "#[test]\nfn starts() {}";
+            for (before, after) in [
+                (format!("#![{gate}]\n"), ""),
+                (format!("#[{gate}]\nmod tests {{\n"), "\n}"),
+                (format!("#[{gate}]\n"), ""),
+            ] {
+                let found = error(&[("src/lib.rs", &format!("{before}{claim}{test}{after}"))]);
+                let line = before.lines().count() + 1;
+                assert!(found.contains(&format!("lib.rs:{line}: ")), "{found}");
+                assert!(found.contains(reason), "{gate}: {found}");
+                let unclaimed = format!("{before}{test}{after}");
+                assert_eq!(error(&[("src/lib.rs", &unclaimed)]), "");
+            }
+        }
+    }
+
+    #[test]
+    fn each_file_of_a_module_has_its_own_conditions() -> Result<()> {
+        let claimed = "/// shows vm.start on any\n#[test]\nfn starts() {}";
+        let host = |condition: &str| {
+            links(&[
+                (
+                    "src/lib.rs",
+                    &format!("#[cfg_attr({condition}, path = \"other.rs\")]\nmod host;"),
+                ),
+                ("src/other.rs", claimed),
+                ("src/host.rs", claimed),
+            ])
+        };
+        let mut found = host("target_arch = \"aarch64\"")?.cases;
+        found.sort();
+        let archs = Vec::from_iter(found.iter().map(|c| c.needs_host_arch.as_deref()));
+        assert_eq!(archs, [Some("aarch64"), Some("x86_64")]);
+        let mut found = host("target_os = \"macos\"")?.cases;
+        found.sort();
+        let kinds = Vec::from_iter(found.iter().map(|c| c.kind.as_str()));
+        assert_eq!(kinds, ["linux-test", "macos-test"]);
+        let found = host("feature = \"late\"")?.cases;
+        assert_eq!(found.len(), 2);
+        assert!(host("miri").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_first_path_of_a_module_counts() -> Result<()> {
+        let claimed = "/// shows vm.start on any\n#[test]\nfn starts() {}";
+        let host = |paths: &str| {
+            links(&[
+                ("src/lib.rs", &format!("{paths}\nmod host;")),
+                ("src/arm.rs", "#[test]\nfn starts() {}"),
+                ("src/generic.rs", claimed),
+            ])
+        };
+        let arm = "#[cfg_attr(target_arch = \"aarch64\", path = \"arm.rs\")]";
+        for generic in [
+            "#[path = \"generic.rs\"]",
+            "#[cfg_attr(target_os = \"macos\", path = \"generic.rs\")]",
+        ] {
+            let found = host(&format!("{arm}\n{generic}"))?.cases;
+            assert_eq!(found[0].needs_host_arch.as_deref(), Some("x86_64"));
+        }
+        let never = host(&format!(
+            "#[path = \"arm.rs\"]\n{arm}\n#[path = \"generic.rs\"]"
+        ));
+        let never = never.map_or_else(|error| error.to_string(), |_| String::new());
+        assert!(never.contains("generic.rs has links"), "{never}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_condition_can_have_a_raw_name() -> Result<()> {
+        let test = "/// shows vm.start on any\n#[test]\nfn starts() {}";
+        for gate in [
+            "#[r#cfg(target_arch = \"aarch64\")]",
+            "#[cfg(r#target_arch = \"aarch64\")]",
+        ] {
+            let found = links(&[("src/lib.rs", &format!("{gate}\n{test}"))])?;
+            let arch = found.cases[0].needs_host_arch.as_deref();
+            assert_eq!(arch, Some("aarch64"), "{gate}");
+        }
+        let hidden = format!("#[cfg_attr(miri, r#cfg(unix))]\n{test}");
+        assert!(error(&[("src/lib.rs", &hidden)]).contains("cannot ensure"));
+        Ok(())
+    }
+
+    fn without_late(worker: &str, helper: &str) -> Result<Links> {
+        let root = tempfile::tempdir()?;
+        let package = |name: &str| format!("[package]\nname = \"{name}\"\nedition = \"2024\"\n");
+        let test = |gate: &str| format!("#[cfg({gate})]\n#[test]\nfn starts() {{}}\n");
+        let claimed = format!(
+            "/// shows vm.start on any\n{}{}",
+            test("not(feature = \"late\")"),
+            test("feature = \"late\"")
+        );
+        for (path, text) in [
+            (
+                "Cargo.toml",
+                "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"3\"",
+            ),
+            (
+                "crates/worker/Cargo.toml",
+                &format!("{}{worker}", package("worker")),
+            ),
+            ("crates/worker/src/lib.rs", &claimed),
+            (
+                "crates/helper/Cargo.toml",
+                &format!("{}{helper}", package("helper")),
+            ),
+            ("crates/helper/src/lib.rs", ""),
+        ] {
+            let path = root.path().join(path);
+            fs::create_dir_all(path.parent().context("no directory")?)?;
+            fs::write(path, text)?;
+        }
+        read(root.path())
+    }
+
+    #[test]
+    fn a_claim_needs_a_target_that_the_runner_can_build_as_it_is() -> Result<()> {
+        let target = "[[test]]\nname = \"slow\"\npath = \"src/lib.rs\"\n";
+        for (more, reason) in [
+            ("harness = false", "cannot ensure the harness of Rust"),
+            (
+                "required-features = [\"late/more\"]\n[dependencies]\nlate = { path = \"../helper\", package = \"helper\", optional = true }",
+                "cannot ensure late/more",
+            ),
+        ] {
+            let found = without_late(&format!("{target}{more}"), "[features]\nmore = []");
+            let found = found.map_or_else(|error| format!("{error:#}"), |_| String::new());
+            assert!(found.contains(reason), "{found}");
+        }
+        assert_eq!(without_late(target, "")?.cases.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_claim_cannot_be_below_an_inline_module_with_a_path() {
+        let test = "#[test]\nfn starts() {}";
+        let claimed = format!("/// shows vm.start on any\n{test}");
+        for path in [
+            "#[path = \"arm\"]",
+            "#[cfg_attr(target_arch = \"aarch64\", path = \"arm\")]",
+        ] {
+            let host = format!("{path}\nmod host {{ mod cases; }}");
+            let scan = |usual| {
+                error(&[
+                    ("src/lib.rs", &host),
+                    ("src/arm/cases.rs", test),
+                    ("src/host/cases.rs", usual),
+                ])
+            };
+            let found = scan(&claimed);
+            assert!(found.contains("the runner cannot ensure"), "{found}");
+            assert_eq!(scan(test), "");
+        }
+    }
+
+    #[test]
+    fn forwarding_a_feature_can_enable_an_optional_dependency() -> Result<()> {
+        let scan = |forward: &str, optional: bool| {
+            let local = if optional { "" } else { "late = []" };
+            let worker = format!(
+                r#"[dependencies]
+                late = {{ path = "../helper", package = "helper", optional = {optional} }}
+                [features]
+                {local}
+                default = ["{forward}"]
+                "#
+            );
+            without_late(&worker, "[features]\nmore = []")
+        };
+        let found =
+            scan("late/more", true).map_or_else(|error| format!("{error:#}"), |_| String::new());
+        assert!(
+            found.contains("cannot be without the feature late"),
+            "{found}"
+        );
+        assert_eq!(scan("late?/more", true)?.cases.len(), 1);
+        assert_eq!(scan("late/more", false)?.cases.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_test_without_a_feature_needs_a_build_without_it() {
+        let lists = |lists: &[(&str, &str)]| {
+            let lists = lists.iter();
+            lists
+                .map(|(name, more)| ((*name).to_owned(), vec![(*more).to_owned()]))
+                .collect()
+        };
+        let module = Module {
+            features: ["late".into()].into(),
+            turns_on: Arc::new(lists(&[
+                ("default", "base"),
+                ("late", "later"),
+                ("later", "latest"),
+                ("other", "dep:other"),
+            ])),
+            ..Module::default()
+        };
+        let case = |without: &str| {
+            let mut module = module.clone();
+            module.without.insert(without.into());
+            module.case("starts", &[], false).is_ok()
+        };
+        assert!(case("other") && case("unknown"));
+        assert!(!case("base") && !case("late") && !case("latest"));
     }
 }
