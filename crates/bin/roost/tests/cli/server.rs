@@ -111,6 +111,13 @@ impl Node {
         });
     }
 
+    /// Answers as another instance of the user too.
+    pub fn listen(&self, instance: &str, script: impl Fn(&Seen) -> Answer + Send + Sync + 'static) {
+        let socket = self.path("run/roost").join(instance).join("api.sock");
+        std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+        self.serve(UnixTransport::bind(&socket, 0o600).unwrap(), script);
+    }
+
     /// The directory of the test, which is also the home directory of the program.
     pub fn dir(&self) -> &Path {
         self.dir.path()

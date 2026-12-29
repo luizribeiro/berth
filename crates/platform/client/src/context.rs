@@ -17,8 +17,9 @@ use tempfile::NamedTempFile;
 use zeroize::Zeroizing;
 
 use crate::{
-    ClientError, RequestSigner,
+    ClientError, Destination, RequestSigner,
     route::{extend, rolled_back},
+    select::{check_system, system_is_supported},
 };
 
 /// Larger than any context or key, and small enough to read at once.
@@ -216,7 +217,7 @@ impl ContextStore {
         let path = self.file(name);
         let file = match File::open(&path) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(ClientError::Context(format!("there is no context {name}")));
+                return Err(self.missing(name));
             }
             file => file?,
         };
@@ -232,6 +233,19 @@ impl ContextStore {
             )));
         }
         Ok(stored)
+    }
+
+    fn missing(&self, name: &Name) -> ClientError {
+        let is_selected = matches!(
+            self.current(),
+            Ok(Some(Destination::Fleet(current))) if current == *name
+        );
+        let hint = if is_selected {
+            ", which is the selected one; see `roost context list`, then `roost context use NAME`"
+        } else {
+            ""
+        };
+        ClientError::Context(format!("there is no context {name}{hint}"))
     }
 
     pub fn put(&self, context: &Context) -> Result<(), ClientError> {
@@ -292,31 +306,61 @@ impl ContextStore {
         Ok(written.elapsed().unwrap_or_default())
     }
 
-    /// Also forgets that it was the current one. The key stays.
+    /// The key stays, and so does the selection: what relied on it must not go elsewhere.
     pub fn delete(&self, name: &Name) -> Result<(), ClientError> {
         self.get(name)?;
-        if self.current()?.as_ref() == Some(name) {
-            fs::remove_file(self.current_file())?;
+        // Whoever typed this name meant the fleet, so it must not come to mean this machine.
+        if matches!(name.as_str(), "local" | "system") {
+            replace(&self.retired_file(name), b"")?;
         }
         Ok(fs::remove_file(self.file(name))?)
     }
 
-    pub fn current(&self) -> Result<Option<Name>, ClientError> {
-        match fs::read_to_string(self.current_file()) {
-            Ok(name) => name.trim().parse().map(Some).map_err(|error| {
-                ClientError::Context(format!("{}: {error}", self.current_file().display()))
-            }),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.into()),
+    /// What a name means that was asked for. The bare names `local` and `system` are this machine,
+    /// unless a saved fleet has or had them.
+    pub fn resolve(&self, asked: Destination) -> Result<Destination, ClientError> {
+        let Destination::Fleet(name) = &asked else {
+            return Ok(asked);
+        };
+        let here = match name.as_str() {
+            "local" => Destination::Local,
+            "system" if system_is_supported() => Destination::System,
+            _ => return Ok(asked),
+        };
+        if self.file(name).try_exists()? {
+            Ok(asked)
+        } else if self.retired_file(name).try_exists()? {
+            Err(ClientError::Context(format!(
+                "there is no context {name} any more; {here} is the one on this machine"
+            )))
+        } else {
+            Ok(here)
         }
     }
 
-    pub fn set_current(&self, name: &Name) -> Result<(), ClientError> {
-        self.get(name)?;
-        Ok(replace(
-            &self.current_file(),
-            format!("{name}\n").as_bytes(),
-        )?)
+    /// The saved selection. A bare name in it is always a fleet.
+    pub fn current(&self) -> Result<Option<Destination>, ClientError> {
+        let invalid = |error: &dyn std::fmt::Display| {
+            ClientError::Context(format!("{}: {error}", self.current_file().display()))
+        };
+        match fs::read_to_string(self.current_file()) {
+            Ok(text) => (text.trim().parse())
+                .map(Some)
+                .map_err(|error| invalid(&error)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(invalid(&error)),
+        }
+    }
+
+    pub fn set_current(&self, to: &Destination) -> Result<(), ClientError> {
+        match to {
+            Destination::Fleet(name) => {
+                self.get(name)?;
+            }
+            Destination::Local => {}
+            Destination::System => check_system()?,
+        }
+        Ok(replace(&self.current_file(), format!("{to}\n").as_bytes())?)
     }
 
     fn contexts(&self) -> PathBuf {
@@ -325,6 +369,10 @@ impl ContextStore {
 
     fn file(&self, name: &Name) -> PathBuf {
         self.contexts().join(format!("{name}.toml"))
+    }
+
+    fn retired_file(&self, name: &Name) -> PathBuf {
+        self.contexts().join(format!("{name}.retired"))
     }
 
     fn current_file(&self) -> PathBuf {
@@ -417,19 +465,98 @@ mod tests {
         assert_eq!(fs::read_dir(store.contexts()).unwrap().count(), 1);
     }
 
+    fn fleet(name: &str) -> Destination {
+        Destination::Fleet(name.parse().unwrap())
+    }
+
     #[test]
-    fn the_current_context_must_exist_and_goes_away_with_it() {
+    fn the_selection_outlives_its_fleet() {
         let (_dir, store) = store();
         let name: Name = "a".parse().unwrap();
         assert_eq!(store.current().unwrap(), None);
-        assert!(store.set_current(&name).is_err());
+        assert!(store.set_current(&fleet("a")).is_err());
         store.put(&context("a", Path::new("/k"))).unwrap();
-        store.set_current(&name).unwrap();
-        assert_eq!(store.current().unwrap(), Some(name.clone()));
+        let error = store.get(&"b".parse().unwrap()).unwrap_err().to_string();
+        assert!(error.ends_with("there is no context b"), "{error}");
+        store.set_current(&fleet("a")).unwrap();
+        assert_eq!(store.current().unwrap(), Some(fleet("a")));
         store.delete(&name).unwrap();
-        assert_eq!(store.current().unwrap(), None);
-        assert!(store.get(&name).is_err());
+        assert_eq!(store.current().unwrap(), Some(fleet("a")));
+        let error = store.get(&name).unwrap_err().to_string();
+        for part in ["there is no context a", "context list", "context use NAME"] {
+            assert!(error.contains(part), "{error}");
+        }
         assert!(store.delete(&name).is_err());
+    }
+
+    #[test]
+    fn the_selection_is_read_as_it_was_written() {
+        let (_dir, store) = store();
+        for name in ["home", "local", "system"] {
+            store.put(&context(name, Path::new("/k"))).unwrap();
+        }
+        let mut all = vec![
+            (fleet("home"), "home\n"),
+            (fleet("local"), "local\n"),
+            (fleet("system"), "system\n"),
+            (Destination::Local, "@local\n"),
+        ];
+        if system_is_supported() {
+            all.push((Destination::System, "@system\n"));
+        } else {
+            assert!(store.set_current(&Destination::System).is_err());
+        }
+        for (destination, text) in all {
+            store.set_current(&destination).unwrap();
+            assert_eq!(fs::read_to_string(store.current_file()).unwrap(), text);
+            assert_eq!(store.current().unwrap(), Some(destination));
+        }
+    }
+
+    #[test]
+    fn a_selection_that_cannot_be_read_is_reported() {
+        let (_dir, store) = store();
+        fs::create_dir_all(store.dir()).unwrap();
+        for garbage in [&b""[..], b"@home", b"two words", &[0xff]] {
+            fs::write(store.current_file(), garbage).unwrap();
+            let error = store.current().unwrap_err().to_string();
+            assert!(error.contains("current-context"), "{error}");
+        }
+        fs::remove_file(store.current_file()).unwrap();
+        fs::create_dir(store.current_file()).unwrap();
+        let error = store.current().unwrap_err().to_string();
+        assert!(error.contains("current-context"), "{error}");
+    }
+
+    #[test]
+    fn a_bare_name_is_this_machine_only_if_no_fleet_ever_had_it() {
+        let (_dir, store) = store();
+        let resolve = |name: &str| store.resolve(fleet(name));
+        assert_eq!(resolve("home").unwrap(), fleet("home"));
+        assert_eq!(resolve("local").unwrap(), Destination::Local);
+        let system = if system_is_supported() {
+            Destination::System
+        } else {
+            fleet("system")
+        };
+        assert_eq!(resolve("system").unwrap(), system);
+
+        for name in ["local", "system"] {
+            store.put(&context(name, Path::new("/k"))).unwrap();
+            assert_eq!(resolve(name).unwrap(), fleet(name));
+            store.delete(&name.parse().unwrap()).unwrap();
+        }
+        let error = resolve("local").unwrap_err().to_string();
+        assert!(error.contains("@local"), "{error}");
+        assert_eq!(
+            store.resolve(Destination::Local).unwrap(),
+            Destination::Local
+        );
+        if system_is_supported() {
+            let error = resolve("system").unwrap_err().to_string();
+            assert!(error.contains("@system"), "{error}");
+        }
+        assert_eq!(store.names().unwrap(), []);
     }
 
     #[test]

@@ -95,6 +95,7 @@ in
 
     with subtest("a guest that starts with its host is explicitly stopped"):
         home.succeed("roost fleet init --user alice --device console")
+        home.succeed("roost context use home")
         home.succeed("roost image import guest /etc/guest.qcow2", timeout=300)
         spec = {
             "cpu": {"vcpus": 1},

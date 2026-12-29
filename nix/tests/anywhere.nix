@@ -94,6 +94,8 @@ in
 
     with subtest("the home node runs a relay for the fleet"):
         home.succeed("roost fleet init --user alice --device console")
+        assert roost(home, "context show")["kind"] == "system"
+        home.succeed("roost context use home")
         home.succeed("roost node settings home --file ${relaySettings}")
         home.wait_for_open_port(${toString relayPort})
         home.succeed("roost fleet relay set lab --url http://home:${toString relayPort} --node home")

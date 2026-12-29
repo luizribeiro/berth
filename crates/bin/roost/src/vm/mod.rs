@@ -558,7 +558,7 @@ pub async fn shutdown(
     app: &App,
     which: &Which,
     grace: Option<Duration>,
-) -> Result<Duration, ClientError> {
+) -> anyhow::Result<Duration> {
     if let Some(grace) = grace {
         return Ok(grace);
     }

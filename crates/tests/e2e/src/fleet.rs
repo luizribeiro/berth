@@ -337,6 +337,10 @@ impl Instance {
         let output = client.roost(&["login", &invite]).await?;
         let stderr = String::from_utf8_lossy(&output.stderr);
         ensure!(output.status.success(), "roost login: {stderr}");
+        // A system node on the test host can remain the default after login.
+        let output = client.roost(&["context", "use", "home"]).await?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        ensure!(output.status.success(), "roost context use: {stderr}");
         Ok(client)
     }
 

@@ -1,6 +1,8 @@
 //! What every command needs: whom to talk to, and how to print.
 
 use std::{
+    io::ErrorKind,
+    os::unix::net::UnixStream,
     path::PathBuf,
     sync::OnceLock,
     time::{Duration, SystemTime},
@@ -11,8 +13,8 @@ use roost_api::{
     NoBody, NoPath, NoQuery, OpKind, OpState, Operation, Problem, ProblemCode, Version, ops,
 };
 use roost_client::{
-    Client, ClientError, ConnectOptions, ContextStore, PATIENCE, Selection, SelectionInput,
-    patience, select,
+    Choice, ChosenBy, Client, ClientError, ConnectOptions, ContextStore, Destination, PATIENCE,
+    SYSTEM_SOCKET, Selection, SelectionInput, has_system_service, patience, select,
 };
 use roost_types::{Millis, Name, UnixMillis};
 use serde::Serialize;
@@ -20,6 +22,7 @@ use serde::Serialize;
 use crate::{
     Global,
     exit::{self, Exit, NoDaemon},
+    local,
     output::{self, Format, Progress},
 };
 
@@ -37,7 +40,7 @@ const USUAL_SHUTDOWN: Millis = Millis(10_000);
 pub struct App {
     pub global: Global,
     pub contexts: ContextStore,
-    client: OnceLock<Client>,
+    client: OnceLock<(Selection, Client)>,
 }
 
 impl App {
@@ -75,32 +78,79 @@ impl App {
             &self.contexts,
         )?;
         Ok(SelectionInput {
-            is_instance_typed: self.global.is_instance_typed,
+            is_typed: self.global.is_typed,
             ..input
         })
     }
 
-    pub fn selection(&self) -> Result<Selection, ClientError> {
+    /// Where this command goes, and why.
+    pub fn choice(&self) -> Result<Choice, ClientError> {
         select(&self.selection_input()?)
     }
 
-    /// The node on this machine, whatever context is in use.
-    pub async fn node_here(&self) -> Result<Client, ClientError> {
-        let input = SelectionInput {
-            context: None,
-            current_context: None,
-            ..self.selection_input()?
-        };
-        Client::connect(&select(&input)?, &self.contexts, self.options()).await
+    /// Where this command has gone, even if another command has selected something else since.
+    pub fn selection(&self) -> Result<Selection, ClientError> {
+        match self.client.get() {
+            Some((selection, _)) => Ok(selection.clone()),
+            None => Ok(self.choice()?.selection),
+        }
     }
 
-    /// Whoever talks to a node on this machine can start it, if that is what is missing.
-    pub fn explain(&self, error: anyhow::Error) -> anyhow::Error {
-        let nobody_listens = (error.downcast_ref()).is_some_and(ClientError::nobody_listens);
-        match self.selection() {
-            Ok(Selection::Socket(_)) if nobody_listens => NoDaemon(exit::said(&error)).into(),
-            _ => error,
-        }
+    /// The choice, or `None` if nobody made one and the default leads to nothing either.
+    pub fn choice_in_use(&self) -> Result<Option<Choice>, ClientError> {
+        Ok(Some(self.choice()?).filter(is_in_use))
+    }
+
+    /// Where commands would go with this context.
+    pub fn selection_of(&self, context: Destination) -> Result<Selection, ClientError> {
+        let input = SelectionInput {
+            context: Some(context),
+            ..self.selection_input()?
+        };
+        Ok(select(&input)?.selection)
+    }
+
+    /// Whether a node of this user would be the first place that this device knows. Only then does
+    /// it become the selected one without anybody choosing it.
+    pub fn is_first_destination(&self) -> Result<bool, ClientError> {
+        Ok(self.contexts.current()?.is_none()
+            && self.contexts.names()?.is_empty()
+            && !has_system_service())
+    }
+
+    /// The node on this machine, whatever fleet is in use.
+    pub async fn node_here(&self) -> Result<Client, ClientError> {
+        let here = |context: Option<Destination>| {
+            context.filter(|context| !matches!(context, Destination::Fleet(_)))
+        };
+        let input = self.selection_input()?;
+        let input = SelectionInput {
+            context: here(input.context),
+            current_context: here(self.contexts.current()?),
+            ..input
+        };
+        let selection = select(&input)?.selection;
+        Client::connect(&selection, &self.contexts, self.options()).await
+    }
+
+    /// Whoever finds nobody at a place on this machine hears what helps.
+    fn nobody_at(&self, choice: &Choice, error: ClientError) -> anyhow::Error {
+        let why = if is_in_use(choice) {
+            NoDaemon::at(&choice.selection)
+        } else {
+            // The default place means nothing to somebody who has no node there.
+            Some(NoDaemon {
+                said: "no connection is selected".to_owned(),
+                hint: self.first_steps().to_owned(),
+            })
+        };
+        why.map_or_else(|| error.into(), Into::into)
+    }
+
+    /// What helps somebody who has not chosen a place yet.
+    pub fn first_steps(&self) -> &'static str {
+        let knows_fleets = self.contexts.names().is_ok_and(|names| !names.is_empty());
+        exit::first_steps(knows_fleets, local::roostd().is_some())
     }
 
     pub fn options(&self) -> ConnectOptions {
@@ -110,11 +160,17 @@ impl App {
         }
     }
 
-    pub async fn client(&self) -> Result<Client, ClientError> {
-        if let Some(client) = self.client.get() {
+    pub async fn client(&self) -> anyhow::Result<Client> {
+        if let Some((_, client)) = self.client.get() {
             return Ok(client.clone());
         }
-        let client = Client::connect(&self.selection()?, &self.contexts, self.options()).await?;
+        let choice = self.choice()?;
+        let client = Client::connect(&choice.selection, &self.contexts, self.options()).await;
+        let client = match client {
+            Err(error) if error.nobody_listens() => return Err(self.nobody_at(&choice, error)),
+            connected => connected?,
+        };
+        let selection = choice.selection;
         let client = match &self.global.via {
             // Not the code of an object that is missing, which a script would take for its own.
             Some(node) => (client.at(node).await).map_err(|error| match error.problem() {
@@ -125,7 +181,8 @@ impl App {
             })?,
             None => client,
         };
-        Ok(self.client.get_or_init(|| client).clone())
+        let (_, client) = self.client.get_or_init(|| (selection, client));
+        Ok(client.clone())
     }
 
     /// Waits until an operation has succeeded, and shows its steps meanwhile.
@@ -203,7 +260,7 @@ impl App {
     /// Ends the connections. Also stores what changed in the fleet, so this device still finds it
     /// when the nodes that it knows are gone.
     pub async fn finish(&self) {
-        let Some(client) = self.client.get() else {
+        let Some((_, client)) = self.client.get() else {
             return;
         };
         if let Some(name) = client.context().map(|context| &context.name)
@@ -228,6 +285,31 @@ impl App {
         let survey = client.within(NODE_LIMIT).survey().await?;
         self.contexts.refresh(context, survey.chain.roster())
     }
+}
+
+/// Whether somebody made this choice, or the default leads to a node.
+fn is_in_use(choice: &Choice) -> bool {
+    choice.by != ChosenBy::Default || has_default_node()
+}
+
+/// Whether a node is set up where commands go by default, whether or not it runs.
+fn has_default_node() -> bool {
+    if cfg!(target_os = "macos") {
+        directory("XDG_STATE_HOME", ".local/state")
+            .is_ok_and(|state| state.join("roost/default").exists())
+    } else {
+        has_system_service()
+    }
+}
+
+/// Whether this user works with the node of the default place. A system service can be for others
+/// only, and then its socket says so.
+pub fn uses_default_node() -> bool {
+    let is_refused = || {
+        UnixStream::connect(SYSTEM_SOCKET)
+            .is_err_and(|error| error.kind() == ErrorKind::PermissionDenied)
+    };
+    has_default_node() && (cfg!(target_os = "macos") || !is_refused())
 }
 
 /// What to say to somebody who waits longer than most guests need to shut down.
@@ -283,11 +365,12 @@ struct Versions {
 pub async fn version(app: &App) -> anyhow::Result<()> {
     let server = async {
         let client = app.client().await?;
-        (client.call(&ops::VERSION_GET, NoPath {}, NoQuery {}, NoBody)).await
+        let version = client.call(&ops::VERSION_GET, NoPath {}, NoQuery {}, NoBody);
+        anyhow::Ok(version.await?)
     };
     let server = server.await;
     if let Err(error) = &server {
-        output::warn(format!("no version of a node: {error}"));
+        output::warn(format!("no version of a node: {}", exit::said(error)));
     }
     let versions = Versions {
         client: env!("CARGO_PKG_VERSION"),

@@ -75,6 +75,11 @@ pub fn check_name(contexts: &ContextStore, name: &Name, option: &str) -> anyhow:
             "there is a context {name}; choose another {option}"
         )));
     }
+    if ["local", "system"].contains(&name.as_str()) {
+        return Err(usage(format!(
+            "{name} stands for a node on this machine; choose another {option}"
+        )));
+    }
     Ok(())
 }
 
@@ -227,6 +232,18 @@ mod tests {
         assert!(delete(&contexts, &ours).unwrap());
         assert!(!delete(&contexts, &ours).unwrap());
         assert!(other.exists());
+    }
+
+    #[test]
+    fn no_new_fleet_is_called_like_a_node_on_this_machine() {
+        let dir = tempfile::tempdir().unwrap();
+        let contexts = ContextStore::new(dir.path());
+        let check = |name: &str| check_name(&contexts, &name.parse().unwrap(), "--name");
+        for name in ["local", "system"] {
+            let error = check(name).unwrap_err().to_string();
+            assert!(error.contains("choose another --name"), "{error}");
+        }
+        assert!(check("home").is_ok());
     }
 
     #[test]

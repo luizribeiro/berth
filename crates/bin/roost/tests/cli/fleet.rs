@@ -853,16 +853,17 @@ async fn a_context_is_chosen_by_its_name() {
         relay: record,
         managed_by: None,
     });
-    let used = node.json(&["context", "use", "home"]).await;
-    assert_eq!(
-        (&used["name"], &used["current"]),
-        (&json!("home"), &json!(true))
-    );
+    // These commands still go to the instance of their variable.
+    let state = |shown: &Value| ["name", "current", "saved"].map(|field| shown[field].clone());
+    let saved = [json!("home"), json!(false), json!(true)];
+    assert_eq!(state(&node.json(&["context", "use", "home"]).await), saved);
     let contexts = node.json(&["context", "list"]).await;
-    assert_eq!(contexts["items"][0]["current"], true);
+    assert_eq!(state(&contexts["items"][0]), saved);
     node.fails(&["context", "use", "nobody"], 4).await;
-    let shown = node.json(&["context", "show"]).await;
-    assert_eq!(shown["name"], "home");
+    let instance = [json!("roost-test"), json!(true), json!(false)];
+    assert_eq!(state(&node.json(&["context", "show"]).await), instance);
+    let named = node.json(&["--context", "home", "context", "show"]).await;
+    assert_eq!(state(&named), [json!("home"), json!(true), json!(true)]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

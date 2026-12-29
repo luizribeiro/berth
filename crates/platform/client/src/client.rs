@@ -28,8 +28,8 @@ use serde::{Serialize, de::DeserializeOwned};
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 
 use crate::{
-    ClientError, Context, ContextStore, EventStream, GUEST_SOCKET, RequestSigner, Selection,
-    Upload,
+    ClientError, Context, ContextStore, EventStream, GUEST_SOCKET, RequestSigner, SYSTEM_SOCKET,
+    Selection, Upload,
     draft::{Content, Draft, Extras, Hosted},
     place::{Placed, candidates, judge, learn, verify_record},
     route::{Destination, Learned, Route, extend, node_address, verify_since},
@@ -92,7 +92,8 @@ impl Client {
                 Ok(client.since(contexts.seen(name)?))
             }
             Selection::Guest => Self::local_with(Path::new(GUEST_SOCKET), options).await,
-            Selection::Socket(path) => Self::local_with(path, options).await,
+            Selection::Instance { socket, .. } => Self::local_with(socket, options).await,
+            Selection::System => Self::local_with(Path::new(SYSTEM_SOCKET), options).await,
         }
     }
 

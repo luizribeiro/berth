@@ -3,13 +3,13 @@ use std::path::PathBuf;
 use anyhow::bail;
 use roost_api::{ClaimFleet, Fleet, NewKey, NoBody, NoPath, NoQuery, ops};
 use roost_auth::{PublicKey, Signer as _};
-use roost_client::KeyKind;
+use roost_client::{Destination, KeyKind};
 use roost_fleet_core::Assurance;
 use roost_types::{FleetId, Name};
 use serde::Serialize;
 
 use super::can_be_reached;
-use crate::{app::App, exit::usage, keys, output};
+use crate::{app::App, context::select_new, exit::usage, keys, output};
 
 #[derive(Debug, clap::Args)]
 pub struct Init {
@@ -61,8 +61,18 @@ pub async fn init(app: &App, options: Init) -> anyhow::Result<()> {
         .transpose()?
         .unwrap_or_else(|| keys::authority_file(&app.contexts, &fleet.id));
     let device_file = keys::device_file(&app.contexts, &fleet.id);
-    if client.roster().await?.node(&fleet.node).is_none() {
+    let roster = client.roster().await?;
+    if roster.node(&fleet.node).is_none() {
         bail!("the fleet has removed this node; with a new invite it can join again");
+    }
+    let is_selected = app.contexts.current()? == Some(Destination::Fleet(options.name.clone()));
+    if is_selected && !can_be_reached(&roster) {
+        return Err(usage(format!(
+            "commands would go to {0}, which is still selected, and nobody can reach this fleet \
+             from elsewhere yet; select something else with `roost context use`, or choose another \
+             --name",
+            options.name
+        )));
     }
     if fleet.claimed && !(authority_file.exists() && device_file.exists()) {
         bail!(
@@ -104,12 +114,11 @@ pub async fn init(app: &App, options: Init) -> anyhow::Result<()> {
     app.contexts.put(&context)?;
     app.contexts.refresh(&context.name, &roster)?;
     // A context that leads nowhere would break every command on this device.
-    let current = can_be_reached(&roster);
-    if current {
-        app.contexts.set_current(&context.name)?;
-    }
+    let is_reachable = can_be_reached(&roster);
+    let current = is_reachable && select_new(app, &context.name)?;
     print(
         app,
+        is_reachable,
         &Initialized {
             fleet: fleet.id,
             user,
@@ -136,7 +145,7 @@ fn is_claimed_by(fleet: &Fleet, authority: &PublicKey) -> anyhow::Result<bool> {
     Ok(fleet.claimed)
 }
 
-fn print(app: &App, done: &Initialized) -> anyhow::Result<()> {
+fn print(app: &App, is_reachable: bool, done: &Initialized) -> anyhow::Result<()> {
     if app.is_json() {
         output::json(done)?;
     } else {
@@ -154,7 +163,13 @@ fn print(app: &App, done: &Initialized) -> anyhow::Result<()> {
          remove members.\nThe device key stays here and signs your everyday commands.",
         done.authority.file.display()
     ));
-    if !done.current {
+    if done.current {
+        output::explain(format!(
+            "\nThe current context is {}. `roost context use NAME` switches.",
+            done.context
+        ));
+    }
+    if !is_reachable {
         output::explain(format!(
             "\nNobody can reach this node from elsewhere yet: it listens on no address and the \
              fleet has no relay. Commands on this machine keep using its socket. Once it can be \

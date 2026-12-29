@@ -11,7 +11,8 @@ use anyhow::Context as _;
 use clap::Parser;
 use iocraft::prelude::*;
 use roost_client::{
-    CONTEXT_VAR, Client, ContextStore, INSTANCE_VAR, Selection, SelectionInput, Selector, select,
+    CONTEXT_VAR, Choice, Client, ContextStore, Destination, INSTANCE_VAR, Selection,
+    SelectionInput, Selector, select,
 };
 use roost_types::{InstanceName, Name};
 use std::{
@@ -32,9 +33,9 @@ use crate::{model::Fleet, rows::Page, style::Line, ui::Ui};
     about = "Live terminal dashboard for a Roost fleet"
 )]
 struct Args {
-    /// Select a logged-in fleet.
+    /// Select a logged-in fleet, or `@local` or `@system` on this machine.
     #[arg(long)]
-    context: Option<Name>,
+    context: Option<Destination>,
     /// Connect to a local user node.
     #[arg(long, conflicts_with = "context")]
     instance: Option<InstanceName>,
@@ -67,7 +68,7 @@ impl Args {
     fn place(
         &self,
         env: impl Fn(&str) -> Option<std::ffi::OsString>,
-    ) -> anyhow::Result<(Option<Name>, Option<InstanceName>)> {
+    ) -> anyhow::Result<(Option<Destination>, Option<InstanceName>)> {
         if self.context.is_some() || self.instance.is_some() {
             return Ok((self.context.clone(), self.instance.clone()));
         }
@@ -79,6 +80,17 @@ impl Args {
         .map_err(anyhow::Error::msg)
     }
 
+    fn choose(
+        &self,
+        env: impl Fn(&str) -> Option<std::ffi::OsString>,
+        store: &ContextStore,
+    ) -> anyhow::Result<Choice> {
+        let (context, instance) = self.place(env)?;
+        let mut input = SelectionInput::detect(context, instance, store)?;
+        input.is_typed = self.context.is_some() || self.instance.is_some();
+        Ok(select(&input)?)
+    }
+
     async fn connect(&self) -> anyhow::Result<(String, Client)> {
         let dir = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
@@ -86,21 +98,12 @@ impl Args {
             .or_else(|| std::env::home_dir().map(|p| p.join(".config")))
             .context("No configuration directory")?;
         let store = ContextStore::new(dir.join("roost"));
-        let (context, instance) = self.place(|key| std::env::var_os(key))?;
-        let mut input = SelectionInput::detect(context, instance, &store)?;
-        input.is_instance_typed = self.instance.is_some();
-        let selection = select(&input)?;
-        let label = match &selection {
-            Selection::Context(n) => n.to_string(),
-            Selection::Guest => {
-                anyhow::bail!("Choose a fleet context to monitor hosts from a guest")
-            }
-            Selection::Socket(_) => input
-                .instance
-                .map_or_else(|| "local".to_string(), |n| n.to_string()),
-        };
+        let selection = self.choose(|key| std::env::var_os(key), &store)?.selection;
+        if selection == Selection::Guest {
+            anyhow::bail!("Choose a fleet context to monitor hosts from a guest");
+        }
         Ok((
-            label,
+            selection.label(),
             Client::connect(
                 &selection,
                 &store,
@@ -347,8 +350,26 @@ mod tests {
             })
             .unwrap()
         };
-        assert_eq!(place("prod"), (Some("prod".parse().unwrap()), None));
+        let prod = Destination::Fleet("prod".parse().unwrap());
+        assert_eq!(place("prod"), (Some(prod), None));
         assert_eq!(place(""), (None, Some("dev".parse().unwrap())));
+    }
+
+    #[test]
+    fn a_context_of_this_machine_and_its_instance_are_the_same_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ContextStore::new(dir.path());
+        let choose = |args: &[&str]| {
+            let args = Args::try_parse_from([&["roostop"], args].concat()).unwrap();
+            // The runtime directory is the one of whoever runs the test, so it may fail.
+            args.choose(|_| None, &store)
+                .map(|choice| choice.selection)
+                .map_err(|error| error.to_string())
+        };
+        let instance = choose(&["--instance", "default"]);
+        for context in ["local", "@local"] {
+            assert_eq!(choose(&["--context", context]), instance);
+        }
     }
 
     #[test]

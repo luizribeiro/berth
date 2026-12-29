@@ -1,4 +1,4 @@
-//! `roostd user`: roost in a user's own systemd, with nothing installed.
+//! `roost local` and `roostd user` share one systemd user service.
 //!
 //! fixtures: debian-cloud-image
 #![allow(clippy::unwrap_used)]
@@ -18,7 +18,6 @@ use tempfile::TempDir;
 /// For a guest that boots or shuts down.
 const GUEST: Duration = Duration::from_secs(180);
 
-/// An instance that only `roostd user` starts and stops. Dropping it purges it.
 struct Session {
     name: String,
     root: TempDir,
@@ -49,9 +48,13 @@ impl Session {
 
     fn command(&self, program: impl AsRef<Path>) -> Command {
         let mut command = Command::new(program.as_ref());
+        // A developer may have a different release of roostd installed.
+        let programs = bin("roostd").parent().unwrap().to_owned();
+        let path = std::env::var_os("PATH").unwrap();
+        let path = std::iter::once(programs).chain(std::env::split_paths(&path));
         command
             .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("PATH", std::env::join_paths(path).unwrap())
             .env("HOME", self.root.path())
             .env("XDG_STATE_HOME", self.root.path().join("state"))
             .env("XDG_RUNTIME_DIR", &self.runtime)
@@ -156,7 +159,7 @@ fn gc_roots(path: &Path) -> String {
 }
 
 #[test]
-#[ignore = "e2e; shows roostd.user.up roostd.user.down roostd.user.status on any when roost-bundle"]
+#[ignore = "e2e; shows local.start local.status local.stop roostd.user.up roostd.user.down roostd.user.status on any when roost-bundle"]
 fn an_instance_comes_up_once_and_goes_without_a_trace() {
     let session = Session::new();
     let said = session.user(&["up"]);
@@ -170,11 +173,17 @@ fn an_instance_comes_up_once_and_goes_without_a_trace() {
     assert!(gc_roots(&bundle).contains(state));
 
     let running = session.invocation(&session.daemon());
-    session.user(&["up"]);
+    session.roost(&["local", "start", "--instance", &session.name]);
     assert_eq!(session.invocation(&session.daemon()), running);
     let status = session.user(&["status"]);
     assert!(status.starts_with(&format!("{}: running", session.daemon())));
+    let reported = session.json(&["local", "status"]);
+    assert_eq!(reported["instance"], session.name);
+    assert_eq!(reported["running"], true);
 
+    session.roost(&["local", "stop", "--instance", &session.name]);
+    assert!(!session.is_active(&session.daemon()));
+    assert!(session.state().exists());
     session.user(&["down", "--purge"]);
     assert_eq!(session.left_in_runtime(), Vec::<PathBuf>::new());
     assert_eq!(session.units(), "");

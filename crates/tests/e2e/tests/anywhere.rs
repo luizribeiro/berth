@@ -15,7 +15,7 @@ use std::{
 
 use futures_util::future::BoxFuture;
 use roost_api::{NoBody, NoPath, NoQuery, Vm, ops::WHOAMI_GET};
-use roost_client::{Client, ConnectOptions, ContextStore, RequestSigner};
+use roost_client::{Client, ConnectOptions, ContextStore, Destination, RequestSigner};
 use roost_e2e::{ClientEnv, Instance, InstanceOptions, Target, bin, fixture, run};
 use roost_fleet_core::NodeAddr;
 use roost_spec::VmPhase;
@@ -77,6 +77,7 @@ impl Laptop {
         let other = Laptop(ClientEnv::new().unwrap());
         let token = invite["token"].as_str().unwrap();
         other.ok(&["login", token, "--device", device]).await;
+        other.ok(&["context", "use", "home"]).await;
         other
     }
 }
@@ -306,7 +307,9 @@ async fn a_request_for_one_node_is_worth_nothing_at_another() {
 
     // The admin's own keys, in a client whose streams this test can read.
     let contexts = ContextStore::new(admin.0.home().join(".config/roost"));
-    let current = contexts.current().unwrap().unwrap();
+    let Some(Destination::Fleet(current)) = contexts.current().unwrap() else {
+        panic!("the administrator has no selected fleet")
+    };
     let mut context = contexts.get(&current).unwrap();
     let signer: RequestSigner = context.signer().unwrap();
     let config = IrohConfig {

@@ -6,7 +6,7 @@ Use `just features --feature vm.snapshot` to see the exact tests, targets and co
 
 Each row counts test cases by target. **Success tests** exclude contract checks and conditional claims. **Refusal tests** check that Roost rejects a request. One case may do both. Files include all linked checks. Follow the links between commands and API operations to see their separate tests. [Run reports](testing.md#running-tests-and-saving-evidence) record which tests actually ran.
 
-[abi](#abi) · [access](#access) · [acl](#acl) · [agent](#agent) · [apply](#apply) · [audit](#audit) · [backup](#backup) · [boot](#boot) · [cli](#cli) · [completions](#completions) · [console](#console) · [context](#context) · [cpu](#cpu) · [device](#device) · [disk](#disk) · [event](#event) · [events](#events) · [fleet](#fleet) · [grant](#grant) · [group](#group) · [guest-channel](#guest-channel) · [identity](#identity) · [image](#image) · [invite](#invite) · [isolation](#isolation) · [key](#key) · [lifecycle](#lifecycle) · [login](#login) · [logout](#logout) · [net](#net) · [node](#node) · [nvram](#nvram) · [op](#op) · [openapi](#openapi) · [operation](#operation) · [placement](#placement) · [project](#project) · [relay](#relay) · [role](#role) · [roostd](#roostd) · [roostop](#roostop) · [roster](#roster) · [sandbox](#sandbox) · [self](#self) · [settings](#settings) · [stop](#stop) · [storage](#storage) · [telemetry](#telemetry) · [token](#token) · [user](#user) · [version](#version) · [vm](#vm) · [volume](#volume) · [whoami](#whoami)
+[abi](#abi) · [access](#access) · [acl](#acl) · [agent](#agent) · [apply](#apply) · [audit](#audit) · [backup](#backup) · [boot](#boot) · [cli](#cli) · [completions](#completions) · [console](#console) · [context](#context) · [cpu](#cpu) · [device](#device) · [disk](#disk) · [event](#event) · [events](#events) · [fleet](#fleet) · [grant](#grant) · [group](#group) · [guest-channel](#guest-channel) · [identity](#identity) · [image](#image) · [invite](#invite) · [isolation](#isolation) · [key](#key) · [lifecycle](#lifecycle) · [local](#local) · [login](#login) · [logout](#logout) · [net](#net) · [node](#node) · [nvram](#nvram) · [op](#op) · [openapi](#openapi) · [operation](#operation) · [placement](#placement) · [project](#project) · [relay](#relay) · [role](#role) · [roostd](#roostd) · [roostop](#roostop) · [roster](#roster) · [sandbox](#sandbox) · [self](#self) · [settings](#settings) · [stop](#stop) · [storage](#storage) · [telemetry](#telemetry) · [token](#token) · [user](#user) · [version](#version) · [vm](#vm) · [volume](#volume) · [whoami](#whoami)
 
 ## abi
 
@@ -147,9 +147,9 @@ Each row counts test cases by target. **Success tests** exclude contract checks 
 
 | Feature | Source | Success tests | Refusal tests | Test files |
 | --- | --- | ---: | ---: | --- |
-| <a name="feature-context.list"></a>`context.list`<br>List the fleets that this device knows | `roost context list` | 0 | 0 | **No linked tests** |
-| <a name="feature-context.show"></a>`context.show`<br>Show what this device trusts. The current context when you give no name | `roost context show` | 0 | 0 | **No linked tests** |
-| <a name="feature-context.use"></a>`context.use`<br>Talk to this fleet from now on | `roost context use`<br>Calls [`roster.get`](#feature-roster.get) | 0 | 0 | **No linked tests** |
+| <a name="feature-context.list"></a>`context.list`<br>List where commands can go: the fleets that this device knows, and this machine | `roost context list` | 1 | 0 | [cli/contexts.rs](../crates/bin/roost/tests/cli/contexts.rs) |
+| <a name="feature-context.show"></a>`context.show`<br>Show what this device knows about a context. The current one when you give no name | `roost context show` | 1 | 0 | [cli/contexts.rs](../crates/bin/roost/tests/cli/contexts.rs) |
+| <a name="feature-context.use"></a>`context.use`<br>Send commands there from now on | `roost context use`<br>Calls [`roster.get`](#feature-roster.get) | 1 | 0 | [cli/contexts.rs](../crates/bin/roost/tests/cli/contexts.rs) |
 
 ## cpu
 
@@ -303,6 +303,14 @@ Each row counts test cases by target. **Success tests** exclude contract checks 
 | <a name="feature-lifecycle.readopt"></a>`lifecycle.readopt`<br>A new controller can take over a running VMM. | [Backend](../crates/portable/caps/src/catalogue.rs) | 17 | 1 | [conformance/catalogue.json](../crates/tests/conformance/catalogue.json), [tests/console.rs](../crates/tests/e2e/tests/console.rs), [tests/lifecycle.rs](../crates/tests/e2e/tests/lifecycle.rs), [macos/node.rs](../crates/tests/e2e/tests/macos/node.rs), [macos/pause.rs](../crates/tests/e2e/tests/macos/pause.rs), [tests/single_node.rs](../crates/tests/e2e/tests/single_node.rs), [tests/user_mode.rs](../crates/tests/e2e/tests/user_mode.rs), [tests/system-mode.nix](../nix/tests/system-mode.nix) |
 | <a name="feature-lifecycle.reset"></a>`lifecycle.reset`<br>The guest can be reset without restarting the VMM. | [Backend](../crates/portable/caps/src/catalogue.rs) | 8 | 6 | [conformance/catalogue.json](../crates/tests/conformance/catalogue.json), [macos/node.rs](../crates/tests/e2e/tests/macos/node.rs) |
 | <a name="feature-lifecycle.stats"></a>`lifecycle.stats` | [`VmmCommand::QueryStats`](../crates/portable/vmm-proto/src/command.rs) | 1 | 0 | [conformance/catalogue.json](../crates/tests/conformance/catalogue.json) |
+
+## local
+
+| Feature | Source | Success tests | Refusal tests | Test files |
+| --- | --- | ---: | ---: | --- |
+| <a name="feature-local.start"></a>`local.start`<br>Start the node on this machine, which runs as your own user | `roost local start` | 2 | 0 | [cli/local.rs](../crates/bin/roost/tests/cli/local.rs), [tests/user_mode.rs](../crates/tests/e2e/tests/user_mode.rs) |
+| <a name="feature-local.status"></a>`local.status`<br>Show whether the node on this machine runs | `roost local status` | 2 | 0 | [cli/local.rs](../crates/bin/roost/tests/cli/local.rs), [tests/user_mode.rs](../crates/tests/e2e/tests/user_mode.rs) |
+| <a name="feature-local.stop"></a>`local.stop`<br>Stop the node on this machine. Its VMs keep running unless asked otherwise | `roost local stop` | 2 | 0 | [cli/local.rs](../crates/bin/roost/tests/cli/local.rs), [tests/user_mode.rs](../crates/tests/e2e/tests/user_mode.rs) |
 
 ## login
 

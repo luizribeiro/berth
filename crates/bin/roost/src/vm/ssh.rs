@@ -4,7 +4,7 @@ use std::{
 
 use anyhow::Context as _;
 use roost_api::{AgentState, Vm};
-use roost_client::{ClientError, Selection};
+use roost_client::{ClientError, Destination, Selection};
 use roost_spec::DiskSource;
 use roost_types::{Name, VmId};
 use tokio::time::sleep;
@@ -188,12 +188,10 @@ fn proxy_command(
     };
     match selection {
         Selection::Context(context) => option("--context", Some(context.to_string())),
-        Selection::Socket(_) => {
-            option(
-                "--instance",
-                global.instance.as_ref().map(ToString::to_string),
-            );
-        }
+        // Named even if nobody typed it, because the saved selection may change while ssh runs.
+        Selection::Instance { name, .. } => option("--instance", Some(name.to_string())),
+        // The bare name could be that of a fleet.
+        Selection::System => option("--context", Some(Destination::System.to_string())),
         // It would go before this one as an option.
         Selection::Guest => {}
     }
@@ -259,18 +257,24 @@ mod tests {
             )
         );
 
-        let args = ["roost", "--instance=dev", "version"];
-        let global = Cli::from_args(args).unwrap().global;
+        // Nobody typed a place here, and ssh is told it all the same.
+        let global = Cli::from_args(["roost", "version"]).unwrap().global;
         let command = |selection, connect| proxy_command("roost", &selection, &global, &connect);
-        let socket = || Selection::Socket("/run/api.sock".into());
-        assert_eq!(
-            command(socket(), connect(None, false)),
-            format!("ProxyCommand=roost --instance dev vm connect --stdio {vm} 22")
-        );
-        assert_eq!(
-            command(Selection::Guest, connect(None, false)),
-            format!("ProxyCommand=roost vm connect --stdio {vm} 22")
-        );
+        let instance = |name: &str| Selection::Instance {
+            name: name.parse().unwrap(),
+            socket: "/run/api.sock".into(),
+        };
+        for (selection, place) in [
+            (instance("dev"), " --instance dev"),
+            (instance("default"), " --instance default"),
+            (Selection::System, " --context '@system'"),
+            (Selection::Guest, ""),
+        ] {
+            assert_eq!(
+                command(selection, connect(None, false)),
+                format!("ProxyCommand=roost{place} vm connect --stdio {vm} 22")
+            );
+        }
 
         // Whoever does not want to wait is told at once, however young the guest is.
         for (no_wait, how) in [(false, "--greeted --timeout=90s"), (true, "--no-wait")] {

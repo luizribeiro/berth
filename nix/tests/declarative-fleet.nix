@@ -129,6 +129,8 @@ in
 
     with subtest("a fleet of two nodes"):
         home.succeed("roost fleet init --user admin --device console")
+        t.assertEqual(roost("context show")["kind"], "system")
+        home.succeed("roost context use home")
         invite = roost("fleet invite node")["token"]
         worker.succeed(f"echo {invite} | roost fleet join - --name worker")
         home.wait_until_succeeds(
@@ -173,9 +175,13 @@ in
             f"umask 077; printf %s {shlex.quote(pem)} > {keys}/device-{fleet}.pem",
             f"echo {invite} | XDG_CONFIG_HOME=/root/laptop roost login - --device laptop",
         )
+        client = "XDG_CONFIG_HOME=/root/laptop roost"
+        selected = json.loads(worker.succeed(f"{client} --output json context show"))
+        t.assertEqual(selected["kind"], "system")
+        worker.succeed(f"{client} context use home")
 
         def laptop(command):
-            return worker.execute(f"XDG_CONFIG_HOME=/root/laptop roost {command}")[0]
+            return worker.execute(f"{client} {command}")[0]
 
         t.assertEqual(laptop("vm show web"), 0)
         t.assertEqual(laptop("vm stop web"), 3)

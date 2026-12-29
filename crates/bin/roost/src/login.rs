@@ -6,14 +6,16 @@ use std::{
 use anyhow::{Context as _, bail};
 use roost_api::{AcceptInvite, KeyPath, NoBody, NoPath, NoQuery, RevokeQuery, ops};
 use roost_auth::{Signed, Signer as _, SignerId, SoftwareKey};
-use roost_client::{Client, ClientError, Context, KeyKind, load_key, verify_roster};
+use roost_client::{
+    Client, ClientError, Context, Destination, KeyKind, Selection, load_key, verify_roster,
+};
 use roost_fleet_core::{InviteAccept, InviteGrant, InviteKind, InviteToken, Roster};
 use roost_types::{FleetId, Name, NodeId};
 use serde_json::json;
 
 use crate::{
     app::App,
-    context::{must_exist, say_if_unused},
+    context::{must_exist, select_new, typed},
     exit::usage,
     fleet::{FleetAddress, read_invite},
     keys,
@@ -49,8 +51,8 @@ pub struct Login {
 
 #[derive(Debug, clap::Args)]
 pub struct Logout {
-    /// The context to forget. The current one when absent.
-    name: Option<Name>,
+    /// The fleet to forget, by the name of its context. The current one when absent.
+    name: Option<Destination>,
     /// Also tell the fleet to refuse this device's key from now on.
     #[arg(long)]
     revoke: bool,
@@ -160,9 +162,8 @@ fn save(
         (app.contexts).add_addresses(&context.name, node, addresses)?;
     }
     app.contexts.refresh(&context.name, roster)?;
-    app.contexts.set_current(&context.name)?;
-    say_if_unused(&context.name);
-    trusted(app, &context, roster)
+    let selected = select_new(app, &context.name)?;
+    trusted(app, &context, roster, selected)
 }
 
 async fn accept(
@@ -200,14 +201,16 @@ async fn accept(
 }
 
 /// The fleet has to know this device as the user that the invite named.
-fn trusted(app: &App, context: &Context, roster: &Roster) -> anyhow::Result<()> {
+fn trusted(app: &App, context: &Context, roster: &Roster, selected: bool) -> anyhow::Result<()> {
     if app.is_json() {
         return output::json(context);
     }
-    output::line(format!(
-        "logged in as {}; the current context is {}",
-        context.user, context.name
-    ))?;
+    let Context { user, name, .. } = context;
+    output::line(if selected {
+        format!("logged in as {user}; the current context is {name}")
+    } else {
+        format!("logged in as {user}; the context of the fleet is {name}")
+    })?;
     output::line("")?;
     output::line("this device now trusts")?;
     let mut lines = vec![("fleet", context.fleet.to_string())];
@@ -230,12 +233,10 @@ fn trusted(app: &App, context: &Context, roster: &Roster) -> anyhow::Result<()> 
 }
 
 pub async fn logout(app: &App, options: Logout) -> anyhow::Result<()> {
-    let name = match options.name.or_else(|| app.global.context.clone()) {
-        Some(name) => name,
-        None => (app.contexts.current()?).ok_or_else(|| usage("no context is in use"))?,
-    };
+    let name = fleet_to_forget(app, options.name)?;
     must_exist(app, &name)?;
     let context = app.contexts.get(&name)?;
+    let was_selected = app.contexts.current()? == Some(Destination::Fleet(name.clone()));
     if options.revoke {
         revoke_own_key(app, &context).await?;
     }
@@ -256,7 +257,36 @@ pub async fn logout(app: &App, options: Logout) -> anyhow::Result<()> {
             "the fleet still knows this device; `roost fleet revoke` on another device ends that",
         );
     }
+    if was_selected {
+        output::note(
+            "nothing is selected now; `roost context list` shows what there is, and `roost context \
+             use NAME` selects it",
+        );
+    }
     Ok(())
+}
+
+fn fleet_to_forget(app: &App, asked: Option<Destination>) -> anyhow::Result<Name> {
+    let here = match asked {
+        Some(asked) => match app.contexts.resolve(asked)? {
+            Destination::Fleet(name) => return Ok(name),
+            here => typed(app, &here),
+        },
+        None => {
+            let choice = app.choice_in_use()?;
+            match choice
+                .ok_or_else(|| usage("no context is in use"))?
+                .selection
+            {
+                Selection::Context(name) => return Ok(name),
+                here => here.label(),
+            }
+        }
+    };
+    Err(usage(format!(
+        "{here} is no fleet, so there is nothing to log out of; name one that `roost context list` \
+         shows"
+    )))
 }
 
 fn report(app: &App, name: &Name, fleet: &FleetId, key_deleted: bool) -> anyhow::Result<()> {

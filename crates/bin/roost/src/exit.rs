@@ -3,7 +3,7 @@
 use std::{fmt, process::ExitCode};
 
 use roost_api::ProblemCode;
-use roost_client::ClientError;
+use roost_client::{ClientError, INSTANCE_VAR, Selection};
 
 use crate::output;
 
@@ -44,7 +44,10 @@ pub struct NotFound(pub String);
 
 /// Nobody listens on the socket of this machine's node.
 #[derive(Debug)]
-pub struct NoDaemon(pub String);
+pub struct NoDaemon {
+    pub said: String,
+    pub hint: String,
+}
 
 /// Ends the program with this code. Whoever returns it has said why.
 #[derive(Debug)]
@@ -64,7 +67,7 @@ impl fmt::Display for NotFound {
 
 impl fmt::Display for NoDaemon {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.said)
     }
 }
 
@@ -119,10 +122,45 @@ pub fn said(error: &anyhow::Error) -> String {
     said
 }
 
+impl NoDaemon {
+    /// For a place on this machine that is set up or was chosen.
+    pub fn at(selection: &Selection) -> Option<Self> {
+        // `roost local` follows the variable, which can name another node than this one.
+        let has_variable = std::env::var_os(INSTANCE_VAR).is_some_and(|name| !name.is_empty());
+        let (said, hint) = match selection {
+            Selection::Instance { .. } if selection.is_local() && !has_variable => (
+                "your local node is not running".to_owned(),
+                "`roost local start` starts it".to_owned(),
+            ),
+            Selection::Instance { name, .. } => (
+                format!("your node {name} is not running"),
+                format!("`roost local start --instance {name}` starts it"),
+            ),
+            Selection::System => (
+                "the system service does not answer".to_owned(),
+                "`systemctl status roostd` says more".to_owned(),
+            ),
+            Selection::Context(_) | Selection::Guest => return None,
+        };
+        Some(Self { said, hint })
+    }
+}
+
+/// What helps somebody who has not chosen a place yet.
+pub fn first_steps(knows_fleets: bool, has_roostd: bool) -> &'static str {
+    if knows_fleets {
+        "`roost context use NAME` chooses where commands go; `roost context list` has the names"
+    } else if has_roostd {
+        "`roost local start` starts a node on this machine; `roost login` gives access to a fleet"
+    } else {
+        "install the roost-node package to run VMs on this machine, or get access to a fleet with \
+         `roost login`"
+    }
+}
+
 fn hint(error: &anyhow::Error) -> Option<String> {
-    if let Some(NoDaemon(_)) = error.downcast_ref() {
-        let hint = "`roostd user up` starts a node of your own, and `--instance` chooses it";
-        return Some(hint.to_owned());
+    if let Some(NoDaemon { hint, .. }) = error.downcast_ref() {
+        return Some(hint.clone());
     }
     let error = error.downcast_ref::<ClientError>()?;
     if let ClientError::MaybeCreated { vm, via } = error {
@@ -192,6 +230,41 @@ mod tests {
         ] {
             let hint = hint(&ClientError::MaybeCreated { vm, via }.into()).unwrap();
             assert!(hint.contains(&expected), "{hint}");
+        }
+    }
+
+    #[test]
+    fn whoever_finds_no_node_learns_what_helps_there() {
+        let instance = |name: &str| Selection::Instance {
+            name: name.parse().unwrap(),
+            socket: "/run/api.sock".into(),
+        };
+        for (selection, helps) in [
+            (instance("default"), "`roost local start`"),
+            (instance("dev"), "`roost local start --instance dev`"),
+            (instance("local"), "`roost local start --instance local`"),
+            (Selection::System, "`systemctl status roostd`"),
+        ] {
+            let hint = NoDaemon::at(&selection).unwrap().hint;
+            assert!(hint.contains(helps), "{hint}");
+        }
+        let fleet = Selection::Context("home".parse().unwrap());
+        assert!(NoDaemon::at(&fleet).is_none());
+        assert!(NoDaemon::at(&Selection::Guest).is_none());
+    }
+
+    #[test]
+    fn whoever_has_chosen_nothing_learns_what_is_possible() {
+        for (knows_fleets, has_roostd, helps, not) in [
+            (true, true, "`roost context use NAME`", "roost local"),
+            (true, false, "`roost context use NAME`", "roost-node"),
+            (false, true, "`roost local start`", "roost-node"),
+            (false, false, "roost-node", "roost local"),
+        ] {
+            let said = first_steps(knows_fleets, has_roostd);
+            assert!(said.contains(helps) && !said.contains(not), "{said}");
+            assert_eq!(said.contains("`roost login`"), !knows_fleets, "{said}");
+            assert!(!said.contains("roostd"), "{said}");
         }
     }
 

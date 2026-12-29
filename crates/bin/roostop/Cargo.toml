@@ -27,6 +27,7 @@ unicode-width.workspace = true
 
 [dev-dependencies]
 roost-forms = { workspace = true, features = ["clap"] }
+tempfile.workspace = true
 
 [lints]
 workspace = true

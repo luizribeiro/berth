@@ -1,4 +1,4 @@
-//! The command line of Roost. It only talks to the API, so it needs nothing of a node.
+//! The Roost CLI. Only local service management needs `roostd` installed on this machine.
 
 mod access;
 mod app;
@@ -13,6 +13,7 @@ mod grant;
 mod history;
 mod image;
 mod keys;
+mod local;
 mod login;
 mod node;
 mod object;
@@ -34,8 +35,8 @@ use clap::{
 };
 use clap_complete::Shell;
 use roost_auth::NodeRef;
-use roost_client::{CONTEXT_VAR, INSTANCE_VAR, Selector};
-use roost_types::{InstanceName, Name};
+use roost_client::{CONTEXT_VAR, Destination, INSTANCE_VAR, Selector};
+use roost_types::InstanceName;
 
 pub use exit::EXIT_CODES;
 
@@ -60,18 +61,20 @@ struct Cli {
 #[derive(Clone, Debug, clap::Args)]
 #[command(next_help_heading = "Global options")]
 pub struct Global {
-    /// Use the fleet of this saved context.
+    /// Use this context: a fleet by its name, `local` for your own node on this machine, or
+    /// `system` for the system service of this machine.
     #[arg(id = "context", long = "context", global = true, env = CONTEXT_VAR, hide_env_values = true, value_name = "NAME")]
     context_arg: Option<OsString>,
     #[arg(skip)]
-    context: Option<Name>,
+    context: Option<Destination>,
     /// Use the daemon that you run yourself under this name.
     #[arg(id = "instance", long = "instance", global = true, env = INSTANCE_VAR, hide_env_values = true, value_name = "NAME")]
     instance_arg: Option<OsString>,
     #[arg(skip)]
     instance: Option<InstanceName>,
+    /// Whether the context or the instance is from the command line, and not from a variable.
     #[arg(skip)]
-    is_instance_typed: bool,
+    is_typed: bool,
     /// Ask this node of the fleet, instead of the first one that answers.
     #[arg(long, global = true, value_name = "NODE")]
     via: Option<NodeRef>,
@@ -131,9 +134,12 @@ enum Command {
     Login(login::Login),
     /// Forget a fleet and delete this device's key for it.
     Logout(login::Logout),
-    /// Choose between the fleets that this device knows.
+    /// Choose where commands go: to a fleet, or to a node on this machine.
     #[command(subcommand)]
     Context(context::Command),
+    /// Run a node of your own on this machine.
+    #[command(subcommand)]
+    Local(local::Command),
     /// Show who you are to the node that answers.
     Whoami,
     /// Show what was allowed and what was denied.
@@ -161,16 +167,16 @@ impl Cli {
         let matches = command.try_get_matches_from_mut(args)?;
         let mut cli = Self::from_arg_matches(&matches)?;
         let is_typed = |name| matches.value_source(name) == Some(ValueSource::CommandLine);
-        let context_typed = is_typed("context");
+        let (context_typed, instance_typed) = (is_typed("context"), is_typed("instance"));
         let global = &mut cli.global;
-        global.is_instance_typed = is_typed("instance");
-        if context_typed && global.is_instance_typed {
+        global.is_typed = context_typed || instance_typed;
+        if context_typed && instance_typed {
             let message = "--context and --instance name two places; give only one of them";
             return Err(command.error(ErrorKind::ArgumentConflict, message));
         }
         let selector = match (global.context_arg.take(), global.instance_arg.take()) {
             (Some(value), _) if context_typed => Selector::Context(value),
-            (_, Some(value)) if global.is_instance_typed => Selector::Instance(value),
+            (_, Some(value)) if instance_typed => Selector::Instance(value),
             (context, instance) => Selector::Environment { context, instance },
         };
         (global.context, global.instance) = selector
@@ -220,6 +226,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Login(options) => login::login(&app, options).await,
         Command::Logout(options) => login::logout(&app, options).await,
         Command::Context(command) => context::run(&app, command).await,
+        Command::Local(command) => local::run(&app, command).await,
         Command::Whoami => access::whoami(&app).await,
         Command::Audit(options) => history::audit(&app, options).await,
         Command::Events(options) => history::events(&app, options).await,
@@ -234,7 +241,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         }
     };
     app.finish().await;
-    result.map_err(|error| app.explain(error))
+    result
 }
 
 #[cfg(test)]
@@ -271,6 +278,7 @@ mod tests {
             access::bindings(),
             grant::bindings(),
             context::bindings(),
+            local::bindings(),
             history::bindings(),
             apply::bindings(),
         ]
@@ -279,7 +287,7 @@ mod tests {
 
     #[test]
     fn catalogue_commands() -> anyhow::Result<()> {
-        let expected = bindings::inventory(&Cli::command(), &bindings());
+        let expected = bindings::inventory(&local::every_option(Cli::command()), &bindings());
         let expected = expected.map_err(anyhow::Error::msg)?;
         let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("commands.json");
         roost_forms::check_generated(file, &expected);

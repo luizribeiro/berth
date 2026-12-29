@@ -14,7 +14,7 @@ use roost_api::{
     NoPath, NoQuery, PutRequest, ops,
 };
 use roost_auth::NodeRef;
-use roost_client::Client;
+use roost_client::{Client, Selection};
 use roost_fleet_core::Roster;
 use roost_types::{BackupId, HowTaken, Name, NodeId, VmRef};
 use serde_json::json;
@@ -188,7 +188,10 @@ async fn init(app: &App, options: Init) -> anyhow::Result<()> {
              another one, or say --replace"
         )));
     }
-    if matches!(app.selection()?, roost_client::Selection::Socket(_)) {
+    if matches!(
+        app.selection()?,
+        Selection::Instance { .. } | Selection::System
+    ) {
         output::warn(
             "this machine is a node of the fleet, and the key is about to be made on it; a machine \
              that keeps no backups and runs no VMs is a better place, once `roost login` has given \

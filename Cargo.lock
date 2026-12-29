@@ -4533,6 +4533,7 @@ dependencies = [
  "roost-forms",
  "roost-transport",
  "roost-types",
+ "tempfile",
  "tokio",
  "unicode-width 0.2.3",
 ]

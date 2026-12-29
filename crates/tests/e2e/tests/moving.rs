@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use roost_api::{AuditRecord, List, MoveReply, PeerKind, Vm};
 use roost_auth::Principal;
-use roost_client::ContextStore;
+use roost_client::{ContextStore, Destination};
 use roost_e2e::{Instance, Lab, Target, fixture};
 use roost_spec::VmPhase;
 use serde_json::json;
@@ -191,7 +191,10 @@ async fn a_saved_context_moves_only_the_selected_stopped_vm() -> anyhow::Result<
     let (home, _attic, web) = fleet(Target::Fake).await;
     let laptop = home.invite_client("alice", "admin").await?;
     let store = ContextStore::new(laptop.home().join(".config/roost"));
-    let lab = Lab::context(&store, store.current()?.unwrap()).await?;
+    let Some(Destination::Fleet(current)) = store.current()? else {
+        anyhow::bail!("the laptop has no selected fleet");
+    };
+    let lab = Lab::context(&store, current).await?;
     let from = lab.node("home").await?.status.id;
     let to = lab.node("attic").await?.status.id;
     let vm = lab.vm(web.metadata.id.parse()?);

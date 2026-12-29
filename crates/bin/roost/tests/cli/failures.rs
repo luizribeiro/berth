@@ -241,7 +241,6 @@ async fn arguments_that_make_no_sense_are_not_sent() {
         &["access", "role", "set", "x", "--allow", "vm.teleport"],
         &["login"],
         &["login", "roost-invite-damaged"],
-        &["context", "show"],
         &["apply"],
     ] {
         node.fails(args, 2).await;
@@ -273,7 +272,10 @@ fn alone(args: &[&str]) -> (Option<i32>, String) {
 fn its_own_version_is_known_without_a_node() {
     let (code, error) = alone(&["--instance", "nobody", "version"]);
     assert_eq!(code, Some(0), "{error}");
-    assert!(error.contains("cannot reach the node"), "{error}");
+    assert_eq!(
+        error,
+        "roost: no version of a node: your node nobody is not running\n"
+    );
     assert_eq!(alone(&["completions", "zsh"]).0, Some(0));
 }
 
@@ -281,10 +283,11 @@ fn its_own_version_is_known_without_a_node() {
 fn a_node_that_is_not_there_is_a_failure() {
     let (code, error) = alone(&["--instance", "nobody", "vm", "list"]);
     assert_eq!(code, Some(1), "{error}");
-    assert_eq!(error.matches("api.sock").count(), 1, "{error}");
-    assert!(error.contains("hint: `roostd user up`"), "{error}");
-    assert!(error.contains("cannot reach the node"), "{error}");
-    assert_eq!(error.matches("No such file").count(), 1, "{error}");
+    assert_eq!(
+        error,
+        "roost: your node nobody is not running\n\
+         hint: `roost local start --instance nobody` starts it\n"
+    );
     // Not the exit code of a VM that does not exist.
     let args = ["--context", "nobody", "vm", "show", "web"];
     assert_eq!(alone(&args).0, Some(1));
