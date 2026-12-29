@@ -156,7 +156,7 @@ fn fleet_charts_and_their_time_window_only_appear_on_overview() {
 
 `shows` is for a behavior that works, and `refuses` for a request that has to fail. After `on` comes a target such as `kvm-x86_64`, or `any` if no backend matters. [Linking a test](testing.md#linking-a-test) has the rest. `just features --feature vm.move` lists the tests of a feature, and `--missing-tests` the features without one.
 
-Most mistakes in a claim are errors, but nothing asks for a claim that is missing. An ignored test without a claim is only counted.
+Most mistakes in a claim are errors. So is an ignored test or a NixOS test without one: `just test xtask` says "missing feature links for" its name. Nothing asks for the claim of any other test.
 
 ## What gets a key
 

@@ -62,7 +62,7 @@ For the [image worker probes](experiments/image-worker.md#reproduce-the-checks),
 1. Follow [the guide to features](features.md) for what to change. The catalogue reads capabilities, storage operations, API operations and commands from the product. If none of these describes a behavior, [name it where it is](#naming-a-behavior). Untested keys are visible immediately.
 2. Put the assertion at the lowest level that can observe the behavior. Keep product-specific unit tests with their crates. Put reusable guest assertions in [checks](../crates/tests/checks/src) and real daemon scenarios in [e2e](../crates/tests/e2e). For example, the [snapshot helper](../crates/tests/e2e/src/snapshot.rs) checks the same typed VM and snapshot records on Linux and macOS. Each test supplies its own CLI invocation and verifies its own disk and firmware changes.
 3. For a new backend, accelerator or architecture, follow [the steps below](#adding-a-backend-accelerator-or-architecture).
-4. Regenerate changed reference data with `just schema`. Run `just test xtask features::` and the affected tests. The workspace checks the claims of all tests and that the generated files are current. Nothing asks for a claim that is missing. Use `just lint`, `just test` and `just check` before handoff.
+4. Regenerate changed reference data with `just schema`. Run `just test xtask features::` and the affected tests. The workspace checks the claims of all tests and that the generated files are current. An ignored test and a NixOS test need a claim. Nothing asks any other test for one. Use `just lint`, `just test` and `just check` before handoff.
 
 ### Adding a backend, accelerator or architecture
 
@@ -134,11 +134,11 @@ List space-separated keys after `shows` or `refuses`. List space-separated targe
 
 Keep a suite's Linux image inputs on its `//! fixtures:` line. The feature runner skips those inputs for `any` and all-fake cases. Use `when xorriso` or `when roost-bundle` to request just that input. A named package probe can require its own build feature and tools.
 
-The [scanner](../xtask/src/features/scan.rs) follows the modules of every crate, including those for another system or build feature. It takes the package, suite, feature and system of a test from there, so a new test file needs no registration. `just check` compares the names that it derives with the tests in a Linux build, and an ignored test that only one of the two has is an error. It leaves out the tests that need macOS or a build feature. Nothing notices an ordinary test that only `include!` or a macro brings in. An ignored test without claims is reported as unmapped. If another test starts an ignored one by name as a helper process, begin its reason with `only started`. The catalogue never lists or runs a helper.
+The [scanner](../xtask/src/features/scan.rs) follows the modules of every crate, including those for another system or build feature. It takes the package, suite, feature and system of a test from there, so a new test file needs no registration. `just check` compares the names that it derives with the tests in a Linux build, and an ignored test that only one of the two has is an error. It leaves out the tests that need macOS or a build feature. Nothing notices an ordinary test that only `include!` or a macro brings in. An ignored test without claims is an error. If another test starts an ignored one by name as a helper process, begin its reason with `only started`. The catalogue never lists or runs a helper.
 
 The scan has to tell what an attribute belongs to, so an ignored test or a claim inside a macro call, a function body or a `cfg_attr` is an error. A test with claims can depend on `target_os = "macos"` or `target_os = "linux"`. Any other condition on `target_os` is an error, because the runner could not tell where the test exists.
 
-A [NixOS test](../nix/tests) has the same clauses in the comment at the top of its file, each on a line of its own. The file name is the test name, and a file without a clause is reported as unmapped. A clause anywhere else is an error. Link only unconditional assertions in a NixOS build.
+A [NixOS test](../nix/tests) has the same clauses in the comment at the top of its file, each on a line of its own. The file name is the test name, and a file without a clause is an error. A clause anywhere else is an error. Link only unconditional assertions in a NixOS build.
 
 ```nix
 # A host starts VMs before its daemon can tell it who owns them.
