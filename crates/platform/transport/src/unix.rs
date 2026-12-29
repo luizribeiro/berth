@@ -128,9 +128,16 @@ impl UnixDialer {
 #[async_trait]
 impl Dialer for UnixDialer {
     async fn dial(&self, _to: &NodeAddr) -> Result<Arc<dyn Connection>, DialError> {
-        let stream = UnixStream::connect(&self.path)
-            .await
-            .map_err(|error| DialError::Unreachable(format!("{}: {error}", self.path.display())))?;
+        let stream = UnixStream::connect(&self.path).await.map_err(|error| {
+            let why = format!("{}: {error}", self.path.display());
+            match error.kind() {
+                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
+                    DialError::Unreachable(why)
+                }
+                // An inaccessible socket can belong to a running daemon.
+                kind => DialError::Io(io::Error::new(kind, why)),
+            }
+        })?;
         Ok(Arc::new(UnixConnection {
             path: self.path.clone(),
             peer: identity(stream.peer_cred()?),
@@ -257,7 +264,34 @@ mod tests {
     #[tokio::test]
     async fn dialing_nobody_names_the_socket() {
         let (_dir, path) = socket();
-        let error = UnixDialer::new(&path).dial(&addr(1)).await.err().unwrap();
-        assert!(error.to_string().contains("api.sock"), "{error}");
+        let dialer = UnixDialer::new(&path);
+        let unreachable = async || {
+            let error = dialer.dial(&addr(1)).await.err().unwrap();
+            assert!(matches!(error, DialError::Unreachable(_)), "{error:?}");
+            assert!(error.to_string().contains("api.sock"), "{error}");
+        };
+        unreachable().await;
+        drop(UnixTransport::bind(&path, 0o600).unwrap());
+        unreachable().await;
+    }
+
+    #[tokio::test]
+    async fn dialing_an_inaccessible_socket_preserves_permission_denied() {
+        let (dir, path) = socket();
+        let _listener = UnixTransport::bind(&path, 0o600).unwrap();
+        let mode = |mode| fs::set_permissions(dir.path(), Permissions::from_mode(mode)).unwrap();
+        mode(0o000);
+        let dialed = UnixDialer::new(&path).dial(&addr(1)).await;
+        // Root may search any directory.
+        let is_closed = fs::metadata(&path).is_err();
+        mode(0o700);
+        if is_closed {
+            let error = dialed.err().unwrap();
+            let DialError::Io(cause) = &error else {
+                panic!("{error:?}");
+            };
+            assert_eq!(cause.kind(), io::ErrorKind::PermissionDenied);
+            assert!(error.to_string().contains("api.sock"), "{error}");
+        }
     }
 }
