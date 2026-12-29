@@ -5,15 +5,16 @@ use roost_auth::{
     SignerId, TokenSpec, UserSpec,
 };
 use roost_fleet_core::KeyBinding;
-use roost_spec::VmSpec;
-use roost_types::{Arch, ImageFormat, Labels, Name, Sha256};
+use roost_spec::{VmSpec, code};
+use roost_types::{Arch, ImageFormat, Labels, Name, OnExpire, Sha256};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{
-    AppendChange, BackupKeySpec, ImageSpec, Kind, NodeSettings, NodeSpec, PutKey, PutRequest,
-    PutVm, RelaySpec, StoragePoolSpec, VolumeSpec, collection,
+    AppendChange, BackupKeySpec, COLLECTIONS, ImageSpec, Kind, NodeSettings, NodeSpec, PutKey,
+    PutRequest, PutVm, RelaySpec, StoragePoolSpec, VolumeSpec, collection,
+    validate::{IMAGE, absolute, prefixed, url, validate},
 };
 
 /// A complete set of declared objects: what `roost apply` reads and the Nix module writes.
@@ -47,6 +48,49 @@ pub struct Manifest {
     pub revoked_keys: BTreeSet<SignerId>,
     /// Changes and removals that an authority signed. Each has an effect once.
     pub signed_changes: Vec<AppendChange>,
+}
+
+validate! {
+    Manifest: |manifest, issues| {
+        if manifest.version != Manifest::VERSION {
+            issues.add(
+                "version",
+                code::UNSUPPORTED,
+                format!("this release reads version {}", Manifest::VERSION),
+            );
+        }
+        // The node that gets an image refuses its labels.
+        for found in COLLECTIONS.iter().filter(|found| found.kind != Kind::Image) {
+            (found.check)(manifest, issues);
+        }
+        for (name, vm) in &manifest.vms {
+            prefixed(issues, &format!("vms.{name}"), vm.put().validate());
+        }
+        for (name, vm) in &manifest.vms {
+            if vm.spec.on_expire == Some(OnExpire::Delete) {
+                let message = "the next look at the manifest would make the VM again";
+                issues.add(format!("vms.{name}.spec.onExpire"), code::CONFLICT, message);
+            }
+        }
+        if let Some(settings) = &manifest.fleet_settings {
+            prefixed(issues, "fleetSettings", settings.validate());
+        }
+        if let Some(settings) = &manifest.node_settings {
+            prefixed(issues, "nodeSettings", settings.validate());
+        }
+        for (name, image) in &manifest.images {
+            let path = |field: &str| format!("images.{name}.{field}");
+            match &image.source {
+                ManifestImageSource::Url(address) => {
+                    url(issues, &path("source.url"), address, IMAGE);
+                    if image.sha256.is_none() {
+                        issues.add(path("sha256"), code::REQUIRED, "a download needs a digest");
+                    }
+                }
+                ManifestImageSource::File(file) => absolute(issues, &path("source.file"), file),
+            }
+        }
+    }
 }
 
 impl Default for Manifest {

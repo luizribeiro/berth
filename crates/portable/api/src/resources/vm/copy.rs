@@ -3,7 +3,13 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::VmCreated;
-use crate::{ProjectQuery, VmPath, declare::ops, payload::json_payload, rule::object_family};
+use crate::{
+    ProjectQuery, VmPath,
+    declare::ops,
+    payload::json_payload,
+    rule::object_family,
+    validate::{labels, validate},
+};
 
 ops! {
     target: Vm, runs_on: Host, guests: Never;
@@ -21,6 +27,10 @@ ops! {
             success: 202,
             not_in_manifest: "A copy is not a state.",
         }
+}
+
+validate! {
+    CloneVm: |clone, issues| { labels(issues, &clone.labels); }
 }
 
 object_family! {

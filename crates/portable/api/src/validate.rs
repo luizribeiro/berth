@@ -1,15 +1,10 @@
 //! What the types of request bodies cannot express. Every handler calls [`Validate::validate`]
 //! before it does anything else.
 
-use std::collections::BTreeSet;
+use roost_spec::{FieldError, Issues, VmSpec, code};
+use roost_types::Labels;
 
-use roost_spec::{DiskSource, FieldError, Issues, PlacementTarget, VmSpec, code};
-use roost_types::{Labels, MAX_GRACEFUL_SECONDS, Name, OnExpire};
-
-use crate::{
-    BackupVm, COLLECTIONS, CloneVm, CreateVm, Kind, Manifest, ManifestImageSource, PatchVm,
-    PlanRequest, PutKey, PutRequest, RestoreBackup, RestoreVm,
-};
+use crate::{PutKey, PutRequest};
 
 const MAX_TEXT: usize = 1024;
 const MAX_URL: usize = 2048;
@@ -75,21 +70,9 @@ pub(crate) fn absolute(issues: &mut Issues, field: &str, path: &str) {
     }
 }
 
-fn labels(issues: &mut Issues, labels: &Labels) {
+pub(crate) fn labels(issues: &mut Issues, labels: &Labels) {
     if labels.0.len() > MAX_LABELS {
         issues.add("labels", code::TOO_MANY, format!("at most {MAX_LABELS}"));
-    }
-}
-
-/// Pins say what the names in the spec mean, so a pin for anything else is a mistake.
-fn pins<'a>(issues: &mut Issues, spec: &VmSpec, pins: impl Iterator<Item = &'a Name>) {
-    let named: BTreeSet<_> = spec.image_names().collect();
-    for pin in pins.filter(|pin| !named.contains(pin)) {
-        issues.add(
-            format!("pins.{pin}"),
-            code::INVALID,
-            "the spec does not name this image",
-        );
     }
 }
 
@@ -107,96 +90,6 @@ macro_rules! validate {
 }
 
 pub(crate) use validate;
-
-validate! {
-    CreateVm: |create, issues| {
-        labels(issues, &create.labels);
-        prefixed(issues, "spec", create.spec.validate());
-        pins(issues, &create.spec, create.pins.keys());
-    }
-
-    PatchVm: |patch, issues| {
-        if let Some(given) = &patch.labels {
-            labels(issues, given);
-        }
-    }
-
-    CloneVm: |clone, issues| { labels(issues, &clone.labels); }
-
-    PlanRequest: |plan, issues| { prefixed(issues, "spec", plan.spec.validate()); }
-
-    RestoreBackup: |restore, issues| {
-        labels(issues, &restore.labels);
-        prefixed(issues, "spec", restore.spec.validate());
-        if restore.spec.delegate.is_some() {
-            let message = "a restore gives a VM no rights; give them to it afterwards";
-            issues.add("spec.delegate", code::CONFLICT, message);
-        }
-        if restore.spec.placement.target != PlacementTarget::Auto {
-            let message = "leave it out, because the VM comes to the node that has the backup";
-            issues.add("spec.placement.target", code::CONFLICT, message);
-        }
-        for (name, disk) in &restore.spec.disks {
-            if disk.source != DiskSource::Blank || disk.size.is_none() {
-                let message = "must be blank and have a size, because its content comes from the backup";
-                issues.add(format!("spec.disks.{name}"), code::INVALID, message);
-            }
-        }
-    }
-
-    RestoreVm: |_restore, _issues| {}
-
-    BackupVm: |backup, issues| {
-        if backup.graceful_seconds.is_some_and(|seconds| seconds > MAX_GRACEFUL_SECONDS) {
-            let message = format!("must be at most {MAX_GRACEFUL_SECONDS}");
-            issues.add("gracefulSeconds", code::OUT_OF_RANGE, message);
-        }
-        if backup.graceful_seconds.is_some() && !backup.stop {
-            issues.add("gracefulSeconds", code::CONFLICT, "only with stop");
-        }
-    }
-
-    Manifest: |manifest, issues| {
-        if manifest.version != Manifest::VERSION {
-            issues.add(
-                "version",
-                code::UNSUPPORTED,
-                format!("this release reads version {}", Manifest::VERSION),
-            );
-        }
-        // The node that gets an image refuses its labels.
-        for found in COLLECTIONS.iter().filter(|found| found.kind != Kind::Image) {
-            (found.check)(manifest, issues);
-        }
-        for (name, vm) in &manifest.vms {
-            prefixed(issues, &format!("vms.{name}"), vm.put().validate());
-        }
-        for (name, vm) in &manifest.vms {
-            if vm.spec.on_expire == Some(OnExpire::Delete) {
-                let message = "the next look at the manifest would make the VM again";
-                issues.add(format!("vms.{name}.spec.onExpire"), code::CONFLICT, message);
-            }
-        }
-        if let Some(settings) = &manifest.fleet_settings {
-            prefixed(issues, "fleetSettings", settings.validate());
-        }
-        if let Some(settings) = &manifest.node_settings {
-            prefixed(issues, "nodeSettings", settings.validate());
-        }
-        for (name, image) in &manifest.images {
-            let path = |field: &str| format!("images.{name}.{field}");
-            match &image.source {
-                ManifestImageSource::Url(address) => {
-                    url(issues, &path("source.url"), address, IMAGE);
-                    if image.sha256.is_none() {
-                        issues.add(path("sha256"), code::REQUIRED, "a download needs a digest");
-                    }
-                }
-                ManifestImageSource::File(file) => absolute(issues, &path("source.file"), file),
-            }
-        }
-    }
-}
 
 impl Validate for VmSpec {
     fn validate(&self) -> Result<(), Vec<FieldError>> {
@@ -225,11 +118,15 @@ impl<S: Validate> Validate for PutKey<S> {
 #[cfg(test)]
 mod tests {
     use roost_auth::{FleetSettings, GrantSpec, ProjectSpec, Signer as _, SoftwareKey};
+    use roost_types::MAX_GRACEFUL_SECONDS;
     use serde::de::DeserializeOwned;
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::{ImageSpec, NodeSettings, StoragePoolSpec};
+    use crate::{
+        BackupVm, CloneVm, CreateVm, ImageSpec, Manifest, NodeSettings, PatchVm, PlanRequest,
+        RestoreBackup, StoragePoolSpec,
+    };
 
     /// `path code` of every problem.
     fn problems<T: Validate + DeserializeOwned>(object: Value) -> Vec<String> {

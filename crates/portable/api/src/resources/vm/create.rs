@@ -1,13 +1,18 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use roost_fleet_core::Decision;
-use roost_spec::VmSpec;
+use roost_spec::{Issues, VmSpec, code};
 use roost_types::{Labels, Name, Sha256, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::Vm;
-use crate::{NoPath, NoQuery, Operation, declare::ops, payload::json_payload};
+use crate::{
+    NoPath, NoQuery, Operation,
+    declare::ops,
+    payload::json_payload,
+    validate::{labels, prefixed, validate},
+};
 
 ops! {
     target: Vm, runs_on: Place, guests: Granted;
@@ -26,6 +31,28 @@ ops! {
             uses: [Spec(Everything)],
             not_in_manifest: "It changes nothing.",
         }
+}
+
+validate! {
+    CreateVm: |create, issues| {
+        labels(issues, &create.labels);
+        prefixed(issues, "spec", create.spec.validate());
+        pins(issues, &create.spec, create.pins.keys());
+    }
+
+    PlanRequest: |plan, issues| { prefixed(issues, "spec", plan.spec.validate()); }
+}
+
+/// Pins say what the names in the spec mean, so a pin for anything else is a mistake.
+fn pins<'a>(issues: &mut Issues, spec: &VmSpec, pins: impl Iterator<Item = &'a Name>) {
+    let named: BTreeSet<_> = spec.image_names().collect();
+    for pin in pins.filter(|pin| !named.contains(pin)) {
+        issues.add(
+            format!("pins.{pin}"),
+            code::INVALID,
+            "the spec does not name this image",
+        );
+    }
 }
 
 /// A repeated request with the same id creates one VM. While the first one still runs, only the node

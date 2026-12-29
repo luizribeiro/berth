@@ -5,8 +5,11 @@ use serde::{Deserialize, Serialize};
 
 use super::{Vm, ops::VM_GET};
 use crate::{
-    Applied, ProjectQuery, PutQuery, PutVm, VmPath, declare::ops, payload::json_payload,
+    Applied, ProjectQuery, PutQuery, PutVm, VmPath,
+    declare::ops,
+    payload::json_payload,
     rule::object_family,
+    validate::{labels, validate},
 };
 
 ops! {
@@ -57,6 +60,14 @@ ops! {
             not_in_manifest:
                 "A manifest knows a VM by its name, so another name in it is another VM.",
         }
+}
+
+validate! {
+    PatchVm: |patch, issues| {
+        if let Some(given) = &patch.labels {
+            labels(issues, given);
+        }
+    }
 }
 
 object_family! {

@@ -3,14 +3,21 @@ use std::collections::BTreeMap;
 use roost_auth::Signed;
 use roost_backup_core::{BackupDoor, LeftOut, Manifest, SavedIdentity};
 use roost_fleet_core::{Membership, Roster};
-use roost_spec::VmSpec;
-use roost_types::{BackupId, Bytes64, FleetId, HowTaken, Labels, Name, NodeId, UnixMillis, VmId};
+use roost_spec::{DiskSource, PlacementTarget, VmSpec, code};
+use roost_types::{
+    BackupId, Bytes64, FleetId, HowTaken, Labels, MAX_GRACEFUL_SECONDS, Name, NodeId, UnixMillis,
+    VmId,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     BackupPath, BackupQuery, CopyObject, List, NoBody, NoPath, NoQuery, Operation, ProjectQuery,
-    VmCreated, VmPath, declare::ops, payload::json_payload, rule::object_family,
+    Validate, VmCreated, VmPath,
+    declare::ops,
+    payload::json_payload,
+    rule::object_family,
+    validate::{labels, prefixed, validate},
 };
 
 const NOT_A_STATE: &str =
@@ -71,6 +78,39 @@ ops! {
         (BackupPath, NoQuery, NoBody) -> NoBody
         { requires: BackupDelete, success: 204, version: Never, not_in_manifest: NOT_A_STATE }
 }
+
+validate! {
+    RestoreBackup: |restore, issues| {
+        labels(issues, &restore.labels);
+        prefixed(issues, "spec", restore.spec.validate());
+        if restore.spec.delegate.is_some() {
+            let message = "a restore gives a VM no rights; give them to it afterwards";
+            issues.add("spec.delegate", code::CONFLICT, message);
+        }
+        if restore.spec.placement.target != PlacementTarget::Auto {
+            let message = "leave it out, because the VM comes to the node that has the backup";
+            issues.add("spec.placement.target", code::CONFLICT, message);
+        }
+        for (name, disk) in &restore.spec.disks {
+            if disk.source != DiskSource::Blank || disk.size.is_none() {
+                let message = "must be blank and have a size, because its content comes from the backup";
+                issues.add(format!("spec.disks.{name}"), code::INVALID, message);
+            }
+        }
+    }
+
+    BackupVm: |backup, issues| {
+        if backup.graceful_seconds.is_some_and(|seconds| seconds > MAX_GRACEFUL_SECONDS) {
+            let message = format!("must be at most {MAX_GRACEFUL_SECONDS}");
+            issues.add("gracefulSeconds", code::OUT_OF_RANGE, message);
+        }
+        if backup.graceful_seconds.is_some() && !backup.stop {
+            issues.add("gracefulSeconds", code::CONFLICT, "only with stop");
+        }
+    }
+}
+
+impl Validate for RestoreVm {}
 
 object_family! {
     BackupObject {
