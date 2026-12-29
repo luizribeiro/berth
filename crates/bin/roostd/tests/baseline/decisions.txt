@@ -3378,6 +3378,20 @@ vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
 vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
 vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
 
+# order::a_move_needs_no_right_to_the_images_of_the_disks
+audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
+image.import Permit root: image.import on image /images/debian [storage.use on storage /storage/default, image.read] -> allow by LocalAdmin
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [image.use on image /images, image.use on image /images/debian, storage.use on storage /storage/default] for disk=2 images={debian:30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58} memory=2048 nodes=[attic,home] storage=[default] vcpus=2 -> allow by LocalAdmin
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [image.use on image /images, image.use on image /images/debian, storage.use on storage /storage/default] for disk=2 images={debian:30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58} memory=2048 nodes=[attic,home] storage=[default] vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+vm.move Permit oscar with oscar-laptop: vm.configure on vm /vms/web in lab [vm.power, vm.create on vm /projects/lab at attic, node.target on node /nodes/attic at attic, storage.use on storage /storage/default at attic] -> UseDenied { index: 0 }; UseDenied { index: 1 }; UseDenied { index: 2 }; UseDenied { index: 3 }; allow by acl right-4
+vm.move Screen oscar with oscar-laptop: vm.configure on vm /vms/web in lab [] -> allow
+
 # order::a_move_needs_the_power_then_the_node_and_what_the_vm_takes_there
 audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
 placement.plan Permit within vm.create root: vm.create on vm /projects/lab [volume.use on volume /volumes/data in lab, storage.use on storage /storage/fast, network.use on network /projects/lab, network.expose on network /projects/lab, vm.nest] for disk=1 memory=2048 nested=true networks=[user] nodes=[attic,home] reach=all storage=[fast] vcpus=2 -> allow by LocalAdmin
@@ -3415,6 +3429,11 @@ vm.create Has vera on a socket: vm.credentials on vm /projects/lab -> no
 vm.create Has vera on a socket: vm.read on vm /projects/lab -> yes
 vm.create Permit vera on a socket: vm.create on vm /projects/lab [storage.use on storage /storage/default, network.use on network /projects/lab] for disk=1 memory=2048 networks=[user] nodes=[attic,home] reach=lan storage=[default] vcpus=2 -> allow by acl vm-create
 vm.create Screen vera on a socket: vm.create on vm /projects/lab [] -> allow
+
+# order::a_plan_needs_all_that_the_new_vm_does
+audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
+placement.plan Permit oscar with oscar-laptop: vm.create on vm /projects/lab [image.use on image /images, volume.use on volume /volumes/data in lab, image.use on image /images, volume.use on volume /volumes/more in lab, image.use on image /images/alpine, image.use on image /images/debian, storage.use on storage /storage/default, storage.use on storage /storage/fast, storage.use on storage /storage/slow, network.use on network /projects/lab, network.expose on network /projects/lab, vm.nest, node.target on node /nodes/home] for disk=5 exposes=true hostForwards=1 images={alpine:0000000000000000000000000000000000000000000000000000000000000000,debian:0000000000000000000000000000000000000000000000000000000000000000} memory=128 nested=true networks=[user] nodes=[home] reach=lan storage=[default,fast,slow] vcpus=2 -> UseDenied { index: 0 }; UseDenied { index: 1 }; UseDenied { index: 3 }; UseDenied { index: 4 }; UseDenied { index: 5 }; UseDenied { index: 6 }; UseDenied { index: 7 }; UseDenied { index: 8 }; UseDenied { index: 9 }; UseDenied { index: 10 }; UseDenied { index: 11 }; UseDenied { index: 12 }; allow by acl right-4
+placement.plan Screen oscar with oscar-laptop: vm.create on vm /projects/lab [] -> allow
 
 # order::a_restored_vm_is_shown_to_whoever_may_read_that_one
 backup.restore Has oscar with oscar-laptop: vm.credentials on vm /projects/yard -> yes

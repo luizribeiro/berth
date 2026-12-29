@@ -167,10 +167,9 @@ fn image(digit: &str) -> String {
     format!("sha256:{}", digit.repeat(64))
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_new_vm_needs_its_disks_first_and_its_node_last() {
-    let world = World::new().await;
-    let spec = json!({
+/// The spec of a VM that takes something of every kind, in the project `lab`.
+fn takes_everything() -> Value {
+    json!({
         "memory": { "mib": 128 },
         "cpu": { "nested": true },
         "disks": {
@@ -186,31 +185,48 @@ async fn a_new_vm_needs_its_disks_first_and_its_node_last() {
             "web": { "guestPort": 80, "hostAddress": "0.0.0.0" },
         } } },
         "placement": { "target": { "node": "home" } },
-    });
+    })
+}
+
+const FOR_EVERYTHING: [&str; 12] = [
+    "0 image.use /images",
+    "1 volume.use /volumes/data",
+    // The image of the third disk needs the same right as that of the first.
+    "3 volume.use /volumes/more",
+    "4 image.use /images/alpine",
+    "5 image.use /images/debian",
+    "6 storage.use /storage/default",
+    "7 storage.use /storage/fast",
+    "8 storage.use /storage/slow",
+    "9 network.use /projects/lab",
+    "10 network.expose /projects/lab",
+    "11 vm.nest /projects/lab",
+    "12 node.target /nodes/home",
+];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_vm_needs_its_disks_first_and_its_node_last() {
+    let world = World::new().await;
     let digest = "3".repeat(64);
     let body = json!({
-        "id": VmId::new(world.deps.clock.now(), [1; 10]), "name": "web", "project": "lab", "spec": spec,
-        "pins": { "debian": digest, "alpine": digest },
+        "id": VmId::new(world.deps.clock.now(), [1; 10]), "name": "web", "project": "lab",
+        "spec": takes_everything(), "pins": { "debian": digest, "alpine": digest },
     });
     give(&world, "vm.create", "/projects/lab");
     let ask = || request("POST", "/v1/vms", &body);
     let (needed, _) = all_missing(&world, ops::VM_CREATE.spec, ask).await;
-    let expected = [
-        "0 image.use /images",
-        "1 volume.use /volumes/data",
-        // The image of the third disk needs the same right as that of the first.
-        "3 volume.use /volumes/more",
-        "4 image.use /images/alpine",
-        "5 image.use /images/debian",
-        "6 storage.use /storage/default",
-        "7 storage.use /storage/fast",
-        "8 storage.use /storage/slow",
-        "9 network.use /projects/lab",
-        "10 network.expose /projects/lab",
-        "11 vm.nest /projects/lab",
-        "12 node.target /nodes/home",
-    ];
-    assert_eq!(needed, expected);
+    assert_eq!(needed, FOR_EVERYTHING);
+}
+
+/// Otherwise it would show what somebody may not use.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_needs_all_that_the_new_vm_does() {
+    let world = World::new().await;
+    let body = json!({ "project": "lab", "spec": takes_everything() });
+    give(&world, "vm.create", "/projects/lab");
+    let ask = || request("POST", "/v1/placement/plan", &body);
+    let (needed, _) = all_missing(&world, ops::PLACEMENT_PLAN.spec, ask).await;
+    assert_eq!(needed, FOR_EVERYTHING);
 }
 
 /// Nobody on a local socket says where the VM may run, so the plan for it decides first.
@@ -576,6 +592,30 @@ async fn a_move_needs_the_power_then_the_node_and_what_the_vm_takes_there() {
         let (needed, _) = all_missing(&world, ops::VM_MOVE.spec, ask).await;
         assert_eq!(needed, on(&path, expected), "{body}");
     }
+}
+
+/// The disks go along with all that is on them, and the images that they began with can be gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_needs_no_right_to_the_images_of_the_disks() {
+    let world = World::new().await;
+    new_image(&world, "debian").await;
+    let disk = |image: &str| json!({ "source": { "image": image }, "size": 1 });
+    let spec = json!({
+        "disks": { "a": disk("debian"), "b": disk(&format!("sha256:{EMPTY}")) }, "nics": {},
+    });
+    let web = web(&world, json!({ "spec": spec, "pins": { "debian": EMPTY } })).await;
+    let path = format!("/vms/{}", web.metadata.id);
+    let body = json!({ "to": world.attic, "dryRun": true });
+    let ask = || request("POST", &format!("/v1{path}/move"), &body);
+    give(&world, "vm.configure", &path);
+    let (needed, _) = all_missing(&world, ops::VM_MOVE.spec, ask).await;
+    let expected = [
+        "0 vm.power VM",
+        "1 vm.create /projects/lab",
+        "2 node.target /nodes/attic",
+        "3 storage.use /storage/default",
+    ];
+    assert_eq!(needed, on(&path, &expected));
 }
 
 #[tokio::test(flavor = "multi_thread")]
