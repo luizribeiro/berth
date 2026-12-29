@@ -45,14 +45,26 @@ async fn a_lost_answer_to_a_change_is_not_a_failure() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn waiting_ends_in_time() {
-    let node = Node::start(|_| status(202, &operation("running")));
-    let error = node
-        .fails(&["--timeout", "1s", "vm", "start", "web"], 5)
-        .await;
-    let how = format!("roost op wait {OPERATION} --node {NODE}");
-    assert!(error.contains(&how), "{error}");
-    let left = node.json(&["vm", "start", "web", "--no-wait"]).await;
-    assert_eq!(left["state"], "running");
+    async fn check(action: &'static str) {
+        let node = Node::start(move |_| {
+            let mut reply = operation("running");
+            reply["kind"] = action.into();
+            status(202, &reply)
+        });
+        let error = node
+            .fails(&["--timeout", "1s", "vm", action, "web"], 5)
+            .await;
+        let how = format!("roost op wait {OPERATION} --node {NODE}");
+        assert!(error.contains(&how), "{action}: {error}");
+        let left = node.json(&["vm", action, "web", "--no-wait"]).await;
+        assert_eq!(left["state"], "running", "{action}");
+    }
+    tokio::join!(
+        check("start"),
+        check("reset"),
+        check("pause"),
+        check("resume")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

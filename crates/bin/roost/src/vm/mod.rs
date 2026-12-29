@@ -58,17 +58,17 @@ pub enum Command {
     /// Change a VM. Some changes apply when it restarts.
     Set(Box<set::Set>),
     /// Start a VM.
-    Start(StartOrReset),
+    Start(ActionOptions),
     /// Shut a VM down.
     Stop(Power),
     /// Shut a VM down and start it with its current spec.
     Restart(Power),
     /// Reset a VM without shutting it down, as the button on a computer does.
-    Reset(StartOrReset),
+    Reset(ActionOptions),
     /// Pause a running VM in memory. Stopping the VM discards its memory.
-    Pause(PauseOptions),
+    Pause(ActionOptions),
     /// Continue a VM paused by a user on this run.
-    Resume(PauseOptions),
+    Resume(ActionOptions),
     /// Stop a VM and delete it with its disks.
     ///
     /// A protected VM is not deleted, also not with --force, until `roost vm set <VM> --protected
@@ -261,16 +261,7 @@ impl Which {
 }
 
 #[derive(Debug, clap::Args)]
-pub struct StartOrReset {
-    #[command(flatten)]
-    which: Which,
-    /// Return at once.
-    #[arg(long)]
-    no_wait: bool,
-}
-
-#[derive(Debug, clap::Args)]
-pub struct PauseOptions {
+pub struct ActionOptions {
     #[command(flatten)]
     which: Which,
     /// Return once the node accepts the operation.
@@ -538,7 +529,7 @@ async fn move_vm(app: &App, which: Which, request: MoveVm) -> anyhow::Result<()>
     Ok(())
 }
 
-impl StartOrReset {
+impl ActionOptions {
     async fn run(self, app: &App, op: &PowerOp) -> anyhow::Result<()> {
         let more = (!self.no_wait).then_some(Duration::ZERO);
         power(app, op, &self.which, PowerQuery::default(), more).await
@@ -581,7 +572,7 @@ fn graceful(vm: Option<&Vm>) -> Duration {
     Duration::from_secs(seconds.unwrap_or_default().into())
 }
 
-async fn set_paused(app: &App, options: PauseOptions, paused: bool) -> anyhow::Result<()> {
+async fn set_paused(app: &App, options: ActionOptions, paused: bool) -> anyhow::Result<()> {
     let client = app.client().await?;
     let (op, kind) = if paused {
         (&ops::VM_PAUSE, OpKind::Pause)
