@@ -207,6 +207,19 @@ fn only_the_home_node_writes_what_the_fleet_shares() {
     }
 }
 
+/// An invite lets in one device or node, and only the home node knows whether it did.
+#[test]
+fn everything_about_invites_happens_on_the_home_node() {
+    for id in [
+        "invite.list",
+        "invite.create",
+        "invite.delete",
+        "invite.accept",
+    ] {
+        assert_eq!(find(id).unwrap().scope, OpScope::Home, "{id}");
+    }
+}
+
 #[test]
 fn a_spec_is_checked_for_everything_it_names() {
     for id in ["vm.create", "vm.put", "vm.patch", "placement.plan"] {
