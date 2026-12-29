@@ -211,7 +211,7 @@ async fn every_command_works_and_its_json_parses() {
 }
 
 /// Operations that are not in [`commands`], and why.
-const WITHOUT_COMMAND: &[&str] = &[
+const NOT_IN_COMMANDS: &[&str] = &[
     // The dashboard reads these on a timer.
     "telemetry.list",
     "vm.processes",
@@ -255,13 +255,13 @@ fn misplaced<'a>(covered: &BTreeSet<&'a str>, without: &[&'a str]) -> Vec<&'a st
 async fn no_operation_is_forgotten() {
     let node = Node::start(everything);
     let mut covered: BTreeSet<_> = commands(&node).into_iter().map(|(_, op)| op).collect();
-    assert_eq!(misplaced(&covered, WITHOUT_COMMAND), [""; 0]);
-    let gone = [WITHOUT_COMMAND, &["vm.gone"]].concat();
+    assert_eq!(misplaced(&covered, NOT_IN_COMMANDS), [""; 0]);
+    let gone = [NOT_IN_COMMANDS, &["vm.gone"]].concat();
     assert_eq!(misplaced(&covered, &gone), ["vm.gone"]);
     covered.remove("vm.list");
-    assert_eq!(misplaced(&covered, WITHOUT_COMMAND), ["vm.list"]);
-    covered.extend(["vm.list", WITHOUT_COMMAND[0]]);
-    assert_eq!(misplaced(&covered, WITHOUT_COMMAND), [WITHOUT_COMMAND[0]]);
+    assert_eq!(misplaced(&covered, NOT_IN_COMMANDS), ["vm.list"]);
+    covered.extend(["vm.list", NOT_IN_COMMANDS[0]]);
+    assert_eq!(misplaced(&covered, NOT_IN_COMMANDS), [NOT_IN_COMMANDS[0]]);
 }
 
 fn stopped(backend: &str) -> Value {

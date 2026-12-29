@@ -103,7 +103,7 @@ Nothing asks for the rest.
 4. Add what it does to the trait of [the service](../crates/daemon/service/src/vm.rs), to [its implementation](../crates/daemon/node/src/vms.rs) and to the [fakes](../crates/bin/roostd/tests/route_walk/fakes.rs).
 5. Add an example of the body to `body` in [world.rs](../crates/bin/roostd/tests/route_walk/world.rs). The tests there say "EOF while parsing a value" without it.
 6. Say in `NEEDED` in [op_table.rs](../crates/portable/api/tests/op_table.rs) which right it takes. The other tests follow a wrong `requires`. If guests may call the operation or it has `shown_by`, add it to the lists there.
-7. Add [a command](#a-new-command), or say in `WITHOUT_COMMAND` in [commands.rs](../crates/bin/roost/tests/cli/commands.rs) why there is none.
+7. Add [a command](#a-new-command). If it has none, or needs more than a line in `commands` to run, say so in `NOT_IN_COMMANDS` in [commands.rs](../crates/bin/roost/tests/cli/commands.rs).
 
 Nothing asks for the rest.
 
