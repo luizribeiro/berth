@@ -9,7 +9,7 @@ use roost_types::{GiB, MiB, Name, NetworkName, Reach, USUAL_CPU_WEIGHT, VmRef};
 use crate::{
     app::App,
     exit::{not_found, usage},
-    object::{DeleteOptions, Kind, SpecFile, Write},
+    object::{DeleteOptions, Kind, SpecFile, Write, WriteOptions},
     output::{self, Row},
     parse,
 };
@@ -67,7 +67,7 @@ pub struct Create {
     #[command(flatten)]
     file: SpecFile,
     #[command(flatten)]
-    write: Write,
+    write: WriteOptions,
 }
 
 #[derive(Debug, Default, clap::Args)]

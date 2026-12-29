@@ -22,7 +22,7 @@ use serde_json::json;
 use crate::{
     app::App,
     exit::{not_found, usage},
-    object::{self, DeleteOptions, Kind, Write},
+    object::{self, DeleteOptions, Kind, Write, WriteOptions},
     output::{self, Row},
 };
 
@@ -212,7 +212,7 @@ async fn init(app: &App, options: Init) -> anyhow::Result<()> {
             project,
         },
     };
-    let write = Write::default();
+    let write = WriteOptions::default();
     let applied = KEYS.store(&client, path, None, &write, current.as_ref(), body);
     let applied = applied.await.map_err(|error| {
         anyhow::Error::from(error).context(format!(

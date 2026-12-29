@@ -682,6 +682,36 @@ async fn a_key_is_approved_before_it_is_sent() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn something_new_gets_the_labels_that_were_said() {
+    let home = Home::new(None);
+    let node = Node::start(move |seen| match seen.op.id {
+        "grant.get" => problem(ProblemCode::NotFound),
+        _ => home.answer(seen),
+    });
+    node.ok(INIT).await;
+    let file = node.path("ci.pem");
+    let file = file.to_str().unwrap();
+    let public = key(77).public().to_string();
+    let token = ["access", "token", "create", "ci", "--owner", "ana"];
+    let device = ["access", "device", "create", "tablet", "--user", "ana"];
+    for (args, op) in [
+        (
+            &[&token[..], &["--key-file", file]].concat()[..],
+            "token.put",
+        ),
+        (
+            &[&device[..], &["--public-key", &public]].concat(),
+            "device.put",
+        ),
+        (&["grant", "create", "lab", "--max-vms", "1"], "grant.put"),
+    ] {
+        node.ok(&[args, &["--label", "site=attic"]].concat()).await;
+        let labels = &node.last(op).json()["labels"];
+        assert_eq!(*labels, json!({ "site": "attic" }), "{op}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_key_that_exists_is_not_replaced() {
     let home = Home::new(None);
     let chain = home.clone();

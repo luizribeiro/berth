@@ -664,6 +664,42 @@ async fn a_change_keeps_what_it_does_not_name_and_sees_other_writers() {
     assert_eq!(body["labels"], Value::Null);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_change_offers_to_remove_a_label() {
+    let node = Node::start(everything);
+    for (command, is_new) in [
+        ("access token create", true),
+        ("access device create", true),
+        ("grant create", true),
+        ("access token set", false),
+        ("access device set", false),
+        ("grant bind", false),
+    ] {
+        let args: Vec<_> = command.split(' ').chain(["--help"]).collect();
+        let help = node.ok(&args).await;
+        for offered in ["--dry-run", "--force", "--adopt", "--label"] {
+            assert!(help.contains(offered), "{command}: {help}");
+        }
+        assert_eq!(help.contains("--unlabel"), !is_new, "{command}: {help}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn something_new_has_no_label_to_remove() {
+    let node = Node::start(everything);
+    for command in [
+        "access token create ci --key-file ci.pem",
+        "access device create tablet",
+        "grant create lab --max-vms 1",
+    ] {
+        let removal = ["--label", "a=b", "--unlabel", "a"];
+        let args: Vec<_> = command.split(' ').chain(removal).collect();
+        let error = node.fails(&args, 2).await;
+        assert!(error.contains("--unlabel"), "{command}: {error}");
+    }
+    assert!(node.seen().is_empty());
+}
+
 /// It can do that for itself, or the node says that it did.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_is_known_only_in_part_is_shown_and_not_written_back() {

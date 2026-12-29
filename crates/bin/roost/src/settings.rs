@@ -208,11 +208,12 @@ where
         let client = client.replacing(&current.metadata)?;
         let sent = spec.clone();
         let body = PutRequest { labels, spec };
+        let options = &write.options;
         let applied = client
-            .call(&self.put, path, write.query(None), body)
+            .call(&self.put, path, options.query(None), body)
             .await?;
-        object::report(app, self.kind, whose, Some(&current), &applied, write)?;
-        Ok((!write.dry_run).then_some((current.spec, sent)))
+        object::report(app, self.kind, whose, Some(&current), &applied, options)?;
+        Ok((!options.dry_run).then_some((current.spec, sent)))
     }
 }
 

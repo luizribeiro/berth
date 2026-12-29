@@ -216,13 +216,14 @@ fn is_outdated(error: &ClientError) -> bool {
 
 pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
     let (patch, parts) = (options.patch()?, options.parts.read()?);
-    let relabels = !(options.write.labels.label.is_empty() && options.write.unlabel.is_empty());
+    let write = &options.write.options;
+    let relabels = !(write.labels.label.is_empty() && options.write.unlabel.is_empty());
     let respecs = patch.as_object().is_some_and(|patch| !patch.is_empty())
         || !options.require_capability.is_empty()
         || options.parts.is_given()
         || options.boot.is_given()
         || options.reach.is_some();
-    if !relabels && !respecs && !options.write.adopt {
+    if !relabels && !respecs && !write.adopt {
         return Err(usage("nothing to change was given"));
     }
     let client = app.client().await?;
@@ -252,7 +253,7 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
             labels: relabels.then_some(labels),
             spec: respecs.then_some(patch),
         };
-        let query = options.write.query(which.project.clone());
+        let query = write.query(which.project.clone());
         let writer = patches.if_match(&current.metadata.resource_version)?;
         let applied = writer.call(&ops::VM_PATCH, which.path(), query, body);
         match applied.await {
@@ -267,16 +268,16 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
         }
     };
     let name = options.which.vm.to_string();
-    object::report(app, "VM", &name, Some(&current), &applied, &options.write)?;
+    object::report(app, "VM", &name, Some(&current), &applied, write)?;
     remind(&applied.object);
     let taken_out = taken_out(&current.spec, &applied.object.spec);
-    for disk in taken_out.filter(|_| !options.write.dry_run) {
+    for disk in taken_out.filter(|_| !write.dry_run) {
         output::note(format!(
             "the disk {disk} is taken out of the VM; what the guest has written on it is kept as a \
              volume, see `roost volume list`"
         ));
     }
-    if !options.write.dry_run
+    if !write.dry_run
         && let Some(note) = larger_disks(&current, &applied.object)
     {
         output::note(note);
@@ -296,7 +297,7 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
     if let Some(note) = unsaid_reach(&current, &applied.object) {
         output::note(note);
     }
-    if !options.write.dry_run && is_newly_set_up(&current, &applied.object) {
+    if !write.dry_run && is_newly_set_up(&current, &applied.object) {
         output::note(format!(
             "until now the VM had nothing for cloud-init: at the next start, a system that has it \
              takes itself for a new machine, with new SSH host keys and the VM's name as its own; \

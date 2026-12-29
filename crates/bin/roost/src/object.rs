@@ -51,7 +51,7 @@ impl GetQuery for ProjectQuery {
 
 #[derive(Clone, Debug, Default, clap::Args)]
 #[command(next_help_heading = "Options for every change")]
-pub struct Write {
+pub struct WriteOptions {
     /// Show what would change, and change nothing.
     #[arg(long)]
     pub dry_run: bool,
@@ -63,12 +63,9 @@ pub struct Write {
     pub adopt: bool,
     #[command(flatten)]
     pub labels: LabelOptions,
-    /// Remove a label.
-    #[arg(long, value_name = "KEY")]
-    pub unlabel: Vec<LabelKey>,
 }
 
-impl Write {
+impl WriteOptions {
     pub fn query(&self, project: Option<Name>) -> PutQuery {
         PutQuery {
             project,
@@ -78,10 +75,22 @@ impl Write {
             release: false,
         }
     }
+}
 
+#[derive(Clone, Debug, Default, clap::Args)]
+#[command(next_help_heading = "Options for every change")]
+pub struct Write {
+    #[command(flatten)]
+    pub options: WriteOptions,
+    /// Remove a label.
+    #[arg(long, value_name = "KEY")]
+    pub unlabel: Vec<LabelKey>,
+}
+
+impl Write {
     /// Whether these options alone change something.
     pub fn is_change(&self) -> bool {
-        self.adopt || !self.labels.label.is_empty() || !self.unlabel.is_empty()
+        self.options.adopt || !self.options.labels.label.is_empty() || !self.unlabel.is_empty()
     }
 
     /// The labels of an object after the change.
@@ -89,7 +98,7 @@ impl Write {
         let mut labels = current
             .map(|current| current.metadata.labels.clone())
             .unwrap_or_default();
-        labels.0.extend(self.labels.label.iter().cloned());
+        labels.0.extend(self.options.labels.label.iter().cloned());
         labels.0.retain(|key, _| !self.unlabel.contains(key));
         labels
     }
@@ -241,9 +250,10 @@ where
             labels: write.relabel(current.as_ref()),
             spec,
         });
-        let applied = self.store(&client, path, project, write, current.as_ref(), body);
+        let options = &write.options;
+        let applied = self.store(&client, path, project, options, current.as_ref(), body);
         let applied = applied.await?;
-        report(app, self.name, &which, current.as_ref(), &applied, write)
+        report(app, self.name, &which, current.as_ref(), &applied, options)
     }
 
     /// Refuses to go on if the object exists, because a write would replace all of it.
@@ -256,7 +266,13 @@ where
     }
 
     /// Writes an object for which [`Self::must_be_new`] has passed, and says so.
-    pub async fn create(&self, app: &App, path: P, write: &Write, body: B) -> anyhow::Result<()>
+    pub async fn create(
+        &self,
+        app: &App,
+        path: P,
+        write: &WriteOptions,
+        body: B,
+    ) -> anyhow::Result<()>
     where
         B: Payload + Serialize,
         Applied<Resource<S, T>>: Payload + DeserializeOwned,
@@ -273,7 +289,7 @@ where
         client: &Client,
         path: P,
         project: Option<Name>,
-        write: &Write,
+        write: &WriteOptions,
         current: Option<&Resource<S, T>>,
         body: B,
     ) -> Result<Applied<Resource<S, T>>, ClientError>
@@ -311,7 +327,7 @@ pub fn report<S: Serialize, T: Serialize>(
     which: &str,
     before: Option<&Resource<S, T>>,
     applied: &Applied<Resource<S, T>>,
-    write: &Write,
+    write: &WriteOptions,
 ) -> anyhow::Result<()> {
     if app.is_json() {
         return output::json(applied);
@@ -360,11 +376,13 @@ mod tests {
     #[test]
     fn labels_are_added_and_removed() {
         let write = Write {
-            labels: LabelOptions {
-                label: vec![("a".parse().unwrap(), "2".parse().unwrap())],
+            options: WriteOptions {
+                labels: LabelOptions {
+                    label: vec![("a".parse().unwrap(), "2".parse().unwrap())],
+                },
+                ..WriteOptions::default()
             },
             unlabel: vec!["b".parse().unwrap()],
-            ..Write::default()
         };
         let current: Resource<Value, Value> = serde_json::from_value(json!({
             "kind": "group",

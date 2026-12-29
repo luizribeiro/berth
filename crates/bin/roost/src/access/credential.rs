@@ -20,7 +20,7 @@ use crate::{
     app::App,
     exit::{not_found, usage},
     keys::{self, AuthorityOption},
-    object::{DeleteOptions, Kind, SpecFile, Write},
+    object::{DeleteOptions, Kind, SpecFile, Write, WriteOptions},
     output::{self, Row},
     parse,
 };
@@ -52,7 +52,7 @@ pub enum TokenCommand {
         #[command(flatten)]
         key: NewKey,
         #[command(flatten)]
-        write: Write,
+        write: WriteOptions,
     },
     /// Change the roles or the end of a token.
     Set {
@@ -91,7 +91,7 @@ pub enum DeviceCommand {
         #[command(flatten)]
         key: NewKey,
         #[command(flatten)]
-        write: Write,
+        write: WriteOptions,
     },
     /// Change what a device may do.
     Set {

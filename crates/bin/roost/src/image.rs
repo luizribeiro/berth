@@ -298,10 +298,11 @@ async fn pull(
     let (current, name) = (current.as_ref(), path.image.clone());
     let labels = write.relabel(current);
     let body = PutRequest { labels, spec };
-    let applied = IMAGES.store(&client, path.clone(), None, write, current, body);
+    let options = &write.options;
+    let applied = IMAGES.store(&client, path.clone(), None, options, current, body);
     let applied = applied.await?;
-    if write.dry_run {
-        return report(app, IMAGES.name, name.as_str(), current, &applied, write);
+    if options.dry_run {
+        return report(app, IMAGES.name, name.as_str(), current, &applied, options);
     }
     let mut image = applied.object;
     if wait {
