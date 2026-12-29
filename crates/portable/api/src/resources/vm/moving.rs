@@ -66,8 +66,10 @@ pub struct MoveVm {
     /// Request a fresh hardware pin at the destination. Omit to preserve firmware and the exact ABI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switch_backend: Option<SwitchBackend>,
+    #[doc(alias = "vm.move.preflight")]
     #[serde(default)]
     pub dry_run: bool,
+    #[doc(alias = "vm.move.cancel")]
     #[serde(default)]
     pub cancel: bool,
 }

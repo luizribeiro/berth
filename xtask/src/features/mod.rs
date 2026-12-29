@@ -150,14 +150,12 @@ struct Feature {
 
 /// TEMPORARY: keys without an anchor, because their crates change in parallel right now. A key
 /// leaves this list in the commit that puts its alias on the item.
-const UNANCHORED: [&str; 7] = [
+const UNANCHORED: [&str; 5] = [
     "cli.exit-codes",
     "cli.json",
     "fleet.relay",
     "net.ssh",
     "roostd.run",
-    "vm.move.cancel",
-    "vm.move.preflight",
 ];
 
 /// Adds the behaviors that only their source names.
