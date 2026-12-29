@@ -4373,6 +4373,8 @@ vm.exec Screen root: vm.exec on vm /vms/web in lab [] -> allow
 vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
 vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
 vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+vm.locate Deny oscar with oscar-laptop: vm /vms/web in lab -> NoRole
+vm.locate Screen oscar with oscar-laptop: vm.read on vm /vms/web in lab [] -> NoRole
 vm.locate Screen root: vm.read on vm /vms/web in lab [] -> allow
 vm.log Screen root: vm.console on vm /vms/web in lab [] -> allow
 vm.move Screen root: vm.configure on vm /vms/web in lab [] -> allow

@@ -6,7 +6,7 @@ use http::{Request, StatusCode};
 use http_body_util::{BodyExt as _, StreamBody};
 use hyper::body::Frame;
 use roost_api::{
-    AuditRecord, AuthKind, Grant, List, MANAGER_HEADER, OPS, PeerKind, ProblemCode, Verdict,
+    AuditRecord, AuthKind, Grant, List, MANAGER_HEADER, OPS, PeerKind, ProblemCode, Verdict, ops,
 };
 use roost_auth::{
     BuiltinRole, Creator, GrantResolved, PolicyKind, PolicySpec, Principal, Privilege, RoleSpec,
@@ -69,7 +69,7 @@ async fn a_grant_names_its_vms_as_far_as_somebody_says_and_the_caller_may_know()
     }
 
     let names = async |caller| {
-        let op = roost_api::ops::GRANT_LIST.spec;
+        let op = ops::GRANT_LIST.spec;
         let request = request("GET", "/v1/access/grants", &Value::Null);
         let answer = world.ask(caller, op, request).await;
         assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
@@ -132,9 +132,14 @@ async fn a_name_that_another_node_has_too_is_no_name() {
     );
 
     // Whoever may do nothing to it hears nothing of the other one.
-    let op = roost_api::ops::VM_DELETE.spec;
-    let denied = world.ask(Caller::ForeignOperator, op, delete("web")).await;
-    assert_eq!(denied.status, StatusCode::FORBIDDEN, "{}", denied.body);
+    let locate = request("GET", "/v1/vms/web/record?project=lab", &Value::Null);
+    for (op, asked) in [
+        (ops::VM_DELETE.spec, delete("web")),
+        (ops::VM_LOCATE.spec, locate),
+    ] {
+        let denied = world.ask(Caller::ForeignOperator, op, asked).await;
+        assert_eq!(denied.status, StatusCode::FORBIDDEN, "{}", denied.body);
+    }
     let deleted = world.send(root(), delete(id)).await;
     assert_eq!(deleted.status, StatusCode::ACCEPTED, "{}", deleted.body);
 }
@@ -179,7 +184,7 @@ async fn a_new_name_must_be_free_and_takes_the_right_to_create() {
     let elsewhere = VmId::new(UnixMillis(1), [1; 10]);
     let record = world.record(elsewhere, name("db"), &key(ATTIC));
     world.fleet.records.lock().unwrap().push(record);
-    let op = roost_api::ops::VM_RENAME.spec;
+    let op = ops::VM_RENAME.spec;
     let path = format!("/v1/vms/{}/rename", web.metadata.id);
     let rename = async |caller, to: &str| {
         let request = request("POST", &path, &json!({ "name": to }));
