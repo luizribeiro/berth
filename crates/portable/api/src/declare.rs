@@ -5,9 +5,10 @@ use crate::{AuthKind, InManifest, Method, OpSpec};
 /// Declares the operations of one family as typed constants in a module `ops`, which
 /// [`crate::ops`] exports.
 ///
-/// The family says on what its operations act, where they run and whether guests may call them. A row
-/// that differs says so itself. `requires` has no default, so nobody can forget it: `Nothing` lets in
-/// everybody who proves what `caller` asks for.
+/// The family says on what its operations act, where they run and whether guests may call them. `caller`
+/// says what a caller must prove, and without it any authenticated principal will do. A row that differs
+/// says so itself. `requires` has no default, so nobody can forget it: `Nothing` lets in everybody who
+/// proves what `caller` asks for.
 ///
 /// A module that has others below it names them in `with`, and hands their operations on. One that
 /// declares none of its own uses [`families!`]. `collection` binds four of the rows to the resource
@@ -18,7 +19,8 @@ macro_rules! ops {
         $(with: [$($child:ident),* $(,)?],)?
         $(collection: $resource:ident($spec:ty, $path:ty, $query:ty, $body:ident) in $entries:ident
             [$list:ident, $get:ident, $put:ident, $delete:ident],)?
-        target: $target:ident, runs_on: $scope:ident, guests: $guest:ident;
+        target: $target:ident, runs_on: $scope:ident, guests: $guest:ident
+            $(, caller: $caller:ident)?;
         $(
             $(#[doc = $summary:literal])+
             $name:ident: $($id:literal)+ $method:ident $($at:literal)+
@@ -31,6 +33,8 @@ macro_rules! ops {
             use super::*;
 
             $($(pub use super::$child::ops::*;)*)?
+
+            const CALLER: $crate::AuthKind = $crate::declare::caller!($($caller)?);
 
             $(
                 $(#[doc = $summary])+
@@ -51,6 +55,7 @@ macro_rules! ops {
                             target: ::roost_auth::TargetKind::$target,
                             scope: $crate::OpScope::$scope,
                             guest: ::roost_auth::GuestExposure::$guest,
+                            auth: CALLER,
                             ..$crate::OpSpec::of::<$params, $asks, $sends, $reply>(
                                 $crate::Method::$method,
                             )
@@ -165,6 +170,15 @@ macro_rules! privilege {
     };
 }
 
+macro_rules! caller {
+    () => {
+        $crate::AuthKind::Principal
+    };
+    ($caller:ident) => {
+        $crate::AuthKind::$caller
+    };
+}
+
 /// What a row can say that its family does not.
 macro_rules! set {
     ($spec:ident, target $target:ident) => {
@@ -177,7 +191,7 @@ macro_rules! set {
         $spec.guest = ::roost_auth::GuestExposure::$guest;
     };
     ($spec:ident, caller $caller:ident) => {
-        $spec.auth = $crate::AuthKind::$caller;
+        $spec.auth = $crate::declare::caller!($caller);
     };
     ($spec:ident, or ($privilege:ident on $target:ident)) => {
         $spec.alternate = Some((
@@ -326,7 +340,7 @@ macro_rules! families {
     };
 }
 
-pub(crate) use {collection, families, join, ops, privilege, rule, set};
+pub(crate) use {caller, collection, families, join, ops, privilege, rule, set};
 
 #[cfg(test)]
 mod tests {
@@ -350,7 +364,7 @@ mod tests {
         use super::*;
 
         crate::declare::ops! {
-            target: Vm, runs_on: Host, guests: Never;
+            target: Vm, runs_on: Host, guests: Never, caller: Node;
 
             /// Show it
             SHOW: "it.show" Get "/it" (NoPath, NoQuery, NoBody) -> Vm { requires: VmRead }
@@ -400,9 +414,10 @@ mod tests {
                 Some(Privilege::KeyManage)
             );
             assert_eq!(
-                (change.auth, change.scope),
-                (AuthKind::LocalAdmin, crate::OpScope::Home)
+                (show.auth, change.auth),
+                (AuthKind::Node, AuthKind::LocalAdmin)
             );
+            assert_eq!(change.scope, crate::OpScope::Home);
             assert_eq!(change.rules.len(), 4);
             assert_eq!(change.rules[3], Rule::OnTarget(Privilege::VmPower));
             assert_eq!(
