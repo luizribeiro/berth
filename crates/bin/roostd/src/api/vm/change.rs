@@ -181,7 +181,13 @@ async fn patch(
     call.screen(call.found()?).await?;
     let options = call.put_options(&query)?;
     let vms = call.deps().late.vms()?;
-    if patch.switch_backend.is_some() {
+    // Without `..`, so that somebody decides whether a new field names an object.
+    let PatchVm {
+        switch_backend,
+        spec,
+        labels: _,
+    } = &patch;
+    if switch_backend.is_some() {
         let target = call.found()?;
         let objects = |object| {
             Ok(match object {
@@ -206,7 +212,7 @@ async fn patch(
         async move { vms.patch(&permit, patch, options).await }
     };
     let nothing = json!({});
-    let change = SpecChange::Patch(patch.spec.as_ref().unwrap_or(&nothing));
+    let change = SpecChange::Patch(spec.as_ref().unwrap_or(&nothing));
     call.change(options, change, apply).await
 }
 

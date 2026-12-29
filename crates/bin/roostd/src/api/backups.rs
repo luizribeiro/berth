@@ -83,7 +83,15 @@ async fn make(
     backup: BackupVm,
 ) -> Result<Operation, Problem> {
     let vm = call.found()?;
-    let facts = |BackupObject::Stopped| Ok(when(backup.stop, vm));
+    // Without `..`, so that somebody decides whether a new field names an object.
+    let BackupVm {
+        // A directory of the node, which takes no right of its own.
+        root: _,
+        stop,
+        graceful_seconds: _,
+        same_disk: _,
+    } = backup;
+    let facts = |BackupObject::Stopped| Ok(when(stop, vm));
     let permit = call.permit_with(vm, &facts).await?;
     call.deps().late.vms()?.back_up(&permit, backup).await
 }
@@ -95,11 +103,12 @@ async fn restore_over(
     restore: RestoreVm,
 ) -> Result<Operation, Problem> {
     let permit = call.permit_found().await?;
-    let backup = call.backup(restore.backup).await?;
+    let RestoreVm { backup, access } = restore;
+    let backup = call.backup(backup).await?;
     let opens = ops::BACKUP_OPEN.spec;
     let opens = call.permit_for(opens, &backup, &()).await?;
     let vms = call.deps().late.vms()?;
-    vms.restore_over(&permit, &opens, restore.access).await
+    vms.restore_over(&permit, &opens, access).await
 }
 
 async fn list(
@@ -168,21 +177,31 @@ async fn restore_beside(
     let id = *restore
         .id
         .get_or_insert_with(|| VmId::new(now, rand::random()));
+    // Without `..`, so that somebody decides whether a new field names an object.
+    let RestoreBackup {
+        name,
+        project,
+        labels,
+        spec,
+        id: _,
+        identity: _,
+        access: _,
+    } = &restore;
     let copy = CreateVm {
         id: Some(id),
-        name: restore.name.clone(),
-        project: restore.project.clone(),
-        labels: restore.labels.clone(),
-        spec: restore.spec.clone(),
+        name: name.clone(),
+        project: project.clone(),
+        labels: labels.clone(),
+        spec: spec.clone(),
         pins: std::collections::BTreeMap::new(),
     };
     let completed = call.completed(&copy).await?;
     let needs = call.needs(&copy, &completed.spec, &[call.me()]).await?;
-    let vm = Target::new_vm(restore.project.clone(), call.me());
+    let vm = Target::new_vm(project.clone(), call.me());
     let facts = (needs.uses, |CopyObject::Project| Ok(vec![vm.clone()]));
     let permit = call.permit_with(&source, &facts).await?;
     let late = &call.deps().late;
-    let labels = restore.labels.clone();
+    let labels = labels.clone();
     let created = late.vms()?.restore_beside(&permit, restore).await?;
     Ok(call.made(&vm, created, labels, copy.spec))
 }

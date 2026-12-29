@@ -35,6 +35,8 @@ async fn change(
         call.current().await?,
         call.deps().late.fleet()?.node_facts(),
     );
+    // Without `..`, so that somebody decides whether a new field names an object.
+    let SnapshotVm { name: _ } = &request;
     // Disks and EFI variables are copied within their pools.
     let facts = |SnapshotObject::Pool| {
         let spec = settings::of_vm(&vm)?.spec;

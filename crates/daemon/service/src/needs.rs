@@ -181,7 +181,17 @@ impl Needs {
     /// Fails if an image that the spec names has no pin, or if the size of an image is not known.
     /// That `NotFound` must not reach a caller that may not read the image.
     pub fn of(ask: &Ask<'_>) -> Result<Self, Problem> {
-        let (create, spec) = (ask.create, ask.spec);
+        // Without `..`, so that somebody decides whether a new field names an object.
+        let CreateVm {
+            project,
+            pins,
+            id: _,
+            name: _,
+            labels: _,
+            // As it was before it was complete.
+            spec: _,
+        } = ask.create;
+        let spec = ask.spec;
         let mut images = BTreeMap::new();
         let mut storage = BTreeSet::new();
         let mut disk = GiB(0);
@@ -193,7 +203,7 @@ impl Needs {
                 DiskSource::Blank => wanted.size,
                 DiskSource::Image(image) => {
                     if let ImageRef::Name(image) = image {
-                        let pin = create.pins.get(image);
+                        let pin = pins.get(image);
                         let pin = pin.ok_or_else(|| unpinned(name, image))?;
                         images.insert(image.clone(), *pin);
                     }
@@ -213,7 +223,7 @@ impl Needs {
         let nics = spec.nics();
         let networks = nics.values().map(|nic| nic.network.clone()).collect();
         let there = Place {
-            project: &create.project,
+            project,
             node: ask.me,
             nodes: ask.nodes,
         };

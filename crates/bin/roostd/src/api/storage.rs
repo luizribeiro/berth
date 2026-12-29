@@ -115,7 +115,15 @@ async fn put_image(
     image: PutRequest<ImageSpec>,
 ) -> Result<Applied<Image>, Problem> {
     let target = call.image(&ImageRef::Name(path.image)).await?;
-    let stored = call.stored(None, &image.spec.storage)?;
+    // Without `..`, so that somebody decides whether a new field names an object.
+    let ImageSpec {
+        storage,
+        url: _,
+        sha256: _,
+        format: _,
+        arch: _,
+    } = &image.spec;
+    let stored = call.stored(None, storage)?;
     let permit = call.permit_with(&target, &stored).await?;
     let options = call.put_options(&query)?;
     let storage = call.deps().late.storage()?;
@@ -169,11 +177,20 @@ fn missing(parameter: &str) -> Problem {
 
 async fn import(mut call: Call, path: ImagePath, query: ImportQuery) -> Result<Reply, Problem> {
     let target = call.image(&ImageRef::Name(path.image)).await?;
-    let pool = query.storage.unwrap_or_else(Name::default_storage);
+    // Without `..`, so that somebody decides whether a new field names an object.
+    let ImportQuery {
+        storage,
+        sha256,
+        format,
+        arch,
+        adopt,
+        force,
+    } = query;
+    let pool = storage.unwrap_or_else(Name::default_storage);
     let stored = call.stored(None, &pool)?;
     let permit = call.permit_with(&target, &stored).await?;
     let signed = call.caller()?.upload;
-    let sha256 = match (signed, query.sha256) {
+    let sha256 = match (signed, sha256) {
         (Some(signed), Some(named)) if signed != named => {
             return Err(invalid("the proof is for other content than the query"));
         }
@@ -181,13 +198,13 @@ async fn import(mut call: Call, path: ImagePath, query: ImportQuery) -> Result<R
     };
     let import = ImportImage {
         sha256: sha256.ok_or_else(|| missing("sha256"))?,
-        format: (query.format).ok_or_else(|| missing("format"))?,
-        arch: query.arch,
+        format: format.ok_or_else(|| missing("format"))?,
+        arch,
         storage: pool,
     };
     let options = WriteOptions {
-        adopt: query.adopt,
-        force: query.force,
+        adopt,
+        force,
         ..call.write_options()?
     };
     let body = call.upload.take();
@@ -207,7 +224,14 @@ async fn convert(
     request: ConvertImage,
 ) -> Result<Image, Problem> {
     let destination = call.image(&ImageRef::Name(path.image)).await?;
-    let stored = call.stored(Some(&request.source), &request.storage)?;
+    // Without `..`, so that somebody decides whether a new field names an object.
+    let ConvertImage {
+        source,
+        storage,
+        sha256: _,
+        format: _,
+    } = &request;
+    let stored = call.stored(Some(source), storage)?;
     let permit = call.permit_with(&destination, &stored).await?;
     let storage = call.deps().late.storage()?;
     let image = storage
@@ -281,7 +305,9 @@ async fn put_volume(
     volume: PutRequest<VolumeSpec>,
 ) -> Result<Applied<Volume>, Problem> {
     let target = call.volume(&path.volume, query.project.clone()).await?;
-    let stored = call.stored(None, &volume.spec.storage)?;
+    // Without `..`, so that somebody decides whether a new field names an object.
+    let VolumeSpec { size: _, storage } = &volume.spec;
+    let stored = call.stored(None, storage)?;
     let permit = call.permit_with(&target, &stored).await?;
     let options = call.put_options(&query)?;
     let storage = call.deps().late.storage()?;

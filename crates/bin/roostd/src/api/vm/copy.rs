@@ -38,12 +38,19 @@ async fn clone(
 async fn copy(call: &Call, clone: CloneVm) -> Result<VmCreated, Problem> {
     let source = call.found()?;
     let current = call.current().await?;
-    let project = (clone.project.clone()).or_else(|| source.project.clone());
+    // Without `..`, so that somebody decides whether a new field names an object.
+    let CloneVm {
+        name,
+        project,
+        labels,
+        id: _,
+    } = &clone;
+    let project = (project.clone()).or_else(|| source.project.clone());
     let project = project.unwrap_or_else(Name::default_project);
     let completed = settings::of_vm(&current)?.for_clone();
     let copy = CreateVm {
         id: None,
-        name: clone.name.clone(),
+        name: name.clone(),
         project: project.clone(),
         labels: Labels::default(),
         spec: completed.spec.clone().into_inner(),
@@ -55,7 +62,7 @@ async fn copy(call: &Call, clone: CloneVm) -> Result<VmCreated, Problem> {
     let vm = Target::new_vm(project, call.me());
     let facts = (needs.uses, |CopyObject::Project| Ok(vec![vm.clone()]));
     let permit = call.permit_with(source, &facts).await?;
-    let labels = clone.labels.clone();
+    let labels = labels.clone();
     let vms = call.deps().late.vms()?;
     let created = vms.clone_vm(&permit, clone, &current.metadata.resource_version);
     let created = created.await?;
