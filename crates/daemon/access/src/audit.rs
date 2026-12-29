@@ -81,6 +81,8 @@ struct Inner {
     clock: Arc<dyn Clock>,
     capacity: u64,
     pending: Mutex<Pending>,
+    /// Held while records are neither in `pending` nor on disk, so that a list does not miss them.
+    writing: tokio::sync::Mutex<()>,
     news: Notify,
 }
 
@@ -119,6 +121,7 @@ impl AuditLog {
             clock,
             capacity,
             pending: Mutex::default(),
+            writing: tokio::sync::Mutex::default(),
             news: Notify::new(),
         }))
     }
@@ -223,6 +226,7 @@ impl Inner {
 
     /// Writes what is new, and the repetitions of what is not as soon as no more are added to them.
     async fn flush(&self, all: bool) -> Result<(), StoreError> {
+        let _writing = self.writing.lock().await;
         let now = self.clock.monotonic();
         let mut batch = Vec::new();
         self.pending().records.retain(|key, waiting| {
@@ -427,6 +431,38 @@ mod tests {
         setup.log.0.flush(false).await.unwrap();
         assert_eq!(counts(setup.stored().await), [500, 1, 3]);
         assert!(setup.log.0.pending().records.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_list_has_the_refusals_that_are_being_written() {
+        let directory = tempfile::tempdir().unwrap();
+        // One in memory reads and writes in turns.
+        let store = Store::open(&directory.path().join("store")).unwrap();
+        let clock = Arc::new(TestClock::default());
+        let log = AuditLog::with_capacity(store.clone(), clock, CAPACITY);
+        log.0.remember(record("vm.stop", "/vms/a", deny()));
+
+        let (go_on, waits) = std::sync::mpsc::channel();
+        let query = AuditQuery::default();
+        let (blocker, flushed, listed, ()) = tokio::join!(
+            biased;
+            store.write(move |_| {
+                waits.recv().unwrap();
+                Ok(())
+            }),
+            log.0.flush(false),
+            log.list(&query),
+            async {
+                // Runs after what the list has read, if that does not wait for the write.
+                store.read(|_| Ok(())).await.unwrap();
+                log.add(record("vm.stop", "/vms/b", deny())).await.unwrap();
+                go_on.send(()).unwrap();
+            },
+        );
+        blocker.unwrap();
+        flushed.unwrap();
+        let targets: Vec<_> = listed.unwrap().into_iter().map(|it| it.target).collect();
+        assert!(targets.contains(&"/vms/a".to_owned()), "{targets:?}");
     }
 
     #[tokio::test]
