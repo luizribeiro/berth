@@ -7,7 +7,7 @@ mod node;
 use std::{path::Path, time::Duration};
 
 use node::{Node, failed, id, name};
-use roost_api::{Manifest, Problem, ProblemCode};
+use roost_api::{COLLECTIONS, Kind, Manifest, Problem, ProblemCode};
 use roost_auth::{Signed, Signer, SoftwareKey};
 use roost_client::Client;
 use roost_converge::{ApplyError, ApplyOptions, Outcome, Report, run};
@@ -158,6 +158,34 @@ async fn everything_is_created_in_an_order_that_works() {
     }
     let nix = Manager::on(name("nix"), id(1));
     assert_eq!(bench.node.manager("/v1/vms/web"), json!(nix));
+}
+
+/// `run` compiles without one of these as soon as its pattern says `_` for the field.
+#[tokio::test]
+async fn every_collection_is_applied_and_pruned() {
+    let bench = Bench::new();
+    let manifest = everything();
+    bench.apply(&manifest).await;
+    let applied = bench.node.writes();
+    bench.apply(&json!({})).await;
+    let pruned = bench.node.writes();
+    for found in COLLECTIONS {
+        let (kind, property) = (found.kind, found.property);
+        let entries = manifest[property].as_object();
+        let entries = entries.unwrap_or_else(|| panic!("{kind}: add one to `everything`"));
+        let end = match kind {
+            // They joined or logged in, so they outlive their entry and only lose their manager.
+            Kind::Device | Kind::Node => "PUT",
+            _ => "DELETE",
+        };
+        for name in entries.keys() {
+            let path = format!("{}/{name}", found.list.path);
+            let is_applied = applied.contains(&format!("PUT {path}"));
+            assert!(is_applied, "{kind}: `run` has no `apply` for it");
+            let is_pruned = pruned.contains(&format!("{end} {path}"));
+            assert!(is_pruned, "{kind}: `run` has no `prune` for it");
+        }
+    }
 }
 
 #[tokio::test]
