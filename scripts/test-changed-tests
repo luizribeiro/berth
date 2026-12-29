@@ -18,6 +18,28 @@ for crate in tests/{one,one-more,two,checks,e2e,conformance} backends/qemu platf
     touch "crates/$crate/src/lib.rs"
 done
 touch crates/tests/one/src/old.rs
+write() { cat >"$1"; }
+write xtask/src/lib.rs <<<'const MATRIX: &str = "crates/tests/conformance/catalogue.json";'
+write crates/tests/conformance/src/lib.rs <<<'fn page() -> PathBuf { root().expect("a message").join("docs/guide/backend-support.md") }'
+write crates/bin/relay/src/lib.rs <<<'#[path = "../../../platform/transport/tests/fleet/mod.rs"] mod fleet;'
+write crates/tests/e2e/src/lib.rs <<<'#[path = "../../../platform/transport/tests/fleet/mod.rs"] mod fleet;'
+write crates/daemon/node/src/lib.rs <<'RUST'
+const OFFERS: &str = include_str!(
+    "../../../tests/conformance/catalogue.json"
+);
+RUST
+write crates/platform/transport-iroh/src/lib.rs <<'RUST'
+#[path = "../../transport/tests/fleet/mod.rs"]
+mod fleet;
+RUST
+write crates/tests/one/src/lib.rs <<'RUST'
+#[path = "../../two/src/shared.rs"]
+mod shared;
+const ROWS: &str = include_str!(concat!("../../two/data/rows-", env!("CARGO_PKG_VERSION"), ".json"));
+RUST
+write crates/tests/two/src/shared.rs <<'RUST'
+const NOTES: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../daemon/node/notes.json"));
+RUST
 git add .
 git -c user.name=Test -c user.email=test@example.invalid commit --no-gpg-sign -qm initial
 
@@ -51,8 +73,15 @@ check_fixture crates/platform/hostfx/src/backends.rs \
 check_fixture crates/platform/hostfx/src/paths.rs 'package(=roost-hostfx) | package(=xtask)'
 check_fixture crates/platform/transport/tests/fleet/mod.rs \
     'package(=roost-e2e) | package(=roost-relay) | package(=roost-transport) | package(=roost-transport-iroh) | package(=xtask)'
+# Beside a module that others include, so it can be a part of that.
+check_fixture crates/platform/transport/tests/fleet/lab.rs \
+    'package(=roost-e2e) | package(=roost-relay) | package(=roost-transport) | package(=roost-transport-iroh) | package(=xtask)'
 check_fixture crates/platform/transport/tests/other.rs 'package(=roost-transport) | package(=xtask)'
 check_fixture crates/platform/transport/tests/other.txt 'package(=roost-transport)'
+check_fixture crates/tests/two/data/rows-0.1.0.json 'package(=roost-one) | package(=roost-two)'
+# One includes a module of two, and this is included there.
+check_fixture crates/daemon/node/notes.json 'package(=roost-node) | package(=roost-one) | package(=roost-two)'
+check_fixture docs/guide/other.md ''
 
 echo 'new' >crates/tests/one-more/src/$'a\nb.rs'
 [[ $("$filter") == 'package(=roost-one-more) | package(=xtask)' ]]

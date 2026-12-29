@@ -8,6 +8,7 @@ case "${1:-}" in
     *) echo "usage: scripts/changed-tests [--dependents]" >&2; exit 2 ;;
 esac
 
+folders=$(git ls-files --cached --others --exclude-standard | sed -n 's|/.*||p' | sort -u | paste -sd '|' -)
 # Git paths can contain newlines. Disabling rename detection includes the old crate in a move.
 {
     cargo metadata --format-version=1 --no-deps
@@ -15,35 +16,55 @@ esac
         git diff HEAD --no-renames --name-only -z
         git ls-files --others --exclude-standard -z
     } | jq -Rs 'split("\u0000")'
-} | jq -rs --arg selector "$select" '
-    # Cargo metadata cannot see tests reading files from outside their own crate.
+    # The text of each source that names a file outside its crate. Git ends with 1 if none does.
+    { git grep --untracked -lzE "([.][.]|$folders)/" -- '*.rs' || (( $? == 1 )); } |
+        xargs -0 jq -nR 'reduce inputs as $line ({}; .[input_filename] += $line + "\n")' /dev/null
+} | jq -rs --arg selector "$select" --arg folders "$folders" '
+    # What a test depends on without naming it.
     def shared_with:
         if startswith("crates/tests/checks/") then ["roost-conformance", "roost-e2e"]
-        elif . == "crates/tests/conformance/catalogue.json" then ["roost-node"]
         # The support table compares what the backends offer.
-        elif . == "docs/guide/backend-support.md" or startswith("crates/backends/")
-            or . == "crates/platform/hostfx/src/backends.rs"
+        elif startswith("crates/backends/") or . == "crates/platform/hostfx/src/backends.rs"
         then ["roost-conformance"]
-        elif . == "crates/platform/transport/tests/fleet/mod.rs"
-        then ["roost-relay", "roost-transport-iroh", "roost-e2e"]
         else [] end;
     # The feature catalogue finds tests and features in every source file.
     def in_catalogue:
         (startswith("crates/") and (endswith(".rs") or endswith("/Cargo.toml")))
-        or (startswith("nix/") and endswith(".nix"))
-        or . == "crates/tests/conformance/catalogue.json" or . == "crates/bin/roost/commands.json"
-        or . == "crates/daemon/service/config.schema.json" or . == "docs/feature-index.json";
+        or (startswith("nix/") and endswith(".nix"));
+
+    # Cargo metadata cannot see what a crate reads from outside, so look for the names of files. One
+    # with ".." counts for every file with the same end, wherever the source is. A name that is put
+    # together is not seen, as in `join("docs").join("x.md")` or `format!("docs/{name}.md")`, and
+    # neither is an include with a computed name.
+    def names:
+        scan("([.][.]/|(?<!\\w)(?:\($folders))/)([^\"\\\\\\s]+)\"") | add |
+        if contains("../") | not then {root: .}
+        else
+            sub(".*[.][.]/"; "") |
+            # A module can have others beside it, and `concat!` can add to a name.
+            if test("/") then {part: "/\(sub("[^/]*[.]rs$"; ""))"} else {end: "/\(.)"} end
+        end;
+    def is_named($name):
+        if $name.root then . + "/" | startswith($name.root + "/")
+        else "/" + . | contains($name.part // "") and endswith($name.end // "") end;
+    (.[2:] | add // {} | map_values([names]) | to_entries) as $sources |
+    # Whoever names a file that changed counts as changed, and so does whoever names that one.
+    def with_readers:
+        . as $changed |
+        ($changed + [$sources[] | select(any(.value[] as $name | $changed[] | is_named($name); .)).key] | unique) |
+        if . == $changed then . else with_readers end;
 
     .[0] as $workspace | .[1] as $paths |
     if any($paths[]; test("^(Cargo[.](toml|lock)|rust-toolchain[.]toml|[.]cargo/.*|[.]config/nextest[.]toml)$"))
     then "all()"
     else
         [$paths[] | shared_with[], if in_catalogue then "xtask" else empty end] as $extra |
+        ($paths | unique | with_readers) as $changed |
         [
             $workspace.packages[] |
             (.manifest_path | ltrimstr($workspace.workspace_root + "/") | rtrimstr("Cargo.toml")) as $crate |
             .name as $name |
-            select(($extra | index($name)) or any($paths[]; startswith($crate))) |
+            select(($extra | index($name)) or any($changed[]; startswith($crate))) |
             "\($selector)(=\($name))"
         ] | sort | join(" | ")
     end
