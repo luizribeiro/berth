@@ -8,8 +8,10 @@ use crate::login::default_user;
 
 const ARCH: Arch = if cfg!(target_arch = "aarch64") {
     Arch::Aarch64
-} else {
+} else if cfg!(target_arch = "x86_64") {
     Arch::X86_64
+} else {
+    panic!("the guest agent is built only for x86_64 and aarch64")
 };
 
 /// `/sys/class/net/<name>/type` of an Ethernet card.

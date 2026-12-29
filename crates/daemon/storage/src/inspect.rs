@@ -49,14 +49,7 @@ pub struct InspectArgs {
 }
 
 fn parse_format(text: &str) -> Result<ImageFormat, String> {
-    serde_json::from_value(text.into()).map_err(|_| "must be qcow2 or raw".to_owned())
-}
-
-pub const fn format_key(format: ImageFormat) -> &'static str {
-    match format {
-        ImageFormat::Qcow2 => "qcow2",
-        ImageFormat::Raw => "raw",
-    }
+    text.parse().map_err(|_| "must be qcow2 or raw".to_owned())
 }
 
 const fn worker_limits(expand: bool) -> WorkerLimits {
@@ -254,7 +247,7 @@ impl ChildInspector {
         let mut args = vec![
             "inspect-image".to_owned(),
             "--format".to_owned(),
-            format_key(format).to_owned(),
+            format.as_str().to_owned(),
         ];
         if let Some(expand) = expand {
             args.extend(["--expand".to_owned(), expand.digest.to_string()]);
@@ -551,6 +544,15 @@ mod tests {
                     Some("import a verified RAW image or convert it on another capable node")
                 );
             }
+        }
+    }
+
+    #[test]
+    fn the_worker_is_told_the_format_by_name() {
+        assert_eq!(parse_format("qcow2"), Ok(ImageFormat::Qcow2));
+        assert_eq!(parse_format("raw"), Ok(ImageFormat::Raw));
+        for other in ["RAW", "iso", ""] {
+            assert_eq!(parse_format(other), Err("must be qcow2 or raw".to_owned()));
         }
     }
 

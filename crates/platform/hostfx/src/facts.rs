@@ -9,11 +9,7 @@ use crate::{Bundle, HostError, UnitManager, cpu::Cpu, error::Context};
 pub(crate) fn gather(bundle: &Bundle, units: &impl UnitManager) -> Result<HostFactsRaw, HostError> {
     let uname = rustix::system::uname();
     let machine = uname.machine().to_string_lossy();
-    let arch = match &*machine {
-        "x86_64" => Arch::X86_64,
-        "aarch64" | "arm64" => Arch::Aarch64,
-        other => return Err(HostError::Invalid(format!("roost does not run on {other}"))),
-    };
+    let arch = architecture(&machine)?;
     #[cfg(target_os = "macos")]
     let (cpu, memory, nesting) = darwin()?;
     #[cfg(not(target_os = "macos"))]
@@ -56,6 +52,17 @@ pub(crate) fn gather(bundle: &Bundle, units: &impl UnitManager) -> Result<HostFa
             .collect::<BTreeMap<_, _>>(),
         guest_agent: bundle.guest_agent().map(|path| path.display().to_string()),
     })
+}
+
+fn architecture(machine: &str) -> Result<Arch, HostError> {
+    // Darwin's uname calls aarch64 "arm64".
+    let name = if machine == "arm64" {
+        "aarch64"
+    } else {
+        machine
+    };
+    name.parse()
+        .map_err(|_| HostError::Invalid(format!("roost does not run on {machine}")))
 }
 
 #[cfg(target_os = "macos")]
@@ -127,6 +134,21 @@ mod tests {
             assert_eq!(is_on(parameter), on, "{parameter:?}");
         }
         assert!(!is_on(""));
+    }
+
+    #[test]
+    fn a_machine_is_one_of_two_architectures() {
+        for (machine, arch) in [
+            ("x86_64", Arch::X86_64),
+            ("aarch64", Arch::Aarch64),
+            ("arm64", Arch::Aarch64),
+        ] {
+            assert_eq!(architecture(machine).unwrap(), arch, "{machine}");
+        }
+        assert!(matches!(
+            architecture("riscv64"),
+            Err(HostError::Invalid(reason)) if reason == "roost does not run on riscv64"
+        ));
     }
 
     #[test]

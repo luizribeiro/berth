@@ -533,13 +533,6 @@ fn own_port(device: &str) -> usize {
     position.unwrap_or_else(|| panic!("{device} has no port"))
 }
 
-const fn format_name(format: ImageFormat) -> &'static str {
-    match format {
-        ImageFormat::Raw => "raw",
-        ImageFormat::Qcow2 => "qcow2",
-    }
-}
-
 /// Stands in a JSON argument where another part goes. Nothing else that ends up in one has it.
 const HOLE: &str = "@";
 fn json_with(value: &Value, part: Arg) -> Arg {
@@ -706,7 +699,7 @@ impl Argv {
         self.descriptor(slot);
         let mut node = json!({
             "node-name": slot.as_str(),
-            "driver": format_name(format),
+            "driver": format.as_str(),
             "read-only": read_only,
             "discard": "unmap",
             "file": {

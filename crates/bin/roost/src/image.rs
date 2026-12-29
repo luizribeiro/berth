@@ -104,20 +104,26 @@ pub enum FormatArg {
     Raw,
 }
 
+impl From<FormatArg> for ImageFormat {
+    fn from(format: FormatArg) -> Self {
+        match format {
+            FormatArg::Qcow2 => Self::Qcow2,
+            FormatArg::Raw => Self::Raw,
+        }
+    }
+}
+
 pub fn arch(text: &str) -> Result<Arch, String> {
-    let arches = [Arch::X86_64, Arch::Aarch64];
-    let arch = arches.into_iter().find(|arch| arch.as_str() == text);
-    arch.ok_or_else(|| "expected x86_64 or aarch64".to_owned())
+    text.parse()
+        .map_err(|_| "expected x86_64 or aarch64".to_owned())
 }
 
 impl About {
     /// The content of an image never says what its format is: a guest could have written the
     /// header of another format into its own raw disk.
     fn format(&self, name: &str) -> anyhow::Result<ImageFormat> {
-        match self.format {
-            Some(FormatArg::Qcow2) => return Ok(ImageFormat::Qcow2),
-            Some(FormatArg::Raw) => return Ok(ImageFormat::Raw),
-            None => {}
+        if let Some(format) = self.format {
+            return Ok(format.into());
         }
         let path = name.split(['?', '#']).next().unwrap_or_default();
         match path.rsplit_once('.') {
@@ -139,19 +145,12 @@ impl Row for Image {
         vec![
             self.metadata.name.to_string(),
             state(&self.status.state),
-            format(self.spec.format).to_owned(),
+            self.spec.format.as_str().to_owned(),
             output::maybe(self.spec.arch.as_ref()),
             output::bytes(self.status.size),
             digest.chars().take(12).collect(),
             self.status.node.to_string(),
         ]
-    }
-}
-
-fn format(format: ImageFormat) -> &'static str {
-    match format {
-        ImageFormat::Qcow2 => "qcow2",
-        ImageFormat::Raw => "raw",
     }
 }
 
@@ -191,10 +190,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             let request = roost_api::ConvertImage {
                 source: original.metadata.name,
                 sha256: original.spec.sha256,
-                format: match format {
-                    FormatArg::Raw => ImageFormat::Raw,
-                    FormatArg::Qcow2 => ImageFormat::Qcow2,
-                },
+                format: format.into(),
                 storage: storage.unwrap_or_else(Name::default_storage),
             };
             let path = ImagePath { image: destination };
@@ -382,5 +378,14 @@ mod tests {
         }
         let said = about(Some(FormatArg::Raw)).format("debian.img").unwrap();
         assert_eq!(said, ImageFormat::Raw);
+        let said = about(Some(FormatArg::Qcow2)).format("debian.raw").unwrap();
+        assert_eq!(said, ImageFormat::Qcow2);
+    }
+
+    #[test]
+    fn an_architecture_has_only_its_own_name() {
+        assert_eq!(arch("x86_64"), Ok(Arch::X86_64));
+        assert_eq!(arch("aarch64"), Ok(Arch::Aarch64));
+        assert_eq!(arch("arm64"), Err("expected x86_64 or aarch64".to_owned()));
     }
 }

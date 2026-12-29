@@ -69,10 +69,7 @@ pub(crate) fn write_overlay(
 }
 
 fn header(base: &Sha256, base_format: ImageFormat, bytes: u64, l1_entries: u64) -> Vec<u8> {
-    let format: &[u8] = match base_format {
-        ImageFormat::Qcow2 => b"qcow2",
-        ImageFormat::Raw => b"raw",
-    };
+    let format = base_format.as_str().as_bytes();
     let mut extensions = Vec::new();
     extensions.extend(BACKING_FORMAT.to_be_bytes());
     extensions.extend((format.len() as u32).to_be_bytes());

@@ -7,7 +7,7 @@ use roost_sandbox::{
 };
 use roost_types::ImageFormat;
 
-use super::{ExpansionRequest, format_key, worker_problem};
+use super::{ExpansionRequest, worker_problem};
 
 pub(super) async fn start(
     sandbox: &Sandbox,
@@ -19,7 +19,7 @@ pub(super) async fn start(
 ) -> Result<WorkerRun, Problem> {
     let expanding = expansion.is_some();
     let action = if expanding { "expanding" } else { "inspecting" };
-    let mut args = vec!["--format".to_owned(), format_key(format).to_owned()];
+    let mut args = vec!["--format".to_owned(), format.as_str().to_owned()];
     if let Some(request) = expansion {
         args.extend([
             "--expand".to_owned(),

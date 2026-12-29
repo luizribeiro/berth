@@ -1,8 +1,9 @@
 use proptest::prelude::*;
 use roost_types::{
     Arch, Autostart, BackendId, Blake3, Bytes64, DeviceSlot, FleetId, GiB, GuestMetadata,
-    InstanceName, LabelKey, LabelValue, Labels, LoginName, Mac, MiB, Millis, Name, NodeId,
-    ObjectId, ParseError, RuntimeId, SemVer, Sha256, SlotName, UniqueName, UnixMillis, VmId, VmRef,
+    ImageFormat, InstanceName, LabelKey, LabelValue, Labels, LoginName, Mac, MiB, Millis, Name,
+    NodeId, ObjectId, ParseError, RuntimeId, SemVer, Sha256, SlotName, UniqueName, UnixMillis,
+    VmId, VmRef,
 };
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -43,6 +44,9 @@ fn values_have_one_json_form_and_survive_postcard() {
     );
     round_trips(&Bytes64(vec![0xff, 0xfe]), "\"__4\"");
     round_trips(&Arch::X86_64, "\"x86_64\"");
+    round_trips(&Arch::Aarch64, "\"aarch64\"");
+    round_trips(&ImageFormat::Qcow2, "\"qcow2\"");
+    round_trips(&ImageFormat::Raw, "\"raw\"");
     round_trips(&"web-1".parse::<Name>().unwrap(), "\"web-1\"");
     round_trips(&"qemu".parse::<BackendId>().unwrap(), "\"qemu\"");
     round_trips(&"disk-0".parse::<SlotName>().unwrap(), "\"disk-0\"");
@@ -54,6 +58,24 @@ fn values_have_one_json_form_and_survive_postcard() {
     );
     round_trips(&Autostart { order: 3 }, r#"{"order":3}"#);
     round_trips(&MiB(2048), "2048");
+}
+
+#[test]
+fn architectures_and_image_formats_have_one_spelling() {
+    for (arch, text) in [(Arch::X86_64, "x86_64"), (Arch::Aarch64, "aarch64")] {
+        assert_eq!(arch.as_str(), text);
+        assert_eq!(text.parse(), Ok(arch));
+    }
+    for (format, text) in [(ImageFormat::Qcow2, "qcow2"), (ImageFormat::Raw, "raw")] {
+        assert_eq!(format.as_str(), text);
+        assert_eq!(text.parse(), Ok(format));
+    }
+    let no_arch = ParseError::new("Arch", "must be x86_64 or aarch64");
+    let no_format = ParseError::new("ImageFormat", "must be qcow2 or raw");
+    for text in ["arm64", "amd64", "X86_64", "RAW", "Qcow2", ""] {
+        assert_eq!(text.parse::<Arch>(), Err(no_arch.clone()));
+        assert_eq!(text.parse::<ImageFormat>(), Err(no_format.clone()));
+    }
 }
 
 #[test]

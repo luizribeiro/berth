@@ -23,9 +23,7 @@ use serde::{Deserialize, Serialize};
 use tokio::{io::AsyncReadExt, time::timeout};
 
 use crate::{
-    conflict, fetch,
-    inspect::format_key,
-    internal, invalid,
+    conflict, fetch, internal, invalid,
     objects::{self, Meta, Object, WithMeta},
     service::Storage,
     staging::{STALLED, Staged, Transfer},
@@ -197,7 +195,7 @@ fn changed(name: &Name) -> Problem {
 }
 
 fn other_format(format: ImageFormat) -> Problem {
-    let message = format!("this content is {}", format_key(format));
+    let message = format!("this content is {}", format.as_str());
     invalid("format", code::INVALID, message)
 }
 
