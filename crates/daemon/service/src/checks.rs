@@ -163,10 +163,6 @@ impl<'a> Checks<'a> {
         target: &'a Target,
         facts: &impl Facts<O>,
     ) -> Result<Self, Problem> {
-        if !spec.listed.is_empty() {
-            let detail = format!("{} lists rights that no rule explains", spec.id);
-            return Err(internal(detail));
-        }
         all_ruled(spec, facts)?;
         let mut uses = Vec::new();
         let mut demand = None;
@@ -326,12 +322,7 @@ mod tests {
 
     /// Like `spec`, with these rules.
     fn ruled(spec: &OpSpec, rules: &'static [Rule]) -> &'static OpSpec {
-        let listed = &[];
-        Box::leak(Box::new(OpSpec {
-            rules,
-            listed,
-            ..*spec
-        }))
+        Box::leak(Box::new(OpSpec { rules, ..*spec }))
     }
 
     fn vm() -> Target {
@@ -435,9 +426,6 @@ mod tests {
         let (create, start) = (ops::VM_SNAPSHOT_CREATE.spec, ops::VM_START.spec);
         refused(create);
         refused(ruled(start, &[Rule::Spec(Named::Everything)]));
-        // A right that no rule explains.
-        let listed = &[Privilege::VmPower];
-        refused(Box::leak(Box::new(OpSpec { listed, ..*start })));
 
         let rename = |projects| {
             let facts = move |RenameObject::Project| Ok(vec![self::vm(); projects]);

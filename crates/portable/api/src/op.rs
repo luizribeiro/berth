@@ -75,12 +75,11 @@ pub struct OpSpec {
     pub path: &'static str,
     pub path_params: &'static [&'static str],
     pub auth: AuthKind,
-    /// `None` when any principal may call it, or when the service checks more than the table says.
+    /// `None` when whoever is let in by [`Self::auth`] needs no right for the operation itself. Its rules
+    /// can still ask for one.
     pub privilege: Option<Privilege>,
     /// Checked in addition, in this order.
     pub rules: &'static [Rule],
-    /// The privileges of a family that has no rules yet.
-    pub listed: &'static [Privilege],
     pub target: TargetKind,
     /// What to check instead when the request is about another kind of target.
     pub alternate: Option<(TargetKind, Privilege)>,
@@ -118,7 +117,6 @@ impl OpSpec {
             auth: AuthKind::Principal,
             privilege: None,
             rules: &[],
-            listed: &[],
             target: TargetKind::System,
             alternate: None,
             guest: GuestExposure::Never,
@@ -144,9 +142,8 @@ impl OpSpec {
     /// Every privilege that a request can need besides [`Self::privilege`] and [`Self::reads`], without
     /// those that depend on what it gives to others.
     pub fn uses(&self) -> Vec<Privilege> {
-        let of_rules = self.rules.iter().flat_map(Rule::privileges);
         let mut uses = Vec::new();
-        for privilege in self.listed.iter().copied().chain(of_rules) {
+        for privilege in self.rules.iter().flat_map(Rule::privileges) {
             if !uses.contains(&privilege) {
                 uses.push(privilege);
             }
