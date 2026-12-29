@@ -64,7 +64,7 @@ The comment is the summary in the catalogue and in the [OpenAPI reference](../cr
 
 ### 3. Implement the behavior
 
-[`ops!`](../crates/portable/api/src/declare.rs#L14) turns the declaration into a typed constant, `VM_MOVE: Op<VmPath, ProjectQuery, MoveVm, MoveReply>`, and adds it to the list of operations, `OPS`. [The client](../crates/platform/client/src/client.rs#L425-L438) uses the constant to send requests. [The daemon](../crates/bin/roostd/src/api/move_auth.rs#L168-L170) uses it to register the function that handles them.
+[`ops!`](../crates/portable/api/src/declare.rs#L17) turns the declaration into a typed constant, `VM_MOVE: Op<VmPath, ProjectQuery, MoveVm, MoveReply>`, and adds it to the list of operations, `OPS`. [The client](../crates/platform/client/src/client.rs#L425-L438) uses the constant to send requests. [The daemon](../crates/bin/roostd/src/api/move_auth.rs#L168-L170) uses it to register the function that handles them.
 
 ```rust
 routes.add(&ops::VM_MOVE, move_vm);
