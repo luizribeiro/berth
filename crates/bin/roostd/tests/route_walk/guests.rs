@@ -41,7 +41,7 @@ async fn grant(world: &World, to: &Vm, nodes: Value) {
 }
 
 /// Room for one [`child`], with other `ceilings` as well.
-async fn grant_with(world: &World, to: &Vm, more: &[&str], other: Value) {
+pub async fn grant_with(world: &World, to: &Vm, more: &[&str], other: Value) {
     let mut ceilings = json!({
         "maxVms": 1, "totalVcpus": 1, "totalMemory": 128, "vmVcpus": 1, "vmMemory": 128,
         "maxTtlSeconds": 60, "maxDepth": 2,
@@ -61,7 +61,7 @@ async fn create(world: &World, guest: PeerIdentity, body: &Value) -> Answer {
     world.send(guest, request("POST", "/v1/vms", body)).await
 }
 
-async fn created(world: &World, guest: PeerIdentity, called: &str) -> Vm {
+pub async fn created(world: &World, guest: PeerIdentity, called: &str) -> Vm {
     let answer = create(world, guest, &child(called)).await;
     assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
     let created: VmCreated = serde_json::from_value(answer.body).unwrap();

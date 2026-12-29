@@ -9,9 +9,10 @@ use roost_api::{OpSpec, PayloadKind, StreamChannel, Vm, ops};
 use roost_auth::{BodyDigest, PolicyKind, PolicySpec, ProjectSpec, RequestTarget};
 use roost_fleet_core::RosterOp;
 use roost_transport::{ApiStream, StreamError, UpgradeReply, request_upgrade};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::fakes::LOGOUT;
+use crate::guests::{created, grant_with};
 use crate::world::{Caller, PATIENCE, World, acl, name, present, request, root, user};
 
 pub async fn open(world: &World, caller: Caller, spec: &OpSpec, vm: &Vm) -> Result<ApiStream, u16> {
@@ -135,6 +136,29 @@ async fn a_revoked_device_loses_what_it_has_open() {
     );
     let ended = end(stream).await;
     assert!(matches!(&ended, StreamError::Ended(_)), "{ended:?}");
+}
+
+/// The next run of the VM is another guest, so nobody is left who could end the command.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stream_ends_with_the_run_of_the_guest_that_opened_it() {
+    let world = World::with_ledger().await;
+    let web = world.vm("web").await;
+    grant_with(&world, &web, &["vm.exec"], json!({})).await;
+    let guest = world.guest_is(&web).await;
+    let child = created(&world, guest, "first").await;
+    let opened = open(&world, Caller::Guest, ops::VM_EXEC.spec, &child).await;
+    let mut stream = opened.unwrap();
+    assert_eq!(echo(&mut stream, "one").await.unwrap(), "one");
+    let stop = format!("/v1/vms/{}/stop?force=true", web.metadata.id);
+    let stopped = world
+        .send(root(), request("POST", &stop, &Value::Null))
+        .await;
+    assert!(stopped.status.is_success(), "{}", stopped.body);
+    let ended = end(stream).await;
+    assert!(matches!(&ended, StreamError::Ended(_)), "{ended:?}");
+    // It was not the child that ended.
+    let opened = open(&world, Caller::Admin, ops::VM_EXEC.spec, &child).await;
+    assert_eq!(echo(&mut opened.unwrap(), "two").await.unwrap(), "two");
 }
 
 /// More than all buffers hold, so neither side can wait until the other one is finished.
