@@ -149,17 +149,17 @@ conformance target *args:
     done
     # Reject a missing bench before paying for a bundle or a build.
     selected=$(jq -er --arg key "$1" '
+        (.shorthands[$key] // $key) as $id |
         [.targets[] | select(.no_cases == null)] as $available |
-        (first($available[] | select(.id == $key)) //
-         first($available[] | select(.backend == $key)) //
+        (first($available[] | select(.id == $id)) //
          error("no conformance bench for \($key), available targets are \($available | map(.id) | join(", "))")) |
-        [.id, .backend, .bench_os, .arch] | @tsv
+        [.id, .execution, .bench_os, .arch] | @tsv
     ' crates/tests/conformance/catalogue.json)
-    read -r target backend os arch <<< "$selected"
+    read -r target execution os arch <<< "$selected"
     shift
     packages=(-p roost-conformance)
     runner=()
-    if [[ $backend != fake && " $* " != *" --list "* ]]; then
+    if [[ $execution != simulation && " $* " != *" --list "* ]]; then
         host=$(uname -sm)
         case "$host" in
             'Darwin arm64') host='macos aarch64' ;;

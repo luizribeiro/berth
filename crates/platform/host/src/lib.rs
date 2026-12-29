@@ -14,8 +14,8 @@ pub mod user_session;
 use std::io;
 
 use async_trait::async_trait;
-pub use roost_hostfx::Backend;
 use roost_hostfx::Paths;
+pub use roost_hostfx::{Backend, BackendSelection};
 use roost_privd_proto::{HostMode, HostRefusal, HostRequest, HostResult};
 use roost_types::VmId;
 use tokio::net::UnixStream;

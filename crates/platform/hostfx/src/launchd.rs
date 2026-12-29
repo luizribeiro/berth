@@ -174,7 +174,7 @@ impl Launchd {
         let runtime = bundle.vz()?;
         runtime.check()?;
         let order = backends.supervised()?;
-        if backends.contains(crate::Backend::Qemu) {
+        if backends.contains(&Backend::Qemu) {
             runtime.hvf()?;
         }
         let (file, job) = self.plist(None, daemon, Some(bundle.source()), &order)?;

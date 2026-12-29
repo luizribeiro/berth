@@ -153,9 +153,6 @@ impl Engine {
             Backend::Fake => Self::probe_with::<FakeLower>(host, programs).await,
             Backend::Vz => Self::probe_with::<VzLower>(host, programs).await,
             Backend::Qemu => Self::probe_with::<QemuLower>(host, programs).await,
-            Backend::CloudHypervisor => {
-                Err(Problem::not_implemented("the Cloud Hypervisor backend"))
-            }
         }
     }
 
@@ -315,18 +312,11 @@ impl Platform {
             return Err(unexpected());
         };
         let host = roost_lower::host_facts(&raw);
-        if deps.backends.is_empty()
-            || (deps.backends.len() > 1 && deps.backends.contains(&Backend::Fake))
-        {
-            return Err(internal(
-                "a node needs one or more real backends or just the test backend",
-            ));
-        }
         if cfg!(target_os = "linux") && deps.backends.contains(&Backend::Qemu) {
             check_passt(&raw.programs).await;
         }
         let mut engines = Vec::new();
-        for &backend in &deps.backends {
+        for &backend in deps.backends.iter() {
             let mut engine = Engine::probe(backend, &host, &raw.programs).await?;
             // Image admission requires a confined inspector. The backend only receives a raw disk.
             if image_isolation && engine.offer.blocked.is_empty() {
@@ -568,7 +558,6 @@ pub fn is_up(unit: &UnitState) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use roost_api::ProblemCode;
     use roost_lower::props;
     use roost_spec::FirmwareKind;
     use roost_types::{ImageFormat, Reach};
@@ -747,22 +736,18 @@ esac
             .iter()
             .flat_map(|b| hosts.iter().map(move |h| (b, h)))
         {
-            match Engine::probe(backend, host, &BTreeMap::new()).await {
-                Ok(Engine { offer, .. }) => {
-                    assert_eq!(offer.backend.as_str(), backend.key(), "see `Lower::ID`");
-                    assert!(
-                        targets.iter().any(|target| {
-                            target["backend"] == backend.key()
-                                && target["accelerator"] == json!(offer.accelerator)
-                        }),
-                        "{backend} with the accelerator {:?} has no column in crates/tests/conformance/tests/matrix.rs",
-                        offer.accelerator
-                    );
-                }
-                Err(problem) => {
-                    assert_eq!(problem.code, ProblemCode::NotImplemented, "{backend}");
-                }
-            }
+            let Engine { offer, .. } = Engine::probe(backend, host, &BTreeMap::new())
+                .await
+                .unwrap();
+            assert_eq!(offer.backend.as_str(), backend.key(), "see `Lower::ID`");
+            assert!(
+                targets.iter().any(|target| {
+                    target["backend"] == backend.key()
+                        && target["accelerator"] == json!(offer.accelerator)
+                }),
+                "{backend} with the accelerator {:?} has no column in crates/tests/conformance/tests/matrix.rs",
+                offer.accelerator
+            );
         }
     }
 

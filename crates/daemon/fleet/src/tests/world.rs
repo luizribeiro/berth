@@ -36,7 +36,8 @@ use roost_host::FakeEffects;
 use roost_hostfx::Paths;
 use roost_privd_proto::HostMode;
 use roost_service::{
-    Backend, Clock, Deps, Late, NodeConfig, NodeIdentity, SomeServices, SystemClock,
+    Backend, BackendSelection, Clock, Deps, Late, NodeConfig, NodeIdentity, SomeServices,
+    SystemClock,
 };
 use roost_store::Store;
 use roost_transport::{
@@ -617,7 +618,7 @@ impl World {
                 transport_key: [n; 32],
             },
             config: Arc::new(config),
-            backends: vec![Backend::Fake],
+            backends: BackendSelection::new(HostMode::User, vec![Backend::Fake]).unwrap(),
             late: Late::default(),
         };
         let node = self.start(deps, host, dir).await?;

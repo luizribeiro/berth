@@ -42,7 +42,6 @@ fn mac_archive(backends: &[Backend], helpers: bool) -> Result<bool, Problem> {
         return Ok(false);
     }
     if !cfg!(all(target_os = "macos", target_arch = "aarch64"))
-        || backends.is_empty()
         || !backends.iter().all(|backend| backend.supervisable())
         || !helpers
     {
@@ -138,7 +137,7 @@ impl Node {
     }
 
     fn pinned_efi(&self, definition: &Definition) -> Result<Option<EfiStore>, Problem> {
-        if self.deps.backends == [Backend::Fake] {
+        if self.deps.backends.is_fake() {
             return Ok(None);
         }
         if !self.mac_backup()? {

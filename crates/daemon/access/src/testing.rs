@@ -17,8 +17,9 @@ use roost_host::FakeEffects;
 use roost_hostfx::Paths;
 use roost_privd_proto::HostMode;
 use roost_service::{
-    AccessService as _, Backend, Clock, Deps, FleetService as _, Late, NamedPolicy, NodeConfig,
-    NodeIdentity, PolicyVerb, SomeServices, SystemClock, WriteOptions, policy_op,
+    AccessService as _, Backend, BackendSelection, Clock, Deps, FleetService as _, Late,
+    NamedPolicy, NodeConfig, NodeIdentity, PolicyVerb, SomeServices, SystemClock, WriteOptions,
+    policy_op,
     testing::{TestFleet, key},
 };
 use roost_store::Store;
@@ -130,7 +131,7 @@ pub async fn setup() -> Setup {
             transport_key: [1; 32],
         },
         config: Arc::new(NodeConfig::default()),
-        backends: vec![Backend::Fake],
+        backends: BackendSelection::new(HostMode::User, vec![Backend::Fake]).unwrap(),
         late: Late::default(),
     };
     let fleet = TestFleet::new(&deps);

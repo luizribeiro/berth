@@ -5,8 +5,8 @@ use std::{
 
 use roost_api::{Problem, ProblemCode};
 use roost_auth::Signer;
-pub use roost_host::Backend;
 use roost_host::HostEffects;
+pub use roost_host::{Backend, BackendSelection};
 use roost_store::Store;
 use roost_transport::Dialer;
 use roost_types::{Millis, Name, NodeId, UnixMillis};
@@ -25,7 +25,7 @@ pub struct Deps {
     pub clock: Arc<dyn Clock>,
     pub node: NodeIdentity,
     pub config: Arc<NodeConfig>,
-    pub backends: Vec<Backend>,
+    pub backends: BackendSelection,
     pub late: Late,
 }
 

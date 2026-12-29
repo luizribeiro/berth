@@ -1,7 +1,7 @@
 {
   "aarch64-darwin": [
-    "qemu",
-    "vz"
+    "vz",
+    "qemu"
   ],
   "aarch64-linux": [
     "qemu"

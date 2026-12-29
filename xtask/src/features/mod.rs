@@ -160,12 +160,23 @@ struct Matrix {
     targets: Vec<Target>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Execution {
+    Simulation,
+    Emulation,
+    Hardware,
+}
+
 #[derive(Deserialize, Serialize)]
 struct Target {
     id: String,
     backend: String,
     accelerator: Option<String>,
     arch: String,
+    execution: Execution,
+    /// The system that its guests need. A simulation has none, even if its bench needs one.
+    host_os: Option<String>,
     /// Host of the standalone conformance bench, if there is one.
     bench_os: Option<String>,
     offers: BTreeMap<String, String>,
@@ -267,6 +278,8 @@ fn targets(root: &Path) -> Result<Vec<Target>> {
         backend: "qemu".into(),
         accelerator: Some("tcg".into()),
         arch: "x86_64".into(),
+        execution: Execution::Emulation,
+        host_os: Some("linux".into()),
         bench_os: None,
         offers: BTreeMap::new(),
         external: vec![],
@@ -337,6 +350,21 @@ impl Catalogue {
         let mut ids = BTreeSet::new();
         for target in &self.targets {
             ensure!(ids.insert(&target.id), "duplicate target {}", target.id);
+            let host = target.host_os.as_deref();
+            if target.execution == Execution::Simulation {
+                ensure!(
+                    host.is_none(),
+                    "{} is a simulation and cannot have a host_os",
+                    target.id
+                );
+            } else {
+                ensure!(
+                    host.is_some_and(|os| run::HOSTS.contains(&(os, target.arch.as_str()))),
+                    "{} needs a host_os that runs on {}",
+                    target.id,
+                    target.arch
+                );
+            }
             let has_cases = self
                 .tests
                 .cases
@@ -347,7 +375,7 @@ impl Catalogue {
                 "{} needs either conformance cases and their host or the reason why there are none",
                 target.id
             );
-            if target.accelerator.as_deref() == Some("tcg") {
+            if target.execution == Execution::Emulation {
                 continue;
             }
             for cap in Cap::ALL {
@@ -957,6 +985,29 @@ mod tests {
     }
 
     #[test]
+    fn only_a_simulation_has_no_host() -> Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut catalogue = Catalogue::read(&root)?;
+        let needed = "needs a host_os that runs on x86_64";
+        let simulated = "is a simulation and cannot have a host_os";
+        for (id, host, reason) in [
+            ("kvm-x86_64", None, needed),
+            ("tcg-x86_64", None, needed),
+            ("kvm-x86_64", Some("macos"), needed),
+            ("fake-x86_64", Some("linux"), simulated),
+        ] {
+            let mut targets = catalogue.targets.iter();
+            let index = targets.position(|t| t.id == id).context(id)?;
+            let host = host.map(str::to_owned);
+            let known = std::mem::replace(&mut catalogue.targets[index].host_os, host);
+            let error = catalogue.validate().unwrap_err().to_string();
+            assert_eq!(error, format!("{id} {reason}"));
+            catalogue.targets[index].host_os = known;
+        }
+        catalogue.validate()
+    }
+
+    #[test]
     fn schemas_and_feature_index_are_current() -> Result<()> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         // The inputs come from these files, so a new one is missing until they are written.
@@ -974,7 +1025,7 @@ mod tests {
             catalogue.tests.unmapped
         );
         for target in &catalogue.targets {
-            if run::engine(target)? != run::Engine::Simulation {
+            if target.execution != Execution::Simulation {
                 for key in &target.external {
                     assert!(
                         catalogue

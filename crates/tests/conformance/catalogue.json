@@ -1,4 +1,8 @@
 {
+  "shorthands": {
+    "fake": "fake-x86_64",
+    "qemu": "kvm-x86_64"
+  },
   "targets": [
     {
       "accelerator": "kvm",
@@ -509,10 +513,12 @@
           "shows": []
         }
       ],
+      "execution": "hardware",
       "external": [
         "cpu.weight",
         "guest-channel.vsock"
       ],
+      "host_os": "linux",
       "id": "kvm-x86_64",
       "no_cases": null,
       "offers": {
@@ -551,7 +557,9 @@
       "backend": "qemu",
       "bench_os": null,
       "cases": [],
+      "execution": "hardware",
       "external": [],
+      "host_os": "linux",
       "id": "kvm-arm64",
       "no_cases": "the conformance guest contains x86 instructions and expects a Q35 machine",
       "offers": {
@@ -590,7 +598,9 @@
       "backend": "qemu",
       "bench_os": null,
       "cases": [],
+      "execution": "hardware",
       "external": [],
+      "host_os": "macos",
       "id": "hvf-arm64",
       "no_cases": "the conformance guest contains x86 instructions and expects a Q35 machine",
       "offers": {
@@ -629,7 +639,9 @@
       "backend": "vz",
       "bench_os": null,
       "cases": [],
+      "execution": "hardware",
       "external": [],
+      "host_os": "macos",
       "id": "vz-arm64",
       "no_cases": "the conformance guest contains x86 instructions and expects a Q35 machine",
       "offers": {
@@ -1193,6 +1205,7 @@
           "shows": []
         }
       ],
+      "execution": "simulation",
       "external": [
         "net.reach-internet",
         "net.reach-lan",
@@ -1200,6 +1213,7 @@
         "guest-channel.vsock",
         "net.forward"
       ],
+      "host_os": null,
       "id": "fake-x86_64",
       "no_cases": null,
       "offers": {
@@ -1238,7 +1252,9 @@
       "backend": "fake",
       "bench_os": null,
       "cases": [],
+      "execution": "simulation",
       "external": [],
+      "host_os": null,
       "id": "fake-arm64",
       "no_cases": "the conformance guest contains x86 instructions and expects a Q35 machine",
       "offers": {

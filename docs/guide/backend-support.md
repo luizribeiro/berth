@@ -11,8 +11,6 @@ Roost generates this table from offline tests that check placement, launch plans
 
 A blocked backend offers nothing. The table excludes blocked configurations.
 
-`ch` has no column because Roost can't run Cloud Hypervisor yet.
-
 | Capability | KVM x86_64 | KVM ARM64 | HVF ARM64 | VZ ARM64 | Fake x86_64 | Fake ARM64 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `boot.uefi` | Yes | Yes | Yes | Varies | Yes | Yes |

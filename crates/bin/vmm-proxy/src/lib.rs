@@ -182,7 +182,7 @@ async fn run(site: &Site, start: StartRecord, waiting: Option<UnixStream>) -> an
             let plan = native_plan::<<QemuTranslate as Translate>::L>(&launch)?;
             serve_backend::<QemuTranslate>(site, &plan, start, waiting).await
         }
-        Ok(Backend::Vz | Backend::CloudHypervisor | Backend::Fake) | Err(_) => {
+        Ok(Backend::Vz | Backend::Fake) | Err(_) => {
             anyhow::bail!("this proxy cannot speak to the backend {}", launch.backend)
         }
     }

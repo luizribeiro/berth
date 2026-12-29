@@ -18,7 +18,7 @@ use roost_fleet_core::{Membership, Roster};
 use roost_host::Zeroizing;
 use roost_hostfx::Paths;
 use roost_privd_proto::{ArchiveJob, ArchiveKind, CoreRequest, HostReply, HostRequest, PoolId};
-use roost_service::{About, Backend, BackupService, Deps, FillVolumes, TakeBackup, WantedBackup};
+use roost_service::{About, BackupService, Deps, FillVolumes, TakeBackup, WantedBackup};
 use roost_store::Expect;
 use roost_types::{
     BackupId, BackupRoot, Bytes64, HowTaken, Millis, Name, SeriesId, Sha256, UniqueName,
@@ -676,14 +676,14 @@ impl Backups {
     }
 
     fn mac(&self) -> bool {
-        cfg!(target_os = "macos") && self.deps.backends != [roost_service::Backend::Fake]
+        cfg!(target_os = "macos") && !self.deps.backends.is_fake()
     }
 
     async fn check_restore_efi(&self, kept: &Kept) -> Result<(), Problem> {
         if self.mac() {
             self.mac_efi_store(kept)?;
         } else {
-            let target = if self.deps.backends == [Backend::Fake] {
+            let target = if self.deps.backends.is_fake() {
                 None
             } else {
                 let facts = self

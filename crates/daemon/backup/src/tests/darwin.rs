@@ -79,7 +79,7 @@ async fn launchd_restores_encrypted_disks_and_efi_variables_from_apfs() {
     )
     .await;
     fs::set_permissions(node.vault(), fs::Permissions::from_mode(0o700)).unwrap();
-    node.deps.backends = vec![Backend::Qemu];
+    node.deps.backends = BackendSelection::new(HostMode::User, vec![Backend::Qemu]).unwrap();
     node.service = crate::new(node.deps.clone());
     let target = VmId::new(UnixMillis(NOW), rand::random());
     let paths = node.host.paths();
@@ -166,7 +166,7 @@ async fn launchd_restores_encrypted_disks_and_efi_variables_from_apfs() {
 async fn mac_checks_both_archive_helpers_before_touching_a_directory() {
     let mut node = Node::new().await;
     fs::remove_dir(node.vault()).unwrap();
-    node.deps.backends = vec![Backend::Vz];
+    node.deps.backends = BackendSelection::new(HostMode::User, vec![Backend::Vz]).unwrap();
     node.service = crate::new(node.deps.clone());
     let refused = node.take().await.unwrap_err();
     assert!(refused.detail.contains("pinned"), "{refused:?}");

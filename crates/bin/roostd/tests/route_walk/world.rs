@@ -27,7 +27,8 @@ use roost_host::FakeEffects;
 use roost_hostfx::Paths;
 use roost_privd_proto::HostMode;
 use roost_service::{
-    Backend, Deps, FleetService as _, Late, NodeConfig, NodeIdentity, StorageService, SystemClock,
+    Backend, BackendSelection, Deps, FleetService as _, Late, NodeConfig, NodeIdentity,
+    StorageService, SystemClock,
     testing::{AUTHORITY, TestFleet, TestPlacement, key, metadata},
 };
 use roost_store::Store;
@@ -220,7 +221,7 @@ fn deps(host: Arc<FakeEffects>, config: NodeConfig) -> Deps {
             transport_key: [1; 32],
         },
         config: Arc::new(config),
-        backends: vec![Backend::Fake],
+        backends: BackendSelection::new(HostMode::User, vec![Backend::Fake]).unwrap(),
         late: Late::default(),
     }
 }

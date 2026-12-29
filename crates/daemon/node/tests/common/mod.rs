@@ -38,9 +38,9 @@ use roost_privd_proto::{
     StorageRequest, UnitVerb, VolumeOp, VolumeReply,
 };
 use roost_service::{
-    Admission, Backend, Clock, Deps, FleetService, GuestRefusals, ImageSource, KeptVolume, Late,
-    NodeConfig, NodeIdentity, PlacementService, PowerOptions, PowerVerb, Services, SystemClock,
-    VmService, VolumeBase, WriteOptions,
+    Admission, Backend, BackendSelection, Clock, Deps, FleetService, GuestRefusals, ImageSource,
+    KeptVolume, Late, NodeConfig, NodeIdentity, PlacementService, PowerOptions, PowerVerb,
+    Services, SystemClock, VmService, VolumeBase, WriteOptions,
     projects::ProjectsAfterJoin,
     testing::{TestFleet, TestPlacement, metadata, ready_image},
 };
@@ -509,7 +509,7 @@ impl World {
                 transport_key: roost_transport_iroh::endpoint_key(&[7; 32]),
             },
             config: Arc::new(self.config.clone()),
-            backends: vec![Backend::Fake],
+            backends: BackendSelection::new(HostMode::User, vec![Backend::Fake]).unwrap(),
             late: Late::default(),
         }
     }

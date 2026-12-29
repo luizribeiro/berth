@@ -24,8 +24,8 @@ use roost_host::FakeEffects;
 use roost_hostfx::{Env, Paths};
 use roost_privd_proto::{HostMode, HostRefusal, HostRequest, PoolId, RefusalKind, StorageRequest};
 use roost_service::{
-    Backend, Deps, Growth, ImageContent, Late, NodeConfig, NodeIdentity, StorageService,
-    WriteOptions, projects::project_named, testing::TestClock,
+    Backend, BackendSelection, Deps, Growth, ImageContent, Late, NodeConfig, NodeIdentity,
+    StorageService, WriteOptions, projects::project_named, testing::TestClock,
 };
 use roost_spec::{Asker, GuestIdentity, VmSpec, mint, resolve};
 use roost_store::Store;
@@ -382,7 +382,7 @@ fn service(
             transport_key: [0; 32],
         },
         config: Arc::new(NodeConfig::default()),
-        backends: vec![Backend::Fake],
+        backends: BackendSelection::new(HostMode::User, vec![Backend::Fake]).unwrap(),
         late: Late::default(),
     };
     let world = Box::new(world.clone());

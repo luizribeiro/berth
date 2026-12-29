@@ -26,8 +26,8 @@ use roost_host::{FakeEffects, HostEffects};
 use roost_hostfx::{Env, Paths};
 use roost_privd_proto::{CoreRequest, HostMode, HostRequest, PoolId, StorageRequest, VolumeOp};
 use roost_service::{
-    Backend, BackupService, Deps, DiskToTake, FillVolumes, FleetService, Late, NodeConfig,
-    NodeIdentity, SomeServices, TakeBackup, WantedBackup,
+    Backend, BackendSelection, BackupService, Deps, DiskToTake, FillVolumes, FleetService, Late,
+    NodeConfig, NodeIdentity, SomeServices, TakeBackup, WantedBackup,
     testing::{TestClock, TestFleet},
 };
 use roost_spec::VmSpec;
@@ -126,7 +126,7 @@ impl Node {
                 transport_key: [0; 32],
             },
             config: Arc::new(config),
-            backends: vec![Backend::Fake],
+            backends: BackendSelection::new(HostMode::User, vec![Backend::Fake]).unwrap(),
             late: Late::default(),
         };
         let fleet = TestFleet::new(&deps);
@@ -762,7 +762,7 @@ async fn qemu_requires_a_matching_signed_layout_before_accepting_the_key() {
         node.expected_efi = source;
         node.volume(node.nvram).set_len(size).unwrap();
         let backup = node.back_up().await;
-        node.deps.backends = vec![Backend::Qemu];
+        node.deps.backends = BackendSelection::new(HostMode::User, vec![Backend::Qemu]).unwrap();
         node.service = crate::new(node.deps.clone());
         let opened = node.open(backup).await.unwrap();
         let permit = node.permit("backup.restore", backup).await.unwrap();

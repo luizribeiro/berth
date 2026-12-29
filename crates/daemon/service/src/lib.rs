@@ -31,7 +31,7 @@ pub use checks::{Checks, Facts, Requester, could, holds, when};
 pub use config::{NodeConfig, Seed};
 #[cfg(any(test, feature = "testing"))]
 pub use deps::SomeServices;
-pub use deps::{Backend, Clock, Deps, Late, NodeIdentity, Services, SystemClock};
+pub use deps::{Backend, BackendSelection, Clock, Deps, Late, NodeIdentity, Services, SystemClock};
 pub use fleet::{
     FanoutCaller, FanoutReply, FleetService, ForwardReply, ForwardRequest, own_record,
 };

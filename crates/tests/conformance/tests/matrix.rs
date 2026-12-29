@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     env,
     fmt::Write,
     path::Path,
@@ -95,6 +95,8 @@ struct Column {
     name: &'static str,
     /// What its capabilities depend on. The page says it once for columns that share it.
     varies: &'static str,
+    /// The system whose hypervisor it needs. A simulation has none, although its bench has a host.
+    host_os: Option<&'static str>,
     /// Why `roost-conformance` has no cases for it, or `None` if it lists them.
     no_cases: Option<&'static str>,
     offers: Vec<Offer>,
@@ -102,20 +104,19 @@ struct Column {
 
 const X86_GUEST: &str = "the conformance guest contains x86 instructions and expects a Q35 machine";
 
-/// The reference configurations of a backend, or why the tables have none.
-fn configurations(backend: Backend) -> Result<Vec<Column>, &'static str> {
+/// The reference configurations of a backend.
+fn configurations(backend: Backend) -> Vec<Column> {
     match backend {
-        Backend::Qemu => Ok(vec![
+        Backend::Qemu => vec![
             kvm(Arch::X86_64, "KVM x86_64", X86),
             kvm(Arch::Aarch64, "KVM ARM64", ARM.as_bytes()),
             hvf(),
-        ]),
-        Backend::Vz => Ok(vec![vz()]),
-        Backend::CloudHypervisor => Err("Roost can't run Cloud Hypervisor yet"),
-        Backend::Fake => Ok(vec![
+        ],
+        Backend::Vz => vec![vz()],
+        Backend::Fake => vec![
             fake(Arch::X86_64, "Fake x86_64"),
             fake(Arch::Aarch64, "Fake ARM64"),
-        ]),
+        ],
     }
 }
 
@@ -159,8 +160,17 @@ impl Column {
                 (Value::Null, vec![], vec![])
             }
         };
+        let execution = match self.host_os {
+            Some(host_os) => {
+                assert!(bench_os.is_null() || bench_os == host_os, "{}", self.name);
+                "hardware"
+            }
+            None => "simulation",
+        };
         json!({
             "id": id(first),
+            "execution": execution,
+            "host_os": self.host_os,
             "bench_os": bench_os,
             "external": external,
             "backend": backend,
@@ -270,6 +280,7 @@ fn kvm(arch: Arch, name: &'static str, probe: &[u8]) -> Column {
     Column {
         name,
         varies: "**QEMU/KVM** on Linux depends on the host CPU, the KVM nesting setting and the CPU controller. The ARM64 tests use an emulated machine list.",
+        host_os: Some("linux"),
         no_cases: (arch == Arch::Aarch64).then_some(X86_GUEST),
         offers: vec![full, limited],
     }
@@ -291,6 +302,7 @@ fn hvf() -> Column {
     Column {
         name: "HVF ARM64",
         varies: "**QEMU/HVF** on Apple silicon needs EL2 for nesting. Disks must be raw and the VM must stop before a disk grows.",
+        host_os: Some("macos"),
         no_cases: Some(X86_GUEST),
         offers: vec![full, limited],
     }
@@ -310,6 +322,7 @@ fn vz() -> Column {
     Column {
         name: "VZ ARM64",
         varies: "**VZ** on Apple silicon depends on the bundled helper, kernel and initramfs, and host hardware. Direct boot and EFI can coexist. VZ supports full NAT but cannot restrict access to the internet or LAN alone.",
+        host_os: Some("macos"),
         no_cases: Some(X86_GUEST),
         offers: vec![
             contract::<VzLower>(&facts(true, false), Devices::Framework),
@@ -324,13 +337,40 @@ fn fake(arch: Arch, name: &'static str) -> Column {
     Column {
         name,
         varies: "**Fake** simulates a backend for tests. Its offers describe the simulation only.",
+        host_os: None,
         no_cases: (arch == Arch::Aarch64).then_some(X86_GUEST),
         offers: vec![contract::<FakeLower>(&facts, Devices::Host)],
     }
 }
 
-/// The backends for guests on each system, which `roost vm restore` and the Nix modules offer.
-fn usable() -> BTreeMap<&'static str, BTreeSet<&'static str>> {
+/// The names that `just conformance` takes in place of a target ID.
+fn shorthands(targets: &[Value]) -> BTreeMap<&str, &str> {
+    let mut shorthands = BTreeMap::new();
+    for target in targets.iter().filter(|t| t["no_cases"].is_null()) {
+        let backend = target["backend"].as_str().unwrap();
+        let id = target["id"].as_str().unwrap();
+        shorthands.entry(backend).or_insert(id);
+    }
+    shorthands
+}
+
+#[test]
+fn a_backend_stands_for_its_first_target_with_cases() {
+    let targets = [
+        ("both-1", "both", None),
+        ("both-2", "both", None),
+        ("later-1", "later", Some("no guest")),
+        ("later-2", "later", None),
+        ("never-1", "never", Some("no guest")),
+    ]
+    .map(|(id, backend, no_cases)| json!({ "id": id, "backend": backend, "no_cases": no_cases }));
+    let expected = BTreeMap::from([("both", "both-1"), ("later", "later-2")]);
+    assert_eq!(shorthands(&targets), expected);
+}
+
+/// The backends for guests on each system, which `roost vm restore` and the Nix modules offer. The
+/// first entry is the default.
+fn usable() -> BTreeMap<&'static str, Vec<&'static str>> {
     let systems = [
         ("x86_64-linux", "linux", "x86_64"),
         ("aarch64-linux", "linux", "aarch64"),
@@ -338,9 +378,12 @@ fn usable() -> BTreeMap<&'static str, BTreeSet<&'static str>> {
     ];
     let usable = systems.map(|(system, os, arch)| {
         let refused = |b: Backend, mode| b.refused(os, arch, mode).is_some();
+        let default = Backend::default_on(os);
         let mut backends = Backend::ALL.to_vec();
         backends.retain(|b| *b != Backend::Fake);
         backends.retain(|b| !refused(*b, HostMode::User) || !refused(*b, HostMode::System));
+        assert!(backends.contains(&default), "{system} refuses {default}");
+        backends.sort_by_key(|b| *b != default);
         (system, backends.iter().map(|b| b.key()).collect())
     });
     usable.into()
@@ -356,18 +399,13 @@ fn backend_support_is_current() {
         _ => 1,
     });
     let mut columns = Vec::new();
-    let mut absent = String::new();
     for backend in backends {
-        match configurations(backend) {
-            Ok(own) => {
-                assert!(!own.is_empty(), "say why {backend} has no column");
-                for offer in own.iter().flat_map(|column| &column.offers) {
-                    assert_eq!(offer.backend.as_str(), backend.key(), "see `Lower::ID`");
-                }
-                columns.extend(own);
-            }
-            Err(why) => writeln!(absent, "\n`{backend}` has no column because {why}.").unwrap(),
+        let own = configurations(backend);
+        assert!(!own.is_empty(), "{backend} has no column");
+        for offer in own.iter().flat_map(|column| &column.offers) {
+            assert_eq!(offer.backend.as_str(), backend.key(), "see `Lower::ID`");
         }
+        columns.extend(own);
     }
     let mut page = String::from(
         r#"---
@@ -384,7 +422,6 @@ Roost generates this table from offline tests that check placement, launch plans
 A blocked backend offers nothing. The table excludes blocked configurations.
 "#,
     );
-    page.push_str(&absent);
     page.push_str("\n| Capability |");
     for column in &columns {
         write!(page, " {} |", column.name).unwrap();
@@ -408,7 +445,7 @@ A blocked backend offers nothing. The table excludes blocked configurations.
         writeln!(page, "- `{cap}` — {}", cap.meta().doc).unwrap();
     }
     let targets: Vec<_> = columns.iter().map(Column::target).collect();
-    let mut catalogue = json!({ "targets": targets });
+    let mut catalogue = json!({ "shorthands": shorthands(&targets), "targets": targets });
     catalogue.sort_all_objects();
     let catalogue = serde_json::to_string_pretty(&catalogue).unwrap() + "\n";
     let usable = serde_json::to_string_pretty(&usable()).unwrap() + "\n";

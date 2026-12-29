@@ -68,7 +68,8 @@ pub fn arguments(command: &Command) -> Vec<String> {
         }
         for name in names {
             if arg.get_action().takes_values() {
-                for choice in arg.get_possible_values() {
+                let choices = arg.get_possible_values();
+                for choice in choices.iter().filter(|choice| !choice.is_hide_set()) {
                     found.extend(
                         choice
                             .get_name_and_aliases()
@@ -237,13 +238,14 @@ mod tests {
     fn accepted_spellings_survive_a_help_edit() {
         let inventory = |help: &'static str| {
             let value = PossibleValue::new("all").alias("everything");
+            let hidden = PossibleValue::new("none").alias("nothing").hide(true);
             let arg = Arg::new("scope")
                 .long("scope")
                 .alias("where")
                 .short('s')
                 .short_alias('w')
                 .help(help)
-                .value_parser([value]);
+                .value_parser([value, hidden]);
             let command = Command::new("list").alias("ls").arg(arg);
             let parent = Command::new("vm").alias("guest").subcommand_required(true);
             let root = Command::new("cli").subcommand(parent.subcommand(command));
@@ -257,6 +259,9 @@ mod tests {
         for flag in ["--scope", "--where", "-s", "-w"] {
             for suffix in ["", " all", " everything"] {
                 assert!(names.contains(&format!("{flag}{suffix}")));
+            }
+            for hidden in ["none", "nothing"] {
+                assert!(!names.contains(&format!("{flag} {hidden}")));
             }
         }
     }

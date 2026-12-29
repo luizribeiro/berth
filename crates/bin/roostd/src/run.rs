@@ -69,7 +69,7 @@ pub fn main(args: RunArgs) -> anyhow::Result<()> {
         Mode::User => HostMode::User,
         Mode::System => HostMode::System,
     };
-    let backends = BackendSelection::new(mode, args.backend.order)?.into_backends();
+    let backends = BackendSelection::new(mode, args.backend.order)?;
     let paths = Paths::new(mode, args.instance.as_ref(), &ProcessEnv)?;
     let config = if paths.requires_node_config() {
         NodeConfig::load_required(&paths.node_config())
@@ -187,7 +187,7 @@ fn check_database(paths: &Paths) -> anyhow::Result<()> {
 async fn run(
     paths: Paths,
     config: NodeConfig,
-    backends: Vec<Backend>,
+    backends: BackendSelection,
     store: Store,
     host: Arc<dyn HostEffects>,
 ) -> anyhow::Result<()> {

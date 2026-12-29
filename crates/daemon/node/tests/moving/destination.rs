@@ -5,7 +5,8 @@ use roost_host::FakeEffects;
 use roost_hostfx::Paths;
 use roost_privd_proto::HostMode;
 use roost_service::{
-    Backend, Clock, Deps, FleetService, Late, NodeConfig, NodeIdentity, SomeServices, VmService,
+    Backend, BackendSelection, Clock, Deps, FleetService, Late, NodeConfig, NodeIdentity,
+    SomeServices, VmService,
     testing::{TestFleet, key},
 };
 use roost_store::Store;
@@ -64,7 +65,7 @@ async fn sites(dir: &Path, arch: Arch, target: Arch) -> Site {
         node: identity(1, "home"),
         config: Arc::new(NodeConfig::default()),
         late: Late::default(),
-        backends: vec![Backend::Fake],
+        backends: BackendSelection::new(HostMode::User, vec![Backend::Fake]).unwrap(),
     };
     let fleet = TestFleet::with_node_arch(deps.node.clone(), deps.clock.clone(), target);
     fleet.add_node_with_arch("away", 2, arch);

@@ -71,8 +71,8 @@ The compiler and the tests ask for these steps, in this order. Skip those that y
 1. For a new backend, implement `Lower` in a crate below [crates/backends](../crates/backends). `just deps` asks for its layer in [layers.toml](../xtask/layers.toml).
 2. Add the backend to `Backend` in [backends.rs](../crates/platform/hostfx/src/backends.rs) and run `cargo check --workspace --all-targets`. Every match that stops the build asks one question, such as which hosts can use the backend, what launchd starts for it and which lowerer the node probes.
 3. For a new architecture, add it to `Arch` in [platform.rs](../crates/portable/types/src/platform.rs). The build then stops in `roost-types`, `roost-backup-core`, `roost-lower`, `roost-backend-qemu`, the tests of `roost-fleet` and matrix.rs. Run `just schema` afterwards.
-4. Add a column for each accelerator and architecture in [matrix.rs](../crates/tests/conformance/tests/matrix.rs), or the reason why the backend has none. Use the backend's own offers and include blocked and limited hosts. For standalone conformance, register the target with `Suite::new` in [main.rs](../crates/tests/conformance/src/main.rs). The bench supplies its architecture and host OS. The matrix records `bench_os` for CI or explains why the target has no standalone cases. The small boot guest of these cases uses x86 instructions. Native ARM Linux and Apple tests use their own guests with the shared lifecycle assertions.
-5. Run `just schema`, then `just test`. The tests ask on which hosts the backend runs, in backends.rs, and what a new accelerator needs, in `engine` in [run.rs](../xtask/src/features/run.rs).
+4. Add a column for each accelerator and architecture in [matrix.rs](../crates/tests/conformance/tests/matrix.rs). Use the backend's own offers and include blocked and limited hosts. For standalone conformance, register the target with `Suite::new` in [main.rs](../crates/tests/conformance/src/main.rs). The bench supplies its architecture and host OS. Each column supplies `execution` and `host_os` for the runner. The matrix records `bench_os` for CI or explains why the target has no standalone cases. The small boot guest of these cases uses x86 instructions. Native ARM Linux and Apple tests use their own guests with the shared lifecycle assertions.
+5. Run `just schema`, then `just test`. The selection tests check host support. The matrix orders the usable backends with the CLI default first for Nix and checks the accelerator and host metadata.
 
 Nothing asks for the rest.
 
@@ -80,7 +80,7 @@ Nothing asks for the rest.
 - **Mac.** Two matches on `Runner`, which is in backends.rs, compile only there, in `roost-vmm-proxy` and in the telemetry of `roostd`. A backend that launchd does not start needs neither.
 - **Programs.** A new VMM belongs in the bundle in [nix](../nix), in the list of programs in [facts.rs](../crates/platform/hostfx/src/facts.rs) and in the check of launches in [check.rs](../crates/portable/privd-proto/src/check.rs). Until then the node blocks the backend or refuses its launches.
 - **Guide.** The tables in [the guide](guide/backends.md) are written by hand.
-- **Architecture.** The agent takes any unknown one for x86_64 in [report.rs](../crates/bin/agent/src/report.rs). `gather` in facts.rs refuses such a host, [`roost image`](../crates/bin/roost/src/image.rs) refuses its name, and [readback.rs](../crates/backends/qemu/src/readback.rs) needs its machine type.
+- **Architecture.** Add a new architecture explicitly to the guest agent in [report.rs](../crates/bin/agent/src/report.rs). `gather` in facts.rs refuses such a host, [`roost image`](../crates/bin/roost/src/image.rs) refuses its name, and [readback.rs](../crates/backends/qemu/src/readback.rs) needs its machine type.
 
 A column compares reference configurations. Neither it nor an emulated probe enables a hardware pass. `just features --target ID --missing-tests` lists what no test shows for a target.
 
@@ -147,7 +147,7 @@ A [NixOS test](../nix/tests) has the same clauses in the comment at the top of i
 { pkgs, roost }:
 ```
 
-A VMM conformance scenario lists prerequisite capabilities in brackets. For example, `pause_stops_the_guest [SerialConsole, Pause] shows [Pause]` needs the console to observe pause. It proves pause. The focused `--cap` command selects the primary witnesses. Additional assertions and refusals are searchable through `just features`. Runtime offers narrow the claims in a result. Use `just conformance kvm-x86_64 --list` for one exact target and `just e2e snapshots` to run a whole integration suite directly. The short form `just conformance qemu` selects the first registered QEMU target. CI and `just features` use exact IDs.
+A VMM conformance scenario lists prerequisite capabilities in brackets. For example, `pause_stops_the_guest [SerialConsole, Pause] shows [Pause]` needs the console to observe pause. It proves pause. The focused `--cap` command selects the primary witnesses. Additional assertions and refusals are searchable through `just features`. Runtime offers narrow the claims in a result. Use `just conformance kvm-x86_64 --list` for one exact target and `just e2e snapshots` to run a whole integration suite directly. The short form `just conformance qemu` uses the first QEMU column with standalone cases in `catalogue.json`. The runner, CI and `just features` use exact IDs.
 
 ### Retiring a feature or an input
 

@@ -14,7 +14,7 @@ use roost_api::{AgentState, AgentStatus, Condition, Problem, StopReason};
 use roost_caps::Cap;
 use roost_host::ctl::{CtlClient, CtlError, CtlEvent, CtlEvents};
 use roost_privd_proto::{ExitRecord, StopStep, UnitState};
-use roost_service::{Backend, GuestRefusals};
+use roost_service::GuestRefusals;
 use roost_spec::FieldError;
 use roost_store::{Expect, Versioned};
 use roost_types::{
@@ -291,7 +291,7 @@ impl Node {
             nics: Vec::new(),
             lost_vsock: false,
             run_state: RunState::Unknown,
-            waiting_for_observation: self.deps.backends != [Backend::Fake],
+            waiting_for_observation: !self.deps.backends.is_fake(),
             observations: watch::channel(()).0,
             pause: None,
             full: None,
@@ -430,7 +430,7 @@ impl Node {
         {
             let state = self.state();
             let link = state.links.get(&unit.vm).filter(|link| link.is_of(unit));
-            if link.map_or(self.deps.backends != [Backend::Fake], |link| {
+            if link.map_or(!self.deps.backends.is_fake(), |link| {
                 link.lost || link.waiting_for_observation
             }) {
                 return Err(Problem::new(
@@ -468,7 +468,7 @@ impl Node {
             return (AgentStatus::default(), Vec::new(), Vec::new());
         };
         // The fake backend starts no proxy that could answer.
-        let never_came = link.client.borrow().is_none() && self.deps.backends != [Backend::Fake];
+        let never_came = link.client.borrow().is_none() && !self.deps.backends.is_fake();
         let is_silent = link.waiting_for_observation || link.lost || link.is_foreign || never_came;
         let now = self.deps.clock.now();
         let silent = (is_silent && now > link.since.after(SILENCE)).then(|| Condition {

@@ -17,17 +17,12 @@ use anyhow::{Context, ensure};
 use clap::Parser;
 use libtest_mimic::{Arguments, Completion};
 use roost_caps::{Cap, CapSet};
-use roost_lower::Lower;
 
-use crate::{
-    bench::{Bench, LowerOf},
-    cases::Case,
-    report::Report,
-};
+use crate::{bench::Bench, cases::Case, report::Report};
 
 #[derive(Debug, Parser)]
 struct Cli {
-    /// Exact target ID or the backend's default target.
+    /// Exact target ID. `just conformance` also takes the name of a backend.
     #[arg(value_parser = select)]
     target: Suite,
     /// Match test names by substring. Matching a capability also selects its evidence.
@@ -53,7 +48,6 @@ struct Cli {
 #[derive(Clone, Debug)]
 struct Suite {
     id: String,
-    backend: &'static str,
     run: fn(&Cli, Vec<Case>, Option<usize>) -> anyhow::Result<ExitCode>,
     cases: fn() -> Vec<Case>,
     threads: Option<usize>,
@@ -63,7 +57,6 @@ impl Suite {
     fn new<B: Bench>(cases: fn() -> Vec<Case>, threads: Option<usize>) -> Self {
         Self {
             id: B::id(),
-            backend: LowerOf::<B>::ID,
             run: run::<B>,
             cases,
             threads,
@@ -72,7 +65,6 @@ impl Suite {
 }
 
 fn suites() -> Vec<Suite> {
-    // The first suite of a backend keeps the short spelling of its original command.
     vec![
         Suite::new::<fake::FakeBench>(Vec::new, None),
         // More would slow each other down until firmware misses its time.
@@ -82,10 +74,7 @@ fn suites() -> Vec<Suite> {
 
 fn select(name: &str) -> Result<Suite, String> {
     let suites = suites();
-    let found = suites
-        .iter()
-        .find(|suite| suite.id == name)
-        .or_else(|| suites.iter().find(|suite| suite.backend == name));
+    let found = suites.iter().find(|suite| suite.id == name);
     found.cloned().ok_or_else(|| {
         let ids: Vec<_> = suites.into_iter().map(|suite| suite.id).collect();
         format!(
@@ -253,22 +242,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_bench_is_listed_and_the_backend_selects_its_first_target() {
+    fn every_bench_is_listed_and_only_its_exact_id_selects_it() {
         let matrix: Value = serde_json::from_str(include_str!("../catalogue.json")).unwrap();
-        let available: Vec<_> = matrix["targets"]
-            .as_array()
-            .unwrap()
+        let targets = matrix["targets"].as_array().unwrap();
+        let available: Vec<_> = targets
             .iter()
             .filter(|target| target["no_cases"].is_null())
             .collect();
-        let suites = suites();
-        assert_eq!(suites.len(), available.len());
-        for target in &available {
+        assert_eq!(suites().len(), available.len());
+        for target in targets {
             let id = target["id"].as_str().unwrap();
             let backend = target["backend"].as_str().unwrap();
-            assert_eq!(select(id).unwrap().id, id);
-            let first = available.iter().find(|t| t["backend"] == backend).unwrap();
-            assert_eq!(first["id"], select(backend).unwrap().id);
+            let selected = select(id).ok().map(|suite| suite.id);
+            let expected = target["no_cases"].is_null().then_some(id);
+            assert_eq!(selected.as_deref(), expected);
+            assert!(select(backend).is_err(), "{backend} is no target ID");
+        }
+        for (backend, id) in matrix["shorthands"].as_object().unwrap() {
+            let target = available.iter().find(|t| t["id"] == *id).unwrap();
+            assert_eq!(target["backend"], backend.as_str());
+            assert!(select(id.as_str().unwrap()).is_ok());
         }
         assert!(select("kvm-typo").is_err());
     }
@@ -291,12 +284,12 @@ mod tests {
     #[test]
     fn both_capability_selectors_include_the_case_even_without_a_host() {
         let legacy = results(
-            &["qemu", "capability::lifecycle.pause", "--list"],
+            &["kvm-x86_64", "capability::lifecycle.pause", "--list"],
             vec![],
             ExitCode::SUCCESS,
         );
         let by_key = results(
-            &["qemu", "--cap", "lifecycle.pause", "--list"],
+            &["kvm-x86_64", "--cap", "lifecycle.pause", "--list"],
             vec![],
             ExitCode::SUCCESS,
         );
@@ -313,7 +306,7 @@ mod tests {
     fn exact_case_selection_runs_once_and_rejects_partial_matches() {
         let report = results(
             &[
-                "fake",
+                "fake-x86_64",
                 "--list",
                 "--case",
                 "pause_stops_the_guest",
@@ -333,7 +326,7 @@ mod tests {
 
         let cli = Cli::parse_from([
             "roost-conformance",
-            "fake",
+            "fake-x86_64",
             "--list",
             "--case",
             "pause_stops_the_guest",
@@ -348,7 +341,7 @@ mod tests {
         let broken =
             Case::new("broken", &[], || anyhow::bail!("too slow")).shows(&[Cap::CpuWeight]);
         let report = results(
-            &["fake", "--cap", "cpu.weight"],
+            &["fake-x86_64", "--cap", "cpu.weight"],
             vec![broken],
             ExitCode::from(101),
         );
@@ -383,7 +376,7 @@ mod tests {
         let offered = "refusal::lifecycle.pause";
         let absent = "refusal::boot.direct-kernel";
         let listed = results(
-            &["qemu", "--list", "--case", offered],
+            &["kvm-x86_64", "--list", "--case", offered],
             vec![],
             ExitCode::SUCCESS,
         );
@@ -395,7 +388,13 @@ mod tests {
 
         let report = results(
             &[
-                "fake", "--case", offered, "--case", absent, "--case", absent,
+                "fake-x86_64",
+                "--case",
+                offered,
+                "--case",
+                absent,
+                "--case",
+                absent,
             ],
             vec![],
             ExitCode::SUCCESS,
@@ -417,7 +416,7 @@ mod tests {
     #[test]
     fn forced_absence_is_executable_only_on_the_fake() {
         let name = "without::boot.direct-kernel";
-        let report = results(&["fake", "--case", name], vec![], ExitCode::SUCCESS);
+        let report = results(&["fake-x86_64", "--case", name], vec![], ExitCode::SUCCESS);
         assert_eq!(report["arch"], "x86_64");
         let rows = report["results"].as_array().unwrap();
         assert_eq!(rows.len(), 1);
@@ -428,7 +427,7 @@ mod tests {
         assert_eq!(row["shows"], serde_json::json!([]));
         assert_eq!(row["refuses"], serde_json::json!(["boot.direct-kernel"]));
 
-        let cli = Cli::parse_from(["roost-conformance", "qemu", "--list", "--case", name]);
+        let cli = Cli::parse_from(["roost-conformance", "kvm-x86_64", "--list", "--case", name]);
         assert!(run::<qemu::QemuBench>(&cli, qemu::catalogue(), None).is_err());
     }
 
@@ -440,7 +439,7 @@ mod tests {
             ("without::boot.direct-kernel", "negative", "passed"),
             ("no_field_of_a_spec_is_ignored", "contract", "passed"),
         ] {
-            let report = results(&["fake", filter], vec![], ExitCode::SUCCESS);
+            let report = results(&["fake-x86_64", filter], vec![], ExitCode::SUCCESS);
             let rows = report["results"].as_array().unwrap();
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0]["kind"], kind);
@@ -450,10 +449,16 @@ mod tests {
 
     #[test]
     fn unmatched_selectors_fail() {
-        assert!(Cli::try_parse_from(["roost-conformance", "fake", "--cap", "absent"]).is_err());
-        let cli = Cli::parse_from(["roost-conformance", "fake", "absent"]);
+        let args = ["roost-conformance", "fake-x86_64", "--cap", "absent"];
+        assert!(Cli::try_parse_from(args).is_err());
+        let cli = Cli::parse_from(["roost-conformance", "fake-x86_64", "absent"]);
         assert!(run::<fake::FakeBench>(&cli, Vec::new(), None).is_err());
-        let cli = Cli::parse_from(["roost-conformance", "fake", "--case", "refusal::absent"]);
+        let cli = Cli::parse_from([
+            "roost-conformance",
+            "fake-x86_64",
+            "--case",
+            "refusal::absent",
+        ]);
         assert!(run::<fake::FakeBench>(&cli, Vec::new(), None).is_err());
     }
 }

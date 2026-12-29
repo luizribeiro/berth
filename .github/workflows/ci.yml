@@ -148,6 +148,7 @@ jobs:
           cargo-cache: conformance
       - run: |
           just conformance --help > /dev/null
+          just conformance qemu --list > /dev/null
           just conformance "$TARGET" -h > /dev/null
           just conformance "$TARGET" --report results.json
         env:

@@ -1,4 +1,7 @@
-use std::env::consts::{ARCH, OS};
+use std::{
+    env::consts::{ARCH, OS},
+    ops::Deref,
+};
 
 use roost_privd_proto::{BundleProgram, HostMode};
 
@@ -9,7 +12,6 @@ roost_types::keyed_enum!(
     Backend {
         Vz => "vz",
         Qemu => "qemu",
-        CloudHypervisor => "ch",
         /// Runs no guests.
         Fake => "fake",
     }
@@ -24,12 +26,17 @@ roost_types::keyed_enum!(
 );
 
 impl Backend {
+    /// An Intel Mac also gets `vz`, because its refusal names the hardware that is missing.
+    pub fn default_on(os: &str) -> Self {
+        if os == "macos" { Self::Vz } else { Self::Qemu }
+    }
+
     /// What launchd starts for a VM.
     pub const fn runner(self) -> Option<(BundleProgram, Runner)> {
         match self {
             Self::Vz => Some((BundleProgram::Vz, Runner::Vz)),
             Self::Qemu => Some((BundleProgram::Qemu, Runner::Hvf)),
-            Self::CloudHypervisor | Self::Fake => None,
+            Self::Fake => None,
         }
     }
 
@@ -38,7 +45,7 @@ impl Backend {
     pub const fn vz_nvram(self) -> bool {
         match self {
             Self::Vz => true,
-            Self::Qemu | Self::CloudHypervisor | Self::Fake => false,
+            Self::Qemu | Self::Fake => false,
         }
     }
 
@@ -54,7 +61,6 @@ impl Backend {
             Self::Vz => (!apple_session).then_some("vz requires Apple Silicon macOS in user mode"),
             Self::Qemu => (darwin && !apple_session)
                 .then_some("QEMU on macOS requires Apple Silicon in user mode"),
-            Self::CloudHypervisor => Some("the Cloud Hypervisor backend is not implemented"),
             Self::Fake => {
                 (mode != HostMode::User).then_some("the fake backend is only for user mode")
             }
@@ -63,8 +69,16 @@ impl Backend {
 }
 
 /// Order chooses between backends that are equally suitable for a guest.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackendSelection(Vec<Backend>);
+
+impl Deref for BackendSelection {
+    type Target = [Backend];
+
+    fn deref(&self) -> &[Backend] {
+        &self.0
+    }
+}
 
 impl BackendSelection {
     pub fn new(mode: HostMode, backends: Vec<Backend>) -> Result<Self, HostError> {
@@ -89,13 +103,8 @@ impl BackendSelection {
         Ok(Self(backends))
     }
 
-    pub fn into_backends(self) -> Vec<Backend> {
-        self.0
-    }
-
-    #[cfg(any(target_os = "macos", test))]
-    pub(crate) fn contains(&self, backend: Backend) -> bool {
-        self.0.contains(&backend)
+    pub fn is_fake(&self) -> bool {
+        self.0 == [Backend::Fake]
     }
 
     #[cfg(any(target_os = "macos", test))]
@@ -121,19 +130,40 @@ mod tests {
 
     #[test]
     fn invalid_backend_combinations_are_refused_before_opening_a_host() {
-        for backends in [
-            vec![],
-            vec![Fake, Qemu],
-            vec![Qemu, Fake],
-            vec![Qemu, Qemu],
-            vec![CloudHypervisor],
-        ] {
+        for backends in [vec![], vec![Fake, Qemu], vec![Qemu, Fake], vec![Qemu, Qemu]] {
             assert!(BackendSelection::new(HostMode::User, backends).is_err());
         }
         let fake = BackendSelection::new(HostMode::User, vec![Fake]).unwrap();
         assert!(fake.supervised().is_err());
-        assert_eq!(fake.into_backends(), [Fake]);
+        assert_eq!(*fake, [Fake]);
         assert!(BackendSelection::new(HostMode::System, vec![Fake]).is_err());
+    }
+
+    #[test]
+    fn only_a_simulated_selection_is_fake() {
+        for (order, fake) in [
+            (vec![Vz, Qemu], false),
+            (vec![Qemu, Vz], false),
+            (vec![Qemu], false),
+            (vec![Fake], true),
+        ] {
+            let selection = BackendSelection(order.clone());
+            assert_eq!(selection.is_fake(), fake, "{order:?}");
+        }
+    }
+
+    #[test]
+    fn the_default_backend_runs_on_every_supported_host() {
+        for (os, arch) in [
+            ("linux", "x86_64"),
+            ("linux", "aarch64"),
+            ("macos", "aarch64"),
+        ] {
+            let refused = Backend::default_on(os).refused(os, arch, HostMode::User);
+            assert_eq!(refused, None, "{os} {arch}");
+        }
+        let intel_mac = Backend::default_on("macos").refused("macos", "x86_64", HostMode::User);
+        assert!(intel_mac.unwrap().contains("requires Apple Silicon"));
     }
 
     #[test]
@@ -157,7 +187,7 @@ mod tests {
         assert!(BackendSelection::new(HostMode::System, vec![Vz]).is_err());
         let user = BackendSelection::new(HostMode::User, vec![Qemu, Vz]);
         if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-            assert_eq!(user.unwrap().into_backends(), [Qemu, Vz]);
+            assert_eq!(*user.unwrap(), [Qemu, Vz]);
         } else {
             assert!(user.is_err());
         }
@@ -178,7 +208,7 @@ mod tests {
             (vec![Vz, Qemu], "vz,qemu"),
         ] {
             let selection = BackendSelection(order);
-            assert_eq!(selection.contains(Qemu), expected.contains("qemu"));
+            assert_eq!(selection.contains(&Qemu), expected.contains("qemu"));
             assert_eq!(selection.supervised().unwrap(), expected);
         }
     }

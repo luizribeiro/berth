@@ -8,7 +8,6 @@ let
   inherit (lib) mkOption types;
   cfg = config.services.roost;
   inherit (import ./render.nix { inherit lib pkgs cfg; }) generated kinds;
-  darwin = pkgs.stdenv.hostPlatform.isDarwin;
   systems = lib.importJSON ../../crates/bin/roost/backends.json;
   # Any of them on another system, so that its assertion is read and not an error about this type.
   usable = systems.${pkgs.stdenv.hostPlatform.system} or (lib.concatLists (lib.attrValues systems));
@@ -37,7 +36,8 @@ in
     };
     backends = mkOption {
       type = types.listOf (types.enum usable);
-      default = [ (if darwin then "vz" else "qemu") ];
+      # backends.json lists the default of each system first.
+      default = [ (lib.head usable) ];
       description = "Enabled hypervisors in preference order.";
     };
     fleet = { inherit (generated.options) signedChanges; };

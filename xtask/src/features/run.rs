@@ -11,7 +11,7 @@ use anyhow::{Context, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Case, Target, scan::Binary};
+use super::{Case, Execution, Target, scan::Binary};
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Outcome {
@@ -308,31 +308,6 @@ fn nextest_trials(suite: Suite<'_>, output: &[u8]) -> anyhow::Result<BTreeMap<St
     Ok(trials)
 }
 
-/// What gives a target its CPUs.
-#[derive(PartialEq)]
-pub(super) enum Engine {
-    Simulation,
-    Emulator,
-    Kvm,
-    Apple,
-}
-
-/// A target that is not listed here is an error, because nobody would miss the cases that a wildcard
-/// leaves out.
-pub(super) fn engine(target: &Target) -> anyhow::Result<Engine> {
-    let name = target.accelerator.as_ref().unwrap_or(&target.backend);
-    Ok(match name.as_str() {
-        "fake" => Engine::Simulation,
-        "tcg" => Engine::Emulator,
-        "kvm" => Engine::Kvm,
-        "hvf" | "vz" => Engine::Apple,
-        _ => bail!(
-            "the runner does not know which host can run {}, add {name} to `engine` in xtask/src/features/run.rs",
-            target.id
-        ),
-    })
-}
-
 fn endpoints<'a>(case: &Case, targets: &'a [Target]) -> anyhow::Result<Vec<&'a Target>> {
     let ids = case.target.split('>').filter(|id| *id != "any");
     ids.map(|id| {
@@ -366,7 +341,7 @@ pub(super) fn obstacle(
             .as_deref()
             .with_context(|| format!("{id} has no conformance bench"))?;
         // Simulation can choose its guest CPU independently of the host.
-        let native = engine(target)? != Engine::Simulation;
+        let native = target.execution != Execution::Simulation;
         return Ok(if native && arch != target.arch {
             Some(format!("{id} needs {host}/{}", target.arch))
         } else {
@@ -376,14 +351,13 @@ pub(super) fn obstacle(
     let apple = matches!(case.kind.as_str(), "proxy" | "macos-test") || case.suite == "macos";
     let mut reasons = BTreeSet::new();
     for target in endpoints(case, targets)? {
-        let (started, needs) = match engine(target)? {
+        let (started, needs) = match (target.execution, target.host_os.as_deref()) {
             // The portable ARM fixture forces its guest architecture.
-            Engine::Simulation if target.arch == "aarch64" => {
+            (Execution::Simulation, _) if target.arch == "aarch64" => {
                 (!apple || case.target.contains('>'), None)
             }
-            Engine::Simulation => (!apple, (case.kind == "e2e").then_some("linux")),
-            Engine::Emulator | Engine::Kvm => (!apple, Some("linux")),
-            Engine::Apple => (apple, Some("macos")),
+            (Execution::Simulation, _) => (!apple, (case.kind == "e2e").then_some("linux")),
+            (_, host) => (apple == (host == Some("macos")), host),
         };
         if !started {
             reasons.insert(format!(
@@ -415,14 +389,14 @@ pub(super) fn obstacle(
     Ok((!reasons.is_empty()).then_some(reasons))
 }
 
-fn engines(case: &Case, targets: &[Target]) -> anyhow::Result<Vec<Engine>> {
+fn executions(case: &Case, targets: &[Target]) -> anyhow::Result<Vec<Execution>> {
     let endpoints = endpoints(case, targets)?;
-    endpoints.into_iter().map(engine).collect()
+    Ok(endpoints.iter().map(|target| target.execution).collect())
 }
 
 pub(super) fn mode(case: &Case, targets: &[Target]) -> anyhow::Result<&'static str> {
-    let engines = engines(case, targets)?;
-    let simulated = engines.contains(&Engine::Simulation);
+    let executions = executions(case, targets)?;
+    let simulated = executions.contains(&Execution::Simulation);
     Ok(match case.kind.as_str() {
         "e2e" if case.suite == "physical" => "physical",
         "e2e" if case.condition == "direct-qemu" => "direct-qemu",
@@ -432,11 +406,11 @@ pub(super) fn mode(case: &Case, targets: &[Target]) -> anyhow::Result<&'static s
         {
             "refusal"
         }
-        "nix" if engines.contains(&Engine::Emulator) => "emulation",
+        "nix" if executions.contains(&Execution::Emulation) => "emulation",
         _ if case.condition == "host-only" => "host",
         "nix" => "virtual",
-        _ if engines.is_empty() => "host",
-        _ if engines.iter().all(|engine| *engine == Engine::Simulation) => "simulation",
+        _ if executions.is_empty() => "host",
+        _ if executions.iter().all(|e| *e == Execution::Simulation) => "simulation",
         _ if simulated => "mixed",
         _ => "guest",
     })
@@ -539,11 +513,11 @@ fn fixture_input<'a>(case: &'a Case, targets: &[Target]) -> anyhow::Result<Optio
     let Some(suite) = Suite::of(case).needs_build() else {
         return Ok(None);
     };
-    let engines = engines(case, targets)?;
+    let executions = executions(case, targets)?;
     Ok(match case.condition.as_str() {
         "xorriso" => Some("+xorriso"),
         "roost-bundle" => Some("+roost-bundle"),
-        _ if engines.iter().all(|engine| *engine == Engine::Simulation) => None,
+        _ if executions.iter().all(|e| *e == Execution::Simulation) => None,
         _ => Some(suite),
     })
 }
@@ -1033,18 +1007,49 @@ mod tests {
     }
 
     #[test]
-    fn the_runner_knows_every_target() -> anyhow::Result<()> {
-        for target in TARGETS.iter() {
-            engine(target)?;
-        }
-        let mut other = targets(&Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))?.remove(0);
-        other.accelerator = Some("other".into());
-        let error = engine(&other).err().context("other is known")?;
-        assert!(error.to_string().contains("add other to `engine`"));
-        // Nobody may take it for a real guest.
-        assert!(super::mode(&snapshot(&other.id), &[other]).is_err());
+    fn the_runner_requires_an_execution_mode_and_known_targets() -> anyhow::Result<()> {
+        let mut entry = json!({
+            "id": "other-x86_64", "backend": "other", "accelerator": null, "arch": "x86_64",
+            "execution": "hardware", "host_os": "linux", "bench_os": null, "offers": {},
+            "external": [], "cases": [], "no_cases": "a reason"
+        });
+        let load = |entry: &Value| serde_json::from_value::<Target>(entry.clone());
+        assert_eq!(load(&entry)?.execution, Execution::Hardware);
+        entry["execution"] = json!("other");
+        let unknown = load(&entry).err().context("other is known")?;
+        assert!(unknown.to_string().contains("unknown variant `other`"));
+        let fields = entry.as_object_mut().context("no entry")?;
+        fields.remove("execution").context("no execution")?;
+        let missing = load(&entry).err().context("nothing is missing")?;
+        assert!(missing.to_string().contains("missing field `execution`"));
         assert!(obstacle(&snapshot("vz-arm64>typo"), &TARGETS, OS, ARCH).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn each_target_runs_only_on_its_hosts() {
+        let x86 = ("linux", "x86_64");
+        let arm = ("linux", "aarch64");
+        let mac = ("macos", "aarch64");
+        let expected = BTreeMap::from([
+            ("kvm-x86_64", [vec![x86], vec![]]),
+            ("kvm-arm64", [vec![arm], vec![]]),
+            ("hvf-arm64", [vec![], vec![mac]]),
+            ("vz-arm64", [vec![], vec![mac]]),
+            ("fake-x86_64", [vec![x86], vec![]]),
+            ("fake-arm64", [vec![x86, arm], vec![]]),
+            ("tcg-x86_64", [vec![x86], vec![]]),
+        ]);
+        let hosts = |target: &str, suite: &str| {
+            let mut case = snapshot(target);
+            case.suite = suite.into();
+            let mut hosts = vec![x86, arm, mac, ("macos", "x86_64")];
+            hosts.retain(|(os, arch)| runnable(&case, os, arch));
+            hosts
+        };
+        let ids = TARGETS.iter().map(|target| target.id.as_str());
+        let found = ids.map(|id| (id, ["disk", "macos"].map(|suite| hosts(id, suite))));
+        assert_eq!(BTreeMap::from_iter(found), expected);
     }
 
     #[test]
