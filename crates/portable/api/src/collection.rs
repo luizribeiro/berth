@@ -133,7 +133,11 @@ mod tests {
             let path = found.get.path;
             assert_eq!((found.put.path, found.delete.path), (path, path));
             assert_eq!(path.rsplit_once('/').unwrap().0, found.list.path);
+            // A node leaves the fleet for good, so no manifest does that by leaving it out.
+            let is_declared = found.delete.manifest == found.put.manifest;
+            assert_eq!(is_declared, found.kind != Kind::Node, "{path}");
         }
+        assert_eq!(ops::VM_DELETE.spec.manifest, ops::VM_PUT.spec.manifest);
     }
 
     #[test]

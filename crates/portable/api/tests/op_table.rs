@@ -21,21 +21,34 @@ fn exposed(exposure: GuestExposure) -> BTreeSet<&'static str> {
         .collect()
 }
 
-/// The operations with an id or a route that an earlier one has.
+/// The operations with an id that an earlier one has.
 fn repeated(ops: &[&OpSpec]) -> Vec<&'static str> {
-    let (mut ids, mut routes) = (BTreeSet::new(), BTreeSet::new());
-    let mut repeated = Vec::new();
-    for op in ops {
-        let is_new = ids.insert(op.id);
-        if !routes.insert((op.method, op.path)) || !is_new {
-            repeated.push(op.id);
+    let mut ids = BTreeSet::new();
+    let ids = ops.iter().map(|op| op.id).filter(|id| !ids.insert(*id));
+    ids.collect()
+}
+
+/// Every two operations that some path fits both of.
+fn overlapping(ops: &[&OpSpec]) -> Vec<[&'static str; 2]> {
+    let is_open = |segment: &str| segment.starts_with('{');
+    let fit_one_path = |a: &OpSpec, b: &OpSpec| {
+        let [a, b] = [a, b].map(|op| op.path.split('/').collect::<Vec<_>>());
+        let mut segments = a.iter().zip(&b);
+        a.len() == b.len() && segments.all(|(a, b)| a == b || is_open(a) || is_open(b))
+    };
+    let mut overlapping = Vec::new();
+    for (at, op) in ops.iter().enumerate() {
+        for other in &ops[at + 1..] {
+            if op.method == other.method && fit_one_path(op, other) {
+                overlapping.push([op.id, other.id]);
+            }
         }
     }
-    repeated
+    overlapping
 }
 
 #[test]
-fn ids_and_routes_are_unique() {
+fn ids_are_unique() {
     assert_eq!(repeated(OPS), [""; 0]);
     let vm = ops::VM_CONSOLE.spec;
     let elsewhere = OpSpec {
@@ -43,11 +56,21 @@ fn ids_and_routes_are_unique() {
         ..*vm
     };
     assert_eq!(repeated(&[vm, &elsewhere]), ["vm.console"]);
-    let renamed = OpSpec {
-        id: "vm.screen",
-        ..*vm
-    };
-    assert_eq!(repeated(&[vm, &renamed]), ["vm.screen"]);
+}
+
+/// The router takes the first that fits, so the order of the declarations would decide otherwise.
+#[test]
+fn no_path_fits_two_operations() {
+    assert_eq!(overlapping(OPS), [[""; 2]; 0]);
+    let vm = ops::VM_CONSOLE.spec;
+    for path in [vm.path, "/v1/vms/{vm}/{view}"] {
+        let renamed = OpSpec {
+            id: "vm.screen",
+            path,
+            ..*vm
+        };
+        assert_eq!(overlapping(&[vm, &renamed]), [["vm.console", "vm.screen"]]);
+    }
 }
 
 #[test]
