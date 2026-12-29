@@ -100,6 +100,14 @@ fn only_these_operations_skip_the_privilege_check() {
     assert_eq!(public, ["openapi.get", "version.get"].into());
 }
 
+/// They say to which fleet a node belongs, which nobody from outside may, whatever their role.
+#[test]
+fn only_an_administrator_of_the_node_claims_a_fleet_or_joins_one() {
+    let local = OPS.iter().filter(|op| op.auth == AuthKind::LocalAdmin);
+    let local: BTreeSet<_> = local.map(|op| op.id).collect();
+    assert_eq!(local, ["fleet.claim", "fleet.join"].into());
+}
+
 #[test]
 fn guests_reach_exactly_these_operations() {
     assert_eq!(
