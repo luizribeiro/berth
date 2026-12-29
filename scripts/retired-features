@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Usage: retired-features [base] [head]. Fails if docs/feature-index.json lost a feature or an input
-# since the base and no commit message says so, or if one says so about something that is still there.
+# Usage: retired-features [base] [head]. Every retirement needs a matching commit message.
 set -euo pipefail
 
 if (( $# > 2 )); then echo "usage: scripts/retired-features [base] [head]" >&2; exit 2; fi
@@ -53,16 +52,23 @@ report=$(jq --null-input --raw-output \
     ] | unique;
     ($old.features - $new.features) as $features |
     ($old.inputs - $new.inputs) as $inputs |
+    # A feature retirement already accounts for its tests. Earlier indexes had no coverage list.
+    (($old.coverage // []) - ($new.coverage // [])) as $lost |
+    ($lost | map(select((split(" ")[1] as $key | $features | index($key)) == null))) as $coverage |
 
     "\($old.features | length) features and \($old.inputs | length) inputs before, " +
     "\($new.features | length) and \($new.inputs | length) after.",
     (
-        ($features - said("Feature") | list("Feature")) + ($inputs - said("Input") | list("Input")) |
+        ($features - said("Feature") | list("Feature")) +
+        ($inputs - said("Input") | list("Input")) +
+        ($coverage - said("Coverage") | list("Coverage")) |
         select(. != []) |
         "Gone, and no commit message says so. If it is intended, end one with this paragraph:", .[]
     ),
     (
-        (said("Feature") - $features | list("Feature")) + (said("Input") - $inputs | list("Input")) |
+        (said("Feature") - $features | list("Feature")) +
+        (said("Input") - $inputs | list("Input")) +
+        (said("Coverage") - $lost | list("Coverage")) |
         select(. != []) |
         "A commit message names these, but they did not go in this range. Remove the lines:", .[]
     )

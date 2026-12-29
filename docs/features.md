@@ -1,5 +1,7 @@
 # How Roost features get built
 
+Start with the [feature index](feature-index.md) to find a command, the API operations it calls and the files that test each behavior. The page and `just features` read the same catalogue.
+
 A **command** of `roost` or an **API operation** lets someone ask Roost for something. A **capability** is what a backend or a storage pool can provide. A **feature key** is the name under which `just features` connects a behavior to its tests.
 
 Find your change below and follow its steps in order. The build and the tests ask for most of them. Read what nothing asks for before you call the change done.
@@ -186,7 +188,7 @@ fn fleet_charts_and_their_time_window_only_appear_on_overview() {
 
 `shows` is for a behavior that works, and `refuses` for a request that has to fail. After `on` comes a target such as `kvm-x86_64`, or `any` if no backend matters. [Linking a test](testing.md#linking-a-test) has the rest. `just features --feature vm.move` lists the tests of a feature.
 
-An ignored test or a NixOS test without a claim is an error, and so are most mistakes in one. Nothing asks for the claim of any other test, and nothing notices when one goes, even the last of its feature. Only `just features --missing-tests` shows what is left without one.
+Ignored scenarios and NixOS tests need claims. Ordinary tests opt in. CI checks for loss of the last positive or refusal test of each feature when it compares [generated indexes](testing.md#retiring-a-feature-or-an-input). New features can start without tests. Use `just features --missing-tests` to find them.
 
 ## What gets a key
 

@@ -783,6 +783,8 @@ Try `just fast -E 'package(=roost-node) & binary(=admission)'` or
 
 Use `just features --feature vm.snapshot` to find the tests for a workflow,
 or `just features --target vz-arm64 --missing-tests` to find gaps.
+Browse the [feature index](docs/feature-index.md) to find commands, API
+operations and the tests that exercise them, including gaps in coverage.
 [How Roost features get built](docs/features.md) says what to change for a new
 option, operation, command or test. See [testing Roost](docs/testing.md) for
 running a selection, combining reports and adding a backend.

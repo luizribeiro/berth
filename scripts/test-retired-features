@@ -16,7 +16,12 @@ commit() {
     mkdir -p docs
     if (( $# )); then
         printf '%s\n' "$@" | jq --raw-input --null-input \
-            '[inputs] | {features: map(select(contains(" ") | not)), inputs: map(select(contains(" ")))}' >docs/feature-index.json
+            'def claim: startswith("shows ") or startswith("refuses ");
+            [inputs] | {
+                features: map(select(contains(" ") | not)),
+                inputs: map(select(contains(" ") and (claim | not))),
+                coverage: map(select(claim))
+            }' >docs/feature-index.json
     else
         rm -f docs/feature-index.json
     fi
@@ -57,6 +62,29 @@ expect 0 '' "this starts from $first"
 git reset --quiet --hard "$first"
 git update-ref refs/remotes/origin/main HEAD
 expect 0 '' "Comparing $first with $first."$'\nThere is nothing to compare yet'
+
+commit 'Check both backends' vm.start 'shows vm.start on vz-arm64' 'shows vm.start on hvf-arm64'
+both=$(git rev-parse HEAD)
+commit 'Lose coverage on one backend' vm.start 'shows vm.start on vz-arm64'
+expect 1 "$both" '  Retires-Coverage: shows vm.start on hvf-arm64'
+commit 'Check starts and refusals' vm.start "shows vm.start" "refuses vm.start"
+covered=$(git rev-parse HEAD)
+commit 'Forget the assertions' vm.start vm.untested
+expect 1 "$covered" $'  Retires-Coverage: shows vm.start\n  Retires-Coverage: refuses vm.start'
+commit $'Drop only the check of starting a VM\n\nRetires-Coverage: shows vm.start' vm.start 'refuses vm.start'
+expect 0 "$covered" '1 features and 0 inputs'
+commit 'Restore the check' vm.start 'shows vm.start' 'refuses vm.start'
+expect 1 "$covered" $'Remove the lines:\n  Retires-Coverage: shows vm.start'
+git reset --quiet --hard "$covered"
+commit $'Drop the feature and its tests\n\nRetires-Feature: vm.start' vm.stop
+expect 0 "$covered" '1 features and 0 inputs'
+git reset --quiet --hard origin/main
+
+git reset --quiet --hard "$covered"
+commit $'Drop a check\n\nRetires-Coverage: shows vm.start' vm.start 'refuses vm.start'
+commit $'Drop the feature\n\nRetires-Feature: vm.start' vm.stop
+expect 0 "$covered" '1 features and 0 inputs'
+git reset --quiet --hard origin/main
 
 commit 'Lose a feature' "${all[@]:1}"
 expect 1 '' $'this paragraph:\n  Retires-Feature: vm.stop\nSee'

@@ -1,4 +1,5 @@
 mod inputs;
+mod reference;
 mod run;
 mod scan;
 
@@ -81,6 +82,12 @@ struct Case {
 }
 
 impl Case {
+    fn file(&self) -> &str {
+        self.place
+            .rsplit_once(':')
+            .map_or(&self.place, |(file, _)| file)
+    }
+
     fn environment(&self) -> &'static str {
         if self.suite == "physical" {
             "physical"
@@ -95,8 +102,12 @@ impl Case {
         self.shows.iter().any(|k| k == key)
     }
 
+    fn behavioral(&self) -> bool {
+        self.kind != "contract" && self.condition != "conditional"
+    }
+
     fn behavior(&self, key: &str) -> bool {
-        self.kind != "contract" && self.condition != "conditional" && self.supports(key)
+        self.behavioral() && self.supports(key)
     }
 
     fn covers(&self, key: &str) -> bool {
@@ -121,6 +132,15 @@ impl Case {
     }
 }
 
+fn counts<'a>(key: &str, cases: impl Iterator<Item = &'a Case>) -> (usize, usize) {
+    let (mut shows, mut refuses) = (0, 0);
+    for case in cases {
+        shows += usize::from(case.behavior(key));
+        refuses += usize::from(case.refuses.iter().any(|k| k == key));
+    }
+    (shows, refuses)
+}
+
 #[derive(Deserialize)]
 struct Commands {
     commands: Vec<Cmd>,
@@ -129,6 +149,7 @@ struct Commands {
 #[derive(Deserialize)]
 struct Cmd {
     path: String,
+    about: String,
     /// What it is for, and not what it needs on the way.
     #[serde(default)]
     operations: Vec<String>,
@@ -167,8 +188,48 @@ struct Scenario {
 struct Feature {
     sources: BTreeSet<&'static str>,
     description: Option<String>,
+    operations: Vec<String>,
+    commands: Vec<String>,
     /// Where the source names a behavior that no command, operation or capability stands for.
     anchor: Option<scan::Anchor>,
+}
+
+impl Feature {
+    fn related(&self, key: &str, link: impl Fn(&str) -> String) -> Vec<String> {
+        let mut lines = Vec::new();
+        for (label, names) in [("Calls", &self.operations), ("Used by", &self.commands)] {
+            // A command and its operation can already share a row.
+            let others = names.iter().map(String::as_str).filter(|name| *name != key);
+            let links: Vec<_> = others.map(&link).collect();
+            if !links.is_empty() {
+                lines.push(format!("{label} {}", links.join(", ")));
+            }
+        }
+        lines
+    }
+}
+
+impl Cmd {
+    fn link(self, features: &mut BTreeMap<String, Feature>) -> Result<()> {
+        let Self {
+            path,
+            about,
+            operations,
+        } = self;
+        for id in &operations {
+            let operation = features
+                .get_mut(id)
+                .filter(|f| f.sources.contains("api"))
+                .with_context(|| format!("{path} names an unknown public operation {id}"))?;
+            operation.sources.insert("cli");
+            operation.commands.push(path.clone());
+        }
+        let command = features.entry(path).or_default();
+        command.sources.insert("cli");
+        command.description.get_or_insert(about);
+        command.operations = operations;
+        Ok(())
+    }
 }
 
 /// Adds the behaviors that only their source names.
@@ -189,6 +250,7 @@ fn name(features: &mut BTreeMap<String, Feature>, keys: Vec<(String, scan::Ancho
             sources: ["named"].into(),
             description: anchor.description.take(),
             anchor: Some(anchor),
+            ..Feature::default()
         };
         features.insert(key, feature);
     }
@@ -241,10 +303,8 @@ impl Catalogue {
         }
         let Commands { commands } =
             serde_json::from_slice(&fs::read(root.join("crates/bin/roost/commands.json"))?)?;
-        for Cmd { path, operations } in &commands {
-            for key in operations.iter().chain([path]) {
-                add(key, "cli", None);
-            }
+        for command in commands {
+            command.link(&mut features)?;
         }
         let mut tests = scan::Links::read(root)?;
         name(&mut features, std::mem::take(&mut tests.keys))?;
@@ -472,6 +532,7 @@ impl Catalogue {
 struct Test<'a> {
     #[serde(flatten)]
     case: &'a Case,
+    file: &'a str,
     command: String,
     environment: &'static str,
     mode: &'static str,
@@ -481,6 +542,7 @@ impl<'a> Test<'a> {
     fn new(case: &'a Case, targets: &[Target]) -> Result<Self> {
         Ok(Self {
             case,
+            file: case.file(),
             command: run::command(case),
             environment: case.environment(),
             mode: run::mode(case, targets)?,
@@ -534,11 +596,7 @@ impl Selection<'_> {
                 .iter()
                 .filter_map(|t| t.offers.get(*key).map(|v| format!("{}={v}", t.id)))
                 .collect::<Vec<_>>();
-            let shows = tests.iter().filter(|t| t.case.behavior(key)).count();
-            let refuses = tests
-                .iter()
-                .filter(|t| t.case.refuses.iter().any(|k| k == key))
-                .count();
+            let (shows, refuses) = counts(key, tests.iter().map(|test| test.case));
             println!(
                 "{key:<30} {:<16} {shows:>5} {refuses:>7}  {}",
                 feature
@@ -554,6 +612,15 @@ impl Selection<'_> {
                 }
             );
             if detailed {
+                if let Some(description) = &feature.description {
+                    println!("  {description}");
+                }
+                if let Some(anchor) = &feature.anchor {
+                    println!("  Defined at {}", anchor.place);
+                }
+                for line in feature.related(key, str::to_owned) {
+                    println!("  {line}");
+                }
                 for test in tests {
                     let case = test.case;
                     let claim = match (case.supports(key), case.refuses.iter().any(|k| k == key)) {
@@ -605,21 +672,44 @@ impl Selection<'_> {
     }
 }
 
-const INDEX: &str = "docs/feature-index.json";
-
-/// Writes the names of all features and inputs, or compares them.
-pub(super) fn index(root: &Path, check: bool) -> Result<()> {
-    let features = Catalogue::read(root)?.features;
-    let features: BTreeSet<_> = features.into_keys().collect();
-    let index = json!({ "features": features, "inputs": inputs::read(root)? });
-    let (file, text) = (root.join(INDEX), format!("{index:#}\n"));
-    if !check {
-        return Ok(roost_forms::write(&file, &text)?);
+/// A replacement test keeps coverage even when its name, suite or implementation changes.
+fn coverage(cases: &[Case]) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for case in cases.iter().filter(|case| case.behavioral()) {
+        let mut target = case.target.clone();
+        if !case.condition.is_empty() {
+            target += &format!(" when {}", case.condition);
+        } else if case.kind == "nix" {
+            target += " when virtual";
+        }
+        for (claim, keys) in [("shows", &case.shows), ("refuses", &case.refuses)] {
+            found.extend(keys.iter().map(|key| format!("{claim} {key} on {target}")));
+        }
     }
-    ensure!(
-        fs::read_to_string(file)? == text,
-        "{INDEX} is out of date; run `just schema`"
-    );
+    found
+}
+
+pub(super) fn index(root: &Path, check: bool) -> Result<()> {
+    let catalogue = Catalogue::read(root)?;
+    let index = json!({
+        "features": catalogue.features.keys().collect::<Vec<_>>(),
+        "inputs": inputs::read(root)?,
+        "coverage": coverage(&catalogue.tests.cases),
+    });
+    for (name, text) in [
+        ("docs/feature-index.json", format!("{index:#}\n")),
+        ("docs/feature-index.md", reference::markdown(&catalogue)),
+    ] {
+        let file = root.join(name);
+        if check {
+            ensure!(
+                fs::read_to_string(file)? == text,
+                "{name} is out of date; run `just schema`"
+            );
+        } else {
+            roost_forms::write(&file, &text)?;
+        }
+    }
     Ok(())
 }
 
@@ -672,6 +762,33 @@ pub(super) fn catalogue(root: &Path, opts: Options) -> Result<()> {
 mod tests {
     use super::*;
     use crate::schema;
+
+    #[test]
+    fn retirement_checks_the_last_claim_for_each_target_and_environment() {
+        let case = Case {
+            target: "hvf-arm64".into(),
+            kind: "test".into(),
+            shows: vec!["vm.create".into()],
+            refuses: vec!["vm.create".into()],
+            ..Case::default()
+        };
+
+        let mut other = case.clone();
+        other.target = "vz-arm64".into();
+        other.condition = "physical".into();
+        let expected = BTreeSet::from([
+            "shows vm.create on hvf-arm64".into(),
+            "refuses vm.create on hvf-arm64".into(),
+            "shows vm.create on vz-arm64 when physical".into(),
+            "refuses vm.create on vz-arm64 when physical".into(),
+        ]);
+        assert_eq!(coverage(&[case.clone(), case.clone(), other]), expected);
+        let mut conditional = case.clone();
+        conditional.condition = "conditional".into();
+        let mut contract = case;
+        contract.kind = "contract".into();
+        assert!(coverage(&[conditional, contract]).is_empty());
+    }
 
     #[test]
     fn stale_and_unavailable_claims_cannot_pass_a_filtered_query() -> Result<()> {

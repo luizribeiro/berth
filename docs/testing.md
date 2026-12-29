@@ -1,6 +1,6 @@
 # Finding and testing Roost features
 
-See [how Roost features get built](features.md) for where commands, API operations and capabilities get their catalogue keys.
+Browse the [feature index](feature-index.md) for commands, API operations and test files. See [how Roost features get built](features.md) for where commands, API operations and capabilities get their catalogue keys.
 
 Start in the development shell at the repository root. Listing the catalogue needs neither a hypervisor nor a guest image.
 
@@ -62,7 +62,7 @@ For the [image worker probes](experiments/image-worker.md#reproduce-the-checks),
 1. Follow [the guide to features](features.md) for what to change. The catalogue reads capabilities, storage operations, API operations and commands from the product. If none of these describes a behavior, [name it where it is](#naming-a-behavior). Untested keys are visible immediately.
 2. Put the assertion at the lowest level that can observe the behavior. Keep product-specific unit tests with their crates. Put reusable guest assertions in [checks](../crates/tests/checks/src) and real daemon scenarios in [e2e](../crates/tests/e2e). For example, the [snapshot helper](../crates/tests/e2e/src/snapshot.rs) checks the same typed VM and snapshot records on Linux and macOS. Each test supplies its own CLI invocation and verifies its own disk and firmware changes.
 3. For a new backend, accelerator or architecture, follow [the steps below](#adding-a-backend-accelerator-or-architecture).
-4. Regenerate changed reference data with `just schema`. Run `just test xtask features::` and the affected tests. The workspace checks the claims of all tests and that the generated files are current. An ignored test and a NixOS test need a claim. Nothing asks any other test for one, or notices when it goes: `just features --missing-tests` shows what is left without one. Use `just lint`, `just test` and `just check` before handoff.
+4. Regenerate changed reference data with `just schema`. Run `just test xtask features::` and the affected tests. Ignored scenarios and NixOS tests need claims. Ordinary tests can opt in. CI checks for lost coverage, and `just features --missing-tests` shows remaining gaps. Use `just lint`, `just test` and `just check` before handoff.
 
 ### Adding a backend, accelerator or architecture
 
@@ -150,6 +150,8 @@ A [NixOS test](../nix/tests) has the same clauses in the comment at the top of i
 A VMM conformance scenario lists prerequisite capabilities in brackets. For example, `pause_stops_the_guest [SerialConsole, Pause] shows [Pause]` needs the console to observe pause. It proves pause. The focused `--cap` command selects the primary witnesses. Additional assertions and refusals are searchable through `just features`. Runtime offers narrow the claims in a result. Use `just conformance kvm-x86_64 --list` for one exact target and `just e2e snapshots` to run a whole integration suite directly. The short form `just conformance qemu` selects the first registered QEMU target. CI and `just features` use exact IDs.
 
 ### Retiring a feature or an input
+
+CI checks each feature and target separately for positive and refusal claims. A physical run, a virtual environment and a host-only check are distinct. Contracts and conditional claims do not count. Renaming a test or moving its assertions to another suite is fine. A feature can start without tests. If a target loses its last positive or refusal claim, replace the coverage or explain the decision in the commit and add the trailer printed by CI, such as `Retires-Coverage: shows vm.start on kvm-x86_64`. Retiring the feature covers its claims too. Use `--target ID --missing-tests` to check gaps on a platform.
 
 CI fails if a feature or an input disappears from [the index](feature-index.json) and no commit says so. [retired-features](../scripts/retired-features) looks at everything since the branch left main, and on main at what a push brought. Commit first to run it yourself. To compare with another commit, pass it as the base. This is what it says if a move can't be cancelled any more.
 
