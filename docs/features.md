@@ -112,15 +112,15 @@ A setting asks for less.
 
 | Setting | Type | What the build and the tests ask for |
 | --- | --- | --- |
-| Default or limit for VMs | `VmDefaults` or `VmLimits` in [settings.rs](../crates/portable/types/src/settings.rs) | Its checks, and that `roost settings show` has it |
+| Default or limit for VMs | `VmDefaults` or `VmLimits` in [settings.rs](../crates/portable/types/src/settings.rs) | Its checks, and that `roost settings show` has it. Give a new limit its schema bounds and [Nix description](../nix/module/settings.nix). |
 | Of a node | `NodeSettings` in [node.rs](../crates/portable/api/src/resources/node.rs) | Its `Default` |
 | Of the fleet | `FleetSettings` in [policy.rs](../crates/portable/auth/src/policy.rs) | Its checks, and a sample in [vectors.rs](../crates/portable/auth/src/vectors.rs) |
-| In `node.toml` | `NodeConfig` in [config.rs](../crates/daemon/service/src/config.rs) | Nothing. Add it to `view` there, and by hand to [the options for NixOS](../nix/module/settings.nix). |
+| In `node.toml` | `NodeConfig` in [config.rs](../crates/daemon/service/src/config.rs) | The parity check compares the generated configuration schema with [the NixOS options](../nix/module/settings.nix). Decide separately what the API may expose in `view`. |
 
 Nothing asks for the rest.
 
 - **The right.** [`SpecTargets::of`](../crates/daemon/service/src/needs.rs) stops for a field of the spec itself, a disk, an interface or the placement, until you say whether it names an object. It doesn't stop for one in a group such as `cpu`. A handler that never asks for the right in a change passes, too. Write tests like [nesting.rs](../crates/bin/roostd/tests/route_walk/nesting.rs).
-- **The command.** `vm set` shares its options with `vm create`, so it accepts a new one and ignores it. An option for a setting goes into [settings.rs](../crates/bin/roost/src/settings.rs) or [node.rs](../crates/bin/roost/src/node.rs).
+- **The command.** For CPU and memory options, update `ComputeOptions::add_to` in [spec.rs](../crates/bin/roost/src/vm/spec.rs). Check file precedence and explicit values in both `vm create` and `vm set`. An option for a setting goes into [settings.rs](../crates/bin/roost/src/settings.rs) or [node.rs](../crates/bin/roost/src/node.rs).
 - **What the guest sees**, in [`GuestAbi`](../crates/portable/spec/src/abi.rs). Nothing else notices when a VM starts on other hardware than before.
 - **Wrong values**, in [validate.rs](../crates/portable/spec/src/validate.rs) for a VM, and beside the type for a setting.
 - **Effect** of a setting. All tests pass while the daemon ignores it.
