@@ -1,6 +1,4 @@
-//! What is signed must never change, or nodes and clients with different versions of roost stop
-//! understanding each other. Every payload is here twice: with everything in it, and with as little
-//! as possible.
+//! The signature covers the exact payload bytes, including optional fields.
 
 use std::fmt::Debug;
 
@@ -33,7 +31,6 @@ fn form<T: SignedPayload>(signed: &Signed<T>) -> Value {
     json!({ "signed": signed.to_token(), "digest": signed.digest() })
 }
 
-/// Reads what any version of roost signed.
 fn again(sample: &Sample) -> Result<Value, String> {
     match sample.kind() {
         RequestProof::DOMAIN => verified::<RequestProof>(sample),

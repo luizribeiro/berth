@@ -31,7 +31,7 @@ use crate::{
 const MINUTE: Millis = Millis(60_000);
 
 #[test]
-fn rows_of_every_version_can_be_read() {
+fn stored_rows_round_trip() {
     roost_forms::check_rows!(LeaseRow, Tenure, Homes, Child, Gone, Ready);
 }
 

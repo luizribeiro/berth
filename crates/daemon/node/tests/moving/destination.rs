@@ -93,11 +93,7 @@ impl Site {
     }
 
     fn plan(&self) -> (Move, VmRow) {
-        let forms = include_str!(concat!(
-            "../forms/rows-",
-            env!("CARGO_PKG_VERSION"),
-            ".json"
-        ));
+        let forms = include_str!("../forms/rows.json");
         let rows: Vec<Value> = serde_json::from_str(forms).unwrap();
         let row = rows.iter().find(|row| row["title"] == "vm 5").unwrap();
         let mut row: VmRow = serde_json::from_value(row["value"].clone()).unwrap();

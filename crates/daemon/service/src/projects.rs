@@ -264,7 +264,7 @@ mod tests {
     use ProjectStep::{Close, Look, Open};
 
     #[test]
-    fn rows_of_every_version_can_be_read() {
+    fn stored_rows_round_trip() {
         use crate::moving::depart::Departure;
         use crate::moving::{Current, Issued, Journal, Release};
         roost_forms::check_rows!(ClosedProject, Current, Issued, Journal, Release, Departure);

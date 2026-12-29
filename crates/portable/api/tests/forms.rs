@@ -1,17 +1,15 @@
-//! What later versions have to read: the audit log, and what nodes ask each other, because they have
-//! different versions of roost while a fleet is updated.
 #![allow(clippy::unwrap_used)]
 
 use roost_api::{
     AuditRecord, NoPath, NoQuery, OPS, Op, Payload, PayloadKind, PeerKind, Verdict, ops,
 };
 use roost_auth::{AllowReason, DenyCode, Principal, SystemTask};
-use roost_forms::{Files, Sample, again, forms};
+use roost_forms::{Forms, Sample, again, forms};
 use roost_types::{Blake3, NodeId, UnixMillis};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
 
-fn with<B, R>(files: Files, op: Op<NoPath, NoQuery, B, R>) -> Files
+fn with<B, R>(files: Forms, op: Op<NoPath, NoQuery, B, R>) -> Forms
 where
     B: Payload + Serialize + DeserializeOwned,
     R: Payload + Serialize + DeserializeOwned,
@@ -36,8 +34,8 @@ fn strict<B: Serialize + DeserializeOwned>(sample: &Sample) -> Result<serde_json
 }
 
 #[test]
-fn nodes_understand_what_every_version_asks_and_answers() {
-    let files = Files::new(forms!("nodes"));
+fn node_requests_and_replies_round_trip() {
+    let files = forms!("nodes");
     let files = with(files, ops::NODERPC_QUOTE);
     let files = with(files, ops::NODERPC_RESERVE);
     let files = with(files, ops::NODERPC_COMMIT);
@@ -51,7 +49,7 @@ fn nodes_understand_what_every_version_asks_and_answers() {
     let files = with(files, ops::NODERPC_LEASE);
     let files = with(files, ops::NODERPC_SETTLE);
     let files = with(files, ops::NODERPC_UNLEASE);
-    files.check();
+    files.check_file();
 
     let asked = OPS.iter().filter(|op| op.id.starts_with("noderpc."));
     // The move uses a WebSocket, with no JSON request or response to sample.
@@ -61,7 +59,7 @@ fn nodes_understand_what_every_version_asks_and_answers() {
 }
 
 #[test]
-fn the_audit_log_of_every_version_can_be_read() {
+fn audit_records_round_trip() {
     let node = NodeId::new([1; 16]);
     let allow = |reason| Verdict::Allow { reason };
     let deny = |code| Verdict::Deny { code };

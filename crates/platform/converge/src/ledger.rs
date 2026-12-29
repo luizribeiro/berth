@@ -252,7 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn a_ledger_of_any_version_can_be_read() {
+    fn ledger_entries_round_trip() {
         let declared = |on_remove, made| Declared {
             project: "default".parse().unwrap(),
             name: "web".parse().unwrap(),

@@ -78,7 +78,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rows_of_every_version_can_be_read() {
+    fn stored_rows_round_trip() {
         roost_forms::check_rows!(RootRow, SeriesRow, NameRow);
     }
 }

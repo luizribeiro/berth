@@ -43,8 +43,8 @@ Nothing that was named keeps its name for another meaning: a privilege, a capabi
 ## Checking a change
 
 - The files under `crates/*/*/tests/forms/` record example messages and rows.
-  `roost-forms` checks that the code reads the retained examples without
-  losing data and writes the expected samples for the current version.
+  Keep one JSON file per format. `roost-forms` checks round trips and compares
+  the output with that file. Changing the package version needs no new fixtures.
 - Add samples for new rows, messages and signed objects. Run `just bless`
   after an intentional format change and review the resulting differences.
 - `crates/daemon/fleet/src/tests/versions.rs` exercises a fleet in which

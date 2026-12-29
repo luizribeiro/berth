@@ -590,7 +590,7 @@ mod tests {
     }
 
     #[test]
-    fn a_context_of_any_version_can_be_read() {
+    fn saved_contexts_round_trip() {
         // Compared as the file has it, because TOML has less kinds of values than Rust.
         let written = |stored: &Stored| -> serde_json::Value {
             toml::from_str(&toml::to_string(stored).unwrap()).unwrap()

@@ -256,10 +256,8 @@ fn every_message_survives_its_frame() {
     survives(from_backend());
 }
 
-/// The proxy of a VM is as old as its last start, and roostd may have been updated since. What
-/// either says has to keep every part that the other knew, in the same place.
 #[test]
-fn messages_only_gain() {
+fn proxy_messages_round_trip() {
     fn samples<M: Message>(messages: &[M]) -> Vec<Sample> {
         let values = messages.iter().map(|m| serde_json::to_value(m).unwrap());
         let title = |value: &Value| {

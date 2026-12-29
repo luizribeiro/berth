@@ -1469,7 +1469,7 @@ mod tests {
     }
 
     #[test]
-    fn what_lies_next_to_a_disk_can_be_read_by_every_version() {
+    fn disk_metadata_round_trips() {
         let vm = VmId::new(UnixMillis(1), [1; 10]);
         let of_a_vm = |purpose, format| new_record(Some(vm), purpose, format);
         let volumes = [

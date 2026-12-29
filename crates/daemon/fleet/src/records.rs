@@ -310,7 +310,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rows_of_every_version_can_be_read() {
+    fn stored_rows_round_trip() {
         roost_forms::check_rows!(
             GenesisRecord,
             ChangeRecord,
@@ -328,7 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn a_high_water_mark_of_any_version_can_be_read() {
+    fn high_water_marks_round_trip() {
         let high = HighWater {
             fleet: FleetId::new([7; 16]),
             epoch: Epoch(1),
