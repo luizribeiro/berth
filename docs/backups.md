@@ -110,10 +110,10 @@ your key what the VM was. Delete one with `roost backup delete ID`.
 Use the same RC2 build for the node, archive helpers and client. Check that
 the node has the worker installed beside both the daemon and the selected
 proxy. Use the ARM64 EFI configuration and independent VM-owned raw disks.
-Use raw-capable storage for the default pool and all disk pools. Start with
-a disk declared blank and provisioned by the guest. An applied
-`arm64-linux-v1` VM can also qualify when its image reference now refers
-to a complete, independent VM-owned disk with no backing file.
+Use raw-capable storage for the default pool and all disk pools. A disk
+declared blank and provisioned by the guest qualifies. A VM created from
+an image can also qualify after Roost has written the entire disk and
+applied its configuration. Check that the disk has no backing file.
 Disable autostart, apply pending changes, boot on the current runtime and
 stop explicitly. Direct kernel boot and attached or overlay disks are
 outside this path. Keep a recovery sheet in a separate safe place.

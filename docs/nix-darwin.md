@@ -4,7 +4,10 @@ The Darwin `roost-node` package includes `roostd`, `roost-vmm-proxy`,
 `roost-archive`, `roost-vz` and `roost-image-worker`. Only `roost-vz` needs the
 virtualization entitlement. The build signs it ad hoc with `rcodesign`
 after stripping it. The client is the separate `roost` package. The
-module defaults to both.
+module defaults to both. The standard node package supplies the ARM64 Linux
+[guest agent](guest-agent.md) to the generated bundle. VZ can install it on
+supported cloud images at first boot, even offline. If you supply your own
+bundle, keep its `guest-agent` entry for that behavior.
 
 Keep the archive worker beside the proxy. The node still checks whether
 backup and restore are supported before using the worker.

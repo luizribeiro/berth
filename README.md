@@ -18,7 +18,7 @@ hosts. See [current limitations](#what-does-not-work-yet) and the
 ## Quick start
 
 [Boot your first Debian VM](docs/guide/start.md) under your own account.
-On x86_64 Linux you'll need systemd, access to `/dev/kvm` and an SSH client.
+You'll need an SSH client. On x86_64 Linux you'll also need systemd and access to `/dev/kvm`.
 On an Apple silicon Mac you'll need Darwin 27 and Command Line Tools.
 
 With [Nix](https://nixos.org/download/) and [flakes](https://wiki.nixos.org/wiki/Flakes)
@@ -36,8 +36,9 @@ roost vm list
 ```
 
 [Download Debian and create `web`](docs/guide/start.md#get-a-debian-image).
-The guide includes the verified download for each CPU and shows how to check
-that Debian booted. On other macOS releases, you can [use an existing disk or
+The guide gives the download and checksum for each CPU. Then use the same
+commands to log in over SSH and check a file after a restart on either host.
+On other macOS releases, you can [use an existing disk or
 kernel](docs/guide/macos.md).
 
 To explore without a VM, try `roostop --demo`. To browse the [guides and
@@ -145,10 +146,9 @@ boots the next time.
 
 ## Guests with Roost's agent
 
-On Linux hosts, supported cloud images can install Roost's agent on first boot.
+On Linux KVM and Mac VZ, supported cloud images can install Roost's agent on first boot.
 It gives you a shell, file transfers and access to guest services without a network
-or forwarded port. On Apple Silicon, VZ can talk to an agent you install in the
-guest. QEMU/HVF has no agent channel. See the [guest access matrix](docs/rc2-parity.md#boot-and-guest-access).
+or forwarded port. QEMU/HVF has no agent channel. See the [guest access matrix](docs/guide/backends.md#get-to-a-shell).
 
 ```sh
 roost vm exec web -- uname -a
@@ -158,13 +158,13 @@ roost vm cp web:/etc/hosts .
 roost vm connect web 8080
 ```
 
-On Linux hosts the agent comes from a disk that Roost gives the VM, so the
+The agent comes from a disk that Roost gives the VM, so the
 guest downloads nothing. Supported distributions include Debian, Ubuntu, Fedora,
 AlmaLinux, Amazon Linux, openSUSE, Arch and Alpine. `roost vm show web` tells how
 the agent is, and if there is none, why not and what to do. A VM without it runs as
 well, but Roost cannot run commands in it or copy files, and `roost vm ssh` and
 `roost vm connect` reach only the ports that are forwarded, such as with
-`--forward 2222:22`.
+`--forward 2222:22` on Linux.
 
 `roost vm create --agent off` makes a VM without the agent, and a project, a node or
 the fleet can say that for all of their new VMs. A VM that you make from a volume
@@ -471,8 +471,8 @@ on filesystem health, permissions and free space. On Linux, volume copies try a
 reflink first and fall back to copying data. A pool can create a qcow2 overlay
 even when a particular VM backend cannot attach it. Check `roost node show` too.
 
-For a VM with `placement.profile = "arm64-linux-v1"`, an image-backed disk
-starts as an independent raw copy. This requires `disk.materialize` on the node
+On a Mac or with the [portable ARM64 profile](docs/guide/portability.md#hardware-profiles),
+an image-backed disk starts as an independent raw copy. This requires `disk.materialize` on the node
 and `storage.materialize` on the pool. Use raw or a clean standalone qcow2 v3
 image with standard L2 entries and either no compression or DEFLATE.
 Zstandard images can be imported but cannot be expanded. Expansion
@@ -501,7 +501,7 @@ alternatives are allowed. Changing a preference does not move a VM.
 
 For an existing VM run `roost vm compatibility NAME`. For an ARM64 guest
 intended to switch between VZ and QEMU, read the [portable guest
-requirements](docs/rc2.md#testing-a-stopped-switch) before creating it.
+requirements](docs/guide/portability.md#hardware-profiles) before creating it.
 Cross-backend switches require a stopped VM and explicit consent to
 replace firmware variables. A dry run cannot verify the guest's fallback
 bootloader. Keep a recovery copy.

@@ -3,7 +3,7 @@ title: Verify a Debian boot on Apple silicon
 description: Have Debian report its boot ID on the serial console, check disk persistence and optionally import a local image for QEMU.
 ---
 
-This optional exercise uses the `debian-13` image from [your first VM](/docs/start/#apple-silicon) and a second VM, `proof`. You'll verify from inside Debian that the disk survives a cold restart, even without SSH.
+This optional exercise reuses the `debian-13` image from [your first VM](/docs/start/#apple-silicon). Leave `web` as it is. You'll create a separate VM, `proof`, with the [portable ARM64 profile](/docs/portability/#hardware-profiles) and use its console to check that the disk survives a cold restart.
 
 If you already have the ARM64 image file and want to try QEMU/HVF, [import it on a separate node](#import-a-local-file-with-qemuhvf) first.
 
@@ -25,11 +25,11 @@ roost storage capabilities
 
 Look for `spec.arch` of `aarch64` and `status.state` of `ready`. For this image, `status.size` is the 339,214,336-byte download and `status.virtualSize` is the 3,221,225,472-byte disk (3 GiB). The backend needs `disk.materialize` and the pool needs `storage.import-qcow2` and `storage.materialize`. If any are missing, [check the image worker](/docs/troubleshooting/#a-node-wont-accept-or-expand-an-image).
 
-The `arm64-linux-v1` profile tells Roost to make an independent raw disk and boot it with EFI. Keep space for the download, the expanded disk and the VM's writable copy. Sparse files can use less physical space.
+Keep space for the download, the expanded disk and the VM's writable copy. Sparse files can use less physical space.
 
 ## Leave a message for the second boot
 
-Check that `proof` is unused. The dash in `--user-data -` reads the cloud-init configuration from the block below. On each EFI boot Debian writes the saved and current boot IDs to the serial console.
+Check that `proof` is unused. Its profile defaults to manual startup, so start the VM after creating it. The dash in `--user-data -` reads the cloud-init configuration from the block below. On each EFI boot Debian writes the saved and current boot IDs to the serial console.
 
 ```sh
 roost vm create proof --image debian-13 \
@@ -84,9 +84,7 @@ roost vm delete proof
 
 ## Can I SSH in?
 
-This example has no network or agent. Adding `--ssh-key` when creating a different VM can authorize a key, but SSH still needs a route to a running SSH server. Use either `--user-data` or `--ssh-key` in a create command.
-
-On VZ, offline `roost vm ssh` worked with a separately installed ARM64 [guest agent](/docs/guest-agent/) and an authorized key. The Mac package doesn't install the agent for you. HVF has no agent channel or port forwarding. A serial console still needs a guest configured for console login.
+For SSH on VZ, use [`web` from the first guide](/docs/start/#boot-and-log-in). The standard package installs the [guest agent](/docs/guest-agent/) on that VM at first boot. The `proof` example skips agent installation and sets no SSH key. QEMU/HVF has no agent channel or port forwarding. A serial console still needs a guest configured for console login.
 
 ## Import a local file with QEMU/HVF
 

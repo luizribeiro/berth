@@ -19,10 +19,11 @@ directory. Start with the route that fits your disk.
 | A trusted ARM64 kernel and initramfs | [Boot a temporary shell](#boot-a-disposable-guest) on VZ. |
 
 On a fresh login the Debian walkthrough's first command offers to start the
-node, without a custom bundle, XDG settings or boot files. The [optional boot check](guide/mac-debian.md) verifies disk
-persistence in the boot log. VZ also supports offline SSH with a separately installed guest agent.
-The Mac package does not install that agent. QEMU/HVF needs a custom runtime
-and has no agent channel. See the [hardware results](experiments/macos-rc2.md#debian-cloud-image-on-efi).
+node, without a custom bundle, XDG settings or boot files. The standard VZ
+bundle supplies the [guest agent](guest-agent.md) for offline SSH at first boot.
+QEMU/HVF needs a custom runtime and has no agent channel. The
+[optional boot check](guide/mac-debian.md) verifies disk persistence on a
+separate VM using only the boot log. See the [hardware results](experiments/macos-rc2.md#debian-cloud-image-on-efi).
 
 For managed jobs, the [nix-darwin module](nix-darwin.md) can generate a
 custom bundle. The [Alpine guest lab](experiments/macos-lab.md#install-a-persistent-alpine-guest)
@@ -191,20 +192,20 @@ use `roostd --backend vz`.
   or `--prefer-backend` for a preference. An existing VM keeps its pin.
   Use `roost vm compatibility NAME` to inspect possible targets.
 * **Storage and portability.** Both engines boot ARM64 EFI from independent
-  raw disks. Where the node's [image worker](guide/mac-debian.md) is available,
-  `arm64-linux-v1` expands compatible QCOW2 images into independent raw disks.
+  raw disks. The node's [image worker](guide/mac-debian.md) expands compatible
+  QCOW2 images automatically when you create a VM.
   The [Alpine lab](experiments/macos-lab.md#install-a-persistent-alpine-guest)
   installs a persistent root through a guest. Read the
-  [stopped switch checklist](rc2.md#testing-a-stopped-switch) before
+  [hardware profile requirements](guide/portability.md#hardware-profiles) before
   choosing `--profile arm64-linux-v1`. Switching requires explicit consent
   to lose firmware variables and a working fallback loader.
   [Mac backups](backups.md#back-up-a-mac-hosted-linux-guest) restore as a
   new VM on the original node with the same EFI layout.
-* **Networking.** Leave `nics` empty for isolation. VZ NAT with
+* **Networking.** A new image VM defaults to no network card. VZ NAT with
   `"nics": {"lan": {"reach": "all"}}` permits access to the host and LAN.
   Restricted reach and network forwards are unavailable. HVF guests are
-  offline. A VZ guest built with an agent and vsock can use
-  [temporary TCP connections](experiments/macos-lab.md#test-agent-tcp-access).
+  offline. VZ guests with the agent can use
+  [temporary TCP connections](guide/networking.md#reach-a-guest-service-from-your-laptop).
 * **Lifecycle.** [Pause and resume](vm-lifecycle.md#pause-a-running-vm)
   require a running proxy with protocol 2.1 or later. Pausing retains
   guest memory in the VMM. User jobs require a login session. Host boot

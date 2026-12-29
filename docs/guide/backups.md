@@ -126,11 +126,11 @@ To rotate a key, register the replacement under a new name and verify that it op
 
 ## Back up a Linux guest on macOS
 
-Use a VM that boots from EFI. The [Mac walkthrough](/docs/macos/) boots directly from a Linux kernel, so its VM doesn't qualify.
+Use a VM that boots from EFI, such as [`web` from the first guide](/docs/start/). The [temporary Mac shell](/docs/macos/#boot-linux-and-open-the-console) boots directly from a Linux kernel, so its VM doesn't qualify.
 
 - Turn off host autostart.
 - Check `roost storage capabilities` for raw storage in the default pool and every pool the VM uses.
-- Use independent raw disks owned by the VM. A blank disk provisioned by the guest qualifies. An image-backed disk on the `arm64-linux-v1` profile needs a full copy with no backing file. Attached volumes and overlays are ineligible.
+- Use independent raw disks owned by the VM. A blank disk provisioned by the guest qualifies, as does a complete raw copy of an image with no backing file. Attached volumes and overlays are ineligible.
 
 The daemon and the VM's original proxy each need their own packaged archive helper. Keep both runtime packages available while the VM is running. The distribution includes `roost-archive` alongside `roostd` and `roost-vmm-proxy`.
 

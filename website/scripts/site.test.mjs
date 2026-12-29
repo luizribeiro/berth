@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, globSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
+import { runInNewContext } from 'node:vm'
 import { parse } from 'parse5'
 import { sections } from '../src/sections.mjs'
 
@@ -88,6 +89,80 @@ test('docs include the current reference, search index, and exact OpenAPI docume
     ]) {
         const page = new URL('docs/reference/cli/' + command + '/index.html', output)
         assert.equal(existsSync(page), Object.hasOwn(paths, endpoint), command)
+    }
+})
+
+test('the first VM guide selects the host download and shares all VM commands', () => {
+    const page = readFileSync(new URL('docs/start/index.html', output), 'utf8')
+    assert.match(page, /<script[^>]+src="\/host-tabs.js"/)
+    const controls = []
+    const commands = []
+    function inspect(node, panel) {
+        const attr = (name) => node.attrs?.find((item) => item.name === name)?.value
+        if (node.tagName === 'input' && attr('name') === 'host') {
+            controls.push({
+                id: attr('id'),
+                panel: attr('aria-controls'),
+                active: attr('checked') !== undefined,
+            })
+        }
+        if (node.tagName === 'div' && attr('id')) panel = attr('id')
+        if (node.tagName === 'pre') {
+            const text = (node) => node.value ?? node.childNodes.map(text).join('')
+            commands.push({ panel, text: text(node) })
+        }
+        node.childNodes?.forEach((child) => inspect(child, panel))
+    }
+    inspect(parse(page))
+    assert.equal(controls.length, 2)
+    const script = readFileSync(new URL('host-tabs.js', output), 'utf8')
+    for (const [userAgent, hash, arch] of [
+        ['Linux', '', 'x86_64'],
+        ['Macintosh', '', 'aarch64'],
+        ['Linux', '#apple-silicon', 'aarch64'],
+        ['Macintosh', '#linux-x86-64', 'x86_64'],
+    ]) {
+        let selected = controls.find((control) => control.active)
+        const hosts = controls.map((control) => {
+            const input = new EventTarget()
+            input.id = control.id
+            return Object.defineProperty(input, 'checked', {
+                set(value) {
+                    if (value) selected = control
+                },
+            })
+        })
+        const location = { hash }
+        const history = {
+            replaceState(_, title, url) {
+                location.hash = url
+            },
+        }
+        const window = new EventTarget()
+        runInNewContext(script, {
+            document: { querySelectorAll: () => hosts },
+            navigator: { userAgent },
+            location,
+            history,
+            window,
+        })
+        const panel = commands.filter((cmd) => cmd.panel === selected.panel)
+        assert.equal(panel.length, 1)
+        assert.match(panel[0].text, /roost image pull debian-13/)
+        assert.ok(panel[0].text.includes('--arch ' + arch))
+        const original = selected
+        const other = hosts.find((host) => host.id !== original.id)
+        other.checked = true
+        other.dispatchEvent(new Event('change'))
+        assert.equal(location.hash, '#' + other.id)
+        location.hash = '#' + original.id
+        window.dispatchEvent(new Event('hashchange'))
+        assert.equal(selected, original)
+    }
+    for (const action of ['create', 'ssh', 'exec']) {
+        const steps = commands.filter((cmd) => cmd.text.includes('roost vm ' + action + ' web'))
+        assert.equal(steps.length, 1)
+        assert.ok(!controls.some((control) => control.panel === steps[0].panel))
     }
 })
 

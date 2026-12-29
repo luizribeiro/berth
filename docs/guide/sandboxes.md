@@ -28,7 +28,7 @@ roost vm exec scratch -- uname -a > scratch-kernel.txt
 
 After saving your work, you can end the sandbox early with `roost vm delete scratch`.
 
-A sandbox reaches the internet by default. To work offline, pass `--network none` at creation. The [guest agent](/docs/guest-agent/) still works, though Debian may spend two minutes waiting for a network card during boot.
+On Linux KVM a sandbox reaches the internet by default. To work offline, pass `--network none` at creation. The [guest agent](/docs/guest-agent/) still works, though Debian may spend two minutes waiting for a network card during boot.
 
 ## Keep a disk for later
 

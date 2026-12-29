@@ -5,7 +5,7 @@ description: Set outbound access for a VM and connect to a guest service from th
 
 Use `vm connect` for a temporary TCP connection on your laptop. Use `--forward` for a fixed port on the VM's host. You can [limit outbound access](#limit-outbound-access) independently.
 
-These examples use Linux. On a [Mac](/docs/backends/), VZ supports `vm connect` through a guest agent even offline. Neither Mac backend supports host port forwards.
+The first example works on Linux KVM and Mac VZ. It uses the guest agent and works offline. The port forwarding and outbound policy examples use Linux. Neither [Mac backend](/docs/backends/) supports host port forwards.
 
 ## Reach a guest service from your laptop
 
@@ -29,7 +29,7 @@ Stop both commands with **Ctrl+C** when you're done.
 
 ## Publish a port on the node
 
-Back in the first terminal, create a VM that forwards host port 8080 to guest port 8000. This is part of the VM's configuration and survives a restart. This time the guest server needs to listen on its network card. Run it as the guest user `me` and bind it to all guest interfaces (`0.0.0.0`). The host end of the forward stays on loopback.
+On Linux, create a VM that forwards host port 8080 to guest port 8000. This is part of the VM's configuration and survives a restart. This time the guest server needs to listen on its network card. Run it as the guest user `me` and bind it to all guest interfaces (`0.0.0.0`). The host end of the forward stays on loopback.
 
 ```sh
 roost vm create site --image debian-13 --user me --forward 8080:8000
@@ -81,7 +81,9 @@ When you're done with `site`, [remove the test VM and its disk](/docs/start/#opt
 
 ## Limit outbound access
 
-By default the VM gets a virtual network card (`--network user`). `--reach` controls the destinations it can contact. Here `lan` names an access policy. You can use that policy on a card with any name. The broadest option also requires `network.expose`.
+On a Mac, a new VM from an image starts offline by default. QEMU/HVF is offline only. On VZ you can opt into [unrestricted networking](/docs/macos/#choose-a-backend-for-other-guests) with `--reach all`. **This gives the guest access to the Mac and the LAN.**
+
+On Linux KVM the VM gets a virtual network card (`--network user`) by default. `--reach` controls the destinations it can contact. Here `lan` names an access policy. You can use that policy on a card with any name. The broadest option also requires `network.expose`.
 
 | Choice | What the guest can reach |
 | --- | --- |

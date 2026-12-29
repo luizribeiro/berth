@@ -40,9 +40,22 @@ Confirm the host is `cellar`, the VM ID and disk serials match, and any forwarde
 
 To go back, stop `traveler`, preview the move to `attic` and repeat it without `--dry-run`. When finished, [delete the test VM](/docs/start/#optional-cleanup) using `--context home` and the name `traveler`.
 
+## Hardware profiles
+
+A hardware profile fixes what a guest can count on across backends. You can leave it out for [an ordinary VM](/docs/start/). Choose one at creation with `--profile` or `placement.profile` in a manifest. You can't add or change it later.
+
+Roost's maintainers define profiles in the `VmProfile` enum in `crates/portable/spec/src/placement.rs`. A new profile makes sense when guests need a different set of hardware guarantees that multiple backends can keep over time. Adding a distribution or a backend alone doesn't require one.
+
+The only profile today is `arm64-linux-v1`.
+
+- **Required hardware.** ARM64, the host CPU model, nesting off, EFI with persistent variables and a serial console. The guest needs virtio drivers and a working fallback loader at `EFI/BOOT/BOOTAA64.EFI`. When starting from an image, Roost makes an independent raw disk.
+- **Defaults you can change.** The VM starts manually, has no network card and skips guest agent installation. Use [`--run-strategy`](/docs/virtual-machines/#decide-when-it-runs), [`--network` and `--reach`](/docs/networking/#limit-outbound-access) or [`--agent`](/docs/guest-agent/#choose-what-to-install) to override these defaults. Each destination must support your choices. For example, a VM that requires an agent channel can run on VZ but can't switch to QEMU/HVF.
+
+Check `roost vm compatibility NAME` and preview the [switch](/docs/macos/#switch-an-installed-guest-between-backends) or move. A preview can't check the loader inside the guest.
+
 ## Move a portable ARM64 guest
 
-For a stopped move between VZ and QEMU/HVF, use a VM created with [`--profile arm64-linux-v1`](/docs/macos/#switch-an-installed-guest-between-backends). Use independent raw disks owned by the VM. On each Mac, run the node under launchd and keep `roost-archive` alongside the VM proxy. Check that the guest can boot from `EFI/BOOT/BOOTAA64.EFI`. The preview can't verify the guest's loader.
+For a stopped move between VZ and QEMU/HVF, use a VM created with [`--profile arm64-linux-v1`](#hardware-profiles) and independent raw disks owned by the VM. On each Mac, run the node under launchd and keep `roost-archive` alongside the VM proxy.
 
 This workflow was tested with two isolated instances on one Mac. Physical host-to-host transfers still need verification. In a fleet with two Mac nodes, start with the [installed VZ guest](/docs/macos/#boot-an-installed-system) on the source node. Its boot volume is attached separately. Stop the guest, clone it so the copy owns its disks, and boot the copy once. Use an unused name for the clone.
 

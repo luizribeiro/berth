@@ -1,7 +1,7 @@
 # Compare RC2 backends
 
-For a first Debian VM with SSH, use [Linux QEMU/KVM](../README.md#quick-start).
-On [Apple Silicon](macos.md), choose VZ for direct kernel boot or guest
+For a first Debian VM with SSH, use [Linux QEMU/KVM or Mac VZ](guide/start.md).
+On [Apple silicon](macos.md), choose VZ for direct kernel boot or guest
 agent access. Choose QEMU/HVF for an offline guest that needs QEMU boot
 order or hardware reset. Both Mac backends can run on one node.
 
@@ -16,23 +16,23 @@ Mac image handling requires Darwin 27 and a successful worker probe.
 
 | Workflow | Linux QEMU/KVM | macOS VZ | macOS QEMU/HVF |
 | --- | --- | --- | --- |
-| First shell | Pull Debian, create a VM, use `vm ssh` | Lab kernel and initramfs give a temporary console shell | Supply a populated EFI disk and use its console |
+| First shell | Pull Debian, create a VM, use `vm ssh` | Same workflow with ARM64 Debian | Supply a populated EFI disk and use its console |
 | [Pull](guide/start.md) or [import Debian](guide/mac-debian.md#import-a-local-file-with-qemuhvf) with the standard package | Verified pull and local import | Owner HTTPS pull on ARM64 | Local import on ARM64 |
 | Keep files after a cold restart | Debian system disk | Lab Alpine and Debian EFI disks | Switched Alpine disk and Debian EFI disk |
 | Boot firmware | UEFI, persistent variables, boot order | UEFI with persistent variables or direct Linux kernel | UEFI, persistent variables, boot order |
 | Cloud-init | Standard cloud images | Debian NoCloud on EFI | Debian NoCloud on EFI |
-| Install the agent automatically | Supported distributions | Unavailable | Unavailable |
-| Run guest commands or copy files | Agent `exec` and `cp` | Lab agent execution, ordinary distro file copy unverified | No agent channel |
-| Connect to a guest service | Agent TCP or a forwarded port | Lab `vm connect` via agent and vsock, even offline | Unavailable |
-| SSH from the CLI | Agent TCP or SSH forward | Lab Debian with a separately installed ARM64 agent | No agent or SSH forward |
+| Install the agent automatically | Supported distributions | Standard bundle, supported ARM64 Linux cloud images | Unavailable |
+| Run guest commands or copy files | Agent `exec` and `cp` | Agent `exec`, ordinary distro file copy unverified | No agent channel |
+| Connect to a guest service | Agent TCP or a forwarded port | Agent TCP over vsock, even offline | Unavailable |
+| SSH from the CLI | Agent TCP or SSH forward | Agent TCP | No agent or SSH forward |
 | Console and boot log | Serial | Serial | Serial |
 | Networking | Disconnected, restricted reach or full access, port forwards | Disconnected or one unrestricted NAT interface, no forwards | Disconnected only |
 
 The [Debian tests](experiments/macos-rc2.md#debian-cloud-image-on-efi)
 used the same ARM64 image and `arm64-linux-v1` on both Mac backends. The
 worker runs on the node. The two columns record the combinations tested.
-The guest stayed offline and the host checked the boot log. SSH required
-an additional VZ test with a guest agent.
+The guest stayed offline and the host checked the boot log. A separate VZ
+test used a manually installed ARM64 guest agent for offline SSH.
 
 The [Alpine installer](experiments/macos-lab.md#install-a-persistent-alpine-guest)
 wrote an image to a blank volume from inside a disposable VZ guest. An
@@ -135,9 +135,9 @@ Changing backend order leaves existing VM pins intact. Compare the
 * **Image admission.** Check `disk.materialize` on the backend and
   `storage.materialize` on the pool. Recheck capacity and ownership when
   allocating. Qualify the image URL policy for
-  delegated callers on Darwin. The [first VM guide](guide/start.md) verifies
-  Mac boot through the serial log. Verify SSH access on a fresh guest before
-  offering the same login steps as Linux.
+  delegated callers on Darwin. On release builds, verify SSH on a fresh
+  guest using the [first VM guide](guide/start.md) and check the
+  [portable VM's boot log](guide/mac-debian.md) separately.
 * **QEMU bindings.** Share a typed block description between lowering and
   proxy validation. Retain independent checks of descriptor identity, access
   mode, length and backing references after opening the resources.

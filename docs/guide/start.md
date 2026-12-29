@@ -1,15 +1,18 @@
 ---
 title: Your first virtual machine
 description: Start a local Roost node, boot Debian on Linux or Apple silicon, then stop and restart your VM.
+head:
+  - tag: script
+    attrs: { src: /host-tabs.js, defer: true }
 ---
 
-Boot a Debian 13 VM named `web` under your own account, check that Debian is ready, then restart the VM.
+Boot a Debian 13 VM named `web` under your own account, log in over SSH and check that a file survives a restart.
 
 ## Check your host
 
-Install [Nix](https://nixos.org/download/) with [flakes enabled](https://wiki.nixos.org/wiki/Flakes). Use a private login and trusted guests.
+You'll need an SSH client and [Nix](https://nixos.org/download/) with [flakes enabled](https://wiki.nixos.org/wiki/Flakes). Use a private login and trusted guests.
 
-- **Linux** needs x86_64, systemd, access to `/dev/kvm` and an SSH client. [Check your setup](/docs/troubleshooting/#my-user-node-wont-start) if you're unsure.
+- **Linux** needs x86_64, systemd and access to `/dev/kvm`. [Check your setup](/docs/troubleshooting/#my-user-node-wont-start) if you're unsure.
 - **Mac** needs Apple silicon, Command Line Tools and Darwin 27. Check that `uname -r` starts with `27.`. On other releases you can [boot an existing disk or kernel](/docs/macos/).
 
 ## Open a shell
@@ -24,14 +27,12 @@ Already using Roost? [Check where commands will run and avoid name conflicts](/d
 
 ## Get a Debian image
 
-Your first command offers to start Roost under your own account. Press **Enter** to accept, and the download carries on.
+Run the command for the computer that will host the VM. When Roost offers to start a node under your account, press **Enter** to continue the download.
 
-Choose your host below to download Debian and boot `web`. Roost verifies the download against its SHA-256 digest. If the command times out, check `roost image show debian-13` and wait for `ready` before creating the VM.
-
-<details>
-<summary>Linux · x86_64</summary>
-
-<span id="boot-and-log-in">Use your SSH public key.</span> If you need one, run `ssh-keygen -t ed25519` and accept the default path. For a key elsewhere, substitute its `.pub` path and load the private key with `ssh-add` first.
+<div class="host-tabs" role="radiogroup" aria-label="Host operating system">
+<input type="radio" name="host" id="linux-x86-64" aria-controls="linux-image" checked>
+<label for="linux-x86-64">Linux · x86_64</label>
+<div id="linux-image">
 
 ```sh
 roost image pull debian-13 \
@@ -40,27 +41,10 @@ roost image pull debian-13 \
   --arch x86_64
 ```
 
-Create `web`. Roost starts the VM automatically. By default it can reach the internet and your local network.
-
-```sh
-roost vm create web --image debian-13 --disk 10G \
-  --user me --ssh-key ~/.ssh/id_ed25519.pub
-roost vm ssh web
-```
-
-The first login waits for Debian to set up your key and the [guest agent](/docs/guest-agent/). Inside Debian, save a greeting and return to the host.
-
-```sh
-echo 'Hello from Debian' > ~/hello
-exit
-```
-
-</details>
-
-<details>
-<summary>Mac · Apple silicon</summary>
-
-<span id="apple-silicon">Download the ARM64 image.</span> If the node refuses it, [check the image worker](/docs/troubleshooting/#a-node-wont-accept-or-expand-an-image).
+</div>
+<input type="radio" name="host" id="apple-silicon" aria-controls="mac-image">
+<label for="apple-silicon">macOS · Apple silicon</label>
+<div id="mac-image">
 
 ```sh
 roost image pull debian-13 \
@@ -69,26 +53,35 @@ roost image pull debian-13 \
   --arch aarch64
 ```
 
-Create `web`. The ARM64 profile boots offline and needs an explicit start.
+</div>
+</div>
+
+Roost verifies the download against its SHA-256 digest. If the command times out, check `roost image show debian-13` and wait for `ready`. If the node refuses the image, [check the image worker](/docs/troubleshooting/#a-node-wont-accept-or-expand-an-image).
+
+## Boot and log in
+
+Use your SSH public key. If you need one, run `ssh-keygen -t ed25519` and accept the default path. For a key elsewhere, substitute its `.pub` path and load the private key with `ssh-add` first.
+
+Create `web`. Roost starts it automatically. On Linux the VM can reach the internet and your local network by default. On a Mac it boots offline with Apple's Virtualization framework (VZ).
 
 ```sh
-roost vm create web --image debian-13 --profile arm64-linux-v1
-roost vm start web
+roost vm create web --image debian-13 --disk 10G \
+  --user me --ssh-key ~/.ssh/id_ed25519.pub
+roost vm ssh web
 ```
 
-Repeat this command until you see `Debian GNU/Linux 13` and `web login:`. The console can be empty for a couple of minutes. If it's still empty after five minutes, check `roost vm show web` and see [Troubleshooting](/docs/troubleshooting/).
+The first login waits for Debian to set up your key and the [guest agent](/docs/guest-agent/). The agent carries SSH traffic even when the VM is offline. On a Mac, Debian waits about two minutes for a network card at each boot. If login times out after five minutes, check `roost vm show web` and `roost vm log web` and see [Troubleshooting](/docs/troubleshooting/).
+
+Inside Debian, save a greeting and return to the host.
 
 ```sh
-roost vm log web
+echo 'Hello from Debian' > ~/hello
+exit
 ```
-
-The prompt confirms Debian booted. This image has no console password and the Mac package doesn't install the [guest agent for SSH](/docs/guest-agent/).
-
-</details>
 
 ## Stop and start it again
 
-Back on either host, restart `web`. A stopped VM keeps its disk and still reserves capacity.
+Back on the host, restart `web`. A stopped VM keeps its disk and still reserves capacity.
 
 ```sh
 roost vm stop web
@@ -96,12 +89,13 @@ roost vm start web
 roost vm list
 ```
 
-Look for `running`. Debian still needs time to boot before you can use it or shut it down cleanly.
+Look for `running`, then ask the guest agent to read back the file. This command waits for Debian to finish booting.
 
-- On Linux, run `roost vm exec web -- cat /home/me/hello` to read back `Hello from Debian`.
-- On a Mac, wait for the login prompt in `roost vm log web` again. To check that a file survived a restart, try the [disk persistence exercise](/docs/mac-debian/).
+```sh
+roost vm exec web -- cat /home/me/hello
+```
 
-Keep `web` for [Roostop](/docs/roostop/) or the [image guide](/docs/images/). The [next VM exercise](/docs/virtual-machines/) uses the Linux host and SSH key.
+You should see `Hello from Debian`. Keep `web` for [Roostop](/docs/roostop/) or the [image guide](/docs/images/). The [next VM exercise](/docs/virtual-machines/) uses the Linux host and SSH key.
 
 When you return, [open a shell](#open-a-shell) and run `roost vm list`. After a reboot the node is off, so the command offers to start it. Press **Enter**, or start it directly with `roost local start`. Then run `roost vm start web` if it's stopped.
 

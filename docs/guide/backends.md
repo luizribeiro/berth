@@ -3,7 +3,7 @@ title: Choose a host
 description: Compare Linux with KVM and Apple silicon Macs with VZ or QEMU for booting, connecting to and moving Linux VMs.
 ---
 
-[Boot Debian](/docs/start/) with the default backend on either host. Linux uses QEMU/KVM and sets up SSH. Apple silicon uses Apple's Virtualization framework (VZ) and boots Debian offline on Darwin 27. Choose QEMU with Hypervisor framework (HVF) on a Mac if you need boot order controls or a hardware reset.
+[Boot Debian and log in over SSH](/docs/start/) with the default backend on either host. Linux uses QEMU/KVM. Apple silicon uses Apple's Virtualization framework (VZ) and boots Debian offline on Darwin 27. Choose QEMU with Hypervisor framework (HVF) on a Mac if you need boot order controls or a hardware reset.
 
 If you only want to manage VMs on another computer, [install the client](/docs/installation/#manage-an-existing-fleet). The host that runs the VM determines which features you can use.
 
@@ -22,8 +22,8 @@ Use trusted images and guests. If two people can't trust each other's workloads,
 | Images the node accepts | Raw or qcow2 | On Darwin 27, raw or qcow2 | On Darwin 27, raw or qcow2 |
 | Cloud-init | Yes | Yes | Yes |
 | Serial console | Yes | Yes | Yes |
-| `vm ssh` | Agent or SSH forward | Prepared agent | No |
-| `vm exec` and `vm connect` | [Guest agent](/docs/guest-agent/) | Preinstalled agent | No |
+| `vm ssh` | Agent or SSH forward | Agent | No |
+| `vm exec` and `vm connect` | [Guest agent](/docs/guest-agent/) | Guest agent | No |
 | Outbound access | Offline, internet, LAN or all | Offline or full NAT | Offline |
 | Forward ports | Yes | No | No |
 
@@ -31,9 +31,9 @@ Use trusted images and guests. If two people can't trust each other's workloads,
 
 Both Mac backends can [boot an installed Linux volume](/docs/macos/#boot-an-installed-system). The [temporary Mac shell](/docs/macos/#boot-linux-and-open-the-console) runs in memory. Restarting it discards files on its root filesystem.
 
-The node inspects and expands a [cloud image](/docs/images/) before a VM exists, so the download method is independent of the guest backend. Both Mac backends attach only raw disks. Use `--profile arm64-linux-v1` to have the node expand qcow2 first. On a Mac, image handling requires Darwin 27 and an image worker that passes its startup check. On macOS 27.0.1 with the standard package, a local owner [pulled Debian over HTTPS for VZ and imported the same file locally for HVF](/docs/mac-debian/). Both VMs booted twice from independent raw EFI disks and kept their files.
+The node verifies the [cloud image](/docs/images/) when you pull or import it. Both Mac backends attach only raw disks. When you create a VM, Roost expands a compatible qcow2 image into an independent raw disk automatically. On a Mac, image handling requires Darwin 27 and an image worker that passes its startup check. On macOS 27.0.1 with the standard package, a local owner [pulled Debian over HTTPS for VZ and imported the same file locally for HVF](/docs/mac-debian/). Both VMs booted twice from independent raw EFI disks and kept their files.
 
-Both Mac backends can deliver cloud-init data. Only VZ has an agent channel. Offline SSH requires a separately installed ARM64 agent, an SSH server and an authorized key. With [VZ networking](/docs/macos/#choose-a-backend-for-other-guests), the guest can reach the host and LAN.
+Both Mac backends can deliver cloud-init data. Only VZ has an agent channel. The standard VZ package supplies the ARM64 guest agent for first boot. Offline SSH also needs an SSH server in the guest and an authorized key. Enabling [VZ networking](/docs/macos/#choose-a-backend-for-other-guests) gives the guest access to the host and LAN.
 
 ## Storage and lifecycle
 
@@ -55,7 +55,7 @@ Both Mac backends can deliver cloud-init data. Only VZ has an agent channel. Off
 
 </div>
 
-On a Mac, [switching backends](/docs/macos/#switch-an-installed-guest-between-backends) or [moving a VM](/docs/portability/#move-a-portable-arm64-guest) requires a portable EFI guest, an explicit destination backend and a fresh EFI store. Transfers between VZ and HVF were tested with two instances on one Mac. Physical host-to-host transfers still need verification.
+On a Mac, [switching backends](/docs/macos/#switch-an-installed-guest-between-backends) or [moving a VM](/docs/portability/#move-a-portable-arm64-guest) requires the [portable ARM64 profile](/docs/portability/#hardware-profiles), an explicit destination backend and a fresh EFI store. Transfers between VZ and HVF were tested with two instances on one Mac. Physical host-to-host transfers still need verification.
 
 For nesting, check the specific host. Both Mac backends need hardware and runtime support. The portable ARM64 profile excludes nesting.
 
@@ -69,7 +69,7 @@ For nesting, check the specific host. Both Mac backends need hardware and runtim
 | --- | --- | --- | --- |
 | VM CPU and memory | Control group | Unavailable | Verified QEMU process |
 | VM disk I/O | If reported | Unavailable | Verified QEMU process |
-| Guest processes | Agent | Preinstalled agent | No |
+| Guest processes | Agent | Agent | No |
 
 </div>
 

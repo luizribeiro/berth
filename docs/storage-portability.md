@@ -15,9 +15,9 @@ worker cannot run, the affected pool capabilities stay unavailable.
 
 On Apple Silicon the standard package boots existing raw volumes. On
 Darwin 27 it also accepts verified images if its [bundled worker](experiments/image-worker.md)
-passes the startup probe. In the [Debian EFI walkthrough](guide/mac-debian.md),
-the node inspects the QCOW2 file and the portable profile creates a writable
-raw disk. Both Mac backends boot that disk. Keep space for the source, the
+passes the startup probe. In the [Debian walkthrough](guide/start.md),
+the node inspects the QCOW2 file and creates an independent writable
+raw disk. Both Mac backends can boot this format. Keep space for the source, the
 expanded image and the VM disk even when the filesystem supports sparse files
 or copy-on-write clones.
 
@@ -27,7 +27,7 @@ or copy-on-write clones.
 | --- | --- | --- |
 | Blank raw volume | The host sets the file length. Holes read as zero on a sparse filesystem. | Check available space as the guest writes. Filesystem quotas, allocation and compression affect actual consumption. |
 | Ordinary image on an overlay-capable backend | The new writable qcow2 layer refers to the immutable base by digest. | Check `storage.overlay` and `disk.overlay`. Keep the base available. A copied overlay still needs its base. |
-| Portable ARM Linux profile | A new image-backed disk becomes an independent raw disk. The profile requires `disk.materialize` for this provisioning step. | Check `storage.materialize`. Roost still retains source images named by a VM specification. |
+| Backend without overlays or [portable ARM64 profile](guide/portability.md#hardware-profiles) | A new image-backed disk becomes an independent raw disk. | Check `disk.materialize` and `storage.materialize`. Roost still retains source images named by a VM specification. |
 | Managed volume copy | Linux tries a reflink. macOS tries a native file clone for a regular mode-0600 source. Files that cannot share blocks may need space for a full copy. | Check `storage.copy`. The clone strategy depends on the actual source and destination filesystems. |
 | Named image conversion | A new image has its own digest and name. The new qcow2 format has no backing file. | Check `storage.convert`, the image size limit and available space. Conversion does not capture changes in a VM's writable disk. |
 

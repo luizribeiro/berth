@@ -9,16 +9,17 @@ Without an agent, the VM still boots. Guest commands and file transfers need
 the agent. SSH and connections to guest services need another route, such as
 a forwarded port on Linux.
 
-On Apple Silicon, VZ can communicate with an ARM64 agent installed in the
-guest. A [Debian EFI test](experiments/macos-rc2.md#debian-cloud-image-on-efi)
-used this route for offline SSH. Mac packages do not install the agent
-automatically. QEMU/HVF has no agent channel or port forwards.
+On Apple silicon, VZ can talk to the ARM64 Linux agent even when the
+guest has no network card. QEMU/HVF has no agent channel or port forwards.
 
 ## How a new machine gets it
 
-On a Linux host with agent installation enabled, a new VM gets a cloud-init disk
-with the packages below. At the first boot cloud-init installs the one that fits. Nothing is
-downloaded. On the console a line that begins with `roost:` says how it went.
+With the standard Linux KVM or Mac VZ package and agent installation enabled,
+a new VM from a supported image gets a cloud-init disk with the packages below.
+At first boot cloud-init installs the one that fits. Nothing is downloaded.
+On the console a line that begins with `roost:` says how it went. The
+[portable ARM64 profile](guide/portability.md#hardware-profiles) skips installation
+by default.
 
 | `roost vm show` says of the agent | That is because |
 | --- | --- |
@@ -147,8 +148,9 @@ For NixOS, import `nixosModules.roost-guest` and set
 `services.roost-guest.enable = true`.
 
 Nothing is published yet, so build them. `nix build .#roost-guest-agent-packages`
-makes those for the architecture of your machine, and `.#roost-guest-agent-release`
-those for x86_64 and aarch64 with their checksums and an installer. They have no
+makes Linux packages for the architecture of your machine. On Linux,
+`.#roost-guest-agent-release` builds both x86_64 and aarch64 packages with
+checksums and an installer. They have no
 signature. Copy the one that fits into the guest and install it as root:
 
 ```sh

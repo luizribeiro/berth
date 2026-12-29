@@ -68,11 +68,9 @@ checkpoint, with 114 separate end-to-end tests excluded. This checkpoint is for 
 
 ### Testing a stopped switch
 
-Choose `--profile arm64-linux-v1` at creation, or set `placement.profile` to
-`arm64-linux-v1` in the manifest. The profile uses ARM64 UEFI and the host CPU with nesting
-off. Its defaults are manual restarts, no NICs and no agent installation. Explicit network or
-agent requirements may limit the available destinations. The profile rejects requests for
-an SMBIOS UUID or a VM generation ID. Use a disposable Linux
+Choose the [`arm64-linux-v1` hardware profile](guide/portability.md#hardware-profiles)
+at creation. The profile rejects requests for an SMBIOS UUID or a VM generation ID.
+Use a disposable Linux
 installation with `EFI/BOOT/BOOTAA64.EFI`, virtio block drivers and a root filesystem mounted
 by UUID or label. Configure both `ttyAMA0` and `hvc0` if console access is needed.
 
@@ -194,7 +192,8 @@ Debian 13 ARM64 cloud image URL and SHA-256. No hand-written bundle, XDG
 variables, kernel, initramfs, VM JSON, lab installer or external port
 forward should be necessary. Each gate needs its own evidence.
 
-1. **Runtime discovery in RC2.** Run `roostd user up`. The client must find that
+1. **Runtime discovery in RC2.** Accept the prompt to start the local node
+   on the first pull or run `roost local start`. The client must find that
    node and the daemon must find its signed runtime. Check ownership
    and isolation. Preserve explicit path, instance and bundle overrides.
 2. **Image intake in the standard package.** Verify the owner pull on each
@@ -204,11 +203,10 @@ forward should be necessary. Each gate needs its own evidence.
    boot path. Isolate image handling. Reject unsafe backing references
    and clean up incomplete downloads. Try a wrong digest under a fresh
    name. It must create no usable image and leave `debian-13` intact.
-3. **Automatic placement and guest access.** The current walkthrough specifies
-   `--profile arm64-linux-v1` and uses the boot log. To close this gap, run
-   `roost vm create web --image debian-13` and
-   `roost vm ssh web`. Support the usual user and public key options
-   when needed. Verify the expected account, host identity and
+3. **Automatic placement and guest access.** Follow the
+   [first VM guide](guide/start.md#boot-and-log-in) with a user and an SSH
+   public key. Verify that the VM starts on creation without a profile and
+   `roost vm ssh web` reaches it. Check the expected account, host identity and
    `uname -m` output of `aarch64`. Never silently enable unrestricted
    networking to obtain access.
 4. **Persistence.** In the guest, save a unique value to a file in the

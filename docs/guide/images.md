@@ -5,7 +5,7 @@ description: Verify a downloaded or uploaded image, choose an exact version and 
 
 On Linux and Apple silicon you can boot several VMs from the same Debian download. Each writes to its own disk. Before you replace or delete the image, check which disks still depend on it.
 
-The node inspects and expands images in a confined worker, before any VM exists. It can accept raw or qcow2 files and expand a compatible qcow2 image into an independent raw disk. This is separate from the [disk formats a backend can attach](/docs/backends/#storage-and-lifecycle). Without a working image worker, the node refuses pull, import and conversion, including for raw files. You can still create blank volumes and boot existing disks.
+The node inspects raw and qcow2 images in a confined worker. When you create a VM, Roost chooses a [disk format the backend can attach](/docs/backends/#storage-and-lifecycle). On a Mac it expands a compatible qcow2 image into an independent raw disk. Without a working image worker, the node refuses pull, import and conversion, including for raw files. You can still create blank volumes and boot existing disks.
 
 On a Mac, image handling requires Apple silicon, Darwin 27 (`uname -r`) and a worker that passes the check `roostd` runs at startup. Keep the node package intact, since `roostd` looks for the worker beside itself. You can [download Debian](/docs/start/#apple-silicon) or [import a local copy](#use-a-local-image). A Mac that doesn't meet these requirements can still [boot an installed disk or a kernel directly](/docs/backends/#get-to-a-shell).
 

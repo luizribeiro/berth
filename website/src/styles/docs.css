@@ -87,7 +87,47 @@ h3 {
 .backend-comparison td:first-child {
     font-weight: 600;
 }
+.host-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    position: relative;
+}
+.host-tabs > input {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+}
+.host-tabs > label {
+    padding: 0.5rem 0.85rem;
+    font-size: 0.95rem;
+    font-weight: 600;
+    cursor: pointer;
+    border-bottom: 3px solid var(--sl-color-hairline);
+}
+.host-tabs > label:hover {
+    color: var(--sl-color-text-accent);
+}
+.host-tabs > :checked + label {
+    color: var(--sl-color-white);
+    border-color: var(--sl-color-accent);
+}
+.host-tabs > :focus-visible + label {
+    outline: 2px solid var(--sl-color-text-accent);
+}
+.host-tabs > div {
+    width: 100%;
+    margin-top: 0.65rem;
+    order: 1;
+}
+.host-tabs > input:not(:checked) + label + div {
+    display: none;
+}
 @media (max-width: 36rem) {
+    .host-tabs > label {
+        padding-inline: 0.4rem;
+        font-size: 0.875rem;
+    }
     .backend-comparison table {
         font-size: 0.875rem;
     }

@@ -38,10 +38,10 @@ cannot establish guest isolation.
   operation or unrestricted NAT with host/LAN reach and no forwards. HVF is offline.
   On macOS, delegated public-only image pulls fail closed because the
   daemon needs Linux route data. The guest network policy is a separate control.
-- **Agent and console.** The serial console carries guest-controlled bytes. Linux
-  supports the root guest agent on supported distributions. VZ has a lab path using
-  a preinstalled agent over vsock, including with the NIC absent. HVF has no agent
-  channel. Treat agent payloads as guest input. See the [agent guide](guest-agent.md).
+- **Agent and console.** The serial console carries guest-controlled bytes.
+  Linux KVM and Mac VZ can install the root guest agent on supported images.
+  The agent uses vsock even without a network card. HVF has no agent channel.
+  Treat agent payloads as guest input. See the [agent guide](guest-agent.md).
 
 ## Open checks
 

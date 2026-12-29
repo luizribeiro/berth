@@ -33,7 +33,9 @@ Look for `arm64`, hardware support of `1` and a successful probe with CPU and me
 
 ### Use an existing EFI volume
 
-The Mac package includes a runtime bundle for Apple's Virtualization framework (VZ). In a fresh shell, start the node that owns your volume and select it. For an instance named `default` using the standard paths, run
+The Mac package includes a runtime bundle for Apple's Virtualization framework (VZ). It can install the Linux [guest agent](/docs/guest-agent/) on new cloud images. Roost normally preserves the system on an existing volume.
+
+In a fresh shell, start the node that owns your volume and select it. For an instance named `default` using the standard paths, run
 
 ```sh
 unset ROOST_CONTEXT ROOST_INSTANCE
@@ -178,7 +180,7 @@ Use `--backend qemu` for HVF. For console access on both backends, configure the
 
 ## Switch an installed guest between backends
 
-For a guest you want to switch later, choose `--profile arm64-linux-v1` when creating it. This selects ARM64 EFI with manual startup, no network and no automatic agent installation by default. It requires an installed boot disk with a working `EFI/BOOT/BOOTAA64.EFI` fallback loader. The direct-kernel `lab` VM above can't switch.
+Switching requires the [`arm64-linux-v1` hardware profile](/docs/portability/#hardware-profiles) chosen when creating `portable`. Check the guest's EFI fallback loader before switching. The direct-kernel `lab` VM and the ordinary `web` VM from the first guide can't switch.
 
 Stop `portable` on VZ before previewing a switch to QEMU on the same Mac. Start and stop it first if it has pending changes. The preview can't check the loader inside the guest.
 
@@ -213,4 +215,4 @@ roost vm delete lab
 roost local stop --instance mac-lab
 ```
 
-This leaves your kernel, initramfs and bundle in place. Exit the shell to clear the instance and runtime settings. The remaining single-host exercises use the [Debian VM on Linux](/docs/start/).
+This leaves your kernel, initramfs and bundle in place. Exit the shell to clear the instance and runtime settings. With [Debian on VZ](/docs/start/#apple-silicon), you can try the [guest agent](/docs/guest-agent/) and [connect to guest services](/docs/networking/). Exercises that require a network card use Linux.
