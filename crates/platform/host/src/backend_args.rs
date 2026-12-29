@@ -9,7 +9,8 @@ const DEFAULT_BACKEND: Backend = if cfg!(target_os = "macos") {
 
 fn backend_names(supervised: bool) -> impl TypedValueParser<Value = Backend> {
     let names = Backend::ALL
-        .into_iter()
+        .iter()
+        .copied()
         .filter(move |backend| !supervised || backend.supervisable())
         .map(|backend| {
             let value = PossibleValue::new(backend.key());
@@ -21,12 +22,7 @@ fn backend_names(supervised: bool) -> impl TypedValueParser<Value = Backend> {
                 _ => value,
             }
         });
-    PossibleValuesParser::new(names).map(|name| {
-        Backend::ALL
-            .into_iter()
-            .find(|backend| backend.key() == name)
-            .expect("the parser accepts only known backend names")
-    })
+    PossibleValuesParser::new(names).try_map(|name| name.parse())
 }
 
 #[derive(Debug, clap::Args)]

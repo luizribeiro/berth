@@ -1,29 +1,45 @@
+#![expect(
+    unexpected_cfgs,
+    reason = "keyed_enum asks for the feature `schema`, which a crate without schemas lacks"
+)]
+
+use std::env::consts::{ARCH, OS};
+
 use roost_privd_proto::HostMode;
 
 use crate::HostError;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Backend {
-    Qemu,
-    CloudHypervisor,
-    Vz,
-    /// Runs no guests.
-    Fake,
-}
+roost_types::keyed_enum!(
+    /// Command lines list the names in this order.
+    Backend {
+        Vz => "vz",
+        Qemu => "qemu",
+        CloudHypervisor => "ch",
+        /// Runs no guests.
+        Fake => "fake",
+    }
+);
 
 impl Backend {
-    pub const ALL: [Self; 4] = [Self::Vz, Self::Qemu, Self::CloudHypervisor, Self::Fake];
-
-    pub fn supervisable(self) -> bool {
-        matches!(self, Self::Vz | Self::Qemu)
+    pub const fn supervisable(self) -> bool {
+        match self {
+            Self::Vz | Self::Qemu => true,
+            Self::CloudHypervisor | Self::Fake => false,
+        }
     }
 
-    pub const fn key(self) -> &'static str {
+    /// Why a daemon in this mode cannot use the backend on such a host.
+    fn refused(self, os: &str, arch: &str, mode: HostMode) -> Option<&'static str> {
+        let darwin = os == "macos";
+        let apple_session = darwin && arch == "aarch64" && mode == HostMode::User;
         match self {
-            Self::Qemu => "qemu",
-            Self::CloudHypervisor => "ch",
-            Self::Vz => "vz",
-            Self::Fake => "fake",
+            Self::Vz => (!apple_session).then_some("vz requires Apple Silicon macOS in user mode"),
+            Self::Qemu => (darwin && !apple_session)
+                .then_some("QEMU on macOS requires Apple Silicon in user mode"),
+            Self::CloudHypervisor => Some("the Cloud Hypervisor backend is not implemented"),
+            Self::Fake => {
+                (mode != HostMode::User).then_some("the fake backend is only for user mode")
+            }
         }
     }
 }
@@ -34,8 +50,6 @@ pub struct BackendSelection(Vec<Backend>);
 
 impl BackendSelection {
     pub fn new(mode: HostMode, backends: Vec<Backend>) -> Result<Self, HostError> {
-        let apple = cfg!(all(target_os = "macos", target_arch = "aarch64"));
-        let darwin = cfg!(target_os = "macos");
         if backends.is_empty() {
             return Err(HostError::Invalid("enable at least one backend".into()));
         }
@@ -50,18 +64,9 @@ impl BackendSelection {
                     "each backend may be enabled only once".into(),
                 ));
             }
-            let reason = match backend {
-                Backend::Vz if !apple || mode != HostMode::User => {
-                    "vz requires Apple Silicon macOS in user mode"
-                }
-                Backend::Qemu if darwin && (!apple || mode != HostMode::User) => {
-                    "QEMU on macOS requires Apple Silicon in user mode"
-                }
-                Backend::Fake if mode != HostMode::User => "the fake backend is only for user mode",
-                Backend::CloudHypervisor => "the Cloud Hypervisor backend is not implemented",
-                _ => continue,
-            };
-            return Err(HostError::Invalid(reason.into()));
+            if let Some(reason) = backend.refused(OS, ARCH, mode) {
+                return Err(HostError::Invalid(reason.into()));
+            }
         }
         Ok(Self(backends))
     }
@@ -111,6 +116,22 @@ mod tests {
         assert!(fake.supervised().is_err());
         assert_eq!(fake.into_backends(), [Fake]);
         assert!(BackendSelection::new(HostMode::System, vec![Fake]).is_err());
+    }
+
+    #[test]
+    fn every_backend_says_on_which_hosts_it_runs() {
+        for (os, arch, user, system) in [
+            ("linux", "x86_64", &[Qemu, Fake][..], &[Qemu][..]),
+            ("linux", "aarch64", &[Qemu, Fake], &[Qemu]),
+            ("macos", "aarch64", &[Vz, Qemu, Fake], &[]),
+            ("macos", "x86_64", &[Fake], &[]),
+        ] {
+            for (mode, expected) in [(HostMode::User, user), (HostMode::System, system)] {
+                let mut usable = Backend::ALL.to_vec();
+                usable.retain(|backend| backend.refused(os, arch, mode).is_none());
+                assert_eq!(usable, expected, "{os} {arch} {mode:?}");
+            }
+        }
     }
 
     #[test]
