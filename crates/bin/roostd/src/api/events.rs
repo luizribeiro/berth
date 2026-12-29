@@ -1,8 +1,8 @@
 use std::{collections::BTreeMap, pin::pin, time::Duration};
 
 use bytes::Bytes;
-use roost_api::{Event, EventAction, EventQuery, Kind, NoPath, Problem, ops};
-use roost_auth::{ObjectRef, PolicyKind, Privilege, Target};
+use roost_api::{Event, EventAction, EventQuery, Kind, NoPath, Problem, collection, ops};
+use roost_auth::{ObjectRef, PolicyKind, Privilege, Target, TargetKind};
 use roost_types::{Name, UniqueName, VmId, VolumeRef};
 use tokio::{sync::mpsc, time::Interval};
 
@@ -154,16 +154,20 @@ impl Watch {
                 };
                 (Privilege::GrantRead, target)
             }
-            Kind::User | Kind::Group | Kind::Role | Kind::AclEntry => {
-                (Privilege::AccessRead, Target::access(None))
-            }
             Kind::Token => (Privilege::KeyRead, Target::key(policy(PolicyKind::Token)?)),
             Kind::Device => (Privilege::KeyRead, Target::key(policy(PolicyKind::Device)?)),
             Kind::Relay => (Privilege::RelayRead, Target::relay(event.name.clone()?)),
             Kind::FleetSettings => (Privilege::FleetRead, Target::fleet_settings()),
-            Kind::BackupKey => (Privilege::FleetRead, Target::fleet()),
             Kind::Invite => (Privilege::FleetModify, Target::fleet()),
-            Kind::Unknown => return None,
+            kind => {
+                let get = collection(kind)?.get;
+                let target = match get.target {
+                    TargetKind::Access => Target::access(None),
+                    TargetKind::Fleet => Target::fleet(),
+                    _ => return None,
+                };
+                (get.privilege?, target)
+            }
         })
     }
 }
