@@ -196,8 +196,11 @@ async fn a_new_name_must_be_free_and_takes_the_right_to_create() {
     world.fleet.put("keeper", &PolicySpec::Role(keeper));
     let entry = acl("/projects/lab", user("oscar"), "keeper");
     world.fleet.put("oscar-lab", &entry);
-    let refused = rename(Caller::ForeignOperator, "shop").await;
-    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    // Whether the name is free is only for whoever may take it.
+    for to in ["shop", "db"] {
+        let refused = rename(Caller::ForeignOperator, to).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    }
 
     let entry = acl("/projects/lab", user("oscar"), "operator");
     world.fleet.put("oscar-lab", &entry);
