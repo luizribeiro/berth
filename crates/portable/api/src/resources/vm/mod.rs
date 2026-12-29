@@ -1,3 +1,4 @@
+mod copy;
 mod create;
 mod moving;
 mod snapshot;
@@ -10,11 +11,12 @@ use roost_fleet_core::VmRecord;
 use roost_spec::{AbiPin, VmPhase, VmSpec};
 use roost_types::{
     Blake3, Generation, GiB, Incarnation, Labels, LoginName, Mac, Name, NodeId, OperationId,
-    Origins, Protocol, UnixMillis, VmId, VolumeId,
+    Origins, Protocol, UnixMillis, VolumeId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub use copy::*;
 pub use create::*;
 pub use moving::*;
 pub use snapshot::*;
@@ -28,7 +30,7 @@ use crate::{
 const POWER: &str = "The power of a VM is not part of its spec.";
 
 ops! {
-    with: [create, moving, snapshot],
+    with: [copy, create, moving, snapshot],
     target: Vm, runs_on: Host, guests: Granted;
 
     /// List the VMs that the caller may see
@@ -397,21 +399,6 @@ pub struct SwitchBackend {
     pub reset_efi: bool,
 }
 
-/// The clone gets a fresh identity and no grants.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CloneVm {
-    #[serde(default)]
-    pub id: Option<VmId>,
-    /// Also the host name of the copy, if its image has cloud-init.
-    pub name: Name,
-    /// The source's project when absent.
-    #[serde(default)]
-    pub project: Option<Name>,
-    #[serde(default)]
-    pub labels: Labels,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RenameVm {
@@ -420,4 +407,4 @@ pub struct RenameVm {
     pub name: Name,
 }
 
-json_payload!(CloneVm, PatchVm, RenameVm, VmLog, VmProcesses,);
+json_payload!(PatchVm, RenameVm, VmLog, VmProcesses);

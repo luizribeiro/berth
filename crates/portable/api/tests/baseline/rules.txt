@@ -9,6 +9,12 @@
 # is images, volumes, pools, networks, open networks, nesting and the nodes that it asks for. "ByCopy"
 # leaves out images, volumes and nodes, because a copy has its data and its node from the source.
 
+backup.restore
+  whatever the spec names: ByCopy
+  vm.configure on the target
+  vm.credentials on the target
+  vm.create on one: the project that gets the new VM
+
 grant.put
   grant.bind by the service: Handout
 
@@ -29,6 +35,15 @@ image.put
 placement.plan
   whatever the spec names: Everything
 
+vm.backup
+  vm.power on any number: the VM, when it is to be stopped for the backup
+
+vm.clone
+  whatever the spec names: ByCopy
+  vm.configure on the target
+  vm.credentials on the target
+  vm.create on one: the project that gets the new VM
+
 vm.create
   whatever the spec names: Everything
 
@@ -41,6 +56,10 @@ vm.move
   network.use on any number: the network of the project on the destination, when the VM has an interface
   network.expose on any number: the network of the project on the destination, when the guest reaches services of the host or a port is open on more than the loopback address
   vm.nest on any number: the VM that the destination gets, when it may run VMs of its own
+
+vm.restore
+  vm.configure on the target
+  vm.credentials on the target
 
 vm.snapshot.create
   vm.credentials on the target

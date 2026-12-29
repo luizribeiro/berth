@@ -1,11 +1,12 @@
+mod copy;
 mod snapshot;
 
 use std::future::Future;
 
 use roost_api::{
-    Applied, CloneVm, CreateVm, DeleteVmQuery, List, ListQuery, LogQuery, NoBody, NoPath,
-    Operation, OperationPath, OperationQuery, PatchVm, PowerQuery, Problem, ProblemCode,
-    ProjectQuery, PutQuery, PutVm, RenameVm, Vm, VmCreated, VmLog, VmPath, ops,
+    Applied, CreateVm, DeleteVmQuery, List, ListQuery, LogQuery, NoBody, NoPath, Operation,
+    OperationPath, OperationQuery, PatchVm, PowerQuery, Problem, ProblemCode, ProjectQuery,
+    PutQuery, PutVm, RenameVm, Vm, VmLog, VmPath, ops,
 };
 use roost_auth::{Denied, DenyCode, Permit, Principal, Privilege, Signed, Target};
 use roost_fleet_core::VmRecord;
@@ -15,6 +16,8 @@ use roost_service::{
 use roost_spec::{CompleteSpec, FieldError, SpecChange, VmSpec, code};
 use roost_types::{Labels, MAX_GRACEFUL_SECONDS, Millis, Name, Reach, VmId};
 use serde_json::json;
+
+pub use copy::Copied;
 
 use super::{
     call::{Also, Call, validated},
@@ -50,7 +53,7 @@ pub fn add(routes: &mut Routes) {
     routes.add(&ops::VM_UNLOCK, unlock);
     routes.add(&ops::VM_RENAME, rename);
     snapshot::add(routes);
-    routes.add(&ops::VM_CLONE, clone);
+    copy::add(routes);
     routes.add(&ops::OPERATION_LIST, operations);
     routes.add(&ops::OPERATION_GET, operation);
 }
@@ -386,68 +389,6 @@ async fn rename(call: Call, _: VmPath, _: ProjectQuery, new: RenameVm) -> Result
     (fleet.check_free(&new.name, &project, vm, caller)).await?;
     let vm = call.deps().late.vms()?.rename(&permit, new.name).await?;
     Ok(redacted(&call, vm, permit.target()))
-}
-
-async fn clone(
-    call: Call,
-    _: VmPath,
-    _: ProjectQuery,
-    mut clone: CloneVm,
-) -> Result<VmCreated, Problem> {
-    validated(&clone)?;
-    call.screen(call.found()?).await?;
-    let now = call.deps().clock.now();
-    clone
-        .id
-        .get_or_insert_with(|| VmId::new(now, rand::random()));
-    for _ in 1..ATTEMPTS {
-        match copy(&call, clone.clone()).await {
-            Err(problem) if problem.code == ProblemCode::PreconditionFailed => {}
-            result => return result,
-        }
-    }
-    copy(&call, clone).await
-}
-
-/// Fails if somebody changes the VM after it was decided whether the caller may have a copy.
-async fn copy(call: &Call, clone: CloneVm) -> Result<VmCreated, Problem> {
-    let source = call.found()?;
-    let current = call.current().await?;
-    let project = (clone.project.clone()).or_else(|| source.project.clone());
-    let project = project.unwrap_or_else(Name::default_project);
-    let copied = settings::of_vm(&current)?.for_clone();
-    let copy = CreateVm {
-        id: None,
-        name: clone.name.clone(),
-        project: project.clone(),
-        labels: Labels::default(),
-        spec: copied.spec.clone().into_inner(),
-        pins: (current.spec.image_names())
-            .map(|name| (name.clone(), UNKNOWN_IMAGE))
-            .collect(),
-    };
-    let needs = call.needs(&copy, &copied.spec, &[call.me()]).await?;
-    let mut uses = needs.pairs();
-    // The copy takes its data and its node from the source, and not from what the source was made of
-    // and how its node was chosen.
-    uses.retain(|(privilege, _)| {
-        !matches!(
-            privilege,
-            Privilege::ImageUse | Privilege::VolumeUse | Privilege::NodeTarget
-        )
-    });
-    uses.push((Privilege::VmConfigure, source.clone()));
-    uses.push((Privilege::VmCredentials, source.clone()));
-    let target = Target::new_vm(project, call.me());
-    uses.push((Privilege::VmCreate, target.clone()));
-    let permit = call
-        .permit_by_hand(call.spec, source, Also::uses(&uses))
-        .await?;
-    let labels = clone.labels.clone();
-    let vms = call.deps().late.vms()?;
-    let created = vms.clone_vm(&permit, clone, &current.metadata.resource_version);
-    let created = created.await?;
-    Ok(call.made(&target, created, labels, copy.spec))
 }
 
 async fn operations(

@@ -2,10 +2,7 @@
 
 use roost_auth::{GuestExposure, Privilege, TargetKind};
 
-use crate::{
-    CollectionSpec, IfMatch, Method, Op, OpScope, OpSpec, declare::join, params::*,
-    payload::NoBody, resources::*,
-};
+use crate::{CollectionSpec, Method, Op, OpScope, OpSpec, declare::join, params::*, resources::*};
 
 /// Privilege, target, guest exposure and scope have no defaults, so nobody can forget them.
 macro_rules! ops {
@@ -52,22 +49,8 @@ const CHANGE_USES: &[Privilege] = &[
     Privilege::NodeTarget,
 ];
 
-/// Whoever has a copy of a VM sees everything on its disks, and can let others into it. So reading
-/// the VM is not enough.
-const CLONE_USES: &[Privilege] = &[
-    Privilege::VmConfigure,
-    Privilege::VmCredentials,
-    Privilege::VmCreate,
-    Privilege::StorageUse,
-    Privilege::NetworkUse,
-    Privilege::NetworkExpose,
-    Privilege::VmNest,
-];
-
 /// A name can be what others already call a VM, so taking one is like making a VM.
 const RENAME_USES: &[Privilege] = &[Privilege::VmCreate];
-/// Whoever has another copy of a VM sees everything that was on its disks, and can let others into it.
-const RESTORE_USES: &[Privilege] = CLONE_USES;
 
 ops! {
     VM_PUT: "vm.put" Put "/v1/vms/{vm}"
@@ -84,48 +67,6 @@ ops! {
         (VmPath, ProjectQuery, RenameVm) -> Vm
         [VmConfigure, Vm, Never, Host] { listed: RENAME_USES }
         "Give a VM another name";
-
-    VM_BACKUP: "vm.backup" Post "/v1/vms/{vm}/backup"
-        (VmPath, ProjectQuery, BackupVm) -> Operation
-        [BackupCreate, Vm, Never, Host] { success: 202, listed: &[Privilege::VmPower] }
-        "Back up a stopped VM into a directory of its node";
-
-    VM_RESTORE: "vm.restore" Post "/v1/vms/{vm}/restore"
-        (VmPath, ProjectQuery, RestoreVm) -> Operation
-        [BackupRestore, Vm, Never, Host] {
-            success: 202,
-            listed: &[Privilege::VmConfigure, Privilege::VmCredentials]
-        }
-        "Give a stopped VM the disks of one of its backups";
-
-    VM_CLONE: "vm.clone" Post "/v1/vms/{vm}/clone"
-        (VmPath, ProjectQuery, CloneVm) -> VmCreated
-        [VmRead, Vm, Never, Host] {
-            success: 202,
-            listed: CLONE_USES
-        }
-        "Copy a stopped VM under a new identity";
-
-    BACKUP_LIST: "backup.list" Get "/v1/backups"
-        (NoPath, BackupQuery, NoBody) -> List<Backup>
-        [BackupRead, Backup, Never, Fanout]
-        "List backups";
-
-    BACKUP_OPEN: "backup.open" Post "/v1/nodes/{node}/backups/{backup}/open"
-        (BackupPath, NoQuery, NoBody) -> OpenedBackup
-        [BackupRestore, Backup, Never, Host]
-        "Get what a recovery key opens, and where to send the key of the backup";
-
-    BACKUP_RESTORE: "backup.restore" Post "/v1/nodes/{node}/backups/{backup}/restore"
-        (BackupPath, NoQuery, RestoreBackup) -> VmCreated
-        [BackupRestore, Backup, Never, Host] { success: 202, listed: RESTORE_USES }
-        "Make another VM with the disks of a backup";
-
-    BACKUP_DELETE: "backup.delete" Delete "/v1/nodes/{node}/backups/{backup}"
-        (BackupPath, NoQuery, NoBody) -> NoBody
-        [BackupDelete, Backup, Never, Host] { success: 204, version: IfMatch::Never }
-        "Delete a backup that is old enough";
-
 }
 
 pub use crate::resources::ops::*;

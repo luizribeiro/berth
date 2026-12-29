@@ -365,8 +365,9 @@ mod tests {
         let (create, start) = (ops::VM_SNAPSHOT_CREATE.spec, ops::VM_START.spec);
         refused(create, None);
         refused(ruled(start, &[Rule::Spec(Named::Everything)]), None);
-        // Nobody turned the rights of these into rules yet.
-        refused(ops::VM_RESTORE.spec, None);
+        // A right that no rule explains.
+        let listed = &[Privilege::VmPower];
+        refused(Box::leak(Box::new(OpSpec { listed, ..*start })), None);
 
         let [_, Rule::Each(pool, privilege)] = create.rules else {
             panic!("a snapshot takes a right on each pool");

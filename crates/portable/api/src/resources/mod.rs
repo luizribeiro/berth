@@ -54,7 +54,7 @@ use crate::{Payload, payload};
 // The mistakes in a manifest are listed in the order of these.
 crate::declare::families![
     vm, access, settings, relay, invite, backup_key, node, grant, pool, volume, image, event,
-    telemetry, operation, noderpc, workload, fleet, meta
+    telemetry, operation, backup, noderpc, workload, fleet, meta
 ];
 
 roost_types::keyed_enum!(Kind {

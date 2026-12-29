@@ -11,23 +11,10 @@ use roost_api::{AuthKind, InManifest, Method, OpScope, OpSpec, ops::OPS};
 const DECLARED: &[(&str, &[&str])] = &[("vms", &["vm.put", "vm.patch"])];
 
 /// Calls that no manifest makes, by what keeps them out.
-const NOT_DECLARED: &[(&str, &[&str])] = &[
-    ("An operation or a copy is not a state.", &["vm.clone"]),
-    (
-        "A manifest knows a VM by its name, so another name in it is another VM.",
-        &["vm.rename"],
-    ),
-    (
-        "A backup is of a moment that is over, and only a person with the recovery key restores one.",
-        &[
-            "vm.backup",
-            "vm.restore",
-            "backup.open",
-            "backup.restore",
-            "backup.delete",
-        ],
-    ),
-];
+const NOT_DECLARED: &[(&str, &[&str])] = &[(
+    "A manifest knows a VM by its name, so another name in it is another VM.",
+    &["vm.rename"],
+)];
 
 /// The calls that people make to change something.
 fn writes() -> impl Iterator<Item = &'static OpSpec> {

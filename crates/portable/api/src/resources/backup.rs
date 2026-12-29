@@ -8,7 +8,77 @@ use roost_types::{BackupId, Bytes64, FleetId, HowTaken, Labels, Name, NodeId, Un
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::payload::json_payload;
+use crate::{
+    BackupPath, BackupQuery, CopyObject, List, NoBody, NoPath, NoQuery, Operation, ProjectQuery,
+    VmCreated, VmPath, declare::ops, payload::json_payload, rule::touches,
+};
+
+const NOT_A_STATE: &str =
+    "A backup is of a moment that is over, and only a person with the recovery key restores one.";
+
+ops! {
+    target: Backup, runs_on: Host, guests: Never;
+
+    /// Back up a stopped VM into a directory of its node
+    VM_BACKUP: "vm.backup" Post "/v1/vms/{vm}/backup"
+        (VmPath, ProjectQuery, BackupVm) -> Operation
+        {
+            requires: BackupCreate,
+            target: Vm,
+            uses: [Each(BackupObject::Stopped, VmPower)],
+            success: 202,
+            not_in_manifest: NOT_A_STATE,
+        }
+
+    /// Give a stopped VM the disks of one of its backups
+    VM_RESTORE: "vm.restore" Post "/v1/vms/{vm}/restore"
+        (VmPath, ProjectQuery, RestoreVm) -> Operation
+        {
+            requires: BackupRestore,
+            target: Vm,
+            // Whoever could log in when the backup was made can log in again.
+            uses: [OnTarget(VmConfigure), OnTarget(VmCredentials)],
+            success: 202,
+            not_in_manifest: NOT_A_STATE,
+        }
+
+    /// List backups
+    BACKUP_LIST: "backup.list" Get "/v1/backups"
+        (NoPath, BackupQuery, NoBody) -> List<Backup>
+        { requires: BackupRead, runs_on: Fanout }
+
+    /// Get what a recovery key opens, and where to send the key of the backup
+    BACKUP_OPEN: "backup.open" Post "/v1/nodes/{node}/backups/{backup}/open"
+        (BackupPath, NoQuery, NoBody) -> OpenedBackup
+        { requires: BackupRestore, not_in_manifest: NOT_A_STATE }
+
+    /// Make another VM with the disks of a backup
+    BACKUP_RESTORE: "backup.restore" Post "/v1/nodes/{node}/backups/{backup}/restore"
+        (BackupPath, NoQuery, RestoreBackup) -> VmCreated
+        {
+            requires: BackupRestore,
+            // The same as for a copy of the VM itself.
+            uses: [
+                Spec(ByCopy), OnTarget(VmConfigure), OnTarget(VmCredentials),
+                One(CopyObject::Project, VmCreate),
+            ],
+            listed_first: [VmConfigure, VmCredentials, VmCreate],
+            success: 202,
+            not_in_manifest: NOT_A_STATE,
+        }
+
+    /// Delete a backup that is old enough
+    BACKUP_DELETE: "backup.delete" Delete "/v1/nodes/{node}/backups/{backup}"
+        (BackupPath, NoQuery, NoBody) -> NoBody
+        { requires: BackupDelete, success: 204, version: Never, not_in_manifest: NOT_A_STATE }
+}
+
+touches! {
+    BackupObject {
+        /// the VM, when it is to be stopped for the backup
+        Stopped,
+    }
+}
 
 roost_types::keyed_enum!(
     /// What this fleet knows of the node that made a backup.
