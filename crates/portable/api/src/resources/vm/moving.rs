@@ -18,7 +18,7 @@ ops! {
             requires: VmConfigure,
             uses: [
                 OnTarget(VmPower),
-                Every(MoveObject),
+                Every(MoveObject), Spec(ByMove),
             ],
             not_in_manifest: "An operation is not a state.",
         }
@@ -39,15 +39,6 @@ object_family! {
         Any Destination: [NodeTarget],
         /// the VM, when it switches its backend
         Itself Switched: [VmCredentials],
-        /// each storage pool of the destination that gets a disk
-        Any Pool: [StorageUse],
-        /// the network of the project on the destination, when the VM has an interface
-        Any Network: [NetworkUse],
-        /// the network of the project on the destination, when the guest reaches services of the host or
-        /// a port is open on more than the loopback address
-        Any OpenNetwork: [NetworkExpose],
-        /// the VM that the destination gets, when it may run VMs of its own
-        Any Nested: [VmNest],
     }
 }
 

@@ -8,6 +8,9 @@
 # "whatever the spec names:" has the rights on what a spec needs, in the order of the spec. "Everything"
 # is images, volumes, pools, networks, open networks, nesting and the nodes that it asks for. "ByCopy"
 # leaves out images, volumes and nodes, because a copy has its data and its node from the source.
+# "ByMove" is the same four at the destination: storage.use, network.use, network.expose and vm.nest. It
+# has the pool of every disk. A VM with a volume cannot move, but the pool of that disk is asked for all
+# the same, so whoever may not use it hears that first.
 
 backup.restore
   whatever the spec names: ByCopy
@@ -52,10 +55,7 @@ vm.move
   vm.create on any number: the VM that the destination gets, in the same project, unless the move is cancelled
   node.target on any number: the destination, unless the move is cancelled
   vm.credentials on any number: the VM, when it switches its backend
-  storage.use on any number: each storage pool of the destination that gets a disk
-  network.use on any number: the network of the project on the destination, when the VM has an interface
-  network.expose on any number: the network of the project on the destination, when the guest reaches services of the host or a port is open on more than the loopback address
-  vm.nest on any number: the VM that the destination gets, when it may run VMs of its own
+  whatever the spec names: ByMove
 
 vm.patch
   vm.power on any number: the VM, when it switches to another backend

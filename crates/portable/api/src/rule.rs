@@ -177,6 +177,18 @@ pub enum Named {
     /// VM may run VMs of its own is asked about the VM itself, because a right on one VM is enough for
     /// that VM.
     ByChange,
+    /// For a move, at the destination. It takes `storage.use` on the pool of each disk, `network.use` on
+    /// the network of the project when the VM has an interface, `network.expose` on that when the guest
+    /// reaches services of the host or a port is open on more than the loopback address, and `vm.nest`
+    /// in the project when the VM may run VMs of its own.
+    ///
+    /// Images and volumes are not in it. A move brings the contents of the disks along, and the image
+    /// that the VM began with can be gone. A VM with a volume cannot move at all. The pool of that disk
+    /// is asked for all the same, so whoever may not use it hears that first.
+    ///
+    /// Neither are the nodes that the spec asks for, because the request names the destination, and
+    /// that takes `node.target` by a rule of its own.
+    ByMove,
 }
 
 impl Named {
@@ -184,11 +196,11 @@ impl Named {
         match (self, named) {
             (Self::Everything, _) => true,
             (
-                Self::ByCopy,
+                Self::ByCopy | Self::ByMove,
                 SpecUse::Image | SpecUse::AnyImage | SpecUse::Volume | SpecUse::Node,
             ) => false,
             (
-                Self::ByCopy,
+                Self::ByCopy | Self::ByMove,
                 SpecUse::Pool | SpecUse::Network | SpecUse::OpenNetwork | SpecUse::Nested,
             ) => true,
             (Self::ByChange, SpecUse::Nested) => false,

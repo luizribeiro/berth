@@ -23,6 +23,14 @@ pub struct Ask<'a> {
     pub volumes: &'a BTreeMap<Name, Target>,
 }
 
+/// Where the VM of a spec is to run.
+#[derive(Clone, Copy, Debug)]
+pub struct Place<'a> {
+    pub project: &'a Name,
+    pub node: NodeId,
+    pub nodes: &'a Nodes,
+}
+
 /// What `authorize` has to check for a create, besides `vm.create` in the project.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Needs {
@@ -31,12 +39,75 @@ pub struct Needs {
     pub uses: SpecTargets,
 }
 
-/// What a spec names, in its order. Only [`Needs::of`] finds that out, so nobody can leave out a part
-/// of it by accident.
+/// What a spec names, in its order. Nobody else can make one, and so leave out a part by accident.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpecTargets(Vec<(SpecUse, Target)>);
 
 impl SpecTargets {
+    /// For a move. A VM with a volume cannot move, but the pool of that disk is asked for all the
+    /// same, so whoever may not use it hears that first. A new VM uses a volume where it is.
+    pub fn moved(spec: &CompleteSpec, to: Place<'_>) -> Self {
+        Self::of(spec, to, &BTreeMap::new(), &[], true)
+    }
+
+    /// All of it, whoever asks. [`Named::includes`](roost_api::Named::includes) decides what a rule
+    /// takes.
+    fn of(
+        spec: &CompleteSpec,
+        at: Place<'_>,
+        volumes: &BTreeMap<Name, Target>,
+        candidates: &[NodeId],
+        pools_of_volumes: bool,
+    ) -> Self {
+        let mut all = Vec::new();
+        let (mut images, mut pools) = (BTreeSet::new(), BTreeSet::new());
+        for disk in spec.disks.values() {
+            match &disk.source {
+                DiskSource::Volume(volume) => {
+                    let target = volumes.get(volume).cloned().unwrap_or_else(|| {
+                        let volume = VolumeRef::Name(volume.clone());
+                        Target::new_volume(volume, at.node, at.project.clone())
+                    });
+                    all.push((SpecUse::Volume, target));
+                    if !pools_of_volumes {
+                        continue;
+                    }
+                }
+                DiskSource::Blank => {}
+                DiskSource::Image(ImageRef::Name(image)) => {
+                    images.insert(image.clone());
+                }
+                DiskSource::Image(ImageRef::Digest(_)) => {
+                    all.push((SpecUse::AnyImage, any_image(at.node)));
+                }
+            }
+            pools.insert(disk.storage.clone());
+        }
+        let images = images.into_iter();
+        all.extend(images.map(|image| (SpecUse::Image, Target::image(image, at.node))));
+        let pool = |pool| Target::storage(pool, at.node, at.nodes);
+        all.extend(pools.into_iter().map(|name| (SpecUse::Pool, pool(name))));
+
+        let network = || Target::network(at.project.clone(), at.node);
+        if !spec.nics().is_empty() {
+            all.push((SpecUse::Network, network()));
+        }
+        // `all` opens services of the host to a guest, which is no smaller matter than a port of the guest
+        // that is open to everybody.
+        if exposes(spec) || spec.reach() == Some(Reach::All) {
+            all.push((SpecUse::OpenNetwork, network()));
+        }
+        if spec.nested() {
+            let vm = Target::new_vm(at.project.clone(), at.node);
+            all.push((SpecUse::Nested, vm));
+        }
+        if spec.placement.target != PlacementTarget::Auto {
+            let nodes = candidates.iter();
+            all.extend(nodes.map(|node| (SpecUse::Node, Target::node(*node, at.nodes))));
+        }
+        Self(all)
+    }
+
     /// For a request that leaves the spec of a VM as it is.
     pub const fn nothing_named() -> Self {
         Self(Vec::new())
@@ -51,8 +122,7 @@ impl Needs {
     /// Fails if an image that the spec names has no pin, or if the size of an image is not known.
     /// That `NotFound` must not reach a caller that may not read the image.
     pub fn of(ask: &Ask<'_>) -> Result<Self, Problem> {
-        let (create, spec, me) = (ask.create, ask.spec, ask.me);
-        let mut uses = SpecTargets::nothing_named();
+        let (create, spec) = (ask.create, ask.spec);
         let mut images = BTreeMap::new();
         let mut storage = BTreeSet::new();
         let mut disk = GiB(0);
@@ -60,25 +130,13 @@ impl Needs {
         for (name, wanted) in &spec.disks {
             let size = match &wanted.source {
                 // It has its size already, so it takes nothing new.
-                DiskSource::Volume(volume) => {
-                    let target = ask.volumes.get(volume).cloned().unwrap_or_else(|| {
-                        let volume = VolumeRef::Name(volume.clone());
-                        Target::new_volume(volume, me, create.project.clone())
-                    });
-                    uses.0.push((SpecUse::Volume, target));
-                    continue;
-                }
+                DiskSource::Volume(_) => continue,
                 DiskSource::Blank => wanted.size,
                 DiskSource::Image(image) => {
-                    match image {
-                        ImageRef::Name(image) => {
-                            let pin = create
-                                .pins
-                                .get(image)
-                                .ok_or_else(|| unpinned(name, image))?;
-                            images.insert(image.clone(), *pin);
-                        }
-                        ImageRef::Digest(_) => uses.0.push((SpecUse::AnyImage, any_image(me))),
+                    if let ImageRef::Name(image) = image {
+                        let pin = create.pins.get(image);
+                        let pin = pin.ok_or_else(|| unpinned(name, image))?;
+                        images.insert(image.clone(), *pin);
                     }
                     wanted.size.or_else(|| ask.image_sizes.get(image).copied())
                 }
@@ -93,43 +151,14 @@ impl Needs {
             storage.insert(wanted.storage.clone());
         }
 
-        let named = images.keys().cloned();
-        uses.0
-            .extend(named.map(|image| (SpecUse::Image, Target::image(image, me))));
-        let pools = storage.iter().cloned();
-        uses.0
-            .extend(pools.map(|pool| (SpecUse::Pool, Target::storage(pool, me, ask.nodes))));
-
-        let networks: BTreeSet<_> = spec
-            .nics()
-            .values()
-            .map(|nic| nic.network.clone())
-            .collect();
-        let exposes = spec
-            .forwards()
-            .any(|(_, _, forward)| !forward.host_address.is_loopback());
-        let network = || Target::network(create.project.clone(), me);
-        if !networks.is_empty() {
-            uses.0.push((SpecUse::Network, network()));
-        }
-        // `all` opens services of the host to a guest, which is no smaller matter than a port of the guest
-        // that is open to everybody.
-        if exposes || spec.reach() == Some(Reach::All) {
-            uses.0.push((SpecUse::OpenNetwork, network()));
-        }
-
-        if spec.nested() {
-            uses.0
-                .push((SpecUse::Nested, Target::new_vm(create.project.clone(), me)));
-        }
-
-        if spec.placement.target != PlacementTarget::Auto {
-            uses.0.extend(
-                ask.candidates
-                    .iter()
-                    .map(|node| (SpecUse::Node, Target::node(*node, ask.nodes))),
-            );
-        }
+        let nics = spec.nics();
+        let networks = nics.values().map(|nic| nic.network.clone()).collect();
+        let there = Place {
+            project: &create.project,
+            node: ask.me,
+            nodes: ask.nodes,
+        };
+        let uses = SpecTargets::of(spec, there, ask.volumes, ask.candidates, false);
 
         Ok(Self {
             demand: Demand {
@@ -141,7 +170,7 @@ impl Needs {
                 networks,
                 storage,
                 host_forwards: u16::try_from(spec.forwards().count()).unwrap_or(u16::MAX),
-                exposes,
+                exposes: exposes(spec),
                 nested: spec.nested(),
                 reach: spec.reach().unwrap_or_default(),
                 cpu_weight: spec.cpu_weight(),
@@ -151,6 +180,12 @@ impl Needs {
             uses,
         })
     }
+}
+
+/// Whether a port of the guest is open on more than the loopback address.
+fn exposes(spec: &CompleteSpec) -> bool {
+    let mut forwards = spec.forwards();
+    forwards.any(|(_, _, forward)| !forward.host_address.is_loopback())
 }
 
 /// In place of the digest of an image that nobody here knows. No content has it, so nothing can be
