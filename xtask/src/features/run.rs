@@ -64,7 +64,9 @@ impl<'a> Suite<'a> {
         match self {
             Self::E2e("macos" | "physical", _) => true,
             Self::E2e(..) => set("ROOST_FIXTURES") && set("ROOST_BIN_DIR"),
-            Self::Conformance("qemu") => set("ROOST_BUNDLE") && set("ROOST_BIN_DIR"),
+            Self::Conformance(backend) => {
+                backend != "fake" && set("ROOST_BUNDLE") && set("ROOST_BIN_DIR")
+            }
             _ => false,
         }
     }
@@ -301,7 +303,8 @@ fn nextest_trials(suite: Suite<'_>, output: &[u8]) -> anyhow::Result<BTreeMap<St
 }
 
 /// What gives a target its CPUs.
-enum Engine {
+#[derive(PartialEq)]
+pub(super) enum Engine {
     Simulation,
     Emulator,
     Kvm,
@@ -310,7 +313,7 @@ enum Engine {
 
 /// A target that is not listed here is an error, because nobody would miss the cases that a wildcard
 /// leaves out.
-fn engine(target: &Target) -> anyhow::Result<Engine> {
+pub(super) fn engine(target: &Target) -> anyhow::Result<Engine> {
     let name = target.accelerator.as_ref().unwrap_or(&target.backend);
     Ok(match name.as_str() {
         "fake" => Engine::Simulation,
@@ -379,30 +382,37 @@ fn obstacle(
     Ok((!reasons.is_empty()).then_some(reasons))
 }
 
-pub(super) fn mode(case: &Case) -> &'static str {
-    match case.kind.as_str() {
+fn engines(case: &Case, targets: &[Target]) -> anyhow::Result<Vec<Engine>> {
+    let endpoints = endpoints(case, targets)?;
+    endpoints.into_iter().map(engine).collect()
+}
+
+pub(super) fn mode(case: &Case, targets: &[Target]) -> anyhow::Result<&'static str> {
+    let engines = engines(case, targets)?;
+    let simulated = engines.contains(&Engine::Simulation);
+    Ok(match case.kind.as_str() {
         "e2e" if case.suite == "physical" => "physical",
         "e2e" if case.condition == "direct-qemu" => "direct-qemu",
         "contract" => "contract",
         "refusal" | "scenario"
-            if case.suite != "fake" && case.shows.is_empty() && !case.refuses.is_empty() =>
+            if !simulated && case.shows.is_empty() && !case.refuses.is_empty() =>
         {
             "refusal"
         }
-        "nix" if case.target.starts_with("tcg-") => "emulation",
+        "nix" if engines.contains(&Engine::Emulator) => "emulation",
         _ if case.condition == "host-only" => "host",
         "nix" => "virtual",
-        _ if case.target == "any" => "host",
-        _ if case.target.split('>').all(|t| t.starts_with("fake-")) => "simulation",
-        _ if case.target.split('>').any(|t| t.starts_with("fake-")) => "mixed",
+        _ if engines.is_empty() => "host",
+        _ if engines.iter().all(|engine| *engine == Engine::Simulation) => "simulation",
+        _ if simulated => "mixed",
         _ => "guest",
-    }
+    })
 }
 
 pub(super) fn validate(row: &Outcome, targets: &[Target]) -> anyhow::Result<()> {
     let case = &row.case;
     ensure!(
-        row.mode == mode(case),
+        row.mode == mode(case, targets)?,
         "inconsistent execution mode for {}",
         case.name
     );
@@ -435,10 +445,16 @@ pub(super) fn validate(row: &Outcome, targets: &[Target]) -> anyhow::Result<()> 
     Ok(())
 }
 
-fn outcome(case: &Case, trial: Option<&Trial>, revision: &str, started_at: u64) -> Outcome {
+fn outcome(
+    case: &Case,
+    targets: &[Target],
+    trial: Option<&Trial>,
+    revision: &str,
+    started_at: u64,
+) -> anyhow::Result<Outcome> {
     let mut result = Outcome {
         case: case.clone(),
-        mode: mode(case).into(),
+        mode: mode(case, targets)?.into(),
         revision: revision.into(),
         prebuilt: case.kind == "proxy"
             || case.condition == "wasmi-image-worker"
@@ -456,7 +472,7 @@ fn outcome(case: &Case, trial: Option<&Trial>, revision: &str, started_at: u64) 
         result.duration_ms = trial.duration_ms.unwrap_or_default();
         if let Some(shown) = &trial.shows {
             result.case.shows.retain(|k| shown.contains(k));
-            result.mode = mode(&result.case).into();
+            result.mode = mode(&result.case, targets)?.into();
             if result.status == "passed"
                 && result.case.shows.is_empty()
                 && result.case.refuses.is_empty()
@@ -470,7 +486,7 @@ fn outcome(case: &Case, trial: Option<&Trial>, revision: &str, started_at: u64) 
             result.reason = Some("test passed, exercised branch unknown".into());
         }
     }
-    result
+    Ok(result)
 }
 
 fn revision(root: &Path) -> anyhow::Result<String> {
@@ -486,14 +502,17 @@ fn revision(root: &Path) -> anyhow::Result<String> {
     Ok(head)
 }
 
-fn fixture_input(case: &Case) -> Option<&str> {
-    let suite = Suite::of(case).needs_build()?;
-    match case.condition.as_str() {
+fn fixture_input<'a>(case: &'a Case, targets: &[Target]) -> anyhow::Result<Option<&'a str>> {
+    let Some(suite) = Suite::of(case).needs_build() else {
+        return Ok(None);
+    };
+    let engines = engines(case, targets)?;
+    Ok(match case.condition.as_str() {
         "xorriso" => Some("+xorriso"),
         "roost-bundle" => Some("+roost-bundle"),
-        _ if case.target == "any" || case.target.split('>').all(|t| t.starts_with("fake-")) => None,
+        _ if engines.iter().all(|engine| *engine == Engine::Simulation) => None,
         _ => Some(suite),
-    }
+    })
 }
 
 fn prepare(root: &Path, suites: BTreeSet<&str>) -> anyhow::Result<Option<tempfile::TempDir>> {
@@ -537,7 +556,7 @@ pub(super) fn execute(
         let case = test.case;
         if let Some(why) = obstacle(case, targets, OS, ARCH)? {
             let start = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-            let mut row = outcome(case, None, &revision, start);
+            let mut row = outcome(case, targets, None, &revision, start)?;
             row.status = "skipped".into();
             row.reason = Some(format!("{} cannot run on {OS}/{ARCH}: {why}", case.target));
             results.push(row);
@@ -550,8 +569,8 @@ pub(super) fn execute(
         let inputs = groups
             .values()
             .flatten()
-            .filter_map(|c| fixture_input(c))
-            .collect();
+            .filter_map(|c| fixture_input(c, targets).transpose())
+            .collect::<Result<_, _>>()?;
         prepare(root, inputs)
     } else {
         Ok(None)
@@ -565,7 +584,7 @@ pub(super) fn execute(
         };
         failed |= !success;
         for case in cases {
-            let mut row = outcome(case, trials.get(&case.name), &revision, start);
+            let mut row = outcome(case, targets, trials.get(&case.name), &revision, start)?;
             validate(&row, targets)?;
             if error.is_some() {
                 row.reason.clone_from(&error);
@@ -601,12 +620,20 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::features::{Selection, targets};
+    use crate::features::{Selection, Test, targets};
 
     static TARGETS: LazyLock<Vec<Target>> = LazyLock::new(|| {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         targets(&root).unwrap()
     });
+
+    fn mode(case: &Case) -> &'static str {
+        super::mode(case, &TARGETS).unwrap()
+    }
+
+    fn outcome(case: &Case, trial: Option<&Trial>) -> Outcome {
+        super::outcome(case, &TARGETS, trial, "test", 0).unwrap()
+    }
 
     fn runnable(case: &Case, os: &str, arch: &str) -> bool {
         obstacle(case, &TARGETS, os, arch).unwrap().is_none()
@@ -703,7 +730,7 @@ mod tests {
         assert_eq!(mode(&case), "refusal");
         case.kind = "proxy".into();
         case.suite = "roost-vmm-proxy".into();
-        assert!(outcome(&case, None, "test", 0).prebuilt);
+        assert!(outcome(&case, None).prebuilt);
     }
 
     #[test]
@@ -712,7 +739,7 @@ mod tests {
         case.kind = "nix".into();
         case.suite = "moving".into();
         assert!(!runnable(&case, "linux", "aarch64"));
-        let mut row = outcome(&case, None, "test", 0);
+        let mut row = outcome(&case, None);
         row.host_os = "linux".into();
         row.host_arch = "x86_64".into();
         row.status = "built".into();
@@ -733,6 +760,8 @@ mod tests {
         other.accelerator = Some("other".into());
         let error = engine(&other).err().context("other is known")?;
         assert!(error.to_string().contains("add other to `engine`"));
+        // Nobody may take it for a real guest.
+        assert!(super::mode(&snapshot(&other.id), &[other]).is_err());
         assert!(obstacle(&snapshot("vz-arm64>typo"), &TARGETS, OS, ARCH).is_err());
         Ok(())
     }
@@ -764,7 +793,7 @@ mod tests {
         // No host is both.
         let case = snapshot("vz-arm64>kvm-arm64");
         let selection = Selection {
-            tests: vec![(&case).into()],
+            tests: vec![Test::new(&case, &TARGETS)?],
             ..Default::default()
         };
         let (results, failed) = execute(directory.path(), &TARGETS, &selection, &report)?;
@@ -775,13 +804,6 @@ mod tests {
         assert_eq!(rows[0].duration_ms, 0);
         let reason = rows[0].reason.as_deref().unwrap_or_default();
         assert!(reason.contains("does not start kvm-arm64"), "{reason}");
-
-        let unknown = snapshot("unknown");
-        let selection = Selection {
-            tests: vec![(&unknown).into()],
-            ..Default::default()
-        };
-        assert!(execute(directory.path(), &TARGETS, &selection, &report).is_err());
         Ok(())
     }
 
@@ -795,10 +817,7 @@ mod tests {
 {"type":"suite","event":"failed","passed":1}"#;
         let mut case = snapshot("vz-arm64");
         let trials = nextest_trials(Suite::of(&case), events)?;
-        assert_eq!(
-            outcome(&case, trials.get(&case.name), "test", 0).status,
-            "not-run"
-        );
+        assert_eq!(outcome(&case, trials.get(&case.name)).status, "not-run");
         assert_eq!(trials["other"].status, "skipped");
         assert_eq!(trials["fail"].status, "failed");
         assert!(
@@ -808,14 +827,11 @@ mod tests {
                 .is_some_and(|s| s.contains("sensitive"))
         );
         case.name.push_str("_all");
-        let passed = outcome(&case, trials.get(&case.name), "test", 0);
+        let passed = outcome(&case, trials.get(&case.name));
         assert_eq!(passed.status, "passed");
         assert_eq!(passed.duration_ms, 125);
         case.condition = "conditional".into();
-        assert_eq!(
-            outcome(&case, trials.get(&case.name), "test", 0).status,
-            "conditional"
-        );
+        assert_eq!(outcome(&case, trials.get(&case.name)).status, "conditional");
         assert!(nextest_trials(Suite::E2e("disk", ""), events).is_err());
         Ok(())
     }
@@ -836,7 +852,7 @@ mod tests {
                         "shows":[], "refuses":case.refuses}]
         });
         let trials = conformance_trials("fake", &TARGETS, &report, &[&case])?;
-        let row = outcome(&case, trials.get(&case.name), "test", 42);
+        let row = outcome(&case, trials.get(&case.name));
         assert_eq!(row.mode, "simulation");
         assert_eq!(row.status, "passed");
         assert!(row.case.shows.is_empty());
@@ -860,17 +876,14 @@ mod tests {
                          "status":"passed", "duration_ms":17}]
         });
         let trials = conformance_trials("qemu", &TARGETS, &report, &[&case])?;
-        let row = outcome(&case, trials.get(&case.name), "test", 42);
+        let row = outcome(&case, trials.get(&case.name));
         assert_eq!(row.case.shows, ["abi.mac"]);
         let file = tempfile::NamedTempFile::new()?;
         serde_json::to_writer(&file, &Report { results: vec![row] })?;
         assert_eq!(load(file.path())?[0].duration_ms, 17);
         report["results"][0]["shows"] = json!([]);
         let trials = conformance_trials("qemu", &TARGETS, &report, &[&case])?;
-        assert_eq!(
-            outcome(&case, trials.get(&case.name), "test", 0).status,
-            "skipped"
-        );
+        assert_eq!(outcome(&case, trials.get(&case.name)).status, "skipped");
         report["results"][0]["shows"] = Value::Null;
         assert!(conformance_trials("qemu", &TARGETS, &report, &[&case]).is_err());
         report["results"][0]["shows"] = json!(["abi.mac"]);

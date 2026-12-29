@@ -143,7 +143,7 @@ conformance backend *args:
     set -euo pipefail
     packages=(-p roost-conformance)
     runner=()
-    if [[ $1 == qemu && " $* " != *" --list "* ]]; then
+    if [[ $1 != fake && " $* " != *" --list "* ]]; then
         if [[ -z ${ROOST_BUNDLE:-} || -z ${ROOST_BIN_DIR:-} ]]; then
             just fixtures roost-bundle
             export ROOST_BUNDLE="$(readlink -f "{{ fixture_dir }}/roost-bundle")"

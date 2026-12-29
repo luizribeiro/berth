@@ -429,8 +429,8 @@ impl Catalogue {
         let tests = cases
             .into_iter()
             .filter(|c| features.keys().any(|key| c.covers(key)))
-            .map(Test::from)
-            .collect();
+            .map(|case| Test::new(case, &self.targets))
+            .collect::<Result<_>>()?;
         Ok(Selection {
             targets,
             features,
@@ -451,14 +451,14 @@ struct Test<'a> {
     mode: &'static str,
 }
 
-impl<'a> From<&'a Case> for Test<'a> {
-    fn from(case: &'a Case) -> Self {
-        Self {
+impl<'a> Test<'a> {
+    fn new(case: &'a Case, targets: &[Target]) -> Result<Self> {
+        Ok(Self {
             case,
             command: run::command(case),
             environment: case.environment(),
-            mode: run::mode(case),
-        }
+            mode: run::mode(case, targets)?,
+        })
     }
 }
 
@@ -475,7 +475,7 @@ struct Selection<'a> {
 impl Selection<'_> {
     fn observe(&mut self, catalogue: &Catalogue, mut row: run::Outcome) -> Result<()> {
         if !catalogue.tests.cases.iter().any(|c| c.matches(&row.case))
-            || row.mode != run::mode(&row.case)
+            || row.mode != run::mode(&row.case, &catalogue.targets)?
         {
             self.stale.push(format!(
                 "{} {}::{} at {}",
@@ -722,7 +722,7 @@ mod tests {
             catalogue.tests.unmapped
         );
         for target in &catalogue.targets {
-            if target.backend != "fake" {
+            if run::engine(target)? != run::Engine::Simulation {
                 for key in &target.external {
                     assert!(
                         catalogue
