@@ -184,6 +184,24 @@ fn name(features: &mut BTreeMap<String, Feature>, keys: Vec<(String, scan::Ancho
     Ok(())
 }
 
+const MATRIX: &str = "crates/tests/conformance/catalogue.json";
+
+fn targets(root: &Path) -> Result<Vec<Target>> {
+    let Matrix { mut targets } = serde_json::from_slice(&fs::read(root.join(MATRIX))?)?;
+    // NixOS replaces KVM with TCG for one-vCPU guests. The emulator has no Roost offer.
+    targets.push(Target {
+        id: "tcg-x86_64".into(),
+        backend: "qemu".into(),
+        accelerator: Some("tcg".into()),
+        arch: "x86_64".into(),
+        offers: BTreeMap::new(),
+        external: vec![],
+        cases: vec![],
+        no_cases: Some("only NixOS tests run in the emulator".into()),
+    });
+    Ok(targets)
+}
+
 struct Catalogue {
     features: BTreeMap<String, Feature>,
     targets: Vec<Target>,
@@ -221,19 +239,7 @@ impl Catalogue {
             add(key, "workflow", None);
         }
         name(&mut features, std::mem::take(&mut tests.keys))?;
-        let matrix = "crates/tests/conformance/catalogue.json";
-        let Matrix { mut targets } = serde_json::from_slice(&fs::read(root.join(matrix))?)?;
-        // NixOS replaces KVM with TCG for one-vCPU guests. The emulator has no Roost offer.
-        targets.push(Target {
-            id: "tcg-x86_64".into(),
-            backend: "qemu".into(),
-            accelerator: Some("tcg".into()),
-            arch: "x86_64".into(),
-            offers: BTreeMap::new(),
-            external: vec![],
-            cases: vec![],
-            no_cases: Some("only NixOS tests run in the emulator".into()),
-        });
+        let mut targets = targets(root)?;
         for target in &mut targets {
             for scenario in target.cases.drain(..) {
                 tests.cases.push(Case {
@@ -243,7 +249,7 @@ impl Catalogue {
                     name: scenario.name,
                     shows: scenario.shows,
                     refuses: scenario.refuses,
-                    place: matrix.into(),
+                    place: MATRIX.into(),
                     ..Case::default()
                 });
             }
@@ -476,7 +482,7 @@ impl Selection<'_> {
                 row.case.target, row.case.suite, row.case.name, row.revision
             ));
         } else if self.tests.iter().any(|t| t.case.matches(&row.case)) {
-            run::validate(&row)?;
+            run::validate(&row, &catalogue.targets)?;
             self.narrow(&mut row);
             self.results.push(row);
         }
@@ -585,6 +591,7 @@ pub(super) fn catalogue(root: &Path, opts: Options) -> Result<()> {
     let failed = if opts.run {
         let (results, failed) = run::execute(
             root,
+            &catalogue.targets,
             &selection,
             opts.report.as_deref().context("--report is required")?,
         )?;

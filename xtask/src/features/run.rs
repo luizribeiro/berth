@@ -7,11 +7,11 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use anyhow::{Context, ensure};
+use anyhow::{Context, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::Case;
+use super::{Case, Target};
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Outcome {
@@ -300,31 +300,83 @@ fn nextest_trials(suite: Suite<'_>, output: &[u8]) -> anyhow::Result<BTreeMap<St
     Ok(trials)
 }
 
-fn runnable(case: &Case, os: &str, arch: &str) -> bool {
-    // The physical suite checks both remote nodes, which may differ from its own host.
-    if case.suite == "physical" {
-        return case.condition == "physical" && case.target == "kvm-x86_64>kvm-x86_64";
-    }
-    if case.kind == "nix" && arch != "x86_64" {
-        return false;
-    }
+/// What gives a target its CPUs.
+enum Engine {
+    Simulation,
+    Emulator,
+    Kvm,
+    Apple,
+}
+
+/// A target that is not listed here is an error, because nobody would miss the cases that a wildcard
+/// leaves out.
+fn engine(target: &Target) -> anyhow::Result<Engine> {
+    let name = target.accelerator.as_ref().unwrap_or(&target.backend);
+    Ok(match name.as_str() {
+        "fake" => Engine::Simulation,
+        "tcg" => Engine::Emulator,
+        "kvm" => Engine::Kvm,
+        "hvf" | "vz" => Engine::Apple,
+        _ => bail!(
+            "the runner does not know which host can run {}, add {name} to `engine` in xtask/src/features/run.rs",
+            target.id
+        ),
+    })
+}
+
+fn endpoints<'a>(case: &Case, targets: &'a [Target]) -> anyhow::Result<Vec<&'a Target>> {
+    let ids = case.target.split('>').filter(|id| *id != "any");
+    ids.map(|id| {
+        let target = targets.iter().find(|target| target.id == id);
+        target.with_context(|| format!("{} names the unknown target {id}", case.name))
+    })
+    .collect()
+}
+
+/// Why a host cannot run a case.
+fn obstacle(
+    case: &Case,
+    targets: &[Target],
+    os: &str,
+    arch: &str,
+) -> anyhow::Result<Option<String>> {
     let apple = matches!(case.kind.as_str(), "proxy" | "macos-test") || case.suite == "macos";
-    let platform = if apple {
-        os == "macos" && arch == "aarch64"
-    } else {
-        os == "linux" || case.kind == "test"
-    };
-    platform
-        && case.target.split('>').all(|target| match target {
+    let mut reasons = BTreeSet::new();
+    for target in endpoints(case, targets)? {
+        let (started, needs) = match engine(target)? {
             // The fake conformance bench and the portable ARM fixture force their guest architecture.
-            "fake-x86_64" => !apple && (case.kind != "e2e" || arch == "x86_64"),
-            "fake-arm64" => !apple || case.target.contains('>'),
-            "any" => true,
-            "vz-arm64" | "hvf-arm64" => apple,
-            "kvm-x86_64" | "tcg-x86_64" => os == "linux" && arch == "x86_64",
-            "kvm-arm64" => os == "linux" && arch == "aarch64",
-            _ => false,
-        })
+            Engine::Simulation if target.arch == "aarch64" => {
+                (!apple || case.target.contains('>'), None)
+            }
+            Engine::Simulation => (!apple, (case.kind == "e2e").then_some("linux")),
+            Engine::Emulator | Engine::Kvm => (!apple, Some("linux")),
+            Engine::Apple => (apple, Some("macos")),
+        };
+        if !started {
+            reasons.insert(format!(
+                "the suite {} does not start {}",
+                case.suite, target.id
+            ));
+        }
+        if let Some(needed) = needs.filter(|needed| (*needed, target.arch.as_str()) != (os, arch)) {
+            reasons.insert(format!("{} needs {needed}/{}", target.id, target.arch));
+        }
+    }
+    if case.suite == "physical" {
+        // It checks both remote nodes, which may differ from its own host.
+        reasons.clear();
+        if case.condition != "physical" || case.target != "kvm-x86_64>kvm-x86_64" {
+            reasons.insert("the physical suite needs two x86_64 nodes with KVM".into());
+        }
+    } else if apple && (os, arch) != ("macos", "aarch64") {
+        reasons.insert("the test needs a Mac with Apple silicon".into());
+    } else if !apple && os != "linux" && case.kind != "test" {
+        reasons.insert("the test needs Linux".into());
+    } else if case.kind == "nix" && arch != "x86_64" {
+        reasons.insert("NixOS tests need an x86_64 host".into());
+    }
+    let reasons = Vec::from_iter(reasons).join(", ");
+    Ok((!reasons.is_empty()).then_some(reasons))
 }
 
 pub(super) fn mode(case: &Case) -> &'static str {
@@ -347,7 +399,7 @@ pub(super) fn mode(case: &Case) -> &'static str {
     }
 }
 
-pub(super) fn validate(row: &Outcome) -> anyhow::Result<()> {
+pub(super) fn validate(row: &Outcome, targets: &[Target]) -> anyhow::Result<()> {
     let case = &row.case;
     ensure!(
         row.mode == mode(case),
@@ -363,11 +415,9 @@ pub(super) fn validate(row: &Outcome) -> anyhow::Result<()> {
         row.status
     );
     if matches!(row.status.as_str(), "passed" | "built" | "conditional") {
-        ensure!(
-            runnable(case, &row.host_os, &row.host_arch),
-            "incompatible host for {}",
-            case.target
-        );
+        if let Some(why) = obstacle(case, targets, &row.host_os, &row.host_arch)? {
+            bail!("incompatible host for {}: {why}", case.target);
+        }
         ensure!(
             (row.status == "built") == (case.kind == "nix"),
             "a Nix build cannot prove an uncached test run"
@@ -466,6 +516,7 @@ fn prepare(root: &Path, suites: BTreeSet<&str>) -> anyhow::Result<Option<tempfil
 
 pub(super) fn execute(
     root: &Path,
+    targets: &[Target],
     selection: &super::Selection<'_>,
     report: &Path,
 ) -> anyhow::Result<(Vec<Outcome>, bool)> {
@@ -484,15 +535,15 @@ pub(super) fn execute(
     let mut failed = false;
     for test in &selection.tests {
         let case = test.case;
-        if runnable(case, OS, ARCH) {
-            groups.entry(Suite::of(case)).or_default().push(case);
-        } else {
+        if let Some(why) = obstacle(case, targets, OS, ARCH)? {
             let start = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
             let mut row = outcome(case, None, &revision, start);
             row.status = "skipped".into();
-            row.reason = Some(format!("{} cannot run on {OS}/{ARCH}", case.target));
+            row.reason = Some(format!("{} cannot run on {OS}/{ARCH}: {why}", case.target));
             results.push(row);
             failed = true;
+        } else {
+            groups.entry(Suite::of(case)).or_default().push(case);
         }
     }
     let products = if groups.keys().any(|s| s.needs_build().is_some()) {
@@ -515,7 +566,7 @@ pub(super) fn execute(
         failed |= !success;
         for case in cases {
             let mut row = outcome(case, trials.get(&case.name), &revision, start);
-            validate(&row)?;
+            validate(&row, targets)?;
             if error.is_some() {
                 row.reason.clone_from(&error);
             }
@@ -545,10 +596,21 @@ pub(super) fn execute(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
+
     use serde_json::json;
 
     use super::*;
-    use crate::features::Selection;
+    use crate::features::{Selection, targets};
+
+    static TARGETS: LazyLock<Vec<Target>> = LazyLock::new(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        targets(&root).unwrap()
+    });
+
+    fn runnable(case: &Case, os: &str, arch: &str) -> bool {
+        obstacle(case, &TARGETS, os, arch).unwrap().is_none()
+    }
 
     fn snapshot(target: &str) -> Case {
         Case {
@@ -624,8 +686,6 @@ mod tests {
         case.target = "kvm-arm64".into();
         assert!(!runnable(&case, "linux", "x86_64"));
         assert!(runnable(&case, "linux", "aarch64"));
-        case.target = "unknown".into();
-        assert!(!runnable(&case, "linux", "aarch64"));
         case.suite = "physical".into();
         case.target = "kvm-x86_64>kvm-x86_64".into();
         assert!(!runnable(&case, "linux", "x86_64"));
@@ -657,29 +717,71 @@ mod tests {
         row.host_arch = "x86_64".into();
         row.status = "built".into();
         assert_eq!(row.mode, "emulation");
-        assert!(validate(&row).is_ok());
+        assert!(validate(&row, &TARGETS).is_ok());
         row.status = "passed".into();
-        assert!(validate(&row).is_err());
+        assert!(validate(&row, &TARGETS).is_err());
         row.mode = "physical".into();
-        assert!(validate(&row).is_err());
+        assert!(validate(&row, &TARGETS).is_err());
+    }
+
+    #[test]
+    fn the_runner_knows_every_target() -> anyhow::Result<()> {
+        for target in TARGETS.iter() {
+            engine(target)?;
+        }
+        let mut other = targets(&Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))?.remove(0);
+        other.accelerator = Some("other".into());
+        let error = engine(&other).err().context("other is known")?;
+        assert!(error.to_string().contains("add other to `engine`"));
+        assert!(obstacle(&snapshot("vz-arm64>typo"), &TARGETS, OS, ARCH).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_skipped_case_names_what_the_host_lacks() -> anyhow::Result<()> {
+        let mut case = snapshot("kvm-arm64");
+        let why = |case: &Case, os, arch| {
+            obstacle(case, &TARGETS, os, arch).map(Option::unwrap_or_default)
+        };
+        assert_eq!(
+            why(&case, "macos", "aarch64")?,
+            "kvm-arm64 needs linux/aarch64, the suite macos does not start kvm-arm64"
+        );
+        case.suite = "disk".into();
+        assert_eq!(
+            why(&case, "macos", "x86_64")?,
+            "kvm-arm64 needs linux/aarch64, the test needs Linux"
+        );
+        case.suite = "physical".into();
+        assert!(why(&case, "linux", "aarch64")?.contains("two x86_64 nodes"));
+        Ok(())
     }
 
     #[test]
     fn an_unsupported_target_is_reported_even_when_the_command_fails() -> anyhow::Result<()> {
         let directory = tempfile::tempdir()?;
         let report = directory.path().join("reports/outcomes.json");
-        let case = snapshot("unknown");
+        // No host is both.
+        let case = snapshot("vz-arm64>kvm-arm64");
         let selection = Selection {
             tests: vec![(&case).into()],
             ..Default::default()
         };
-        let (results, failed) = execute(directory.path(), &selection, &report)?;
+        let (results, failed) = execute(directory.path(), &TARGETS, &selection, &report)?;
         assert!(failed);
         let rows = load(&report)?;
         assert_eq!(results[0].case, rows[0].case);
         assert_eq!(rows[0].status, "skipped");
         assert_eq!(rows[0].duration_ms, 0);
-        assert!(rows[0].reason.is_some());
+        let reason = rows[0].reason.as_deref().unwrap_or_default();
+        assert!(reason.contains("does not start kvm-arm64"), "{reason}");
+
+        let unknown = snapshot("unknown");
+        let selection = Selection {
+            tests: vec![(&unknown).into()],
+            ..Default::default()
+        };
+        assert!(execute(directory.path(), &TARGETS, &selection, &report).is_err());
         Ok(())
     }
 
