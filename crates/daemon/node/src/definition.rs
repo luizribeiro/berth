@@ -8,6 +8,7 @@ use roost_fleet_core::ImageFacts;
 use roost_node_core::{HostPort, LedgerError};
 use roost_ops::{Define, OwnVolume, Rendered, VmOp};
 use roost_privd_proto::{PoolId, VolumeOp};
+use roost_service::Backend;
 use roost_spec::{
     AbiPin, CompleteSpec, Completed, CpuSpec, DiskSource, DiskSpec, FieldError, FirmwareSpec,
     ImageRef, MemorySpec, NicSpec, PortForward, ResolvedDisk, ResolvedForward, ResolvedNic,
@@ -264,12 +265,13 @@ impl Definition {
         let mut ops = Vec::new();
         if is_new(self.nvram) {
             let (id, pool) = (self.nvram, PoolId(Name::default_storage()));
-            ops.push(match self.nvram_from {
-                Some(from) => VolumeOp::Copy { from, id, vm, pool },
-                None if self.abi.as_ref().is_some_and(|pin| pin.backend == "vz") => {
+            let pinned = self.abi.as_ref().and_then(|pin| pin.backend.parse().ok());
+            ops.push(match (self.nvram_from, pinned) {
+                (Some(from), _) => VolumeOp::Copy { from, id, vm, pool },
+                (None, Some(backend)) if Backend::vz_nvram(backend) => {
                     VolumeOp::CreateVzNvram { id, vm, pool }
                 }
-                None => VolumeOp::CreateNvram { id, vm, pool },
+                (None, _) => VolumeOp::CreateNvram { id, vm, pool },
             });
         }
         for (name, disk) in &self.spec.disks {

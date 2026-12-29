@@ -55,9 +55,9 @@ fn mac_archive(backends: &[Backend], helpers: bool) -> Result<bool, Problem> {
 }
 
 fn mac_efi(backend: &str) -> Result<EfiStore, Problem> {
-    match backend {
-        "vz" => Ok(EfiStore::Vz),
-        "qemu" => Ok(EfiStore::ArmVirt),
+    match backend.parse::<Backend>() {
+        Ok(backend) if backend.vz_nvram() => Ok(EfiStore::Vz),
+        Ok(backend) if backend.supervisable() => Ok(EfiStore::ArmVirt),
         _ => Err(conflict(
             "macOS backup requires a pinned VZ or QEMU/HVF launch",
         )),

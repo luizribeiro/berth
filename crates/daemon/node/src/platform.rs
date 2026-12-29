@@ -560,6 +560,7 @@ pub fn is_up(unit: &UnitState) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use roost_api::ProblemCode;
     use roost_lower::props;
     use roost_spec::FirmwareKind;
     use roost_types::{ImageFormat, Reach};
@@ -722,6 +723,38 @@ esac
         for pin in pins {
             let (_, after) = node.launch(&needs, Some(&pin), &spec, context).unwrap();
             assert_eq!(pin, after);
+        }
+    }
+
+    #[tokio::test]
+    async fn every_engine_has_the_name_of_its_backend_and_a_column_in_the_support_table() {
+        let catalogue = include_str!("../../../tests/conformance/catalogue.json");
+        let catalogue: serde_json::Value = serde_json::from_str(catalogue).unwrap();
+        let targets = catalogue["targets"].as_array().unwrap();
+        let hosts = [true, false].map(|kvm| HostFacts {
+            kvm,
+            ..props::host(Arch::X86_64)
+        });
+        for (&backend, host) in Backend::ALL
+            .iter()
+            .flat_map(|b| hosts.iter().map(move |h| (b, h)))
+        {
+            match Engine::probe(backend, host, &BTreeMap::new()).await {
+                Ok(Engine { offer, .. }) => {
+                    assert_eq!(offer.backend.as_str(), backend.key(), "see `Lower::ID`");
+                    assert!(
+                        targets.iter().any(|target| {
+                            target["backend"] == backend.key()
+                                && target["accelerator"] == json!(offer.accelerator)
+                        }),
+                        "{backend} with the accelerator {:?} has no column in crates/tests/conformance/tests/matrix.rs",
+                        offer.accelerator
+                    );
+                }
+                Err(problem) => {
+                    assert_eq!(problem.code, ProblemCode::NotImplemented, "{backend}");
+                }
+            }
         }
     }
 

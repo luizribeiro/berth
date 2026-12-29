@@ -5,7 +5,7 @@
 
 use std::env::consts::{ARCH, OS};
 
-use roost_privd_proto::HostMode;
+use roost_privd_proto::{BundleProgram, HostMode};
 
 use crate::HostError;
 
@@ -21,11 +21,31 @@ roost_types::keyed_enum!(
 );
 
 impl Backend {
-    pub const fn supervisable(self) -> bool {
+    /// What launchd starts for a VM: the program and the name under which the VMM proxy knows it.
+    pub const fn runner(self) -> Option<(BundleProgram, &'static str)> {
         match self {
-            Self::Vz | Self::Qemu => true,
-            Self::CloudHypervisor | Self::Fake => false,
+            Self::Vz => Some((BundleProgram::Vz, "vz")),
+            Self::Qemu => Some((BundleProgram::Qemu, "hvf")),
+            Self::CloudHypervisor | Self::Fake => None,
         }
+    }
+
+    /// Whether the firmware keeps its variables in the format of Virtualization.framework, and not in
+    /// that of EDK II.
+    pub const fn vz_nvram(self) -> bool {
+        match self {
+            Self::Vz => true,
+            Self::Qemu | Self::CloudHypervisor | Self::Fake => false,
+        }
+    }
+
+    pub fn of_runner(name: &str) -> Option<Self> {
+        let mut all = Self::ALL.iter().copied();
+        all.find(|backend| backend.runner().is_some_and(|(_, own)| own == name))
+    }
+
+    pub const fn supervisable(self) -> bool {
+        self.runner().is_some()
     }
 
     /// Why a daemon in this mode cannot use the backend on such a host.
@@ -149,6 +169,15 @@ mod tests {
     fn qemu_system_mode_requires_linux() {
         let system = BackendSelection::new(HostMode::System, vec![Qemu]);
         assert_eq!(system.is_err(), cfg!(target_os = "macos"));
+    }
+
+    #[test]
+    fn the_proxy_can_tell_every_runner_apart() {
+        for &backend in Backend::ALL {
+            let name = backend.runner().map(|(_, name)| name);
+            assert_eq!(name.and_then(Backend::of_runner), name.map(|_| backend));
+        }
+        assert_eq!(Backend::of_runner("hvf-exec"), None);
     }
 
     #[test]

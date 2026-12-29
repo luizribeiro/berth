@@ -29,8 +29,8 @@ use anyhow::Context;
 use roost_agent_proto::GUEST_API_PORT;
 use roost_backend_qemu::QemuTranslate;
 use roost_host::ctl::split;
-use roost_hostfx::{Paths, StartRecord, read_launch, read_start};
-use roost_lower::{Lower, RuntimeView, native_plan};
+use roost_hostfx::{Backend, Paths, StartRecord, read_launch, read_start};
+use roost_lower::{RuntimeView, native_plan};
 use roost_privd_proto::SocketFile;
 use roost_translate::{CodecIn, CodecOut, NativePlanOf, Translate};
 use roost_types::{Epoch, VmId};
@@ -177,12 +177,14 @@ async fn run(site: &Site, start: StartRecord, waiting: Option<UnixStream>) -> an
     let launch = read_launch(&site.paths, &site.vm, start.generation)?
         .with_context(|| format!("generation {} is gone", start.generation))?;
     tracing::info!(incarnation = %start.incarnation, backend = launch.backend, "serving the VM");
-    match launch.backend.as_str() {
-        <QemuTranslate as Translate>::L::ID => {
+    match launch.backend.parse() {
+        Ok(Backend::Qemu) => {
             let plan = native_plan::<<QemuTranslate as Translate>::L>(&launch)?;
             serve_backend::<QemuTranslate>(site, &plan, start, waiting).await
         }
-        other => anyhow::bail!("this proxy cannot speak to the backend {other}"),
+        Ok(Backend::Vz | Backend::CloudHypervisor | Backend::Fake) | Err(_) => {
+            anyhow::bail!("this proxy cannot speak to the backend {}", launch.backend)
+        }
     }
 }
 

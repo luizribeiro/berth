@@ -10,8 +10,8 @@ use roost_privd_proto::{ActiveState, ArchiveKind, BundleProgram, HostMode};
 use roost_types::{Blake3, MiB, VmId};
 
 use crate::{
-    HostError, Paths, RawUnit, UnitKind, UnitManager, current_launch, darwin::helper_alive,
-    error::Context, files, keep_programs, runtime, runtimes::forget_programs,
+    Backend, HostError, Paths, RawUnit, UnitKind, UnitManager, current_launch,
+    darwin::helper_alive, error::Context, files, keep_programs, runtime, runtimes::forget_programs,
 };
 
 mod archive;
@@ -296,9 +296,8 @@ fn release_unloaded_programs(
 }
 
 pub(crate) fn runner(backend: &str, program: BundleProgram) -> Result<&'static str, HostError> {
-    match (backend, program) {
-        ("vz", BundleProgram::Vz) => Ok("vz"),
-        ("qemu", BundleProgram::Qemu) => Ok("hvf"),
+    match backend.parse().ok().and_then(Backend::runner) {
+        Some((needed, name)) if needed == program => Ok(name),
         _ => Err(HostError::Invalid(format!(
             "cannot run backend {backend} with {program:?} on macOS"
         ))),
@@ -376,7 +375,7 @@ impl UnitManager for Launchd {
         let bundle = runtime(&self.paths, &launch)?;
         let vz = bundle.vz()?;
         vz.check()?;
-        if mode == "hvf" {
+        if launch.vmm.program == BundleProgram::Qemu {
             vz.hvf()?;
         }
         let (file, job) = self.plist(Some(job), &vz.vmm_proxy, None, mode)?;
