@@ -674,6 +674,11 @@ async fn a_key_is_approved_before_it_is_sent() {
         let error = node.fails(&[&args[..], print].concat(), 4).await;
         assert!(error.contains("no user ben yet"), "{error}");
     }
+    let args = [&args[..4], &["--user", "ana", "--public-key", &key]].concat();
+    node.json(&args).await;
+    let sent = node.last("device.put").json();
+    assert_eq!(sent["spec"]["publicKey"], key);
+    assert!(!sent["binding"].is_null());
 }
 
 #[tokio::test(flavor = "multi_thread")]

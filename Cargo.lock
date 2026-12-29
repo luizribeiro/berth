@@ -3923,6 +3923,7 @@ dependencies = [
 name = "roost-forms"
 version = "0.1.0-rc.2"
 dependencies = [
+ "clap",
  "serde",
  "serde_json",
  "tempfile",
@@ -4529,6 +4530,7 @@ dependencies = [
  "roost-api",
  "roost-auth",
  "roost-client",
+ "roost-forms",
  "roost-transport",
  "roost-types",
  "tokio",

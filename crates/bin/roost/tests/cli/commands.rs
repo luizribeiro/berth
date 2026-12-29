@@ -188,19 +188,26 @@ async fn every_command_works_and_its_json_parses() {
         let before = node.seen().len();
         let json = node.json(&args).await;
         assert!(json.is_object(), "{args:?}: {json}");
-        node.last(op);
+        let command = command_in(&args).unwrap();
+        assert!(
+            command.operations.contains(op),
+            "{args:?} is not bound to {op}"
+        );
+        let sent = &node.seen()[before..];
+        assert!(
+            sent.iter().any(|seen| seen.op.id == op),
+            "{args:?} did not ask for {op}"
+        );
         let table = node.ok(&args).await;
         assert!(!table.is_empty(), "{args:?}");
         assert!(
             !table.contains('{') || op == "vm.patch" || op == "audit.list",
             "{table}"
         );
-        let command = command_in(&args).unwrap();
-        let unasked = unasked.entry(&command.path);
-        let unasked = unasked.or_insert_with(|| command.operations.clone());
-        for seen in &node.seen()[before..] {
-            unasked.remove(seen.op.id);
-        }
+        unasked
+            .entry(&command.path)
+            .or_insert_with(|| command.operations.clone())
+            .remove(op);
     }
     unasked.retain(|_, operations| !operations.is_empty());
     assert_eq!(

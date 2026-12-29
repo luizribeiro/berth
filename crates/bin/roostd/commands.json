@@ -1,0 +1,9 @@
+{
+"args": ["--mode user","--mode system","--mode","--instance","--backend vz","--backend qemu","--backend ch","--backend fake","--backend"],
+"commands": [
+{"aliases":[],"args":["--mode user","--mode system","--mode","--instance","--backend vz","--backend qemu","--backend ch","--backend fake","--backend"],"path":"run"},
+{"aliases":[],"args":["--instance","--stop-vms","--purge"],"path":"user.down"},
+{"aliases":[],"args":["--instance"],"path":"user.status"},
+{"aliases":[],"args":["--instance","--backend vz","--backend qemu","--backend"],"path":"user.up"}
+]
+}

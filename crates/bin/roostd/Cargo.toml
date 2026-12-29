@@ -71,7 +71,7 @@ roost-access = { workspace = true, features = ["testing"] }
 roost-age.workspace = true
 roost-client.workspace = true
 roost-converge.workspace = true
-roost-forms.workspace = true
+roost-forms = { workspace = true, features = ["clap"] }
 roost-sandbox.workspace = true
 roost-service = { workspace = true, features = ["testing"] }
 roost-store = { workspace = true, features = ["testing"] }

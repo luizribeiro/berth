@@ -352,6 +352,30 @@ async fn an_interrupted_console_ends_like_any_interrupted_program() {
     assert_eq!(status.await.unwrap().unwrap().code(), Some(143));
 }
 
+/// shows vm.ssh on any
+#[tokio::test(flavor = "multi_thread")]
+async fn ssh_reaches_the_guest_through_its_proxy_command() {
+    let node = Node::start(|seen| match seen.op.id {
+        "vm.connect" => stream(async |mut stream| {
+            let hello = b"SSH-2.0-test\n".as_slice().into();
+            stream.send(StreamChannel::Stdout, hello).await.unwrap();
+            stream.close().await.unwrap();
+        }),
+        _ => everything(seen),
+    });
+    fs::create_dir(node.path("bin")).unwrap();
+    let script = r#"#!/bin/sh
+for word do
+    case $word in ProxyCommand=*) exec /bin/sh -c "${word#*=}" ;; esac
+done
+exit 1
+"#;
+    let ssh = node.write("bin/ssh", script);
+    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(node.ok(&["vm", "ssh", "web"]).await, "SSH-2.0-test\n");
+    node.last("vm.connect");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn ssh_gets_a_proxy_command_and_host_keys_of_this_vm() {
     let node = Node::start(everything);

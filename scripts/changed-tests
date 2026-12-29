@@ -29,7 +29,7 @@ folders=$(git ls-files --cached --others --exclude-standard | sed -n 's|/.*||p' 
         else [] end;
     # The feature catalogue finds tests and features in every source file.
     def in_catalogue:
-        (startswith("crates/") and (endswith(".rs") or endswith("/Cargo.toml")))
+        (startswith("crates/") and (endswith(".rs") or endswith("/Cargo.toml") or endswith("/commands.json")))
         or (startswith("nix/") and endswith(".nix"));
 
     # Cargo metadata cannot see what a crate reads from outside, so look for the names of files. One

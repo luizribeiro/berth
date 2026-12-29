@@ -1,0 +1,6 @@
+{
+"args": ["--context","--instance","--relay-only","--project","--node","--vm","--view overview","--view nodes","--view vms","--view processes","--view storage","--view activity","--view","--once","--demo"],
+"commands": [
+
+]
+}

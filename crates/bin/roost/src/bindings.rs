@@ -8,8 +8,9 @@
 
 use std::{collections::BTreeMap, fmt::Display};
 
-use clap::{Arg, Command};
+use clap::Command;
 use roost_api::{Collection, OPS, Op};
+use roost_forms::commands::{Invocation, arguments, document, runnable};
 use serde_json::json;
 
 #[derive(Clone, Debug)]
@@ -60,43 +61,9 @@ impl Binding {
     }
 }
 
-fn runnable<'a>(command: &'a Command, prefix: &str, found: &mut BTreeMap<String, &'a Command>) {
-    for command in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
-        let name = format!("{prefix}{}", command.get_name());
-        runnable(command, &format!("{name}."), found);
-        if !command.is_subcommand_required_set() {
-            found.insert(name, command);
-        }
-    }
-}
-
-/// The arguments of a command as people write them, such as `--output -o table|json`.
-fn arguments(command: &Command) -> Vec<String> {
-    let spell = |arg: &Arg| {
-        let mut words = Vec::from_iter(arg.get_long().map(|long| format!("--{long}")));
-        words.extend(arg.get_short().map(|short| format!("-{short}")));
-        if arg.is_positional() {
-            let names = arg.get_value_names().unwrap_or_default();
-            let name = names
-                .first()
-                .map_or(arg.get_id().as_str(), |name| name.as_str());
-            words.push(format!("<{name}>"));
-        }
-        let choices = arg.get_possible_values();
-        if arg.get_action().takes_values() && !choices.is_empty() {
-            let choices = choices.iter().map(|choice| choice.get_name());
-            words.push(Vec::from_iter(choices).join("|"));
-        }
-        words.join(" ")
-    };
-    let seen = command.get_arguments().filter(|arg| !arg.is_hide_set());
-    seen.map(spell).collect()
-}
-
 /// What `commands.json` has to say, or what is wrong with the bindings.
 pub fn inventory(root: &Command, bindings: &[Binding]) -> Result<String, String> {
-    let mut commands = BTreeMap::new();
-    runnable(root, "", &mut commands);
+    let commands = runnable(root);
     let mut bound = BTreeMap::new();
     for binding in bindings {
         let name = &binding.name;
@@ -108,7 +75,7 @@ pub fn inventory(root: &Command, bindings: &[Binding]) -> Result<String, String>
         }
     }
     let mut entries = Vec::new();
-    for (name, command) in &commands {
+    for (name, Invocation { command, aliases }) in &commands {
         let named = OPS.iter().map(|op| op.id).find(|id| id == name);
         let (operations, reason) = match bound.get(name) {
             Some(row) => (row.operations.clone(), row.reason),
@@ -124,21 +91,21 @@ pub fn inventory(root: &Command, bindings: &[Binding]) -> Result<String, String>
         if named.is_some_and(|named| !operations.contains(&named)) {
             return Err(format!("{name}: it is not for the operation of its name"));
         }
-        let aliases: Vec<_> = command.get_all_aliases().collect();
+        let about = command
+            .get_about()
+            .map(ToString::to_string)
+            .filter(|text| !text.trim().is_empty())
+            .ok_or_else(|| format!("{name}: add a command description"))?;
         entries.push(object(&[
             ("path", &json!(name)),
+            ("about", &json!(about)),
             ("aliases", &json!(aliases)),
             ("operations", &json!(operations)),
             ("reason", &json!(reason)),
             ("args", &json!(arguments(command))),
         ]));
     }
-    // A line for each entry, so that a difference shows only what changed.
-    let commands = entries.join(",\n");
-    let args = json!(arguments(root));
-    Ok(format!(
-        "{{\n\"args\": {args},\n\"commands\": [\n{commands}\n]\n}}\n"
-    ))
+    Ok(document(root, &entries))
 }
 
 /// The members of a JSON object that say something.
@@ -161,7 +128,7 @@ mod tests {
     /// What is wrong with the bindings of `vm try`.
     fn problem(bindings: &[Binding]) -> String {
         let vm = Command::new("vm").subcommand_required(true);
-        let vm = vm.subcommand(Command::new("try"));
+        let vm = vm.subcommand(Command::new("try").about("Description"));
         let root = Command::new("roost").subcommand(vm);
         inventory(&root, bindings).err().unwrap_or_default()
     }
@@ -171,6 +138,15 @@ mod tests {
         assert!(problem(&[]).starts_with("vm.try: add a row for it to `bindings()`"));
         assert_eq!(problem(&[bind("vm.try", &VM_GET)]), "");
         assert_eq!(problem(&[local("vm.try", "why")]), "");
+    }
+
+    #[test]
+    fn the_catalogue_needs_a_description() {
+        let root = Command::new("roost").subcommand(Command::new("vm.start"));
+        assert_eq!(
+            inventory(&root, &[]).unwrap_err(),
+            "vm.start: add a command description"
+        );
     }
 
     #[test]
@@ -184,7 +160,7 @@ mod tests {
 
     #[test]
     fn a_command_with_the_name_of_an_operation_is_for_it() {
-        let root = Command::new("roost").subcommand(Command::new("vm.start"));
+        let root = Command::new("roost").subcommand(Command::new("vm.start").about("Description"));
         let problem = |rows: &[Binding]| inventory(&root, rows).err().unwrap_or_default();
         assert_eq!(problem(&[]), "");
         assert_eq!(problem(&[bind("vm.start", &VM_START)]), "");
@@ -196,16 +172,20 @@ mod tests {
 
     #[test]
     fn the_inventory_has_a_line_for_each_command() {
-        let start = Command::new("start").alias("boot");
+        let start = Command::new("start").alias("boot").about("Start a VM");
         let start = start.arg(clap::arg!(no_wait: -n --"no-wait"));
         let start = start.arg(clap::arg!(<to> "").value_parser(["on", "off"]));
         let vm = Command::new("vm").subcommand_required(true);
-        let vm = vm.subcommands([start, Command::new("help"), Command::new("old").hide(true)]);
+        let vm = vm.subcommands([
+            start,
+            Command::new("help").about("Description"),
+            Command::new("old").hide(true),
+        ]);
         let expected = r#"{
 "args": [],
 "commands": [
-{"path":"vm.help","reason":"why"},
-{"path":"vm.start","aliases":["boot"],"operations":["vm.start"],"args":["--no-wait -n","<to> on|off"]}
+{"path":"vm.help","about":"Description","reason":"why"},
+{"path":"vm.start","about":"Start a VM","aliases":["vm.boot"],"operations":["vm.start"],"args":["--no-wait","-n","<to> on","<to> off","<to>"]}
 ]
 }
 "#;

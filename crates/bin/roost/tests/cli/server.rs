@@ -198,36 +198,54 @@ pub struct CommandEntry {
     pub operations: BTreeSet<String>,
 }
 
-/// The command in these arguments, wherever it begins.
 pub fn command_in(args: &[&str]) -> Option<&'static CommandEntry> {
     static COMMANDS: LazyLock<Vec<CommandEntry>> = LazyLock::new(|| {
         let mut file: Value = serde_json::from_str(include_str!("../../commands.json")).unwrap();
         serde_json::from_value(file["commands"].take()).unwrap()
     });
-    let mut parts = (0..args.len()).flat_map(|start| {
-        // The longest first, because `apply` has a command below it.
-        let ends = (start + 1..=args.len()).rev();
-        ends.map(move |end| args[start..end].join("."))
-    });
-    parts.find_map(|path| COMMANDS.iter().find(|command| command.path == path))
+    let matches = roost::command()
+        .no_binary_name(true)
+        .try_get_matches_from(args)
+        .ok()?;
+    let mut path = Vec::new();
+    let mut current = &matches;
+    while let Some((name, next)) = current.subcommand() {
+        path.push(name);
+        current = next;
+    }
+    let path = path.join(".");
+    COMMANDS.iter().find(|command| command.path == path)
 }
 
 /// How the requests of a command do not fit what it is for.
 fn misuse(args: &[&str], asked: &[&OpSpec], is_done: bool) -> Option<String> {
-    let command = command_in(args);
-    let is_own = |op: &OpSpec| command.is_some_and(|command| command.operations.contains(op.id));
+    // It is about this device, or a context leads to another node.
+    if asked.is_empty() {
+        return None;
+    }
+    let Some(command) = command_in(args) else {
+        return Some(format!("cannot identify the command for {args:?}"));
+    };
+    let is_own = |op: &OpSpec| command.operations.contains(op.id);
     // They send something, but change nothing.
     let is_harmless = |op: &OpSpec| ["placement.plan", "backup.open"].contains(&op.id);
     let changes = |op: &OpSpec| op.method != Method::Get && !is_harmless(op);
     if let Some(op) = asked.iter().find(|op| changes(op) && !is_own(op)) {
         return Some(format!("{args:?} is not for {}", op.id));
     }
-    let only_says_it = args.contains(&"--dry-run") || args.contains(&"--print");
+    let dry_run = args.contains(&"--dry-run");
+    if dry_run && command.operations.contains("placement.plan") && is_done {
+        return (!asked.iter().any(|op| op.id == "placement.plan")
+            || asked.iter().any(|op| changes(op)))
+        .then(|| format!("{args:?} should only plan placement"));
+    }
+    let only_says_it = dry_run || args.contains(&"--print");
     // It may find the fleet that it made before.
-    let is_init = command.is_some_and(|command| command.path == "fleet.init");
-    // Without any request it is about this device, or a context leads to another node.
-    let may_do_nothing = only_says_it || is_init || asked.is_empty();
-    (is_done && !may_do_nothing && !asked.iter().any(|op| is_own(op)))
+    let is_init = command.path == "fleet.init";
+    let may_do_nothing = only_says_it || is_init;
+    // Without `--dry-run`, a plan only prepares the request for a VM.
+    let counts = |op: &OpSpec| is_own(op) && op.id != "placement.plan";
+    (is_done && !may_do_nothing && !asked.iter().any(|op| counts(op)))
         .then(|| format!("{args:?} asks for nothing that it is for"))
 }
 
@@ -250,10 +268,44 @@ fn a_command_does_only_what_it_is_for() {
     let plan = PLACEMENT_PLAN.spec;
     assert!(fits("vm create web", &[plan, VM_CREATE.spec], true));
     assert!(fits("vm create web --dry-run", &[plan], true));
+    assert!(!fits("vm create web --dry-run", &[get], true));
+    assert!(!fits(
+        "vm create web --dry-run",
+        &[plan, VM_CREATE.spec],
+        true
+    ));
     assert!(!fits("vm create web", &[plan], true));
 
-    let below = command_in(&["apply", "diff", "all.json"]).unwrap();
+    let below = command_in(&["apply", "diff", "--file", "all.json"]).unwrap();
     assert_eq!(below.path, "apply.diff");
+
+    assert!(fits("vm -o json start web", &[get, start], true));
+    assert!(!fits("vm -o json start web", &[get], true));
+    assert!(fits("--context apply vm show web", &[get], true));
+    let put = roost_api::ops::PROJECT_PUT.spec;
+    assert!(!fits("--context apply vm show web", &[get, put], true));
+}
+
+#[test]
+fn a_command_is_found_as_the_program_finds_it() {
+    for (line, path) in [
+        ("vm -o json start web", Some("vm.start")),
+        ("--context apply vm show web", Some("vm.show")),
+        ("vm --context start show web", Some("vm.show")),
+        ("-ojson vm show start", Some("vm.show")),
+        ("apply --file diff", Some("apply")),
+        ("-o json apply diff --file all.json", Some("apply.diff")),
+        ("apply -o json diff --file all.json", None),
+        ("vm exec web apply diff", Some("vm.exec")),
+        ("vm exec web -- vm start web", Some("vm.exec")),
+        ("--context apply", None),
+        ("vm", None),
+        ("vm teleport web", None),
+    ] {
+        let args: Vec<_> = line.split(' ').collect();
+        let found = command_in(&args).map(|command| command.path.as_str());
+        assert_eq!(found, path, "{line}");
+    }
 }
 
 /// The program without anything from the environment of whoever runs the tests.

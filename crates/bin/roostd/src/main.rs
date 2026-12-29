@@ -59,6 +59,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn catalogue_commands() {
+        use clap::CommandFactory as _;
+
+        let cli = Cli::command();
+        // Only macOS has `user up --backend`. A Linux regeneration must keep it.
+        #[cfg(not(target_os = "macos"))]
+        let cli = cli.mut_subcommand("user", |user| {
+            use clap::Args as _;
+            user.mut_subcommand("up", roost_host::BackendArgs::<true>::augment_args)
+        });
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("commands.json");
+        roost_forms::commands::check(file, &cli);
+    }
+
+    #[test]
     fn version_uses_the_public_name() {
         let version = Cli::try_parse_from(["roostd", "--version"])
             .err()

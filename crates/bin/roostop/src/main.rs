@@ -54,9 +54,11 @@ struct Args {
     #[arg(long, value_enum, default_value_t = Page::Overview)]
     view: Page,
     /// Print a snapshot and exit. Implied when stdout is redirected.
+    #[doc(alias = "roostop.once")]
     #[arg(long)]
     once: bool,
     /// Explore a simulated fleet offline.
+    #[doc(alias = "roostop.demo")]
     #[arg(long, conflicts_with_all = ["context", "instance", "node", "vm", "project"])]
     demo: bool,
 }
@@ -283,6 +285,14 @@ mod tests {
     use super::*;
     use iocraft::prelude::KeyCode::*;
     use unicode_width::UnicodeWidthStr;
+
+    #[test]
+    fn catalogue_commands() {
+        use clap::CommandFactory as _;
+
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("commands.json");
+        roost_forms::commands::check(path, &Args::command());
+    }
 
     #[test]
     fn executable_advertises_roostop() {

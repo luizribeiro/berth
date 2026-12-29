@@ -104,9 +104,9 @@ The scan reads source text, so it cannot follow an alias into a macro and report
 
 ### The index of features and inputs
 
-[The index](feature-index.json) names each feature and each input: the parameters and fields of each operation, the fields of the manifest and `node.toml`, and the commands of `roost` with their arguments. `just schema` writes it. Nothing asks whether a new input needs a key, so look for it in the difference of the index and decide.
+[The index](feature-index.json) lists feature keys, behavioral coverage, public API inputs, manifest and `node.toml` fields, and commands and arguments of `roost`, `roostd` and `roostop`. Clap supplies short and long options, aliases and accepted choices. Run `just schema` and review the new inputs to decide which deserve their own feature keys. The inventory includes macOS-only options even when generated on Linux.
 
-The index leaves out environment variables, the arguments of all programs but `roost`, the options written by hand in [nix/module](../nix/module), the content of `request` in exec, signed changes and invites, and the seed of the appliance.
+The index leaves out environment variables, arguments of internal tools, the options written by hand in [nix/module](../nix/module), the content of `request` in exec, signed changes and invites, and the seed of the appliance.
 
 ### Linking a test
 

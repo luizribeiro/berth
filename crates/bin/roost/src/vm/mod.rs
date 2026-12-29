@@ -216,6 +216,9 @@ pub enum Command {
 pub fn bindings() -> Vec<crate::bindings::Binding> {
     use crate::bindings::bind;
     vec![
+        bind("vm.create", &ops::VM_CREATE)
+            .and(&ops::PLACEMENT_PLAN)
+            .note("with `--dry-run` it only shows where the VM would run"),
         bind("vm.show", &ops::VM_GET),
         bind("vm.set", &ops::VM_PATCH),
         bind("vm.switch-backend", &ops::VM_PATCH),

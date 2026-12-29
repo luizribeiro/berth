@@ -157,7 +157,7 @@ A collection is a kind of object that people list, show, write and delete, and t
 ## A new command
 
 1. Add a variant and what it does to the module of the command, such as [vm/mod.rs](../crates/bin/roost/src/vm/mod.rs).
-2. A command with the name of an operation, like `roost vm unlock`, is for that one. Any other says in `bindings` of its module what it is for, or `local` if it asks no node. A new module also has to be in the list in [main.rs](../crates/bin/roost/src/main.rs).
+2. A command that always performs the operation of the same name, like `roost vm unlock`, needs no binding. Otherwise list each outcome in the module's `bindings`. For instance, `roost vm create --dry-run` returns a placement plan, so the command binds both `vm.create` and `placement.plan`. Omit incidental lookups. Use `local` for commands that ask no node. Register a new module in [lib.rs](../crates/bin/roost/src/lib.rs).
 
    ```rust
    bind("vm.compatibility", &ops::VM_PATCH)

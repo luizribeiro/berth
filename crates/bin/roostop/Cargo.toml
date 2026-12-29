@@ -25,5 +25,8 @@ tokio = { workspace = true, features = [
 ] }
 unicode-width.workspace = true
 
+[dev-dependencies]
+roost-forms = { workspace = true, features = ["clap"] }
+
 [lints]
 workspace = true

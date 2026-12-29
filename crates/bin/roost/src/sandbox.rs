@@ -43,10 +43,14 @@ pub struct Run {
 
 #[cfg(test)]
 pub fn bindings() -> Vec<crate::bindings::Binding> {
-    vec![crate::bindings::bind(
-        "sandbox.run",
-        &roost_api::ops::VM_CREATE,
-    )]
+    use roost_api::ops;
+
+    use crate::bindings::bind;
+    vec![
+        bind("sandbox.run", &ops::VM_CREATE)
+            .and(&ops::PLACEMENT_PLAN)
+            .note("with `--dry-run` it only shows where the VM would run"),
+    ]
 }
 
 fn short_lived(spec: &mut VmSpec, delete_after: Option<Duration>) {

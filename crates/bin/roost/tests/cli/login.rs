@@ -96,6 +96,7 @@ async fn an_invite_lets_a_device_in_until_it_logs_out() {
     assert_eq!(fs::read_dir(keys).unwrap().count(), 0);
 }
 
+/// shows login on any
 #[tokio::test(flavor = "multi_thread")]
 async fn a_key_that_the_fleet_has_needs_no_invite() {
     let (_home, node, port) = listening().await;
@@ -114,7 +115,14 @@ async fn a_key_that_the_fleet_has_needs_no_invite() {
     let keys = laptop.path("config/roost/keys");
     assert_eq!(fs::read_dir(&keys).unwrap().count(), 0);
 
+    let before = node.seen().len();
     laptop.ok(&login("ana")).await;
+    let asked: Vec<_> = node.seen()[before..]
+        .iter()
+        .map(|seen| seen.op.id)
+        .collect();
+    assert!(asked.contains(&"roster.get"), "{asked:?}");
+    assert!(!asked.contains(&"invite.accept"), "{asked:?}");
     laptop.ok(&["--context", "home", "whoami"]).await;
     assert!(fs::exists(key).unwrap());
     assert_eq!(fs::read_dir(&keys).unwrap().count(), 1);
