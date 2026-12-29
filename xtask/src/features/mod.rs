@@ -152,13 +152,7 @@ struct Feature {
 
 /// TEMPORARY: keys without an anchor, because their crates change in parallel right now. A key
 /// leaves this list in the commit that puts its alias on the item.
-const UNANCHORED: [&str; 5] = [
-    "cli.exit-codes",
-    "cli.json",
-    "fleet.relay",
-    "net.ssh",
-    "roostd.run",
-];
+const UNANCHORED: [&str; 3] = ["cli.exit-codes", "cli.json", "net.ssh"];
 
 /// Adds the behaviors that only their source names.
 fn name(features: &mut BTreeMap<String, Feature>, keys: Vec<(String, scan::Anchor)>) -> Result<()> {

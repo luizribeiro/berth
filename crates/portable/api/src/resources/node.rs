@@ -367,6 +367,7 @@ pub struct CapacityOverride {
     pub disk: Option<GiB>,
 }
 
+#[doc(alias = "fleet.relay")]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RelayServerSpec {

@@ -23,6 +23,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Run the daemon in the foreground. The default.
+    #[doc(alias = "roostd.run")]
     Run(RunArgs),
     /// Manage a daemon that runs as your own user.
     User(UserArgs),
