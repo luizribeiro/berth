@@ -20,13 +20,13 @@ use roost_fleet_core::{Capacity, Machine};
 use roost_lower::{LaunchContext, Lower, LowerInput, Probe};
 use roost_ops::host_problem;
 use roost_privd_proto::{
-    BundleProgram, CoreRequest, HostReply, HostRequest, PoolId, RenderedLaunch, StorageRequest,
-    UnitState, VolumeOp, VolumeReply,
+    BundleProgram, CoreRequest, HostReply, HostRequest, PoolId, RefusalKind, RenderedLaunch,
+    StorageRequest, UnitState, VolumeOp, VolumeReply,
 };
 use roost_service::{Backend, Deps};
 use roost_spec::{AbiPin, ResolvedVmSpec};
 use roost_types::{
-    Arch, Generation, GiB, MiB, Millis, Name, Overcommit, RuntimeId, UnixMillis, VmId,
+    Arch, Generation, GiB, MiB, Millis, Name, Overcommit, RuntimeId, UnixMillis, VmId, VolumeId,
 };
 use tokio::{
     io::AsyncWriteExt,
@@ -488,6 +488,14 @@ async fn usage(deps: &Deps, storage: &Name) -> Result<(GiB, GiB), Problem> {
 pub async fn ask(deps: &Deps, request: impl Into<HostRequest>) -> Result<HostReply, Problem> {
     let reply = deps.host.call(request.into()).await;
     reply.map_err(host_problem)
+}
+
+/// A missing volume is no error, because a removal that is repeated after a crash finds nothing.
+pub async fn remove_volume(deps: &Deps, id: VolumeId) -> Result<(), Problem> {
+    match deps.host.call(VolumeOp::Remove { id }.into()).await {
+        Err(refusal) if refusal.kind != RefusalKind::Missing => Err(host_problem(refusal)),
+        _ => Ok(()),
+    }
 }
 
 pub fn unexpected() -> Problem {

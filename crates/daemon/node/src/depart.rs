@@ -19,6 +19,7 @@ use crate::{
     Handle, Node, conflict,
     moving::{is_arrival, portable},
     operations::{event, no_vm},
+    platform::{ask, remove_volume},
     reconfigure::version,
     records::{Made, VmRow},
 };
@@ -310,11 +311,7 @@ impl Source for Handle {
             Ok(())
         })
         .await?;
-        self.deps
-            .host
-            .call(CoreRequest::BlockMove { vm, operation }.into())
-            .await
-            .map_err(host_problem)?;
+        ask(&self.deps, CoreRequest::BlockMove { vm, operation }).await?;
         self.decide(move |tx, moves| moves.blocked(tx, vm, operation))
             .await
     }
@@ -388,11 +385,7 @@ impl Source for Handle {
         if pending != Some(operation) {
             return Ok(());
         }
-        self.deps
-            .host
-            .call(CoreRequest::ReleaseMove { vm, operation }.into())
-            .await
-            .map_err(host_problem)?;
+        ask(&self.deps, CoreRequest::ReleaseMove { vm, operation }).await?;
         self.decide(move |tx, _| {
             tx.use_reserve();
             moving::released(tx, vm, operation)
@@ -421,11 +414,7 @@ impl Source for Handle {
                 Ok(departure(tx, operation)?.volumes)
             })
             .await?;
-        self.deps
-            .host
-            .call(CoreRequest::RetireMove { vm, operation }.into())
-            .await
-            .map_err(host_problem)?;
+        ask(&self.deps, CoreRequest::RetireMove { vm, operation }).await?;
         for id in volumes {
             let detached = self
                 .deps
@@ -491,11 +480,7 @@ impl Source for Handle {
             return Ok(());
         };
         for id in volumes {
-            if let Err(error) = self.deps.host.call(VolumeOp::Remove { id }.into()).await
-                && error.kind != RefusalKind::Missing
-            {
-                return Err(host_problem(error));
-            }
+            remove_volume(&self.deps, id).await?;
         }
         self.decide(move |tx, _| {
             tx.use_reserve();

@@ -16,7 +16,7 @@ use tokio::{sync::OwnedMutexGuard, task::JoinHandle};
 
 use crate::{
     Node, internal,
-    platform::is_up,
+    platform::{ask, is_up},
     records::{Before, OperationRow, Tombstone, VmRow, holding_of},
 };
 
@@ -322,11 +322,7 @@ impl Node {
             } else {
                 CoreRequest::ReleaseMove { vm, operation }
             };
-            self.deps
-                .host
-                .call(request.into())
-                .await
-                .map_err(roost_ops::host_problem)?;
+            ask(&self.deps, request).await?;
         }
         Ok(())
     }

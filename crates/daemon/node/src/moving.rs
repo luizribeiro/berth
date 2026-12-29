@@ -8,8 +8,7 @@ use roost_auth::Signed;
 use roost_caps::Granted;
 use roost_fleet_core::{HandOver, RESERVATION_TTL, Roster, VmRecord, unsuitable};
 use roost_node_core::Ledger;
-use roost_ops::host_problem;
-use roost_privd_proto::{CoreRequest, RefusalKind, VolumeOp};
+use roost_privd_proto::CoreRequest;
 use roost_service::{
     moving::{
         Cancellation, Destination, Move, Moves, Phase, Ready, Stage, current, lookup,
@@ -38,7 +37,7 @@ use crate::{
     limits::PartOf,
     operations::event,
     origin,
-    platform::ask,
+    platform::{ask, remove_volume},
     records::{
         AgentSetup, Definition, DiskRow, Inherited, Made, Ran, Tombstone, VmRow, addresses,
         holding_of, recorded_hash,
@@ -756,12 +755,7 @@ impl Destination for Handle {
             .map(|(id, _)| *id)
             .chain([volumes.nvram])
         {
-            let op = VolumeOp::Remove { id };
-            if let Err(error) = self.deps.host.call(op.into()).await
-                && error.kind != RefusalKind::Missing
-            {
-                return Err(host_problem(error));
-            }
+            remove_volume(&self.deps, id).await?;
         }
         if forget {
             ask(&self.deps, CoreRequest::Forget { vm }).await?;

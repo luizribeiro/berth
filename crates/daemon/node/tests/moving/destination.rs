@@ -379,7 +379,7 @@ async fn checking_placement_finds_independent_blockers_without_making_a_reservat
 
 #[tokio::test]
 async fn cancellation_can_finish_after_a_crash_without_touching_a_later_attempt() {
-    use roost_privd_proto::{HostRefusal, HostRequest, StorageRequest};
+    use roost_privd_proto::{HostRefusal, HostRequest, RefusalKind, VolumeOp};
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let site = boot(dir.path()).await;
     let (plan, row) = site.plan();
@@ -410,13 +410,12 @@ async fn cancellation_can_finish_after_a_crash_without_touching_a_later_attempt(
         Ok(cancelled)
     })
     .await;
+    // The disks go first, so the discard after the crash finds them missing.
+    assert!(!stage.volumes.disks.is_empty());
+    let id = stage.volumes.nvram;
+    let last = HostRequest::from(VolumeOp::Remove { id });
     site.host.refuse_next(
-        |op| {
-            matches!(
-                op,
-                HostRequest::Storage(StorageRequest::Volume(VolumeOp::Remove { .. }))
-            )
-        },
+        move |request| *request == last,
         HostRefusal::new(RefusalKind::Busy, "the writer is still stopping"),
     );
     assert!(
@@ -425,6 +424,10 @@ async fn cancellation_can_finish_after_a_crash_without_touching_a_later_attempt(
             .await
             .is_err()
     );
+    let requests = site.host.requests();
+    for &(id, _) in stage.volumes.disks.values() {
+        assert!(requests.contains(&HostRequest::from(VolumeOp::Remove { id })));
+    }
     assert_eq!(site.vms.incoming_in(&project).await.unwrap(), 1);
     drop(site);
 
