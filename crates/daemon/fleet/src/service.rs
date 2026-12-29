@@ -327,6 +327,7 @@ impl PlacementService for Handle {
         evidence: CallerEvidence,
         manager: Option<Manager>,
     ) -> Result<VmCreated, Problem> {
+        permit.require("vm.create")?;
         self.create_vm(permit, request, body, evidence, manager)
             .await
     }

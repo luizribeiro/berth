@@ -661,6 +661,24 @@ async fn whoever_is_not_told_why_a_create_failed_hears_how_to_find_out() {
     assert_eq!(told.detail, "the image does not fit");
 }
 
+/// The node that gets the VM sees what the caller signed and not the permit, so nobody after this one
+/// would notice.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_permit_to_create_a_vm_places_one() {
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
+    let (home, other) = (&world.nodes[0], &world.nodes[1]);
+    let create = vm("web", 1024);
+    let (body, evidence) = world.evidence(0, &create, vec![other.id()], None);
+    let target = Target::new_vm(create.project.clone(), home.id());
+    let permit = home.permit("placement.plan", &World::alice(), &target);
+    let placed = (home.fleet.placement)
+        .create(&permit.unwrap(), create, body, evidence, None)
+        .await;
+    let refused = placed.unwrap_err();
+    let why = "the permit is for placement.plan and not for vm.create";
+    assert_eq!(refused.detail, why);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn whoever_may_only_create_hears_why_that_failed() {
     let world = World::fleet(&["roost-1", "roost-2"]).await;
