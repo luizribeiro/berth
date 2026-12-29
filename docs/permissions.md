@@ -10,7 +10,7 @@ Each list is in the order of the checks. *Maybe* means only if the request touch
 - Users may always see and revoke their own keys.
 - Grants, devices and tokens have limits, and the destination of a move decides again by its own policy.
 - When the tables ask for `managed.override`: for a target that somebody else manages, and for a request that names a service as the manager without coming from it. Only the second can happen to an invite, a backup, `fleet.claim` and `fleet.join`, whose targets have no manager.
-- Lists and answers leave out what the caller may not see, as `vm.get` does with user data for whoever lacks `vm.credentials`.
+- What the caller may not see is left out of lists and answers, and not refused. For example, that is the user data in `vm.get` without `vm.credentials`, the host in `telemetry.list` without `node.read`, and an event in `event.watch` without the right to read its object.
 - Whoever may not read a node has to name it by its ID in a path about a backup and in `operation.get`.
 - `vm.move` is only for people, tokens and root outside a manifest, and `self.delete` only for a VM that is deleted at its end. `noderpc.lease` also takes the grant of the guest.
 - No change of the policy may remove the last administrator.
