@@ -32,7 +32,7 @@ use roost_hostfx::Paths;
 use roost_privd_proto::HostMode;
 use roost_service::{
     Backend, Deps, FleetService as _, Late, NodeConfig, NodeIdentity, StorageService, SystemClock,
-    testing::{TestFleet, TestPlacement, key, metadata},
+    testing::{AUTHORITY, TestFleet, TestPlacement, key, metadata},
 };
 use roost_store::Store;
 use roost_transport::{Incoming, MemoryTransport, PeerIdentity, ServerLimits, send, serve_stream};
@@ -60,6 +60,8 @@ const PHONE: u8 = 23;
 pub const CI: u8 = 24;
 const LOST: u8 = 25;
 const KAY: u8 = 26;
+/// The key in every invite.
+pub const ONCE: u8 = 52;
 pub const NOBODY: u8 = 99;
 
 /// Longer than anything in a test should take, also on a busy machine.
@@ -745,6 +747,19 @@ impl World {
         }
     }
 
+    /// Nobody used it yet. Whoever has the key [`ONCE`] may.
+    pub fn invite(&self, kind: InviteKind) -> Signed<InviteGrant> {
+        let once = key(ONCE).public();
+        let invite = InviteGrant {
+            fleet: self.fleet.roster().fleet_id(),
+            id: InviteGrant::id_of(&once),
+            kind,
+            key: once,
+            not_after: UnixMillis(u64::MAX),
+        };
+        Signed::sign(&invite, &key(AUTHORITY)).unwrap()
+    }
+
     /// A request that is well formed for the operation, about the VM and the project `lab`.
     pub fn call(&self, spec: &OpSpec, vm: &Vm) -> Request<Bytes> {
         let digest = "0".repeat(64);
@@ -849,18 +864,11 @@ impl World {
             "grant.put" => spec_of(json!({ "project": "lab" })),
             "relay.put" => spec_of(json!({ "url": "https://relay.example.net" })),
             "invite.create" => {
-                let once = key(52).public();
-                let invite = InviteGrant {
-                    fleet: self.fleet.roster().fleet_id(),
-                    id: InviteGrant::id_of(&once),
-                    kind: InviteKind::Device {
-                        user: self.fleet.unique(PolicyKind::User, "alice"),
-                        roles_ceiling: None,
-                    },
-                    key: once,
-                    not_after: UnixMillis(u64::MAX),
+                let device = InviteKind::Device {
+                    user: self.fleet.unique(PolicyKind::User, "alice"),
+                    roles_ceiling: None,
                 };
-                json!({ "invite": Signed::sign(&invite, &key(ALICE)).unwrap() })
+                json!({ "invite": self.invite(device) })
             }
             "fleet.claim" => json!({
                 "user": "alice",

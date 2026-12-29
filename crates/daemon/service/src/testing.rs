@@ -86,7 +86,7 @@ pub fn ready_image(node: NodeId, name: Name, facts: &ImageFacts, created_at: Uni
 }
 
 /// The key of the authority, which is on no node.
-const AUTHORITY: u8 = 200;
+pub const AUTHORITY: u8 = 200;
 
 pub struct TestFleet {
     me: NodeIdentity,
