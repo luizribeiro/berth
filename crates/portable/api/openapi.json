@@ -13035,8 +13035,8 @@
         "x-roost-runs-on": "any",
         "x-roost-target": "image",
         "x-roost-uses": [
-          "image.read",
           "storage.use",
+          "image.read",
           "image.use",
           "storage.modify"
         ]
@@ -13223,8 +13223,8 @@
         "x-roost-runs-on": "any",
         "x-roost-target": "image",
         "x-roost-uses": [
-          "image.read",
-          "storage.use"
+          "storage.use",
+          "image.read"
         ]
       }
     },
@@ -13284,7 +13284,6 @@
         "x-roost-runs-on": "any",
         "x-roost-target": "image",
         "x-roost-uses": [
-          "image.read",
           "image.read",
           "image.use",
           "storage.use"
@@ -15508,7 +15507,6 @@
         "x-roost-runs-on": "host",
         "x-roost-target": "vm",
         "x-roost-uses": [
-          "vm.read",
           "vm.power",
           "vm.credentials",
           "image.use",
@@ -15518,7 +15516,8 @@
           "network.expose",
           "node.target",
           "vm.nest",
-          "vm.delete"
+          "vm.delete",
+          "vm.read"
         ]
       },
       "put": {
@@ -15632,7 +15631,6 @@
         "x-roost-runs-on": "host",
         "x-roost-target": "vm",
         "x-roost-uses": [
-          "vm.read",
           "image.use",
           "volume.use",
           "storage.use",
@@ -15642,7 +15640,8 @@
           "vm.credentials",
           "vm.nest",
           "vm.delete",
-          "vm.power"
+          "vm.power",
+          "vm.read"
         ]
       }
     },
@@ -16306,8 +16305,8 @@
         "x-roost-runs-on": "host",
         "x-roost-target": "vm",
         "x-roost-uses": [
-          "vm.read",
-          "vm.create"
+          "vm.create",
+          "vm.read"
         ]
       }
     },
@@ -17346,8 +17345,8 @@
         "x-roost-runs-on": "any",
         "x-roost-target": "volume",
         "x-roost-uses": [
-          "volume.read",
-          "storage.use"
+          "storage.use",
+          "volume.read"
         ]
       }
     },

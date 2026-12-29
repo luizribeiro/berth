@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use http::{Request, StatusCode, header::IF_MATCH};
-use roost_api::{AuditRecord, OpSpec, ProblemCode, Verdict, Vm, VmCreated, ops};
+use roost_api::{AuditRecord, OpSpec, ProblemCode, Verdict, Vm, VmCreated, openapi, ops};
 use roost_auth::{
     AclSpec, BuiltinRole, DenyCode, PolicySpec, Principal, Privilege, RequestTarget, RoleSpec,
 };
@@ -773,6 +773,27 @@ async fn a_required_version_is_asked_for_after_the_permit() {
         let reached = Some(ProblemCode::NotImplemented);
         assert_eq!(code(&body), reached, "{op:?}: {body}");
     }
+}
+
+/// shows volume.put on any
+/// refuses volume.put on any
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_volume_needs_its_pool_and_then_a_look_as_the_document_says() {
+    let world = World::new().await;
+    let op = ops::VOLUME_PUT.spec;
+    let volume = json!({ "spec": { "size": 1 } });
+    let ask = || request("PUT", "/v1/volumes/data?project=lab", &volume);
+    give(&world, "volume.create", "/projects/lab");
+    let (needed, made) = all_missing(&world, op, ask).await;
+    let expected = [
+        "0 storage.use /storage/default",
+        "1 volume.read /volumes/data",
+    ];
+    assert_eq!(needed, expected);
+    assert!(made.status.is_success(), "{}", made.body);
+    let rights = needed.iter().filter_map(|needed| needed.split(' ').nth(1));
+    let listed = &openapi()["paths"][op.path]["put"]["x-roost-uses"];
+    assert_eq!(*listed, json!(rights.collect::<Vec<_>>()));
 }
 
 #[tokio::test(flavor = "multi_thread")]

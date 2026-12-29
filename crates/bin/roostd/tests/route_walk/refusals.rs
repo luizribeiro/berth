@@ -51,6 +51,8 @@ async fn only_a_person_or_a_token_moves_a_vm() {
     }
 }
 
+/// shows access.effective on any
+/// refuses access.effective on any
 #[tokio::test(flavor = "multi_thread")]
 async fn whoever_cannot_read_the_policy_asks_only_about_themselves() {
     let world = World::new().await;
@@ -62,9 +64,12 @@ async fn whoever_cannot_read_the_policy_asks_only_about_themselves() {
     let oscar = Caller::ForeignOperator;
     let own = world.ask(oscar, op, ask("")).await;
     assert_eq!(own.status, StatusCode::OK, "{}", own.body);
-    let answer = world.ask(oscar, op, ask("&user=alice")).await;
-    let why = "only somebody who may read the policy";
-    is_refused(&world, op, &answer, DenyCode::NoRole, why).await;
+    // Whoever names an account asks about the policy, even if the account is his own.
+    for named in ["&user=alice", "&user=oscar"] {
+        let answer = world.ask(oscar, op, ask(named)).await;
+        let why = "only somebody who may read the policy";
+        is_refused(&world, op, &answer, DenyCode::NoRole, why).await;
+    }
     let answer = world.ask(Caller::Admin, op, ask("&user=oscar")).await;
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
 }

@@ -18,7 +18,9 @@ ops! {
         (NoPath, EffectiveQuery, NoBody) -> EffectiveAccess
         {
             requires: Nothing,
-            uses: [Outside(AccessRead on "the policy, when the request is about somebody else")],
+            uses: [
+                Outside(AccessRead on "the policy, when the request names a user or a token, even if that is the caller"),
+            ],
         }
 }
 

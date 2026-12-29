@@ -139,13 +139,24 @@ impl OpSpec {
     /// Every privilege that a request can need besides [`Self::privilege`] and [`Self::reads`], without
     /// those that depend on what it gives to others.
     pub fn uses(&self) -> Vec<Privilege> {
-        let mut uses = Vec::new();
-        for privilege in self.rules.iter().flat_map(Rule::privileges) {
-            if !uses.contains(&privilege) {
-                uses.push(privilege);
-            }
-        }
-        uses
+        distinct(self.rules.iter().copied())
+    }
+
+    /// All that a request is asked for besides [`Self::privilege`], in the order of the checks: the
+    /// rules that the permit is about, then [`Self::reads`], and then what is [`Rule::Outside`] of the
+    /// permit.
+    pub fn checks(&self) -> impl Iterator<Item = Rule> + '_ {
+        let rules = self.rules.iter().copied();
+        rules
+            .clone()
+            .filter(|rule| !matches!(rule, Rule::Outside(_)))
+            .chain(self.reads().map(Rule::OnTarget))
+            .chain(rules.filter(|rule| matches!(rule, Rule::Outside(_))))
+    }
+
+    /// The privileges of [`Self::checks`], each at the first check that asks for it.
+    pub fn asks_for(&self) -> Vec<Privilege> {
+        distinct(self.checks())
     }
 
     /// By the rule that `authorize` applies. Lists are about no single object, so no manager.
@@ -176,6 +187,17 @@ impl OpSpec {
         self.alternate
             .and_then(|(kind, privilege)| (kind == target).then_some(privilege))
     }
+}
+
+/// What the rules name, without repetitions.
+fn distinct(rules: impl Iterator<Item = Rule>) -> Vec<Privilege> {
+    let mut distinct = Vec::new();
+    for privilege in rules.flat_map(|rule| rule.privileges()) {
+        if !distinct.contains(&privilege) {
+            distinct.push(privilege);
+        }
+    }
+    distinct
 }
 
 impl fmt::Debug for OpSpec {

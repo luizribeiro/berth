@@ -166,11 +166,11 @@ impl<'a> Checks<'a> {
         all_ruled(spec, facts)?;
         let mut uses = Vec::new();
         let mut demand = None;
-        for rule in spec.rules {
+        for rule in spec.checks() {
             match rule {
-                Rule::OnTarget(privilege) => uses.push((*privilege, target.clone())),
+                Rule::OnTarget(privilege) => uses.push((privilege, target.clone())),
                 Rule::Objects(all) => {
-                    for object in *all {
+                    for object in all {
                         let targets = targets_of(spec, object, target, facts)?;
                         for right in object.rights {
                             uses.extend(targets.iter().map(|target| (*right, target.clone())));
@@ -183,7 +183,7 @@ impl<'a> Checks<'a> {
                     uses.extend(of_part.map(|(used, target)| (used.privilege(), target.clone())));
                     // `authorize` refuses a demand that names more than it is asked about, so only a rule
                     // about everything can have one.
-                    if *part == Named::Everything {
+                    if part == Named::Everything {
                         let all = facts.demand().ok_or_else(|| unanswered(spec))?;
                         demand = Some(all.clone());
                     }
@@ -191,23 +191,12 @@ impl<'a> Checks<'a> {
                 Rule::Outside(..) => {}
             }
         }
-        Ok(Self::with_read(spec, target, uses, demand))
-    }
-
-    /// Nobody gets an answer with an object that they may not read.
-    fn with_read(
-        spec: &'static OpSpec,
-        target: &'a Target,
-        mut uses: Vec<(Privilege, Target)>,
-        demand: Option<Demand>,
-    ) -> Self {
-        uses.extend(spec.reads().map(|privilege| (privilege, target.clone())));
-        Self {
+        Ok(Self {
             spec,
             target,
             uses,
             demand,
-        }
+        })
     }
 
     pub fn spec(&self) -> &'static OpSpec {
@@ -265,7 +254,14 @@ pub fn could(
     context: &AuthContext<'_>,
     by: &Requester<'_>,
 ) -> Result<Result<(), Denied>, Problem> {
-    let checks = Checks::with_read(spec, target, Vec::new(), None);
+    // Nobody gets an answer with an object that they may not read.
+    let read = spec.reads().map(|privilege| (privilege, target.clone()));
+    let checks = Checks {
+        spec,
+        target,
+        uses: read.into_iter().collect(),
+        demand: None,
+    };
     let decision = checks.ask(context, by)?;
     Ok(decision.map(|_| ()))
 }
@@ -297,7 +293,7 @@ pub fn holds(
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
-    use roost_api::{BackupObject, ChangeObject, CreateVm, RenameObject, SnapshotObject};
+    use roost_api::{Asked, BackupObject, ChangeObject, CreateVm, RenameObject, SnapshotObject};
     use roost_auth::{DenyCode, NodeFacts, Nodes, Policy};
     use roost_spec::CompleteSpec;
     use roost_types::{FleetId, GiB, Labels, NodeId, Sha256, UnixMillis};
@@ -491,6 +487,36 @@ mod tests {
         let vm = vm();
         let checks = Checks::of(ops::VM_UNLOCK.spec, &vm, &()).unwrap();
         assert_eq!(uses(&checks), ["vm.read /projects/lab"]);
+    }
+
+    /// The API document has [`OpSpec::asks_for`], and whoever is refused hears of the first.
+    #[test]
+    fn a_right_is_listed_where_it_is_first_asked_for() {
+        const POWER: &[Rule] = &[Rule::OnTarget(Privilege::VmPower)];
+        const READ_TOO: &[Rule] = &[
+            Rule::OnTarget(Privilege::VmRead),
+            Rule::Outside(Asked::Right(Privilege::VmExec, "something else")),
+            Rule::OnTarget(Privilege::VmPower),
+        ];
+        let vm = vm();
+        let with = |rules| {
+            let spec = ruled(ops::VM_UNLOCK.spec, rules);
+            let checks = Checks::of(spec, &vm, &()).unwrap();
+            (uses(&checks), spec.asks_for())
+        };
+        let (asked, listed) = with(POWER);
+        assert_eq!(asked, ["vm.power /projects/lab", "vm.read /projects/lab"]);
+        assert_eq!(listed, [Privilege::VmPower, Privilege::VmRead]);
+
+        let (asked, listed) = with(READ_TOO);
+        let expected = [
+            "vm.read /projects/lab",
+            "vm.power /projects/lab",
+            "vm.read /projects/lab",
+        ];
+        assert_eq!(asked, expected);
+        let expected = [Privilege::VmRead, Privilege::VmPower, Privilege::VmExec];
+        assert_eq!(listed, expected);
     }
 
     #[test]

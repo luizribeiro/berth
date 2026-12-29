@@ -35,6 +35,23 @@ fn a_version_is_required_exactly_where_the_declaration_says_so() {
 }
 
 #[test]
+fn rights_are_in_the_order_of_the_checks() {
+    for (id, expected) in [
+        ("volume.put", &["storage.use", "volume.read"][..]),
+        ("vm.rename", &["vm.create", "vm.read"]),
+        // The storage service asks for the last two, once it has the permit.
+        (
+            "image.put",
+            &["storage.use", "image.read", "image.use", "storage.modify"],
+        ),
+    ] {
+        let op = roost_api::find(id).unwrap();
+        let listed = &documented(op)["x-roost-uses"];
+        assert_eq!(*listed, serde_json::json!(expected), "{id}");
+    }
+}
+
+#[test]
 fn exporting_image_bytes_requires_a_pin_and_permission_to_use_the_image() {
     let document = openapi();
     let export = &document["paths"]["/v1/images/{image}/content"]["get"];
