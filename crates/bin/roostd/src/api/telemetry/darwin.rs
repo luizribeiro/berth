@@ -17,7 +17,7 @@ use nix::{
 };
 use roost_api::{HostUsage, VmUsage};
 use roost_hostfx::{
-    Backend, HostError, Paths, StartRecord, Vz,
+    Backend, HostError, Paths, Runner, StartRecord, Vz,
     darwin::{owned_directory, owned_file},
 };
 use roost_privd_proto::{BundleProgram, ExitRecord, HostMode, MAX_LAUNCH, RenderedLaunch};
@@ -198,10 +198,10 @@ fn hvf_usage(paths: &Paths, vm: &VmId) -> Option<VmUsage> {
     owned_directory(&paths.generation(vm, start.generation)).ok()?;
     let file = owned_file(&paths.launch_file(vm, start.generation), false).ok()?;
     let launch = RenderedLaunch::from_bytes(&contents(file, MAX_LAUNCH)?).ok()?;
-    let measured = match launch.backend.parse() {
-        Ok(Backend::Qemu) => true,
+    let measured = match launch.backend.parse().ok().and_then(Backend::runner) {
+        Some((_, Runner::Hvf)) => true,
         // Virtualization.framework runs the guest outside the Swift helper process.
-        Ok(Backend::Vz | Backend::CloudHypervisor | Backend::Fake) | Err(_) => false,
+        Some((_, Runner::Vz)) | None => false,
     };
     if launch.vm != *vm
         || launch.generation != start.generation

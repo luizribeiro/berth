@@ -10,7 +10,7 @@ use roost_privd_proto::{ActiveState, ArchiveKind, BundleProgram, HostMode};
 use roost_types::{Blake3, MiB, VmId};
 
 use crate::{
-    Backend, HostError, Paths, RawUnit, UnitKind, UnitManager, current_launch,
+    Backend, HostError, Paths, RawUnit, Runner, UnitKind, UnitManager, current_launch,
     darwin::helper_alive, error::Context, files, keep_programs, runtime, runtimes::forget_programs,
 };
 
@@ -295,9 +295,9 @@ fn release_unloaded_programs(
     Ok(true)
 }
 
-pub(crate) fn runner(backend: &str, program: BundleProgram) -> Result<&'static str, HostError> {
+pub(crate) fn runner(backend: &str, program: BundleProgram) -> Result<Runner, HostError> {
     match backend.parse().ok().and_then(Backend::runner) {
-        Some((needed, name)) if needed == program => Ok(name),
+        Some((needed, runner)) if needed == program => Ok(runner),
         _ => Err(HostError::Invalid(format!(
             "cannot run backend {backend} with {program:?} on macOS"
         ))),
@@ -378,7 +378,7 @@ impl UnitManager for Launchd {
         if launch.vmm.program == BundleProgram::Qemu {
             vz.hvf()?;
         }
-        let (file, job) = self.plist(Some(job), &vz.vmm_proxy, None, mode)?;
+        let (file, job) = self.plist(Some(job), &vz.vmm_proxy, None, mode.key())?;
         self.bootstrap(&file, &job)
     }
 
@@ -501,8 +501,8 @@ mod tests {
 
     #[test]
     fn only_a_matching_pin_can_choose_a_runner() {
-        assert_eq!(runner("vz", BundleProgram::Vz).unwrap(), "vz");
-        assert_eq!(runner("qemu", BundleProgram::Qemu).unwrap(), "hvf");
+        assert_eq!(runner("vz", BundleProgram::Vz).unwrap(), Runner::Vz);
+        assert_eq!(runner("qemu", BundleProgram::Qemu).unwrap(), Runner::Hvf);
         assert!(runner("vz", BundleProgram::Qemu).is_err());
         assert!(runner("qemu", BundleProgram::Vz).is_err());
         assert!(runner("other", BundleProgram::Vz).is_err());

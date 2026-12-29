@@ -20,12 +20,20 @@ roost_types::keyed_enum!(
     }
 );
 
+roost_types::keyed_enum!(
+    /// What the VMM proxy does under launchd, by its first argument.
+    Runner {
+        Vz => "vz",
+        Hvf => "hvf",
+    }
+);
+
 impl Backend {
-    /// What launchd starts for a VM: the program and the name under which the VMM proxy knows it.
-    pub const fn runner(self) -> Option<(BundleProgram, &'static str)> {
+    /// What launchd starts for a VM.
+    pub const fn runner(self) -> Option<(BundleProgram, Runner)> {
         match self {
-            Self::Vz => Some((BundleProgram::Vz, "vz")),
-            Self::Qemu => Some((BundleProgram::Qemu, "hvf")),
+            Self::Vz => Some((BundleProgram::Vz, Runner::Vz)),
+            Self::Qemu => Some((BundleProgram::Qemu, Runner::Hvf)),
             Self::CloudHypervisor | Self::Fake => None,
         }
     }
@@ -37,11 +45,6 @@ impl Backend {
             Self::Vz => true,
             Self::Qemu | Self::CloudHypervisor | Self::Fake => false,
         }
-    }
-
-    pub fn of_runner(name: &str) -> Option<Self> {
-        let mut all = Self::ALL.iter().copied();
-        all.find(|backend| backend.runner().is_some_and(|(_, own)| own == name))
     }
 
     pub const fn supervisable(self) -> bool {
@@ -169,15 +172,6 @@ mod tests {
     fn qemu_system_mode_requires_linux() {
         let system = BackendSelection::new(HostMode::System, vec![Qemu]);
         assert_eq!(system.is_err(), cfg!(target_os = "macos"));
-    }
-
-    #[test]
-    fn the_proxy_can_tell_every_runner_apart() {
-        for &backend in Backend::ALL {
-            let name = backend.runner().map(|(_, name)| name);
-            assert_eq!(name.and_then(Backend::of_runner), name.map(|_| backend));
-        }
-        assert_eq!(Backend::of_runner("hvf-exec"), None);
     }
 
     #[test]

@@ -77,7 +77,7 @@ The compiler and the tests ask for these steps, in this order. Skip those that y
 Nothing asks for the rest.
 
 - **Column.** The node's test sees the accelerators that `Engine::probe` chooses by the backend and by whether the host has KVM, on the system that runs the test. Any other choice and an architecture that a backend begins to accept need a column without being asked.
-- **Mac.** Two matches on `Backend` compile only there, in `roost-vmm-proxy` and in the telemetry of `roostd`.
+- **Mac.** Two matches on `Runner`, which is in backends.rs, compile only there, in `roost-vmm-proxy` and in the telemetry of `roostd`. A backend that launchd does not start needs neither.
 - **Programs.** A new VMM belongs in the bundle in [nix](../nix), in the list of programs in [facts.rs](../crates/platform/hostfx/src/facts.rs) and in the check of launches in [check.rs](../crates/portable/privd-proto/src/check.rs). Until then the node blocks the backend or refuses its launches.
 - **Guide.** The tables in [the guide](guide/backends.md) are written by hand.
 - **Architecture.** The agent takes any unknown one for x86_64 in [report.rs](../crates/bin/agent/src/report.rs). `gather` in facts.rs refuses such a host, [`roost image`](../crates/bin/roost/src/image.rs) refuses its name, and [readback.rs](../crates/backends/qemu/src/readback.rs) needs its machine type.

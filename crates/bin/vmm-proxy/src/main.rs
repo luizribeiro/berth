@@ -5,7 +5,7 @@ mod probe;
 
 use anyhow::Context;
 #[cfg(target_os = "macos")]
-use roost_hostfx::Backend;
+use roost_hostfx::Runner;
 use roost_hostfx::{Paths, ProcessEnv};
 use roost_types::VmId;
 use tokio::{
@@ -29,9 +29,9 @@ fn main() -> anyhow::Result<()> {
     #[cfg(target_os = "macos")]
     let exec = args.next_if(|arg| arg == "hvf-exec").is_some();
     #[cfg(target_os = "macos")]
-    let backend = args.peek().and_then(|arg| Backend::of_runner(arg));
+    let runner = args.peek().and_then(|arg| arg.parse::<Runner>().ok());
     #[cfg(target_os = "macos")]
-    if backend.is_some() {
+    if runner.is_some() {
         args.next();
     }
     let vm: VmId = args
@@ -49,12 +49,9 @@ fn main() -> anyhow::Result<()> {
         .build()?;
     runtime.block_on(async {
         #[cfg(target_os = "macos")]
-        match backend {
-            Some(Backend::Vz) => return roost_vmm_proxy::vz::run(paths, vm).await,
-            Some(Backend::Qemu) => return roost_vmm_proxy::hvf::run(paths, vm).await,
-            Some(other @ (Backend::CloudHypervisor | Backend::Fake)) => {
-                anyhow::bail!("the proxy cannot run {other} under launchd")
-            }
+        match runner {
+            Some(Runner::Vz) => return roost_vmm_proxy::vz::run(paths, vm).await,
+            Some(Runner::Hvf) => return roost_vmm_proxy::hvf::run(paths, vm).await,
             None => {}
         }
         let (stop, stopped) = watch::channel(false);
