@@ -166,16 +166,7 @@ impl OpSpec {
     /// The right that a change takes besides its own because the answer has the whole object. To
     /// change something is not to see it.
     pub fn reads(&self) -> Option<Privilege> {
-        if self.method == Method::Get || !self.shows_object {
-            return None;
-        }
-        if let Some(look) = self.shown_by {
-            return look.privilege;
-        }
-        let mut looks = crate::OPS.iter().filter(|op| op.method == Method::Get);
-        looks
-            .find(|op| op.shows_object && op.target == self.target)?
-            .privilege
+        self.shown_by?.privilege
     }
 
     /// `None` when the operation is never about that kind.
