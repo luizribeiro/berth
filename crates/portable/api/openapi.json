@@ -14238,13 +14238,13 @@
         "x-roost-runs-on": "host",
         "x-roost-target": "backup",
         "x-roost-uses": [
-          "vm.configure",
-          "vm.credentials",
-          "vm.create",
           "storage.use",
           "network.use",
           "network.expose",
-          "vm.nest"
+          "vm.nest",
+          "vm.configure",
+          "vm.credentials",
+          "vm.create"
         ]
       }
     },
@@ -15501,15 +15501,15 @@
         "x-roost-uses": [
           "vm.read",
           "vm.power",
-          "vm.delete",
           "vm.credentials",
           "image.use",
           "volume.use",
           "storage.use",
           "network.use",
           "network.expose",
+          "node.target",
           "vm.nest",
-          "node.target"
+          "vm.delete"
         ]
       },
       "put": {
@@ -15624,16 +15624,16 @@
         "x-roost-target": "vm",
         "x-roost-uses": [
           "vm.read",
-          "vm.power",
-          "vm.delete",
-          "vm.credentials",
           "image.use",
           "volume.use",
           "storage.use",
           "network.use",
           "network.expose",
+          "node.target",
+          "vm.credentials",
           "vm.nest",
-          "node.target"
+          "vm.delete",
+          "vm.power"
         ]
       }
     },
@@ -15761,13 +15761,13 @@
         "x-roost-runs-on": "host",
         "x-roost-target": "vm",
         "x-roost-uses": [
-          "vm.configure",
-          "vm.credentials",
-          "vm.create",
           "storage.use",
           "network.use",
           "network.expose",
-          "vm.nest"
+          "vm.nest",
+          "vm.configure",
+          "vm.credentials",
+          "vm.create"
         ]
       }
     },
@@ -16065,10 +16065,10 @@
         "x-roost-runs-on": "host",
         "x-roost-target": "vm",
         "x-roost-uses": [
-          "vm.credentials",
           "vm.power",
           "vm.create",
           "node.target",
+          "vm.credentials",
           "storage.use",
           "network.use",
           "network.expose",

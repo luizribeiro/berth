@@ -42,7 +42,7 @@ POST /v1/vms/web/move?project=demo
 {"to":"attic","dryRun":true,"cancel":false}
 ```
 
-[The declaration of that endpoint](../crates/portable/api/src/resources/vm/moving.rs#L14-L25) is beside the types of a move. Here's part of it.
+[The declaration of that endpoint](../crates/portable/api/src/resources/vm/moving.rs#L14-L24) is beside the types of a move. Here's part of it.
 
 ```rust
 /// Move a stopped VM to another node
@@ -55,7 +55,7 @@ VM_MOVE: "vm.move" Post "/v1/vms/{vm}/move"
     }
 ```
 
-The comment is the summary in the catalogue and in the [OpenAPI reference](../crates/portable/api/src/openapi.rs#L66-L70). Below it are the operation ID, the HTTP method and URL pattern, and the types of the path, query, JSON body and response. Serde converts Rust fields like `dry_run` to JSON names like `dryRun`. `requires` is the permission that every move needs on the VM. `uses` lists the other checks in their order, and [`MoveObject`](../crates/portable/api/src/resources/vm/moving.rs#L36-L52) says what else a move touches and which permissions that takes.
+The comment is the summary in the catalogue and in the [OpenAPI reference](../crates/portable/api/src/openapi.rs#L66-L70). Below it are the operation ID, the HTTP method and URL pattern, and the types of the path, query, JSON body and response. Serde converts Rust fields like `dry_run` to JSON names like `dryRun`. `requires` is the permission that every move needs on the VM. `uses` lists the other checks in their order, and [`MoveObject`](../crates/portable/api/src/resources/vm/moving.rs#L35-L51) says what else a move touches and which permissions that takes.
 
 ### 3. Implement the behavior
 
@@ -71,12 +71,12 @@ routes.add(&ops::VM_MOVE, move_vm);
 
 `switch_backend` is an option that takes a permission of its own. `cancel` is a mode that needs fewer. A new one goes to the same places.
 
-1. Add the field to [`MoveVm`](../crates/portable/api/src/resources/vm/moving.rs#L58-L69). `#[serde(default)]` lets older clients omit it.
+1. Add the field to [`MoveVm`](../crates/portable/api/src/resources/vm/moving.rs#L57-L68). `#[serde(default)]` lets older clients omit it.
 2. Expose it in [the command](../crates/bin/roost/src/vm/mod.rs#L122-L140) and pass it on in [the command handler](../crates/bin/roost/src/vm/mod.rs#L337-L361). The CLI doesn't compile until it says what it sends.
-3. If it takes another permission, add a variant with that permission to [`MoveObject`](../crates/portable/api/src/resources/vm/moving.rs#L36-L52). `Every` puts it into `uses`. The daemon compiles again once [`facts`](../crates/bin/roostd/src/api/move_auth.rs#L49-L85) says what the variant stands for in a request, and what a mode like `cancel` leaves out. `just test roost-api` fails until you change [the reviewed facts](../crates/portable/api/tests/baseline) by hand. Skip this step for an option like `dry_run`, which changes no permission.
+3. If it takes another permission, add a variant with that permission to [`MoveObject`](../crates/portable/api/src/resources/vm/moving.rs#L35-L51). `Every` puts it into `uses`. The daemon compiles again once [`facts`](../crates/bin/roostd/src/api/move_auth.rs#L49-L85) says what the variant stands for in a request, and what a mode like `cancel` leaves out. `just test roost-api` fails until you change [the reviewed facts](../crates/portable/api/tests/baseline) by hand. Skip this step for an option like `dry_run`, which changes no permission.
 4. Refuse combinations that make no sense in [`validate`](../crates/bin/roostd/src/api/move_auth.rs#L109-L124), and implement the behavior in [`run`](../crates/bin/roostd/src/api/moving.rs#L238).
 5. Test the permissions [next to the rules](../crates/bin/roostd/src/api/move_auth.rs#L374-L426) and [at the destination](../crates/bin/roostd/tests/route_walk/moving.rs#L332-L355), and the behavior [with two daemons](../crates/tests/e2e/tests/moving.rs#L252-L302).
-6. If it is an outcome that a test can show by itself, [name it on the field](testing.md#naming-a-behavior), like [`#[doc(alias = "vm.move.cancel")]`](../crates/portable/api/src/resources/vm/moving.rs#L66-L68).
+6. If it is an outcome that a test can show by itself, [name it on the field](testing.md#naming-a-behavior), like [`#[doc(alias = "vm.move.cancel")]`](../crates/portable/api/src/resources/vm/moving.rs#L65-L67).
 7. Run `just schema`.
 
 ## What reaches the catalogue?

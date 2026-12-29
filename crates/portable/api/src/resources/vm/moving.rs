@@ -20,7 +20,6 @@ ops! {
                 OnTarget(VmPower),
                 Every(MoveObject),
             ],
-            listed_first: [VmCredentials],
             not_in_manifest: "An operation is not a state.",
         }
 

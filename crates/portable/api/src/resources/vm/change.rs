@@ -25,10 +25,6 @@ ops! {
                 On(ChangeObject::Deleted),
                 On(ChangeObject::Stopped),
             ],
-            listed_first: [
-                VmPower, VmDelete, VmCredentials, ImageUse, VolumeUse, StorageUse, NetworkUse,
-                NetworkExpose, VmNest,
-            ],
             shown_by: VM_GET,
             manifest: "vms",
         }
@@ -46,10 +42,6 @@ ops! {
                 On(ChangeObject::Opened),
                 On(ChangeObject::Deleted),
                 On(ChangeObject::Stopped),
-            ],
-            listed_first: [
-                VmPower, VmDelete, VmCredentials, ImageUse, VolumeUse, StorageUse, NetworkUse,
-                NetworkExpose, VmNest,
             ],
             shown_by: VM_GET,
             manifest: "vms",

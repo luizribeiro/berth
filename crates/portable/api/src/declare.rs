@@ -216,9 +216,6 @@ macro_rules! set {
     ($spec:ident, uses [$($rule:ident $about:tt),* $(,)?]) => {
         $spec.rules = const { &[$($crate::declare::rule!($rule $about)),*] };
     };
-    ($spec:ident, listed_first [$($privilege:ident),* $(,)?]) => {
-        $spec.listed_first = &[$(::roost_auth::Privilege::$privilege),*];
-    };
 }
 
 macro_rules! rule {
@@ -381,7 +378,6 @@ mod tests {
                     On(SpecUse::Image),
                     OnTarget(VmPower),
                 ],
-                listed_first: [VmPower],
             }
 
             /// Ask
@@ -416,13 +412,13 @@ mod tests {
             assert_eq!(
                 change.uses(),
                 [
-                    Privilege::VmPower,
                     Privilege::StorageUse,
                     Privilege::NetworkUse,
                     Privilege::NetworkExpose,
                     Privilege::VmNest,
                     Privilege::GrantBind,
                     Privilege::ImageUse,
+                    Privilege::VmPower,
                 ]
             );
         }

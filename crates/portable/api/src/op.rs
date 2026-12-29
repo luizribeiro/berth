@@ -79,8 +79,6 @@ pub struct OpSpec {
     pub privilege: Option<Privilege>,
     /// Checked in addition, in this order.
     pub rules: &'static [Rule],
-    /// Those that the reference lists before the others, whatever the order of the checks.
-    pub listed_first: &'static [Privilege],
     /// The privileges of a family that has no rules yet.
     pub listed: &'static [Privilege],
     pub target: TargetKind,
@@ -120,7 +118,6 @@ impl OpSpec {
             auth: AuthKind::Principal,
             privilege: None,
             rules: &[],
-            listed_first: &[],
             listed: &[],
             target: TargetKind::System,
             alternate: None,
@@ -148,7 +145,7 @@ impl OpSpec {
     pub fn uses(&self) -> Vec<Privilege> {
         let of_rules = self.rules.iter().flat_map(Rule::privileges);
         let mut uses = Vec::new();
-        for privilege in (self.listed_first.iter().chain(self.listed).copied()).chain(of_rules) {
+        for privilege in self.listed.iter().copied().chain(of_rules) {
             if !uses.contains(&privilege) {
                 uses.push(privilege);
             }

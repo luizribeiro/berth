@@ -62,7 +62,6 @@ ops! {
                 Spec(ByCopy), OnTarget(VmConfigure), OnTarget(VmCredentials),
                 On(CopyObject::Project),
             ],
-            listed_first: [VmConfigure, VmCredentials, VmCreate],
             success: 202,
             not_in_manifest: NOT_A_STATE,
         }
