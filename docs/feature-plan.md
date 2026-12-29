@@ -153,7 +153,7 @@ The code of the migration ends at `4f630a9f2`. "Before" is `ec403936c`, and "aft
 - **The list of operations is built at its first use.** A macro makes a module `ops` beside the types, so nobody keeps a list. The order of the declarations is free, because no two operations fit the same path.
 - **The type of an entry in a manifest says whether its object has a project or data.** `roostd` remembers for every kind whether data may go. The ledger of the converger knows only VMs and volumes, and the build refuses a third kind with data until the ledger knows it.
 - **A command with the name of an operation is for that operation** and needs no line about it. Others say what they are for. What a command asks for on the way is not written down, because it took links by hand and only repeated the code.
-- **The index has names and nothing else,** because the check for retired features compares nothing else. A map of which field an argument fills existed for a while. It took 201 links by hand for 562 arguments, and only the order of the index came from it.
+- **The index comes from the code.** CLI spellings and choices come from Clap, request inputs from schemas and coverage from test claims. A command links to its operations. Links never transfer credit for a test.
 - **`backup.open` was one name for two behaviors.** Looking into a directory is `backup.open.directory` now.
 - **Some expectations are written by hand on purpose.** Most tests of permissions read the declaration, so they follow a wrong one too. [op_table.rs](../crates/portable/api/tests/op_table.rs) says which right each operation takes, [order.rs](../crates/bin/roostd/tests/route_walk/order.rs) in which order, and [permits.rs](../crates/bin/roostd/tests/route_walk/permits.rs) that a service refuses the permit of another operation. Before the recorder went, 342 rules were broken one by one. A test other than the generated page failed for each that changes a decision.
 
@@ -166,11 +166,11 @@ Nothing that existed is lost. The inventories were compared in both directions.
 | Operations | 137 | 137, with the same methods, paths, types and statuses |
 | Commands of `roost` | 135 | 135, with the same help and completions to the byte |
 | Options for NixOS, manifest schema, stored forms | | The same to the byte |
-| Feature keys | 310 | 312, with `node.limits` and `backup.open.directory` |
+| Feature keys | 310 | 314, adding `node.limits`, `backup.open.directory`, `roostop.once` and `roostop.demo` |
 | Targets, and offers of backends | 7 and 162 | 7 and 162 |
-| Cases in the catalogue, and their claims | 340 and 973 | 343 and 977 |
+| Cases in the catalogue, and their claims | 340 and 973 | 350 and 994 |
 
-The API document differs in one member, `x-roost-uses`. Seven operations list eight more rights there, all of which the code asked for before as well: `access.effective`, `image.put`, `settings.show`, `vm.create`, `vm.patch`, `vm.put` and `vm.restore`. Each list has the order of the checks now.
+The OpenAPI document now marks `If-Match` as required on all three snapshot writes. The server checks for it after granting permission. The `x-roost-uses` inventory lists each additional right once, following the final permission check. Earlier checks can occur during routing or while resolving a request.
 
 ### Files by hand
 
@@ -226,7 +226,7 @@ The times are medians from one Linux machine with six build jobs, without increm
 | `just check` | `nix flake check` passes for `x86_64-linux`, with 18 checks and the packages, in 22 minutes |
 | Reviews of the whole difference for architecture and for authorization, by two independent reviewers, before `6b0cd9017` | No regression. Each of the 32 commits from there on was read by a reviewer too, but nobody looked at the whole again. |
 
-### What ran where
+### What ran where during the original migration
 
 The targets and cases are those of the catalogue. A skipped case counts as not run.
 
@@ -251,13 +251,13 @@ Six tests with guests ran on the Mac, some of them for several targets: a snapsh
 - Five NixOS tests for `tcg-x86_64` did not run (`anywhere`, `appliance-fleet`, `reach`, `stop-times` and `system-mode`), nor did 16 of the 25 cases for `any`, among them the tests of the appliance, of the guest packages and of the image worker.
 - On the Mac, 37 other cases with guests did not run, nor did 6 of `roost-vmm-proxy`, nor the tests of `roost-archive` and `roost-backup` that need launchd.
 - The check for retired features had only run by hand and not in CI when this was written.
-- `just features` doesn't notice that a test lost its claim. If a backend stops offering something, only its own tests fail.
+- The [generated reference](feature-index.md) shows even features with zero tests. CI flags a lost last claim per target and condition. A change in what a backend offers still depends on the backend tests.
 
 ### Follow-ups
 
 - **A field of a VM is the longest path that is left,** with about 20 files by hand.
 - **Services name their operation as text,** in about 90 calls such as `permit.require("vm.unlock")`. The declared operation has the same name.
-- **CI doesn't run all that a Mac can.** The tests of `roost-archive` and `roost-vmm-proxy`, `roost-node` with its wasmi image, and clippy for the workspace could join the `macos` job.
+- **macOS CI** runs the CLI, client, convergence, launchd, host backend, telemetry and proxy checks. Guest tests still require the Apple silicon lab.
 - **`--unlabel` does nothing** on `access token create`, `access device create` and `grant create`, as before the migration.
 - **`?release=true` checks the stored spec again** for images, volumes, pools, nodes, relays and the settings of nodes, as before. If a rule gets stricter, such an object can't be handed back until its spec is corrected.
 - **`vm.restore` answers 500 to an administrator** if the backup doesn't exist, as before. It should be 404.
