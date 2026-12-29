@@ -200,27 +200,16 @@ pub enum Named {
 
 impl Named {
     pub const fn includes(self, named: SpecUse) -> bool {
-        match (self, named) {
-            (Self::Everything, _) => true,
-            (
-                Self::ByCopy | Self::ByMove,
-                SpecUse::Image | SpecUse::AnyImage | SpecUse::Volume | SpecUse::Node,
-            ) => false,
-            (
-                Self::ByCopy | Self::ByMove,
-                SpecUse::Pool | SpecUse::Network | SpecUse::OpenNetwork | SpecUse::Nested,
-            ) => true,
-            (Self::ByChange, SpecUse::Nested) => false,
-            (
-                Self::ByChange,
-                SpecUse::Image
-                | SpecUse::AnyImage
-                | SpecUse::Volume
-                | SpecUse::Pool
-                | SpecUse::Network
-                | SpecUse::OpenNetwork
-                | SpecUse::Node,
-            ) => true,
+        match named {
+            SpecUse::Pool | SpecUse::Network | SpecUse::OpenNetwork => true,
+            SpecUse::Image | SpecUse::AnyImage | SpecUse::Volume | SpecUse::Node => match self {
+                Self::Everything | Self::ByChange => true,
+                Self::ByCopy | Self::ByMove => false,
+            },
+            SpecUse::Nested => match self {
+                Self::Everything | Self::ByCopy | Self::ByMove => true,
+                Self::ByChange => false,
+            },
         }
     }
 
