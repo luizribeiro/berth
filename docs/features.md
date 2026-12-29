@@ -6,6 +6,7 @@ Find your change below and follow its steps in order. The build and the tests as
 
 - [A new option of an operation](#a-new-option-of-an-operation)
 - [A new permission of an operation](#a-new-permission-of-an-operation)
+- [A new field of a VM, or a setting](#a-new-field-of-a-vm-or-a-setting)
 - [A new operation](#a-new-operation)
 - [A new collection](#a-new-collection)
 - [A new command](#a-new-command)
@@ -50,7 +51,7 @@ The comment is the summary in the reference. The types are those of the path, th
 1. Add the field to the type of the request, here [`MoveVm`](../crates/portable/api/src/resources/vm/moving.rs). Make it an `Option` with `skip_serializing_if = "Option::is_none"`, like `switch_backend`.
 2. The build stops wherever something makes such a request. Add an argument to [the command](../crates/bin/roost/src/vm/mod.rs) and pass it on there. Other commands and the tests can say `None`. A type with a `Default`, such as `PatchVm`, is made with `..Default::default()`, so the build says nothing: look for those places yourself.
 3. Refuse a wrong value in `validate!` beside the type, as [`RelaySpec`](../crates/portable/api/src/resources/relay.rs) does. `MoveVm` has `nothing to check`, because [its handler](../crates/bin/roostd/src/api/vm/moving/auth.rs) refuses options that don't fit together only once the caller may see the VM.
-4. Implement it. If it takes a right that the operation doesn't ask for yet, go on with [the next section](#a-new-permission-of-an-operation).
+4. Implement it. If the build stops in the handler with "pattern does not mention field", say there whether the option names an object: add its target, or write `field: _`. If it takes a right that the operation doesn't ask for yet, go on with [the next section](#a-new-permission-of-an-operation).
 
 Nothing asks for the rest.
 
@@ -94,6 +95,33 @@ Nothing asks for the rest.
 - **A test that somebody is refused**, for every rule but `Outside`. The tests that go over all operations take much of what they expect from the declaration, so they follow a wrong one. Show the order of the rights in [order.rs](../crates/bin/roostd/tests/route_walk/order.rs), and beside `facts` when an object counts.
 - **A rule that a handler has besides**, such as that only people, tokens and root can move a VM. The head of [what each operation asks for](permissions.md) names those, and it is written by hand in `HEAD` in [permissions.rs](../xtask/src/permissions.rs).
 - **A question of your own.** `call.has(..)` ignores who manages the object and leaves no audit record, and no check finds it. It is for a hint, or for what an answer leaves out, and never decides whether somebody may do something.
+
+## A new field of a VM, or a setting
+
+`cpu.nested` is a field that takes a capability and a right. One like it changes about 20 files, without the generated ones.
+
+1. Add it to its type in [vm.rs](../crates/portable/spec/src/vm.rs), as an `Option` with `skip_serializing_if`. "Pattern does not mention field" then stops the build wherever somebody has to decide about it: [what a VM gets without it](../crates/portable/spec/src/resolve.rs), [which capability it needs](../crates/portable/spec/src/needs.rs), [whether the backend hears of it](../crates/daemon/node/src/definition.rs) and [whether it waits for a restart](../crates/daemon/node/src/reconfigure.rs). A field of the spec itself, a disk, an interface or the placement also stops in `SpecTargets::of` in [the service](../crates/daemon/service/src/needs.rs), until you say whether it names an object. If there is nothing to do, write `field: _`, but never `..`.
+2. A default also needs a line in `each_field` in resolve.rs. The field then "is missing in a complete spec" of every stored VM, so a node can't read the VMs that it has. [ADR 55](adr/0055-what-may-grow.md) says when that is fine.
+3. If a backend has to know the field, add it to [`ResolvedVmSpec`](../crates/portable/spec/src/resolved.rs), and another value of it to `variations` in [props.rs](../crates/portable/lower/src/props.rs). A test says "makes the same VM whatever these fields say" until each backend that offers the capability uses it.
+4. If it takes a right, add a line to `SpecUse` in [rule.rs](../crates/portable/api/src/rule.rs) for new VMs, copies and moves, and one to `ChangeObject` in [vm/change.rs](../crates/portable/api/src/resources/vm/change.rs) for a VM that exists. The build and the tests lead from there to the rest.
+5. Add an argument to [vm/spec.rs](../crates/bin/roost/src/vm/spec.rs), pass it on in `patch` in [vm/set.rs](../crates/bin/roost/src/vm/set.rs) too, and show it in [`roost vm show`](../crates/bin/roost/src/vm/mod.rs).
+
+A setting asks for less.
+
+| Setting | Type | What the build and the tests ask for |
+| --- | --- | --- |
+| Default or limit for VMs | `VmDefaults` or `VmLimits` in [settings.rs](../crates/portable/types/src/settings.rs) | Its checks, and that `roost settings show` has it |
+| Of a node | `NodeSettings` in [node.rs](../crates/portable/api/src/resources/node.rs) | Its `Default` |
+| Of the fleet | `FleetSettings` in [policy.rs](../crates/portable/auth/src/policy.rs) | Its checks, and a sample in [vectors.rs](../crates/portable/auth/src/vectors.rs) |
+| In `node.toml` | `NodeConfig` in [config.rs](../crates/daemon/service/src/config.rs) | Nothing. Add it to `view` there, and to [the options for NixOS](../nix/module/settings.nix), which are written by hand for this file. |
+
+Nothing asks for the rest.
+
+- **The right** that a field in a group such as `cpu` takes. Even with both lines, a handler that never asks for it in a change passes. Write tests like [nesting.rs](../crates/bin/roostd/tests/route_walk/nesting.rs).
+- **The command.** `vm set` shares its options with `vm create`, so it accepts a new one and ignores it.
+- **What the guest sees**, in [`GuestAbi`](../crates/portable/spec/src/abi.rs). Nothing else notices when a VM starts on other hardware than before.
+- **Wrong values**, in [validate.rs](../crates/portable/spec/src/validate.rs) for a VM, and beside the type for a setting.
+- **Effect** of a setting. All tests pass while the daemon ignores it.
 
 ## A new operation
 
