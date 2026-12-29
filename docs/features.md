@@ -65,7 +65,7 @@ The comment is the summary in the catalogue and in the [OpenAPI reference](../cr
 routes.add(&ops::VM_MOVE, move_vm);
 ```
 
-[Rust checks the handler's types](../crates/bin/roostd/src/api/routes.rs#L25-L33). [A test checks that every operation has a handler](../crates/bin/roostd/src/api/routes.rs#L128-L132). The handler [validates the request and checks permissions](../crates/bin/roostd/src/api/vm/moving/auth.rs#L117-L133) even for clients that bypass Clap, and [the destination checks them again](../crates/bin/roostd/src/api/vm/moving/auth.rs#L259-L290). The [move implementation](../crates/bin/roostd/src/api/vm/moving.rs#L341-L344) returns blockers on a dry run before starting the transfer.
+[Rust checks the handler's types](../crates/bin/roostd/src/api/routes.rs#L25-L33). [A test checks that every operation has a handler](../crates/bin/roostd/src/api/routes.rs#L136-L143). The handler [validates the request and checks permissions](../crates/bin/roostd/src/api/vm/moving/auth.rs#L117-L133) even for clients that bypass Clap, and [the destination checks them again](../crates/bin/roostd/src/api/vm/moving/auth.rs#L259-L290). The [move implementation](../crates/bin/roostd/src/api/vm/moving.rs#L341-L344) returns blockers on a dry run before starting the transfer.
 
 ### 4. Add an option or a mode
 
@@ -97,7 +97,7 @@ Two [`VmSpec` fields](../crates/portable/spec/src/vm.rs#L17-L54), `ttl_seconds` 
 
 ## When adding a behavior
 
-1. Change the relevant Rust declarations and implementation, then run `just schema`. It writes every generated file, such as [the OpenAPI document, the JSON schemas and the Nix options](../xtask/src/schema.rs#L35-L56), [commands.json](../crates/bin/roost/commands.json) and [the index of inputs](feature-index.json).
+1. Change the relevant Rust declarations and implementation, then run `just schema`. It writes every generated file, such as [the OpenAPI document, the JSON schemas and the Nix options](../xtask/src/schema.rs#L62-L83), [commands.json](../crates/bin/roost/commands.json) and [the index of inputs](feature-index.json).
 2. Check that the user outcome has a key. Add a workflow entry if needed.
 3. [Link tests](testing.md#linking-a-test) to what they assert. Multiple tests can cover the same key and configuration. One [move recovery test](../crates/tests/e2e/tests/moving.rs#L250-L260) checks that cancellation works early (`shows`) and is rejected later (`refuses`).
 
