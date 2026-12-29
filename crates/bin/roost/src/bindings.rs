@@ -1,9 +1,10 @@
 //! Which operations each command is for.
 //!
-//! Every command module says so in `bindings`, beside the Clap definitions that it is about. A test
-//! writes that to `commands.json`, from which `just features` knows what a command is for. The tests
-//! with a fake node fail for a command that changes anything else, or that ends well without any of
-//! its operations.
+//! A command with the name of an operation is for that one, and has to say nothing. Every other
+//! command has a row in `bindings` of the module that declares it. A test writes them all to
+//! `commands.json`, from which `just features` knows what a command is for. The tests with a fake
+//! node fail for a command that changes anything else, or that ends well without any of its
+//! operations.
 
 use std::{collections::BTreeMap, fmt::Display};
 
@@ -11,50 +12,42 @@ use clap::{Arg, Command};
 use roost_api::{Collection, OPS, Op};
 use serde_json::json;
 
-use crate::object::Kind;
-
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Binding {
-    /// Below the parent command, with a dot between levels.
+    /// With a dot between levels.
     name: String,
     pub operations: Vec<&'static str>,
     reason: Option<&'static str>,
 }
 
 pub fn bind<P, Q, B, R>(name: &str, op: &Op<P, Q, B, R>) -> Binding {
-    Binding::default().named(name).and(op)
+    Binding {
+        name: name.into(),
+        operations: vec![op.spec.id],
+        reason: None,
+    }
 }
 
 /// A command that asks no node, and why it can do without.
 pub fn local(name: &str, reason: &'static str) -> Binding {
-    Binding::default().named(name).note(reason)
-}
-
-pub fn under(parent: &str, bindings: impl IntoIterator<Item = Binding>) -> Vec<Binding> {
-    let below = |binding: Binding| {
-        let name = format!("{parent}.{}", binding.name);
-        binding.named(&name)
-    };
-    bindings.into_iter().map(below).collect()
-}
-
-impl<R: Collection> Kind<R> {
-    pub fn bindings(&self) -> [Binding; 4] {
-        [
-            bind("list", &R::LIST),
-            bind("show", &R::GET),
-            bind("set", &R::PUT),
-            bind("delete", &R::DELETE),
-        ]
+    Binding {
+        name: name.into(),
+        operations: Vec::new(),
+        reason: Some(reason),
     }
+}
+
+/// The commands that every kind of object has.
+pub fn objects<R: Collection>(parent: &str) -> Vec<Binding> {
+    vec![
+        bind(&format!("{parent}.list"), &R::LIST),
+        bind(&format!("{parent}.show"), &R::GET),
+        bind(&format!("{parent}.set"), &R::PUT),
+        bind(&format!("{parent}.delete"), &R::DELETE),
+    ]
 }
 
 impl Binding {
-    pub fn named(mut self, name: &str) -> Self {
-        name.clone_into(&mut self.name);
-        self
-    }
-
     pub fn and<P, Q, B, R>(mut self, op: &Op<P, Q, B, R>) -> Self {
         self.operations.push(op.spec.id);
         self
@@ -116,19 +109,27 @@ pub fn inventory(root: &Command, bindings: &[Binding]) -> Result<String, String>
     }
     let mut entries = Vec::new();
     for (name, command) in &commands {
-        let binding = bound.get(name);
-        let binding = binding.ok_or(format!("{name}: say in `bindings` what it is for"))?;
+        let named = OPS.iter().map(|op| op.id).find(|id| id == name);
+        let (operations, reason) = match bound.get(name) {
+            Some(row) => (row.operations.clone(), row.reason),
+            None => (Vec::from_iter(named), None),
+        };
+        if operations.is_empty() && reason.is_none() {
+            return Err(format!(
+                "{name}: add a row for it to `bindings()` in the module that declares the command, \
+                 such as `bind(\"{name}\", &ops::VM_GET)`"
+            ));
+        }
         // The catalogue would take the command and the operation for one feature.
-        let is_other = !binding.operations.contains(&name.as_str());
-        if is_other && OPS.iter().any(|op| op.id == name) {
+        if named.is_some_and(|named| !operations.contains(&named)) {
             return Err(format!("{name}: it is not for the operation of its name"));
         }
         let aliases: Vec<_> = command.get_all_aliases().collect();
         entries.push(object(&[
             ("path", &json!(name)),
             ("aliases", &json!(aliases)),
-            ("operations", &json!(binding.operations)),
-            ("reason", &json!(binding.reason)),
+            ("operations", &json!(operations)),
+            ("reason", &json!(reason)),
             ("args", &json!(arguments(command))),
         ]));
     }
@@ -167,7 +168,7 @@ mod tests {
 
     #[test]
     fn a_command_has_to_say_what_it_is_for() {
-        assert_eq!(problem(&[]), "vm.try: say in `bindings` what it is for");
+        assert!(problem(&[]).starts_with("vm.try: add a row for it to `bindings()`"));
         assert_eq!(problem(&[bind("vm.try", &VM_GET)]), "");
         assert_eq!(problem(&[local("vm.try", "why")]), "");
     }
@@ -184,13 +185,13 @@ mod tests {
     #[test]
     fn a_command_with_the_name_of_an_operation_is_for_it() {
         let root = Command::new("roost").subcommand(Command::new("vm.start"));
-        let problem = |binding| inventory(&root, &[binding]).err().unwrap_or_default();
-        let other = bind("vm.start", &VM_GET);
-        assert_eq!(
-            problem(other),
-            "vm.start: it is not for the operation of its name"
-        );
-        assert_eq!(problem(bind("vm.start", &VM_GET).and(&VM_START)), "");
+        let problem = |rows: &[Binding]| inventory(&root, rows).err().unwrap_or_default();
+        assert_eq!(problem(&[]), "");
+        assert_eq!(problem(&[bind("vm.start", &VM_START)]), "");
+        let other = "vm.start: it is not for the operation of its name";
+        assert_eq!(problem(&[bind("vm.start", &VM_GET)]), other);
+        assert_eq!(problem(&[local("vm.start", "why")]), other);
+        assert_eq!(problem(&[bind("vm.start", &VM_GET).and(&VM_START)]), "");
     }
 
     #[test]
@@ -200,7 +201,6 @@ mod tests {
         let start = start.arg(clap::arg!(<to> "").value_parser(["on", "off"]));
         let vm = Command::new("vm").subcommand_required(true);
         let vm = vm.subcommands([start, Command::new("help"), Command::new("old").hide(true)]);
-        let bindings = [bind("start", &VM_START), local("help", "why")];
         let expected = r#"{
 "args": [],
 "commands": [
@@ -210,7 +210,7 @@ mod tests {
 }
 "#;
         let root = Command::new("roost").subcommand(vm);
-        let found = inventory(&root, &under("vm", bindings));
+        let found = inventory(&root, &[local("vm.help", "why")]);
         assert_eq!(found.as_deref(), Ok(expected));
     }
 }

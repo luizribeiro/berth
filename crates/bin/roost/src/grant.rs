@@ -132,11 +132,16 @@ struct Limits {
 }
 
 #[cfg(test)]
-pub fn bindings() -> [crate::bindings::Binding; 6] {
-    let [list, show, set, delete] = GRANTS.bindings();
-    let create = set.clone().named("create");
-    let (bind, unbind) = (set.clone().named("bind"), set.named("unbind"));
-    [create, list, show, bind, unbind, delete]
+pub fn bindings() -> Vec<crate::bindings::Binding> {
+    use roost_api::ops;
+
+    use crate::bindings::bind;
+    vec![
+        bind("grant.show", &ops::GRANT_GET),
+        bind("grant.create", &ops::GRANT_PUT),
+        bind("grant.bind", &ops::GRANT_PUT),
+        bind("grant.unbind", &ops::GRANT_PUT),
+    ]
 }
 
 impl Limits {

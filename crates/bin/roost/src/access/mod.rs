@@ -88,15 +88,14 @@ pub enum Objects<O: clap::Args> {
 
 #[cfg(test)]
 pub fn bindings() -> Vec<crate::bindings::Binding> {
-    use crate::bindings::{bind, under};
+    use crate::bindings::objects;
     [
-        under("project", PROJECTS.bindings()),
-        under("user", USERS.bindings()),
-        under("group", GROUPS.bindings()),
-        under("role", ROLES.bindings()),
-        under("acl", ACL.bindings()),
+        objects::<Project>("access.project"),
+        objects::<User>("access.user"),
+        objects::<Group>("access.group"),
+        objects::<Role>("access.role"),
+        objects::<AclEntry>("access.acl"),
         credential::bindings(),
-        vec![bind("effective", &ops::ACCESS_EFFECTIVE)],
     ]
     .concat()
 }

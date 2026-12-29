@@ -201,18 +201,16 @@ pub enum Command {
 }
 
 #[cfg(test)]
-pub fn bindings() -> [crate::bindings::Binding; 8] {
+pub fn bindings() -> Vec<crate::bindings::Binding> {
     use crate::bindings::bind;
-    let [list, show, set, delete] = NODES.bindings();
-    [
-        list,
-        show,
-        set,
-        delete.named("remove"),
-        bind("capabilities", &ops::NODE_LIST),
-        bind("settings", &ops::NODE_SETTINGS_PUT).and(&ops::NODE_SETTINGS_GET),
-        bind("update", &ops::NODE_SYSTEM).and(&ops::IMAGE_IMPORT),
-        bind("rollback", &ops::NODE_SYSTEM),
+    vec![
+        bind("node.show", &ops::NODE_GET),
+        bind("node.set", &ops::NODE_PUT),
+        bind("node.remove", &ops::NODE_DELETE),
+        bind("node.capabilities", &ops::NODE_LIST),
+        bind("node.settings", &ops::NODE_SETTINGS_PUT).and(&ops::NODE_SETTINGS_GET),
+        bind("node.update", &ops::NODE_SYSTEM).and(&ops::IMAGE_IMPORT),
+        bind("node.rollback", &ops::NODE_SYSTEM),
     ]
 }
 

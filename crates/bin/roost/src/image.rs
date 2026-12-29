@@ -90,17 +90,11 @@ pub struct About {
 }
 
 #[cfg(test)]
-pub fn bindings() -> [crate::bindings::Binding; 7] {
+pub fn bindings() -> Vec<crate::bindings::Binding> {
     use crate::bindings::bind;
-    let [list, show, set, delete] = IMAGES.bindings();
-    [
-        list,
-        show,
-        set.named("pull"),
-        delete,
-        bind("export", &ops::IMAGE_EXPORT),
-        bind("convert", &ops::IMAGE_CONVERT),
-        bind("import", &ops::IMAGE_IMPORT),
+    vec![
+        bind("image.show", &ops::IMAGE_GET),
+        bind("image.pull", &ops::IMAGE_PUT),
     ]
 }
 

@@ -117,14 +117,15 @@ pub enum DeviceCommand {
 
 #[cfg(test)]
 pub fn bindings() -> Vec<crate::bindings::Binding> {
-    use crate::bindings::{Binding, under};
-    let with_create = |[list, show, set, delete]: [Binding; 4]| {
-        let create = set.clone().named("create");
-        [list, show, create, set, delete]
-    };
-    let tokens = under("token", with_create(TOKENS.bindings()));
-    let devices = under("device", with_create(DEVICES.bindings()));
-    [tokens, devices].concat()
+    use roost_api::ops;
+
+    use crate::bindings::{bind, objects};
+    let create = vec![
+        bind("access.token.create", &ops::TOKEN_PUT),
+        bind("access.device.create", &ops::DEVICE_PUT),
+    ];
+    let tokens = objects::<Token>("access.token");
+    [create, tokens, objects::<Device>("access.device")].concat()
 }
 
 /// What is said about a key when it is approved.

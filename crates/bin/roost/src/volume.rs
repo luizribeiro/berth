@@ -56,8 +56,8 @@ pub struct Which {
 }
 
 #[cfg(test)]
-pub fn bindings() -> [crate::bindings::Binding; 4] {
-    VOLUMES.bindings()
+pub fn bindings() -> Vec<crate::bindings::Binding> {
+    crate::bindings::objects::<Volume>("volume")
 }
 
 impl Which {

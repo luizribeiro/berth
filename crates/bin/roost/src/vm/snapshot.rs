@@ -44,17 +44,6 @@ pub struct Named {
     no_wait: bool,
 }
 
-#[cfg(test)]
-pub fn bindings() -> [crate::bindings::Binding; 4] {
-    use crate::bindings::bind;
-    [
-        bind("list", &ops::VM_SNAPSHOT_LIST),
-        bind("create", &ops::VM_SNAPSHOT_CREATE),
-        bind("restore", &ops::VM_SNAPSHOT_RESTORE),
-        bind("delete", &ops::VM_SNAPSHOT_DELETE),
-    ]
-}
-
 async fn list(client: &Client, which: &Which) -> anyhow::Result<VmSnapshots> {
     let list = client
         .call(&ops::VM_SNAPSHOT_LIST, which.path(), which.query(), NoBody)

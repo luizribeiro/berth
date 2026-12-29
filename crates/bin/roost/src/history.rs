@@ -59,11 +59,9 @@ pub struct Which {
 }
 
 #[cfg(test)]
-pub fn bindings() -> [crate::bindings::Binding; 5] {
+pub fn bindings() -> Vec<crate::bindings::Binding> {
     use crate::bindings::bind;
-    [
-        bind("audit", &ops::AUDIT_LIST),
-        bind("events", &ops::EVENT_WATCH),
+    vec![
         bind("op.list", &ops::OPERATION_LIST),
         bind("op.show", &ops::OPERATION_GET),
         bind("op.wait", &ops::OPERATION_GET),

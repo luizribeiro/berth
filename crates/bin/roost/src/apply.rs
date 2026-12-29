@@ -52,30 +52,31 @@ struct Source {
 }
 
 #[cfg(test)]
-pub fn bindings() -> [crate::bindings::Binding; 2] {
+pub fn bindings() -> Vec<crate::bindings::Binding> {
     use roost_api::{OPS, ops};
 
     use crate::bindings::bind;
     // A node and a device outlive their entries, and a dry run does not ask to delete a VM.
     let unused = [
-        ops::NODE_DELETE.spec.id,
-        ops::DEVICE_DELETE.spec.id,
-        ops::VM_DELETE.spec.id,
+        ops::NODE_DELETE.spec,
+        ops::DEVICE_DELETE.spec,
+        ops::VM_DELETE.spec,
     ];
     let writes = OPS.iter().filter(|op| op.manifest_kind().is_some());
-    let writes = writes.map(|op| op.id).filter(|id| !unused.contains(id));
-    let mut writes: Vec<_> = writes.collect();
+    let writes = writes.filter(|op| unused.iter().all(|unused| unused.id != op.id));
+    let mut writes: Vec<_> = writes.map(|op| op.id).collect();
     // Which module declares an operation makes no difference to the command.
     writes.sort_unstable();
-    let mut diff = bind("apply.diff", &ops::KEY_REVOKE);
-    diff.operations.extend(writes);
-    let apply = (diff.clone().named("apply"))
+    let row = |name| {
+        let mut row = bind(name, &ops::KEY_REVOKE);
+        row.operations.extend(&writes);
+        row
+    };
+    let apply = row("apply")
         .and(&ops::ROSTER_APPEND)
-        .and(&ops::IMAGE_IMPORT)
-        .and(&ops::VM_CREATE)
-        .and(&ops::VM_RESTART)
-        .and(&ops::VM_DELETE);
-    [apply, diff]
+        .and(&ops::IMAGE_IMPORT);
+    let apply = apply.and(&ops::VM_CREATE).and(&ops::VM_RESTART);
+    vec![apply.and(&ops::VM_DELETE), row("apply.diff")]
 }
 
 impl Row for ObjectReport {

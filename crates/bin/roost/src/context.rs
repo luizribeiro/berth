@@ -22,13 +22,13 @@ pub enum Command {
 }
 
 #[cfg(test)]
-pub fn bindings() -> [crate::bindings::Binding; 3] {
+pub fn bindings() -> Vec<crate::bindings::Binding> {
     use crate::bindings::{bind, local};
-    [
-        local("list", "reads the contexts of this device"),
-        bind("use", &roost_api::ops::ROSTER_GET)
+    vec![
+        local("context.list", "reads the contexts of this device"),
+        local("context.show", "reads a context of this device"),
+        bind("context.use", &roost_api::ops::ROSTER_GET)
             .note("asks only if the saved context has no address that leads to the fleet"),
-        local("show", "reads a context of this device"),
     ]
 }
 

@@ -59,11 +59,12 @@ struct Signing {
 }
 
 #[cfg(test)]
-pub fn bindings() -> [crate::bindings::Binding; 2] {
-    use roost_api::ops::ROSTER_APPEND;
-
+pub fn bindings() -> Vec<crate::bindings::Binding> {
     use crate::bindings::bind;
-    [bind("add", &ROSTER_APPEND), bind("remove", &ROSTER_APPEND)]
+    vec![
+        bind("fleet.authority.add", &roost_api::ops::ROSTER_APPEND),
+        bind("fleet.authority.remove", &roost_api::ops::ROSTER_APPEND),
+    ]
 }
 
 pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {

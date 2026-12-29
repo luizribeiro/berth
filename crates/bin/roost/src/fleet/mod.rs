@@ -100,26 +100,22 @@ pub enum RelayCommand {
 
 #[cfg(test)]
 pub fn bindings() -> Vec<crate::bindings::Binding> {
-    use crate::bindings::{bind, under};
-    let relays = RELAYS.bindings();
-    let mut bindings = vec![
-        bind("init", &ops::FLEET_CLAIM),
-        bind("status", &ops::FLEET_GET),
-        bind("address", &ops::FLEET_GET),
-        bind("join", &ops::FLEET_JOIN),
-        bind("revoke", &ops::ROSTER_APPEND)
+    use crate::bindings::{bind, objects};
+    let rows = vec![
+        bind("fleet.init", &ops::FLEET_CLAIM),
+        bind("fleet.status", &ops::FLEET_GET),
+        bind("fleet.address", &ops::FLEET_GET),
+        bind("fleet.settings", &ops::FLEET_SETTINGS_PUT).and(&ops::FLEET_SETTINGS_GET),
+        bind("fleet.home.set", &ops::ROSTER_APPEND),
+        bind("fleet.revoke", &ops::ROSTER_APPEND)
             .and(&ops::KEY_REVOKE)
             .note(
                 "with the authority key it signs the removal and tells every node, and without it \
                  the home node decides about a key",
             ),
-        settings::fleet_binding(),
-        bind("home.set", &ops::ROSTER_APPEND),
     ];
-    bindings.extend(under("invite", invite::bindings()));
-    bindings.extend(under("relay", relays));
-    bindings.extend(under("authority", authority::bindings()));
-    bindings
+    let relays = objects::<Relay>("fleet.relay");
+    [rows, relays, invite::bindings(), authority::bindings()].concat()
 }
 
 const RELAYS: Kind<Relay> = Kind::new("relay");

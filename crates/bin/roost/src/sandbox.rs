@@ -42,10 +42,11 @@ pub struct Run {
 }
 
 #[cfg(test)]
-pub fn binding() -> crate::bindings::Binding {
-    use roost_api::ops;
-
-    crate::bindings::bind("run", &ops::VM_CREATE)
+pub fn bindings() -> Vec<crate::bindings::Binding> {
+    vec![crate::bindings::bind(
+        "sandbox.run",
+        &roost_api::ops::VM_CREATE,
+    )]
 }
 
 fn short_lived(spec: &mut VmSpec, delete_after: Option<Duration>) {

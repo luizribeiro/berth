@@ -27,8 +27,6 @@ use crate::{
 };
 
 pub use make::{Make, make};
-#[cfg(test)]
-pub use restore::binding as restore_binding;
 pub use restore::{Restore, restore};
 
 const KEYS: Kind<BackupKey> = Kind::new("backup key");
@@ -124,21 +122,18 @@ pub enum KeyCommand {
 
 #[cfg(test)]
 pub fn bindings() -> Vec<crate::bindings::Binding> {
-    use crate::bindings::{bind, local, under};
-    let [list_keys, show_key, set_key, delete_key] = KEYS.bindings();
-    let init = set_key.clone().named("init");
-    let new_key = local("new", "makes a key that no node hears of");
-    let keys = [list_keys, show_key, set_key, delete_key, new_key];
-    let mut bindings = vec![
-        init,
-        bind("sheet", &ops::ROSTER_GET),
-        local("helper", "prints a program that is part of this one"),
-        bind("list", &ops::BACKUP_LIST),
-        directory::binding(),
-        bind("delete", &ops::BACKUP_DELETE),
+    use crate::bindings::{bind, local, objects};
+    let rows = vec![
+        bind("backup.init", &ops::BACKUP_KEY_PUT),
+        local("backup.key.new", "makes a key that no node hears of"),
+        bind("backup.sheet", &ops::ROSTER_GET),
+        local("backup.helper", "prints a program that is part of this one"),
+        bind("backup.open", &ops::BACKUP_OPEN).note(
+            "with the id of a backup, a node opens it; with a directory, this machine reads the \
+             backups in it and asks no node",
+        ),
     ];
-    bindings.extend(under("key", keys));
-    bindings
+    [rows, objects::<BackupKey>("backup.key")].concat()
 }
 
 impl Row for BackupKey {

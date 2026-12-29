@@ -60,13 +60,13 @@ pub struct Options {
 }
 
 #[cfg(test)]
-pub fn bindings() -> [crate::bindings::Binding; 4] {
+pub fn bindings() -> Vec<crate::bindings::Binding> {
     use crate::bindings::bind;
-    [
-        bind("node", &ops::INVITE_CREATE),
-        bind("device", &ops::INVITE_CREATE),
-        bind("list", &ops::INVITE_LIST),
-        bind("revoke", &ops::INVITE_DELETE),
+    vec![
+        bind("fleet.invite.node", &ops::INVITE_CREATE),
+        bind("fleet.invite.device", &ops::INVITE_CREATE),
+        bind("fleet.invite.list", &ops::INVITE_LIST),
+        bind("fleet.invite.revoke", &ops::INVITE_DELETE),
     ]
 }
 

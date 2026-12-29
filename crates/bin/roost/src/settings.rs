@@ -160,11 +160,6 @@ pub struct OfFleet {
     write: Write,
 }
 
-#[cfg(test)]
-pub fn fleet_binding() -> crate::bindings::Binding {
-    crate::bindings::bind("settings", &ops::FLEET_SETTINGS_PUT).and(&ops::FLEET_SETTINGS_GET)
-}
-
 /// Settings that always exist, so they are only shown and changed.
 pub struct Settings<P, S> {
     /// Whose they are, before the name of it.

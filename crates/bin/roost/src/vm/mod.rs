@@ -214,38 +214,20 @@ pub enum Command {
 
 #[cfg(test)]
 pub fn bindings() -> Vec<crate::bindings::Binding> {
-    use crate::bindings::{bind, under};
-    let mut bindings = vec![
-        create::binding(),
-        bind("list", &ops::VM_LIST),
-        bind("show", &ops::VM_GET),
-        bind("compatibility", &ops::VM_PATCH)
+    use crate::bindings::bind;
+    vec![
+        bind("vm.show", &ops::VM_GET),
+        bind("vm.set", &ops::VM_PATCH),
+        bind("vm.switch-backend", &ops::VM_PATCH),
+        bind("vm.compatibility", &ops::VM_PATCH)
             .and(&ops::VM_MOVE)
             .note("only tries what a switch or a move would do"),
-        set::binding(),
-        bind("start", &ops::VM_START),
-        bind("stop", &ops::VM_STOP),
-        bind("restart", &ops::VM_RESTART),
-        bind("reset", &ops::VM_RESET),
-        bind("pause", &ops::VM_PAUSE),
-        bind("resume", &ops::VM_RESUME),
-        bind("delete", &ops::VM_DELETE),
-        bind("rename", &ops::VM_RENAME),
-        bind("switch-backend", &ops::VM_PATCH),
-        bind("move", &ops::VM_MOVE),
-        bind("clone", &ops::VM_CLONE),
-        bind("backup", &ops::VM_BACKUP),
-        backup::restore_binding(),
-        bind("unlock", &ops::VM_UNLOCK),
-        bind("console", &ops::VM_CONSOLE),
-        bind("log", &ops::VM_LOG),
-        bind("ssh", &ops::VM_CONNECT),
-        bind("exec", &ops::VM_EXEC),
-        bind("cp", &ops::VM_EXEC),
-        bind("connect", &ops::VM_CONNECT),
-    ];
-    bindings.extend(under("snapshot", snapshot::bindings()));
-    bindings
+        bind("vm.restore", &ops::BACKUP_RESTORE)
+            .and(&ops::VM_RESTORE)
+            .note("with `--as` a new VM gets the disks, and with `--over` the VM itself"),
+        bind("vm.ssh", &ops::VM_CONNECT),
+        bind("vm.cp", &ops::VM_EXEC),
+    ]
 }
 
 #[derive(Clone, Debug, clap::Args)]

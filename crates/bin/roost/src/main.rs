@@ -237,29 +237,36 @@ mod tests {
     use super::*;
 
     fn bindings() -> Vec<bindings::Binding> {
-        use bindings::{bind, local, under};
+        use bindings::{bind, local};
         use roost_api::ops;
+        let rows = vec![
+            bind("login", &ops::INVITE_ACCEPT).note(
+                "with `--at` it only reads the roster, because the fleet knows the key already",
+            ),
+            bind("logout", &ops::KEY_REVOKE).note(
+                "asks the fleet only with `--revoke`, and otherwise changes this device alone",
+            ),
+            bind("whoami", &ops::WHOAMI_GET),
+            bind("audit", &ops::AUDIT_LIST),
+            bind("events", &ops::EVENT_WATCH),
+            bind("version", &ops::VERSION_GET),
+            local("completions", "prints a program that is part of this one"),
+        ];
         [
-            under("vm", vm::bindings()),
-            under("sandbox", [sandbox::binding()]),
-            under("image", image::bindings()),
-            under("volume", volume::bindings()),
-            under("backup", backup::bindings()),
-            under("storage", storage::bindings()),
-            under("node", node::bindings()),
-            under("fleet", fleet::bindings()),
-            under("access", access::bindings()),
-            under("grant", grant::bindings()),
-            under("context", context::bindings()),
-            login::bindings().to_vec(),
-            history::bindings().to_vec(),
-            apply::bindings().to_vec(),
-            vec![
-                bind("settings.show", &ops::SETTINGS_SHOW),
-                bind("whoami", &ops::WHOAMI_GET),
-                bind("version", &ops::VERSION_GET),
-                local("completions", "prints a program that is part of this one"),
-            ],
+            rows,
+            vm::bindings(),
+            sandbox::bindings(),
+            image::bindings(),
+            volume::bindings(),
+            backup::bindings(),
+            storage::bindings(),
+            node::bindings(),
+            fleet::bindings(),
+            access::bindings(),
+            grant::bindings(),
+            context::bindings(),
+            history::bindings(),
+            apply::bindings(),
         ]
         .concat()
     }
