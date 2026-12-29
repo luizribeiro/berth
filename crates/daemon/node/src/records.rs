@@ -420,34 +420,7 @@ impl Definition {
 
 impl Record for VmRow {
     const KIND: &'static str = "vm";
-    // A new capability does not raise it: an earlier release keeps what it does not know.
     const SCHEMA: u16 = 10;
-
-    fn write_schema(&self) -> u16 {
-        if self.snapshots.is_empty()
-            && !self
-                .lock
-                .as_ref()
-                .is_some_and(|lock| matches!(lock.reason.as_str(), "pause" | "resume"))
-        {
-            9
-        } else {
-            Self::SCHEMA
-        }
-    }
-
-    fn upgrade(
-        from: u16,
-        row: serde_json::Value,
-    ) -> Result<serde_json::Value, roost_store::StoreError> {
-        if from != 9 {
-            return Err(roost_store::StoreError::Corrupt(format!(
-                "cannot upgrade {} schema {from}",
-                Self::KIND
-            )));
-        }
-        Ok(row)
-    }
 
     fn key(&self) -> String {
         self.id.to_string()
@@ -915,33 +888,6 @@ impl Record for OperationRow {
     const KIND: &'static str = "operation";
     // It goes up with the one of a VM whenever a definition has another form.
     const SCHEMA: u16 = 9;
-
-    fn write_schema(&self) -> u16 {
-        if !matches!(
-            self.op,
-            VmOp::SetPaused { .. }
-                | VmOp::SnapshotCreate { .. }
-                | VmOp::SnapshotRestore { .. }
-                | VmOp::SnapshotDelete { .. }
-        ) {
-            8
-        } else {
-            Self::SCHEMA
-        }
-    }
-
-    fn upgrade(
-        from: u16,
-        row: serde_json::Value,
-    ) -> Result<serde_json::Value, roost_store::StoreError> {
-        if from != 8 {
-            return Err(roost_store::StoreError::Corrupt(format!(
-                "cannot upgrade {} schema {from}",
-                Self::KIND
-            )));
-        }
-        Ok(row)
-    }
 
     fn key(&self) -> String {
         self.operation.id.to_string()

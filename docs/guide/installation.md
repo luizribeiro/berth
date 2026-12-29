@@ -23,9 +23,9 @@ These guides cover Roost 0.1.0-rc.2. Compare `roost --version` and `roostd --ver
 
 ### Before you upgrade
 
-Roost no longer has VM profiles. **VMs and data created with `--profile` or `placement.profile` may not load after you upgrade.** The same is true of any move still in progress. There is no automatic migration.
+**Plan for a fresh instance.** The node refuses to start if the database contains VM records outside schema 10 or operation records outside schema 9. Earlier builds routinely wrote schemas 9 and 8 respectively. Even a node with no VMs left can have old operations. There is no automatic migration.
 
-Finish every move first. Copy the data you need to a place outside Roost. Don't rely on a Roost backup of such a VM as your only copy. Then remove `--profile` from your scripts and `placement.profile` from your manifests.
+Finish any moves and copy the data you need outside Roost using the original build. VMs and backups created with a VM profile may not load. Remove `--profile` from your scripts and `placement.profile` from your manifests.
 
 ## Run as your own user
 

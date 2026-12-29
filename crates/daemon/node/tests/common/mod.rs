@@ -497,7 +497,7 @@ impl World {
         }
     }
 
-    fn deps(&self) -> Deps {
+    pub(crate) fn deps(&self) -> Deps {
         Deps {
             store: self.store.clone(),
             host: self.host.clone(),
@@ -1001,10 +1001,6 @@ struct RawVm(Value);
 impl Record for RawVm {
     const KIND: &'static str = "vm";
     const SCHEMA: u16 = 10;
-    fn upgrade(from: u16, row: Value) -> Result<Value, roost_store::StoreError> {
-        assert_eq!(from, 9);
-        Ok(row)
-    }
 
     fn key(&self) -> String {
         self.0["id"].as_str().unwrap().to_owned()
@@ -1018,10 +1014,6 @@ struct RawOperation(Value);
 impl Record for RawOperation {
     const KIND: &'static str = "operation";
     const SCHEMA: u16 = 9;
-    fn upgrade(from: u16, row: Value) -> Result<Value, roost_store::StoreError> {
-        assert_eq!(from, 8);
-        Ok(row)
-    }
 
     fn key(&self) -> String {
         self.0["operation"]["id"].as_str().unwrap().to_owned()

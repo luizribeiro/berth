@@ -5,7 +5,7 @@ use roost_api::{AuditRecord, EventAction, Kind, PeerKind, Problem, ProblemCode, 
 use roost_types::{NodeId, ObjectId, UnixMillis};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::{AuditClass, AuditPage, Expect, NewEvent, Record, Store, StoreError, Version};
 
@@ -21,12 +21,6 @@ impl Record for Pet {
 
     fn key(&self) -> String {
         self.name.clone()
-    }
-
-    fn upgrade(from: u16, mut record: Value) -> Result<Value, StoreError> {
-        assert_eq!(from, 1);
-        record["legs"] = json!(4);
-        Ok(record)
     }
 }
 
@@ -182,48 +176,54 @@ async fn only_one_process_opens_a_store_and_it_can_be_reopened() {
 }
 
 #[tokio::test]
-async fn old_records_are_upgraded_and_newer_ones_are_left_alone() {
+async fn unknown_schemas_block_reading_replacing_and_deleting_even_a_valid_body() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("roost.db");
-    drop(Store::open(&path).unwrap());
-    edit(
-        &path,
-        "INSERT INTO record VALUES
-            ('pet', 'new', 3, 2, '{\"name\":\"new\",\"wings\":2}'),
-            ('pet', 'old', 1, 1, '{\"name\":\"old\"}');",
-    );
     let store = Store::open(&path).unwrap();
-    let old = store.read(|tx| tx.get::<Pet>("old")).await.unwrap();
-    assert_eq!(old.unwrap().record, pet("old", 4));
-
-    let refusals = [
+    let version = store
+        .write(|tx| tx.put(&pet("ann", 4), Expect::Absent))
+        .await
+        .unwrap();
+    for schema in [1, 3] {
+        edit(&path, &format!("UPDATE record SET schema = {schema}"));
         store
-            .read(|tx| tx.get::<Pet>("new").map(|_| ()))
+            .write(move |tx| {
+                for refusal in [
+                    tx.get::<Pet>("ann").unwrap_err(),
+                    tx.list::<Pet>().unwrap_err(),
+                    tx.list_readable::<Pet>().unwrap_err(),
+                    tx.put(&pet("ann", 2), Expect::Any).unwrap_err(),
+                    tx.delete::<Pet>("ann", Expect::Version(version))
+                        .unwrap_err(),
+                ] {
+                    assert!(
+                        matches!(
+                            &refusal,
+                            StoreError::SchemaMismatch { what, found, known: 2 }
+                                if what == "pet ann" && *found == schema
+                        ),
+                        "{refusal}"
+                    );
+                }
+                Ok(())
+            })
             .await
-            .unwrap_err(),
-        store
-            .read(|tx| tx.list::<Pet>().map(|_| ()))
-            .await
-            .unwrap_err(),
-        store
-            .write(|tx| tx.put(&pet("new", 4), Expect::Any).map(|_| ()))
-            .await
-            .unwrap_err(),
-        store
-            .write(|tx| tx.delete::<Pet>("new", Expect::Any))
-            .await
-            .unwrap_err(),
-    ];
-    for refusal in refusals {
-        assert!(matches!(refusal, StoreError::NewerSchema { .. }));
-        assert!(Problem::from(refusal).detail.starts_with("newer_schema"));
+            .unwrap();
     }
+    edit(&path, "UPDATE record SET schema = 2");
+    let kept = store
+        .read(|tx| tx.get::<Pet>("ann"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(kept.version, version);
+    assert_eq!(kept.record, pet("ann", 4));
     drop(store);
 
     edit(&path, "PRAGMA user_version = 2;");
     assert!(matches!(
         Store::open(&path),
-        Err(StoreError::NewerSchema { found: 2, .. })
+        Err(StoreError::SchemaMismatch { found: 2, .. })
     ));
 }
 
@@ -507,54 +507,4 @@ async fn an_unreadable_record_hides_no_other() {
     assert_eq!(pets[0].record, pet("rex", 4));
     assert!(damaged[0].to_string().contains("pet ann"), "{damaged:?}");
     store.read(|tx| tx.list::<Pet>()).await.unwrap_err();
-
-    edit(&path, "UPDATE record SET schema = 3 WHERE key = 'ann'");
-    let newer = store.read(|tx| tx.list_readable::<Pet>()).await;
-    assert!(matches!(newer, Err(StoreError::NewerSchema { .. })));
-}
-
-#[tokio::test]
-async fn an_optional_feature_interlocks_only_the_rows_that_need_it() {
-    #[derive(Serialize, Deserialize)]
-    struct VersionedPet(Pet);
-    impl Record for VersionedPet {
-        const KIND: &'static str = "pet";
-        const SCHEMA: u16 = 3;
-        fn key(&self) -> String {
-            self.0.key()
-        }
-        fn write_schema(&self) -> u16 {
-            if self.0.legs == 4 {
-                Pet::SCHEMA
-            } else {
-                Self::SCHEMA
-            }
-        }
-        fn upgrade(from: u16, record: Value) -> Result<Value, StoreError> {
-            assert_eq!(from, Pet::SCHEMA);
-            Ok(record)
-        }
-    }
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(&directory.path().join("db")).unwrap();
-    store
-        .write(|tx| {
-            tx.put(&VersionedPet(pet("old", 4)), Expect::Absent)?;
-            tx.put(&VersionedPet(pet("new", 2)), Expect::Absent)?;
-            assert!(tx.get::<Pet>("old")?.is_some());
-            assert_eq!(tx.list::<VersionedPet>()?.len(), 2);
-            assert!(matches!(
-                tx.get::<Pet>("new"),
-                Err(StoreError::NewerSchema { .. })
-            ));
-            assert!(matches!(
-                tx.put(&pet("new", 4), Expect::Any),
-                Err(StoreError::NewerSchema { .. })
-            ));
-            tx.put(&VersionedPet(pet("new", 4)), Expect::Any)?;
-            assert_eq!(tx.list::<Pet>()?.len(), 2);
-            Ok(())
-        })
-        .await
-        .unwrap();
 }

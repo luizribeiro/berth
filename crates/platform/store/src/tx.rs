@@ -35,10 +35,10 @@ impl Stored {
     }
 
     fn check_schema<R: Record>(&self) -> Result<(), StoreError> {
-        if self.schema <= R::SCHEMA {
+        if self.schema == R::SCHEMA {
             return Ok(());
         }
-        Err(StoreError::NewerSchema {
+        Err(StoreError::SchemaMismatch {
             what: format!("{} {}", R::KIND, self.key),
             found: self.schema.into(),
             known: R::SCHEMA.into(),
@@ -47,30 +47,13 @@ impl Stored {
 
     fn decode<R: Record>(self) -> Result<Versioned<R>, StoreError> {
         self.check_schema::<R>()?;
-        let record = if self.schema == R::SCHEMA {
-            decode(&self.body)
-        } else {
-            read_row(self.schema, decode(&self.body)?)
-        };
+        let record = serde_json::from_str(&self.body)
+            .map_err(|error| StoreError::Corrupt(format!("{} {}: {error}", R::KIND, self.key)))?;
         Ok(Versioned {
             version: Version(self.version),
-            record: record.map_err(|error| match error {
-                StoreError::Corrupt(why) => {
-                    StoreError::Corrupt(format!("{} {}: {why}", R::KIND, self.key))
-                }
-                other => other,
-            })?,
+            record,
         })
     }
-}
-
-/// Reads a row that may be of an earlier schema.
-pub fn read_row<R: Record>(schema: u16, row: serde_json::Value) -> Result<R, StoreError> {
-    let row = match schema == R::SCHEMA {
-        true => row,
-        false => R::upgrade(schema, row)?,
-    };
-    serde_json::from_value(row).map_err(|error| corrupt(&error))
 }
 
 impl<'a> Tx<'a> {
@@ -173,7 +156,7 @@ impl<'a> Tx<'a> {
             .execute(params![
                 R::KIND,
                 key,
-                record.write_schema(),
+                R::SCHEMA,
                 to_int(version)?,
                 encode(record)?
             ])?;

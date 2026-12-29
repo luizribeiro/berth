@@ -108,17 +108,8 @@ macro_rules! check_rows {
             $(.with(
                 <$row as ::roost_store::Record>::KIND,
                 Some(<$row as ::roost_store::Record>::SCHEMA),
-                |sample| {
-                    let schema = sample.schema.unwrap_or_default();
-                    let row = ::roost_store::read_row::<$row>(schema, sample.value.clone());
-                    ::serde_json::to_value(row.map_err(|error| error.to_string())?)
-                        .map_err(|error| error.to_string())
-                },
-            ).row_schema(<$row as ::roost_store::Record>::KIND, |sample| {
-                let schema = sample.schema.unwrap_or_default();
-                let row = ::roost_store::read_row::<$row>(schema, sample.value.clone()).ok()?;
-                Some(<$row as ::roost_store::Record>::write_schema(&row))
-            }))+
+                $crate::again::<$row>,
+            ))+
             .check()
     };
 }
@@ -249,7 +240,6 @@ type Again = fn(&Sample) -> Result<Value, String>;
 pub struct Files {
     forms: Forms,
     kinds: BTreeMap<String, (Option<u16>, Again)>,
-    schemas: BTreeMap<&'static str, fn(&Sample) -> Option<u16>>,
 }
 
 impl Files {
@@ -257,14 +247,7 @@ impl Files {
         Self {
             forms,
             kinds: BTreeMap::new(),
-            schemas: BTreeMap::new(),
         }
-    }
-
-    #[must_use]
-    pub fn row_schema(mut self, kind: &'static str, select: fn(&Sample) -> Option<u16>) -> Self {
-        self.schemas.insert(kind, select);
-        self
     }
 
     #[must_use]
@@ -310,12 +293,7 @@ impl Files {
 
     fn kind(&self, sample: &Sample) -> (Option<u16>, Again) {
         let kind = self.kinds.get(sample.kind());
-        let &(schema, again) = kind.unwrap_or_else(|| panic!("nobody reads a `{}`", sample.kind()));
-        let selected = self
-            .schemas
-            .get(sample.kind())
-            .and_then(|pick| pick(sample));
-        (selected.or(schema), again)
+        *kind.unwrap_or_else(|| panic!("nobody reads a {}", sample.kind()))
     }
 
     /// The sample as this version writes it.

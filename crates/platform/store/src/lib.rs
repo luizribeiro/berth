@@ -17,7 +17,7 @@ use tokio::sync::broadcast;
 
 pub use audit::{AuditClass, AuditPage};
 pub use error::StoreError;
-pub use tx::{Tx, read_row};
+pub use tx::Tx;
 
 use database::Database;
 use worker::Worker;
@@ -31,20 +31,6 @@ pub trait Record: Serialize + DeserializeOwned + Send + 'static {
     const SCHEMA: u16;
 
     fn key(&self) -> String;
-
-    /// Optional features can keep unaffected rows readable by an earlier release.
-    /// The selected schema must describe the serialized body on both releases.
-    fn write_schema(&self) -> u16 {
-        Self::SCHEMA
-    }
-
-    /// Turns a record of the older schema `from` into the current one.
-    fn upgrade(from: u16, _record: serde_json::Value) -> Result<serde_json::Value, StoreError> {
-        Err(StoreError::Corrupt(format!(
-            "a {} of schema {from} cannot be upgraded",
-            Self::KIND
-        )))
-    }
 }
 
 /// Rises with every write of any record, also after a delete. The API uses it as the ETag.

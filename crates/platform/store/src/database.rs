@@ -124,7 +124,7 @@ fn create_tables(connection: &Connection) -> Result<(), StoreError> {
         SCHEMA => return Ok(()),
         0 => {}
         _ => {
-            return Err(StoreError::NewerSchema {
+            return Err(StoreError::SchemaMismatch {
                 what: "the database".into(),
                 found,
                 known: SCHEMA,

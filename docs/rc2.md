@@ -168,10 +168,10 @@ evidence. Do not use a successful stopped move as proof of live migration.
 
 ### Upgrading from an earlier build
 
-VMs and data created with a VM profile, and moves in progress, may not load in this
-build. Finish moves and keep independent copies of the data before upgrading. Remove
-`--profile` from scripts and `placement.profile` from manifests. See
-[before you upgrade](guide/installation.md#before-you-upgrade).
+Older VM or operation records can prevent the node from starting. Finish moves
+and keep independent copies of your data before upgrading. See the
+[upgrade instructions](guide/installation.md#before-you-upgrade) for the
+required schemas and changes to VM profiles.
 
 ### First VM on Apple Silicon
 

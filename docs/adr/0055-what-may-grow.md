@@ -19,7 +19,7 @@ The table describes how to extend a format when retaining compatibility.
 
 | What | Its version | What may come later |
 | ---- | ----------- | ------------------- |
-| Rows of the database | `Record::SCHEMA` of the kind | Pre-1.0 releases do not promise database format compatibility. A breaking row change needs a higher schema number. |
+| Rows of the database | `Record::SCHEMA` of the kind | Each kind has one schema. Raise it for a breaking change. Reads, writes and deletes refuse any other schema. |
 | Changes of the roster | none | An operation at the end of `RosterOp`. An older node sees that the signature holds, keeps what it has, and says that it is outdated. No new domain: the signature would look wrong instead of new. |
 | Everything else that is signed | the domain, such as `roost/key-binding/v3` | Nothing. The bytes are in the order of the fields, so another field is another type with the next number. The type before stays, as long as something can still have been signed with it. |
 | JSON in what is signed: the policy, what a node offers | none | A field or a value. In the policy an older node takes everything away that depends on it. What a guest asks for is refused if it is not understood whole. |

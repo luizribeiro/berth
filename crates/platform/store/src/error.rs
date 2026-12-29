@@ -10,9 +10,8 @@ pub enum StoreError {
     Stale,
     #[error("the stored record is not valid: {0}")]
     Corrupt(String),
-    /// Guessing at what a newer roostd meant could lose data, so nothing is read or replaced.
-    #[error("newer_schema: {what} has schema {found}, and this roostd knows {known}")]
-    NewerSchema {
+    #[error("{what} has schema {found}, but this roostd requires schema {known}")]
+    SchemaMismatch {
         what: String,
         found: u32,
         known: u32,
@@ -45,7 +44,7 @@ impl From<StoreError> for Problem {
             StoreError::Stale => ProblemCode::PreconditionFailed,
             StoreError::InUse | StoreError::Closed => ProblemCode::Unavailable,
             StoreError::Corrupt(_)
-            | StoreError::NewerSchema { .. }
+            | StoreError::SchemaMismatch { .. }
             | StoreError::Io(_)
             | StoreError::Sqlite(_) => ProblemCode::Internal,
         };

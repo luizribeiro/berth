@@ -55,6 +55,8 @@ pub async fn new(
 ) -> Result<NodeServices, Problem> {
     let platform = Platform::detect(&deps, image_isolation).await?;
     let vms = (deps.store).read(|tx| {
+        // Finishing any operation needs the journal, even on a node with no VMs left.
+        tx.list_readable::<records::OperationRow>()?;
         let (vms, _) = tx.list_readable::<VmRow>()?;
         let held = vms
             .iter()

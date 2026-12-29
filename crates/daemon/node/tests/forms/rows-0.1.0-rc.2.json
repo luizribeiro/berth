@@ -1,7 +1,7 @@
 [
   {
     "title": "vm 1",
-    "schema": 9,
+    "schema": 10,
     "value": {
       "agentUser": "debian",
       "askedBy": "{\"localAdmin\":{\"node\":\"n_wlipnjqegnq4hr5l3i4au6orky\",\"uid\":0,\"manifest\":null}}",
@@ -348,7 +348,7 @@
   },
   {
     "title": "vm 2",
-    "schema": 9,
+    "schema": 10,
     "value": {
       "agentUser": null,
       "askedBy": "{\"localAdmin\":{\"node\":\"n_squiyitaxpgvlmqusnt5j353w4\",\"uid\":0,\"manifest\":null}}",
@@ -610,7 +610,7 @@
   },
   {
     "title": "vm 3",
-    "schema": 9,
+    "schema": 10,
     "value": {
       "agentUser": null,
       "askedBy": "{\"user\":{\"user\":\"oscar\",\"via\":{\"device\":\"d_hx6yelds3q3rn4sda6loufneii\"}}}",
@@ -821,7 +821,7 @@
   },
   {
     "title": "vm 4",
-    "schema": 9,
+    "schema": 10,
     "value": {
       "agentUser": null,
       "askedBy": "{\"localAdmin\":{\"node\":\"n_dojwu3kedooxb2o6i5545adk4y\",\"uid\":0,\"manifest\":null}}",
@@ -1439,7 +1439,7 @@
   },
   {
     "title": "vm 6",
-    "schema": 9,
+    "schema": 10,
     "value": {
       "agentUser": null,
       "askedBy": "{\"localAdmin\":{\"node\":\"n_tj67n3tx3ahj5rpwaf2yuklek4\",\"uid\":0,\"manifest\":null}}",
@@ -1761,7 +1761,7 @@
   },
   {
     "title": "vm 7",
-    "schema": 9,
+    "schema": 10,
     "value": {
       "agentUser": null,
       "askedBy": "{\"workload\":{\"vm\":\"01a2b0b7-bfe2-7013-9330-a68ebdc6e2fe\",\"incarnation\":\"01a2b0b7-c1a8-7000-8000-000000010000\",\"node\":\"n_xik6ywirz2eao7iirffozpqp5q\",\"project\":{\"name\":\"lab\",\"id\":\"o_33awh5tzsys4hzuhs6t6opilba\"},\"chain\":{\"root\":{\"localAdmin\":{\"node\":\"n_xik6ywirz2eao7iirffozpqp5q\",\"uid\":0}},\"links\":[{\"vm\":\"01a2b0b7-bfe2-7013-9330-a68ebdc6e2fe\",\"node\":\"n_xik6ywirz2eao7iirffozpqp5q\",\"grant\":null,\"privileges\":[]}]}}}",
@@ -1961,7 +1961,7 @@
   },
   {
     "title": "vm 8",
-    "schema": 9,
+    "schema": 10,
     "value": {
       "agentUser": null,
       "askedBy": "{\"localAdmin\":{\"node\":\"n_tadb5o6stubz5rc3np7o3dvxji\",\"uid\":4000000,\"manifest\":\"nix\"}}",
@@ -2254,7 +2254,7 @@
   },
   {
     "title": "vm 9",
-    "schema": 9,
+    "schema": 10,
     "value": {
       "agentUser": null,
       "askedBy": "{\"localAdmin\":{\"node\":\"n_pfkdfmilr5lao7q6gaqkbxkj44\",\"uid\":0,\"manifest\":null}}",
@@ -2512,7 +2512,7 @@
   },
   {
     "title": "operation 1",
-    "schema": 8,
+    "schema": 9,
     "value": {
       "before": null,
       "chain": {
@@ -2595,7 +2595,7 @@
   },
   {
     "title": "operation 2",
-    "schema": 8,
+    "schema": 9,
     "value": {
       "before": null,
       "chain": {
@@ -2652,7 +2652,7 @@
   },
   {
     "title": "operation 3",
-    "schema": 8,
+    "schema": 9,
     "value": {
       "before": null,
       "chain": {
@@ -2727,7 +2727,7 @@
   },
   {
     "title": "operation 4",
-    "schema": 8,
+    "schema": 9,
     "value": {
       "before": null,
       "chain": {
@@ -2790,7 +2790,7 @@
   },
   {
     "title": "operation 5",
-    "schema": 8,
+    "schema": 9,
     "value": {
       "before": null,
       "chain": {
@@ -2903,7 +2903,7 @@
   },
   {
     "title": "operation 6",
-    "schema": 8,
+    "schema": 9,
     "value": {
       "before": null,
       "chain": {
@@ -2965,7 +2965,7 @@
   },
   {
     "title": "operation 7",
-    "schema": 8,
+    "schema": 9,
     "value": {
       "before": null,
       "chain": {
@@ -3053,7 +3053,7 @@
   },
   {
     "title": "operation 8",
-    "schema": 8,
+    "schema": 9,
     "value": {
       "before": null,
       "chain": {
@@ -3177,7 +3177,7 @@
   },
   {
     "title": "operation 9",
-    "schema": 8,
+    "schema": 9,
     "value": {
       "before": {
         "definition": {

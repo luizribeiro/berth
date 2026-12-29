@@ -35,6 +35,36 @@ use serde_json::{Value, json};
 
 use common::{Cut, Node, World, create, id, killed_everywhere, name, roostd};
 
+#[tokio::test]
+async fn an_incompatible_journal_blocks_startup_even_without_vms() {
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct OtherOperation;
+
+    impl roost_store::Record for OtherOperation {
+        const KIND: &'static str = "operation";
+        const SCHEMA: u16 = 8;
+
+        fn key(&self) -> String {
+            "finished".to_owned()
+        }
+    }
+
+    let world = World::new();
+    world
+        .store
+        .write(|tx| tx.put(&OtherOperation, roost_store::Expect::Absent))
+        .await
+        .unwrap();
+    let authority = roost_auth::SystemAuthority::for_wiring();
+    let Err(problem) = roost_node::new(world.deps(), authority, true).await else {
+        panic!("started with an incompatible operation journal");
+    };
+    assert!(
+        problem.detail.contains("operation finished has schema 8"),
+        "{problem}"
+    );
+}
+
 fn spec() -> Value {
     json!({
         "disks": { "data": { "source": "blank", "size": 1 } },
