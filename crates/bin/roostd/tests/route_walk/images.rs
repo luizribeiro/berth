@@ -61,6 +61,7 @@ async fn an_image_does_not_show_whose_vms_use_it() {
 /// Rights on other objects of the same kind never help, and whoever lacks several hears about the
 /// first. Whether there is such an image is not for the ears of whoever may not see it.
 #[tokio::test(flavor = "multi_thread")]
+#[cfg(target_os = "linux")]
 async fn an_image_or_a_volume_takes_rights_on_all_that_goes_into_it() {
     let world = World::new().await;
     let web = world.vm("web").await;
@@ -144,6 +145,7 @@ async fn an_image_or_a_volume_takes_rights_on_all_that_goes_into_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg(target_os = "linux")]
 async fn whoever_names_a_pool_needs_the_right_to_that_one() {
     let world = World::new().await;
     let web = world.vm("web").await;

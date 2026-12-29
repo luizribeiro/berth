@@ -1,6 +1,9 @@
 //! Every operation, asked by everybody who can call. What they get follows from what the operation
 //! table declares and from nothing else.
 #![allow(clippy::unwrap_used)]
+// Without the packaged image worker a Mac takes no image. The tests that need one are only for Linux,
+// and what nothing else uses is left over there.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
 
 mod backups;
 mod credentials;

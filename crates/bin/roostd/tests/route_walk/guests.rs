@@ -176,6 +176,7 @@ async fn a_guest_does_with_its_child_what_its_grant_gives() {
 
 /// No grant gives a right on volumes, so a guest cannot take over the disk of somebody else.
 #[tokio::test(flavor = "multi_thread")]
+#[cfg(target_os = "linux")]
 async fn a_guest_makes_its_disks_of_what_its_grant_names() {
     let world = World::with_ledger().await;
     let web = world.vm("web").await;

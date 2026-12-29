@@ -405,6 +405,7 @@ async fn another_name_needs_the_right_to_create_it_and_then_to_see_the_vm() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg(target_os = "linux")]
 async fn a_copy_needs_what_it_takes_and_then_rights_on_the_original() {
     let world = World::new().await;
     new_pool(&world, "fast").await;
@@ -596,6 +597,7 @@ async fn a_move_needs_the_power_then_the_node_and_what_the_vm_takes_there() {
 
 /// The disks go along with all that is on them, and the images that they began with can be gone.
 #[tokio::test(flavor = "multi_thread")]
+#[cfg(target_os = "linux")]
 async fn a_move_needs_no_right_to_the_images_of_the_disks() {
     let world = World::new().await;
     new_image(&world, "debian").await;
