@@ -15,8 +15,8 @@ use http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use hyper::{body::Incoming, service::service_fn};
 use roost_api::{
-    AgentStatus, BackupKeySpec, COLLECTIONS, ImageSpec, ImportQuery, NodeSettings, NodeSpec,
-    Problem, ProblemCode, PutQuery, RelaySpec, StoragePoolSpec, VolumeSpec,
+    AgentStatus, BackupKeySpec, COLLECTIONS, CollectionSpec, ImageSpec, ImportQuery, NodeSettings,
+    NodeSpec, OpScope, Problem, ProblemCode, PutQuery, RelaySpec, StoragePoolSpec, VolumeSpec,
 };
 use roost_auth::{
     AclSpec, Creator, DeviceSpec, FleetSettings, GrantResolved, GrantSpec, GroupSpec, NodeFacts,
@@ -62,10 +62,9 @@ fn options(manager: &str) -> ConnectOptions {
 fn meant(manager: &str, path: &str) -> Manager {
     let path = path.strip_suffix("/content").unwrap_or(path);
     let (collection, own) = split(path);
-    let of_node = ["/v1/vms", "/v1/images", "/v1/volumes", "/v1/storage-pools"];
-    let is_shared = !of_node.contains(&path)
-        && !of_node.contains(&collection)
-        && (collection == "/v1/fleet" || own != "settings");
+    let of_node = |path| is_vm_or(path, |found| found.put.scope != OpScope::Home);
+    let is_shared =
+        !of_node(path) && !of_node(collection) && (collection == "/v1/fleet" || own != "settings");
     let root = Principal::LocalAdmin {
         node: id(1),
         uid: 0,
@@ -286,6 +285,14 @@ fn listed(path: &str) -> Option<&'static str> {
     found.map(|found| found.kind.key()).or(vm)
 }
 
+/// VMs have a project and belong to one node, and are no collection.
+fn is_vm_or(path: &str, is: impl Fn(&CollectionSpec) -> bool) -> bool {
+    path == "/v1/vms"
+        || COLLECTIONS
+            .iter()
+            .any(|found| found.list.path == path && is(found))
+}
+
 impl State {
     fn reply(&mut self, call: &Call) -> Reply {
         let request = format!("{} {}", call.method, call.path);
@@ -424,7 +431,7 @@ impl State {
         let path = &call.path;
         self.puts.insert(path.clone(), call.json());
         let (collection, _) = split(path);
-        let has_project = matches!(collection, "/v1/vms" | "/v1/volumes");
+        let has_project = is_vm_or(collection, |found| found.in_project);
         assert_eq!(project, has_project.then(Name::default_project), "{path}");
 
         let old = self.objects.get(path).cloned();
@@ -575,7 +582,8 @@ impl State {
             "settings" => "nodeSettings",
             _ => listed(collection).unwrap(),
         };
-        let project = matches!(kind, "vm" | "volume").then_some("default");
+        let has_project = is_vm_or(collection, |found| found.in_project);
+        let project = has_project.then_some("default");
         let mut metadata = json!({
             "id": own,
             "name": own,
