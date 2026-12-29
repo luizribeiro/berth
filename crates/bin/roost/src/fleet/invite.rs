@@ -59,6 +59,17 @@ pub struct Options {
     authority: AuthorityOption,
 }
 
+#[cfg(test)]
+pub fn bindings() -> [crate::bindings::Binding; 4] {
+    use crate::bindings::bind;
+    [
+        bind("node", &ops::INVITE_CREATE).needs(&ops::ROSTER_GET),
+        bind("device", &ops::INVITE_CREATE).needs(&ops::ROSTER_GET),
+        bind("list", &ops::INVITE_LIST),
+        bind("revoke", &ops::INVITE_DELETE),
+    ]
+}
+
 impl Row for Invite {
     const HEADER: &'static [&'static str] = &["ID", "FOR", "STATE", "UNTIL"];
 

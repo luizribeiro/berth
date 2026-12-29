@@ -131,6 +131,14 @@ struct Limits {
     max_depth: Option<u8>,
 }
 
+#[cfg(test)]
+pub fn bindings() -> [crate::bindings::Binding; 6] {
+    let [list, show, set, delete] = GRANTS.bindings();
+    let create = set.clone().named("create");
+    let (bind, unbind) = (set.clone().named("bind"), set.named("unbind"));
+    [create, list, show, bind, unbind, delete]
+}
+
 impl Limits {
     fn new_ceilings(&self) -> anyhow::Result<Ceilings> {
         let missing = || usage("say with --max-vms how many VMs the guest may create");

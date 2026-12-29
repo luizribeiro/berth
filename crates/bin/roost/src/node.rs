@@ -200,6 +200,26 @@ pub enum Command {
     },
 }
 
+#[cfg(test)]
+pub fn bindings() -> [crate::bindings::Binding; 8] {
+    use crate::bindings::bind;
+    let [list, show, set, delete] = NODES.bindings();
+    [
+        list,
+        show,
+        set,
+        delete.named("remove").needs(&ops::VM_LIST),
+        bind("capabilities", &ops::NODE_LIST),
+        bind("settings", &ops::NODE_SETTINGS_PUT).and(&ops::NODE_SETTINGS_GET),
+        bind("update", &ops::NODE_SYSTEM)
+            .needs(&ops::IMAGE_IMPORT)
+            .needs(&ops::NODE_LIST)
+            .needs(&ops::ROSTER_GET)
+            .needs(&ops::IMAGE_GET),
+        bind("rollback", &ops::NODE_SYSTEM).needs(&ops::NODE_LIST),
+    ]
+}
+
 impl Row for Node {
     const HEADER: &'static [&'static str] = &[
         "NAME", "ONLINE", "HOME", "HOST OS", "ARCH", "BACKENDS", "VCPUS", "MEMORY", "DISK",

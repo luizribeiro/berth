@@ -21,6 +21,17 @@ pub enum Command {
     Show { name: Option<Name> },
 }
 
+#[cfg(test)]
+pub fn bindings() -> [crate::bindings::Binding; 3] {
+    use crate::bindings::{bind, local};
+    [
+        local("list", "reads the contexts of this device"),
+        bind("use", &roost_api::ops::ROSTER_GET)
+            .note("asks only if the saved context has no address that leads to the fleet"),
+        local("show", "reads a context of this device"),
+    ]
+}
+
 /// The signing key is a path. What is in the file is never shown.
 #[derive(Serialize)]
 struct Shown {

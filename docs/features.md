@@ -14,7 +14,7 @@ roost vm move web --project demo --to attic --dry-run
 
 ### 1. Declare the command and its arguments
 
-[The CLI entry point](../crates/bin/roost/src/main.rs#L41-L95) uses Clap, a Rust argument parser. [`#[derive(Subcommand)]`](../crates/bin/roost/src/vm/mod.rs#L41-L43) turns enum variants into commands, fields into arguments and doc comments into help text. Here's part of [the `Move` variant](../crates/bin/roost/src/vm/mod.rs#L119-L140).
+[The CLI entry point](../crates/bin/roost/src/main.rs#L43-L97) uses Clap, a Rust argument parser. [`#[derive(Subcommand)]`](../crates/bin/roost/src/vm/mod.rs#L41-L43) turns enum variants into commands, fields into arguments and doc comments into help text. Here's part of [the `Move` variant](../crates/bin/roost/src/vm/mod.rs#L119-L140).
 
 ```rust
 Move {
@@ -30,11 +30,11 @@ Move {
 },
 ```
 
-`flatten` brings in [the shared VM arguments](../crates/bin/roost/src/vm/mod.rs#L215-L234), here `web` and `--project demo`. `to: NodeRef` requires a value. The Boolean `dry_run` becomes the flag `--dry-run`. Clap rejects it together with `--cancel`.
+`flatten` brings in [the shared VM arguments](../crates/bin/roost/src/vm/mod.rs#L255-L274), here `web` and `--project demo`. `to: NodeRef` requires a value. The Boolean `dry_run` becomes the flag `--dry-run`. Clap rejects it together with `--cancel`.
 
 ### 2. Turn the arguments into a request
 
-[The command handler](../crates/bin/roost/src/vm/mod.rs#L319-L345) builds a `MoveVm` and [passes it to the client](../crates/bin/roost/src/vm/mod.rs#L467-L478) alongside the path and query. The request looks like this.
+[The command handler](../crates/bin/roost/src/vm/mod.rs#L359-L385) builds a `MoveVm` and [passes it to the client](../crates/bin/roost/src/vm/mod.rs#L507-L518) alongside the path and query. The request looks like this.
 
 ```http
 POST /v1/vms/web/move?project=demo
@@ -74,23 +74,23 @@ routes.add(&ops::VM_MOVE, super::move_auth::move_vm);
 
 ## What reaches the catalogue?
 
-[`just features`](../xtask/src/features/mod.rs#L135-L218) merges entries by exact key. The command and operation both contribute `vm.move`. Names can also differ. `roost vm show` [calls `vm.get`](../crates/bin/roost/src/vm/mod.rs#L689-L692), so the catalogue lists `vm.show` and `vm.get` separately.
+[`just features`](../xtask/src/features/mod.rs#L148-L233) merges entries by exact key. A command contributes its own name and the operations that it is for, so the command and the operation both contribute `vm.move`. Names can also differ. `roost vm show` [calls `vm.get`](../crates/bin/roost/src/vm/mod.rs#L729-L732), so the catalogue lists `vm.show` and `vm.get` separately, and `vm.get` with `cli` among its sources.
 
 Which arguments deserve their own key? The destination `--to` supplies data. Checking a move and cancelling one are independently testable outcomes, so we also track `vm.move.preflight` and `vm.move.cancel`.
 
 | Where a change starts | How it gets a key |
 | --- | --- |
-| New runnable `roost` command | [A test walks visible Clap commands](../crates/bin/roost/src/main.rs#L238-L268) and checks [commands.json](../crates/bin/roost/commands.json). |
+| New runnable `roost` command | Its module says in `bindings` [which operations it is for, and which it needs on the way](../crates/bin/roost/src/vm/mod.rs#L216-L253). [A test](../crates/bin/roost/src/main.rs#L268-L278) fails for a command without a binding, and checks [commands.json](../crates/bin/roost/commands.json). |
 | API operation | The catalogue reads IDs directly from `OPS`, excluding node-only operations. |
 | Backend capability | [`caps!`](../crates/portable/caps/src/catalogue.rs#L38-L48) generates `Cap::ALL` from entries like [`Pause => "lifecycle.pause"`](../crates/portable/caps/src/catalogue.rs#L149-L150). Each backend [declares what it offers](../crates/backends/vz/src/lib.rs#L60-L66) on a given host. |
 | Storage operation | [`StorageCapability::ALL`](../crates/portable/types/src/platform.rs#L50-L72) includes `storage.snapshot`. [Pools advertise it](../crates/daemon/storage/src/pools.rs#L105-L126) separately from the user action `vm.snapshot.restore`. |
-| Flags, request fields, configuration, agent actions or UI pages | Add a [workflow key](../xtask/src/features/mod.rs#L156-L218) when these expose a distinct behavior. Examples include `vm.move.preflight`, `agent.exec` and [`roostop.overview`](../crates/bin/roostop/src/rows.rs#L8-L31). |
+| Flags, request fields, configuration, agent actions or UI pages | Add a [workflow key](../xtask/src/features/mod.rs#L171-L233) when these expose a distinct behavior. Examples include `vm.move.preflight`, `agent.exec` and [`roostop.overview`](../crates/bin/roostop/src/rows.rs#L8-L31). |
 
 Two [`VmSpec` fields](../crates/portable/spec/src/vm.rs#L17-L47), `ttl_seconds` and `on_expire`, share one workflow key, `vm.expiration`. [`CompleteSpec::needs()`](../crates/portable/spec/src/needs.rs#L14-L44) names every field so a new one forces a decision about backend requirements. **A new field or flag can still go uncatalogued.** The compiler doesn't require a feature key for it.
 
 ## When adding a behavior
 
-1. Change the relevant Rust declarations and implementation. Run `just schema` for changes to [OpenAPI, JSON schemas or generated Nix options](../xtask/src/schema.rs#L60-L84), including changes to the [manifest](../crates/portable/api/src/manifest.rs#L19-L45) read by `roost apply`. Run `just matrix` after adding a command or backend capability.
+1. Change the relevant Rust declarations and implementation. Run `just schema` for changes to [OpenAPI, JSON schemas or generated Nix options](../xtask/src/schema.rs#L60-L84), including changes to the [manifest](../crates/portable/api/src/manifest.rs#L19-L45) read by `roost apply`. Run `just matrix` after adding a command or backend capability, or changing which operations a command uses.
 2. Check that the user outcome has a key. Add a workflow entry if needed.
 3. [Link tests](testing.md#linking-a-test) to what they assert. Multiple tests can cover the same key and configuration. One [move recovery test](../crates/tests/e2e/tests/moving.rs#L250-L260) checks that cancellation works early (`shows`) and is rejected later (`refuses`).
 

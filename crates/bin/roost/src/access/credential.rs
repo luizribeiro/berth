@@ -115,6 +115,21 @@ pub enum DeviceCommand {
     },
 }
 
+#[cfg(test)]
+pub fn bindings() -> Vec<crate::bindings::Binding> {
+    use crate::bindings::{Binding, under};
+    let with_create = |[list, show, set, delete]: [Binding; 4]| {
+        let create = set
+            .clone()
+            .named("create")
+            .needs(&roost_api::ops::ROSTER_GET);
+        [list, show, create, set, delete]
+    };
+    let tokens = under("token", with_create(TOKENS.bindings()));
+    let devices = under("device", with_create(DEVICES.bindings()));
+    [tokens, devices].concat()
+}
+
 /// What is said about a key when it is approved.
 #[derive(Debug, clap::Args)]
 pub struct NewKey {

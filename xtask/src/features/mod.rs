@@ -95,6 +95,19 @@ impl Case {
 }
 
 #[derive(Deserialize)]
+struct Commands {
+    commands: Vec<Cmd>,
+}
+
+#[derive(Deserialize)]
+struct Cmd {
+    path: String,
+    /// What it is for, and not what it needs on the way.
+    #[serde(default)]
+    operations: Vec<String>,
+}
+
+#[derive(Deserialize)]
 struct Matrix {
     targets: Vec<Target>,
 }
@@ -148,10 +161,12 @@ impl Catalogue {
         for op in OPS.iter().filter(|op| op.auth != AuthKind::Node) {
             add(op.id, "api", Some(op.summary));
         }
-        let commands: Vec<String> =
+        let Commands { commands } =
             serde_json::from_slice(&fs::read(root.join("crates/bin/roost/commands.json"))?)?;
-        for cmd in commands {
-            add(&cmd, "cli", None);
+        for Cmd { path, operations } in &commands {
+            for key in operations.iter().chain([path]) {
+                add(key, "cli", None);
+            }
         }
         for key in [
             "fleet.relay",

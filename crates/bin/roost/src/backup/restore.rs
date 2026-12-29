@@ -100,6 +100,17 @@ struct Changes {
     agent: Option<Switch>,
 }
 
+#[cfg(test)]
+pub fn binding() -> crate::bindings::Binding {
+    crate::bindings::bind("restore", &ops::BACKUP_RESTORE)
+        .and(&ops::VM_RESTORE)
+        .needs(&ops::VM_GET)
+        .needs(&ops::ROSTER_GET)
+        .needs(&ops::BACKUP_LIST)
+        .needs(&ops::BACKUP_OPEN)
+        .note("with `--as` a new VM gets the disks, and with `--over` the VM itself")
+}
+
 fn restore_backend() -> impl TypedValueParser<Value = BackendId> {
     PossibleValuesParser::new(["qemu", "vz"]).try_map(|key| key.parse())
 }

@@ -89,6 +89,21 @@ pub struct About {
     storage: Option<Name>,
 }
 
+#[cfg(test)]
+pub fn bindings() -> [crate::bindings::Binding; 7] {
+    use crate::bindings::bind;
+    let [list, show, set, delete] = IMAGES.bindings();
+    [
+        list,
+        show,
+        set.named("pull"),
+        delete,
+        bind("export", &ops::IMAGE_EXPORT).needs(&ops::IMAGE_GET),
+        bind("convert", &ops::IMAGE_CONVERT).needs(&ops::IMAGE_GET),
+        bind("import", &ops::IMAGE_IMPORT),
+    ]
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum FormatArg {
     Qcow2,

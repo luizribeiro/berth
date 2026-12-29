@@ -4,6 +4,8 @@ mod access;
 mod app;
 mod apply;
 mod backup;
+#[cfg(test)]
+mod bindings;
 mod context;
 mod exit;
 mod fleet;
@@ -234,36 +236,44 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
+    fn bindings() -> Vec<bindings::Binding> {
+        use bindings::{bind, local, under};
+        use roost_api::ops;
+        [
+            under("vm", vm::bindings()),
+            under("sandbox", [sandbox::binding()]),
+            under("image", image::bindings()),
+            under("volume", volume::bindings()),
+            under("backup", backup::bindings()),
+            under("storage", storage::bindings()),
+            under("node", node::bindings()),
+            under("fleet", fleet::bindings()),
+            under("access", access::bindings()),
+            under("grant", grant::bindings()),
+            under("context", context::bindings()),
+            login::bindings().to_vec(),
+            history::bindings().to_vec(),
+            apply::bindings().to_vec(),
+            vec![
+                bind("settings.show", &ops::SETTINGS_SHOW),
+                bind("whoami", &ops::WHOAMI_GET),
+                bind("version", &ops::VERSION_GET),
+                local("completions", "prints a program that is part of this one"),
+            ],
+        ]
+        .concat()
+    }
+
     #[test]
     fn catalogue_commands() -> anyhow::Result<()> {
-        fn collect(cmd: &clap::Command, prefix: &str, out: &mut Vec<String>) {
-            for sub in cmd.get_subcommands().filter(|sub| !sub.is_hide_set()) {
-                let name = format!("{prefix}{}", sub.get_name());
-                if sub.has_subcommands() {
-                    collect(sub, &format!("{name}."), out);
-                }
-                if !sub.is_subcommand_required_set() {
-                    out.push(name);
-                }
-            }
-        }
-
-        let mut commands = Vec::new();
-        collect(&Cli::command(), "", &mut commands);
-        commands.sort();
-        for key in ["apply", "apply.diff"] {
-            assert!(commands.iter().any(|name| name == key));
-        }
+        let expected = bindings::inventory(&Cli::command(), &bindings());
+        let expected = expected.map_err(anyhow::Error::msg)?;
         let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("commands.json");
-        let expected = serde_json::to_string_pretty(&commands)? + "\n";
         if std::env::var("ROOST_UPDATE_MATRIX").as_deref() == Ok("1") {
             std::fs::write(&file, &expected)?;
         }
-        assert_eq!(
-            std::fs::read_to_string(file)?,
-            expected,
-            "run `just matrix`"
-        );
+        let current = std::fs::read_to_string(file)?;
+        assert!(current == expected, "run `just matrix`");
         Ok(())
     }
 

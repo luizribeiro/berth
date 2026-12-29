@@ -56,6 +56,18 @@ pub struct Logout {
     revoke: bool,
 }
 
+#[cfg(test)]
+pub fn bindings() -> [crate::bindings::Binding; 2] {
+    use crate::bindings::bind;
+    [
+        bind("login", &ops::INVITE_ACCEPT)
+            .needs(&ops::ROSTER_GET)
+            .note("with `--at` it only reads the roster, because the fleet knows the key already"),
+        bind("logout", &ops::KEY_REVOKE)
+            .note("asks the fleet only with `--revoke`, and otherwise changes this device alone"),
+    ]
+}
+
 const NO_INVITE: &str = "logging in needs an invite. On a device that is logged in, or on the \
 home node, run\n\n  roost fleet invite device";
 

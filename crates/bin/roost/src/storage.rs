@@ -36,6 +36,13 @@ pub enum Command {
     },
 }
 
+#[cfg(test)]
+pub fn bindings() -> Vec<crate::bindings::Binding> {
+    let mut bindings = POOLS.bindings().to_vec();
+    bindings.push(crate::bindings::bind("capabilities", &StoragePool::LIST));
+    bindings
+}
+
 struct Capability([String; 4]);
 
 impl Row for Capability {

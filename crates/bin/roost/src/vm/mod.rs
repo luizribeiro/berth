@@ -212,6 +212,46 @@ pub enum Command {
     Connect(connect::Connect),
 }
 
+#[cfg(test)]
+pub fn bindings() -> Vec<crate::bindings::Binding> {
+    use crate::bindings::{bind, under};
+    let mut bindings = vec![
+        create::binding(),
+        bind("list", &ops::VM_LIST),
+        bind("show", &ops::VM_GET),
+        bind("compatibility", &ops::VM_PATCH)
+            .and(&ops::VM_MOVE)
+            .needs(&ops::VM_GET)
+            .needs(&ops::NODE_LIST)
+            .note("only tries what a switch or a move would do"),
+        set::binding(),
+        bind("start", &ops::VM_START).needs(&ops::VM_GET),
+        bind("stop", &ops::VM_STOP).needs(&ops::VM_GET),
+        bind("restart", &ops::VM_RESTART).needs(&ops::VM_GET),
+        bind("reset", &ops::VM_RESET).needs(&ops::VM_GET),
+        bind("pause", &ops::VM_PAUSE),
+        bind("resume", &ops::VM_RESUME),
+        bind("delete", &ops::VM_DELETE).needs(&ops::VM_GET),
+        bind("rename", &ops::VM_RENAME),
+        bind("switch-backend", &ops::VM_PATCH).needs(&ops::VM_GET),
+        bind("move", &ops::VM_MOVE),
+        bind("clone", &ops::VM_CLONE).needs(&ops::VM_GET),
+        bind("backup", &ops::VM_BACKUP)
+            .needs(&ops::VM_GET)
+            .needs(&ops::BACKUP_LIST),
+        backup::restore_binding(),
+        bind("unlock", &ops::VM_UNLOCK).needs(&ops::VM_GET),
+        bind("console", &ops::VM_CONSOLE),
+        bind("log", &ops::VM_LOG),
+        bind("ssh", &ops::VM_CONNECT).needs(&ops::VM_GET),
+        bind("exec", &ops::VM_EXEC),
+        bind("cp", &ops::VM_EXEC),
+        bind("connect", &ops::VM_CONNECT).needs(&ops::VM_GET),
+    ];
+    bindings.extend(under("snapshot", snapshot::bindings()));
+    bindings
+}
+
 #[derive(Clone, Debug, clap::Args)]
 pub struct Which {
     /// The name or the id of the VM.

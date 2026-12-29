@@ -39,6 +39,19 @@ pub struct Open {
     key: KeyOption,
 }
 
+#[cfg(test)]
+pub fn binding() -> crate::bindings::Binding {
+    use roost_api::ops;
+
+    crate::bindings::bind("open", &ops::BACKUP_OPEN)
+        .needs(&ops::BACKUP_LIST)
+        .needs(&ops::ROSTER_GET)
+        .note(
+            "with the id of a backup, a node opens it; with a directory, this machine reads the \
+             backups in it and asks no node",
+        )
+}
+
 /// A backup as it lies in the directory.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

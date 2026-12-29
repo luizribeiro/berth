@@ -27,6 +27,8 @@ use crate::{
 };
 
 pub use make::{Make, make};
+#[cfg(test)]
+pub use restore::binding as restore_binding;
 pub use restore::{Restore, restore};
 
 const KEYS: Kind<BackupKey> = Kind::new("backup key");
@@ -118,6 +120,25 @@ pub enum KeyCommand {
         #[command(flatten)]
         options: DeleteOptions,
     },
+}
+
+#[cfg(test)]
+pub fn bindings() -> Vec<crate::bindings::Binding> {
+    use crate::bindings::{bind, local, under};
+    let [list_keys, show_key, set_key, delete_key] = KEYS.bindings();
+    let init = set_key.clone().named("init").needs(&ops::ROSTER_GET);
+    let new_key = local("new", "makes a key that no node hears of");
+    let keys = [list_keys, show_key, set_key, delete_key, new_key];
+    let mut bindings = vec![
+        init,
+        bind("sheet", &ops::ROSTER_GET),
+        local("helper", "prints a program that is part of this one"),
+        bind("list", &ops::BACKUP_LIST).needs(&ops::ROSTER_GET),
+        directory::binding(),
+        bind("delete", &ops::BACKUP_DELETE).needs(&ops::BACKUP_LIST),
+    ];
+    bindings.extend(under("key", keys));
+    bindings
 }
 
 impl Row for BackupKey {

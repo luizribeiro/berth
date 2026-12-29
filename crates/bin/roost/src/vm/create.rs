@@ -42,6 +42,13 @@ pub struct Create {
     no_wait: bool,
 }
 
+#[cfg(test)]
+pub fn binding() -> crate::bindings::Binding {
+    crate::bindings::bind("create", &ops::VM_CREATE)
+        .needs(&ops::PLACEMENT_PLAN)
+        .needs(&ops::VM_GET)
+}
+
 /// Unlikely to be taken, and easy to type.
 pub fn made_up_name(prefix: &str) -> anyhow::Result<Name> {
     const LETTERS: &[u8] = b"bcdfghjkmnpqrstvwxz23456789";

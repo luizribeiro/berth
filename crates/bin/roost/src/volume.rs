@@ -55,6 +55,11 @@ pub struct Which {
     project: Option<Name>,
 }
 
+#[cfg(test)]
+pub fn bindings() -> [crate::bindings::Binding; 4] {
+    VOLUMES.bindings()
+}
+
 impl Which {
     fn path(&self) -> VolumePath {
         VolumePath {

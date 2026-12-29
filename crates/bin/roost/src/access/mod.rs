@@ -86,6 +86,31 @@ pub enum Objects<O: clap::Args> {
     },
 }
 
+#[cfg(test)]
+pub fn bindings() -> Vec<crate::bindings::Binding> {
+    use crate::bindings::{bind, under};
+    let [list, show, set, delete] = ROLES.bindings();
+    let set = (set.needs(&ops::ACL_LIST).needs(&ops::TOKEN_LIST)).needs(&ops::GROUP_LIST);
+    let roles = [list, show, set, delete];
+    let [list, show, set, delete] = ACL.bindings();
+    let acl = [
+        list,
+        show,
+        set.needs(&ops::GROUP_LIST).needs(&ops::NODE_LIST),
+        delete,
+    ];
+    [
+        under("project", PROJECTS.bindings()),
+        under("user", USERS.bindings()),
+        under("group", GROUPS.bindings()),
+        under("role", roles),
+        under("acl", acl),
+        credential::bindings(),
+        vec![bind("effective", &ops::ACCESS_EFFECTIVE)],
+    ]
+    .concat()
+}
+
 /// Options that say something about an object.
 trait Change<S> {
     fn change(self, current: Option<S>) -> anyhow::Result<S>;

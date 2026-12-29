@@ -1,7 +1,7 @@
 //! What each command asks the API for, and what it prints.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     os::unix::ffi::OsStringExt,
     sync::{
@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::{
     replies::{self, BACKUP, DIGEST, NODE, OPERATION, VM, event, everything, vm},
-    server::{Answer, Node, ok, problem},
+    server::{Answer, Node, declared, ok, problem},
 };
 
 /// Every command that calls the API and ends by itself, and the operation that it is for.
@@ -29,10 +29,12 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("vm show web", "vm.get"),
         ("vm set web --cpus 4 --label a=b", "vm.patch"),
         ("vm set web --memory 1G --dry-run", "vm.patch"),
+        ("vm set web --disk cd=image:debian-13", "vm.patch"),
         ("vm start web", "vm.start"),
         ("vm stop web --grace 10s", "vm.stop"),
         ("vm restart web --force", "vm.restart"),
         ("vm reset web --no-wait", "vm.reset"),
+        ("vm reset web", "vm.reset"),
         ("vm pause web --project default", "vm.pause"),
         ("vm resume web --no-wait", "vm.resume"),
         ("vm delete web --keep-volumes", "vm.delete"),
@@ -78,6 +80,7 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("storage show default", "storage.get"),
         ("storage set fast --path /srv/fast", "storage.put"),
         ("storage delete fast", "storage.delete"),
+        ("storage capabilities", "storage.list"),
         ("node list", "node.list"),
         ("node list --cpu", "node.list"),
         ("node capabilities", "node.list"),
@@ -98,6 +101,10 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("node remove cellar", "node.delete"),
         ("fleet settings", "fleet.settings.get"),
         ("fleet settings --vm-vcpus 8", "fleet.settings.put"),
+        (
+            "fleet settings --project lab --vm-vcpus 4",
+            "fleet.settings.put",
+        ),
         ("settings show --project lab --node attic", "settings.show"),
         ("fleet invite list", "invite.list"),
         (
@@ -128,6 +135,10 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("access acl list", "acl.list"),
         ("access acl show ana-lab", "acl.get"),
         ("access acl set ana-lab --role viewer", "acl.put"),
+        (
+            "access acl set ana-lab --group ops --path /pools/fast",
+            "acl.put",
+        ),
         ("access acl delete ana-lab", "acl.delete"),
         ("access token list", "token.list"),
         ("access token show ci", "token.get"),
@@ -153,6 +164,7 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("events --since 3", "event.watch"),
         ("op list", "operation.list"),
         (&format!("op show {OPERATION}"), "operation.get"),
+        (&format!("op wait {OPERATION}"), "operation.get"),
         (
             &format!("op wait {OPERATION} --node {NODE}"),
             "operation.get",
@@ -165,9 +177,15 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn every_command_works_and_its_json_parses() {
-    let node = Node::start(everything);
+    let node = Node::start(|seen| match seen.op.id {
+        // Only the node that runs an operation knows it.
+        "operation.get" if seen.query("node").is_none() => problem(ProblemCode::NotFound),
+        _ => everything(seen),
+    });
+    let mut asked = BTreeMap::<_, (_, BTreeSet<_>)>::new();
     for (args, op) in commands(&node) {
         let args: Vec<_> = args.iter().map(String::as_str).collect();
+        let before = node.seen().len();
         let json = node.json(&args).await;
         assert!(json.is_object(), "{args:?}: {json}");
         node.last(op);
@@ -177,7 +195,17 @@ async fn every_command_works_and_its_json_parses() {
             !table.contains('{') || op == "vm.patch" || op == "audit.list",
             "{table}"
         );
+        let command = declared(&args).unwrap();
+        let (_, asked) = (asked.entry(&command.path)).or_insert((command, BTreeSet::new()));
+        asked.extend(node.seen()[before..].iter().map(|seen| seen.op.id));
     }
+    // Whatever one asks for and does not declare has failed already.
+    let unused = asked.iter().map(|(path, (command, asked))| {
+        let unused: Vec<_> = command.asks().difference(asked).copied().collect();
+        (path.as_str(), unused)
+    });
+    let unused: Vec<_> = unused.filter(|(_, unused)| !unused.is_empty()).collect();
+    assert_eq!(unused, [], "their bindings have more than they ask for");
 }
 
 /// Operations that no command is for, and why.

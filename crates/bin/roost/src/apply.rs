@@ -51,6 +51,49 @@ struct Source {
     state_dir: Option<PathBuf>,
 }
 
+#[cfg(test)]
+pub fn bindings() -> [crate::bindings::Binding; 2] {
+    use roost_api::{OPS, ops};
+
+    use crate::bindings::bind;
+    // A node and a device outlive their entries, and a dry run does not ask to delete a VM.
+    let unused = [
+        ops::NODE_DELETE.spec.id,
+        ops::DEVICE_DELETE.spec.id,
+        ops::VM_DELETE.spec.id,
+    ];
+    let declared = OPS.iter().filter(|op| op.manifest_kind().is_some());
+    let declared: Vec<_> = declared
+        .filter_map(|op| op.id.strip_suffix(".put"))
+        .collect();
+    let objects = OPS.iter().map(|op| op.id).filter(|id| {
+        let (kind, action) = id.rsplit_once('.').unwrap();
+        let is_used = matches!(action, "list" | "put" | "delete") && !unused.contains(id);
+        is_used && declared.contains(&kind)
+    });
+    let (lists, writes): (Vec<_>, Vec<_>) = objects.partition(|id| id.ends_with(".list"));
+    let mut diff = bind("apply.diff", &ops::KEY_REVOKE)
+        .needs(&ops::FLEET_GET)
+        .needs(&ops::WHOAMI_GET)
+        .needs(&ops::ROSTER_GET)
+        .needs(&ops::FLEET_SETTINGS_GET)
+        .needs(&ops::NODE_SETTINGS_GET)
+        .needs(&ops::NODE_GET)
+        .needs(&ops::IMAGE_GET)
+        .needs(&ops::VOLUME_GET)
+        .needs(&ops::VM_GET);
+    diff.operations.extend(writes);
+    diff.needs.extend(lists);
+    let apply = (diff.clone().named("apply"))
+        .and(&ops::ROSTER_APPEND)
+        .and(&ops::IMAGE_IMPORT)
+        .and(&ops::VM_CREATE)
+        .and(&ops::VM_RESTART)
+        .and(&ops::VM_DELETE)
+        .needs(&ops::OPERATION_GET);
+    [apply, diff]
+}
+
 impl Row for ObjectReport {
     const HEADER: &'static [&'static str] = &["ENTRY", "PROJECT", "OUTCOME"];
 

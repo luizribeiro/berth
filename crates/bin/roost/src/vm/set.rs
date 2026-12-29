@@ -64,6 +64,13 @@ pub struct Set {
     write: Write,
 }
 
+#[cfg(test)]
+pub fn binding() -> crate::bindings::Binding {
+    crate::bindings::bind("set", &ops::VM_PATCH)
+        .needs(&ops::VM_GET)
+        .needs(&ops::IMAGE_LIST)
+}
+
 impl Set {
     /// Only what was asked for, so nothing else is overwritten.
     fn patch(&self) -> anyhow::Result<Value> {

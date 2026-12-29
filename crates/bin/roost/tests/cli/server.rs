@@ -1,11 +1,12 @@
 //! One node behind a Unix socket. It checks nothing, because the client is what is tested.
 
 use std::{
+    collections::BTreeSet,
     ffi::OsStr,
     path::{Path, PathBuf},
     pin::Pin,
     process::{Output, Stdio},
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
 };
 
 use bytes::Bytes;
@@ -14,7 +15,7 @@ use http_body_util::{BodyExt, Full};
 use hyper::{body::Incoming, service::service_fn};
 use roost_api::{Method, OPS, OpSpec, Problem, ProblemCode};
 use roost_transport::{ApiStream, Listener, ServerLimits, UnixTransport, accept_upgrade, serve};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tempfile::TempDir;
 use tokio::{io::AsyncWriteExt, process::Command};
@@ -76,9 +77,13 @@ where
 
 type Script = Arc<dyn Fn(&Seen) -> Answer + Send + Sync>;
 
+type Log = Arc<Mutex<Vec<Seen>>>;
+
 pub struct Node {
     dir: TempDir,
-    log: Arc<Mutex<Vec<Seen>>>,
+    log: Log,
+    /// What a node elsewhere hears, if the program here has a context for it.
+    elsewhere: Option<Log>,
 }
 
 impl Node {
@@ -91,9 +96,19 @@ impl Node {
         std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
         let listener = UnixTransport::bind(&socket, 0o600).unwrap();
         let log = Arc::new(Mutex::new(Vec::new()));
-        let node = Self { dir, log };
+        let node = Self {
+            dir,
+            log,
+            elsewhere: None,
+        };
         node.serve(listener, script);
         node
+    }
+
+    /// Has the program here ask this other node too.
+    pub fn away_from(mut self, other: &Self) -> Self {
+        self.elsewhere = Some(other.log.clone());
+        self
     }
 
     /// Answers what arrives here too.
@@ -151,6 +166,8 @@ impl Node {
     }
 
     pub async fn roost_with(&self, args: &[&str], stdin: &[u8]) -> Output {
+        let logs = || std::iter::once(&self.log).chain(&self.elsewhere);
+        let before: Vec<_> = logs().map(|log| log.lock().unwrap().len()).collect();
         let mut child = self
             .command(args)
             .stdin(Stdio::piped())
@@ -160,7 +177,14 @@ impl Node {
             .unwrap();
         // A program that ends early does not read it.
         let _ = child.stdin.take().unwrap().write_all(stdin).await;
-        child.wait_with_output().await.unwrap()
+        let output = child.wait_with_output().await.unwrap();
+        for (log, before) in logs().zip(before) {
+            let seen = log.lock().unwrap()[before..].to_vec();
+            let undeclared = seen.iter().find(|seen| !may_ask(args, seen.op.id));
+            let undeclared = undeclared.map(|seen| seen.op.id);
+            assert_eq!(undeclared, None, "the binding of {args:?} lacks it");
+        }
+        output
     }
 
     pub async fn ok(&self, args: &[&str]) -> String {
@@ -183,6 +207,71 @@ impl Node {
         assert_eq!(output.status.code(), Some(code), "{args:?}: {stderr}");
         stderr
     }
+}
+
+/// What `commands.json` says about a command.
+#[derive(Deserialize)]
+pub struct Declared {
+    pub path: String,
+    #[serde(default)]
+    operations: BTreeSet<String>,
+    #[serde(default)]
+    needs: BTreeSet<String>,
+    #[serde(default)]
+    waits: bool,
+}
+
+impl Declared {
+    pub fn asks(&self) -> BTreeSet<&str> {
+        let all = self.operations.iter().chain(&self.needs);
+        all.map(String::as_str).collect()
+    }
+}
+
+/// The command in these arguments, wherever it begins.
+pub fn declared(args: &[&str]) -> Option<&'static Declared> {
+    static COMMANDS: LazyLock<Vec<Declared>> = LazyLock::new(|| {
+        let file: Value = serde_json::from_str(include_str!("../../commands.json")).unwrap();
+        serde_json::from_value(file["commands"].clone()).unwrap()
+    });
+    let mut parts = (0..args.len()).flat_map(|start| {
+        // The longest first, because `apply` has a command below it.
+        let ends = (start + 1..=args.len()).rev();
+        ends.map(move |end| args[start..end].join("."))
+    });
+    parts.find_map(|path| COMMANDS.iter().find(|command| command.path == path))
+}
+
+fn may_ask(args: &[&str], op: &str) -> bool {
+    let command = declared(args);
+    // The client library asks for these itself to find the node of a VM in a fleet.
+    let finds = ["placement.plan", "roster.get", "vm.locate"].contains(&op);
+    let finds = finds && args.contains(&"--context");
+    let waits = op == "operation.get" && command.is_some_and(|command| command.waits);
+    finds || waits || command.is_some_and(|command| command.asks().contains(op))
+}
+
+#[test]
+fn a_command_is_matched_to_what_it_declares() {
+    let path = |args| declared(args).map(|command| command.path.as_str());
+    assert_eq!(
+        path(&["-o", "json", "vm", "start", "web"]),
+        Some("vm.start")
+    );
+    assert_eq!(path(&["apply", "diff", "all.json"]), Some("apply.diff"));
+    assert_eq!(path(&["vm", "lst"]), None);
+
+    let start = ["vm", "start", "web"];
+    for op in ["vm.start", "vm.get", "operation.get"] {
+        assert!(may_ask(&start, op), "{op}");
+    }
+    assert!(!may_ask(&start, "vm.stop"));
+    assert!(!may_ask(&["vm", "show", "web"], "operation.get"));
+    assert!(!may_ask(&start, "roster.get"));
+    assert!(may_ask(
+        &[&["--context", "home"], &start[..]].concat(),
+        "roster.get"
+    ));
 }
 
 /// The program without anything from the environment of whoever runs the tests.
