@@ -10,7 +10,10 @@ use roost_transport::PeerIdentity;
 use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
 
-use crate::world::{Answer, World, code, name, request, root};
+use crate::{
+    order::{EMPTY, new_image, new_pool, new_volume},
+    world::{Answer, Caller, World, code, name, request, root},
+};
 
 /// Fits the grant that [`granted`] makes.
 fn child(called: &str) -> Value {
@@ -31,12 +34,20 @@ async fn granted_on(world: &World, nodes: Value) -> PeerIdentity {
 }
 
 async fn grant(world: &World, to: &Vm, nodes: Value) {
+    grant_with(world, to, &["vm.delete"], json!({ "nodes": nodes })).await;
+}
+
+/// Room for one [`child`], with other `ceilings` as well.
+async fn grant_with(world: &World, to: &Vm, more: &[&str], other: Value) {
+    let mut ceilings = json!({
+        "maxVms": 1, "totalVcpus": 1, "totalMemory": 128, "vmVcpus": 1, "vmMemory": 128,
+        "maxTtlSeconds": 60, "maxDepth": 2,
+    });
+    let other = other.as_object().unwrap().clone();
+    ceilings.as_object_mut().unwrap().extend(other);
+    let privileges = [&["vm.create"], more].concat();
     let grant = json!({ "spec": {
-        "project": "lab", "bind": [to.metadata.id], "privileges": ["vm.create", "vm.delete"],
-        "ceilings": {
-            "maxVms": 1, "totalVcpus": 1, "totalMemory": 128, "vmVcpus": 1, "vmMemory": 128,
-            "maxTtlSeconds": 60, "maxDepth": 2, "nodes": nodes,
-        },
+        "project": "lab", "bind": [to.metadata.id], "privileges": privileges, "ceilings": ceilings,
     } });
     let put = request("PUT", "/v1/access/grants/agents", &grant);
     let put = world.send(root(), put).await;
@@ -122,6 +133,103 @@ async fn a_guest_cannot_leave_disks_behind() {
     // Whoever is no guest answers for the space.
     let deleted = world.send(root(), request("DELETE", &path, &Value::Null));
     assert!(deleted.await.status.is_success());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_does_with_its_child_what_its_grant_gives() {
+    let world = World::with_ledger().await;
+    let web = world.vm("web").await;
+    let given = ["vm.read", "vm.exec", "vm.power"];
+    grant_with(&world, &web, &given, json!({})).await;
+    let guest = world.guest_is(&web).await;
+    let child = created(&world, guest, "first").await;
+    let of_child = format!("/v1/vms/{}", child.metadata.id);
+    for held in given {
+        grant_with(&world, &web, &[held], json!({})).await;
+        for (op, query) in [
+            (ops::VM_GET.spec, ""),
+            (ops::VM_EXEC.spec, ""),
+            (ops::VM_STOP.spec, "/stop?force=true"),
+            (ops::VM_START.spec, "/start"),
+        ] {
+            let request = match query {
+                "" => world.call(op, &child),
+                query => request("POST", &format!("{of_child}{query}"), &Value::Null),
+            };
+            let answer = world.ask(Caller::Guest, op, request).await;
+            let (status, body) = (answer.status, answer.body);
+            if op.privilege.unwrap().to_string() == held {
+                let is_done = status.is_success() || status == StatusCode::SWITCHING_PROTOCOLS;
+                assert!(is_done, "{held} {}: {status} {body}", op.id);
+                world.idle(&child).await;
+            } else {
+                assert_eq!(status, StatusCode::FORBIDDEN, "{held} {}: {body}", op.id);
+                let last = refusals(&world).await.pop();
+                assert_eq!(last, Some((op.id.to_owned(), DenyCode::NoGrant)));
+            }
+        }
+    }
+}
+
+/// No grant gives a right on volumes, so a guest cannot take over the disk of somebody else.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_makes_its_disks_of_what_its_grant_names() {
+    let world = World::with_ledger().await;
+    let web = world.vm("web").await;
+    for pool in ["fast", "slow"] {
+        new_pool(&world, pool).await;
+    }
+    for image in ["debian", "other"] {
+        new_image(&world, image).await;
+    }
+    new_volume(&world, "data").await;
+    let ceilings = json!({
+        "images": ["debian"], "storage": ["fast"], "vmDisk": 1, "totalDisk": 1,
+    });
+    grant_with(&world, &web, &[], ceilings).await;
+    let guest = world.guest_is(&web).await;
+    let with_disk = |disk: Value| {
+        let mut child = child("first");
+        if let Some(image) = disk["source"]["image"].as_str() {
+            child["pins"] = json!({ image: EMPTY });
+        }
+        child["spec"]["disks"] = json!({ "root": disk });
+        child
+    };
+    let exceeded = |field: &str| DenyCode::CeilingExceeded {
+        field: field.to_owned(),
+    };
+    for (disk, code) in [
+        (
+            json!({ "source": { "image": "other" }, "storage": "fast" }),
+            exceeded("images"),
+        ),
+        (
+            json!({ "source": { "image": "debian" }, "storage": "slow" }),
+            exceeded("storage"),
+        ),
+        (
+            json!({ "source": "blank", "size": 2, "storage": "fast" }),
+            exceeded("vmDisk"),
+        ),
+        (
+            json!({ "source": { "volume": "data" } }),
+            DenyCode::UseDenied { index: 0 },
+        ),
+    ] {
+        let refused = create(&world, guest, &with_disk(disk.clone())).await;
+        assert_eq!(
+            refused.status,
+            StatusCode::FORBIDDEN,
+            "{disk}: {}",
+            refused.body
+        );
+        let last = refusals(&world).await.pop();
+        assert_eq!(last, Some(("vm.create".to_owned(), code)), "{disk}");
+    }
+    let disk = json!({ "source": { "image": "debian" }, "storage": "fast" });
+    let made = create(&world, guest, &with_disk(disk)).await;
+    assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
 }
 
 /// The VM would fit on another node as well, and nobody who only asks for one says where.

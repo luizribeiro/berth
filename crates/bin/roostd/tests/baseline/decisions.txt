@@ -2387,6 +2387,38 @@ vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
 vm.get Screen root: vm.read on vm /vms/first in lab under web for a time [] -> allow
 vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
 
+# guests::a_guest_does_with_its_child_what_its_grant_gives
+audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
+grant.put Permit root: grant.modify on grant /projects/lab grant agents in lab [grant.read] -> allow by LocalAdmin
+grant.put Screen root: grant.modify on grant /projects/lab grant agents in lab [grant.read] -> allow
+placement.plan Permit within vm.create guest web: vm.create on vm /projects/lab [] for memory=128 nodes=[home] ttlSeconds=some vcpus=1 -> allow by grant agents
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit guest web: vm.create on vm /projects/lab [] for memory=128 nodes=[home] ttlSeconds=some vcpus=1 -> allow by grant agents
+vm.create Permit root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Screen guest web: vm.create on vm /projects/lab [] for memory=128 nodes=[home] ttlSeconds=some vcpus=1 -> allow
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.exec Deny guest web: vm /vms/first in lab under web for a time -> NoGrant
+vm.exec Permit guest web: vm.exec on vm /vms/first in lab under web for a time [] -> allow by grant agents
+vm.exec Screen guest web: vm.exec on vm /vms/first in lab under web for a time [] -> NoGrant; allow; NoGrant
+vm.get Deny guest web: vm /vms/first in lab under web for a time -> NoGrant
+vm.get Has guest web: vm.credentials on vm /vms/first in lab under web for a time -> no
+vm.get Has root: vm.credentials on vm /vms/first in lab under web for a time -> yes
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit guest web: vm.read on vm /vms/first in lab under web for a time [] -> allow by grant agents; NoGrant
+vm.get Permit root: vm.read on vm /vms/first in lab under web for a time [] -> allow by LocalAdmin
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen guest web: vm.read on vm /vms/first in lab under web for a time [] -> allow; NoGrant
+vm.get Screen root: vm.read on vm /vms/first in lab under web for a time [] -> allow
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+vm.start Deny guest web: vm /vms/first in lab under web for a time -> NoGrant
+vm.start Permit guest web: vm.power on vm /vms/first in lab under web for a time [] -> NoGrant; allow by grant agents
+vm.start Screen guest web: vm.power on vm /vms/first in lab under web for a time [] -> NoGrant; allow
+vm.stop Deny guest web: vm /vms/first in lab under web for a time -> NoGrant
+vm.stop Permit guest web: vm.power on vm /vms/first in lab under web for a time [] -> NoGrant; allow by grant agents
+vm.stop Screen guest web: vm.power on vm /vms/first in lab under web for a time [] -> NoGrant; allow
+
 # guests::a_guest_gets_vms_where_its_grant_lets_it
 grant.put Permit root: grant.modify on grant /projects/lab grant agents in lab [grant.read] -> allow by LocalAdmin
 placement.plan Permit guest web: vm.create on vm /projects/lab [] for memory=128 nodes=[home] ttlSeconds=some vcpus=1 -> allow by grant agents
@@ -2437,6 +2469,31 @@ vm.create Screen root: vm.create on vm /projects/lab [] -> allow
 vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
 vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
 vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+
+# guests::a_guest_makes_its_disks_of_what_its_grant_names
+audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
+grant.put Permit root: grant.modify on grant /projects/lab grant agents in lab [grant.read] -> allow by LocalAdmin
+image.import Permit root: image.import on image /images/debian [storage.use on storage /storage/default, image.read] -> allow by LocalAdmin
+image.import Permit root: image.import on image /images/other [storage.use on storage /storage/default, image.read] -> allow by LocalAdmin
+placement.plan Permit within vm.create guest web: vm.create on vm /projects/lab [image.use on image /images/debian, storage.use on storage /storage/fast] for disk=1 images={debian:30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58} memory=128 nodes=[home] storage=[fast] ttlSeconds=some vcpus=1 -> allow by grant agents
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+storage.put Permit root: storage.modify on storage /storage/fast [storage.read] -> allow by LocalAdmin
+storage.put Permit root: storage.modify on storage /storage/slow [storage.read] -> allow by LocalAdmin
+vm.create Deny guest web: vm /projects/lab -> CeilingExceeded { field: "images" }; CeilingExceeded { field: "storage" }; CeilingExceeded { field: "vmDisk" }; UseDenied { index: 0 }
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit guest web: vm.create on vm /projects/lab [image.use on image /images/debian, storage.use on storage /storage/fast] for disk=1 images={debian:30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58} memory=128 nodes=[home] storage=[fast] ttlSeconds=some vcpus=1 -> allow by grant agents
+vm.create Permit root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Screen guest web: vm.create on vm /projects/lab [image.use on image /images/debian, storage.use on storage /storage/fast] for disk=1 images={debian:30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58} memory=128 nodes=[home] storage=[fast] ttlSeconds=some vcpus=1 -> allow
+vm.create Screen guest web: vm.create on vm /projects/lab [image.use on image /images/debian, storage.use on storage /storage/slow] for disk=1 images={debian:30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58} memory=128 nodes=[home] storage=[slow] ttlSeconds=some vcpus=1 -> CeilingExceeded { field: "storage" }
+vm.create Screen guest web: vm.create on vm /projects/lab [image.use on image /images/other, storage.use on storage /storage/fast] for disk=1 images={other:30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58} memory=128 nodes=[home] storage=[fast] ttlSeconds=some vcpus=1 -> CeilingExceeded { field: "images" }
+vm.create Screen guest web: vm.create on vm /projects/lab [storage.use on storage /storage/fast] for disk=2 memory=128 nodes=[home] storage=[fast] ttlSeconds=some vcpus=1 -> CeilingExceeded { field: "vmDisk" }
+vm.create Screen guest web: vm.create on vm /projects/lab [volume.use on volume /volumes/data in lab] for memory=128 nodes=[home] ttlSeconds=some vcpus=1 -> UseDenied { index: 0 }
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+volume.put Permit root: volume.create on volume /volumes/data in lab [storage.use on storage /storage/default, volume.read] -> allow by LocalAdmin
 
 # guests::no_node_is_asked_about_a_vm_that_a_grant_has_no_room_for
 audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin

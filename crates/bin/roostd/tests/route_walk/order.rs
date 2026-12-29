@@ -91,15 +91,23 @@ async fn as_root(world: &World, method: &str, path: &str, body: &Value) -> Answe
     answer
 }
 
-async fn new_pool(world: &World, called: &str) {
+pub async fn new_pool(world: &World, called: &str) {
     let path = format!("/v1/storage-pools/{called}");
     let pool = json!({ "spec": { "path": null } });
     as_root(world, "PUT", &path, &pool).await;
 }
 
-async fn new_volume(world: &World, called: &str) {
+pub async fn new_volume(world: &World, called: &str) {
     let path = format!("/v1/volumes/{called}?project=lab");
     as_root(world, "PUT", &path, &json!({ "spec": { "size": 1 } })).await;
+}
+
+/// It has the digest [`EMPTY`].
+pub async fn new_image(world: &World, called: &str) {
+    let import = format!("/v1/images/{called}/content?format=raw&sha256={EMPTY}");
+    let import = request("POST", &import, &Value::Null).map(|_| Bytes::from(vec![0; 1 << 20]));
+    let imported = world.send(root(), import).await;
+    assert_eq!(imported.status, StatusCode::CREATED, "{}", imported.body);
 }
 
 /// The VM `web` in the project `lab`, which nobody protects.
@@ -128,7 +136,7 @@ async fn web_in(world: &World, pools: &[&str]) -> String {
 }
 
 /// The digest of a MiB of zeros.
-const EMPTY: &str = "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58";
+pub const EMPTY: &str = "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58";
 
 fn image(digit: &str) -> String {
     format!("sha256:{}", digit.repeat(64))
@@ -361,10 +369,7 @@ async fn a_copy_needs_what_it_takes_and_then_rights_on_the_original() {
     new_pool(&world, "fast").await;
     new_pool(&world, "slow").await;
     new_volume(&world, "data").await;
-    let import = format!("/v1/images/debian/content?format=raw&sha256={EMPTY}");
-    let import = request("POST", &import, &Value::Null).map(|_| Bytes::from(vec![0; 1 << 20]));
-    let imported = world.send(root(), import).await;
-    assert_eq!(imported.status, StatusCode::CREATED, "{}", imported.body);
+    new_image(&world, "debian").await;
     let create = json!({
         "pins": { "debian": EMPTY },
         "spec": {
