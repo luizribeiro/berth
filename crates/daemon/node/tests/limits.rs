@@ -235,6 +235,9 @@ async fn all_disks_of_a_vm_count_together() {
 }
 
 /// Whoever owns the machine decides about it, and the fleet can only be stricter.
+///
+/// shows node.limits on any
+/// refuses node.limits on any
 #[tokio::test]
 async fn the_file_of_a_node_is_a_limit_for_the_whole_fleet() {
     let mut world = World::new();
