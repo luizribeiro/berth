@@ -634,6 +634,7 @@ pub(super) fn catalogue(root: &Path, opts: Options) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::schema;
 
     #[test]
     fn stale_and_unavailable_claims_cannot_pass_a_filtered_query() -> Result<()> {
@@ -721,7 +722,10 @@ mod tests {
 
     #[test]
     fn the_index_has_every_feature_and_input() -> Result<()> {
-        index(&Path::new(env!("CARGO_MANIFEST_DIR")).join(".."), true)
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        // The inputs come from these files, so a new one is missing until they are written.
+        schema::check(&root, &schema::generated()?)?;
+        index(&root, true)
     }
 
     #[test]
