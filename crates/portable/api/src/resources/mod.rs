@@ -33,6 +33,8 @@ pub use workload::*;
 
 use crate::{Payload, payload};
 
+crate::declare::families![vm];
+
 roost_types::keyed_enum!(Kind {
     Vm => "vm",
     Image => "image",

@@ -26,7 +26,7 @@ fn exporting_image_bytes_requires_a_pin_and_permission_to_use_the_image() {
     assert_eq!(export["parameters"][1]["name"], "sha256");
     assert_eq!(export["parameters"][1]["required"], true);
     let op = roost_api::find("image.export").unwrap();
-    assert_eq!(op.uses, &[roost_auth::Privilege::ImageUse]);
+    assert_eq!(op.uses(), [roost_auth::Privilege::ImageUse]);
     assert_eq!(op.auth, AuthKind::Principal);
     let content = roost_api::find("image.content").unwrap();
     assert_eq!(content.auth, AuthKind::Node);

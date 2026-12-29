@@ -4,11 +4,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use roost_api::{AuthKind, IfMatch, OPS, OpScope, OpSpec, PayloadKind};
+use roost_api::{AuthKind, IfMatch, OPS, OpScope, OpSpec, PayloadKind, Rule};
 use roost_auth::GuestExposure;
 use serde_json::{Value, json};
 
 const FROZEN: &str = include_str!("baseline/operations.jsonl");
+const RULES: &str = include_str!("baseline/rules.txt");
 
 fn facts(op: &OpSpec) -> Value {
     let caller = match op.auth {
@@ -55,7 +56,7 @@ fn facts(op: &OpSpec) -> Value {
         "guest": guest,
         "runsOn": runs_on,
         "reads": op.reads(),
-        "uses": op.uses,
+        "uses": op.uses(),
         "version": version,
         "guardsManager": op.guards_manager(),
         "manifest": op.manifest_kind(),
@@ -88,6 +89,44 @@ fn no_operation_changed_with_its_place() {
         .map(|id| format!("- {:?}\n+ {:?}", frozen.get(id), now.get(id)))
         .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+fn text(rule: &Rule) -> String {
+    match rule {
+        Rule::OnTarget(privilege) => format!("{privilege} on the target"),
+        Rule::One(object, privilege) => format!("{privilege} on one: {}", object.about),
+        Rule::Each(object, privilege) => format!("{privilege} on any number: {}", object.about),
+        Rule::Spec(named) => format!("whatever the spec names: {named:?}"),
+        Rule::InService(privilege, owner) => format!("{privilege} by the service: {owner:?}"),
+    }
+}
+
+/// The frozen facts have the privileges of every operation, but not on what and in which order they
+/// were checked. Each family that gets rules writes that down in the fixture.
+#[test]
+fn rules_say_what_the_handlers_checked() {
+    let lines = RULES.lines().filter(|line| !line.starts_with('#'));
+    let mut reviewed = BTreeMap::<_, Vec<_>>::new();
+    for line in lines.filter(|line| !line.is_empty()) {
+        match line.strip_prefix("  ") {
+            None => assert!(
+                reviewed.insert(line, Vec::new()).is_none(),
+                "{line} is there twice"
+            ),
+            Some(rule) => {
+                let mut last = reviewed.last_entry().expect("a rule follows an operation");
+                last.get_mut().push(rule.to_owned());
+            }
+        }
+    }
+    let ruled = OPS.iter().filter(|op| !op.rules.is_empty());
+    let now: BTreeMap<_, Vec<_>> = ruled
+        .map(|op| (op.id, op.rules.iter().map(text).collect()))
+        .collect();
+    let ids: BTreeSet<_> = reviewed.keys().chain(now.keys()).collect();
+    for id in ids {
+        assert_eq!(now.get(id), reviewed.get(id), "{id}");
+    }
 }
 
 /// The router takes the first that fits, so the order of the declarations would decide otherwise.

@@ -190,7 +190,7 @@ fn a_spec_is_checked_for_everything_it_names() {
             Privilege::VmNest,
             Privilege::NodeTarget,
         ] {
-            assert!(op.uses.contains(&privilege), "{op:?} {privilege}");
+            assert!(op.uses().contains(&privilege), "{op:?} {privilege}");
         }
     }
 }
@@ -347,21 +347,21 @@ fn snapshot_changes_are_versioned_and_require_access_to_credentials() {
         assert_eq!(op.target, TargetKind::Vm);
         assert_eq!(op.guest, GuestExposure::Never);
         assert!(op.takes_version());
-        assert!(op.uses.contains(&Privilege::VmCredentials));
+        assert!(op.uses().contains(&Privilege::VmCredentials));
     }
     for op in [ops::VM_SNAPSHOT_CREATE.spec, ops::VM_SNAPSHOT_RESTORE.spec] {
-        assert!(op.uses.contains(&Privilege::StorageUse));
+        assert!(op.uses().contains(&Privilege::StorageUse));
     }
     assert!(
         ops::VM_SNAPSHOT_RESTORE
             .spec
-            .uses
+            .uses()
             .contains(&Privilege::VmPower)
     );
     assert!(
         ops::VM_SNAPSHOT_RESTORE
             .spec
-            .uses
+            .uses()
             .contains(&Privilege::VmConfigure)
     );
     assert!(!ops::VM_SNAPSHOT_LIST.spec.takes_version());

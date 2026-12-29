@@ -12,8 +12,9 @@ use serde_json::Value;
 
 use crate::{
     AuthKind, Declaration, IfMatch, Manifest, Method, Op, OpScope, OpSpec,
+    declare::join,
     params::*,
-    payload::{Bytes, NoBody, Payload, PayloadKind, Upgrade, json_schema},
+    payload::{Bytes, NoBody, Upgrade},
     resources::*,
 };
 
@@ -32,57 +33,19 @@ macro_rules! ops {
             #[doc = $summary]
             pub const $name: Op<$params, $query, $body, $reply> = Op::new(const { &OpSpec {
                 id: $id,
-                method: Method::$method,
                 path: $path,
-                path_params: <$params as PathParams>::NAMES,
-                path_schemas: <$params as PathParams>::schemas,
                 privilege: ops!(@privilege $privilege),
                 target: TargetKind::$target,
                 guest: GuestExposure::$guest,
                 scope: OpScope::$scope,
-                body: <$body as Payload>::KIND,
-                reply: <$reply as Payload>::KIND,
-                shows_object: <$reply as Payload>::HAS_OBJECT,
                 summary: $summary,
-                query_schema: json_schema::<$query>,
-                request_schema: <$body as Payload>::schema,
-                response_schema: <$reply as Payload>::schema,
                 $($($field: $value,)*)?
-                ..like(Method::$method)
+                ..OpSpec::of::<$params, $query, $body, $reply>(Method::$method)
             } });
         )*
 
-        pub static OPS: &[&OpSpec] = &[$($name.spec),*];
+        const HERE: &[&OpSpec] = &[$($name.spec),*];
     };
-}
-
-const fn like(method: Method) -> OpSpec {
-    OpSpec {
-        id: "",
-        method,
-        path: "",
-        path_params: &[],
-        path_schemas: <NoPath as PathParams>::schemas,
-        auth: AuthKind::Principal,
-        privilege: None,
-        uses: &[],
-        alternate: None,
-        target: TargetKind::System,
-        guest: GuestExposure::Never,
-        scope: OpScope::Local,
-        version: match method {
-            Method::Put | Method::Patch | Method::Delete => IfMatch::Optional,
-            Method::Get | Method::Post => IfMatch::Never,
-        },
-        body: PayloadKind::Empty,
-        reply: PayloadKind::Empty,
-        shows_object: false,
-        success: 200,
-        summary: "",
-        query_schema: json_schema::<NoQuery>,
-        request_schema: <NoBody as Payload>::schema,
-        response_schema: <NoBody as Payload>::schema,
-    }
 }
 
 /// What a spec can name: images, volumes, storage pools, networks and nodes. And whether the VM may run
@@ -165,12 +128,12 @@ ops! {
 
     VM_CREATE: "vm.create" Post "/v1/vms"
         (NoPath, NoQuery, CreateVm) -> VmCreated
-        [VmCreate, Vm, Granted, Place] { success: 202, uses: SPEC_USES }
+        [VmCreate, Vm, Granted, Place] { success: 202, listed: SPEC_USES }
         "Create a VM on the node that placement chooses";
 
     VM_PUT: "vm.put" Put "/v1/vms/{vm}"
         (VmPath, PutQuery, PutVm) -> Applied<Vm>
-        [VmConfigure, Vm, Never, Host] { uses: CHANGE_USES }
+        [VmConfigure, Vm, Never, Host] { listed: CHANGE_USES }
         "Replace the spec of a VM that exists";
 
     VM_GET: "vm.get" Get "/v1/vms/{vm}"
@@ -185,7 +148,7 @@ ops! {
 
     VM_PATCH: "vm.patch" Patch "/v1/vms/{vm}"
         (VmPath, PutQuery, PatchVm) -> Applied<Vm>
-        [VmConfigure, Vm, Never, Host] { uses: CHANGE_USES }
+        [VmConfigure, Vm, Never, Host] { listed: CHANGE_USES }
         "Change part of a VM";
 
     VM_DELETE: "vm.delete" Delete "/v1/vms/{vm}"
@@ -230,63 +193,31 @@ ops! {
 
     VM_RENAME: "vm.rename" Post "/v1/vms/{vm}/rename"
         (VmPath, ProjectQuery, RenameVm) -> Vm
-        [VmConfigure, Vm, Never, Host] { uses: RENAME_USES }
+        [VmConfigure, Vm, Never, Host] { listed: RENAME_USES }
         "Give a VM another name";
     VM_BACKUP: "vm.backup" Post "/v1/vms/{vm}/backup"
         (VmPath, ProjectQuery, BackupVm) -> Operation
-        [BackupCreate, Vm, Never, Host] { success: 202, uses: &[Privilege::VmPower] }
+        [BackupCreate, Vm, Never, Host] { success: 202, listed: &[Privilege::VmPower] }
         "Back up a stopped VM into a directory of its node";
 
     VM_RESTORE: "vm.restore" Post "/v1/vms/{vm}/restore"
         (VmPath, ProjectQuery, RestoreVm) -> Operation
         [BackupRestore, Vm, Never, Host] {
             success: 202,
-            uses: &[Privilege::VmConfigure, Privilege::VmCredentials]
+            listed: &[Privilege::VmConfigure, Privilege::VmCredentials]
         }
         "Give a stopped VM the disks of one of its backups";
 
-    VM_SNAPSHOT_LIST: "vm.snapshot.list" Get "/v1/vms/{vm}/snapshots"
-        (VmPath, ProjectQuery, NoBody) -> VmSnapshots
-        [VmRead, Vm, Never, Host]
-        "List local disk snapshots of one VM";
-
-    VM_SNAPSHOT_CREATE: "vm.snapshot.create" Post "/v1/vms/{vm}/snapshots"
-        (VmPath, ProjectQuery, SnapshotVm) -> Operation
-        [BackupCreate, Vm, Never, Host] {
-            success: 202,
-            version: IfMatch::Required,
-            uses: &[Privilege::VmCredentials, Privilege::StorageUse]
-        }
-        "Save the disks and EFI variables of a stopped VM on its node";
-
-    VM_SNAPSHOT_RESTORE: "vm.snapshot.restore" Post "/v1/vms/{vm}/snapshots/restore"
-        (VmPath, ProjectQuery, SnapshotVm) -> Operation
-        [BackupRestore, Vm, Never, Host] {
-            success: 202,
-            version: IfMatch::Required,
-            uses: &[Privilege::VmConfigure, Privilege::VmPower, Privilege::VmCredentials, Privilege::StorageUse]
-        }
-        "Restore the disks and EFI variables of a stopped VM from a local snapshot";
-
-    VM_SNAPSHOT_DELETE: "vm.snapshot.delete" Post "/v1/vms/{vm}/snapshots/delete"
-        (VmPath, ProjectQuery, SnapshotVm) -> Operation
-        [VmConfigure, Vm, Never, Host] {
-            success: 202,
-            version: IfMatch::Required,
-            uses: &[Privilege::VmCredentials]
-        }
-        "Delete a local disk snapshot of one VM";
-
     VM_MOVE: "vm.move" Post "/v1/vms/{vm}/move"
         (VmPath, ProjectQuery, MoveVm) -> MoveReply
-        [VmConfigure, Vm, Never, Host] { uses: MOVE_USES }
+        [VmConfigure, Vm, Never, Host] { listed: MOVE_USES }
         "Move a stopped VM to another node";
 
     VM_CLONE: "vm.clone" Post "/v1/vms/{vm}/clone"
         (VmPath, ProjectQuery, CloneVm) -> VmCreated
         [VmRead, Vm, Never, Host] {
             success: 202,
-            uses: CLONE_USES
+            listed: CLONE_USES
         }
         "Copy a stopped VM under a new identity";
 
@@ -317,7 +248,7 @@ ops! {
 
     PLACEMENT_PLAN: "placement.plan" Post "/v1/placement/plan"
         (NoPath, NoQuery, PlanRequest) -> PlanReply
-        [VmCreate, Vm, Granted, Local] { uses: SPEC_USES }
+        [VmCreate, Vm, Granted, Local] { listed: SPEC_USES }
         "Show where a VM would run, and why";
 
     IMAGE_LIST: "image.list" Get "/v1/images"
@@ -332,7 +263,7 @@ ops! {
 
     IMAGE_PUT: "image.put" Put "/v1/images/{image}"
         (ImagePath, PutQuery, PutRequest<ImageSpec>) -> Applied<Image>
-        [ImageImport, Image, Never, Local] { uses: &[Privilege::StorageUse] }
+        [ImageImport, Image, Never, Local] { listed: &[Privilege::StorageUse] }
         "Create or replace an image";
 
     IMAGE_DELETE: "image.delete" Delete "/v1/images/{image}"
@@ -342,17 +273,17 @@ ops! {
 
     IMAGE_IMPORT: "image.import" Post "/v1/images/{image}/content"
         (ImagePath, ImportQuery, Bytes) -> Image
-        [ImageImport, Image, Never, Local] { success: 201, version: IfMatch::Optional, uses: &[Privilege::StorageUse] }
+        [ImageImport, Image, Never, Local] { success: 201, version: IfMatch::Optional, listed: &[Privilege::StorageUse] }
         "Upload an image";
 
     IMAGE_CONVERT: "image.convert" Post "/v1/images/{image}/convert"
         (ImagePath, NoQuery, ConvertImage) -> Image
-        [ImageImport, Image, Never, Local] { success: 201, uses: &[Privilege::ImageRead, Privilege::ImageUse, Privilege::StorageUse] }
+        [ImageImport, Image, Never, Local] { success: 201, listed: &[Privilege::ImageRead, Privilege::ImageUse, Privilege::StorageUse] }
         "Convert a pinned local image into a new name without overwriting anything";
 
     IMAGE_EXPORT: "image.export" Get "/v1/images/{image}/content"
         (ImagePath, ExportQuery, NoBody) -> Bytes
-        [ImageRead, Image, Never, Local] { uses: &[Privilege::ImageUse] }
+        [ImageRead, Image, Never, Local] { listed: &[Privilege::ImageUse] }
         "Download a named image at its expected digest";
 
     IMAGE_CONTENT: "image.content" Get "/v1/images/by-digest/{sha256}/content"
@@ -372,7 +303,7 @@ ops! {
 
     VOLUME_PUT: "volume.put" Put "/v1/volumes/{volume}"
         (VolumePath, PutQuery, PutRequest<VolumeSpec>) -> Applied<Volume>
-        [VolumeCreate, Volume, Never, Local] { uses: &[Privilege::StorageUse] }
+        [VolumeCreate, Volume, Never, Local] { listed: &[Privilege::StorageUse] }
         "Create or replace a volume";
 
     VOLUME_DELETE: "volume.delete" Delete "/v1/volumes/{volume}"
@@ -557,7 +488,7 @@ ops! {
 
     GRANT_PUT: "grant.put" Put "/v1/access/grants/{name}"
         (NamePath, PutQuery, PutRequest<GrantSpec>) -> Applied<Grant>
-        [GrantModify, Grant, Never, Home] { uses: &[Privilege::GrantBind] }
+        [GrantModify, Grant, Never, Home] { listed: &[Privilege::GrantBind] }
         "Create or replace a grant";
 
     GRANT_DELETE: "grant.delete" Delete "/v1/access/grants/{name}"
@@ -702,7 +633,7 @@ ops! {
 
     BACKUP_RESTORE: "backup.restore" Post "/v1/nodes/{node}/backups/{backup}/restore"
         (BackupPath, NoQuery, RestoreBackup) -> VmCreated
-        [BackupRestore, Backup, Never, Host] { success: 202, uses: RESTORE_USES }
+        [BackupRestore, Backup, Never, Host] { success: 202, listed: RESTORE_USES }
         "Make another VM with the disks of a backup";
 
     BACKUP_DELETE: "backup.delete" Delete "/v1/nodes/{node}/backups/{backup}"
@@ -845,6 +776,10 @@ ops! {
         [NodeRpc, Grant, Never, Home] { auth: AuthKind::Node, success: 204 }
         "Return leased capacity";
 }
+
+pub use crate::resources::ops::*;
+
+pub static OPS: &[&OpSpec] = join![HERE, crate::resources::ops::ALL];
 
 /// Resources with the same list, get, put and delete operations in the CLI and manifests.
 pub trait Collection: Sized {

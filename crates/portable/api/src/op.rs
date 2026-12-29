@@ -1,9 +1,9 @@
 use std::{fmt, marker::PhantomData};
 
 use roost_auth::{GuestExposure, Privilege, TargetKind, guards_manager};
-use schemars::{Schema, SchemaGenerator};
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 
-use crate::{Payload, PayloadKind, params::PathParams};
+use crate::{InManifest, Payload, PayloadKind, Rule, params::PathParams, payload::json_schema};
 
 roost_types::keyed_enum!(Method {
     Get => "GET",
@@ -77,9 +77,12 @@ pub struct OpSpec {
     pub auth: AuthKind,
     /// `None` when any principal may call it, or when the service checks more than the table says.
     pub privilege: Option<Privilege>,
-    /// Checked in addition, on the objects that the request names. Which of them apply depends on
-    /// the request.
-    pub uses: &'static [Privilege],
+    /// Checked in addition, in this order.
+    pub rules: &'static [Rule],
+    /// Those that the reference lists before the others, whatever the order of the checks.
+    pub listed_first: &'static [Privilege],
+    /// The privileges of a family that has no rules yet.
+    pub listed: &'static [Privilege],
     pub target: TargetKind,
     /// What to check instead when the request is about another kind of target.
     pub alternate: Option<(TargetKind, Privilege)>,
@@ -90,6 +93,9 @@ pub struct OpSpec {
     pub reply: PayloadKind,
     /// Whether the reply has the object that the operation is about.
     pub shows_object: bool,
+    /// The operation that shows this object to whoever only wants to look at it.
+    pub shown_by: Option<&'static OpSpec>,
+    pub manifest: InManifest,
     pub success: u16,
     pub summary: &'static str,
     pub path_schemas: PathSchemaFn,
@@ -99,6 +105,54 @@ pub struct OpSpec {
 }
 
 impl OpSpec {
+    /// What the types say, and what is so unless a declaration says something else.
+    pub(crate) const fn of<P: PathParams, Q: JsonSchema, B: Payload, R: Payload>(
+        method: Method,
+    ) -> Self {
+        Self {
+            id: "",
+            method,
+            path: "",
+            path_params: P::NAMES,
+            auth: AuthKind::Principal,
+            privilege: None,
+            rules: &[],
+            listed_first: &[],
+            listed: &[],
+            target: TargetKind::System,
+            alternate: None,
+            guest: GuestExposure::Never,
+            scope: OpScope::Local,
+            version: match method {
+                Method::Put | Method::Patch | Method::Delete => IfMatch::Optional,
+                Method::Get | Method::Post => IfMatch::Never,
+            },
+            body: B::KIND,
+            reply: R::KIND,
+            shows_object: R::HAS_OBJECT,
+            shown_by: None,
+            manifest: InManifest::Unrelated,
+            success: 200,
+            summary: "",
+            path_schemas: P::schemas,
+            query_schema: json_schema::<Q>,
+            request_schema: B::schema,
+            response_schema: R::schema,
+        }
+    }
+
+    /// Every privilege that a request can need besides [`Self::privilege`] and [`Self::reads`].
+    pub fn uses(&self) -> Vec<Privilege> {
+        let of_rules = self.rules.iter().flat_map(Rule::privileges);
+        let mut uses = Vec::new();
+        for privilege in (self.listed_first.iter().chain(self.listed).copied()).chain(of_rules) {
+            if !uses.contains(&privilege) {
+                uses.push(privilege);
+            }
+        }
+        uses
+    }
+
     /// By the rule that `authorize` applies. Lists are about no single object, so no manager.
     pub fn guards_manager(&self) -> bool {
         let guards = |privilege| guards_manager(self.id, privilege);
@@ -114,6 +168,9 @@ impl OpSpec {
     pub fn reads(&self) -> Option<Privilege> {
         if self.method == Method::Get || !self.shows_object {
             return None;
+        }
+        if let Some(look) = self.shown_by {
+            return look.privilege;
         }
         let mut looks = crate::OPS.iter().filter(|op| op.method == Method::Get);
         looks

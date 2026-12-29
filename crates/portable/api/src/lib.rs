@@ -1,6 +1,7 @@
 //! One table of operations drives the router, the client, the OpenAPI document and the Nix options.
 
 mod changes;
+mod declare;
 mod lenient;
 mod manifest;
 mod op;
@@ -10,6 +11,7 @@ mod params;
 mod payload;
 mod problem;
 mod resources;
+mod rule;
 mod stream;
 mod validate;
 
@@ -27,6 +29,7 @@ pub use problem::{Problem, ProblemCode};
 pub use resources::*;
 pub use roost_spec::FieldError;
 pub use roost_types::StreamChannel;
+pub use rule::{InManifest, Named, NothingElse, Owner, Rule, SpecUse, Touched, Touches};
 pub use stream::MAX_MESSAGE;
 pub use validate::Validate;
 

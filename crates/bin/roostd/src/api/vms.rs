@@ -497,7 +497,7 @@ async fn snapshot(
     call.screen(target).await?;
     let current = call.current().await?;
     let mut uses = Vec::new();
-    for &privilege in call.spec.uses {
+    for privilege in call.spec.uses() {
         if privilege == Privilege::StorageUse {
             let spec = settings::of_vm(&current)?.spec;
             let mut pools: BTreeSet<_> = spec

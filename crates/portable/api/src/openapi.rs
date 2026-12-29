@@ -90,7 +90,7 @@ fn operation(op: &OpSpec, generator: &mut SchemaGenerator) -> Value {
             OpScope::Fanout => "all",
         },
     });
-    let uses: Vec<_> = op.reads().iter().chain(op.uses).copied().collect();
+    let uses: Vec<_> = op.reads().into_iter().chain(op.uses()).collect();
     if !uses.is_empty() {
         operation["x-roost-uses"] = json!(uses);
     }
