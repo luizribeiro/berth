@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script="$PWD/scripts/retired-features"
+repo=$(mktemp -d)
+trap 'rm -rf "$repo"' EXIT
+cd "$repo"
+git init --quiet --initial-branch work
+git config user.name Test
+git config user.email test@example.invalid
+git config commit.gpgsign false
+
+# Commits an index with these names, or none without any. Those of inputs have a space.
+commit() {
+    local message=$1; shift
+    mkdir -p docs
+    if (( $# )); then
+        printf '%s\n' "$@" | jq --raw-input --null-input \
+            '[inputs] | {features: map(select(contains(" ") | not)), inputs: map(select(contains(" ")))}' >docs/feature-index.json
+    else
+        rm -f docs/feature-index.json
+    fi
+    git add --all
+    # GitHub keeps the line ends of a message from the browser and adds none at its end. Git would
+    # change both.
+    printf %s "$message" | git commit --quiet --allow-empty --cleanup verbatim --file -
+}
+
+# Runs the check, which has to end like this and say this.
+expect() {
+    local expected=$1 arguments=$2 text=$3 output status=0
+    # shellcheck disable=SC2086
+    output=$("$script" $arguments 2>&1) || status=$?
+    if (( status != expected )) || [[ $output != *"$text"* ]]; then
+        printf 'expected %s and "%s", got %s:\n%s\n' "$expected" "$text" "$status" "$output" >&2
+        exit 1
+    fi
+}
+
+all=(vm.stop 'vm.stop query force' vm.stop.timeout 'vm.stop grace' 'node.toml fleet')
+
+commit 'Begin without an index'
+git update-ref refs/remotes/origin/main HEAD
+expect 1 '' 'has no docs/feature-index.json'
+# Nothing can check this line, because there was no index before.
+commit $'Add the index\n\nRetires-Input: vm.gone' "${all[@]}"
+first=$(git rev-parse HEAD)
+expect 0 '' "this starts from $first, which added it."$'\nThere is nothing to compare yet'
+commit 'Lose an input before the index is on main' "${all[@]:0:4}"
+expect 1 '' $'no commit message says so. If it is intended, end one with this paragraph:\n  Retires-Input: node.toml fleet\nSee'
+commit $'Say so\n\nRetires-Input: node.toml fleet' "${all[@]:0:4}"
+expect 0 '' '2 features and 3 inputs before, 2 and 2 after.'
+commit 'Drop the index'
+expect 1 '' "$(git rev-parse HEAD) has no docs/feature-index.json"
+commit 'Add it again' "${all[@]:0:4}"
+expect 0 '' "this starts from $first"
+git reset --quiet --hard "$first"
+git update-ref refs/remotes/origin/main HEAD
+expect 0 '' "Comparing $first with $first."$'\nThere is nothing to compare yet'
+
+commit 'Lose a feature' "${all[@]:1}"
+expect 1 '' $'this paragraph:\n  Retires-Feature: vm.stop\nSee'
+expect 0 'HEAD HEAD^' '1 features and 3 inputs before, 2 and 3 after.'
+git reset --quiet --hard origin/main
+
+commit 'Lose an input' "${all[@]:0:1}" "${all[@]:2}"
+expect 1 '' $'  Retires-Input: vm.stop query force\nSee \'Retiring a feature or an input\' in docs/testing.md.'
+silent=$(git rev-parse HEAD)
+commit $'Only mention the line\n\nThe line Retires-Input: vm.stop query force is missing.\n\nThis would be right: a paragraph with\nRetires-Input: vm.stop query force\n\nNote: Retires-Input: vm.stop query force' "${all[@]:0:1}" "${all[@]:2}"
+expect 1 '' 'no commit message says so'
+commit $'Say so\n\nChange-Id: 7\nRetires-Input: vm.stop query force  ' "${all[@]:0:1}" "${all[@]:2}"
+expect 0 '' '2 features and 3 inputs before, 2 and 2 after.'
+expect 1 "$silent" $'did not go in this range. Remove the lines:\n  Retires-Input: vm.stop query force'
+expect 1 "origin/main $silent" 'no commit message says so'
+commit $'Say too much\n\nRetires-Feature: vm.stop' "${all[@]:0:1}" "${all[@]:2}"
+expect 1 '' $'did not go in this range. Remove the lines:\n  Retires-Feature: vm.stop'
+git reset --quiet --hard HEAD^
+
+# Main went on, so the branch lacks what only main has.
+git switch --quiet --detach origin/main
+commit 'Add to main' "${all[@]}" vm.start
+git update-ref refs/remotes/origin/main HEAD
+git switch --quiet work
+expect 0 '' '2 features and 3 inputs before, 2 and 2 after.'
+expect 1 origin/main 'Retires-Feature: vm.start'
+
+git switch --quiet --detach "$silent^"
+commit $'Retire all of it (#7)\n\n* Retire the time\r\n\r\nNobody set it.\r\n\r\nRetires-Feature: vm.stop.timeout\r\nRetires-Input: vm.stop grace\r\n\r\n* Retire the rest\n\nRetires-Feature: vm.stop\nRetires-Input: vm.stop query force' 'node.toml fleet'
+expect 0 '' '2 features and 3 inputs before, 0 and 1 after.'
+
+gone=0123456789012345678901234567890123456789
+expect 1 "$gone" "git does not have the commit $gone"
+expect 1 "${gone//[1-9]/0}" 'git does not have the commit 0000'
+git update-ref -d refs/remotes/origin/main
+expect 1 '' 'have no common commit'
+
+# What Git cannot read is neither missing nor unchanged.
+lose() { local object; object=$(git rev-parse "$1"); rm -f ".git/objects/${object:0:2}/${object:2}"; }
+squashed=$(git rev-parse HEAD)
+commit 'Change nothing' 'node.toml fleet'
+head=$(git rev-parse HEAD)
+lose "$squashed"
+expect 128 "$first" "$squashed"
+lose HEAD:docs/feature-index.json
+expect 128 "$first" "$head:docs/feature-index.json"
+lose HEAD:
+expect 1 "$first" "git cannot read $head"

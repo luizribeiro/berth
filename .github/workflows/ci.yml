@@ -5,6 +5,9 @@ on:
     branches: [main, ci/**]
   pull_request:
   workflow_dispatch:
+    inputs:
+      base:
+        description: The commit to look for retired features since. By default where the branch left main, and on main the parent of its tip.
 
 permissions:
   contents: read
@@ -52,7 +55,26 @@ jobs:
         with:
           cargo-cache: lint
       - run: scripts/test-changed-tests
+      - run: scripts/test-retired-features
       - run: .github/each just 'fmt --ci' lint wasm
+
+  # Nothing that people use may go without a commit that says so.
+  retired:
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - shell: bash
+        run: scripts/retired-features "$BASE" "$HEAD"
+        env:
+          # A pull request is checked out as merged into main.
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          # Without a base, the script takes the commit where the branch left main. On main that would
+          # be the tip itself, and only a push knows the tip before it.
+          BASE: ${{ inputs.base || github.ref == 'refs/heads/main' && (github.event.before || format('{0}^', github.sha)) || '' }}
 
   test:
     strategy:

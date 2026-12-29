@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Usage: retired-features [base] [head]. Fails if docs/feature-index.json lost a feature or an input
+# since the base and no commit message says so, or if one says so about something that is still there.
+set -euo pipefail
+
+if (( $# > 2 )); then echo "usage: scripts/retired-features [base] [head]" >&2; exit 2; fi
+index=docs/feature-index.json
+
+fail() { echo "retired-features: $1" >&2; exit 1; }
+commit() { git rev-parse --verify --quiet "$1^{commit}" || fail "git does not have the commit $1"; }
+
+head=$(commit "${2:-HEAD}")
+if [[ ${1:-} ]]; then
+    base=$(commit "$1")
+else
+    base=$(git merge-base origin/main "$head") || fail "$head and origin/main have no common commit"
+fi
+echo "Comparing $base with $head."
+
+has_index() {
+    local found
+    found=$(git ls-tree --full-tree --name-only "$1" -- "$index") || fail "git cannot read $1"
+    [[ $found ]]
+}
+has_index "$head" || fail "$head has no $index"
+if ! has_index "$base"; then
+    base=$(git log --format=%H --diff-filter=A "$base..$head" -- ":/$index" | tail -1)
+    [[ $base ]] || fail "the first one has no $index, and no commit since then added it"
+    echo "The first one has no $index, so this starts from $base, which added it."
+fi
+if [[ $base == "$head" ]]; then
+    echo "There is nothing to compare yet, because both ends are the same commit."
+    exit
+fi
+
+# Bash ignores a failure inside <( ), so Git has to be done before jq starts.
+old=$(git show "$base:$index")
+new=$(git show "$head:$index")
+# The messages need a blank line between them, because one can end without a line break.
+messages=$(git log --format=%B%n "$base..$head")
+report=$(jq --null-input --raw-output \
+    --slurpfile old <(printf %s "$old") --slurpfile new <(printf %s "$new") \
+    --rawfile messages <(printf %s "$messages") '
+    def list($kind): map("  Retires-\($kind): \(.)");
+
+    $old[0] as $old | $new[0] as $new |
+    # A squashed message has the trailers of each commit in its middle, where Git finds none.
+    # Prose can have such a line too, so all lines of its paragraph have to be trailers.
+    def said($kind): [
+        $messages | gsub("\r"; "") | splits("\n\\s*\n") / "\n" |
+        select(all(.[]; test("^[A-Za-z0-9-]+: "))) | .[] |
+        capture("^Retires-\($kind): *(?<name>.*[^ ]) *$").name
+    ] | unique;
+    ($old.features - $new.features) as $features |
+    ($old.inputs - $new.inputs) as $inputs |
+
+    "\($old.features | length) features and \($old.inputs | length) inputs before, " +
+    "\($new.features | length) and \($new.inputs | length) after.",
+    (
+        ($features - said("Feature") | list("Feature")) + ($inputs - said("Input") | list("Input")) |
+        select(. != []) |
+        "Gone, and no commit message says so. If it is intended, end one with this paragraph:", .[]
+    ),
+    (
+        (said("Feature") - $features | list("Feature")) + (said("Input") - $inputs | list("Input")) |
+        select(. != []) |
+        "A commit message names these, but they did not go in this range. Remove the lines:", .[]
+    )
+')
+echo "$report"
+# The numbers are in the first line. Any other is about a problem.
+if [[ $report == *$'\n'* ]]; then
+    echo "See 'Retiring a feature or an input' in docs/testing.md."
+    exit 1
+fi

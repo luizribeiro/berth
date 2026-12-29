@@ -140,6 +140,40 @@ A [NixOS test](../nix/tests) has the same clauses in the comment at the top of i
 
 A VMM conformance scenario lists prerequisite capabilities in brackets. For example, `pause_stops_the_guest [SerialConsole, Pause] shows [Pause]` needs the console to observe pause. It proves pause. The focused `--cap` command selects the primary witnesses. Additional assertions and refusals are searchable through `just features`. Runtime offers narrow the claims in a result. Keep `just conformance qemu --list` for the raw VMM catalogue and `just e2e snapshots` to run a whole integration suite directly.
 
+### Retiring a feature or an input
+
+CI fails if a feature or an input disappears from [the index](feature-index.json) and no commit says so. [retired-features](../scripts/retired-features) looks at everything since the branch left main, and on main at what a push brought. Commit first to run it yourself. To compare with another commit, pass it as the base. This is what it says if a move can't be cancelled any more.
+
+```console
+$ scripts/retired-features
+Comparing 468420edc9ba0a76d578a24534c50778a09edb16 with e3b17ac5167be5912b1c8017c2bf000dcd2ea957.
+311 features and 2087 inputs before, 310 and 2085 after.
+Gone, and no commit message says so. If it is intended, end one with this paragraph:
+  Retires-Feature: vm.move.cancel
+  Retires-Input: roost vm move --cancel
+  Retires-Input: vm.move cancel
+See 'Retiring a feature or an input' in docs/testing.md.
+```
+
+Add the lines to the message of the commit that removes them, without the blanks before them. Say above them what replaces the feature and what became of the tests that showed it.
+
+```text
+Let a move end by itself
+
+A move that finds no room now gives up within a minute, so nobody has to
+cancel it. The test that cancelled one now waits for that.
+
+Retires-Feature: vm.move.cancel
+Retires-Input: roost vm move --cancel
+Retires-Input: vm.move cancel
+```
+
+An input or a feature with a new name is retired under its old one. A line about something that did not go is an error too, so remove it if you bring the input back.
+
+Keep the lines when you squash. They count anywhere in a message, but only in a paragraph where every line has the form `Key: value`. A sentence that quotes one doesn't retire anything.
+
+On main it is too late to change a message. A push fails there if a squash dropped the lines, or if two branches retired the same input. If the loss was a mistake, bring the input back. Otherwise leave that one run red. The next push is compared with the main that it finds.
+
 ## Multiple nodes
 
 Local tests can join two disposable instances after creating the VM. The shared handle uses the Roost client and checks the VM ID, owner, stopped state, locks and dry-run resource version. Tests that check CLI behavior or disk contents keep those observations next to the scenario.
