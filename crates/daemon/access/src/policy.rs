@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use roost_api::{Applied, Problem, ProblemCode, RevokeQuery, RevokedKey};
+use roost_api::{Applied, Problem, ProblemCode, RevokeQuery, RevokedKey, ops};
 use roost_auth::{
     Approval, AuthContext, BuiltinRole, Creator, DenyCode, DeviceSpec, FleetSettings,
     GrantResolved, GrantSpec, Permit, Policy, PolicyChange, PolicyEntry, PolicyKind, PolicyObject,
@@ -595,7 +595,7 @@ impl Access {
         permit: &Permit,
         RevokeQuery { dry_run, unused }: RevokeQuery,
     ) -> Result<Applied<RevokedKey>, Problem> {
-        permit.require("key.revoke")?;
+        permit.require(ops::KEY_REVOKE.spec.id)?;
         let key = permit.key()?;
         let _changing = self.changing.lock().await;
         let roster = self.roster()?;

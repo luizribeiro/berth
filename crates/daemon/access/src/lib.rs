@@ -13,7 +13,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use roost_api::{
     Applied, AskProject, AuditQuery, AuditRecord, BackupKey, BackupKeySpec, Problem, ProblemCode,
-    ProjectContents, PutRequest, RevokeQuery, RevokedKey,
+    ProjectContents, PutRequest, RevokeQuery, RevokedKey, ops,
 };
 use roost_auth::{
     KeyDirectory, KeyRecord, ObjectRef, Permit, Policy, PolicyKind, PolicySpec, Principal, Signed,
@@ -221,7 +221,7 @@ impl AccessService for Access {
         permit: &Permit,
         query: AuditQuery,
     ) -> Result<Vec<AuditRecord>, Problem> {
-        permit.require("audit.list")?;
+        permit.require(ops::AUDIT_LIST.spec.id)?;
         self.log.list(&query).await
     }
 }

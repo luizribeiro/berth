@@ -8,7 +8,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use roost_api::{Backup, BackupAccess, BackupOrigin, OpenedBackup, Problem, ProblemCode};
+use roost_api::{Backup, BackupAccess, BackupOrigin, OpenedBackup, Problem, ProblemCode, ops};
 use roost_auth::{Permit, PolicyKind, Signed, Target};
 use roost_backup_core::{
     BackedUpVm, BackupDoor, DEFINITION, DiskInfo, EfiStore, KeyLabel, MANIFEST, Manifest,
@@ -1011,7 +1011,7 @@ impl BackupService for Backups {
     }
 
     async fn open(&self, permit: &Permit) -> Result<OpenedBackup, Problem> {
-        permit.require("backup.open")?;
+        permit.require(ops::BACKUP_OPEN.spec.id)?;
         let id = permit.backup_id()?;
         let (root, keeper, kept) = self.permitted(permit, None).await?;
         let backup = self.view(&root, &kept).await?;
@@ -1052,7 +1052,7 @@ impl BackupService for Backups {
     }
 
     async fn delete(&self, permit: &Permit) -> Result<(), Problem> {
-        permit.require("backup.delete")?;
+        permit.require(ops::BACKUP_DELETE.spec.id)?;
         let (root, keeper, kept) = self.permitted(permit, None).await?;
         let stays_until = self.stays_until(&root, &kept)?;
         let now = self.deps.clock.now();

@@ -5,7 +5,7 @@ use roost_api::{
     AcceptInvite, AppendChange, Applied, AskProject, ClaimFleet, CreateInvite, CreateVm, Fleet,
     Invite, JoinFleet, Node, NodeSettings, NodeSettingsObject, NodeSpec, PlanReply, PlanRequest,
     Problem, ProjectContents, PutRequest, Relay, RelaySpec, RosterHead, RosterPage, RosterQuery,
-    RosterSync, SystemAction, VmCreated,
+    RosterSync, SystemAction, VmCreated, ops,
 };
 use roost_auth::{NodeRef, Nodes, Permit, Principal, Signed, Target};
 use roost_fleet_core::{
@@ -42,7 +42,7 @@ impl FleetService for Handle {
     }
 
     async fn info(&self, permit: &Permit) -> Result<Fleet, Problem> {
-        permit.require("fleet.get")?;
+        permit.require(ops::FLEET_GET.spec.id)?;
         Ok(self.describe())
     }
 
@@ -51,7 +51,7 @@ impl FleetService for Handle {
         permit: &Permit,
         query: RosterQuery,
     ) -> Result<RosterPage, Problem> {
-        permit.require("roster.get")?;
+        permit.require(ops::ROSTER_GET.spec.id)?;
         let live = self.replica.now();
         let epoch = live.roster.head().0;
         // Counting from a fork needs both chains; from the start it is always right.
@@ -86,14 +86,14 @@ impl FleetService for Handle {
     }
 
     async fn claim(&self, permit: &Permit, claim: ClaimFleet) -> Result<Fleet, Problem> {
-        permit.require("fleet.claim")?;
+        permit.require(ops::FLEET_CLAIM.spec.id)?;
         let origin = origin(self.deps.node.id, permit, None)?;
         self.claim_for(vec![claim.into()], origin).await?;
         Ok(self.describe())
     }
 
     async fn join(&self, permit: &Permit, join: JoinFleet) -> Result<Fleet, Problem> {
-        permit.require("fleet.join")?;
+        permit.require(ops::FLEET_JOIN.spec.id)?;
         self.join_fleet(parse_token(&join.invite)?, join.name)
             .await?;
         Ok(self.describe())
@@ -112,12 +112,12 @@ impl FleetService for Handle {
         permit: &Permit,
         invite: CreateInvite,
     ) -> Result<Invite, Problem> {
-        permit.require("invite.create")?;
+        permit.require(ops::INVITE_CREATE.spec.id)?;
         self.announce(invite.invite, permit.target()).await
     }
 
     async fn revoke_invite(&self, permit: &Permit) -> Result<(), Problem> {
-        permit.require("invite.delete")?;
+        permit.require(ops::INVITE_DELETE.spec.id)?;
         let origin = origin(self.deps.node.id, permit, None)?;
         self.revoke(permit.invite_id()?, origin).await
     }
@@ -136,7 +136,7 @@ impl FleetService for Handle {
     }
 
     async fn node(&self, permit: &Permit) -> Result<Node, Problem> {
-        permit.require("node.get")?;
+        permit.require(ops::NODE_GET.spec.id)?;
         self.show_node(permit.node_id()?).await
     }
 
@@ -146,13 +146,13 @@ impl FleetService for Handle {
         put: PutRequest<NodeSpec>,
         options: WriteOptions,
     ) -> Result<Applied<Node>, Problem> {
-        permit.require("node.put")?;
+        permit.require(ops::NODE_PUT.spec.id)?;
         let options = options.permitted_by(permit);
         self.write_node(permit, put, options).await
     }
 
     async fn remove_node(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem> {
-        permit.require("node.delete")?;
+        permit.require(ops::NODE_DELETE.spec.id)?;
         let options = options.permitted_by(permit);
         self.drop_node(permit, options).await
     }
@@ -166,7 +166,7 @@ impl FleetService for Handle {
     }
 
     async fn settings(&self, permit: &Permit) -> Result<NodeSettingsObject, Problem> {
-        permit.require("node.settings.get")?;
+        permit.require(ops::NODE_SETTINGS_GET.spec.id)?;
         self.show_settings(permit).await
     }
 
@@ -176,13 +176,13 @@ impl FleetService for Handle {
         settings: PutRequest<NodeSettings>,
         options: WriteOptions,
     ) -> Result<Applied<NodeSettingsObject>, Problem> {
-        permit.require("node.settings.put")?;
+        permit.require(ops::NODE_SETTINGS_PUT.spec.id)?;
         let options = options.permitted_by(permit);
         self.write_settings(permit, settings, options).await
     }
 
     async fn change_system(&self, permit: &Permit, action: SystemAction) -> Result<(), Problem> {
-        permit.require("node.system")?;
+        permit.require(ops::NODE_SYSTEM.spec.id)?;
         self.begin_change(permit, action).await
     }
 
@@ -195,7 +195,7 @@ impl FleetService for Handle {
     }
 
     async fn relay(&self, permit: &Permit) -> Result<Relay, Problem> {
-        permit.require("relay.get")?;
+        permit.require(ops::RELAY_GET.spec.id)?;
         self.show_relay(permit.relay_name()?).await
     }
 
@@ -205,13 +205,13 @@ impl FleetService for Handle {
         relay: PutRequest<RelaySpec>,
         options: WriteOptions,
     ) -> Result<Applied<Relay>, Problem> {
-        permit.require("relay.put")?;
+        permit.require(ops::RELAY_PUT.spec.id)?;
         let options = options.permitted_by(permit);
         self.write_relay(permit, relay, options).await
     }
 
     async fn delete_relay(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem> {
-        permit.require("relay.delete")?;
+        permit.require(ops::RELAY_DELETE.spec.id)?;
         let options = options.permitted_by(permit);
         self.drop_relay(permit, options).await
     }
@@ -280,7 +280,7 @@ impl FleetService for Handle {
         permit: &Permit,
         request: QuoteRequest,
     ) -> Result<QuoteReply, Problem> {
-        permit.require("noderpc.quote")?;
+        permit.require(ops::NODERPC_QUOTE.spec.id)?;
         self.quote_for(permit, request).await
     }
 
@@ -289,7 +289,7 @@ impl FleetService for Handle {
         permit: &Permit,
         request: ReserveRequest,
     ) -> Result<ReserveReply, Problem> {
-        permit.require("noderpc.reserve")?;
+        permit.require(ops::NODERPC_RESERVE.spec.id)?;
         self.reserve_for(permit, request).await
     }
 
@@ -298,7 +298,7 @@ impl FleetService for Handle {
         permit: &Permit,
         request: ReserveRequest,
     ) -> Result<VmCreated, Problem> {
-        permit.require("noderpc.created")?;
+        permit.require(ops::NODERPC_CREATED.spec.id)?;
         self.created_for(permit, request).await
     }
 
@@ -307,7 +307,7 @@ impl FleetService for Handle {
         permit: &Permit,
         sync: RosterSync,
     ) -> Result<RosterPage, Problem> {
-        permit.require("noderpc.roster")?;
+        permit.require(ops::NODERPC_ROSTER.spec.id)?;
         self.answer_sync(permit, sync).await
     }
 }
@@ -315,7 +315,7 @@ impl FleetService for Handle {
 #[async_trait]
 impl PlacementService for Handle {
     async fn plan(&self, permit: &Permit, request: PlanRequest) -> Result<PlanReply, Problem> {
-        permit.require("placement.plan")?;
+        permit.require(ops::PLACEMENT_PLAN.spec.id)?;
         self.explain(permit, request).await
     }
 
@@ -327,7 +327,7 @@ impl PlacementService for Handle {
         evidence: CallerEvidence,
         manager: Option<Manager>,
     ) -> Result<VmCreated, Problem> {
-        permit.require("vm.create")?;
+        permit.require(ops::VM_CREATE.spec.id)?;
         self.create_vm(permit, request, body, evidence, manager)
             .await
     }

@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use roost_api::{
     Applied, BackupAccess, BackupVm, CloneVm, Event, EventQuery, LocateReply, LocateRequest,
-    Operation, PatchVm, Problem, PutVm, RestoreBackup, StreamChannel, Vm, VmCreated, VmLog,
+    Operation, PatchVm, Problem, PutVm, RestoreBackup, StreamChannel, Vm, VmCreated, VmLog, ops,
 };
 use roost_auth::{Permit, Principal, Signed, Target};
 use roost_fleet_core::VmRecord;
@@ -25,10 +25,10 @@ pub enum PowerVerb {
 impl PowerVerb {
     pub const fn op(self) -> &'static str {
         match self {
-            Self::Start => "vm.start",
-            Self::Stop => "vm.stop",
-            Self::Restart => "vm.restart",
-            Self::Reset => "vm.reset",
+            Self::Start => ops::VM_START.spec.id,
+            Self::Stop => ops::VM_STOP.spec.id,
+            Self::Restart => ops::VM_RESTART.spec.id,
+            Self::Reset => ops::VM_RESET.spec.id,
         }
     }
 }
@@ -58,9 +58,9 @@ pub enum StreamRequest {
 impl StreamRequest {
     pub const fn op(&self) -> &'static str {
         match self {
-            Self::Console { .. } => "vm.console",
-            Self::Exec(_) => "vm.exec",
-            Self::Connect { .. } => "vm.connect",
+            Self::Console { .. } => ops::VM_CONSOLE.spec.id,
+            Self::Exec(_) => ops::VM_EXEC.spec.id,
+            Self::Connect { .. } => ops::VM_CONNECT.spec.id,
         }
     }
 }
@@ -211,25 +211,33 @@ pub trait VmService: Send + Sync {
 
 #[cfg(test)]
 mod tests {
-    use roost_api::OPS;
-
     use super::*;
 
     #[test]
     fn every_verb_and_stream_is_an_operation() {
         let verbs = [
-            PowerVerb::Start,
-            PowerVerb::Stop,
-            PowerVerb::Restart,
-            PowerVerb::Reset,
+            (PowerVerb::Start, "vm.start"),
+            (PowerVerb::Stop, "vm.stop"),
+            (PowerVerb::Restart, "vm.restart"),
+            (PowerVerb::Reset, "vm.reset"),
         ];
+        for (verb, op) in verbs {
+            assert_eq!(verb.op(), op);
+        }
+        let exec = ExecRequest {
+            argv: vec!["true".to_owned()],
+            env: BTreeMap::new(),
+            cwd: None,
+            user: None,
+            pty: None,
+        };
         let streams = [
-            StreamRequest::Console { replay_bytes: 0 }.op(),
-            StreamRequest::Connect { port: 22 }.op(),
-            "vm.exec",
+            (StreamRequest::Console { replay_bytes: 0 }, "vm.console"),
+            (StreamRequest::Exec(exec), "vm.exec"),
+            (StreamRequest::Connect { port: 22 }, "vm.connect"),
         ];
-        for op in verbs.map(PowerVerb::op).into_iter().chain(streams) {
-            assert!(OPS.iter().any(|spec| spec.id == op), "{op}");
+        for (stream, op) in streams {
+            assert_eq!(stream.op(), op);
         }
     }
 }

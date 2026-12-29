@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use reqwest::Certificate;
 use roost_api::{
     Applied, Image, ImageSpec, Problem, ProblemCode, PutRequest, StoragePool, StoragePoolSpec, Vm,
-    Volume, VolumeSpec,
+    Volume, VolumeSpec, ops,
 };
 use roost_auth::{Permit, Principal, Privilege, Target};
 use roost_fleet_core::ImageFacts;
@@ -210,7 +210,7 @@ impl StorageService for Handle {
     }
 
     async fn image(&self, permit: &Permit) -> Result<Image, Problem> {
-        permit.require("image.get")?;
+        permit.require(ops::IMAGE_GET.spec.id)?;
         self.0.image(permit).await
     }
 
@@ -220,7 +220,7 @@ impl StorageService for Handle {
         image: PutRequest<ImageSpec>,
         options: WriteOptions,
     ) -> Result<Applied<Image>, Problem> {
-        permit.require("image.put")?;
+        permit.require(ops::IMAGE_PUT.spec.id)?;
         let options = options.permitted_by(permit);
         self.0.put_image(permit, image, options).await
     }
@@ -232,7 +232,7 @@ impl StorageService for Handle {
         bytes: BoxRead,
         options: WriteOptions,
     ) -> Result<Image, Problem> {
-        permit.require("image.import")?;
+        permit.require(ops::IMAGE_IMPORT.spec.id)?;
         let options = options.permitted_by(permit);
         self.0.import_image(permit, import, bytes, options).await
     }
@@ -243,7 +243,7 @@ impl StorageService for Handle {
         request: roost_api::ConvertImage,
         options: WriteOptions,
     ) -> Result<Image, Problem> {
-        permit.require("image.convert")?;
+        permit.require(ops::IMAGE_CONVERT.spec.id)?;
         permit.require_also(Privilege::ImageRead)?;
         let source = Target::image(request.source.clone(), self.0.deps.node.id);
         permit.require_use(Privilege::ImageRead, &source)?;
@@ -256,7 +256,7 @@ impl StorageService for Handle {
     }
 
     async fn delete_image(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem> {
-        permit.require("image.delete")?;
+        permit.require(ops::IMAGE_DELETE.spec.id)?;
         let options = options.permitted_by(permit);
         self.0.delete_image(permit, options).await
     }
@@ -285,7 +285,7 @@ impl StorageService for Handle {
         digest: &Sha256,
         name: Option<&Name>,
     ) -> Result<ImageContent, Problem> {
-        if permit.op() == "image.export" {
+        if permit.op() == ops::IMAGE_EXPORT.spec.id {
             permit.require_also(Privilege::ImageUse)?;
             if name != Some(permit.image_name()?) {
                 return Err(Problem::new(
@@ -295,7 +295,8 @@ impl StorageService for Handle {
             }
         } else {
             // A node reads its next system from an image too.
-            (permit.require("node.system")).or_else(|_| permit.require("image.content"))?;
+            (permit.require(ops::NODE_SYSTEM.spec.id))
+                .or_else(|_| permit.require(ops::IMAGE_CONTENT.spec.id))?;
         }
         self.0.open_content(digest, name).await
     }
@@ -309,7 +310,7 @@ impl StorageService for Handle {
     }
 
     async fn volume(&self, permit: &Permit) -> Result<Volume, Problem> {
-        permit.require("volume.get")?;
+        permit.require(ops::VOLUME_GET.spec.id)?;
         self.0.volume(permit).await
     }
 
@@ -319,13 +320,13 @@ impl StorageService for Handle {
         volume: PutRequest<VolumeSpec>,
         options: WriteOptions,
     ) -> Result<Applied<Volume>, Problem> {
-        permit.require("volume.put")?;
+        permit.require(ops::VOLUME_PUT.spec.id)?;
         let options = options.permitted_by(permit);
         self.0.put_volume(permit, volume, options).await
     }
 
     async fn delete_volume(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem> {
-        permit.require("volume.delete")?;
+        permit.require(ops::VOLUME_DELETE.spec.id)?;
         let options = options.permitted_by(permit);
         self.0.delete_volume(permit, options).await
     }
@@ -368,7 +369,7 @@ impl StorageService for Handle {
     }
 
     async fn pool(&self, permit: &Permit) -> Result<StoragePool, Problem> {
-        permit.require("storage.get")?;
+        permit.require(ops::STORAGE_GET.spec.id)?;
         self.0.pool(permit).await
     }
 
@@ -378,13 +379,13 @@ impl StorageService for Handle {
         pool: PutRequest<StoragePoolSpec>,
         options: WriteOptions,
     ) -> Result<Applied<StoragePool>, Problem> {
-        permit.require("storage.put")?;
+        permit.require(ops::STORAGE_PUT.spec.id)?;
         let options = options.permitted_by(permit);
         self.0.put_pool(permit, pool, options).await
     }
 
     async fn delete_pool(&self, permit: &Permit, options: WriteOptions) -> Result<(), Problem> {
-        permit.require("storage.delete")?;
+        permit.require(ops::STORAGE_DELETE.spec.id)?;
         let options = options.permitted_by(permit);
         self.0.delete_pool(permit, options).await
     }

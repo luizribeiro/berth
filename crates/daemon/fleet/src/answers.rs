@@ -141,7 +141,7 @@ impl FleetNode {
         let from = asking(permit)?;
         let evidence = &request.evidence;
         let checked = self.verify_caller(from, evidence, request.create, EvidenceUse::Quote);
-        let caller = self.note_forged(from, "noderpc.quote", evidence, checked);
+        let caller = self.note_forged(from, ops::NODERPC_QUOTE.spec.id, evidence, checked);
         let caller = caller.await?;
         let admission = self.deps.late.admission()?;
         admission.quote(caller.principal(), request).await
@@ -169,7 +169,12 @@ impl FleetNode {
                 Ok(caller)
             })
         };
-        let caller = self.note_forged(from, "noderpc.reserve", &request.evidence, checked);
+        let caller = self.note_forged(
+            from,
+            ops::NODERPC_RESERVE.spec.id,
+            &request.evidence,
+            checked,
+        );
         let caller = caller.await?;
         self.outlive(&request.evidence).await?;
         let create = parse_create(&request.create.0)?;
@@ -356,7 +361,12 @@ impl FleetNode {
         let from = asking(permit)?;
         let body = Blake3::of(&request.create.0);
         let checked = self.verify_caller(from, &request.evidence, body, EvidenceUse::Quote);
-        let caller = self.note_forged(from, "noderpc.created", &request.evidence, checked);
+        let caller = self.note_forged(
+            from,
+            ops::NODERPC_CREATED.spec.id,
+            &request.evidence,
+            checked,
+        );
         let caller = caller.await?;
         let create = parse_create(&request.create.0)?;
         let same = QuoteRequest {

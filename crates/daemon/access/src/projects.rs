@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use async_trait::async_trait;
-use roost_api::{AskProject, Problem, ProblemCode, ProjectContents, ProjectStep, Volume};
+use roost_api::{AskProject, Problem, ProblemCode, ProjectContents, ProjectStep, Volume, ops};
 use roost_auth::{Permit, PolicyKind, Principal};
 use roost_fleet_core::Roster;
 use roost_service::{
@@ -169,7 +169,7 @@ impl Access {
         permit: &Permit,
         ask: AskProject,
     ) -> Result<ProjectContents, Problem> {
-        permit.require("noderpc.project")?;
+        permit.require(ops::NODERPC_PROJECT.spec.id)?;
         let home = self.roster()?.home();
         if permit.principal() != Some(&Principal::Node { node: home }) {
             let detail = "only the home node deletes projects";

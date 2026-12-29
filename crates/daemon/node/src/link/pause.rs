@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use roost_api::{Operation, Problem, ProblemCode};
+use roost_api::{Operation, Problem, ProblemCode, ops};
 use roost_auth::Permit;
 use roost_caps::Cap;
 use roost_host::ctl::CtlClient;
@@ -115,7 +115,11 @@ impl Node {
         permit: &Permit,
         paused: bool,
     ) -> Result<Operation, Problem> {
-        permit.require(if paused { "vm.pause" } else { "vm.resume" })?;
+        permit.require(if paused {
+            ops::VM_PAUSE.spec.id
+        } else {
+            ops::VM_RESUME.spec.id
+        })?;
         let vm = permit.vm_id()?;
         let stored = self.row(vm).await?;
         let live = self.live_pause(vm).await?;

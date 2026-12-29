@@ -127,7 +127,7 @@ pub trait AccessService: Send + Sync {
         permit: &Permit,
         _ask: AskProject,
     ) -> Result<ProjectContents, Problem> {
-        permit.require("noderpc.project")?;
+        permit.require(ops::NODERPC_PROJECT.spec.id)?;
         Err(Problem::not_implemented("looking into a project"))
     }
 

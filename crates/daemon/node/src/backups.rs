@@ -7,7 +7,7 @@ use std::{
 
 use roost_api::{
     BackupAccess, BackupVm, DesiredPower, Operation, Problem, ProblemCode, RestoreBackup,
-    StopReason, VmCreated,
+    StopReason, VmCreated, ops,
 };
 use roost_auth::{OwnerChain, Permit, Privilege, ScopePath};
 use roost_backup_core::{BackedUpVm, EfiStore, stamp};
@@ -218,7 +218,7 @@ impl Node {
         permit: &Permit,
         wanted: BackupVm,
     ) -> Result<Operation, Problem> {
-        permit.require("vm.backup")?;
+        permit.require(ops::VM_BACKUP.spec.id)?;
         for _ in 1..ATTEMPTS {
             match self.try_back_up(permit, &wanted).await {
                 Err(problem) if problem.code == ProblemCode::PreconditionFailed => {}
@@ -465,8 +465,8 @@ impl Node {
         opens: &Permit,
         access: BackupAccess,
     ) -> Result<Operation, Problem> {
-        permit.require("vm.restore")?;
-        opens.require("backup.open")?;
+        permit.require(ops::VM_RESTORE.spec.id)?;
+        opens.require(ops::BACKUP_OPEN.spec.id)?;
         permit.require_also(Privilege::VmConfigure)?;
         permit.require_also(Privilege::VmCredentials)?;
         if super::platform::lacks_archive(&self.deps.backends) {
@@ -591,7 +591,7 @@ impl Node {
         permit: &Permit,
         new: RestoreBackup,
     ) -> Result<VmCreated, Problem> {
-        permit.require("backup.restore")?;
+        permit.require(ops::BACKUP_RESTORE.spec.id)?;
         permit.require_also(Privilege::VmConfigure)?;
         permit.require_also(Privilege::VmCredentials)?;
         let mac = self.mac_backup()?;

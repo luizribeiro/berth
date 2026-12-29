@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use roost_api::{
     Applied, BackupAccess, BackupVm, CloneVm, DesiredPower, Event, EventQuery, LocateReply,
     LocateRequest, Operation, PatchVm, Problem, ProblemCode, PutVm, RestoreBackup, Vm, VmCreated,
-    VmLog,
+    VmLog, ops,
 };
 use roost_auth::{Permit, Principal, Signed, Target};
 use roost_caps::Cap;
@@ -139,9 +139,9 @@ impl Node {
         options: DeleteOptions,
     ) -> Result<Operation, Problem> {
         // The permit names the VM, so a guest that may delete itself reaches no other one.
-        let is_itself = permit.require("vm.delete").is_err();
+        let is_itself = permit.require(ops::VM_DELETE.spec.id).is_err();
         if is_itself {
-            permit.require("self.delete")?;
+            permit.require(ops::SELF_DELETE.spec.id)?;
         }
         let DeleteOptions {
             power_off,
@@ -388,7 +388,7 @@ impl VmService for Handle {
     }
 
     async fn get(&self, permit: &Permit) -> Result<Vm, Problem> {
-        permit.require("vm.get")?;
+        permit.require(ops::VM_GET.spec.id)?;
         let row = self.row(permit.vm_id()?).await?;
         self.view(row, &self.units().await?).await
     }
@@ -399,7 +399,7 @@ impl VmService for Handle {
         vm: PutVm,
         options: WriteOptions,
     ) -> Result<Applied<Vm>, Problem> {
-        permit.require("vm.put")?;
+        permit.require(ops::VM_PUT.spec.id)?;
         let PutVm { labels, spec } = vm;
         let change = settings::put(&spec, &options);
         self.write(permit, Some(labels), change, options).await
@@ -411,7 +411,7 @@ impl VmService for Handle {
         patch: PatchVm,
         options: WriteOptions,
     ) -> Result<Applied<Vm>, Problem> {
-        permit.require("vm.patch")?;
+        permit.require(ops::VM_PATCH.spec.id)?;
         let PatchVm {
             labels,
             spec,
@@ -448,13 +448,13 @@ impl VmService for Handle {
         self.0.user_pause(permit, paused).await
     }
     async fn unlock(&self, permit: &Permit) -> Result<Vm, Problem> {
-        permit.require("vm.unlock")?;
+        permit.require(ops::VM_UNLOCK.spec.id)?;
         let row = self.0.unlock(permit.vm_id()?).await?;
         self.view(row, &self.units().await?).await
     }
 
     async fn rename(&self, permit: &Permit, name: Name) -> Result<Vm, Problem> {
-        permit.require("vm.rename")?;
+        permit.require(ops::VM_RENAME.spec.id)?;
         let row = self.0.rename(permit, name).await?;
         self.view(row, &self.units().await?).await
     }
@@ -465,7 +465,7 @@ impl VmService for Handle {
         clone: CloneVm,
         seen: &str,
     ) -> Result<VmCreated, Problem> {
-        permit.require("vm.clone")?;
+        permit.require(ops::VM_CLONE.spec.id)?;
         self.copy(permit, clone, seen).await
     }
 
@@ -496,7 +496,7 @@ impl VmService for Handle {
     }
 
     async fn processes(&self, permit: &Permit) -> Result<roost_api::VmProcesses, Problem> {
-        permit.require("vm.processes")?;
+        permit.require(ops::VM_PROCESSES.spec.id)?;
         let run = permit
             .target()
             .incarnation
@@ -505,7 +505,7 @@ impl VmService for Handle {
     }
 
     async fn log(&self, permit: &Permit, previous: bool) -> Result<VmLog, Problem> {
-        permit.require("vm.log")?;
+        permit.require(ops::VM_LOG.spec.id)?;
         self.0.log(permit.vm_id()?, previous).await
     }
 
@@ -523,7 +523,7 @@ impl VmService for Handle {
     }
 
     async fn operation(&self, permit: &Permit) -> Result<Operation, Problem> {
-        permit.require("operation.get")?;
+        permit.require(ops::OPERATION_GET.spec.id)?;
         let id = permit.operation_id()?;
         Ok(self.operation_row(id).await?.operation)
     }
@@ -543,7 +543,7 @@ impl VmService for Handle {
     }
 
     async fn held(&self, permit: &Permit, request: LocateRequest) -> Result<LocateReply, Problem> {
-        permit.require("noderpc.locate")?;
+        permit.require(ops::NODERPC_LOCATE.spec.id)?;
         let row = self.find(&request.vm, &request.project).await?;
         let record = row.map(|row| self.signed(&row)).transpose()?;
         Ok(LocateReply {

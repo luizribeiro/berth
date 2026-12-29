@@ -1,7 +1,7 @@
 //! Recovery keys give nobody a right. What they open is a file, which whoever can read the disk has.
 
 use roost_api::{
-    Applied, BackupKeySpec, Kind, Metadata, NoStatus, Problem, ProblemCode, PutRequest,
+    Applied, BackupKeySpec, Kind, Metadata, NoStatus, Problem, ProblemCode, PutRequest, ops,
 };
 use roost_auth::{Permit, PolicyEntry};
 use roost_fleet_core::{BackupKey, Roster, is_recipient};
@@ -64,7 +64,7 @@ impl Access {
         key: PutRequest<BackupKeySpec>,
         options: WriteOptions,
     ) -> Result<Applied<roost_api::BackupKey>, Problem> {
-        permit.require("backup.key.put")?;
+        permit.require(ops::BACKUP_KEY_PUT.spec.id)?;
         let _changing = self.changing.lock().await;
         let roster = self.roster()?;
         let current = find(&roster, &name);
@@ -128,7 +128,7 @@ impl Access {
         name: &Name,
         options: WriteOptions,
     ) -> Result<(), Problem> {
-        permit.require("backup.key.delete")?;
+        permit.require(ops::BACKUP_KEY_DELETE.spec.id)?;
         let _changing = self.changing.lock().await;
         let current = find(&*self.roster()?, name).ok_or_else(|| unknown(name))?;
         options.check_version(Some(&version(&current)))?;

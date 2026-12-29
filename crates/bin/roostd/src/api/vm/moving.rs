@@ -78,7 +78,9 @@ pub(super) fn add(routes: &mut Routes) {
 async fn accept(call: Call, _: NoPath, _: NoQuery) -> Result<Reply, Problem> {
     let nodes = call.deps().late.fleet()?.node_facts();
     let target = roost_auth::Target::node(call.me(), &nodes);
-    call.permit(&target).await?.require("noderpc.move")?;
+    call.permit(&target)
+        .await?
+        .require(ops::NODERPC_MOVE.spec.id)?;
     let Principal::Node { node: from } = *call.principal()? else {
         return Err(invalid("the source must be a node"));
     };

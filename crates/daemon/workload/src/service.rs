@@ -7,7 +7,7 @@ use std::{
 use async_trait::async_trait;
 use roost_api::{
     AuditRecord, Event, EventAction, Kind, LeaseReply, LeaseRequest, Operation, PeerKind, Problem,
-    ProblemCode, Quota, SelfInfo, SelfMetadata, SettleRequest, UnleaseRequest, Verdict,
+    ProblemCode, Quota, SelfInfo, SelfMetadata, SettleRequest, UnleaseRequest, Verdict, ops,
 };
 use roost_auth::{
     Demand, Lease, Permit, PolicyKind, Principal, ScopePath, Signed, Usage, WorkloadId,
@@ -330,7 +330,7 @@ impl WorkloadService for Workload {
     }
 
     async fn self_info(&self, permit: &Permit) -> Result<SelfInfo, Problem> {
-        permit.require("self.get")?;
+        permit.require(ops::SELF_GET.spec.id)?;
         let who = workload_of(permit)?;
         let vm = self.around.describe(who).await?;
         Ok(SelfInfo {
@@ -341,7 +341,7 @@ impl WorkloadService for Workload {
     }
 
     async fn metadata(&self, permit: &Permit) -> Result<SelfMetadata, Problem> {
-        permit.require("self.metadata")?;
+        permit.require(ops::SELF_METADATA.spec.id)?;
         let who = workload_of(permit)?;
         let vm = self.around.describe(who).await?;
         let cloud_init = vm.spec.cloud_init.unwrap_or_default();
@@ -354,7 +354,7 @@ impl WorkloadService for Workload {
     }
 
     async fn quota(&self, permit: &Permit) -> Result<Quota, Problem> {
-        permit.require("self.quota")?;
+        permit.require(ops::SELF_QUOTA.spec.id)?;
         let who = workload_of(permit)?;
         let (roster, now) = (self.around.roster()?, self.clock.now());
         if roster.home() == self.node.id {
@@ -371,7 +371,7 @@ impl WorkloadService for Workload {
     }
 
     async fn ready(&self, permit: &Permit) -> Result<(), Problem> {
-        permit.require("self.ready")?;
+        permit.require(ops::SELF_READY.spec.id)?;
         let who = workload_of(permit)?;
         let name = self.around.describe(who).await?.metadata.name;
         let ready = Ready {
@@ -400,7 +400,7 @@ impl WorkloadService for Workload {
     }
 
     async fn delete_self(&self, permit: &Permit) -> Result<Operation, Problem> {
-        permit.require("self.delete")?;
+        permit.require(ops::SELF_DELETE.spec.id)?;
         workload_of(permit)?;
         self.around.delete(permit).await
     }
@@ -472,18 +472,18 @@ impl WorkloadService for Workload {
         permit: &Permit,
         request: LeaseRequest,
     ) -> Result<LeaseReply, Problem> {
-        permit.require("noderpc.lease")?;
+        permit.require(ops::NODERPC_LEASE.spec.id)?;
         self.answer_lease(workload_of(permit)?, request).await
     }
 
     async fn settle_lease(&self, permit: &Permit, request: SettleRequest) -> Result<(), Problem> {
-        permit.require("noderpc.settle")?;
+        permit.require(ops::NODERPC_SETTLE.spec.id)?;
         node_of(permit)?;
         self.take_settled(&*self.around.roster()?, &request).await
     }
 
     async fn end_lease(&self, permit: &Permit, request: UnleaseRequest) -> Result<(), Problem> {
-        permit.require("noderpc.unlease")?;
+        permit.require(ops::NODERPC_UNLEASE.spec.id)?;
         let node = node_of(permit)?;
         let (roster, now) = (self.around.roster()?, self.clock.now());
         self.ledger.release(&roster, now, request.child, node).await

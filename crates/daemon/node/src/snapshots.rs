@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, sync::Arc};
 
-use roost_api::{DesiredPower, Operation, Problem, ProblemCode, VmSnapshot, VmSnapshots};
+use roost_api::{DesiredPower, Operation, Problem, ProblemCode, VmSnapshot, VmSnapshots, ops};
 use roost_auth::{Permit, Privilege, Target};
 use roost_ops::{Define, OwnVolume, SnapshotCopy, VmOp};
 use roost_privd_proto::PoolId;
@@ -20,6 +20,9 @@ use crate::{
 };
 
 const MAX_SNAPSHOTS: usize = 32;
+const CREATE: &str = ops::VM_SNAPSHOT_CREATE.spec.id;
+const RESTORE: &str = ops::VM_SNAPSHOT_RESTORE.spec.id;
+const DELETE: &str = ops::VM_SNAPSHOT_DELETE.spec.id;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,7 +53,7 @@ impl Snapshot {
 
 impl Node {
     pub async fn snapshots(&self, permit: &Permit) -> Result<VmSnapshots, Problem> {
-        permit.require("vm.snapshot.list")?;
+        permit.require(ops::VM_SNAPSHOT_LIST.spec.id)?;
         let vm = permit.vm_id()?;
         let stored = self.row(vm).await?;
         Ok(VmSnapshots {
@@ -74,8 +77,8 @@ impl Node {
         permit.require_also(Privilege::VmCredentials)?;
         let action = permit.op();
         match action {
-            "vm.snapshot.create" | "vm.snapshot.delete" => {}
-            "vm.snapshot.restore" => {
+            CREATE | DELETE => {}
+            RESTORE => {
                 permit.require_also(Privilege::VmConfigure)?;
                 permit.require_also(Privilege::VmPower)?;
             }
@@ -116,7 +119,7 @@ impl Node {
             ));
         }
         let node = self.clone();
-        let change = if action == "vm.snapshot.delete" {
+        let change = if action == DELETE {
             // Deletion must remain possible after a backend or pool loses capability.
             let snapshot = row.snapshots.get_mut(&name).ok_or_else(missing)?;
             snapshot.info.ready = false;
@@ -169,7 +172,7 @@ impl Node {
             if let Err(refusal) = self.check_pools(space.clone()).await? {
                 return Err(Problem::new(ProblemCode::NoCapacity, refusal.reason));
             }
-            if action == "vm.snapshot.restore" {
+            if action == RESTORE {
                 self.restore_snapshot(&mut row, name)?
             } else {
                 self.create_snapshot(&mut row, name, space)?

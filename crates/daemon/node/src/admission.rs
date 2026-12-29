@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use roost_api::{
     CreateVm, DesiredPower, EventAction, ImageState, Problem, ProblemCode, Validate, VmCreated,
-    Volume,
+    Volume, ops,
 };
 use roost_auth::{
     BodyDigest, Denied, DenyCode, KeyDirectory, Lease, OwnerChain, Permit, PolicyKind, Principal,
@@ -744,7 +744,7 @@ impl Admission for Handle {
         permit: &Permit,
         request: ReserveRequest,
     ) -> Result<ReserveReply, Problem> {
-        permit.require("vm.create")?;
+        permit.require(ops::VM_CREATE.spec.id)?;
         let vm = request.vm;
         let body = Blake3::of(&request.create.0);
         let create = match asked_for(&request)? {
