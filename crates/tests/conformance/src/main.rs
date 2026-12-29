@@ -13,7 +13,7 @@ mod report;
 
 use std::{path::PathBuf, process::ExitCode};
 
-use anyhow::{Context, ensure};
+use anyhow::{Context, bail, ensure};
 use clap::{
     Parser,
     builder::{PossibleValuesParser, TypedValueParser},
@@ -62,15 +62,15 @@ fn main() -> anyhow::Result<ExitCode> {
         return Ok(ended);
     }
     let cli = Cli::parse();
-    let missing = match cli.backend {
-        Backend::Fake => return run::<fake::FakeBench>(&cli, Vec::new(), None),
+    match cli.backend {
+        Backend::Fake => run::<fake::FakeBench>(&cli, Vec::new(), None),
         // More would slow each other down until firmware misses its time.
-        Backend::Qemu => return run::<qemu::QemuBench>(&cli, qemu::catalogue(), Some(4)),
-        Backend::Vz => "the guest of these cases is for x86, use `just e2e macos` on a Mac",
-        Backend::CloudHypervisor => "the Cloud Hypervisor backend is not implemented",
-    };
-    eprintln!("roost-conformance: {missing}");
-    Ok(ExitCode::from(2))
+        Backend::Qemu => run::<qemu::QemuBench>(&cli, qemu::catalogue(), Some(4)),
+        // tests/matrix.rs asks for the reason, or for cases.
+        other => bail!(
+            "no bench for {other} in crates/tests/conformance/src/main.rs, see docs/guide/backend-support.md"
+        ),
+    }
 }
 
 fn run<B: Bench>(
