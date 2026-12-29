@@ -298,25 +298,25 @@ fn backup(backend: &str, setup: Setup) {
 }
 
 #[test]
-#[ignore = "e2e; shows backup.init vm.backup backup.list backup.open backup.restore on vz-arm64; refuses vm.backup vm.restore on vz-arm64"]
+#[ignore = "e2e; shows backup.init vm.backup backup.list backup.open backup.open.directory backup.restore on vz-arm64; refuses vm.backup vm.restore on vz-arm64"]
 fn guest_vz_encrypted_restore() {
     backup("vz", Setup::Seed);
 }
 
 #[test]
-#[ignore = "e2e; shows backup.init vm.backup backup.list backup.open backup.restore on hvf-arm64; refuses vm.backup vm.restore on hvf-arm64"]
+#[ignore = "e2e; shows backup.init vm.backup backup.list backup.open backup.open.directory backup.restore on hvf-arm64; refuses vm.backup vm.restore on hvf-arm64"]
 fn guest_hvf_encrypted_restore() {
     backup("qemu", Setup::Seed);
 }
 
 #[test]
-#[ignore = "e2e; shows backup.init vm.backup backup.list backup.open backup.restore on vz-arm64; refuses vm.backup vm.restore on vz-arm64"]
+#[ignore = "e2e; shows backup.init vm.backup backup.list backup.open backup.open.directory backup.restore on vz-arm64; refuses vm.backup vm.restore on vz-arm64"]
 fn guest_vz_installed_encrypted_restore() {
     backup("vz", Setup::Install);
 }
 
 #[test]
-#[ignore = "e2e; shows backup.init vm.backup backup.list backup.open backup.restore on hvf-arm64; refuses vm.backup vm.restore on hvf-arm64"]
+#[ignore = "e2e; shows backup.init vm.backup backup.list backup.open backup.open.directory backup.restore on hvf-arm64; refuses vm.backup vm.restore on hvf-arm64"]
 fn guest_hvf_installed_encrypted_restore() {
     backup("qemu", Setup::Install);
 }

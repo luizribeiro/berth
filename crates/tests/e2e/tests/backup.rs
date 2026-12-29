@@ -194,7 +194,7 @@ async fn leaves_nothing(node: Instance) {
 }
 
 #[tokio::test]
-#[ignore = "e2e; shows backup.init backup.archive backup.open backup.helper vm.backup backup.restore on fake-x86_64; refuses vm.backup backup.restore backup.delete on fake-x86_64"]
+#[ignore = "e2e; shows backup.init backup.archive backup.open backup.open.directory backup.helper vm.backup backup.restore on fake-x86_64; refuses vm.backup backup.restore backup.delete on fake-x86_64"]
 async fn a_disk_comes_back_with_roost_and_without_it() {
     let mut node = Target::Fake.node("attic").await.unwrap();
     let store = store_of(&node);

@@ -387,6 +387,19 @@ async fn the_sheet_can_be_printed_again_without_the_key() {
     assert!(sheet.contains("Never run a script from the backup directory"));
 }
 
+/// shows backup.open on any
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_opens_the_backup_with_this_id() {
+    let bench = Bench::new(|home, key| [1, 2].map(|n| Kept::new(n, home, key)).into());
+    let id = Kept::new(1, &bench.home, &bench.recovery).id().to_string();
+    let args = ["backup", "open", &id, "--key", &bench.file];
+    let shown = bench.node.json(&args).await;
+    assert_eq!(shown["manifest"]["backup"], id);
+    assert_eq!(shown["vm"]["name"], "db");
+    let path = format!("/v1/nodes/{}/backups/{id}/open", node_id(HOME));
+    assert_eq!(bench.node.last("backup.open").path, path);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_vm_is_restored_beside_the_one_that_was_backed_up() {
     let bench = Bench::new(|home, key| [1, 2, 3].map(|n| Kept::new(n, home, key)).into());
