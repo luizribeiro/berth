@@ -67,6 +67,16 @@ ops! {
             shown_by: NODE_SETTINGS_GET,
             manifest: "nodeSettings",
         }
+
+    /// Begin to update or roll back a node running the Roost appliance
+    NODE_SYSTEM: "node.system" Post "/v1/nodes/{node}/system"
+        (NodePath, NoQuery, SystemAction) -> NoBody
+        {
+            requires: NodeModify,
+            runs_on: Host,
+            success: 204,
+            not_in_manifest: "A person signs each system of a node, and says when the node restarts.",
+        }
 }
 
 impl Validate for NodeSpec {}

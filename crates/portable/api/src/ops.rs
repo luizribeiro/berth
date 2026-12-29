@@ -209,11 +209,6 @@ ops! {
         [VmCreate, Vm, Granted, Local] { listed: SPEC_USES }
         "Show where a VM would run, and why";
 
-    NODE_SYSTEM: "node.system" Post "/v1/nodes/{node}/system"
-        (NodePath, NoQuery, SystemAction) -> NoBody
-        [NodeModify, Node, Never, Host] { success: 204 }
-        "Begin to update or roll back a node running the Roost appliance";
-
     BACKUP_LIST: "backup.list" Get "/v1/backups"
         (NoPath, BackupQuery, NoBody) -> List<Backup>
         [BackupRead, Backup, Never, Fanout]

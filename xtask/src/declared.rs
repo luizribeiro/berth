@@ -40,10 +40,6 @@ const NOT_DECLARED: &[(&str, &[&str])] = &[
         ],
     ),
     ("It changes nothing.", &["placement.plan"]),
-    (
-        "A person signs each system of a node, and says when the node restarts.",
-        &["node.system"],
-    ),
 ];
 
 /// The calls that people make to change something.
