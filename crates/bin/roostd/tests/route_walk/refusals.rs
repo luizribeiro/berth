@@ -7,7 +7,7 @@ use roost_auth::{DenyCode, PolicySpec, Privilege, RoleSpec, Subject};
 use roost_types::VmId;
 use serde_json::{Value, json};
 
-use crate::world::{Answer, Caller, World, acl, name, request, user};
+use crate::world::{Answer, Caller, World, acl, name, request, root, user};
 
 async fn is_refused(world: &World, op: &OpSpec, answer: &Answer, code: DenyCode, why: &str) {
     assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
@@ -66,6 +66,33 @@ async fn whoever_cannot_read_the_policy_asks_only_about_themselves() {
     is_refused(&world, op, &answer, DenyCode::NoRole, why).await;
     let answer = world.ask(Caller::Admin, op, ask("&user=oscar")).await;
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+}
+
+/// The guests that have it would lose it, so a right on the project that it goes to is not enough.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_grant_leaves_a_project_only_with_the_right_there() {
+    let world = World::new().await;
+    let path = "/v1/access/grants/agents";
+    let put = |project: &str| request("PUT", path, &json!({ "spec": { "project": project } }));
+    let made = world.send(root(), put("lab")).await;
+    assert!(made.status.is_success(), "{}", made.body);
+    let oscar = Caller::ForeignOperator;
+    let entry = acl("/projects/yard", user("oscar"), "admin");
+    world.fleet.put("oscar", &entry);
+    let op = ops::GRANT_PUT.spec;
+    let refused = world.ask(oscar, op, put("yard")).await;
+    is_refused(&world, op, &refused, DenyCode::NoRole, "grant.modify").await;
+    let project = async || {
+        let grant = world.send(root(), request("GET", path, &Value::Null)).await;
+        grant.body["spec"]["project"].clone()
+    };
+    assert_eq!(project().await, "lab");
+
+    let entry = acl("/projects/lab", user("oscar"), "admin");
+    world.fleet.put("oscar-lab", &entry);
+    let moved = world.ask(oscar, op, put("yard")).await;
+    assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
+    assert_eq!(project().await, "yard");
 }
 
 /// Whoever creates a VM for a manager gets the one that the manager has by this name.

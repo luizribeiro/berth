@@ -3842,6 +3842,15 @@ vm.patch Permit kay with kay-laptop: vm.configure on vm /vms/web in lab [vm.read
 vm.patch Screen alice with alice-laptop: vm.configure on vm /vms/web in lab [vm.read] -> allow
 vm.patch Screen kay with kay-laptop: vm.configure on vm /vms/web in lab [vm.read] -> allow
 
+# refusals::a_grant_leaves_a_project_only_with_the_right_there
+audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
+grant.get Permit root: grant.read on grant /projects/lab grant agents in lab [] -> allow by LocalAdmin
+grant.get Permit root: grant.read on grant /projects/yard grant agents in yard [] -> allow by LocalAdmin
+grant.put Deny oscar with oscar-laptop: grant /projects/lab grant agents in lab -> NoRole
+grant.put Permit oscar with oscar-laptop: grant.modify on grant /projects/yard grant agents in yard [grant.read] -> allow by acl oscar
+grant.put Permit root: grant.modify on grant /projects/lab grant agents in lab [grant.read] -> allow by LocalAdmin
+grant.put Screen oscar with oscar-laptop: grant.modify on grant /projects/lab grant agents in lab [grant.read] -> NoRole; allow
+
 # refusals::nobody_but_a_guest_passes_a_grant_on
 audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
 placement.plan Permit within vm.create root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
