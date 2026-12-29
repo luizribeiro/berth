@@ -147,8 +147,6 @@ text = "AccessRequest {"
 allow = [
   "crates/portable/auth",
   "crates/daemon/service/src/checks.rs",
-  # What a guest could do with a child that does not exist yet, which is no operation.
-  "crates/daemon/workload/src/guests.rs",
   # Services are tested without the API, so their tests make permits.
   "crates/bin/roostd/tests",
   "crates/daemon/access/src/testing.rs",

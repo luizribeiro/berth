@@ -7,9 +7,10 @@ use std::{
 
 use async_trait::async_trait;
 use roost_auth::{
-    AccessRequest, AuthContext, GrantEntry, GuestExposure, OwnerLink, PolicyKind, Principal,
-    PrivilegeSet, Target, WorkloadId, authorize, grant_of,
+    AuthContext, GrantEntry, OwnerLink, PolicyKind, Principal, PrivilegeSet, Target, WorkloadId,
+    grant_of,
 };
+use roost_service::holds;
 use roost_transport::{BoxIo, Incoming, Listener, cuttable};
 use roost_types::{Millis, NodeId, UniqueName, VmId};
 use roost_vmm_proto::{BudgetMeter, GuestBudget, GuestRefusal};
@@ -140,7 +141,7 @@ impl Guests {
 /// What a guest may do with the VMs it creates, by grant and by the node they run on.
 pub type Reach = BTreeMap<(UniqueName, NodeId), PrivilegeSet>;
 
-/// Asks [`authorize`] about children that do not exist, so that this can never say more than the
+/// Asks with [`holds`] about children that do not exist, so that this can never say more than the
 /// decision about a real one.
 pub fn reach(cx: &AuthContext<'_>, who: &WorkloadId) -> Reach {
     let principal = Principal::Workload(who.clone());
@@ -158,22 +159,10 @@ pub fn reach(cx: &AuthContext<'_>, who: &WorkloadId) -> Reach {
         };
         let chain = who.chain.child(link).ok()?;
         let child = Target::vm(vm, node, project, chain);
-        let allowed = |privilege| {
-            let request = AccessRequest {
-                op: "vm.get",
-                privilege,
-                guest: GuestExposure::Granted,
-                principal: &principal,
-                target: &child,
-                uses: &[],
-                demand: None,
-                grant: None,
-                manager: None,
-            };
-            authorize(cx, &request).is_ok()
-        };
         let privileges = spec.privileges.iter().copied();
-        let held = privileges.filter(|held| allowed(*held)).collect();
+        let held = privileges
+            .filter(|privilege| holds(cx, &principal, &child, *privilege))
+            .collect();
         Some(((which, node), held))
     };
     places.filter_map(held).collect()

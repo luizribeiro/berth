@@ -2,7 +2,7 @@
 //! leave out a rule or add one of its own.
 
 use roost_api::{
-    Named, NothingElse, OpSpec, Problem, ProblemCode, Rule, SpecUse, Touched, Touches,
+    Named, NothingElse, OpSpec, Problem, ProblemCode, Rule, SpecUse, Touched, Touches, ops,
 };
 use roost_auth::{
     AccessRequest, AuthContext, Demand, Denied, Permit, Principal, Privilege, Target, Use,
@@ -226,11 +226,34 @@ pub fn could(
     Ok(decision.map(|_| ()))
 }
 
+/// Whether the caller holds a right on a target, which need not exist. A policy query and no
+/// operation, so there is no permit in the answer. It is put like a look at a VM.
+pub fn holds(
+    context: &AuthContext<'_>,
+    principal: &Principal,
+    target: &Target,
+    privilege: Privilege,
+) -> bool {
+    let look = ops::VM_GET.spec;
+    let request = AccessRequest {
+        op: look.id,
+        privilege,
+        guest: look.guest,
+        principal,
+        target,
+        uses: &[],
+        demand: None,
+        grant: None,
+        manager: None,
+    };
+    authorize(context, &request).is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
-    use roost_api::{CreateVm, SnapshotObject, ops};
+    use roost_api::{CreateVm, SnapshotObject};
     use roost_auth::{DenyCode, NodeFacts, Nodes, Policy};
     use roost_spec::CompleteSpec;
     use roost_types::{FleetId, GiB, Labels, NodeId, Sha256, UnixMillis};
@@ -457,6 +480,8 @@ mod tests {
                 .unwrap()
                 .unwrap();
             (could(restore, &vm, context, &alone(&stranger)).unwrap()).unwrap_err();
+            assert!(holds(context, &ROOT, &vm, Privilege::VmPower));
+            assert!(!holds(context, &stranger, &vm, Privilege::VmPower));
             let fleet = Target::fleet();
             let problem = could(restore, &fleet, context, &alone(&ROOT)).unwrap_err();
             assert_eq!(problem.code, ProblemCode::Internal);
