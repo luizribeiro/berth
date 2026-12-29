@@ -29,26 +29,6 @@ use serde::{
 };
 use serde_json::Value;
 
-pub use access::*;
-pub use backup::*;
-pub use backup_key::*;
-pub use event::*;
-pub use fleet::*;
-pub use grant::*;
-pub use image::*;
-pub use invite::*;
-pub use meta::*;
-pub use node::*;
-pub use noderpc::*;
-pub use operation::*;
-pub use pool::*;
-pub use relay::*;
-pub use settings::*;
-pub use telemetry::*;
-pub use vm::*;
-pub use volume::*;
-pub use workload::*;
-
 use crate::{Payload, payload};
 
 // The mistakes in a manifest are listed in the order of these.

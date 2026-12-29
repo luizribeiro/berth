@@ -17,12 +17,6 @@ use roost_types::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-pub use change::*;
-pub use copy::*;
-pub use create::*;
-pub use moving::*;
-pub use snapshot::*;
-
 use crate::{
     ConnectQuery, ConsoleQuery, DeleteVmQuery, ExecQuery, List, ListQuery, LogQuery, Metadata,
     NoBody, NoPath, Operation, PowerQuery, ProjectQuery, Resource, Upgrade, VmPath, declare::ops,

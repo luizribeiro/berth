@@ -10,10 +10,10 @@ use crate::{AuthKind, Collection, InManifest, Method, OpSpec, Rule};
 /// says so itself. `requires` has no default, so nobody can forget it: `Nothing` lets in everybody who
 /// proves what `caller` asks for.
 ///
-/// A module that has others below it names them in `with`, and hands their operations on. One that
-/// declares none of its own uses [`families!`]. `collection` binds four of the rows to the resource
-/// that they list, show, write and delete, with the types of its spec, path, query and body and the
-/// field of the manifest that has its entries. `enrolled` says that the objects joined or logged in,
+/// A module that has others below it names them in `with`, which re-exports them and their operations.
+/// One that declares none of its own uses [`families!`]. `collection` binds four of the rows to the
+/// resource that they list, show, write and delete, with the types of its spec, path, query and body and
+/// the field of the manifest that has its entries. `enrolled` says that the objects joined or logged in,
 /// rather than being declared. The row that deletes them can say `removes` with the resource, and what
 /// a manifest does with it follows from that. [`collection!`] writes such rows itself.
 macro_rules! ops {
@@ -31,6 +31,8 @@ macro_rules! ops {
                 { requires: $privilege:ident $(, $field:ident: $value:tt)* $(,)? }
         )*
     ) => {
+        $($(pub use $child::*;)*)?
+
         pub(crate) mod ops {
             use super::*;
 
@@ -323,9 +325,11 @@ pub(crate) const fn fits_enrollment(delete: &OpSpec, is_enrolled: bool) {
     );
 }
 
-/// The operations of modules that belong together.
+/// Re-exports modules that belong together, and gathers their operations in a module `ops`.
 macro_rules! families {
     ($($family:ident),* $(,)?) => {
+        $(pub use $family::*;)*
+
         pub(crate) mod ops {
             $(pub use super::$family::ops::*;)*
 
