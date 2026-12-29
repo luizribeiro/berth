@@ -229,24 +229,31 @@ pub enum RestartPolicy {
 }
 
 /// An entry about an object of a [`crate::Collection`]. The kinds have entries of different shapes.
-pub trait Entry<B> {
+pub trait Entry<B>: Sized {
+    /// Where it has the project of its object. `None` for a kind that is in none.
+    const PROJECT: Option<fn(&Self) -> &Name>;
+    /// Where it says what happens to the object's data. `None` for a kind that has none that anybody
+    /// would miss: such an object is deleted as soon as its entry is gone.
+    const ON_REMOVE: Option<fn(&Self) -> OnRemove>;
+
     /// What creates the object or makes it what the entry says.
     fn put(&self) -> B;
     /// Whether to take over an object that exists already and has no manager.
     fn adopt(&self) -> bool;
 
-    /// `None` for a kind that has no project.
     fn project(&self) -> Option<&Name> {
-        None
+        Self::PROJECT.map(|project| project(self))
     }
 
-    /// `None` for a kind that has no data.
     fn on_remove(&self) -> Option<OnRemove> {
-        None
+        Self::ON_REMOVE.map(|on_remove| on_remove(self))
     }
 }
 
 impl<S: Clone> Entry<PutRequest<S>> for ManifestEntry<S> {
+    const PROJECT: Option<fn(&Self) -> &Name> = None;
+    const ON_REMOVE: Option<fn(&Self) -> OnRemove> = None;
+
     fn put(&self) -> PutRequest<S> {
         PutRequest {
             labels: self.labels.clone(),
@@ -260,6 +267,9 @@ impl<S: Clone> Entry<PutRequest<S>> for ManifestEntry<S> {
 }
 
 impl<S: Clone> Entry<PutKey<S>> for KeyEntry<S> {
+    const PROJECT: Option<fn(&Self) -> &Name> = None;
+    const ON_REMOVE: Option<fn(&Self) -> OnRemove> = None;
+
     fn put(&self) -> PutKey<S> {
         PutKey {
             labels: self.labels.clone(),
@@ -274,6 +284,9 @@ impl<S: Clone> Entry<PutKey<S>> for KeyEntry<S> {
 }
 
 impl Entry<PutRequest<VolumeSpec>> for VolumeEntry {
+    const PROJECT: Option<fn(&Self) -> &Name> = Some(|entry| &entry.project);
+    const ON_REMOVE: Option<fn(&Self) -> OnRemove> = Some(|entry| entry.on_remove);
+
     fn put(&self) -> PutRequest<VolumeSpec> {
         PutRequest {
             labels: self.labels.clone(),
@@ -284,18 +297,13 @@ impl Entry<PutRequest<VolumeSpec>> for VolumeEntry {
     fn adopt(&self) -> bool {
         self.adopt
     }
-
-    fn project(&self) -> Option<&Name> {
-        Some(&self.project)
-    }
-
-    fn on_remove(&self) -> Option<OnRemove> {
-        Some(self.on_remove)
-    }
 }
 
 /// The digest of a local file has to be filled in first. Without one it is all zeros.
 impl Entry<PutRequest<ImageSpec>> for ManifestImage {
+    const PROJECT: Option<fn(&Self) -> &Name> = None;
+    const ON_REMOVE: Option<fn(&Self) -> OnRemove> = None;
+
     fn put(&self) -> PutRequest<ImageSpec> {
         PutRequest {
             labels: self.labels.clone(),

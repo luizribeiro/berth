@@ -14,10 +14,14 @@ use crate::{
 };
 
 /// A resource that the CLI, the daemon and manifests treat like all others.
-pub trait Collection: Sized {
+pub trait Collection: Sized + 'static {
     const KIND: Kind;
     /// Its property in a manifest.
     const PROPERTY: &'static str;
+    /// Whether its objects are in a project, as their entries say.
+    const IN_PROJECT: bool = in_project(Self::entries);
+    /// Whether they have data that nobody can make again, as their entries say.
+    const HAS_DATA: bool = has_data(Self::entries);
 
     type Spec: Serialize + JsonSchema;
     type Path: PathParams;
@@ -32,6 +36,16 @@ pub trait Collection: Sized {
     fn entries(manifest: &Manifest) -> &BTreeMap<Name, impl Entry<Self::Body>>;
 }
 
+type Entries<E> = fn(&'static Manifest) -> &'static BTreeMap<Name, E>;
+
+const fn in_project<B, E: Entry<B>>(_: Entries<E>) -> bool {
+    E::PROJECT.is_some()
+}
+
+const fn has_data<B, E: Entry<B>>(_: Entries<E>) -> bool {
+    E::ON_REMOVE.is_some()
+}
+
 pub(crate) type ListOp<C> = Op<NoPath, ListQuery, NoBody, List<C>>;
 pub(crate) type GetOp<C> = Op<<C as Collection>::Path, <C as Collection>::Query, NoBody, C>;
 pub(crate) type PutOp<C> =
@@ -43,6 +57,8 @@ pub(crate) type DeleteOp<C> = Op<<C as Collection>::Path, DeleteQuery, NoBody, N
 pub struct CollectionSpec {
     pub kind: Kind,
     pub property: &'static str,
+    pub in_project: bool,
+    pub has_data: bool,
     pub list: &'static OpSpec,
     pub get: &'static OpSpec,
     pub put: &'static OpSpec,
@@ -71,9 +87,15 @@ fn plain<S: Serialize>(body: impl Into<PutKey<S>>) -> Result<Value, serde_json::
 
 impl CollectionSpec {
     pub(crate) const fn of<C: Collection>() -> Self {
+        assert!(
+            C::IN_PROJECT || !C::HAS_DATA,
+            "whoever remembers which data may go knows it by its project and its name"
+        );
         Self {
             kind: C::KIND,
             property: C::PROPERTY,
+            in_project: C::IN_PROJECT,
+            has_data: C::HAS_DATA,
             list: C::LIST.spec,
             get: C::GET.spec,
             put: C::PUT.spec,

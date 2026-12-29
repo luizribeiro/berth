@@ -2,6 +2,8 @@
 //! declaration.
 #![allow(clippy::unwrap_used)]
 
+use std::collections::BTreeSet;
+
 use roost_api::{COLLECTIONS, Declaration, Kind, Manifest, Validate, collection};
 use roost_auth::{Signer as _, SoftwareKey};
 use roost_types::{Name, Sha256};
@@ -63,6 +65,44 @@ fn a_manifest_knows_its_objects_by_the_kind_of_their_collection() {
         let adopts = manifest(property, json!({ "adopt": true }));
         assert!(adopts.adopts(found.kind, &name("x")), "{property}");
     }
+}
+
+/// Whoever leaves out a fact loses the data of the objects, or cannot write them.
+#[test]
+fn an_entry_says_what_it_has_a_field_for() {
+    for found in COLLECTIONS.iter() {
+        let entry = serde_json::to_value(manifest(found.property, json!({}))).unwrap();
+        let has = |field: &str| entry[found.property]["x"].get(field).is_some();
+        let said = (found.in_project, found.has_data);
+        assert_eq!((has("project"), has("onRemove")), said, "{}", found.kind);
+    }
+}
+
+/// `ManifestEntry` says it of every kind that uses it, and nothing else knows whether it is true.
+#[test]
+fn a_kind_has_no_data_only_if_somebody_said_so() {
+    let without = BTreeSet::from([
+        Kind::Project,
+        Kind::User,
+        Kind::Group,
+        Kind::Role,
+        Kind::AclEntry,
+        Kind::Token,
+        Kind::Device,
+        Kind::Relay,
+        Kind::BackupKey,
+        Kind::Node,
+        Kind::Grant,
+        Kind::StoragePool,
+        Kind::Image,
+    ]);
+    let collections = COLLECTIONS.iter().filter(|found| !found.has_data);
+    assert_eq!(
+        collections.map(|found| found.kind).collect::<BTreeSet<_>>(),
+        without,
+        "a kind without `onRemove` loses its data with its entry: if it has none, add it to the \
+         list, otherwise give it an entry like `VolumeEntry`"
+    );
 }
 
 #[test]

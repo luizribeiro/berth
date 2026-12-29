@@ -14,7 +14,7 @@ use roost_api::{
     CreateVm, Declaration, DeleteQuery, DeleteVmQuery, ImagePath, ImageSpec, ImportQuery, KeyPath,
     Kind, MANAGER_HEADER, Manifest, ManifestImageSource, Method, NamePath, NodePath, OnRemove,
     OpSpec, PlanRequest, PoolPath, PowerQuery, Problem, ProblemCode, PutQuery, PutRequest,
-    RestartPolicy, Validate, VmPath, VolumePath, ops,
+    RestartPolicy, Validate, VmPath, VolumePath, collection, ops,
 };
 use roost_auth::{CONVERGER, NodeRef, PolicyKind, Principal};
 use roost_privd_proto::HostMode;
@@ -518,15 +518,16 @@ impl Call {
                 let keeps = query.keep_volumes || self.may_lose_data(&object).await?;
                 keeps && !query.force && !query.override_manager
             }
-            Kind::Volume => {
-                !self.query::<DeleteQuery>()?.force && self.may_lose_data(&object).await?
+            _ => {
+                let has_data = collection(kind).is_some_and(|found| found.has_data);
+                !self.query::<DeleteQuery>()?.force
+                    && (!has_data || self.may_lose_data(&object).await?)
             }
-            _ => !self.query::<DeleteQuery>()?.force,
         };
         Ok(is_allowed && self.is_leftover(manifest, &object, service).await?)
     }
 
-    /// Whether the last entry of a VM or a volume said that its data goes with it.
+    /// Whether the last entry of the object said that its data goes with it.
     async fn may_lose_data(&self, object: &Option<Object>) -> Result<bool, Problem> {
         let Some(Object {
             kind,
@@ -573,7 +574,8 @@ impl Call {
             Kind::FleetSettings => Name::fleet_settings(),
             _ => self.path::<NamePath>()?.name,
         };
-        let has_project = matches!(kind, Kind::Vm | Kind::Volume);
+        let has_project =
+            kind == Kind::Vm || collection(kind).is_some_and(|found| found.in_project);
         Ok(Some(Object {
             kind,
             name,

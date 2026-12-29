@@ -201,6 +201,11 @@ pub(crate) fn left_behind(command: &str) -> Outcome {
     Outcome::Kept(Problem::new(ProblemCode::Conflict, detail).with_hint(hint))
 }
 
+/// How a person deletes an object that the converger leaves alone.
+fn by_hand<K: Declarable>(object: &Metadata) -> String {
+    format!("roost {} delete {} --force", K::KIND, object.id)
+}
+
 pub(crate) fn is_code(error: &ClientError, code: ProblemCode) -> bool {
     error.problem().is_some_and(|problem| problem.code == code)
 }
@@ -395,11 +400,7 @@ impl Run<'_> {
             let project = metadata.project.clone();
             let (wish, id) = (self.last_wish::<K>(metadata), metadata.id.clone());
             let outcome = match self.is_left_behind::<K>(metadata).await {
-                Ok(true) => {
-                    // Only volumes are in a project.
-                    let command = format!("roost volume delete {} --force", metadata.id);
-                    Ok(left_behind(&command))
-                }
+                Ok(true) => Ok(left_behind(&by_hand::<K>(metadata))),
                 Ok(false) if wanted.iter().any(|wanted| wanted.is(metadata)) => continue,
                 Ok(false) => {
                     let removed = self.remove::<K>(object, wish).await;
@@ -421,8 +422,7 @@ impl Run<'_> {
     ) -> Result<Outcome, ClientError> {
         let Existing { metadata, spec, .. } = object;
         if wish == OnRemove::KeepData {
-            // Only volumes have data.
-            let command = format!("roost volume delete {} --force", metadata.id);
+            let command = by_hand::<K>(&metadata);
             let detail =
                 "no entry declares it any more, and none is known here that let its data go";
             let hint = format!("remove it with `{command}` if nobody needs it");

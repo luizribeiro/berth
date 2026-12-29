@@ -83,8 +83,6 @@ pub trait Declarable: Collection<Spec: Debug, Body: Clone> {
     /// Joined or logged in, rather than declared: such an object is always there already, and it
     /// outlives its entry.
     const ENROLLED: bool = false;
-    /// It holds data that nobody can make again, so it goes only if its last entry said so.
-    const HAS_DATA: bool = false;
 
     fn wanted(manifest: &Manifest) -> Vec<Wanted<Self::Body>> {
         let entries = Self::entries(manifest).iter();
@@ -105,6 +103,12 @@ pub trait Declarable: Collection<Spec: Debug, Body: Clone> {
     /// Whether the object is in an earlier project of the same name. A list has it as well, and it
     /// is none that a manifest could mean.
     async fn is_left_behind(_: &Client, _: &Metadata) -> Result<bool, ClientError> {
+        const {
+            assert!(
+                !Self::IN_PROJECT,
+                "a kind in a project has to ask which project that is"
+            )
+        };
         Ok(false)
     }
 }
@@ -184,8 +188,6 @@ declarable! {
     StoragePool: |pool| PoolPath { pool };
     Image: |image| ImagePath { image };
     Volume {
-        const HAS_DATA: bool = true;
-
         async fn is_left_behind(client: &Client, volume: &Metadata) -> Result<bool, ClientError> {
             let path = VolumePath { volume: VolumeRef::Name(volume.name.clone()) };
             let query = ProjectQuery { project: volume.project.clone() };
