@@ -15,8 +15,8 @@ use http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use hyper::{body::Incoming, service::service_fn};
 use roost_api::{
-    AgentStatus, BackupKeySpec, ImageSpec, ImportQuery, NodeSettings, NodeSpec, Problem,
-    ProblemCode, PutQuery, RelaySpec, StoragePoolSpec, VolumeSpec,
+    AgentStatus, BackupKeySpec, COLLECTIONS, ImageSpec, ImportQuery, NodeSettings, NodeSpec,
+    Problem, ProblemCode, PutQuery, RelaySpec, StoragePoolSpec, VolumeSpec,
 };
 use roost_auth::{
     AclSpec, Creator, DeviceSpec, FleetSettings, GrantResolved, GrantSpec, GroupSpec, NodeFacts,
@@ -279,23 +279,12 @@ fn split(path: &str) -> (&str, &str) {
     path.rsplit_once('/').unwrap()
 }
 
-const COLLECTIONS: &[(&str, &str)] = &[
-    ("/v1/vms", "vm"),
-    ("/v1/images", "image"),
-    ("/v1/volumes", "volume"),
-    ("/v1/storage-pools", "storagePool"),
-    ("/v1/nodes", "node"),
-    ("/v1/access/projects", "project"),
-    ("/v1/access/users", "user"),
-    ("/v1/access/groups", "group"),
-    ("/v1/access/roles", "role"),
-    ("/v1/access/acl", "aclEntry"),
-    ("/v1/access/grants", "grant"),
-    ("/v1/access/tokens", "token"),
-    ("/v1/access/devices", "device"),
-    ("/v1/fleet/relays", "relay"),
-    ("/v1/backup-keys", "backupKey"),
-];
+/// The kind of the objects in the list at a path.
+fn listed(path: &str) -> Option<&'static str> {
+    let found = COLLECTIONS.iter().find(|found| found.list.path == path);
+    let vm = (path == "/v1/vms").then_some("vm");
+    found.map(|found| found.kind.key()).or(vm)
+}
 
 impl State {
     fn reply(&mut self, call: &Call) -> Reply {
@@ -318,7 +307,7 @@ impl State {
             return Err(refuse(ProblemCode::HostUnreachable, "attic is down"));
         }
         let path = call.path.as_str();
-        let collection = COLLECTIONS.iter().find(|(prefix, _)| *prefix == path);
+        let is_list = listed(path).is_some();
         match (call.method.as_str(), path) {
             ("GET", "/v1/fleet") => Ok((200, self.fleet())),
             ("GET", "/v1/whoami") => {
@@ -347,7 +336,7 @@ impl State {
                 Ok((200, self.head()))
             }
             ("GET", _) if path.starts_with("/v1/operations/") => Ok((200, self.operation(None))),
-            ("GET", _) if collection.is_some() => {
+            ("GET", _) if is_list => {
                 let objects = self.objects.iter();
                 let items: Vec<_> = objects
                     .filter_map(|(at, object)| (split(at).0 == path).then_some(object))
@@ -581,11 +570,10 @@ impl State {
     fn object(&mut self, path: &str, body: &Value, manager: Option<Manager>) -> Value {
         self.writes += 1;
         let (collection, own) = split(path);
-        let kind = COLLECTIONS.iter().find(|(prefix, _)| *prefix == collection);
         let kind = match own {
             "settings" if collection == "/v1/fleet" => "fleetSettings",
             "settings" => "nodeSettings",
-            _ => kind.unwrap().1,
+            _ => listed(collection).unwrap(),
         };
         let project = matches!(kind, "vm" | "volume").then_some("default");
         let mut metadata = json!({

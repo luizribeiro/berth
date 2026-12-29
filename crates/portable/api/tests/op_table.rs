@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use roost_api::{
-    AuthKind, ImagePath, Method, OPS, OpScope, OpSpec, PayloadKind, VmPath, find, ops,
+    AuthKind, COLLECTIONS, ImagePath, Method, OPS, OpScope, OpSpec, PayloadKind, VmPath, find, ops,
 };
 use roost_auth::{GuestExposure, Privilege, TargetKind};
 use schemars::SchemaGenerator;
@@ -197,7 +197,11 @@ fn a_spec_is_checked_for_everything_it_names() {
 
 #[test]
 fn a_change_that_shows_an_object_takes_the_right_to_read_it() {
-    let reads: BTreeSet<_> = (OPS.iter())
+    for found in COLLECTIONS {
+        assert_eq!(found.put.reads(), found.get.privilege, "{:?}", found.put);
+    }
+    let is_collected = |op: &OpSpec| COLLECTIONS.iter().any(|found| found.put.id == op.id);
+    let reads: BTreeSet<_> = (OPS.iter().filter(|op| !is_collected(op)))
         .filter_map(|op| Some(format!("{} {}", op.id, op.reads()?)))
         .collect();
     let expected: BTreeSet<_> = [
@@ -205,24 +209,10 @@ fn a_change_that_shows_an_object_takes_the_right_to_read_it() {
         "vm.patch vm.read",
         "vm.unlock vm.read",
         "vm.rename vm.read",
-        "image.put image.read",
         "image.import image.read",
         "image.convert image.read",
-        "volume.put volume.read",
-        "storage.put storage.read",
-        "node.put node.read",
         "node.settings.put node.read",
-        "project.put project.read",
-        "user.put access.read",
-        "group.put access.read",
-        "role.put access.read",
-        "acl.put access.read",
-        "grant.put grant.read",
-        "token.put key.read",
-        "device.put key.read",
-        "relay.put relay.read",
         "fleet.settings.put fleet.read",
-        "backup.key.put fleet.read",
     ]
     .map(str::to_owned)
     .into();
