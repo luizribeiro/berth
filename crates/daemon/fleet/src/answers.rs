@@ -8,17 +8,14 @@ use std::{
 
 use roost_api::{
     AuditRecord, CreateVm, OpKind, PeerKind, Problem, ProblemCode, Validate as _, Verdict,
-    VmCreated,
+    VmCreated, ops,
 };
-use roost_auth::{
-    AccessRequest, Denied, GuestExposure, OwnerChain, Permit, Principal, Privilege, Target, Use,
-    VerifyContext, VerifyError, authorize,
-};
+use roost_auth::{Denied, OwnerChain, Permit, Principal, Target, VerifyContext, VerifyError};
 use roost_fleet_core::{
     CallerEvidence, EvidenceUse, ImageFacts, QuoteReply, QuoteRequest, Refusal, RefusalClass,
     ReserveReply, ReserveRequest, VerifiedCaller, verify_evidence,
 };
-use roost_service::{Ask, Needs, failpoint, settings};
+use roost_service::{Ask, Asker, Checks, Needs, failpoint, settings};
 use roost_spec::{DiskSource, ImageRef, VmSpec};
 use roost_store::Expect;
 use roost_types::{Blake3, GiB, Name, NodeId, Sha256, VmId, VmRef, VolumeRef};
@@ -176,7 +173,7 @@ impl FleetNode {
         let caller = caller.await?;
         self.outlive(&request.evidence).await?;
         let create = parse_create(&request.create.0)?;
-        let decided = self.may_create(from, &caller, &create, &request).await;
+        let decided = self.may_create(from, &caller, &create).await;
         let verdict = match &decided {
             Ok(allowed) => Verdict::Allow {
                 reason: allowed.reason().clone(),
@@ -223,7 +220,6 @@ impl FleetNode {
         from: NodeId,
         caller: &VerifiedCaller,
         create: &CreateVm,
-        request: &ReserveRequest,
     ) -> Result<Permit, Rejected> {
         let me = self.deps.node.id;
         let known = (self.image_facts(&create.spec, &create.pins, caller.principal())).await?;
@@ -250,25 +246,10 @@ impl FleetNode {
         if let Some(lease) = caller.lease() {
             lease.admits(&needs.demand, &me, now)?;
         }
-        let uses: Vec<_> = (needs.uses.iter())
-            .map(|(used, target)| Use {
-                privilege: used.privilege(),
-                target,
-            })
-            .collect();
         let target = Target::new_vm(create.project.clone(), me);
-        let access = AccessRequest {
-            op: "vm.create",
-            privilege: Privilege::VmCreate,
-            guest: GuestExposure::Granted,
-            principal: caller.principal(),
-            target: &target,
-            uses: &uses,
-            demand: Some(&needs.demand),
-            grant: caller.lease().map(|lease| &lease.grant.name),
-            manager: request.manager.as_ref(),
-        };
-        Ok(authorize(&live.roster.auth(me, now), &access)?)
+        let checks = Checks::of(ops::VM_CREATE.spec, &target, &needs)?;
+        let context = live.roster.auth(me, now);
+        Ok(checks.ask(&context, &caller.into())??)
     }
 
     async fn audit_create(
@@ -283,7 +264,7 @@ impl FleetNode {
             node: self.deps.node.id,
             request_id: self.request_id(),
             principal: Some(caller.principal().clone()),
-            op: "vm.create".to_owned(),
+            op: ops::VM_CREATE.spec.id.to_owned(),
             target: format!("{} {}/{}", request.vm, create.project, create.name),
             verdict,
             peer: PeerKind::Fleet,
@@ -448,18 +429,15 @@ impl FleetNode {
     /// For what an answer says about a VM that the caller has not made with this request.
     pub(crate) fn may_see(&self, caller: &Principal, target: &Target) -> Result<(), Problem> {
         let (me, live) = (self.deps.node.id, self.replica.now());
-        let access = AccessRequest {
-            op: "vm.get",
-            privilege: Privilege::VmRead,
-            guest: GuestExposure::Granted,
+        let context = live.roster.auth(me, self.deps.clock.now());
+        let checks = Checks::of(ops::VM_GET.spec, target, &())?;
+        // A manager decides nothing about reading.
+        let by = Asker {
             principal: caller,
-            target,
-            uses: &[],
-            demand: None,
             grant: None,
             manager: None,
         };
-        authorize(&live.roster.auth(me, self.deps.clock.now()), &access)?;
+        checks.ask(&context, &by)??;
         Ok(())
     }
 }

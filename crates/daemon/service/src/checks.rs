@@ -8,6 +8,7 @@ use roost_auth::{
     AccessRequest, AuthContext, Demand, Denied, Permit, Principal, Privilege, Target, Use,
     authorize, authorize_open,
 };
+use roost_fleet_core::VerifiedCaller;
 use roost_types::{Manager, Name};
 
 use crate::Needs;
@@ -81,6 +82,16 @@ pub struct Asker<'a> {
     pub grant: Option<&'a Name>,
     /// For whom the caller says it manages objects.
     pub manager: Option<Manager>,
+}
+
+impl<'a> From<&'a VerifiedCaller> for Asker<'a> {
+    fn from(caller: &'a VerifiedCaller) -> Self {
+        Self {
+            principal: caller.principal(),
+            grant: caller.lease().map(|lease| &lease.grant.name),
+            manager: caller.manager().cloned(),
+        }
+    }
 }
 
 /// Everything that has to be allowed for an operation on a target.
