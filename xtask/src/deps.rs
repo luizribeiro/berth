@@ -143,6 +143,25 @@ impl SourceRule {
             })
             .collect()
     }
+
+    /// Whoever adds the text to such a file later would not hear about the rule.
+    fn stale(&self, files: &[(PathBuf, String)]) -> Vec<String> {
+        let has_text = |allowed: &&PathBuf| {
+            let mut below = files.iter().filter(|(file, _)| file.starts_with(allowed));
+            below.any(|(_, content)| content.contains(&self.text))
+        };
+        let stale = self.allow.iter().filter(|allowed| !has_text(allowed));
+        stale
+            .map(|allowed| {
+                format!(
+                    "{} may name {} ({}) but does not, remove it from layers.toml",
+                    allowed.display(),
+                    self.text,
+                    self.name
+                )
+            })
+            .collect()
+    }
 }
 
 /// Every Rust file of the product, with its path relative to the repository.
@@ -231,10 +250,10 @@ pub fn check(root: &Path) -> anyhow::Result<()> {
             errors.extend(closure.check(name, &tree(root, name)?, &graph));
         }
     }
-    for (path, content) in sources(root)? {
-        for rule in &rules.source {
-            errors.extend(rule.check(&path, &content));
-        }
+    let files = sources(root)?;
+    for rule in &rules.source {
+        errors.extend(files.iter().flat_map(|(file, text)| rule.check(file, text)));
+        errors.extend(rule.stale(&files));
     }
     if !errors.is_empty() {
         bail!("dependency rules broken:\n  {}", errors.join("\n  "));
@@ -377,5 +396,21 @@ mod tests {
         assert_eq!(check("crates/ab/src/lib.rs").len(), 1);
         assert!(check("crates/a/src/deep/er.rs").is_empty());
         assert!(check("crates/c/src/wiring.rs").is_empty());
+    }
+
+    #[test]
+    fn a_source_rule_allows_only_files_that_need_it() {
+        let rule = &rules().source[0];
+        let file = |path: &str, content: &str| (path.into(), content.to_owned());
+        let uses = file("crates/a/src/deep/er.rs", "Key::mint()");
+        let stale = "crates/c/src/wiring.rs may name Key::mint (keys) but does not, \
+                     remove it from layers.toml";
+        let wiring = |content| file("crates/c/src/wiring.rs", content);
+        assert!(
+            rule.stale(&[uses.clone(), wiring("Key::mint()")])
+                .is_empty()
+        );
+        assert_eq!(rule.stale(&[uses.clone(), wiring("")]), [stale]);
+        assert_eq!(rule.stale(&[uses]), [stale]);
     }
 }
