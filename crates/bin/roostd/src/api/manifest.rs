@@ -12,9 +12,9 @@ use std::{
 
 use roost_api::{
     CreateVm, Declaration, DeleteQuery, DeleteVmQuery, ImagePath, ImageSpec, ImportQuery, KeyPath,
-    Kind, MANAGER_HEADER, Manifest, ManifestImageSource, Method, NamePath, NodePath, OnRemove,
-    OpSpec, PlanRequest, PoolPath, PowerQuery, Problem, ProblemCode, PutQuery, PutRequest,
-    RestartPolicy, Validate, VmPath, VolumePath, collection, ops,
+    Kind, MANAGER_HEADER, Manifest, ManifestImageSource, Method, NodePath, OnRemove, OpSpec,
+    PlanRequest, PowerQuery, Problem, ProblemCode, PutQuery, PutRequest, RestartPolicy, Validate,
+    VmPath, VolumePath, collection, ops,
 };
 use roost_auth::{CONVERGER, NodeRef, PolicyKind, Principal};
 use roost_privd_proto::HostMode;
@@ -550,8 +550,6 @@ impl Call {
                 VolumeRef::Name(name) => name,
                 VolumeRef::Id(_) => return Ok(None),
             },
-            Kind::Image => self.path::<ImagePath>()?.image,
-            Kind::StoragePool => self.path::<PoolPath>()?.pool,
             Kind::Node | Kind::NodeSettings => {
                 let node = self.path::<NodePath>()?.node;
                 let roster = self.roster()?;
@@ -568,7 +566,11 @@ impl Call {
                 }
             }
             Kind::FleetSettings => Name::fleet_settings(),
-            _ => self.path::<NamePath>()?.name,
+            // The path of a collection has one parameter, and each may call it something else.
+            _ => match self.path::<BTreeMap<String, Name>>()?.into_values().next() {
+                Some(name) => name,
+                None => return Ok(None),
+            },
         };
         let has_project =
             kind == Kind::Vm || collection(kind).is_some_and(|found| found.in_project);
