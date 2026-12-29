@@ -47,8 +47,8 @@ impl AuthKind {
 pub enum IfMatch {
     Never,
     Optional,
-    /// The handler asks for it only after the permit, so that a refusal says nothing about the object.
-    Required,
+    /// Asked for only after the permit, so that a refusal says nothing about the object.
+    Required(&'static str),
 }
 
 /// Which node executes the operation.
@@ -156,6 +156,10 @@ impl OpSpec {
 
     pub fn takes_version(&self) -> bool {
         self.version != IfMatch::Never
+    }
+
+    pub fn requires_version(&self) -> bool {
+        matches!(self.version, IfMatch::Required(_))
     }
 
     /// The right that a change takes besides its own because the answer has the whole object. To

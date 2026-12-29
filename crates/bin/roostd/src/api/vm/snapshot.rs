@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use roost_api::{
-    NoBody, Operation, Problem, ProblemCode, ProjectQuery, SnapshotObject, SnapshotVm, Vm, VmPath,
-    VmSnapshots, ops,
+    NoBody, Operation, Problem, ProjectQuery, SnapshotObject, SnapshotVm, Vm, VmPath, VmSnapshots,
+    ops,
 };
 use roost_auth::{Permit, Target};
 use roost_service::settings;
@@ -71,15 +71,8 @@ async fn apply(
     request: SnapshotVm,
     vm: &Vm,
 ) -> Result<Operation, Problem> {
-    let options = call.write_options()?;
-    if options.if_match.is_none() {
-        return Err(Problem::new(
-            ProblemCode::PreconditionFailed,
-            "changing a snapshot requires If-Match with the VM's current resource version",
-        ));
-    }
     let seen = &vm.metadata.resource_version;
-    options.check_version(Some(seen))?;
+    call.write_options()?.check_version(Some(seen))?;
     let vms = call.deps().late.vms()?;
     vms.snapshot(permit, request, seen).await
 }

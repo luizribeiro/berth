@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use http::{Request, StatusCode};
-use roost_api::{AuditRecord, OpSpec, Verdict, Vm, VmCreated, ops};
+use http::{Request, StatusCode, header::IF_MATCH};
+use roost_api::{AuditRecord, OpSpec, ProblemCode, Verdict, Vm, VmCreated, ops};
 use roost_auth::{
     AclSpec, BuiltinRole, DenyCode, PolicySpec, Principal, Privilege, RequestTarget, RoleSpec,
 };
@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::{
     fakes::Pictures,
-    world::{Answer, BACKUP, Caller, World, acl, name, present, request, root, user},
+    world::{Answer, BACKUP, Caller, World, acl, code, name, present, request, root, user},
 };
 
 /// Has no rights in the project `lab` but those that a test gives him.
@@ -695,6 +695,83 @@ async fn a_snapshot_is_restored_only_by_whoever_may_use_all_of_its_pools() {
             let (missing, _) = all_missing(&world, op, || world.call(op, &web)).await;
             assert_eq!(missing, [needed], "{in_pools:?}");
         }
+    }
+}
+
+/// refuses vm.snapshot.create vm.snapshot.restore vm.snapshot.delete on any
+#[tokio::test(flavor = "multi_thread")]
+async fn a_required_version_is_asked_for_after_the_permit() {
+    let world = World::new().await;
+    let spec = json!({ "runStrategy": "manual", "nics": {} });
+    let web = web(&world, json!({ "spec": spec })).await;
+    let mut gone = web.clone();
+    gone.metadata.id = VmId::new(UnixMillis(5), [6; 10]).to_string();
+    let request = |op: &OpSpec, vm: &Vm, version: Option<&str>| {
+        let mut request = world.call(op, vm);
+        if let Some(version) = version {
+            let tag = format!("\"{version}\"").parse().unwrap();
+            request.headers_mut().insert(IF_MATCH, tag);
+        }
+        request
+    };
+    let said = |answer: Answer| {
+        let mut body = answer.body;
+        body["requestId"] = "".into();
+        (answer.status, body)
+    };
+    for op in [
+        ops::VM_SNAPSHOT_CREATE.spec,
+        ops::VM_SNAPSHOT_RESTORE.spec,
+        ops::VM_SNAPSHOT_DELETE.spec,
+    ] {
+        assert!(op.requires_version());
+        let current = world.idle(&web).await.metadata.resource_version;
+        let current = current.as_str();
+        let ask = async |caller, vm: &Vm, version: Option<&str>| {
+            let request = request(op, vm, version);
+            said(world.ask(caller, op, request).await)
+        };
+        for (caller, vm, refused) in [
+            (OSCAR, &web, StatusCode::FORBIDDEN),
+            (OSCAR, &gone, StatusCode::FORBIDDEN),
+            (Caller::Viewer, &web, StatusCode::FORBIDDEN),
+            (Caller::Keyless, &web, StatusCode::FORBIDDEN),
+            (Caller::Admin, &gone, StatusCode::NOT_FOUND),
+        ] {
+            let without = ask(caller, vm, None).await;
+            assert_eq!(without.0, refused, "{op:?} {caller:?}: {}", without.1);
+            for version in ["7-7", current] {
+                let with = ask(caller, vm, Some(version)).await;
+                assert_eq!(with, without, "{op:?} {caller:?} {version}");
+            }
+        }
+        let unsigned = async |version: Option<&str>| {
+            let request = request(op, &web, version);
+            said(world.send(world.peer(Caller::Admin), request).await)
+        };
+        let without = unsigned(None).await;
+        assert_eq!(without.0, StatusCode::UNAUTHORIZED, "{op:?}: {}", without.1);
+        assert_eq!(unsigned(Some(current)).await, without, "{op:?}");
+
+        for (version, expected) in [
+            (
+                None,
+                "changing a snapshot requires If-Match with the VM's current resource version",
+            ),
+            (
+                Some("7-7"),
+                "the object is not at the version that the request expects",
+            ),
+        ] {
+            let (status, body) = ask(Caller::Admin, &web, version).await;
+            assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{op:?}: {body}");
+            assert_eq!(code(&body), Some(ProblemCode::PreconditionFailed));
+            assert_eq!(body["detail"], expected, "{op:?}");
+        }
+        // The service of this world takes no snapshots, and says so only when it is asked.
+        let (_, body) = ask(Caller::Admin, &web, Some(current)).await;
+        let reached = Some(ProblemCode::NotImplemented);
+        assert_eq!(code(&body), reached, "{op:?}: {body}");
     }
 }
 

@@ -4,8 +4,8 @@ use bytes::Bytes;
 use http::{header::IF_MATCH, request::Parts};
 use hyper::body::Incoming;
 use roost_api::{
-    AuditRecord, AuthKind, MANAGER_HEADER, Method, ObjectFamily, OpScope, OpSpec, PeerKind,
-    Problem, ProblemCode, PutQuery, Verdict,
+    AuditRecord, AuthKind, IfMatch, MANAGER_HEADER, Method, ObjectFamily, OpScope, OpSpec,
+    PeerKind, Problem, ProblemCode, PutQuery, Verdict,
     ops::{NODERPC_LEASE, WHOAMI_GET},
 };
 use roost_auth::{
@@ -301,7 +301,21 @@ impl Call {
         let decision = self.judge(checks)?;
         let (target, verdict) = (describe(checks.target()), verdict_of(&decision));
         self.audit_op(checks.spec(), target, verdict).await?;
-        Ok(decision?)
+        self.granted(checks.spec(), decision)
+    }
+
+    /// Every permit comes from here, so no handler can forget the version that its operation requires.
+    /// The permit for another operation that this one consists of can be about another object, whose
+    /// version the header does not have.
+    fn granted(&self, spec: &OpSpec, decision: Result<Permit, Denied>) -> Result<Permit, Problem> {
+        let permit = decision?;
+        if spec.id == self.spec.id
+            && let IfMatch::Required(detail) = spec.version
+            && self.if_match()?.is_none()
+        {
+            return Err(Problem::new(ProblemCode::PreconditionFailed, detail));
+        }
+        Ok(permit)
     }
 
     /// For operations whose rules are all about their target.
@@ -334,7 +348,7 @@ impl Call {
         let decision = self.judge(&checks)?;
         let what = format!("{}: {note}", describe(target));
         self.audit(what, verdict_of(&decision)).await?;
-        Ok(decision?)
+        self.granted(self.spec, decision)
     }
 
     /// For what [`authorize`] does not decide. Returns what the caller gets to see.
@@ -384,7 +398,7 @@ impl Call {
             |permit| describe(permit.target()),
         );
         self.audit(target, verdict_of(&decision)).await?;
-        Ok(decision?)
+        self.granted(self.spec, decision)
     }
 
     /// For an answer with many objects, each of which [`Self::may`] decides about.

@@ -16653,6 +16653,7 @@
             "description": "Refuse if the object has another version",
             "in": "header",
             "name": "if-match",
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -16734,6 +16735,7 @@
             "description": "Refuse if the object has another version",
             "in": "header",
             "name": "if-match",
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -16806,6 +16808,7 @@
             "description": "Refuse if the object has another version",
             "in": "header",
             "name": "if-match",
+            "required": true,
             "schema": {
               "type": "string"
             }

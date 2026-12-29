@@ -10,6 +10,9 @@ use crate::{
 const NOT_A_STATE: &str =
     "Reapplying a manifest must never replace a VM's disks or discard a saved recovery point.";
 
+const NO_VERSION: &str =
+    "changing a snapshot requires If-Match with the VM's current resource version";
+
 ops! {
     target: Vm, runs_on: Host, guests: Never;
 
@@ -25,7 +28,7 @@ ops! {
             requires: BackupCreate,
             uses: [OnTarget(VmCredentials), On(SnapshotObject::Pool)],
             success: 202,
-            version: Required,
+            version: (Required, NO_VERSION),
             not_in_manifest: NOT_A_STATE,
         }
 
@@ -39,7 +42,7 @@ ops! {
                 On(SnapshotObject::Pool),
             ],
             success: 202,
-            version: Required,
+            version: (Required, NO_VERSION),
             not_in_manifest: NOT_A_STATE,
         }
 
@@ -50,7 +53,7 @@ ops! {
             requires: VmConfigure,
             uses: [OnTarget(VmCredentials)],
             success: 202,
-            version: Required,
+            version: (Required, NO_VERSION),
             not_in_manifest: NOT_A_STATE,
         }
 }

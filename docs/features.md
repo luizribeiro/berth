@@ -128,7 +128,7 @@ Nothing asks for the rest.
 `vm.rename` is a small one to copy.
 
 1. Add a row to `ops!` beside the types, here in [vm/change.rs](../crates/portable/api/src/resources/vm/change.rs). The head of `ops!` says what holds for all its rows, and a row can differ. If the build says "no rules expected" about the ID, the `///` summary is missing. About a field, it means that `requires` doesn't come first.
-2. Put each new type of a body or a reply in `json_payload!`.
+2. Put each new type of a body or a reply in `json_payload!`. For writes that require a current version, use `version: (Required, NO_VERSION)` with a message beside the declaration, as in [snapshot.rs](../crates/portable/api/src/resources/vm/snapshot.rs). This sets the OpenAPI requirement and the check after the permit.
 3. Register a handler in [the daemon](../crates/bin/roostd/src/api/vm/change.rs) with `routes.add`, which checks the body first. [Its variants](../crates/bin/roostd/src/api/routes.rs) are for streams, for a write that can release the object, and for a handler that has to check the caller before the body.
 4. Add what it does to the trait of [the service](../crates/daemon/service/src/vm.rs), to [its implementation](../crates/daemon/node/src/vms.rs) and to the [fakes](../crates/bin/roostd/tests/route_walk/fakes.rs).
 5. Add an example of the body to `body` in [world.rs](../crates/bin/roostd/tests/route_walk/world.rs). The tests there say "EOF while parsing a value" without it.

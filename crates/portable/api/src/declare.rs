@@ -202,6 +202,9 @@ macro_rules! set {
     ($spec:ident, version $version:ident) => {
         $spec.version = $crate::IfMatch::$version;
     };
+    ($spec:ident, version (Required, $missing:ident)) => {
+        $spec.version = $crate::IfMatch::Required($missing);
+    };
     ($spec:ident, shown_by $read:ident) => {
         $spec.shown_by = Some($read.spec);
     };

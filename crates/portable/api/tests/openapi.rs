@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use roost_api::{AuthKind, OPS, openapi};
+use roost_api::{AuthKind, IfMatch, OPS, OpSpec, openapi};
 use serde_json::Value;
 
 fn references<'a>(value: &'a Value, found: &mut BTreeSet<&'a str>) {
@@ -13,6 +13,24 @@ fn references<'a>(value: &'a Value, found: &mut BTreeSet<&'a str>) {
         }
         Value::Array(items) => items.iter().for_each(|item| references(item, found)),
         _ => {}
+    }
+}
+
+fn documented(op: &OpSpec) -> &'static Value {
+    &openapi()["paths"][op.path][op.method.key().to_ascii_lowercase()]
+}
+
+#[test]
+fn a_version_is_required_exactly_where_the_declaration_says_so() {
+    for op in OPS.iter() {
+        let parameters = documented(op)["parameters"].as_array().unwrap();
+        let version = parameters.iter().find(|given| given["name"] == "if-match");
+        let is_required = version.map(|version| &version["required"]);
+        match op.version {
+            IfMatch::Never => assert_eq!(is_required, None, "{op:?}"),
+            IfMatch::Optional => assert_eq!(is_required, Some(&Value::Null), "{op:?}"),
+            IfMatch::Required(_) => assert_eq!(is_required, Some(&Value::Bool(true)), "{op:?}"),
+        }
     }
 }
 

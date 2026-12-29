@@ -152,27 +152,32 @@ fn parameters(op: &OpSpec, generator: &mut SchemaGenerator) -> Vec<Value> {
 
     parameters.extend(query(op));
 
-    let mut header = |name: &str, description: &str| {
-        parameters.push(json!({
+    let header = |name: &str, description: &str| {
+        json!({
             "name": name,
             "in": "header",
             "description": description,
             "schema": { "type": "string" },
-        }));
+        })
     };
     let nix = "`nix` is the configuration of the node on whose socket the request comes, and \
                `nix@<id>` that of another one.";
     if op.guards_manager() && op.scope == OpScope::Home {
-        header(MANAGER_HEADER, "Whoever manages the object, such as `nix`");
+        let text = "Whoever manages the object, such as `nix`";
+        parameters.push(header(MANAGER_HEADER, text));
     } else if op.guards_manager() {
         let text = format!("Whoever manages the object, such as `tofu`. {nix}");
-        header(MANAGER_HEADER, &text);
+        parameters.push(header(MANAGER_HEADER, &text));
     } else if op.scope == OpScope::Place {
         let text = format!("Whoever will manage the VM, such as `tofu`. {nix}");
-        header(MANAGER_HEADER, &text);
+        parameters.push(header(MANAGER_HEADER, &text));
     }
     if op.takes_version() {
-        header("if-match", "Refuse if the object has another version");
+        let mut version = header("if-match", "Refuse if the object has another version");
+        if op.requires_version() {
+            version["required"] = json!(true);
+        }
+        parameters.push(version);
     }
     parameters
 }
