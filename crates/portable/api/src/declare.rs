@@ -29,7 +29,6 @@ macro_rules! ops {
         )*
     ) => {
         pub(crate) mod ops {
-            #[allow(unused_imports, reason = "a family can have only types of its own")]
             use super::*;
 
             $($(pub use super::$child::ops::*;)*)?
