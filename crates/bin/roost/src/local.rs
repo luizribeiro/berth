@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::Context as _;
 use roost_client::{
-    ChosenBy, Client, DEFAULT_INSTANCE, Destination, INSTANCE_VAR, SelectionInput, Selector, select,
+    ChosenBy, DEFAULT_INSTANCE, Destination, INSTANCE_VAR, SelectionInput, Selector, select,
 };
 use roost_types::InstanceName;
 use serde_json::json;
@@ -275,11 +275,7 @@ async fn is_running(app: &App, instance: &InstanceName) -> anyhow::Result<bool> 
         is_typed: true,
         ..SelectionInput::detect(None, Some(instance.clone()), &app.contexts)?
     };
-    match Client::connect(&select(&input)?.selection, &app.contexts, app.options()).await {
-        Ok(_) => Ok(true),
-        Err(error) if error.nobody_listens() => Ok(false),
-        Err(error) => Err(error.into()),
-    }
+    Ok(app.probe(&select(&input)?.selection).await?.is_some())
 }
 
 #[cfg(test)]

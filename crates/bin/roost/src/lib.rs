@@ -17,6 +17,7 @@ mod local;
 mod login;
 mod node;
 mod object;
+mod offer;
 mod output;
 mod parse;
 mod sandbox;
@@ -31,7 +32,8 @@ use std::{ffi::OsString, process::ExitCode, time::Duration};
 
 use anyhow::Context as _;
 use clap::{
-    CommandFactory, FromArgMatches as _, Parser, Subcommand, error::ErrorKind, parser::ValueSource,
+    ArgMatches, CommandFactory, FromArgMatches as _, Parser, Subcommand, error::ErrorKind,
+    parser::ValueSource,
 };
 use clap_complete::Shell;
 use roost_auth::NodeRef;
@@ -56,6 +58,9 @@ struct Cli {
     global: Global,
     #[command(subcommand)]
     command: Command,
+    /// Whether an argument is `-`. Standard input is then no place to ask anything.
+    #[arg(skip)]
+    reads_input: bool,
 }
 
 #[derive(Clone, Debug, clap::Args)]
@@ -168,6 +173,7 @@ impl Cli {
         let mut cli = Self::from_arg_matches(&matches)?;
         let is_typed = |name| matches.value_source(name) == Some(ValueSource::CommandLine);
         let (context_typed, instance_typed) = (is_typed("context"), is_typed("instance"));
+        cli.reads_input = reads_input(&matches);
         let global = &mut cli.global;
         global.is_typed = context_typed || instance_typed;
         if context_typed && instance_typed {
@@ -184,6 +190,34 @@ impl Cli {
             .map_err(|message| command.error(ErrorKind::ValueValidation, message))?;
         Ok(cli)
     }
+
+    fn may_offer(&self) -> bool {
+        // Some commands own the terminal or have their own rules for choosing a node.
+        !self.reads_input
+            && !matches!(
+                &self.command,
+                Command::Vm(
+                    vm::Command::Console(_)
+                        | vm::Command::Exec(_)
+                        | vm::Command::Connect(_)
+                        | vm::Command::Ssh(_)
+                ) | Command::Fleet(fleet::Command::Join { .. })
+                    | Command::Login(_)
+                    | Command::Logout(_)
+                    | Command::Context(_)
+                    | Command::Local(_)
+                    | Command::Version
+                    | Command::Completions { .. }
+            )
+    }
+}
+
+fn reads_input(matches: &ArgMatches) -> bool {
+    let mut values = (matches.ids())
+        .filter_map(|id| matches.try_get_raw(id.as_str()).ok().flatten())
+        .flatten();
+    let below = matches.subcommand();
+    values.any(|value| value == "-") || below.is_some_and(|(_, matches)| reads_input(matches))
 }
 
 pub fn command() -> clap::Command {
@@ -210,7 +244,8 @@ pub fn main() -> ExitCode {
 }
 
 async fn run(cli: Cli) -> anyhow::Result<()> {
-    let app = App::new(cli.global)?;
+    let may_offer = cli.may_offer();
+    let app = App::new(cli.global, may_offer)?;
     let result = match cli.command {
         Command::Vm(command) => vm::run(&app, command).await,
         Command::Sandbox(command) => sandbox::run(&app, command).await,
@@ -297,5 +332,25 @@ mod tests {
     #[test]
     fn the_arguments_are_consistent() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn a_dash_anywhere_is_standard_input() {
+        let reads_input = |line: &str| {
+            let args = ["roost"].into_iter().chain(line.split(' '));
+            Cli::from_args(args).unwrap().reads_input
+        };
+        for line in [
+            "apply --file -",
+            "vm set web --file=-",
+            "vm set web -f-",
+            "vm create web --image debian-13 --user-data -",
+            "login -",
+        ] {
+            assert!(reads_input(line), "{line}");
+        }
+        for line in ["vm list", "vm set web --file web-", "-o json vm show web"] {
+            assert!(!reads_input(line), "{line}");
+        }
     }
 }

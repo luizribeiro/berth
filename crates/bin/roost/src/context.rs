@@ -2,8 +2,8 @@ use std::path::Path;
 
 use anyhow::bail;
 use roost_client::{
-    Choice, ChosenBy, Client, ClientError, Context, DEFAULT_INSTANCE, Destination, GUEST_SOCKET,
-    KeyKind, Selection, has_system_service,
+    Choice, ChosenBy, ClientError, Context, DEFAULT_INSTANCE, Destination, GUEST_SOCKET, KeyKind,
+    Selection, has_system_service,
 };
 use roost_fleet_core::NodeAddr;
 use roost_types::{InstanceName, Name};
@@ -397,8 +397,7 @@ async fn say_if_silent(app: &App, context: &Destination) {
     let Ok(selection) = app.selection_of(context.clone()) else {
         return;
     };
-    let connected = Client::connect(&selection, &app.contexts, app.options()).await;
-    if connected.is_err_and(|error| error.nobody_listens())
+    if matches!(app.probe(&selection).await, Ok(None))
         && let Some(NoDaemon { said, hint }) = NoDaemon::at(&selection)
     {
         output::note(format!("{said}; {hint}"));
@@ -460,7 +459,7 @@ mod tests {
     fn app() -> (TempDir, App) {
         let dir = tempfile::tempdir().unwrap();
         let global = Cli::from_args(["roost", "version"]).unwrap().global;
-        let mut app = App::new(global).unwrap();
+        let mut app = App::new(global, false).unwrap();
         app.contexts = ContextStore::new(dir.path());
         (dir, app)
     }

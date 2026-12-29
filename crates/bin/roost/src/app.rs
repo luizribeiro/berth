@@ -22,7 +22,7 @@ use serde::Serialize;
 use crate::{
     Global,
     exit::{self, Exit, NoDaemon},
-    local,
+    local, offer,
     output::{self, Format, Progress},
 };
 
@@ -40,15 +40,18 @@ const USUAL_SHUTDOWN: Millis = Millis(10_000);
 pub struct App {
     pub global: Global,
     pub contexts: ContextStore,
+    /// Whether this command may stop and ask to start a node.
+    pub may_offer: bool,
     client: OnceLock<(Selection, Client)>,
 }
 
 impl App {
-    pub fn new(global: Global) -> anyhow::Result<Self> {
+    pub fn new(global: Global, may_offer: bool) -> anyhow::Result<Self> {
         let config = directory("XDG_CONFIG_HOME", ".config")?;
         Ok(Self {
             global,
             contexts: ContextStore::new(config.join("roost")),
+            may_offer,
             client: OnceLock::new(),
         })
     }
@@ -129,8 +132,7 @@ impl App {
             current_context: here(self.contexts.current()?),
             ..input
         };
-        let selection = select(&input)?.selection;
-        Client::connect(&selection, &self.contexts, self.options()).await
+        self.connect(&select(&input)?.selection).await
     }
 
     /// Whoever finds nobody at a place on this machine hears what helps.
@@ -160,17 +162,29 @@ impl App {
         }
     }
 
+    async fn connect(&self, to: &Selection) -> Result<Client, ClientError> {
+        Client::connect(to, &self.contexts, self.options()).await
+    }
+
+    pub async fn probe(&self, to: &Selection) -> Result<Option<Client>, ClientError> {
+        match self.connect(to).await {
+            Ok(client) => Ok(Some(client)),
+            Err(error) if error.nobody_listens() => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     pub async fn client(&self) -> anyhow::Result<Client> {
         if let Some((_, client)) = self.client.get() {
             return Ok(client.clone());
         }
         let choice = self.choice()?;
-        let client = Client::connect(&choice.selection, &self.contexts, self.options()).await;
-        let client = match client {
-            Err(error) if error.nobody_listens() => return Err(self.nobody_at(&choice, error)),
-            connected => connected?,
+        let (selection, client) = match self.connect(&choice.selection).await {
+            Err(error) if error.nobody_listens() => offer::offer(self, &choice)
+                .await?
+                .ok_or_else(|| self.nobody_at(&choice, error))?,
+            connected => (choice.selection, connected?),
         };
-        let selection = choice.selection;
         let client = match &self.global.via {
             // Not the code of an object that is missing, which a script would take for its own.
             Some(node) => (client.at(node).await).map_err(|error| match error.problem() {

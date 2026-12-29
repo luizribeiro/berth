@@ -6,7 +6,7 @@ use std::{
     os::unix::fs::PermissionsExt as _,
     path::Path,
     process::{Output, Stdio},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde_json::Value;
@@ -42,10 +42,35 @@ pub fn fake_roostd(node: &Node, then: &str) {
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// Lines for [`fake_roostd`] that end once the default instance has its socket, or fail after ten
+/// seconds.
+pub fn waits_for_node(node: &Node) -> String {
+    // The PATH of the script leads to nothing.
+    let path = std::env::var_os("PATH").unwrap();
+    let sleep = std::env::split_paths(&path)
+        .map(|directory| directory.join("sleep"))
+        .find(|file| file.is_file())
+        .unwrap();
+    let socket = node.path("run/roost/default/api.sock");
+    format!(
+        "n=0\nwhile [ ! -S '{}' ]; do\n  n=$((n+1)); [ $n -le 200 ] || exit 9\n  '{}' 0.05\ndone",
+        socket.display(),
+        sleep.display()
+    )
+}
+
 /// The arguments of every run of the fake `roostd`.
 pub fn runs(node: &Node) -> Vec<String> {
     let log = fs::read_to_string(node.path("roostd.log")).unwrap_or_default();
     log.lines().map(str::to_owned).collect()
+}
+
+pub fn await_run(node: &Node) {
+    let start = Instant::now();
+    while runs(node).is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(10), "no roostd ran");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 pub fn save_current(node: &Node, text: &str) {

@@ -14,6 +14,7 @@ mod images;
 mod local;
 mod login;
 mod machine;
+mod offer;
 mod replies;
 mod server;
 mod settings;

@@ -25,7 +25,7 @@ use crate::{
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
-struct Terminal {
+pub struct Terminal {
     /// What the person types and sees.
     person: File,
     /// Keeps the terminal alive after the program ended.
@@ -38,6 +38,18 @@ struct Terminal {
 
 impl Terminal {
     fn start(node: &Node, args: &[&str]) -> Self {
+        Self::start_with(node, args, b"", |command| {
+            command.env("ROOST_INSTANCE", "roost-test");
+        })
+    }
+
+    /// Without a selector of its own. `configure` can also lead a stream away from the terminal.
+    pub fn start_with(
+        node: &Node,
+        args: &[&str],
+        queued: &[u8],
+        configure: impl FnOnce(&mut Command),
+    ) -> Self {
         let person = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
         grantpt(&person).unwrap();
         unlockpt(&person).unwrap();
@@ -50,14 +62,16 @@ impl Terminal {
         let side = || program.try_clone().unwrap();
         let mut command: Command = isolated(node.dir());
         command
-            .env("ROOST_INSTANCE", "roost-test")
             .args(args)
             .stdin(side())
             .stdout(side())
             .stderr(side());
+        configure(&mut command);
+        let mut person = File::from(person);
+        person.write_all(queued).unwrap();
         let child = command.spawn().unwrap();
         Self {
-            person: person.into(),
+            person,
             program,
             before,
             screen: Vec::new(),
@@ -84,7 +98,7 @@ impl Terminal {
     }
 
     /// As fast as the program reads it.
-    fn type_in(&mut self, mut keys: &[u8]) {
+    pub fn type_in(&mut self, mut keys: &[u8]) {
         // A terminal can be slow, but it must not stand still.
         let mut progress = Instant::now();
         while !keys.is_empty() {
@@ -114,14 +128,14 @@ impl Terminal {
         }
     }
 
-    fn shows(&self, text: &str) -> bool {
+    pub fn shows(&self, text: &str) -> bool {
         self.screen
             .windows(text.len())
             .any(|window| window == text.as_bytes())
     }
 
     /// Waits until the screen shows this.
-    fn expect(&mut self, text: &str) {
+    pub fn expect(&mut self, text: &str) {
         let start = Instant::now();
         while !self.shows(text) {
             let screen = String::from_utf8_lossy(&self.screen);
@@ -131,7 +145,11 @@ impl Terminal {
         }
     }
 
-    fn wait(&mut self) -> Option<i32> {
+    pub fn wait(&mut self) -> Option<i32> {
+        self.wait_within(PATIENCE)
+    }
+
+    pub fn wait_within(&mut self, limit: Duration) -> Option<i32> {
         let start = Instant::now();
         loop {
             self.read();
@@ -139,7 +157,7 @@ impl Terminal {
                 self.read();
                 return status.code();
             }
-            assert!(start.elapsed() < PATIENCE, "the program does not end");
+            assert!(start.elapsed() < limit, "the program does not end");
             std::thread::sleep(Duration::from_millis(10));
         }
     }
