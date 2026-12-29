@@ -470,6 +470,47 @@ fn hvf_rejects_changed_disk_and_socket_bindings() {
     }
 }
 
+#[test]
+fn hvf_opens_only_raw_volumes_that_were_made_for_this_use_by_the_vm() {
+    use roost_hostfx::Purpose;
+
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::new(HostMode::System, None, &BTreeMap::new())
+        .unwrap()
+        .under(root.path());
+    let pool = PoolId(Name::default_storage());
+    fs::create_dir_all(paths.volumes(&pool)).unwrap();
+    let [vm, stranger] = [1, 2].map(|n| VmId::new(UnixMillis(1), [n; 10]));
+    let volume = VolumeId::new(UnixMillis(1), [3; 10]);
+    let path = paths.volume(&pool, &volume);
+    let record = path.with_extension("toml");
+    fs::write(&path, b"disk").unwrap();
+    let write = |vm: VmId, purpose: &str, format: &str| {
+        let text = format!("v=1\nvm='{vm}'\npurpose='{purpose}'\n{format}\n");
+        fs::write(&record, text).unwrap();
+    };
+    let raw = "format='raw'";
+    let overlay = format!("[format.overlay]\nbase='{}'\nsize=1", "03".repeat(32));
+    for (purpose, name, other) in [
+        (Purpose::Disk, "disk", "nvram"),
+        (Purpose::Nvram, "nvram", "seed"),
+        (Purpose::Seed, "seed", "disk"),
+    ] {
+        let open = || crate::hvf::volume(&paths, vm, volume, purpose, true);
+        let refuses = |why: String| assert_eq!(open().unwrap_err().to_string(), why);
+        refuses(format!("no volume {volume}"));
+        write(stranger, name, raw);
+        refuses(format!("volume {volume} does not belong to VM {vm}"));
+        write(vm, other, raw);
+        refuses(format!("volume {volume} was made for something else"));
+        write(vm, name, &overlay);
+        refuses(format!("volume {volume} has another format"));
+        write(vm, name, raw);
+        open().unwrap();
+        fs::remove_file(&record).unwrap();
+    }
+}
+
 #[tokio::test]
 async fn a_forced_stop_interrupts_an_unanswered_acpi_command() {
     use std::os::unix::process::ExitStatusExt;

@@ -24,8 +24,8 @@ use roost_privd_proto::{
     StorageRequest, VolumeFormat, VolumeOp,
 };
 use roost_types::{
-    Blake3, Generation, GiB, Mac, MiB, Millis, Name, OperationId, Protocol, Reach, UnixMillis,
-    VmId, VolumeId,
+    Blake3, Generation, GiB, ImageFormat, Mac, MiB, Millis, Name, OperationId, Protocol, Reach,
+    Sha256, UnixMillis, VmId, VolumeId,
 };
 use rustix::io::{FdFlags, fcntl_setfd};
 use tempfile::TempDir;
@@ -367,7 +367,34 @@ fn the_disk_of_another_vm_is_refused() {
     // A launch file that roost would not have written.
     host.launch.resources[2].kind = disk(other);
     host.overwrite();
-    host.fails("vmm", REFUSED, "does not belong to this VM");
+    let why = format!("volume {other} does not belong to VM {}", *VM);
+    host.fails("vmm", REFUSED, &why);
+}
+
+#[test]
+fn a_disk_that_is_missing_or_cannot_be_read_is_a_failure() {
+    let mut host = Host::new();
+    host.apply();
+    let (path, _) = find_volume(host.paths(), &DISK).unwrap().unwrap();
+    let record = path.with_extension("toml");
+    fs::remove_file(&record).unwrap();
+    fs::create_dir(&record).unwrap();
+    host.fails("vmm", FAILED, &format!("{}.toml", *DISK));
+    fs::remove_dir(&record).unwrap();
+
+    let missing = volume(5);
+    host.launch.resources[2].kind = disk(missing);
+    host.overwrite();
+    host.fails("vmm", FAILED, &format!("no volume {missing}"));
+}
+
+#[test]
+fn a_disk_with_a_damaged_record_is_refused() {
+    let host = Host::new();
+    host.apply();
+    let (path, _) = find_volume(host.paths(), &DISK).unwrap().unwrap();
+    fs::write(path.with_extension("toml"), "?").unwrap();
+    host.fails("vmm", REFUSED, &format!("{}.toml", *DISK));
 }
 
 /// Somebody may start the unit by hand just when roost has seen that the VM is down.
@@ -406,7 +433,7 @@ fn a_disk_that_changes_hands_during_the_start_is_not_opened() {
     drop(lock);
     let output = launcher.wait_with_output().unwrap();
     let errors = String::from_utf8_lossy(&output.stderr);
-    assert!(errors.contains("does not belong to this VM"), "{errors}");
+    assert!(errors.contains("does not belong to VM"), "{errors}");
     assert!(!host.seen_file("qemu").exists());
 }
 
@@ -418,6 +445,29 @@ fn a_volume_that_was_made_for_something_else_is_refused() {
     host.launch.resources.remove(1);
     host.overwrite();
     host.fails("vmm", REFUSED, "made for something else");
+}
+
+#[test]
+fn a_disk_with_another_format_is_refused() {
+    let mut host = Host::new();
+    host.apply();
+    let base = Sha256::of(b"image");
+    let resources = &mut host.launch.resources;
+    let LaunchResourceKind::Volume { format, .. } = &mut resources[2].kind else {
+        panic!("no disk");
+    };
+    *format = VolumeFormat::Overlay { base, size: GiB(1) };
+    // No launch is valid that lacks the image of an overlay.
+    resources.push(LaunchResource {
+        slot: slot("base"),
+        kind: LaunchResourceKind::Image {
+            digest: base,
+            format: ImageFormat::Qcow2,
+        },
+    });
+    host.overwrite();
+    let why = format!("volume {} has another format", *DISK);
+    host.fails("vmm", REFUSED, &why);
 }
 
 #[test]

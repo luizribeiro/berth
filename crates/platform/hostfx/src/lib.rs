@@ -53,5 +53,5 @@ pub use render::{
 };
 pub use runtimes::{current_launch, keep_programs, read_launch, runtime, stop_of_run};
 pub use shutdown::limit_stops;
-pub use storage::{ImageRecord, Purpose, VolumeRecord, find_image, find_volume};
+pub use storage::{ImageRecord, Purpose, VolumeRecord, find_image, find_volume, launch_volume};
 pub use units::{MemoryUnits, RawUnit, Systemctl, UnitKind, UnitManager};

@@ -507,12 +507,24 @@ fn a_launch_cannot_borrow_what_belongs_to_another_vm() {
     let host = Host::new(HostMode::System);
     host.define(1);
     host.define(2);
-    let with = |change: &dyn Fn(&mut RenderedLaunch)| {
+    let refusal = |change: &dyn Fn(&mut RenderedLaunch)| {
         let mut launch = host.launch(1, 1);
         change(&mut launch);
-        host.refused(host.apply(launch))
+        host.call(host.apply(launch)).unwrap_err()
+    };
+    let with = |change: &dyn Fn(&mut RenderedLaunch)| refusal(change).kind;
+    let invalid = |change: &dyn Fn(&mut RenderedLaunch), why: &str| {
+        let refusal = refusal(change);
+        assert_eq!(refusal.kind, RefusalKind::Invalid, "{refusal}");
+        assert!(refusal.message.contains(why), "{refusal}");
     };
     let nvram = |volume| LaunchResourceKind::Nvram { volume };
+    let disk = |format| LaunchResourceKind::Volume {
+        volume: id(1),
+        disk: DeviceSlot::disk(&Name::root_disk()),
+        writable: true,
+        format,
+    };
     assert_eq!(
         with(&|l| l.resources[3].kind = nvram(id(102))),
         RefusalKind::NotOwned
@@ -521,26 +533,34 @@ fn a_launch_cannot_borrow_what_belongs_to_another_vm() {
         with(&|l| l.resources[3].kind = nvram(id(9))),
         RefusalKind::Missing
     );
-    assert_eq!(
-        with(&|l| {
+    invalid(
+        &|l| {
             l.resources.pop();
             l.resources[3].kind = nvram(id(201));
-        }),
-        RefusalKind::Invalid,
-        "a seed as NVRAM"
+        },
+        "made for something else",
     );
-    assert_eq!(
-        with(&|l| {
-            l.resources[1].kind = LaunchResourceKind::Volume {
-                volume: id(1),
-                disk: DeviceSlot::disk(&Name::root_disk()),
-                writable: true,
-                format: VolumeFormat::Raw,
-            };
-        }),
-        RefusalKind::Invalid,
-        "a guest could then write the header itself"
+    // A guest could then write the header itself.
+    invalid(
+        &|l| l.resources[1].kind = disk(VolumeFormat::Raw),
+        "has another format",
     );
+    for (base, size) in [(base(), 3), (Sha256::of(b"another image"), 2)] {
+        invalid(
+            &|l| {
+                l.resources[1].kind = disk(VolumeFormat::Overlay {
+                    base,
+                    size: GiB(size),
+                });
+                // No launch is valid that lacks the image of an overlay.
+                l.resources[2].kind = LaunchResourceKind::Image {
+                    digest: base,
+                    format: ImageFormat::Qcow2,
+                };
+            },
+            &format!("volume {} has another format", id(1)),
+        );
+    }
     assert_eq!(
         with(&|l| {
             l.resources[2].kind = LaunchResourceKind::Image {

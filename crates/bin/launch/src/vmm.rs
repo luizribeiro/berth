@@ -11,9 +11,9 @@ use std::{
 
 use anyhow::{Context, anyhow, bail};
 use roost_hostfx::{
-    Purpose, StartRecord, check_not_held_down, find_image, find_volume, write_start,
+    Purpose, StartRecord, check_not_held_down, find_image, launch_volume, write_start,
 };
-use roost_privd_proto::{LaunchProcess, LaunchResourceKind, SocketFile, VolumeFormat};
+use roost_privd_proto::{LaunchProcess, LaunchResourceKind, RefusalKind, SocketFile, VolumeFormat};
 use roost_types::{ImageFormat, Incarnation, Sha256, UnixMillis, VolumeId};
 use rustix::{
     fs::{Mode, OFlags},
@@ -204,16 +204,11 @@ impl Launcher {
         purpose: Purpose,
         format: VolumeFormat,
     ) -> anyhow::Result<PathBuf> {
-        let Some((path, Some(record))) = find_volume(&self.paths, id)? else {
-            bail!("no volume {id}");
-        };
-        if record.vm != Some(self.vm) {
-            return Err(refused(format!("volume {id} does not belong to this VM")));
-        }
-        if record.purpose != purpose || !record.format.serves(format) {
-            return Err(refused(format!("volume {id} was made for something else")));
-        }
-        Ok(path)
+        let path = launch_volume(&self.paths, &self.vm, id, purpose, format);
+        path.map_err(|refusal| match refusal.kind {
+            RefusalKind::NotOwned | RefusalKind::Invalid => refused(refusal.message),
+            _ => refusal.into(),
+        })
     }
 
     /// Starts a sidecar in the same cgroup and waits for its socket. It ends with the VMM.

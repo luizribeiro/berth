@@ -20,7 +20,7 @@ use anyhow::{Context, bail, ensure};
 use roost_agent_proto::GUEST_API_PORT;
 use roost_backend_vz::{VzLower, VzPlan};
 use roost_caps::Cap;
-use roost_hostfx::{Paths, Purpose, Ring, StartRecord, darwin, find_volume, runtime};
+use roost_hostfx::{Paths, Purpose, Ring, StartRecord, darwin, launch_volume, runtime};
 use roost_lower::{Arg, Lower, NativePlan, RenderedLaunch, RuntimeView, SocketFile, native_plan};
 #[cfg(test)]
 use roost_privd_proto::HostMode;
@@ -75,13 +75,8 @@ fn volume_path(paths: &Paths, vm: VmId, resource: &LaunchResourceKind) -> anyhow
         LaunchResourceKind::Seed { volume } => (volume, Purpose::Seed, "cloud-init seed"),
         _ => bail!("VZ requires a raw disk, EFI variable store or cloud-init seed"),
     };
-    let Some((path, Some(record))) = find_volume(paths, volume)? else {
-        bail!("missing {label} volume {volume}");
-    };
-    ensure!(
-        record.vm == Some(vm) && record.purpose == purpose && record.format == VolumeFormat::Raw,
-        "volume {volume} is not a raw {label} volume of VM {vm}"
-    );
+    let path = launch_volume(paths, &vm, volume, purpose, VolumeFormat::Raw)
+        .with_context(|| format!("cannot use the {label}"))?;
     check_file(&path).with_context(|| format!("invalid {label} at {}", path.display()))?;
     Ok(path)
 }
@@ -499,7 +494,7 @@ mod tests {
     use roost_hostfx::Bundle;
     use roost_lower::{LowerInput, props};
     use roost_privd_proto::PoolId;
-    use roost_types::{Arch, ImageFormat, Incarnation, Name, UnixMillis};
+    use roost_types::{Arch, ImageFormat, Incarnation, Name, UnixMillis, VolumeId};
     use std::os::unix::process::ExitStatusExt;
 
     use super::*;
@@ -730,6 +725,53 @@ mod tests {
         fs::remove_file(&store).unwrap();
         std::os::unix::fs::symlink(first, &store).unwrap();
         assert!(build(&launch).is_err());
+    }
+
+    #[test]
+    fn vz_takes_only_raw_volumes_that_were_made_for_this_use_by_the_vm() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::new(HostMode::System, None, &BTreeMap::new())
+            .unwrap()
+            .under(root.path());
+        let pool = PoolId(Name::default_storage());
+        fs::create_dir_all(paths.volumes(&pool)).unwrap();
+        let [vm, stranger] = [1, 2].map(|n| VmId::new(UnixMillis(1), [n; 10]));
+        let volume = VolumeId::new(UnixMillis(1), [3; 10]);
+        let path = paths.volume(&pool, &volume);
+        let record = path.with_extension("toml");
+        fs::write(&path, b"disk").unwrap();
+        let write = |vm: VmId, purpose: &str, format: &str| {
+            let text = format!("v=1\nvm='{vm}'\npurpose='{purpose}'\n{format}\n");
+            fs::write(&record, text).unwrap();
+        };
+        let raw = "format='raw'";
+        let overlay = format!("[format.overlay]\nbase='{}'\nsize=1", "03".repeat(32));
+        let disk = LaunchResourceKind::Volume {
+            volume,
+            disk: "disk-root".parse().unwrap(),
+            writable: true,
+            format: VolumeFormat::Raw,
+        };
+        for (kind, purpose, other) in [
+            (disk, "disk", "nvram"),
+            (LaunchResourceKind::Nvram { volume }, "nvram", "seed"),
+            (LaunchResourceKind::Seed { volume }, "seed", "disk"),
+        ] {
+            let refuses = |why: String| {
+                let error = volume_path(&paths, vm, &kind).unwrap_err();
+                assert_eq!(error.root_cause().to_string(), why);
+            };
+            refuses(format!("no volume {volume}"));
+            write(stranger, purpose, raw);
+            refuses(format!("volume {volume} does not belong to VM {vm}"));
+            write(vm, other, raw);
+            refuses(format!("volume {volume} was made for something else"));
+            write(vm, purpose, &overlay);
+            refuses(format!("volume {volume} has another format"));
+            write(vm, purpose, raw);
+            assert_eq!(volume_path(&paths, vm, &kind).unwrap(), path);
+            fs::remove_file(&record).unwrap();
+        }
     }
 
     #[tokio::test]

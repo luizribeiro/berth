@@ -202,6 +202,39 @@ pub fn find_volume(paths: &Paths, id: &VolumeId) -> Result<Option<Found>, HostEr
     Ok(found)
 }
 
+/// Where a volume is that a launch of `vm` names. It may change hands after the launch was written,
+/// so every process that opens it has to ask again.
+pub fn launch_volume(
+    paths: &Paths,
+    vm: &VmId,
+    id: &VolumeId,
+    purpose: Purpose,
+    format: VolumeFormat,
+) -> Result<PathBuf, HostRefusal> {
+    let Some((path, Some(record))) = find_volume(paths, id)? else {
+        return Err(refuse(RefusalKind::Missing, format!("no volume {id}")));
+    };
+    if record.vm != Some(*vm) {
+        return Err(refuse(
+            RefusalKind::NotOwned,
+            format!("volume {id} does not belong to VM {vm}"),
+        ));
+    }
+    if record.purpose != purpose {
+        return Err(refuse(
+            RefusalKind::Invalid,
+            format!("volume {id} was made for something else"),
+        ));
+    }
+    if !record.format.serves(format) {
+        return Err(refuse(
+            RefusalKind::Invalid,
+            format!("volume {id} has another format"),
+        ));
+    }
+    Ok(path)
+}
+
 fn volume_in(paths: &Paths, pool: &PoolId, id: &VolumeId) -> Result<Option<Found>, HostError> {
     let path = paths.volume(pool, id);
     let record = read_record(&path)?;
@@ -239,29 +272,14 @@ fn volumes_in(paths: &Paths, pool: &PoolId) -> Result<Vec<Recorded>, HostError> 
 /// Every volume and image that a launch names must exist, belong to that VM, and be what the
 /// launch says.
 pub(crate) fn check_resources(paths: &Paths, launch: &RenderedLaunch) -> Result<(), HostRefusal> {
-    let volume = |id: &VolumeId, purpose, format| {
-        let Some((_, Some(record))) = find_volume(paths, id)? else {
-            return Err(refuse(RefusalKind::Missing, format!("no volume {id}")));
-        };
-        if record.vm != Some(launch.vm) {
-            return Err(refuse(
-                RefusalKind::NotOwned,
-                format!("volume {id} does not belong to VM {}", launch.vm),
-            ));
-        }
-        if record.purpose != purpose || !record.format.serves(format) {
-            return Err(refuse(
-                RefusalKind::Invalid,
-                format!("volume {id} is not what the launch says"),
-            ));
-        }
-        Ok(())
-    };
+    let volume = |id, purpose, format| launch_volume(paths, &launch.vm, id, purpose, format);
     for resource in &launch.resources {
         match &resource.kind {
             LaunchResourceKind::Volume {
                 volume: id, format, ..
-            } => volume(id, Purpose::Disk, *format)?,
+            } => {
+                volume(id, Purpose::Disk, *format)?;
+            }
             LaunchResourceKind::Nvram { volume: id } => {
                 volume(id, Purpose::Nvram, VolumeFormat::Raw)?;
             }

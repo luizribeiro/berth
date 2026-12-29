@@ -15,7 +15,7 @@ use anyhow::{Context, bail, ensure};
 use roost_backend_qemu::{QemuArgv, QemuHvfLower, QemuTranslate};
 use roost_host::{HostEffects, UserEffects, ctl::CtlClient};
 use roost_hostfx::{
-    Paths, Purpose, StartRecord, darwin, find_volume, read_launch, read_start, runtime,
+    Paths, Purpose, StartRecord, darwin, launch_volume, read_launch, read_start, runtime,
 };
 use roost_lower::{
     Arg, BundleProgram, LaunchResourceKind, Lower, RenderedLaunch, SlotName, SocketFile,
@@ -84,20 +84,14 @@ impl Drop for Sockets {
     }
 }
 
-fn volume(
+pub(crate) fn volume(
     paths: &Paths,
     vm: VmId,
     id: VolumeId,
     purpose: Purpose,
     writable: bool,
 ) -> anyhow::Result<File> {
-    let Some((path, Some(record))) = find_volume(paths, &id)? else {
-        bail!("missing volume {id}");
-    };
-    ensure!(
-        record.vm == Some(vm) && record.purpose == purpose && record.format == VolumeFormat::Raw,
-        "volume {id} is not a raw {purpose:?} volume of VM {vm}"
-    );
+    let path = launch_volume(paths, &vm, &id, purpose, VolumeFormat::Raw)?;
     Ok(darwin::owned_file(&path, writable)?)
 }
 
