@@ -3,9 +3,10 @@
 
 use bytes::Bytes;
 use http::{Request, StatusCode};
-use roost_api::{AuditRecord, OpSpec, Verdict, Vm, ops};
+use roost_api::{AuditRecord, OpSpec, Verdict, Vm, VmCreated, ops};
 use roost_auth::{AclSpec, BuiltinRole, DenyCode, PolicySpec, Principal, Privilege, RoleSpec};
 use roost_service::FleetService as _;
+use roost_spec::VmPhase;
 use roost_types::{UnixMillis, VmId};
 use serde_json::{Value, json};
 
@@ -77,6 +78,22 @@ async fn all_missing(
         assert!(!all.contains(&right), "{right} is missing twice");
         all.push(right);
     }
+}
+
+/// The VM that the backup is of.
+fn former() -> String {
+    format!("/vms/{}", VmId::new(UnixMillis(5), [5; 10]))
+}
+
+/// The path and the body of a request for a new VM in `project` from the backup. A proof names the
+/// node by its id.
+fn restore(world: &World, vm: &Vm, project: &str) -> (String, Value) {
+    let call = world.call(ops::BACKUP_RESTORE.spec, vm);
+    let node = format!("/nodes/{}/", world.me());
+    let path = call.uri().to_string().replace("/nodes/home/", &node);
+    let mut body: Value = serde_json::from_slice(call.body()).unwrap();
+    body["project"] = json!(project);
+    (path, body)
 }
 
 /// These rights, where `VM` is the path of one.
@@ -422,10 +439,7 @@ async fn a_vm_from_a_backup_needs_what_a_copy_does_and_can_name_nothing_else() {
     let world = World::new().await;
     let web = web(&world, json!({ "spec": { "nics": {} } })).await;
     let op = ops::BACKUP_RESTORE.spec;
-    let call = world.call(op, &web);
-    let node = format!("/nodes/{}/", world.me());
-    let restore = call.uri().to_string().replace("/nodes/home/", &node);
-    let mut body: Value = serde_json::from_slice(call.body()).unwrap();
+    let (restore, mut body) = restore(&world, &web, "lab");
     body["spec"] = json!({
         "cpu": { "nested": true },
         "disks": {
@@ -436,7 +450,7 @@ async fn a_vm_from_a_backup_needs_what_a_copy_does_and_can_name_nothing_else() {
             "web": { "guestPort": 80, "hostAddress": "0.0.0.0" },
         } } },
     });
-    let path = format!("/vms/{}", VmId::new(UnixMillis(5), [5; 10]));
+    let path = former();
     give(&world, "backup.restore", &path);
     let ask = || request("POST", &restore, &body);
     let (needed, _) = all_missing(&world, op, ask).await;
@@ -741,4 +755,57 @@ async fn a_grant_needs_every_right_that_it_gives() {
     );
     assert_eq!(needed, expected);
     assert_eq!(world.fleet.roster().policy().grants.len(), 1);
+}
+
+/// Oscar is an operator in `yard`, and has rights in `lab` only on this VM and this backup.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_for_another_project_needs_rights_there() {
+    let world = World::new().await;
+    let web = web(&world, json!({ "spec": { "nics": { "lan": {} } } })).await;
+    let path = format!("/vms/{}", web.metadata.id);
+    let stop = format!("/v1{path}/stop?force=true");
+    as_root(&world, "POST", &stop, &Value::Null).await;
+    world.idle(&web).await;
+    for right in ["vm.read", "vm.configure", "vm.credentials"] {
+        give(&world, right, &path);
+    }
+    let clone = json!({ "name": "copy", "project": "yard" });
+    let ask = || request("POST", &format!("/v1{path}/clone"), &clone);
+    let (needed, copied) = all_missing(&world, ops::VM_CLONE.spec, ask).await;
+    assert_eq!(needed, [""; 0]);
+    assert_eq!(copied.status, StatusCode::ACCEPTED, "{}", copied.body);
+
+    let (restore, body) = restore(&world, &web, "yard");
+    for right in ["backup.restore", "vm.configure", "vm.credentials"] {
+        give(&world, right, &former());
+    }
+    let ask = || request("POST", &restore, &body);
+    let (needed, _) = all_missing(&world, ops::BACKUP_RESTORE.spec, ask).await;
+    assert_eq!(needed, ["0 storage.use /storage/default"]);
+}
+
+/// Whoever may read the VM that a backup is of may not read another VM because of that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restored_vm_is_shown_to_whoever_may_read_that_one() {
+    let world = World::new().await;
+    let web = web(&world, json!({ "spec": { "nics": {} } })).await;
+    for right in ["backup.restore", "vm.configure", "vm.credentials"] {
+        give(&world, right, &former());
+    }
+    give(&world, "storage.use", "/storage/default");
+    let phase = async |project: &str| {
+        let (path, body) = restore(&world, &web, project);
+        let ask = request("POST", &path, &body);
+        let made = world.ask(OSCAR, ops::BACKUP_RESTORE.spec, ask).await;
+        assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
+        let made: VmCreated = serde_json::from_value(made.body).unwrap();
+        made.vm.status.phase
+    };
+    // He is an operator there, and may not read the backup.
+    assert_ne!(phase("yard").await, VmPhase::Unknown);
+    for right in ["vm.create", "network.use"] {
+        give(&world, right, "/projects/lab");
+    }
+    give(&world, "vm.read", &former());
+    assert_eq!(phase("lab").await, VmPhase::Unknown);
 }

@@ -3302,6 +3302,27 @@ vm.put Deny oscar with oscar-laptop: vm /vms/web in lab -> UseDenied { index: 0 
 vm.put Permit oscar with oscar-laptop: vm.configure on vm /vms/web in lab [image.use on image /images, volume.use on volume /volumes/data in lab, image.use on image /images, volume.use on volume /volumes/more in lab, image.use on image /images/debian, storage.use on storage /storage/default, storage.use on storage /storage/fast, storage.use on storage /storage/slow, network.use on network /projects/lab, network.expose on network /projects/lab, node.target on node /nodes/home, vm.credentials, vm.nest, network.expose, vm.delete, vm.read] -> UseDenied { index: 15 }
 vm.put Screen oscar with oscar-laptop: vm.configure on vm /vms/web in lab [vm.read] -> UseDenied { index: 0 }; allow
 
+# order::a_copy_for_another_project_needs_rights_there
+audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
+backup.restore Has oscar with oscar-laptop: vm.credentials on vm /projects/yard -> yes
+backup.restore Has oscar with oscar-laptop: vm.read on vm /projects/yard -> yes
+backup.restore Permit oscar with oscar-laptop: backup.restore on backup /vms/former backup in lab [storage.use on storage /storage/default, network.use on network /projects/yard, vm.configure, vm.credentials, vm.create on vm /projects/yard] -> UseDenied { index: 0 }; allow by acl right-7
+backup.restore Screen oscar with oscar-laptop: backup.restore on backup /vms/former backup in lab [] -> allow
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=2048 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.clone Has oscar with oscar-laptop: vm.credentials on vm /projects/yard -> yes
+vm.clone Has oscar with oscar-laptop: vm.read on vm /projects/yard -> yes
+vm.clone Permit oscar with oscar-laptop: vm.read on vm /vms/web in lab [network.use on network /projects/yard, vm.configure, vm.credentials, vm.create on vm /projects/yard] -> allow by acl right-4
+vm.clone Screen oscar with oscar-laptop: vm.read on vm /vms/web in lab [] -> allow
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=2048 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+vm.stop Permit root: vm.power on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.stop Screen root: vm.power on vm /vms/web in lab [] -> allow
+
 # order::a_copy_needs_what_it_takes_and_then_rights_on_the_original
 audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
 image.import Permit root: image.import on image /images/debian [storage.use on storage /storage/default, image.read] -> allow by LocalAdmin
@@ -3374,6 +3395,22 @@ vm.create Has vera on a socket: vm.credentials on vm /projects/lab -> no
 vm.create Has vera on a socket: vm.read on vm /projects/lab -> yes
 vm.create Permit vera on a socket: vm.create on vm /projects/lab [storage.use on storage /storage/default, network.use on network /projects/lab] for disk=1 memory=2048 networks=[user] nodes=[attic,home] reach=lan storage=[default] vcpus=2 -> allow by acl vm-create
 vm.create Screen vera on a socket: vm.create on vm /projects/lab [] -> allow
+
+# order::a_restored_vm_is_shown_to_whoever_may_read_that_one
+backup.restore Has oscar with oscar-laptop: vm.credentials on vm /projects/yard -> yes
+backup.restore Has oscar with oscar-laptop: vm.read on vm /projects/lab -> no
+backup.restore Has oscar with oscar-laptop: vm.read on vm /projects/yard -> yes
+backup.restore Permit oscar with oscar-laptop: backup.restore on backup /vms/former backup in lab [storage.use on storage /storage/default, network.use on network /projects/lab, vm.configure, vm.credentials, vm.create on vm /projects/lab] -> allow by acl right-4
+backup.restore Permit oscar with oscar-laptop: backup.restore on backup /vms/former backup in lab [storage.use on storage /storage/default, network.use on network /projects/yard, vm.configure, vm.credentials, vm.create on vm /projects/yard] -> allow by acl right-4
+backup.restore Screen oscar with oscar-laptop: backup.restore on backup /vms/former backup in lab [] -> allow
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [] for memory=2048 nodes=[attic,home] vcpus=2 -> allow by LocalAdmin
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [] for memory=2048 nodes=[attic,home] vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
 
 # order::a_snapshot_is_restored_only_by_whoever_may_use_all_of_its_pools
 audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
