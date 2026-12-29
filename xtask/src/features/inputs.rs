@@ -18,7 +18,25 @@ pub(super) fn read(root: &Path) -> Result<BTreeSet<String>> {
     document("manifest", &read(MANIFEST)?, &mut found)?;
     let config = read("crates/daemon/service/config.schema.json")?;
     document("node.toml", &config, &mut found)?;
+    commands(&read("crates/bin/roost/commands.json")?, &mut found)?;
     Ok(found)
+}
+
+/// Every command of `roost` with its arguments, and the global ones without a command.
+fn commands(program: &Value, found: &mut BTreeSet<String>) -> Result<()> {
+    let commands = program["commands"].as_array().context("no commands")?;
+    for command in commands.iter().chain([program]) {
+        let path = command["path"].as_str();
+        let name = path.map_or("roost".into(), |path| {
+            format!("roost {}", path.replace('.', " "))
+        });
+        for argument in command["args"].as_array().into_iter().flatten() {
+            let argument = argument.as_str().and_then(|text| text.split(' ').next());
+            found.insert(format!("{name} {}", argument.context("no name")?));
+        }
+        found.insert(name);
+    }
+    Ok(())
 }
 
 /// The parameters and bodies of all operations that a client can use.
@@ -123,13 +141,23 @@ mod tests {
         });
         let vms = json!({"additionalProperties": named("Nic")});
         let manifest = json!({"$defs": types, "properties": {"vms": vms}});
+        let program = json!({
+            "args": ["--output"],
+            "commands": [{"path": "vm.move", "args": ["<VM>", "--to <NODE>"]}],
+        });
 
         let mut found = BTreeSet::new();
         operations(&api, &mut found)?;
         document("manifest", &manifest, &mut found)?;
+        commands(&program, &mut found)?;
         let expected = [
             "manifest vms",
             "manifest vms.*.behind",
+            "roost",
+            "roost --output",
+            "roost vm move",
+            "roost vm move --to",
+            "roost vm move <VM>",
             "vm.create arch",
             "vm.create disks",
             "vm.create disks.*.size",

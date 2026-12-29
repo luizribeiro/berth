@@ -98,7 +98,7 @@ Which arguments deserve their own key? The destination `--to` supplies data. Che
 | Storage operation | [`StorageCapability::ALL`](../crates/portable/types/src/platform.rs#L50-L72) includes `storage.snapshot`. [Pools advertise it](../crates/daemon/storage/src/pools.rs#L105-L126) separately from the user action `vm.snapshot.restore`. |
 | Flags, request fields, configuration, agent actions or UI pages | [Put a key on the item](testing.md#naming-a-behavior) when these expose a distinct behavior. A documentation alias in lower case with a dot is a feature, such as `#[doc(alias = "vm.expiration")]`. Other examples are `agent.exec` and [`roostop.overview`](../crates/bin/roostop/src/rows.rs#L7-L22). |
 
-Two [`VmSpec` fields](../crates/portable/spec/src/vm.rs#L17-L54), `ttl_seconds` and `on_expire`, share one workflow key, `vm.expiration`. [`CompleteSpec::needs()`](../crates/portable/spec/src/needs.rs#L14-L44) names every field so a new one forces a decision about backend requirements. **A new field appears in [the index of inputs](feature-index.json).** A new flag can still go uncatalogued.
+Two [`VmSpec` fields](../crates/portable/spec/src/vm.rs#L17-L54), `ttl_seconds` and `on_expire`, share one workflow key, `vm.expiration`. [`CompleteSpec::needs()`](../crates/portable/spec/src/needs.rs#L14-L44) names every field so a new one forces a decision about backend requirements. **A new field or flag appears in [the index of inputs](feature-index.json).**
 
 ## When adding a behavior
 

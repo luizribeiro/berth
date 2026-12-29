@@ -95,7 +95,9 @@ The scan reads source text, so it cannot follow an alias into a macro and report
 
 ### The index of features and inputs
 
-[The index](feature-index.json) names each feature and each input: the parameters and fields of each operation and the fields of the manifest and `node.toml`. `just schema` writes it. Nothing asks whether a new input needs a key, so look for it in the difference of the index and decide.
+[The index](feature-index.json) names each feature and each input: the parameters and fields of each operation, the fields of the manifest and `node.toml`, and the commands of `roost` with their arguments. `just schema` writes it. Nothing asks whether a new input needs a key, so look for it in the difference of the index and decide.
+
+The index leaves out environment variables, the arguments of all programs but `roost`, the options written by hand in [nix/module](../nix/module), the content of `request` in exec, signed changes and invites, and the seed of the appliance.
 
 ### Linking a test
 

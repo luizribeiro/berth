@@ -6,7 +6,7 @@
 
 use std::{collections::BTreeMap, fmt::Display};
 
-use clap::Command;
+use clap::{Arg, Command};
 use roost_api::{Collection, OPS, Op};
 use serde_json::json;
 
@@ -86,6 +86,29 @@ fn runnable<'a>(command: &'a Command, prefix: &str, found: &mut BTreeMap<String,
     }
 }
 
+/// The arguments of a command as people write them, such as `--output -o table|json`.
+fn arguments(command: &Command) -> Vec<String> {
+    let spell = |arg: &Arg| {
+        let mut words = Vec::from_iter(arg.get_long().map(|long| format!("--{long}")));
+        words.extend(arg.get_short().map(|short| format!("-{short}")));
+        if arg.is_positional() {
+            let names = arg.get_value_names().unwrap_or_default();
+            let name = names
+                .first()
+                .map_or(arg.get_id().as_str(), |name| name.as_str());
+            words.push(format!("<{name}>"));
+        }
+        let choices = arg.get_possible_values();
+        if arg.get_action().takes_values() && !choices.is_empty() {
+            let choices = choices.iter().map(|choice| choice.get_name());
+            words.push(Vec::from_iter(choices).join("|"));
+        }
+        words.join(" ")
+    };
+    let seen = command.get_arguments().filter(|arg| !arg.is_hide_set());
+    seen.map(spell).collect()
+}
+
 /// What `commands.json` has to say, or what is wrong with the bindings.
 pub fn inventory(root: &Command, bindings: &[Binding]) -> Result<String, String> {
     let mut commands = BTreeMap::new();
@@ -118,11 +141,15 @@ pub fn inventory(root: &Command, bindings: &[Binding]) -> Result<String, String>
             ("needs", &json!(binding.needs)),
             ("waits", &json!(waits)),
             ("reason", &json!(binding.reason)),
+            ("args", &json!(arguments(command))),
         ]));
     }
     // A line for each entry, so that a difference shows only what changed.
     let commands = entries.join(",\n");
-    Ok(format!("{{\n\"commands\": [\n{commands}\n]\n}}\n"))
+    let args = json!(arguments(root));
+    Ok(format!(
+        "{{\n\"args\": {args},\n\"commands\": [\n{commands}\n]\n}}\n"
+    ))
 }
 
 /// The members of a JSON object that say something.
@@ -181,7 +208,8 @@ mod tests {
     #[test]
     fn the_inventory_has_a_line_for_each_command() {
         let start = Command::new("start").alias("boot");
-        let start = start.arg(clap::arg!(no_wait: --"no-wait"));
+        let start = start.arg(clap::arg!(no_wait: -n --"no-wait"));
+        let start = start.arg(clap::arg!(<to> "").value_parser(["on", "off"]));
         let vm = Command::new("vm").subcommand_required(true);
         let vm = vm.subcommands([start, Command::new("help"), Command::new("old").hide(true)]);
         let bindings = [
@@ -189,9 +217,10 @@ mod tests {
             local("help", "why"),
         ];
         let expected = r#"{
+"args": [],
 "commands": [
 {"path":"vm.help","reason":"why"},
-{"path":"vm.start","aliases":["boot"],"operations":["vm.start"],"needs":["vm.get"],"waits":true}
+{"path":"vm.start","aliases":["boot"],"operations":["vm.start"],"needs":["vm.get"],"waits":true,"args":["--no-wait -n","<to> on|off"]}
 ]
 }
 "#;
