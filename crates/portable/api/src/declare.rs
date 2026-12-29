@@ -67,10 +67,39 @@ macro_rules! ops {
                 $($(super::$child::ops::ALL),*)?
             ];
 
-            $($crate::declare::collected! {
-                $resource($spec, $path, $query, $body) in $entries
-                    as $crate::declare::property($put.spec),
-                [$list, $get, $put, $delete]
+            $(impl $crate::Collection for $resource {
+                const KIND: $crate::Kind = $crate::Kind::$resource;
+                const PROPERTY: &'static str = $crate::declare::property($put.spec);
+
+                type Spec = $spec;
+                type Path = $path;
+                type Query = $query;
+                type Body = $crate::$body<$spec>;
+
+                const LIST: $crate::Op<
+                    $crate::NoPath,
+                    $crate::ListQuery,
+                    $crate::NoBody,
+                    $crate::List<Self>,
+                > = $list;
+                const GET: $crate::Op<$path, $query, $crate::NoBody, Self> = $get;
+                const PUT: $crate::Op<$path, $crate::PutQuery, Self::Body, $crate::Applied<Self>> =
+                    $put;
+                const DELETE: $crate::Op<
+                    $path,
+                    $crate::DeleteQuery,
+                    $crate::NoBody,
+                    $crate::NoBody,
+                > = $delete;
+
+                fn entries(
+                    manifest: &$crate::Manifest,
+                ) -> &::std::collections::BTreeMap<
+                    ::roost_types::Name,
+                    impl $crate::Entry<Self::Body>,
+                > {
+                    &manifest.$entries
+                }
             })?
 
             pub(crate) const COLLECTIONS: &[&$crate::CollectionSpec] = $crate::declare::join![
@@ -203,43 +232,6 @@ macro_rules! rule {
     };
 }
 
-/// Binds four operations to the resource that they list, show, write and delete.
-macro_rules! collected {
-    (
-        $resource:ident($spec:ty, $path:ty, $query:ty, $body:ident) in $entries:ident as $property:expr,
-        [$list:ident, $get:ident, $put:ident, $delete:ident]
-    ) => {
-        impl $crate::Collection for $resource {
-            const KIND: $crate::Kind = $crate::Kind::$resource;
-            const PROPERTY: &'static str = $property;
-
-            type Spec = $spec;
-            type Path = $path;
-            type Query = $query;
-            type Body = $crate::$body<$spec>;
-
-            const LIST: $crate::Op<
-                $crate::NoPath,
-                $crate::ListQuery,
-                $crate::NoBody,
-                $crate::List<Self>,
-            > = $list;
-            const GET: $crate::Op<$path, $query, $crate::NoBody, Self> = $get;
-            const PUT: $crate::Op<$path, $crate::PutQuery, Self::Body, $crate::Applied<Self>> =
-                $put;
-            const DELETE: $crate::Op<$path, $crate::DeleteQuery, $crate::NoBody, $crate::NoBody> =
-                $delete;
-
-            fn entries(
-                manifest: &$crate::Manifest,
-            ) -> &::std::collections::BTreeMap<::roost_types::Name, impl $crate::Entry<Self::Body>>
-            {
-                &manifest.$entries
-            }
-        }
-    };
-}
-
 /// Fails the build when a row leaves out what only its author can know.
 pub(crate) const fn complete(spec: &OpSpec) {
     let is_read = matches!(spec.method, Method::Get);
@@ -334,7 +326,7 @@ macro_rules! families {
     };
 }
 
-pub(crate) use {collected, collection, families, join, ops, privilege, rule, set};
+pub(crate) use {collection, families, join, ops, privilege, rule, set};
 
 #[cfg(test)]
 mod tests {

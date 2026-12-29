@@ -11,6 +11,8 @@ use crate::{
 pub type Volume = Resource<VolumeSpec, VolumeStatus>;
 
 ops! {
+    collection: Volume(VolumeSpec, VolumePath, ProjectQuery, PutRequest) in volumes
+        [VOLUME_LIST, VOLUME_GET, VOLUME_PUT, VOLUME_DELETE],
     target: Volume, runs_on: Local, guests: Never;
 
     /// List volumes

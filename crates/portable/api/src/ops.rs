@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::{
     AuthKind, CollectionSpec, IfMatch, Method, Op, OpScope, OpSpec,
-    declare::{collected, join},
+    declare::join,
     params::*,
     payload::{NoBody, Upgrade},
     resources::*,
@@ -397,28 +397,4 @@ pub use crate::resources::ops::*;
 
 pub static OPS: &[&OpSpec] = join![HERE, crate::resources::ops::ALL];
 
-pub static COLLECTIONS: &[&CollectionSpec] =
-    join![CollectionSpec: crate::resources::ops::COLLECTIONS, COLLECTIONS_HERE];
-
-/// For the resources whose modules do not say it themselves yet.
-macro_rules! collections {
-    ($($resource:ident($spec:ty, $path:ty, $query:ty, $body:ident) in $entries:ident as $property:literal
-        [$list:ident, $get:ident, $put:ident, $delete:ident];)*) => {
-        $(collected! {
-            $resource($spec, $path, $query, $body) in $entries as $property,
-            [$list, $get, $put, $delete]
-        })*
-
-        const COLLECTIONS_HERE: &[&CollectionSpec] =
-            &[$(&CollectionSpec::of::<$resource>()),*];
-    };
-}
-
-collections! {
-    StoragePool(StoragePoolSpec, PoolPath, ProjectQuery, PutRequest) in storage_pools as "storagePools"
-        [STORAGE_LIST, STORAGE_GET, STORAGE_PUT, STORAGE_DELETE];
-    Image(ImageSpec, ImagePath, ProjectQuery, PutRequest) in images as "images"
-        [IMAGE_LIST, IMAGE_GET, IMAGE_PUT, IMAGE_DELETE];
-    Volume(VolumeSpec, VolumePath, ProjectQuery, PutRequest) in volumes as "volumes"
-        [VOLUME_LIST, VOLUME_GET, VOLUME_PUT, VOLUME_DELETE];
-}
+pub static COLLECTIONS: &[&CollectionSpec] = crate::resources::ops::COLLECTIONS;

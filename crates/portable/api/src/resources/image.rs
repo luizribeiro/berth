@@ -15,6 +15,8 @@ use crate::{
 pub type Image = Resource<ImageSpec, ImageStatus>;
 
 ops! {
+    collection: Image(ImageSpec, ImagePath, ProjectQuery, PutRequest) in images
+        [IMAGE_LIST, IMAGE_GET, IMAGE_PUT, IMAGE_DELETE],
     target: Image, runs_on: Local, guests: Never;
 
     /// List images

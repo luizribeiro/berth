@@ -15,6 +15,8 @@ use crate::{
 pub type StoragePool = Resource<StoragePoolSpec, StoragePoolStatus>;
 
 ops! {
+    collection: StoragePool(StoragePoolSpec, PoolPath, ProjectQuery, PutRequest) in storage_pools
+        [STORAGE_LIST, STORAGE_GET, STORAGE_PUT, STORAGE_DELETE],
     target: Storage, runs_on: Local, guests: Never;
 
     /// List storage pools
