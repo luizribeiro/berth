@@ -12,7 +12,12 @@ ops! {
     /// Show which defaults and limits count for the VMs of a project, and who set them
     SETTINGS_SHOW: "settings.show" Get "/v1/access/projects/{name}/settings"
         (NamePath, SettingsQuery, NoBody) -> SettingsInForce
-        { requires: ProjectRead }
+        {
+            requires: ProjectRead,
+            uses: [
+                Outside(NodeRead on "the node, when the request names one, asked before `project.read`"),
+            ],
+        }
 }
 
 /// What counts for the VMs of a project, from all who have a say in it.

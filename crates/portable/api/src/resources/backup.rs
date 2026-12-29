@@ -44,7 +44,10 @@ ops! {
             requires: BackupRestore,
             target: Vm,
             // Whoever could log in when the backup was made can log in again.
-            uses: [OnTarget(VmConfigure), OnTarget(VmCredentials)],
+            uses: [
+                OnTarget(VmConfigure), OnTarget(VmCredentials),
+                Outside(BackupRestore on "the backup"),
+            ],
             success: 202,
             not_in_manifest: NOT_A_STATE,
         }

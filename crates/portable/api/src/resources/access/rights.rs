@@ -16,7 +16,10 @@ ops! {
     /// Show what a user or token may do at a path
     ACCESS_EFFECTIVE: "access.effective" Get "/v1/access/effective"
         (NoPath, EffectiveQuery, NoBody) -> EffectiveAccess
-        { requires: Nothing }
+        {
+            requires: Nothing,
+            uses: [Outside(AccessRead on "the policy, when the request is about somebody else")],
+        }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

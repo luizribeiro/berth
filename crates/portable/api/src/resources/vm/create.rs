@@ -20,7 +20,15 @@ ops! {
     /// Create a VM on the node that placement chooses
     VM_CREATE: "vm.create" Post "/v1/vms"
         (NoPath, NoQuery, CreateVm) -> VmCreated
-        { requires: VmCreate, uses: [Spec(Everything)], success: 202, manifest: "vms" }
+        {
+            requires: VmCreate,
+            uses: [
+                Spec(Everything),
+                Outside(VmRead on "the project of the VM, when the manager already has one of this name and gets that one"),
+            ],
+            success: 202,
+            manifest: "vms",
+        }
 
     /// Show where a VM would run, and why
     PLACEMENT_PLAN: "placement.plan" Post "/v1/placement/plan"

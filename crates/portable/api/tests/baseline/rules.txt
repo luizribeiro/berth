@@ -13,6 +13,9 @@
 # has the pool of every disk. A VM with a volume cannot move, but the pool of that disk is asked for all
 # the same, so whoever may not use it hears that first.
 
+access.effective
+  access.read outside the permit: the policy, when the request is about somebody else
+
 acl.delete
   no fixed right outside the permit: Handout
 
@@ -38,7 +41,8 @@ grant.delete
   no fixed right outside the permit: Handout
 
 grant.put
-  grant.bind outside the permit: Handout
+  no fixed right outside the permit: Handout
+  grant.bind outside the permit: each VM that it binds
 
 group.delete
   no fixed right outside the permit: Handout
@@ -59,6 +63,8 @@ image.import
 
 image.put
   storage.use on one: the storage pool that is written
+  image.use outside the permit: another image with the same content, when the request has no URL and the image does not have this content yet; without it the answer is that the content is not here
+  storage.modify outside the permit: the storage pool that is written, when the URL leads to a private address and the node does not name the host in `images.privateHosts`; without it the request is accepted and the download fails
 
 key.revoke
   no fixed right outside the permit: Handout
@@ -80,6 +86,9 @@ role.delete
 
 role.put
   no fixed right outside the permit: Handout
+
+settings.show
+  node.read outside the permit: the node, when the request names one, asked before `project.read`
 
 token.delete
   no fixed right outside the permit: Handout
@@ -104,6 +113,7 @@ vm.clone
 
 vm.create
   whatever the spec names: Everything
+  vm.read outside the permit: the project of the VM, when the manager already has one of this name and gets that one
 
 vm.move
   vm.power on the target
@@ -136,6 +146,7 @@ vm.rename
 vm.restore
   vm.configure on the target
   vm.credentials on the target
+  backup.restore outside the permit: the backup
 
 vm.snapshot.create
   vm.credentials on the target

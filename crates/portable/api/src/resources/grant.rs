@@ -33,7 +33,7 @@ ops! {
         (NamePath, PutQuery, PutRequest<GrantSpec>) -> Applied<Grant>
         {
             requires: GrantModify,
-            uses: [Outside(GrantBind, Handout)],
+            uses: [Outside(Handout), Outside(GrantBind on "each VM that it binds")],
             shown_by: GRANT_GET,
             manifest: "grants",
         }

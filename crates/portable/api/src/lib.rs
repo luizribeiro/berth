@@ -32,7 +32,7 @@ pub use resources::*;
 pub use roost_spec::FieldError;
 pub use roost_types::StreamChannel;
 pub use rule::{
-    Count, InManifest, Named, NothingElse, ObjectFamily, ObjectRights, Owner, Rule, SpecUse,
+    Asked, Count, InManifest, Named, NothingElse, ObjectFamily, ObjectRights, Rule, SpecUse,
 };
 pub use stream::MAX_MESSAGE;
 pub use validate::Validate;

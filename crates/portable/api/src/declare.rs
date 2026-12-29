@@ -1,6 +1,6 @@
 //! How the modules of [`crate::resources`] declare their operations.
 
-use crate::{AuthKind, InManifest, Method, OpSpec};
+use crate::{AuthKind, InManifest, Method, OpSpec, Rule};
 
 /// Declares the operations of one family as typed constants in a module `ops`, which
 /// [`crate::ops`] exports.
@@ -233,14 +233,14 @@ macro_rules! rule {
     (Spec ($named:ident)) => {
         $crate::Rule::Spec($crate::Named::$named)
     };
-    (Outside ($privilege:ident, $owner:ident)) => {
-        $crate::Rule::Outside(
-            Some(::roost_auth::Privilege::$privilege),
-            $crate::Owner::$owner,
-        )
+    (Outside (Handout)) => {
+        $crate::Rule::Outside($crate::Asked::Handout)
     };
-    (Outside ($owner:ident)) => {
-        $crate::Rule::Outside(None, $crate::Owner::$owner)
+    (Outside ($privilege:ident on $about:literal)) => {
+        $crate::Rule::Outside($crate::Asked::Right(
+            ::roost_auth::Privilege::$privilege,
+            $about,
+        ))
     };
 }
 
@@ -263,15 +263,26 @@ pub(crate) const fn complete(spec: &OpSpec) {
         ),
     }
     assert!(
-        spec.privilege.is_some() || (spec.rules.is_empty() && spec.shown_by.is_none()),
-        "nothing is decided about an operation that requires `Nothing`, so nobody would check `uses` \
-         or `shown_by`"
+        spec.privilege.is_some() || (are_outside(spec.rules) && spec.shown_by.is_none()),
+        "nothing is decided about an operation that requires `Nothing`, so nobody would check \
+         `shown_by`, or a rule that is not `Outside`"
     );
     let is_by_people = !is_read && !matches!(spec.auth, AuthKind::Node);
     assert!(
         is_by_people != matches!(spec.manifest, InManifest::Unrelated),
         "a change by people needs `manifest` or `not_in_manifest`, and nothing else has them"
     );
+}
+
+const fn are_outside(rules: &[Rule]) -> bool {
+    let mut at = 0;
+    while at < rules.len() {
+        if !matches!(rules[at], Rule::Outside(_)) {
+            return false;
+        }
+        at += 1;
+    }
+    true
 }
 
 /// Where a manifest has the objects that a PUT writes.
@@ -382,7 +393,7 @@ mod tests {
                 manifest: "vms",
                 uses: [
                     Spec(ByCopy),
-                    Outside(GrantBind, Handout),
+                    Outside(GrantBind on "a VM"),
                     On(SpecUse::Image),
                     OnTarget(VmPower),
                 ],

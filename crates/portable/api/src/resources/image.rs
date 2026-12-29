@@ -34,7 +34,15 @@ ops! {
         (ImagePath, PutQuery, PutRequest<ImageSpec>) -> Applied<Image>
         {
             requires: ImageImport,
-            uses: [On(StoredObject::Pool)],
+            uses: [
+                On(StoredObject::Pool),
+                Outside(ImageUse on "another image with the same content, when the request has no URL and \
+                    the image does not have this content yet; without it the answer is that the \
+                    content is not here"),
+                Outside(StorageModify on "the storage pool that is written, when the URL leads to a \
+                    private address and the node does not name the host in `images.privateHosts`; \
+                    without it the request is accepted and the download fails"),
+            ],
             shown_by: IMAGE_GET,
             manifest: "images",
         }

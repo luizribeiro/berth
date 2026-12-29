@@ -9618,7 +9618,10 @@
         "x-roost-guest": "never",
         "x-roost-privilege": null,
         "x-roost-runs-on": "any",
-        "x-roost-target": "access"
+        "x-roost-target": "access",
+        "x-roost-uses": [
+          "access.read"
+        ]
       }
     },
     "/v1/access/grants": {
@@ -10568,7 +10571,10 @@
         "x-roost-guest": "never",
         "x-roost-privilege": "project.read",
         "x-roost-runs-on": "host",
-        "x-roost-target": "project"
+        "x-roost-target": "project",
+        "x-roost-uses": [
+          "node.read"
+        ]
       }
     },
     "/v1/access/roles": {
@@ -13030,7 +13036,9 @@
         "x-roost-target": "image",
         "x-roost-uses": [
           "image.read",
-          "storage.use"
+          "storage.use",
+          "image.use",
+          "storage.modify"
         ]
       }
     },
@@ -15242,7 +15250,8 @@
           "network.use",
           "network.expose",
           "vm.nest",
-          "node.target"
+          "node.target",
+          "vm.read"
         ]
       }
     },
@@ -16511,7 +16520,8 @@
         "x-roost-target": "vm",
         "x-roost-uses": [
           "vm.configure",
-          "vm.credentials"
+          "vm.credentials",
+          "backup.restore"
         ]
       }
     },

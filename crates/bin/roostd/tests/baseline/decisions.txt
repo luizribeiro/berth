@@ -3593,6 +3593,7 @@ vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
 acl.put Permit oscar with oscar-laptop: access.modify on access /access acl crew [access.read] -> allow by acl oscar-nearly
 audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
 device.put Permit oscar with oscar-laptop: key.manage on key /access device crew [key.read] -> allow by acl oscar-nearly
+grant.put Permit oscar with oscar-laptop: grant.modify on grant /projects/lab grant crew in lab [grant.read] -> allow by acl oscar-nearly
 group.put Permit oscar with oscar-laptop: access.modify on access /access group crew [access.read] -> allow by acl oscar-nearly
 role.put Permit oscar with oscar-laptop: access.modify on access /access role crew [access.read] -> allow by acl oscar-nearly
 token.put Permit oscar with oscar-laptop: key.manage on key /access token crew [key.read] -> allow by acl oscar-nearly

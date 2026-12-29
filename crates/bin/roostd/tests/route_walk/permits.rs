@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use http::StatusCode;
-use roost_api::{OPS, OpSpec, Owner, RevokeQuery, Rule, Verdict, Vm, ops};
+use roost_api::{Asked, OPS, OpSpec, RevokeQuery, Rule, Verdict, Vm, ops};
 use roost_auth::{
     AccessRequest, BuiltinRole, GroupSpec, GuestExposure, Permit, PolicyKind, PolicySpec,
     Principal, Privilege, RoleSpec, Signer as _, Subject, Target, Use, authorize,
@@ -138,7 +138,8 @@ async fn no_service_takes_the_permit_of_another_operation() {
     );
 }
 
-/// No permit has a right that is checked in a service, so its owner has to refuse whoever has all others.
+/// No permit has a right that is asked for outside of it, so whoever asks has to refuse those who have
+/// all others.
 #[tokio::test(flavor = "multi_thread")]
 async fn each_owner_of_a_check_refuses_whoever_lacks_only_that_right() {
     let world = World::new().await;
@@ -150,24 +151,26 @@ async fn each_owner_of_a_check_refuses_whoever_lacks_only_that_right() {
             privileges: all.filter(|held| Some(*held) != lacks).collect(),
         })
     };
-    let mut asked = Vec::new();
+    let (mut asked, mut elsewhere) = (Vec::new(), BTreeSet::new());
     for op in OPS {
         for rule in op.rules {
-            let Rule::Outside(Some(right), owner) = rule else {
+            let Rule::Outside(Asked::Right(right, _)) = rule else {
                 continue;
+            };
+            let spec = match op.id {
+                "grant.put" => json!({ "project": "lab", "bind": [web.metadata.id] }),
+                other => {
+                    elsewhere.insert((other, right.key()));
+                    continue;
+                }
             };
             world.fleet.put("nearly", &role(Some(*right)));
             world
                 .fleet
                 .put("oscar-nearly", &acl("/", user("oscar"), "nearly"));
             let ask = async || {
-                let request = match owner {
-                    Owner::Handout => {
-                        let grant = json!({ "project": "lab", "bind": [web.metadata.id] });
-                        let path = op.path.replace("{name}", "agents");
-                        request(op.method.key(), &path, &json!({ "spec": grant }))
-                    }
-                };
+                let path = op.path.replace("{name}", "agents");
+                let request = request(op.method.key(), &path, &json!({ "spec": spec }));
                 world.ask(Caller::ForeignOperator, op, request).await
             };
             let refused = ask().await;
@@ -190,6 +193,22 @@ async fn each_owner_of_a_check_refuses_whoever_lacks_only_that_right() {
         }
     }
     assert_eq!(asked, ["grant.put"]);
+    // Each of these takes a request of its own, and has a test that refuses it.
+    let expected = [
+        // `whoever_cannot_read_the_policy_asks_only_about_themselves`
+        ("access.effective", "access.read"),
+        // `a_digest_alone_gives_nobody_an_image` in `roost-storage`
+        ("image.put", "image.use"),
+        // `private_addresses_are_for_who_configures_storage` in `roost-storage`
+        ("image.put", "storage.modify"),
+        // `whoever_sees_a_project_sees_what_counts_there_and_why`
+        ("settings.show", "node.read"),
+        // `the_vm_that_a_manager_has_is_shown_only_to_whoever_may_read_it`
+        ("vm.create", "vm.read"),
+        // `whoever_restores_over_a_vm_has_rights_on_both`
+        ("vm.restore", "backup.restore"),
+    ];
+    assert_eq!(elsewhere, expected.into());
 }
 
 /// Oscar may do everything but `vm.exec`. What a change gives depends on all that is there, so its rule
@@ -221,6 +240,10 @@ async fn nobody_gives_a_right_that_they_lack_in_any_write_that_can() {
             "device.put",
             json!({ "user": "alice", "publicKey": key(51).public() }),
         ),
+        (
+            "grant.put",
+            json!({ "project": "lab", "privileges": ["vm.exec"] }),
+        ),
         ("group.put", json!({ "members": ["vera"] })),
         ("role.put", json!({ "privileges": ["vm.exec"] })),
         (
@@ -233,7 +256,7 @@ async fn nobody_gives_a_right_that_they_lack_in_any_write_that_can() {
         ),
         ("user.put", json!({ "localUids": { "home": 1001 } })),
     ];
-    let of_handouts = |op: &&&OpSpec| op.rules.contains(&Rule::Outside(None, Owner::Handout));
+    let of_handouts = |op: &&&OpSpec| op.rules.contains(&Rule::Outside(Asked::Handout));
     let mut others: BTreeSet<_> = OPS.iter().filter(of_handouts).map(|op| op.id).collect();
     for (id, spec) in gives {
         assert!(others.remove(id), "{id} has no rule about what it gives");

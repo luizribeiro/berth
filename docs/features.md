@@ -55,7 +55,7 @@ VM_MOVE: "vm.move" Post "/v1/vms/{vm}/move"
     }
 ```
 
-The comment is the summary in the catalogue and in the [OpenAPI reference](../crates/portable/api/src/openapi.rs#L66-L70). Below it are the operation ID, the HTTP method and URL pattern, and the types of the path, query, JSON body and response. Serde converts Rust fields like `dry_run` to JSON names like `dryRun`. `requires` is the permission that every move needs on the VM. `uses` lists the other checks in their order, and [`MoveObject`](../crates/portable/api/src/resources/vm/moving.rs#L35-L42) says what else a move touches and which permissions that takes. [`ByMove`](../crates/portable/api/src/rule.rs#L183-L194) is what the spec of the VM takes at the destination.
+The comment is the summary in the catalogue and in the [OpenAPI reference](../crates/portable/api/src/openapi.rs#L66-L70). Below it are the operation ID, the HTTP method and URL pattern, and the types of the path, query, JSON body and response. Serde converts Rust fields like `dry_run` to JSON names like `dryRun`. `requires` is the permission that every move needs on the VM. `uses` lists the other checks in their order, and [`MoveObject`](../crates/portable/api/src/resources/vm/moving.rs#L35-L42) says what else a move touches and which permissions that takes. [`ByMove`](../crates/portable/api/src/rule.rs#L187-L198) is what the spec of the VM takes at the destination.
 
 ### 3. Implement the behavior
 

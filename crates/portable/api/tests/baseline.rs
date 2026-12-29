@@ -5,7 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use roost_api::{
-    AuthKind, Count, IfMatch, InManifest, OPS, ObjectRights, OpScope, OpSpec, PayloadKind, Rule,
+    Asked, AuthKind, Count, IfMatch, InManifest, OPS, ObjectRights, OpScope, OpSpec, PayloadKind,
+    Rule,
 };
 use roost_auth::GuestExposure;
 use serde_json::{Value, json};
@@ -107,10 +108,10 @@ fn text(rule: &Rule) -> Vec<String> {
         Rule::OnTarget(privilege) => vec![format!("{privilege} on the target")],
         Rule::Objects(all) => all.iter().flat_map(on).collect(),
         Rule::Spec(named) => vec![format!("whatever the spec names: {named:?}")],
-        Rule::Outside(privilege, owner) => {
-            let privilege = privilege.map_or("no fixed right", |privilege| privilege.key());
-            vec![format!("{privilege} outside the permit: {owner:?}")]
+        Rule::Outside(Asked::Right(privilege, about)) => {
+            vec![format!("{privilege} outside the permit: {about}")]
         }
+        Rule::Outside(Asked::Handout) => vec!["no fixed right outside the permit: Handout".into()],
     }
 }
 
