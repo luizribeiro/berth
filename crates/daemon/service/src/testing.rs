@@ -365,7 +365,17 @@ impl FleetService for TestFleet {
 
     async fn info(&self, permit: &Permit) -> Result<Fleet, Problem> {
         permit.require("fleet.get")?;
-        unsupported("fleet.get")
+        let (roster, head) = (self.roster(), self.head());
+        Ok(Fleet {
+            id: roster.fleet_id(),
+            node: self.me.id,
+            home: roster.home(),
+            claimed: true,
+            authorities: Vec::new(),
+            epoch: head.epoch,
+            seq: head.seq,
+            head: head.head,
+        })
     }
 
     async fn roster_page(

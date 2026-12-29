@@ -4486,6 +4486,8 @@ dependencies = [
  "roost-archive",
  "roost-auth",
  "roost-backup",
+ "roost-client",
+ "roost-converge",
  "roost-fleet",
  "roost-fleet-core",
  "roost-forms",

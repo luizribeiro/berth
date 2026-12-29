@@ -1,22 +1,30 @@
 //! The converger can read. What it writes is allowed only because root wrote the same down.
 
 use std::{
+    convert::Infallible,
     fs,
+    future::pending,
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::Path,
 };
 
 use http::StatusCode;
-use roost_api::{MANAGER_HEADER, OPS, OpSpec, Verdict, VmCreated, ops};
+use hyper::service::service_fn;
+use roost_api::{
+    COLLECTIONS, MANAGER_HEADER, Manifest, OPS, OpSpec, ProblemCode, Verdict, VmCreated, ops,
+};
 use roost_auth::{ChannelPrincipal, PolicySpec, Principal, Privilege, RoleSpec};
+use roost_client::{Client, ConnectOptions};
+use roost_converge::{ApplyOptions, Outcome, Report, run};
+use roost_fleet_core::NodeAddr;
 use roost_service::{NodeConfig, testing::key};
-use roost_transport::PeerIdentity;
+use roost_transport::{MemoryTransport, PeerIdentity, ServerLimits, serve};
 use roost_types::{Manager, OperationId, VmId};
 use serde_json::{Value, json};
 
 use super::world::{
-    ATTIC, Answer, CONVERGER, Caller, World, acl, converger, directory, is_unwritten, name,
-    request, root, stranger, user,
+    ATTIC, Answer, CONVERGER, Caller, PATIENCE, World, acl, converger, directory, is_unwritten,
+    name, request, root, stranger, user,
 };
 
 fn declare(path: &Path, manifest: &Value) {
@@ -72,6 +80,40 @@ impl Converger {
             world: World::with(config).await,
             file,
             _directory: directory,
+        }
+    }
+
+    /// What the converger reports. Its own tests have a node that allows it everything.
+    async fn apply(&self, manifest: &Value) -> Report {
+        declare(&self.file, manifest);
+        let me = NodeAddr {
+            node: self.world.me(),
+            transport_key: [1; 32],
+            direct: Vec::new(),
+            relays: Vec::new(),
+        };
+        let transport = MemoryTransport::default();
+        let listener = transport.listen(me.node);
+        let api = self.world.api.lock().unwrap().clone();
+        let service = service_fn(move |request| {
+            let api = api.clone();
+            async move { Ok::<_, Infallible>(api.respond(request).await) }
+        });
+        let options = ConnectOptions {
+            manager: Some("nix".parse().unwrap()),
+            ..ConnectOptions::default()
+        };
+        let client = Client::with_channel(transport.dialer(self.peer), me, options);
+        let options = ApplyOptions {
+            prune: true,
+            dry_run: false,
+            state_dir: Some(self.file.parent().unwrap().join("state")),
+            timeout: Some(PATIENCE),
+        };
+        let manifest: Manifest = serde_json::from_value(manifest.clone()).unwrap();
+        tokio::select! {
+            report = run(&client, &manifest, &options) => report.unwrap(),
+            () = serve(&*listener, service, ServerLimits::default(), pending()) => unreachable!(),
         }
     }
 
@@ -739,5 +781,53 @@ async fn nobody_else_makes_or_hands_over_a_vm_as_the_converger() {
         let put = nix.pretend(caller, ops::PROJECT_PUT.spec, SHOP, &other);
         let put = put.await;
         assert_eq!(put.status, status, "{}", put.body);
+    }
+}
+
+/// The converger's own tests cannot tell what roostd allows it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_converger_writes_and_removes_objects_of_every_collection() {
+    let nix = Converger::new(&json!({ "version": 1 })).await;
+    nix.world.fleet.trust_home();
+    // The project `lab` is there already, and is not the converger's.
+    let everything = include_str!("../../../../portable/api/tests/everything.json")
+        .replace(r#""lab""#, r#""shop""#);
+    let mut everything: Value = serde_json::from_str(&everything).unwrap();
+    // The host has no other place for a pool than its own, and no image for a VM.
+    everything["storagePools"]["fast"]["spec"] = json!({});
+    everything["vms"] = json!({});
+    everything["grants"]["runner"]["spec"]["bind"] = json!([]);
+    let written = nix.apply(&everything).await;
+    let removed = nix.apply(&json!({ "version": 1 })).await;
+    for found in COLLECTIONS.iter() {
+        let entries = everything[found.property].as_object();
+        for name in entries.expect(found.property).keys() {
+            let entry = format!("{}.{name}", found.property);
+            let outcome = |report: &Report| {
+                let mut objects = report.objects.iter();
+                let object = objects.find(|object| object.entry == entry)?;
+                Some(object.outcome.clone())
+            };
+            let (written, removed) = (outcome(&written), outcome(&removed));
+            // These are let in, but the fleet here is a fake, and images have no worker. A stock Mac
+            // refuses them before it looks for one.
+            let has_no_images = cfg!(target_os = "macos")
+                && !cfg!(all(feature = "wasmi-image-worker", target_arch = "aarch64"));
+            let missing = match entry.as_str() {
+                "relays.porch" | "nodes.attic" => Some(ProblemCode::NotImplemented),
+                "images.debian" if has_no_images => Some(ProblemCode::NotImplemented),
+                "images.debian" => Some(ProblemCode::Unavailable),
+                _ => None,
+            };
+            match written.unwrap() {
+                Outcome::Failed(problem) => {
+                    assert_eq!(Some(problem.code), missing, "{entry}: {problem}");
+                }
+                _ => assert!(
+                    matches!(removed, Some(Outcome::Deleted | Outcome::Released)),
+                    "{entry}: {removed:?}"
+                ),
+            }
+        }
     }
 }
