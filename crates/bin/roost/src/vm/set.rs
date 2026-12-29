@@ -74,20 +74,15 @@ impl Set {
         let spec = patch
             .as_object_mut()
             .ok_or_else(|| usage("the file must hold a JSON object"))?;
-        if let Some(cpus) = self.compute.cpus {
-            field(spec, &["cpu", "vcpus"], cpus.into())?;
-        }
-        if let Some(model) = &self.compute.cpu_type {
-            field(spec, &["cpu", "model"], serde_json::to_value(model)?)?;
-        }
-        if let Some(nested) = self.compute.nested() {
-            field(spec, &["cpu", "nested"], nested.into())?;
-        }
-        if let Some(weight) = self.compute.cpu_weight {
-            field(spec, &["cpu", "weight"], weight.into())?;
-        }
-        if let Some(memory) = self.compute.memory {
-            field(spec, &["memory", "mib"], memory.0.into())?;
+        let (mut cpu, mut memory) = Default::default();
+        self.compute.add_to(&mut cpu, &mut memory);
+        for (part, values) in [
+            ("cpu", serde_json::to_value(cpu)?),
+            ("memory", serde_json::to_value(memory)?),
+        ] {
+            for (key, value) in values.as_object().into_iter().flatten() {
+                field(spec, &[part, key.as_str()], value.clone())?;
+            }
         }
         if let Some(strategy) = self.run_strategy {
             let strategy = roost_spec::RunStrategy::from(strategy);
@@ -538,6 +533,40 @@ mod tests {
         let file = file.to_str().unwrap();
         let merged = patch(&["--file", file, "--cpus", "4"]).unwrap();
         assert_eq!(merged["cpu"], json!({ "vcpus": 4, "model": "host" }));
-        assert!(patch(&["--file", file, "--memory", "1G"]).is_err());
+        assert_eq!(merged["memory"], 5);
+        let error = patch(&["--file", file, "--memory", "1G"]).unwrap_err();
+        assert!(error.is::<crate::exit::Usage>(), "{error}");
+    }
+
+    #[test]
+    fn an_option_for_the_cpu_or_the_memory_changes_one_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("patch.json");
+        let full = json!({
+            "cpu": { "vcpus": 8, "model": "EPYC-v4", "nested": true, "weight": 50 },
+            "memory": { "mib": 512 },
+            "disks": {},
+            "nics": {},
+        });
+        let nulls = json!({
+            "cpu": { "vcpus": null, "model": null, "nested": null, "weight": null },
+            "memory": { "mib": null },
+        });
+        for text in [json!({}), full, nulls] {
+            std::fs::write(&path, text.to_string()).unwrap();
+            let file = ["--file", path.to_str().unwrap()];
+            assert_eq!(patch(&file).unwrap(), text);
+            for (option, part, key, value) in [
+                (["--cpus", "4"], "cpu", "vcpus", json!(4)),
+                (["--cpu-type", "host"], "cpu", "model", json!("host")),
+                (["--nested", "off"], "cpu", "nested", json!(false)),
+                (["--cpu-weight", "200"], "cpu", "weight", json!(200)),
+                (["--memory", "1G"], "memory", "mib", json!(1024)),
+            ] {
+                let mut expected = text.clone();
+                expected[part][key] = value;
+                assert_eq!(patch(&[file, option].concat()).unwrap(), expected);
+            }
+        }
     }
 }

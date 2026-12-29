@@ -11,8 +11,8 @@ use anyhow::Context as _;
 use clap::ValueEnum;
 use roost_caps::{BackendId, CapKey};
 use roost_spec::{
-    CloudInitSpec, CpuModel, DiskSource, DiskSpec, ImageRef, MAX_CLOUD_INIT_TEXT, NicSpec,
-    PlacementTarget, PortForward, RunStrategy, VmSpec,
+    CloudInitSpec, CpuModel, CpuSpec, DiskSource, DiskSpec, ImageRef, MAX_CLOUD_INIT_TEXT,
+    MemorySpec, NicSpec, PlacementTarget, PortForward, RunStrategy, VmSpec,
 };
 use roost_types::{AgentInstall, GiB, MiB, Name, NetworkName, OnExpire, Reach};
 
@@ -117,11 +117,11 @@ impl BootOption {
 pub struct ComputeOptions {
     /// How many virtual CPUs the VM gets.
     #[arg(long)]
-    pub cpus: Option<u16>,
+    cpus: Option<u16>,
     /// What the guest sees as its CPU. `host`, the CPU of the node, is the fastest and safest choice.
     /// A model such as EPYC-v4 hides what it lacks, and runs only on nodes that have all of it.
     #[arg(long, value_name = "TYPE")]
-    pub cpu_type: Option<CpuModel>,
+    cpu_type: Option<CpuModel>,
     /// Let the guest run VMs of its own. Such a guest can use much more of the host's kernel, and so of
     /// its flaws, so it takes the right vm.nest. No guest can do it unless you say this. Whoever may
     /// change the disks or the user data of the VM decides what runs in it, also without that right.
@@ -137,15 +137,22 @@ pub struct ComputeOptions {
     /// How much of the CPUs the VM gets beside others while all are busy, from 1 to 10000. One with 200
     /// gets twice as much as one with 100, which a VM has if nobody says it.
     #[arg(long, value_name = "WEIGHT")]
-    pub cpu_weight: Option<u16>,
+    cpu_weight: Option<u16>,
     /// For example 512M or 2G.
     #[arg(long, value_parser = parse::memory)]
-    pub memory: Option<MiB>,
+    memory: Option<MiB>,
 }
 
 impl ComputeOptions {
-    pub fn nested(&self) -> Option<bool> {
-        self.nested.map(|switch| switch == Switch::On)
+    pub fn add_to(&self, cpu: &mut CpuSpec, memory: &mut MemorySpec) {
+        let nested = self.nested.map(|switch| switch == Switch::On);
+        cpu.vcpus = self.cpus.or(cpu.vcpus);
+        cpu.nested = nested.or(cpu.nested);
+        cpu.weight = self.cpu_weight.or(cpu.weight);
+        if let Some(model) = &self.cpu_type {
+            cpu.model = Some(model.clone());
+        }
+        memory.mib = self.memory.or(memory.mib);
     }
 }
 
@@ -299,11 +306,7 @@ impl SpecOptions {
         let from_file = self.file.read::<VmSpec>()?;
         let plain = from_file.is_none();
         let mut spec = from_file.unwrap_or_default();
-        spec.cpu.vcpus = self.compute.cpus.or(spec.cpu.vcpus);
-        spec.cpu.nested = self.compute.nested().or(spec.cpu.nested);
-        spec.cpu.weight = self.compute.cpu_weight.or(spec.cpu.weight);
-        spec.cpu.model = self.compute.cpu_type.or(spec.cpu.model);
-        spec.memory.mib = self.compute.memory.or(spec.memory.mib);
+        self.compute.add_to(&mut spec.cpu, &mut spec.memory);
         spec.run_strategy = self.run_strategy.map(Into::into).or(spec.run_strategy);
         let autostart = self.autostart.map(|switch| switch == Switch::On);
         spec.autostart.enabled = autostart.or(spec.autostart.enabled);
@@ -630,6 +633,40 @@ mod tests {
         assert_eq!(spec.cpu.vcpus, Some(8));
         assert_eq!(spec.memory.mib, Some(MiB(1024)));
         assert_eq!(spec.nics, None);
+    }
+
+    #[test]
+    fn an_option_for_the_cpu_or_the_memory_changes_one_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("spec.json");
+        let text = json!({
+            "cpu": { "vcpus": 8, "model": "EPYC-v4", "nested": true, "weight": 50 },
+            "memory": { "mib": 512 },
+            "disks": {},
+            "nics": {},
+        });
+        std::fs::write(&path, text.to_string()).unwrap();
+        let file = ["--file", path.to_str().unwrap()];
+        let built = |args: &[&str]| serde_json::to_value(spec(None, args)).unwrap();
+        let from_file = built(&file);
+        for part in ["cpu", "memory", "disks", "nics"] {
+            assert_eq!(from_file[part], text[part], "{part}");
+        }
+        let starts: [&[&str]; 2] = [&[], &file];
+        for start in starts {
+            let before = built(start);
+            for (option, part, key, value) in [
+                (["--cpus", "4"], "cpu", "vcpus", json!(4)),
+                (["--cpu-type", "host"], "cpu", "model", json!("host")),
+                (["--nested", "off"], "cpu", "nested", json!(false)),
+                (["--cpu-weight", "200"], "cpu", "weight", json!(200)),
+                (["--memory", "1G"], "memory", "mib", json!(1024)),
+            ] {
+                let mut expected = before.clone();
+                expected[part][key] = value;
+                assert_eq!(built(&[start, &option].concat()), expected);
+            }
+        }
     }
 
     #[test]
