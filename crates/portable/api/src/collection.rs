@@ -2,13 +2,15 @@
 
 use std::collections::BTreeMap;
 
+use roost_spec::Issues;
 use roost_types::Name;
+use schemars::{JsonSchema, Schema, schema_for};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{
     Applied, COLLECTIONS, DeleteQuery, Entry, Kind, List, ListQuery, Manifest, NoBody, NoPath, Op,
-    OpSpec, PathParams, PutKey, PutQuery, PutRequest, ops,
+    OpSpec, PathParams, PutKey, PutQuery, PutRequest, Validate, ops, validate::prefixed,
 };
 
 /// A resource that the CLI, the daemon and manifests treat like all others.
@@ -17,10 +19,10 @@ pub trait Collection: Sized {
     /// Its property in a manifest.
     const PROPERTY: &'static str;
 
-    type Spec: Serialize;
+    type Spec: Serialize + JsonSchema;
     type Path: PathParams;
     type Query;
-    type Body: From<PutRequest<Self::Spec>> + Into<PutKey<Self::Spec>> + DeserializeOwned;
+    type Body: From<PutRequest<Self::Spec>> + Into<PutKey<Self::Spec>> + DeserializeOwned + Validate;
 
     const LIST: Op<NoPath, ListQuery, NoBody, List<Self>>;
     const GET: Op<Self::Path, Self::Query, NoBody, Self>;
@@ -39,7 +41,10 @@ pub struct CollectionSpec {
     pub get: &'static OpSpec,
     pub put: &'static OpSpec,
     pub delete: &'static OpSpec,
+    pub spec_schema: fn() -> Schema,
     pub(crate) entry: fn(&Manifest, &Name) -> Option<Declared>,
+    /// Checks what a PUT of each entry would send.
+    pub(crate) check: fn(&Manifest, &mut Issues),
     /// What the body of a PUT asks for, as [`Declared::put`].
     pub(crate) asked: fn(&[u8]) -> Result<Value, serde_json::Error>,
 }
@@ -70,6 +75,7 @@ impl CollectionSpec {
             get: C::GET.spec,
             put: C::PUT.spec,
             delete: C::DELETE.spec,
+            spec_schema: || schema_for!(C::Spec),
             entry: |manifest, name| {
                 let entry = C::entries(manifest).get(name)?;
                 Some(Declared {
@@ -77,6 +83,12 @@ impl CollectionSpec {
                     adopt: entry.adopt(),
                     put: plain::<C::Spec>(entry.put()).ok()?,
                 })
+            },
+            check: |manifest, issues| {
+                for (name, entry) in C::entries(manifest) {
+                    let path = format!("{}.{name}", C::PROPERTY);
+                    prefixed(issues, &path, entry.put().validate());
+                }
             },
             // The same defaults and strict parsing as in the handler of the PUT.
             asked: |body| plain::<C::Spec>(serde_json::from_slice::<C::Body>(body)?),

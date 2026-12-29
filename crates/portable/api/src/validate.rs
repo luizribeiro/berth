@@ -21,9 +21,9 @@ use roost_types::{
 };
 
 use crate::{
-    BackupKeySpec, BackupVm, CloneVm, CreateVm, Entry, ImageSpec, Manifest, ManifestImageSource,
-    NodeSettings, NodeSpec, PatchVm, PlanRequest, PortRange, PutKey, PutRequest, RelaySpec,
-    RelayTls, RestoreBackup, RestoreVm, StoragePoolSpec, VolumeSpec,
+    BackupKeySpec, BackupVm, COLLECTIONS, CloneVm, CreateVm, ImageSpec, Kind, Manifest,
+    ManifestImageSource, NodeSettings, NodeSpec, PatchVm, PlanRequest, PortRange, PutKey,
+    PutRequest, RelaySpec, RelayTls, RestoreBackup, RestoreVm, StoragePoolSpec, VolumeSpec,
 };
 
 const MAX_TEXT: usize = 1024;
@@ -41,7 +41,7 @@ pub trait Validate {
     fn validate(&self) -> Result<(), Vec<FieldError>>;
 }
 
-fn prefixed(issues: &mut Issues, prefix: &str, result: Result<(), Vec<FieldError>>) {
+pub(crate) fn prefixed(issues: &mut Issues, prefix: &str, result: Result<(), Vec<FieldError>>) {
     for error in result.err().into_iter().flatten() {
         issues.add(
             format!("{prefix}.{}", error.path),
@@ -345,19 +345,13 @@ validate! {
                 format!("this release reads version {}", Manifest::VERSION),
             );
         }
-        macro_rules! entries {
-            ($($field:ident),*) => {
-                $(for (name, entry) in &manifest.$field {
-                    let path = format!("{}.{name}", camel_case(stringify!($field)));
-                    prefixed(issues, &path, entry.put().validate());
-                })*
-            };
+        // The node that gets an image refuses its labels.
+        for found in COLLECTIONS.iter().filter(|found| found.kind != Kind::Image) {
+            (found.check)(manifest, issues);
         }
-        entries!(
-            projects, users, groups, roles, acl, tokens, devices, relays, backup_keys, nodes,
-            grants,
-            storage_pools, volumes, vms
-        );
+        for (name, vm) in &manifest.vms {
+            prefixed(issues, &format!("vms.{name}"), vm.put().validate());
+        }
         for (name, vm) in &manifest.vms {
             if vm.spec.on_expire == Some(OnExpire::Delete) {
                 let message = "the next look at the manifest would make the VM again";
@@ -407,16 +401,6 @@ impl<S: Validate> Validate for PutKey<S> {
         prefixed(&mut issues, "spec", self.spec.validate());
         issues.finish()
     }
-}
-
-/// The name that serde gives a field.
-fn camel_case(field: &str) -> String {
-    let mut words = field.split('_');
-    let first = words.next().unwrap_or_default().to_owned();
-    words.fold(first, |name, word| {
-        let (head, tail) = word.split_at(1);
-        name + &head.to_ascii_uppercase() + tail
-    })
 }
 
 #[cfg(test)]

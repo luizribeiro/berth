@@ -85,10 +85,9 @@ fn a_put_is_compared_with_the_entry_of_its_kind() {
     }
 }
 
-/// Whoever adds a kind has to look at its entries in `Manifest::validate` too.
 #[test]
 fn a_mistake_in_an_entry_of_any_kind_is_found() {
-    let labels: serde_json::Map<_, _> = (0..65).map(|n| (format!("l{n}"), json!(""))).collect();
+    let labels: Value = (0..65).map(|n| (format!("l{n}"), json!(""))).collect();
     let mut unseen = Vec::new();
     for found in COLLECTIONS {
         let entry = manifest(found.property, json!({ "labels": labels }));

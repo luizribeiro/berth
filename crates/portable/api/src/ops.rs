@@ -398,7 +398,7 @@ pub use crate::resources::ops::*;
 pub static OPS: &[&OpSpec] = join![HERE, crate::resources::ops::ALL];
 
 pub static COLLECTIONS: &[&CollectionSpec] =
-    join![CollectionSpec: COLLECTIONS_HERE, crate::resources::ops::COLLECTIONS];
+    join![CollectionSpec: crate::resources::ops::COLLECTIONS, COLLECTIONS_HERE];
 
 /// For the resources whose modules do not say it themselves yet.
 macro_rules! collections {

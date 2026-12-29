@@ -4,16 +4,10 @@ use std::{
 };
 
 use anyhow::{Context as _, bail};
-use roost_api::{
-    BackupKeySpec, ImageSpec, Kind, Manifest, NodeSettings, NodeSpec, RelaySpec, StoragePoolSpec,
-    VolumeSpec,
-};
-use roost_auth::{
-    AclSpec, DeviceSpec, FleetSettings, GrantSpec, GroupSpec, ProjectSpec, RoleSpec, TokenSpec,
-    UserSpec,
-};
+use roost_api::{Kind, Manifest, NodeSettings, collection};
+use roost_auth::FleetSettings;
 use roost_spec::VmSpec;
-use schemars::{JsonSchema, Schema, schema_for};
+use schemars::{Schema, schema_for};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -29,28 +23,11 @@ pub type Files = BTreeMap<PathBuf, String>;
 
 /// `None` for kinds that nobody can declare.
 fn spec_schema(kind: Kind) -> Option<Schema> {
-    fn of<T: JsonSchema>() -> Option<Schema> {
-        Some(schema_for!(T))
-    }
     match kind {
-        Kind::Vm => of::<VmSpec>(),
-        Kind::Image => of::<ImageSpec>(),
-        Kind::Volume => of::<VolumeSpec>(),
-        Kind::StoragePool => of::<StoragePoolSpec>(),
-        Kind::Project => of::<ProjectSpec>(),
-        Kind::User => of::<UserSpec>(),
-        Kind::Group => of::<GroupSpec>(),
-        Kind::Role => of::<RoleSpec>(),
-        Kind::AclEntry => of::<AclSpec>(),
-        Kind::Grant => of::<GrantSpec>(),
-        Kind::Token => of::<TokenSpec>(),
-        Kind::Device => of::<DeviceSpec>(),
-        Kind::Relay => of::<RelaySpec>(),
-        Kind::BackupKey => of::<BackupKeySpec>(),
-        Kind::Node => of::<NodeSpec>(),
-        Kind::NodeSettings => of::<NodeSettings>(),
-        Kind::FleetSettings => of::<FleetSettings>(),
-        Kind::Invite | Kind::Unknown => None,
+        Kind::Vm => Some(schema_for!(VmSpec)),
+        Kind::NodeSettings => Some(schema_for!(NodeSettings)),
+        Kind::FleetSettings => Some(schema_for!(FleetSettings)),
+        kind => collection(kind).map(|found| (found.spec_schema)()),
     }
 }
 

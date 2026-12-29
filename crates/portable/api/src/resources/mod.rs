@@ -47,6 +47,7 @@ pub use workload::*;
 
 use crate::{Payload, payload};
 
+// The mistakes in a manifest are listed in the order of these.
 crate::declare::families![
     vm, access, settings, relay, invite, backup_key, node, grant, pool, volume, image, event,
     telemetry
