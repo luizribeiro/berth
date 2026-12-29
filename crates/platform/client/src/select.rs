@@ -86,8 +86,11 @@ impl SelectionInput {
         } else {
             None
         };
+        if let Some(asked) = &context {
+            contexts.check(asked)?;
+        }
         Ok(Self {
-            context: context.map(|asked| contexts.resolve(asked)).transpose()?,
+            context,
             instance,
             is_typed: false,
             current_context,
@@ -126,8 +129,8 @@ impl Selection {
         }
     }
 
-    /// Whether this is what [`Destination::Local`] stands for. The label does not tell, because a
-    /// fleet or another instance can be called `local`.
+    /// Whether this is what [`Destination::Local`] stands for. The label does not tell, because
+    /// another instance can be called `local`.
     pub fn is_local(&self) -> bool {
         matches!(self, Self::Instance { name, .. } if name.as_str() == DEFAULT_INSTANCE)
     }
@@ -240,7 +243,7 @@ pub(crate) fn check_system() -> Result<(), ClientError> {
         Ok(())
     } else {
         Err(ClientError::Context(
-            "there is no system service on macOS; @local is the node of this user".into(),
+            "there is no system service on macOS; local is the node of this user".into(),
         ))
     }
 }
@@ -283,9 +286,10 @@ mod tests {
             (Some(fleet("home")), None)
         );
         assert_eq!(
-            env("@local", "dev").unwrap(),
+            env("local", "dev").unwrap(),
             (Some(Destination::Local), None)
         );
+        assert!(env("@local", "dev").unwrap_err().starts_with(CONTEXT_VAR));
         assert_eq!(
             env("", "dev").unwrap(),
             (None, Some("dev".parse().unwrap()))
@@ -379,20 +383,16 @@ mod tests {
     }
 
     #[test]
-    fn a_fleet_called_like_this_machine_stays_itself() {
+    fn a_saved_fleet_with_the_name_of_this_machine_leads_nowhere() {
         let dir = tempfile::tempdir().unwrap();
-        for name in ["local", "system"] {
-            let input = SelectionInput {
-                current_context: Some(fleet(name)),
-                ..SelectionInput::default()
-            };
-            let selection = Selection::Context(name.parse().unwrap());
-            assert_eq!(select(&input).unwrap().selection, selection);
-        }
+        std::fs::create_dir(dir.path().join("contexts")).unwrap();
+        std::fs::write(dir.path().join("contexts/local.toml"), "").unwrap();
         std::fs::write(dir.path().join("current-context"), "local\n").unwrap();
         let store = ContextStore::new(dir.path());
-        let input = SelectionInput::detect(None, None, &store).unwrap();
-        assert_eq!(input.current_context, Some(fleet("local")));
+        for context in [Some(Destination::Local), None] {
+            let error = SelectionInput::detect(context, None, &store).unwrap_err();
+            assert!(error.to_string().contains("local.toml"), "{error}");
+        }
     }
 
     #[test]

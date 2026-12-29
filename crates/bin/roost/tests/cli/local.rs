@@ -140,13 +140,13 @@ async fn starting_a_node_keeps_a_selected_fleet_and_says_how_to_switch() {
 async fn a_selection_that_leads_nowhere_does_not_fail_roost_local() {
     let damaged = device();
     save_current(&damaged, "not a name");
-    let retired = device();
-    save_current(&retired, "home");
-    fs::create_dir_all(retired.path("config/roost/contexts")).unwrap();
-    retired.write("config/roost/contexts/local.retired", "");
+    let leftover = device();
+    save_current(&leftover, "home");
+    fs::create_dir_all(leftover.path("config/roost/contexts")).unwrap();
+    leftover.write("config/roost/contexts/local.toml", "");
     for (node, variables) in [
         (damaged, &[][..]),
-        (retired, &[("ROOST_CONTEXT", "local")][..]),
+        (leftover, &[("ROOST_CONTEXT", "local")][..]),
     ] {
         fake_roostd(&node, "");
         let output = run(&node, &["local", "start"], variables, "").await;
@@ -178,5 +178,5 @@ async fn only_the_first_start_of_the_default_instance_selects_it() {
     }
     let (stdout, _) = ok(&node, &["local", "start"]).await;
     assert!(stdout.contains("Commands now use it."), "{stdout}");
-    assert_eq!(current(&node).as_deref(), Some("@local"));
+    assert_eq!(current(&node).as_deref(), Some("local"));
 }

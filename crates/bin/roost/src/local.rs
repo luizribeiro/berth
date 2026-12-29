@@ -16,7 +16,6 @@ use serde_json::json;
 
 use crate::{
     app::App,
-    context::typed,
     exit::{self, usage},
     output,
 };
@@ -254,7 +253,7 @@ fn after_start(app: &App, instance: &InstanceName) -> anyhow::Result<Option<Stri
     if is_first {
         app.contexts.set_current(&Destination::Local)?;
     }
-    let local = typed(app, &Destination::Local);
+    let local = Destination::Local;
     let Some(choice) = app.choice_in_use()? else {
         let how = format!("Select this node with `roost context use {local}`.");
         return Ok(Some(how));

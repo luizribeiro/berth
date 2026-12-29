@@ -26,7 +26,7 @@ fn device() -> Node {
 /// A device that has selected its local node, which does not run.
 fn owner() -> Node {
     let node = device();
-    save_current(&node, "@local");
+    save_current(&node, "local");
     node
 }
 
@@ -58,7 +58,7 @@ async fn enter_starts_the_selected_node_and_the_command_goes_on() {
     assert_eq!(terminal.wait(), Some(0));
     assert_eq!(runs(&node), [UP]);
     assert_eq!(asked(&node), ["vm.list"]);
-    assert_eq!(current(&node).as_deref(), Some("@local"));
+    assert_eq!(current(&node).as_deref(), Some("local"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -94,7 +94,7 @@ async fn a_pasted_newline_cannot_answer_for_the_user() {
         assert!(!terminal.shows("api.sock"));
         assert!(runs(&node).is_empty(), "{:?}", runs(&node));
         assert!(asked(&node).is_empty());
-        assert_eq!(current(&node).as_deref(), Some("@local"));
+        assert_eq!(current(&node).as_deref(), Some("local"));
     }
 }
 
@@ -115,7 +115,7 @@ async fn a_node_that_does_not_start_is_not_tried_again() {
     assert!(!terminal.shows(HINT));
     assert_eq!(runs(&node), [UP]);
     assert!(asked(&node).is_empty(), "{:?}", asked(&node));
-    assert_eq!(current(&node).as_deref(), Some("@local"));
+    assert_eq!(current(&node).as_deref(), Some("local"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -130,7 +130,7 @@ async fn the_first_command_of_a_new_device_offers_a_node_and_selects_it() {
     assert_eq!(terminal.wait(), Some(0));
     assert_eq!(runs(&node), [UP]);
     assert_eq!(asked(&node), ["vm.list"]);
-    assert_eq!(current(&node).as_deref(), Some("@local"));
+    assert_eq!(current(&node).as_deref(), Some("local"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -158,8 +158,8 @@ async fn a_node_that_runs_already_is_used_without_starting_anything() {
     let question = "Your local node is running, but not selected. Use it? [Y/n]";
     for (has_roostd, answer, code, saved, sent) in [
         (true, &b"n\n"[..], 1, None, &[][..]),
-        (true, b"\n", 0, Some("@local"), &["vm.list"]),
-        (false, b"\n", 0, Some("@local"), &["vm.list"]),
+        (true, b"\n", 0, Some("local"), &["vm.list"]),
+        (false, b"\n", 0, Some("local"), &["vm.list"]),
     ] {
         let node = device();
         if has_roostd {
@@ -271,7 +271,7 @@ async fn a_fleet_that_cannot_be_reached_never_offers_a_node() {
     }
     // Nothing listens on the discard port.
     let node = Home::new(Some("127.0.0.1:9")).start();
-    save_current(&node, "@local");
+    save_current(&node, "local");
     node.ok(INIT).await;
     save_current(&node, "home");
     fake_roostd(&node, "");

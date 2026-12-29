@@ -223,7 +223,7 @@ pub async fn token(app: &App, command: TokenCommand) -> anyhow::Result<()> {
                 TOKENS.must_be_new(&client, path.clone()).await?;
             }
             if let Some(context) = &save_context {
-                keys::check_name(&app.contexts, context, "--save-context")?;
+                keys::check_name(&app.contexts.list()?, context, "--save-context")?;
             }
             let roster = client.roster().await?;
             let owner = owner.map_or_else(|| myself(&client), Ok)?;

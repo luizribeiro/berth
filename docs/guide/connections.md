@@ -13,7 +13,9 @@ A context says where the CLI connects and as whom.
 
 The `home` context on [your laptop](/docs/fleet/#log-in-on-a-laptop) records your user, a reference to your signing key and how to reach the nodes. `local` and `system` use a daemon's Unix socket on this computer.
 
-If you already have a saved fleet called `local` or `system`, that name means the fleet. Write `@local` or `@system` to mean this computer. New logins and `fleet init` can't take either name.
+`local` and `system` always mean this computer, so `login` and `fleet init` can't give a fleet either name. To replace an invalid saved selection, run `roost context use NAME`.
+
+If Roost reports a conflicting file such as `contexts/local.toml`, move it out of the contexts directory. Any saved selection of `local` now points to this computer. Log in under a different name and run `roost context use NAME` to select the fleet.
 
 ## Switch destinations
 

@@ -15,7 +15,7 @@ use serde_json::json;
 
 use crate::{
     app::App,
-    context::{must_exist, select_new, typed},
+    context::{must_exist, select_new},
     exit::usage,
     fleet::{FleetAddress, read_invite},
     keys,
@@ -142,12 +142,15 @@ async fn login_at(
 
 /// One context for one fleet, so it is always clear which key is in use.
 fn check_new(app: &App, fleet: &FleetId, name: &Name) -> anyhow::Result<()> {
-    for known in app.contexts.list()? {
+    // Selecting the new context must be possible before a one-use invite is consumed.
+    app.contexts.current()?;
+    let contexts = app.contexts.list()?;
+    for known in &contexts {
         if known.fleet == *fleet {
             bail!("this device is logged in to that fleet as {}", known.name);
         }
     }
-    keys::check_name(&app.contexts, name, "--name")
+    keys::check_name(&contexts, name, "--name")
 }
 
 fn save(
@@ -268,10 +271,13 @@ pub async fn logout(app: &App, options: Logout) -> anyhow::Result<()> {
 
 fn fleet_to_forget(app: &App, asked: Option<Destination>) -> anyhow::Result<Name> {
     let here = match asked {
-        Some(asked) => match app.contexts.resolve(asked)? {
-            Destination::Fleet(name) => return Ok(name),
-            here => typed(app, &here),
-        },
+        Some(asked) => {
+            app.contexts.check(&asked)?;
+            match asked {
+                Destination::Fleet(name) => return Ok(name),
+                here => here.to_string(),
+            }
+        }
         None => {
             let choice = app.choice_in_use()?;
             match choice

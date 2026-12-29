@@ -72,9 +72,9 @@ impl Place {
         }
     }
 
-    fn name(&self, app: &App) -> String {
+    fn name(&self) -> String {
         match self {
-            Self::Context(context) => typed(app, context),
+            Self::Context(context) => context.to_string(),
             Self::Instance(name) => name.to_string(),
             Self::Guest => "guest".to_owned(),
         }
@@ -153,8 +153,8 @@ impl Chosen {
         self.shown(&place, Details::Fleet(Box::new(context)))
     }
 
-    fn here(&self, app: &App, place: &Place) -> Shown {
-        let name = place.name(app);
+    fn here(&self, place: &Place) -> Shown {
+        let name = place.name();
         self.shown(place, Details::Here { name })
     }
 
@@ -192,7 +192,7 @@ fn list(app: &App) -> anyhow::Result<()> {
     let is_fleet = |place: &Place| matches!(place, Place::Context(Destination::Fleet(_)));
     let other = (chosen.current.clone()).filter(|place| !is_fleet(place) && !here.contains(place));
     here.extend(other);
-    let here: Vec<_> = here.iter().map(|place| chosen.here(app, place)).collect();
+    let here: Vec<_> = here.iter().map(|place| chosen.here(place)).collect();
 
     let is_gone = |name: &Name| !fleets.iter().any(|context| context.name == *name);
     if let Some(Destination::Fleet(name)) = &saved
@@ -209,7 +209,7 @@ fn list(app: &App) -> anyhow::Result<()> {
             Selection::Context(name) if is_gone(name) && choice.by != ChosenBy::Saved => {
                 output::note(format!("{} names {name}, which is not here", choice.by));
             }
-            _ => say_why(app, choice, saved.as_ref()),
+            _ => say_why(choice, saved.as_ref()),
         },
     }
 
@@ -222,8 +222,7 @@ fn list(app: &App) -> anyhow::Result<()> {
     }
 }
 
-async fn select(app: &App, asked: Destination) -> anyhow::Result<()> {
-    let context = app.contexts.resolve(asked)?;
+async fn select(app: &App, context: Destination) -> anyhow::Result<()> {
     if let Destination::Fleet(name) = &context {
         must_exist(app, name)?;
         if leads_nowhere(&app.contexts.get(name)?) {
@@ -238,16 +237,15 @@ async fn select(app: &App, asked: Destination) -> anyhow::Result<()> {
         }
     }
     app.contexts.set_current(&context)?;
-    let is_unused = say_if_unused(app, &context);
+    let is_unused = say_if_unused(&context);
     if !matches!(context, Destination::Fleet(_)) {
         say_if_silent(app, &context).await;
     }
     if app.is_json() {
         return output::json(&shown(app, &Place::Context(context))?);
     }
-    let name = typed(app, &context);
     let state = if is_unused { "saved" } else { "current" };
-    output::line(format!("the {state} context is {name}"))
+    output::line(format!("the {state} context is {context}"))
 }
 
 /// One place, whether or not it is the one in use.
@@ -256,7 +254,7 @@ fn shown(app: &App, place: &Place) -> anyhow::Result<Shown> {
     let chosen = Chosen::find(choice.as_ref(), app.contexts.current()?.as_ref());
     let mut shown = match place {
         Place::Context(Destination::Fleet(name)) => chosen.fleet(app.contexts.get(name)?),
-        _ => chosen.here(app, place),
+        _ => chosen.here(place),
     };
     shown.selected_by = choice.filter(|_| shown.current).map(|choice| choice.by);
     Ok(shown)
@@ -264,8 +262,8 @@ fn shown(app: &App, place: &Place) -> anyhow::Result<Shown> {
 
 fn show(app: &App, asked: Option<Destination>) -> anyhow::Result<()> {
     let place = match asked {
-        Some(asked) => {
-            let context = app.contexts.resolve(asked)?;
+        Some(context) => {
+            app.contexts.check(&context)?;
             if let Destination::Fleet(name) = &context {
                 must_exist(app, name)?;
             }
@@ -275,7 +273,7 @@ fn show(app: &App, asked: Option<Destination>) -> anyhow::Result<()> {
             let none = || usage("no context is in use; see `roost context list`");
             let choice = app.choice_in_use()?.ok_or_else(none)?;
             if let Some(saved) = app.contexts.current()? {
-                say_if_unused(app, &saved);
+                say_if_unused(&saved);
             }
             Place::from(&choice.selection)
         }
@@ -285,22 +283,6 @@ fn show(app: &App, asked: Option<Destination>) -> anyhow::Result<()> {
         return output::json(&shown);
     }
     print(&shown)
-}
-
-/// What `--context` would take this for.
-fn meaning(app: &App, text: &str) -> Option<Destination> {
-    app.contexts.resolve(text.parse().ok()?).ok()
-}
-
-/// The shortest way to write a context. The bare word can mean a fleet, or have meant one.
-pub fn typed(app: &App, context: &Destination) -> String {
-    let full = context.to_string();
-    let bare = full.trim_start_matches('@');
-    if meaning(app, bare).as_ref() == Some(context) {
-        bare.to_owned()
-    } else {
-        full
-    }
 }
 
 fn leads_nowhere(context: &Context) -> bool {
@@ -328,22 +310,21 @@ pub fn select_new(app: &App, name: &Name) -> anyhow::Result<bool> {
     // Also a fleet that is gone stays selected, so that a logout never leads commands elsewhere.
     let Some(kept) = saved.filter(|saved| *saved != new) else {
         app.contexts.set_current(&new)?;
-        return Ok(!say_if_unused(app, &new));
+        return Ok(!say_if_unused(&new));
     };
     output::note(format!(
-        "the current context is still {}; `roost context use {name}` switches to {name}",
-        typed(app, &kept)
+        "the current context is still {kept}; `roost context use {name}` switches to {name}"
     ));
-    say_if_unused(app, &kept);
+    say_if_unused(&kept);
     Ok(false)
 }
 
 /// A variable goes before the saved context, and may have been set long ago. So does the node of a
 /// guest. Returns whether something does.
-fn say_if_unused(app: &App, saved: &Destination) -> bool {
+fn say_if_unused(saved: &Destination) -> bool {
     let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
     let is_saved = |text: Option<&str>| {
-        let meant = text.and_then(|text| meaning(app, text));
+        let meant = text.and_then(|text| text.parse::<Destination>().ok());
         meant.as_ref() == Some(saved)
     };
     let variable = match (set(crate::CONTEXT_VAR), set(crate::INSTANCE_VAR)) {
@@ -351,8 +332,7 @@ fn say_if_unused(app: &App, saved: &Destination) -> bool {
         (Some(_), _) => crate::CONTEXT_VAR,
         (None, _) if Path::new(GUEST_SOCKET).exists() => {
             output::note(format!(
-                "commands in this VM go to its node; `--context {}` goes before that",
-                typed(app, saved)
+                "commands in this VM go to its node; `--context {saved}` goes before that"
             ));
             return true;
         }
@@ -364,15 +344,14 @@ fn say_if_unused(app: &App, saved: &Destination) -> bool {
     };
     output::note(format!(
         "{variable} is set. Clear all context and instance environment variables to use the saved \
-         context {} by default.",
-        typed(app, saved)
+         context {saved} by default."
     ));
     true
 }
 
 /// Says what decided about this command, if that was not the saved context.
-fn say_why(app: &App, choice: &Choice, saved: Option<&Destination>) {
-    let is_said = saved.is_some_and(|saved| say_if_unused(app, saved));
+fn say_why(choice: &Choice, saved: Option<&Destination>) {
+    let is_said = saved.is_some_and(say_if_unused);
     let place = Place::from(&choice.selection);
     if saved.is_some_and(|saved| Place::Context(saved.clone()) == place) {
         return;
@@ -389,7 +368,7 @@ fn say_why(app: &App, choice: &Choice, saved: Option<&Destination>) {
         ChosenBy::Guest => "this is a VM that may talk to its node".to_owned(),
         ChosenBy::Default => "nothing else is selected".to_owned(),
     };
-    output::note(format!("{} is current because {why}", place.name(app)));
+    output::note(format!("{} is current because {why}", place.name()));
 }
 
 /// A node need not run to be selected, and whoever selects it should not be surprised later.
@@ -492,29 +471,12 @@ mod tests {
     }
 
     #[test]
-    fn this_machine_has_its_bare_name_until_a_fleet_has_had_it() {
-        let (_dir, app) = app();
-        assert_eq!(typed(&app, &Destination::Local), "local");
-        let name = save(&app, "local");
-        let fleet = Destination::Fleet(name.clone());
-        assert_eq!(typed(&app, &Destination::Local), "@local");
-        assert_eq!(typed(&app, &fleet), "local");
-        app.contexts.delete(&name).unwrap();
-        assert_eq!(typed(&app, &Destination::Local), "@local");
-    }
-
-    #[test]
     fn a_place_is_not_taken_for_another_one_of_its_name() {
-        let (_dir, app) = app();
         let instance = |name: &str| Selection::Instance {
             name: name.parse().unwrap(),
             socket: "/run/api.sock".into(),
         };
-        let places = [
-            Selection::Context("local".parse().unwrap()),
-            instance("default"),
-            instance("local"),
-        ];
+        let places = [instance("default"), instance("local")];
         for selection in &places {
             let choice = Choice {
                 selection: selection.clone(),
@@ -522,9 +484,9 @@ mod tests {
             };
             let chosen = Chosen::find(Some(&choice), Some(&Destination::Local));
             for other in &places {
-                let shown = chosen.here(&app, &other.into());
+                let shown = chosen.here(&other.into());
                 assert_eq!(shown.current, other == selection, "{other:?}");
-                assert_eq!(shown.saved, *other == places[1], "{other:?}");
+                assert_eq!(shown.saved, *other == places[0], "{other:?}");
             }
         }
     }
@@ -546,7 +508,7 @@ mod tests {
         assert_eq!(serde_json::to_value(&shown).unwrap(), expected);
         assert_eq!(shown.cells()[..3], ["", "home", "fleet"]);
 
-        let local = Chosen::find(None, None).here(&app, &Place::Context(Destination::Local));
+        let local = Chosen::find(None, None).here(&Place::Context(Destination::Local));
         assert_eq!(
             serde_json::to_value(&local).unwrap(),
             json!({ "current": false, "saved": false, "kind": "local", "name": "local" })

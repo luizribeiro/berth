@@ -33,7 +33,7 @@ use crate::{model::Fleet, rows::Page, style::Line, ui::Ui};
     about = "Live terminal dashboard for a Roost fleet"
 )]
 struct Args {
-    /// Select a logged-in fleet, or `@local` or `@system` on this machine.
+    /// Select a logged-in fleet, or `local` or `system` on this machine.
     #[arg(long)]
     context: Option<Destination>,
     /// Connect to a local user node.
@@ -367,9 +367,7 @@ mod tests {
                 .map_err(|error| error.to_string())
         };
         let instance = choose(&["--instance", "default"]);
-        for context in ["local", "@local"] {
-            assert_eq!(choose(&["--context", context]), instance);
-        }
+        assert_eq!(choose(&["--context", "local"]), instance);
     }
 
     #[test]

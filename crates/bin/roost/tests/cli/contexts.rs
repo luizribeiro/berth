@@ -24,7 +24,7 @@ use crate::{
 async fn fleet() -> (Arc<Home>, Node) {
     let (home, node, _) = listening().await;
     // Its own commands name their instance, so this only keeps `init` from looking for another node.
-    save_current(&node, "@local");
+    save_current(&node, "local");
     node.ok(INIT).await;
     (home, node)
 }
@@ -49,7 +49,7 @@ async fn log_in(node: &Node, device: &Node, called: &str, more: &[&str]) -> (Str
 /// A device with the context `home`, which still has its local node selected.
 async fn logged_in(node: &Node, called: &str) -> Node {
     let device = away();
-    save_current(&device, "@local");
+    save_current(&device, "local");
     log_in(node, &device, called, &[]).await;
     device
 }
@@ -98,10 +98,10 @@ const fn case(
 }
 
 const CASES: [Case; 8] = [
-    case("@local", &[], &[], ["local", "local", "saved"]),
+    case("local", &[], &[], ["local", "local", "saved"]),
     case("home", &[], &[], ["fleet", "home", "saved"]),
     case(
-        "@local",
+        "local",
         &["--context", "home"],
         &[],
         ["fleet", "home", "contextFlag"],
@@ -113,7 +113,7 @@ const CASES: [Case; 8] = [
         ["local", "local", "contextFlag"],
     ),
     case(
-        "@local",
+        "local",
         &[],
         &[("ROOST_CONTEXT", "home")],
         ["fleet", "home", "contextVariable"],
@@ -131,7 +131,7 @@ const CASES: [Case; 8] = [
         ["instance", "other", "instanceVariable"],
     ),
     case(
-        "@local",
+        "local",
         &[],
         &[("ROOST_CONTEXT", "home"), ("ROOST_INSTANCE", "other")],
         ["fleet", "home", "contextVariable"],
@@ -143,7 +143,6 @@ async fn check(device: &Node, case: &Case) {
     save_current(device, case.saved);
     let args = |command: &[&'static str]| [case.args, command].concat();
     let said = (case.saved, case.args, case.variables);
-    let saved = case.saved.trim_start_matches('@');
     let list = json_of(device, &args(&["context", "list"]), case.variables).await;
     let items = list["items"].as_array().unwrap();
     let marked = |mark: &str| -> Vec<&Value> {
@@ -151,7 +150,7 @@ async fn check(device: &Node, case: &Case) {
         marked.map(|item| &item["name"]).collect()
     };
     assert_eq!(marked("current"), [case.name], "{said:?}: {list}");
-    assert_eq!(marked("saved"), [saved], "{said:?}: {list}");
+    assert_eq!(marked("saved"), [case.saved], "{said:?}: {list}");
     let item = items.iter().find(|item| item["current"] == true).unwrap();
     assert_eq!(item["kind"], case.kind, "{said:?}");
     assert_eq!(list["selectedBy"], case.by, "{said:?}");
@@ -167,7 +166,7 @@ async fn check(device: &Node, case: &Case) {
             json!(case.name),
             json!(case.kind),
             json!(true),
-            json!(saved == case.name),
+            json!(case.saved == case.name),
             json!(case.by)
         ],
         "{said:?}"
@@ -209,7 +208,7 @@ async fn a_login_keeps_what_is_selected_and_says_how_to_switch() {
     }
     let (_home, node) = fleet().await;
     let device = away();
-    save_current(&device, "@local");
+    save_current(&device, "local");
     let (stdout, stderr) = log_in(&node, &device, "tablet", &[]).await;
     let kept = "the current context is still local; `roost context use home` switches to home";
     assert!(stderr.contains(kept), "{stderr}");
@@ -217,7 +216,7 @@ async fn a_login_keeps_what_is_selected_and_says_how_to_switch() {
         stdout.contains("the context of the fleet is home"),
         "{stdout}"
     );
-    assert_eq!(current(&device).as_deref(), Some("@local"));
+    assert_eq!(current(&device).as_deref(), Some("local"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -326,16 +325,11 @@ async fn context_use_switches_between_this_machine_and_a_fleet() {
     let (_home, node) = fleet().await;
     let device = logged_in(&node, "tablet").await;
     let local = count(&device, "default");
-    for (name, saved, went) in [
-        ("home", "home", (1, 0)),
-        ("local", "@local", (0, 1)),
-        ("home", "home", (1, 0)),
-        ("@local", "@local", (0, 1)),
-    ] {
+    for (name, went) in [("home", (1, 0)), ("local", (0, 1)), ("home", (1, 0))] {
         let (stdout, _) = ok(&device, &["context", "use", name]).await;
-        let said = format!("the current context is {}", name.trim_start_matches('@'));
+        let said = format!("the current context is {name}");
         assert!(stdout.contains(&said), "{stdout}");
-        assert_eq!(current(&device).as_deref(), Some(saved));
+        assert_eq!(current(&device).as_deref(), Some(name));
         let before = (whoami(&node), local.load(Relaxed));
         ok(&device, &["whoami"]).await;
         let after = (whoami(&node), local.load(Relaxed));
@@ -349,10 +343,10 @@ async fn a_new_fleet_leaves_the_local_node_selected() {
         return;
     }
     let node = Home::new(Some("192.0.2.1:7000")).start();
-    save_current(&node, "@local");
+    save_current(&node, "local");
     let done = node.json(INIT).await;
     assert_eq!(done["current"], false, "{done}");
-    assert_eq!(current(&node).as_deref(), Some("@local"));
+    assert_eq!(current(&node).as_deref(), Some("local"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -365,75 +359,50 @@ async fn a_fleet_that_nobody_can_reach_does_not_get_a_name_that_is_still_selecte
     assert!(!claims(&node));
     assert!(!node.path("config/roost/keys").exists());
 
-    save_current(&node, "@local");
+    save_current(&node, "local");
     node.ok(INIT).await;
     assert!(claims(&node));
-    assert_eq!(current(&node).as_deref(), Some("@local"));
-}
-
-/// Turns the context `home` into one that an older roost could have made.
-fn rename(device: &Node, name: &str) {
-    let old = device.path("config/roost/contexts/home.toml");
-    let text = fs::read_to_string(&old).unwrap();
-    let renamed = text.replace("name = \"home\"", &format!("name = \"{name}\""));
-    assert_ne!(renamed, text);
-    let new = device.path(&format!("config/roost/contexts/{name}.toml"));
-    fs::write(new, renamed).unwrap();
-    fs::remove_file(old).unwrap();
+    assert_eq!(current(&node).as_deref(), Some("local"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_fleet_that_is_called_like_this_machine_keeps_its_name() {
+async fn a_saved_context_with_the_name_of_this_machine_is_refused() {
     if in_a_guest() {
         return;
     }
-    // Without the retired name, `system` would be the service of whoever runs the tests.
-    let names: &[&str] = if cfg!(target_os = "macos") || has_system_service() {
-        &["local"]
-    } else {
-        &["local", "system"]
-    };
     let (_home, node) = fleet().await;
-    for &name in names {
-        let device = logged_in(&node, name).await;
-        rename(&device, name);
-        let local = count(&device, "default");
-        let counts = || (whoami(&node), local.load(Relaxed));
-        let goes_to_fleet = async |args: &[&str]| {
-            let before = counts();
-            ok(&device, args).await;
-            assert_eq!(counts(), (before.0 + 1, before.1), "{args:?}");
-        };
-        goes_to_fleet(&["--context", name, "whoami"]).await;
-        ok(&device, &["context", "use", name]).await;
-        assert_eq!(current(&device).as_deref(), Some(name));
-        goes_to_fleet(&["whoami"]).await;
-        let list = json_of(&device, &["context", "list"], &[]).await;
-        let item = |wanted: &str| {
-            let items = list["items"].as_array().unwrap();
-            items.iter().find(|item| item["name"] == wanted).cloned()
-        };
-        let fleet = item(name).unwrap();
-        assert_eq!(
-            (&fleet["kind"], &fleet["current"]),
-            (&json!("fleet"), &json!(true))
-        );
-        if name == "local" {
-            assert_eq!(item("@local").unwrap()["current"], false, "{list}");
+    let device = logged_in(&node, "tablet").await;
+    let file = device.path("config/roost/contexts/local.toml");
+    fs::rename(device.path("config/roost/contexts/home.toml"), &file).unwrap();
+    let local = count(&device, "default");
+    let before = (whoami(&node), local.load(Relaxed));
+    let refused = async |args: &[&str], variables: &[(&str, &str)]| {
+        let output = run(&device, args, variables, "").await;
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {stderr}");
+        for part in ["local.toml", "this machine", "roost context use NAME"] {
+            assert!(stderr.contains(part), "{args:?}: {stderr}");
         }
+    };
+    refused(&["whoami"], &[]).await;
+    refused(&["context", "list"], &[]).await;
+    save_current(&device, "home");
+    refused(&["--context", "local", "whoami"], &[]).await;
+    refused(&["whoami"], &[("ROOST_CONTEXT", "local")]).await;
+    refused(&["context", "use", "local"], &[]).await;
+    refused(&["context", "show", "local"], &[]).await;
+    refused(&["context", "list"], &[]).await;
+    refused(&["logout", "local"], &[]).await;
+    fails(&device, &["--context", "@local", "whoami"], 2).await;
+    assert_eq!(current(&device).as_deref(), Some("home"));
+    assert_eq!((whoami(&node), local.load(Relaxed)), before);
 
-        ok(&device, &["logout", name]).await;
-        let full = format!("@{name}");
-        let before = counts();
-        let error = fails(&device, &["--context", name, "whoami"], 1).await;
-        assert!(error.contains(&full), "{error}");
-        fails(&device, &["whoami"], 1).await;
-        assert_eq!(counts(), before);
-        if name == "local" {
-            ok(&device, &["--context", &full, "whoami"]).await;
-            assert_eq!(counts(), (before.0, before.1 + 1));
-        }
-    }
+    fs::remove_file(file).unwrap();
+    ok(&device, &["--context", "local", "whoami"]).await;
+    assert_eq!(
+        (whoami(&node), local.load(Relaxed)),
+        (before.0, before.1 + 1)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -443,18 +412,37 @@ async fn a_new_fleet_cannot_have_the_name_of_this_machine() {
     }
     let (_home, node) = fleet().await;
     let device = away();
-    save_current(&device, "@local");
+    save_current(&device, "local");
     let token = invite(&node).await;
     for name in ["local", "system"] {
         let args = ["login", "-", "--device", "tablet", "--name", name];
         let output = run(&device, &args, &[], &token).await;
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert_eq!(output.status.code(), Some(2), "{stderr}");
-        assert!(
-            stderr.contains("stands for a node on this machine"),
-            "{stderr}"
-        );
+        assert!(stderr.contains("no fleet can have that name"), "{stderr}");
     }
     assert!(!device.path("config/roost/keys").exists());
-    assert_eq!(current(&device).as_deref(), Some("@local"));
+    assert_eq!(current(&device).as_deref(), Some("local"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn correcting_an_invalid_selection_does_not_cost_an_invite() {
+    if in_a_guest() {
+        return;
+    }
+    let (_home, node) = fleet().await;
+    let device = away();
+    save_current(&device, "@local");
+    let token = invite(&node).await;
+    let args = ["login", "-", "--device", "tablet"];
+    let refused = run(&device, &args, &[], &token).await;
+    let error = String::from_utf8(refused.stderr).unwrap();
+    assert!(!refused.status.success());
+    assert!(error.contains("roost context use NAME"), "{error}");
+    assert!(!device.path("config/roost/keys").exists());
+
+    ok(&device, &["context", "use", "local"]).await;
+    let retry = run(&device, &args, &[], &token).await;
+    assert!(retry.status.success(), "{retry:?}");
+    assert_eq!(current(&device).as_deref(), Some("local"));
 }

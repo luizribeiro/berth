@@ -190,7 +190,6 @@ fn proxy_command(
         Selection::Context(context) => option("--context", Some(context.to_string())),
         // Named even if nobody typed it, because the saved selection may change while ssh runs.
         Selection::Instance { name, .. } => option("--instance", Some(name.to_string())),
-        // The bare name could be that of a fleet.
         Selection::System => option("--context", Some(Destination::System.to_string())),
         // It would go before this one as an option.
         Selection::Guest => {}
@@ -267,7 +266,7 @@ mod tests {
         for (selection, place) in [
             (instance("dev"), " --instance dev"),
             (instance("default"), " --instance default"),
-            (Selection::System, " --context '@system'"),
+            (Selection::System, " --context system"),
             (Selection::Guest, ""),
         ] {
             assert_eq!(

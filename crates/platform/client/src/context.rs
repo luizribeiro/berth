@@ -11,7 +11,7 @@ use std::{
 
 use roost_auth::{PublicKey, SignerId, SoftwareKey};
 use roost_fleet_core::{NodeAddr, NodeRecord, RelayRecord, Removed, Roster};
-use roost_types::{Epoch, FleetId, Name, NodeId};
+use roost_types::{Epoch, FleetId, Name, NodeId, ParseError};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use zeroize::Zeroizing;
@@ -19,7 +19,7 @@ use zeroize::Zeroizing;
 use crate::{
     ClientError, Destination, RequestSigner,
     route::{extend, rolled_back},
-    select::{check_system, system_is_supported},
+    select::check_system,
 };
 
 /// Larger than any context or key, and small enough to read at once.
@@ -214,6 +214,7 @@ impl ContextStore {
     }
 
     fn read(&self, name: &Name) -> Result<Stored, ClientError> {
+        self.check_name(name.as_str())?;
         let path = self.file(name);
         let file = match File::open(&path) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -249,6 +250,7 @@ impl ContextStore {
     }
 
     pub fn put(&self, context: &Context) -> Result<(), ClientError> {
+        Destination::check_fleet_name(context.name.as_str()).map_err(ClientError::Context)?;
         self.write(&Stored {
             context: context.clone(),
             roster: None,
@@ -309,50 +311,50 @@ impl ContextStore {
     /// The key stays, and so does the selection: what relied on it must not go elsewhere.
     pub fn delete(&self, name: &Name) -> Result<(), ClientError> {
         self.get(name)?;
-        // Whoever typed this name meant the fleet, so it must not come to mean this machine.
-        if matches!(name.as_str(), "local" | "system") {
-            replace(&self.retired_file(name), b"")?;
-        }
         Ok(fs::remove_file(self.file(name))?)
     }
 
-    /// What a name means that was asked for. The bare names `local` and `system` are this machine,
-    /// unless a saved fleet has or had them.
-    pub fn resolve(&self, asked: Destination) -> Result<Destination, ClientError> {
-        let Destination::Fleet(name) = &asked else {
-            return Ok(asked);
+    pub fn check(&self, chosen: &Destination) -> Result<(), ClientError> {
+        self.check_name(chosen.as_str())
+    }
+
+    // A fleet file makes the intended destination ambiguous. Neither node should get the command.
+    fn check_name(&self, name: &str) -> Result<(), ClientError> {
+        let Err(why) = Destination::check_fleet_name(name) else {
+            return Ok(());
         };
-        let here = match name.as_str() {
-            "local" => Destination::Local,
-            "system" if system_is_supported() => Destination::System,
-            _ => return Ok(asked),
-        };
-        if self.file(name).try_exists()? {
-            Ok(asked)
-        } else if self.retired_file(name).try_exists()? {
-            Err(ClientError::Context(format!(
-                "there is no context {name} any more; {here} is the one on this machine"
-            )))
-        } else {
-            Ok(here)
+        let file = self.file(name);
+        match file.symlink_metadata() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+            Ok(_) => Err(ClientError::Context(format!(
+                "{}: {why}; move the file aside, log in under another name and switch to it with `roost context use NAME`",
+                file.display()
+            ))),
         }
     }
 
-    /// The saved selection. A bare name in it is always a fleet.
+    /// The saved selection.
     pub fn current(&self) -> Result<Option<Destination>, ClientError> {
         let invalid = |error: &dyn std::fmt::Display| {
             ClientError::Context(format!("{}: {error}", self.current_file().display()))
         };
-        match fs::read_to_string(self.current_file()) {
-            Ok(text) => (text.trim().parse())
-                .map(Some)
-                .map_err(|error| invalid(&error)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(invalid(&error)),
-        }
+        let text = match fs::read_to_string(self.current_file()) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(invalid(&error)),
+        };
+        let current: Destination = text.trim().parse().map_err(|error: ParseError| {
+            invalid(&format_args!(
+                "{error}; choose again with `roost context use NAME`"
+            ))
+        })?;
+        self.check(&current)?;
+        Ok(Some(current))
     }
 
     pub fn set_current(&self, to: &Destination) -> Result<(), ClientError> {
+        self.check(to)?;
         match to {
             Destination::Fleet(name) => {
                 self.get(name)?;
@@ -367,12 +369,8 @@ impl ContextStore {
         self.dir.join("contexts")
     }
 
-    fn file(&self, name: &Name) -> PathBuf {
+    fn file(&self, name: impl std::fmt::Display) -> PathBuf {
         self.contexts().join(format!("{name}.toml"))
-    }
-
-    fn retired_file(&self, name: &Name) -> PathBuf {
-        self.contexts().join(format!("{name}.retired"))
     }
 
     fn current_file(&self) -> PathBuf {
@@ -388,6 +386,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::select::system_is_supported;
 
     fn context(name: &str, key: &Path) -> Context {
         let id = NodeId::new([2; 16]);
@@ -492,17 +491,10 @@ mod tests {
     #[test]
     fn the_selection_is_read_as_it_was_written() {
         let (_dir, store) = store();
-        for name in ["home", "local", "system"] {
-            store.put(&context(name, Path::new("/k"))).unwrap();
-        }
-        let mut all = vec![
-            (fleet("home"), "home\n"),
-            (fleet("local"), "local\n"),
-            (fleet("system"), "system\n"),
-            (Destination::Local, "@local\n"),
-        ];
+        store.put(&context("home", Path::new("/k"))).unwrap();
+        let mut all = vec![(fleet("home"), "home\n"), (Destination::Local, "local\n")];
         if system_is_supported() {
-            all.push((Destination::System, "@system\n"));
+            all.push((Destination::System, "system\n"));
         } else {
             assert!(store.set_current(&Destination::System).is_err());
         }
@@ -517,11 +509,16 @@ mod tests {
     fn a_selection_that_cannot_be_read_is_reported() {
         let (_dir, store) = store();
         fs::create_dir_all(store.dir()).unwrap();
-        for garbage in [&b""[..], b"@home", b"two words", &[0xff]] {
+        for garbage in ["", "@local", "two words"] {
             fs::write(store.current_file(), garbage).unwrap();
             let error = store.current().unwrap_err().to_string();
-            assert!(error.contains("current-context"), "{error}");
+            for part in ["current-context", "roost context use NAME"] {
+                assert!(error.contains(part), "{error}");
+            }
         }
+        fs::write(store.current_file(), [0xff]).unwrap();
+        let error = store.current().unwrap_err().to_string();
+        assert!(error.contains("current-context"), "{error}");
         fs::remove_file(store.current_file()).unwrap();
         fs::create_dir(store.current_file()).unwrap();
         let error = store.current().unwrap_err().to_string();
@@ -529,47 +526,55 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_name_is_this_machine_only_if_no_fleet_ever_had_it() {
+    fn no_fleet_is_saved_under_a_name_of_this_machine() {
         let (_dir, store) = store();
-        let resolve = |name: &str| store.resolve(fleet(name));
-        assert_eq!(resolve("home").unwrap(), fleet("home"));
-        assert_eq!(resolve("local").unwrap(), Destination::Local);
-        let system = if system_is_supported() {
-            Destination::System
-        } else {
-            fleet("system")
-        };
-        assert_eq!(resolve("system").unwrap(), system);
-
         for name in ["local", "system"] {
-            store.put(&context(name, Path::new("/k"))).unwrap();
-            assert_eq!(resolve(name).unwrap(), fleet(name));
-            store.delete(&name.parse().unwrap()).unwrap();
-        }
-        let error = resolve("local").unwrap_err().to_string();
-        assert!(error.contains("@local"), "{error}");
-        assert_eq!(
-            store.resolve(Destination::Local).unwrap(),
-            Destination::Local
-        );
-        if system_is_supported() {
-            let error = resolve("system").unwrap_err().to_string();
-            assert!(error.contains("@system"), "{error}");
+            let error = store.put(&context(name, Path::new("/k"))).unwrap_err();
+            assert!(error.to_string().contains("this machine"), "{error}");
         }
         assert_eq!(store.names().unwrap(), []);
+    }
+
+    #[test]
+    fn a_context_with_a_name_of_this_machine_is_refused_with_its_file() {
+        let (_dir, store) = store();
+        fs::create_dir_all(store.contexts()).unwrap();
+        for (name, here) in [
+            ("local", Destination::Local),
+            ("system", Destination::System),
+        ] {
+            store.check(&here).unwrap();
+            let name: Name = name.parse().unwrap();
+            fs::write(store.file(&name), "").unwrap();
+            fs::write(store.current_file(), format!("{name}\n")).unwrap();
+            for error in [
+                store.check(&here).unwrap_err(),
+                store.set_current(&here).unwrap_err(),
+                store.current().unwrap_err(),
+                store.get(&name).unwrap_err(),
+                store.list().unwrap_err(),
+            ] {
+                let error = error.to_string();
+                let file = format!("{name}.toml");
+                for part in [file.as_str(), "this machine", "roost context use NAME"] {
+                    assert!(error.contains(part), "{error}");
+                }
+            }
+            fs::remove_file(store.file(&name)).unwrap();
+            std::os::unix::fs::symlink("missing", store.file(&name)).unwrap();
+            assert!(store.current().is_err());
+            fs::remove_file(store.file(&name)).unwrap();
+            assert_eq!(store.current().unwrap(), Some(here));
+        }
     }
 
     #[test]
     fn a_damaged_context_is_reported_with_its_file() {
         let (_dir, store) = store();
         store.put(&context("a", Path::new("/k"))).unwrap();
-        fs::rename(
-            store.file(&"a".parse().unwrap()),
-            store.file(&"b".parse().unwrap()),
-        )
-        .unwrap();
+        fs::rename(store.file("a"), store.file("b")).unwrap();
         for text in [None, Some("name = 1")] {
-            let file = store.file(&"b".parse().unwrap());
+            let file = store.file("b");
             if let Some(text) = text {
                 fs::write(&file, text).unwrap();
             }

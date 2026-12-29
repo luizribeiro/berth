@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, bail};
 use roost_auth::{PolicyKind, Signer, SoftwareKey};
 use roost_client::{
-    Client, ClientError, Context, ContextStore, KeyKind, KeyRef, load_key, save_key,
+    Client, ClientError, Context, ContextStore, Destination, KeyKind, KeyRef, load_key, save_key,
 };
 use roost_fleet_core::{Assurance, Roster};
 use roost_types::{DeviceId, FleetId, Name, UniqueName};
@@ -69,18 +69,14 @@ pub fn keep(file: &Path, key: &SoftwareKey) -> anyhow::Result<bool> {
 }
 
 /// Saving a context under a name that is in use would lose the way to another key.
-pub fn check_name(contexts: &ContextStore, name: &Name, option: &str) -> anyhow::Result<()> {
-    if contexts.list()?.iter().any(|context| context.name == *name) {
+pub fn check_name(contexts: &[Context], name: &Name, option: &str) -> anyhow::Result<()> {
+    if contexts.iter().any(|context| context.name == *name) {
         return Err(usage(format!(
             "there is a context {name}; choose another {option}"
         )));
     }
-    if ["local", "system"].contains(&name.as_str()) {
-        return Err(usage(format!(
-            "{name} stands for a node on this machine; choose another {option}"
-        )));
-    }
-    Ok(())
+    Destination::check_fleet_name(name.as_str())
+        .map_err(|why| usage(format!("{why}; choose another {option}")))
 }
 
 pub fn check_member(roster: &Roster, key: &SoftwareKey, user: &Name) -> anyhow::Result<()> {
@@ -236,9 +232,7 @@ mod tests {
 
     #[test]
     fn no_new_fleet_is_called_like_a_node_on_this_machine() {
-        let dir = tempfile::tempdir().unwrap();
-        let contexts = ContextStore::new(dir.path());
-        let check = |name: &str| check_name(&contexts, &name.parse().unwrap(), "--name");
+        let check = |name: &str| check_name(&[], &name.parse().unwrap(), "--name");
         for name in ["local", "system"] {
             let error = check(name).unwrap_err().to_string();
             assert!(error.contains("choose another --name"), "{error}");

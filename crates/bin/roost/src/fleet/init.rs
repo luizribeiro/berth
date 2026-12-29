@@ -53,7 +53,7 @@ pub async fn init(app: &App, options: Init) -> anyhow::Result<()> {
     let client = app.client().await?;
     let fleet = client.call(&ops::FLEET_GET, NoPath {}, NoQuery {}, NoBody);
     let fleet = fleet.await?;
-    keys::check_name(&app.contexts, &options.name, "--name")?;
+    keys::check_name(&app.contexts.list()?, &options.name, "--name")?;
 
     let authority_file = options
         .authority_file

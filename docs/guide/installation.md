@@ -42,7 +42,7 @@ With a saved fleet, a system service or `ROOST_CONTEXT` or `ROOST_INSTANCE` set,
 ```sh
 unset ROOST_CONTEXT ROOST_INSTANCE ROOST_RELAY_ONLY
 roost local start
-roost context use @local
+roost context use local
 ```
 
 Before you follow the first VM guide, check `roost image list` and `roost vm list`. If an image named `debian-13` or a VM named `web` exists, choose an unused instance name such as `trial`. Run these commands in the shell you opened for the guide.

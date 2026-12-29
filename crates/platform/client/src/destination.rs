@@ -2,9 +2,8 @@ use std::{fmt, str::FromStr};
 
 use roost_types::{Name, ParseError};
 
-// No name has an `@`, so these never stand for a fleet.
-const LOCAL: &str = "@local";
-const SYSTEM: &str = "@system";
+const LOCAL: &str = "local";
+const SYSTEM: &str = "system";
 
 /// What a context names.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,13 +16,28 @@ pub enum Destination {
     System,
 }
 
+impl Destination {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Fleet(name) => name.as_str(),
+            Self::Local => LOCAL,
+            Self::System => SYSTEM,
+        }
+    }
+
+    pub fn check_fleet_name(name: &str) -> Result<(), String> {
+        if matches!(name, LOCAL | SYSTEM) {
+            return Err(format!(
+                "{name} is this machine, so no fleet can have that name"
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl fmt::Display for Destination {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Fleet(name) => name.fmt(f),
-            Self::Local => f.pad(LOCAL),
-            Self::System => f.pad(SYSTEM),
-        }
+        f.pad(self.as_str())
     }
 }
 
@@ -52,19 +66,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn this_machine_is_not_written_like_a_fleet() {
+    fn a_destination_is_written_as_it_is_read() {
         let fleet = |name: &str| Destination::Fleet(name.parse().unwrap());
         for (text, destination) in [
             ("home", fleet("home")),
-            ("local", fleet("local")),
-            ("system", fleet("system")),
-            ("@local", Destination::Local),
-            ("@system", Destination::System),
+            ("local", Destination::Local),
+            ("system", Destination::System),
         ] {
             assert_eq!(text.parse(), Ok(destination.clone()));
             assert_eq!(destination.to_string(), text);
         }
-        for bad in ["", "@", "@home", "Home"] {
+        for bad in ["", "@", "@home", "@local", "@system", "Home"] {
             assert!(bad.parse::<Destination>().is_err(), "{bad:?}");
         }
     }
