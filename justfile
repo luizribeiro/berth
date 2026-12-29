@@ -131,7 +131,7 @@ features *args:
     {{ build_slot }} cargo build --quiet -p xtask
     exec "{{ justfile_directory() }}/target/debug/xtask" features "$@"
 
-# Regenerate the capability guide, the conformance catalogue, commands.json and the schema of node.toml.
+# Regenerate the capability guide, the conformance catalogue, backends.json, commands.json and the schema of node.toml.
 matrix:
     ROOST_UPDATE_MATRIX=1 {{ build_slot }} cargo test -p roost-conformance --test matrix
     ROOST_UPDATE_MATRIX=1 {{ build_slot }} cargo test -p roost --bin roost catalogue_commands

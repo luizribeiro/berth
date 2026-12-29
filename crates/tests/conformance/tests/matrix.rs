@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env,
     fmt::Write,
     path::Path,
@@ -17,6 +17,7 @@ use roost_lower::{
     Lower, LowerInput, NativePlan,
     props::{self, Devices},
 };
+use roost_privd_proto::HostMode;
 use roost_spec::{FirmwareKind, ResolvedVmSpec};
 use roost_types::Arch;
 use serde_json::{Value, json};
@@ -336,6 +337,23 @@ fn fake(arch: Arch, name: &'static str) -> Column {
     }
 }
 
+/// The backends for guests on each system, which `roost vm restore` and the Nix modules offer.
+fn usable() -> BTreeMap<&'static str, BTreeSet<&'static str>> {
+    let systems = [
+        ("x86_64-linux", "linux", "x86_64"),
+        ("aarch64-linux", "linux", "aarch64"),
+        ("aarch64-darwin", "macos", "aarch64"),
+    ];
+    let usable = systems.map(|(system, os, arch)| {
+        let refused = |b: Backend, mode| b.refused(os, arch, mode).is_some();
+        let mut backends = Backend::ALL.to_vec();
+        backends.retain(|b| *b != Backend::Fake);
+        backends.retain(|b| !refused(*b, HostMode::User) || !refused(*b, HostMode::System));
+        (system, backends.iter().map(|b| b.key()).collect())
+    });
+    usable.into()
+}
+
 #[test]
 fn backend_support_is_current() {
     let mut backends = Backend::ALL.to_vec();
@@ -401,9 +419,11 @@ A blocked backend offers nothing. The table excludes blocked configurations.
     let mut catalogue = json!({ "targets": targets });
     catalogue.sort_all_objects();
     let catalogue = serde_json::to_string_pretty(&catalogue).unwrap() + "\n";
+    let usable = serde_json::to_string_pretty(&usable()).unwrap() + "\n";
     for (file, expected) in [
         ("../../../docs/guide/backend-support.md", page),
         ("catalogue.json", catalogue),
+        ("../../bin/roost/backends.json", usable),
     ] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
         roost_forms::check_generated(path, &expected);

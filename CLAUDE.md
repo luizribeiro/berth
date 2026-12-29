@@ -13,7 +13,7 @@ Run inside the dev shell (`direnv allow` or `nix develop`).
 - Format: `just fmt` (`nix fmt`, runs treefmt: rustfmt, taplo, nixfmt, deadnix, statix)
 - Dependency rules: `just deps`; WebAssembly build of the portable crates: `just wasm`
 - Generated files: `just schema`, and `just bless` for goldens. Never edit
-  `openapi.json`, `commands.json`, `feature-index.json` or
+  `openapi.json`, `commands.json`, `backends.json`, `feature-index.json` or
   `docs/permissions.md` by hand
 - Tests of a behavior: `just features --feature vm.move`
 - Slow tests: `just conformance <backend>`, `just e2e <file>`, `just vm <name>`;

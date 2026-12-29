@@ -1,6 +1,9 @@
-#[cfg(test)]
-use std::collections::BTreeMap;
-use std::{io, io::Write as _, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+    io::Write as _,
+    time::Duration,
+};
 
 use anyhow::bail;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
@@ -101,7 +104,11 @@ struct Changes {
 }
 
 fn restore_backend() -> impl TypedValueParser<Value = BackendId> {
-    PossibleValuesParser::new(["qemu", "vz"]).try_map(|key| key.parse())
+    // `just schema` writes the file.
+    let systems: BTreeMap<&str, BTreeSet<&str>> =
+        serde_json::from_str(include_str!("../../backends.json")).expect("the file is valid");
+    let backends: BTreeSet<_> = systems.into_values().flatten().collect();
+    PossibleValuesParser::new(backends).try_map(|key| key.parse())
 }
 
 pub async fn restore(app: &App, options: Restore) -> anyhow::Result<()> {

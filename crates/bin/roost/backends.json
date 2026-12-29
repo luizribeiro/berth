@@ -1,0 +1,12 @@
+{
+  "aarch64-darwin": [
+    "qemu",
+    "vz"
+  ],
+  "aarch64-linux": [
+    "qemu"
+  ],
+  "x86_64-linux": [
+    "qemu"
+  ]
+}

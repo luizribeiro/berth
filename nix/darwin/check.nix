@@ -34,21 +34,22 @@ let
   };
   darwinModules =
     (import ../darwin.nix { self.packages.aarch64-darwin = packages; }).flake.darwinModules;
-  evaluateModules =
-    extraModules:
+  mac =
+    system:
+    pkgs
+    // {
+      stdenv.hostPlatform = {
+        inherit system;
+        isDarwin = true;
+      };
+    };
+  evaluateOn =
+    pkgs: values:
     (lib.evalModules {
-      specialArgs.pkgs =
-        if linux == null then
-          pkgs
-        else
-          pkgs
-          // {
-            stdenv.hostPlatform = {
-              system = "aarch64-darwin";
-              isDarwin = true;
-            };
-          };
+      specialArgs = { inherit pkgs; };
       modules = [
+        darwinModules.roost
+        { services.roost = values; }
         {
           options = {
             environment.systemPackages = lib.mkOption {
@@ -75,16 +76,11 @@ let
             };
           };
         }
-      ]
-      ++ extraModules;
+      ];
     }).config;
-  evaluate =
-    values:
-    evaluateModules [
-      darwinModules.roost
-      { services.roost = values; }
-    ];
+  evaluate = evaluateOn (if linux == null then pkgs else mac "aarch64-darwin");
   valid = cfg: lib.all (test: test.assertion) cfg.assertions;
+  intel = evaluateOn (mac "x86_64-darwin") settings;
   direct = evaluate settings;
   declared = evaluate (settings // declarations);
   converge = cfg: cfg.launchd.user.agents.roost-converge.serviceConfig;
@@ -122,6 +118,9 @@ assert lib.all valid [
   reversed
 ];
 assert valid declared;
+assert lib.elem "services.roost requires Apple Silicon macOS." (
+  map (test: test.message) (lib.filter (test: !test.assertion) intel.assertions)
+);
 assert valid automatic;
 assert !(automatic.launchd.user.agents.roost.environment ? XDG_RUNTIME_DIR);
 assert !(automatic.launchd.user.agents.roost-converge.environment ? XDG_RUNTIME_DIR);

@@ -9,6 +9,9 @@ let
   cfg = config.services.roost;
   inherit (import ./render.nix { inherit lib pkgs cfg; }) generated kinds;
   darwin = pkgs.stdenv.hostPlatform.isDarwin;
+  systems = lib.importJSON ../../crates/bin/roost/backends.json;
+  # Any of them on another system, so that its assertion is read and not an error about this type.
+  usable = systems.${pkgs.stdenv.hostPlatform.system} or (lib.concatLists (lib.attrValues systems));
   joined = cfg.node.fleet.joinTokenFile != null;
   isEmpty = value: value == null || value == { } || value == [ ];
   misplaced = lib.filter (name: !isEmpty cfg.${name}) generated.fleetWide;
@@ -33,7 +36,7 @@ in
       '';
     };
     backends = mkOption {
-      type = types.listOf (types.enum ([ "qemu" ] ++ lib.optional darwin "vz"));
+      type = types.listOf (types.enum usable);
       default = [ (if darwin then "vz" else "qemu") ];
       description = "Enabled hypervisors in preference order.";
     };

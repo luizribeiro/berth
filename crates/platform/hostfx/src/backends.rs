@@ -49,7 +49,7 @@ impl Backend {
     }
 
     /// Why a daemon in this mode cannot use the backend on such a host.
-    fn refused(self, os: &str, arch: &str, mode: HostMode) -> Option<&'static str> {
+    pub fn refused(self, os: &str, arch: &str, mode: HostMode) -> Option<&'static str> {
         let darwin = os == "macos";
         let apple_session = darwin && arch == "aarch64" && mode == HostMode::User;
         match self {
