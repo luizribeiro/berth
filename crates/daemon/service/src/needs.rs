@@ -211,6 +211,7 @@ fn unpinned(disk: &Name, image: &Name) -> Problem {
 
 #[cfg(test)]
 mod tests {
+    use roost_api::ObjectFamily as _;
     use roost_spec::CompleteSpec;
     use serde_json::{Value, json};
 
@@ -277,6 +278,24 @@ mod tests {
         assert!(demand.nested);
         assert_eq!(demand.images.len(), 1);
         assert_eq!(demand.storage.len(), 2);
+    }
+
+    /// The reference lists the rights of a spec as they are declared.
+    #[test]
+    fn a_spec_needs_its_rights_in_the_order_in_which_they_are_declared() {
+        let needs = needs(json!({
+            "cpu": { "nested": true },
+            "disks": {
+                "a": { "source": { "image": "debian" } },
+                "b": { "source": { "image": format!("sha256:{}", Sha256::of(b"x")) }, "size": 1 },
+                "c": { "source": { "volume": "old" } },
+            },
+            "nics": { "lan": { "reach": "all" } },
+            "placement": { "target": { "node": "attic" } },
+        }))
+        .unwrap();
+        let used: Vec<_> = needs.uses.iter().map(|(used, _)| *used).collect();
+        assert_eq!(used, SpecUse::ALL);
     }
 
     #[test]

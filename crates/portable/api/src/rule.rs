@@ -10,7 +10,7 @@ pub enum Rule {
     OnTarget(Privilege),
     /// On these objects, with every right that each of them takes.
     Objects(&'static [ObjectRights]),
-    /// On whatever a spec names, in the order in which it names it.
+    /// On whatever a spec names, in the order of [`SpecUse`].
     Spec(Named),
     /// Not in the permit, because only the handler or the service finds out what the request comes down
     /// to.
@@ -140,15 +140,15 @@ macro_rules! object_family {
 pub(crate) use object_family;
 
 object_family! {
-    /// What a spec can name, each of which takes a right of its own. The reference lists them in this
-    /// order. The checks follow the spec.
+    /// What a spec can name, each of which takes a right of its own. They are asked for in this order,
+    /// except that digests and volumes follow the order of the disks.
     SpecUse {
-        /// each image that the spec names
-        Any Image: [ImageUse],
         /// all images, when the spec names one by its digest
         Any AnyImage: [ImageUse],
         /// each volume that the spec names
         Any Volume: [VolumeUse],
+        /// each image that the spec names
+        Any Image: [ImageUse],
         /// each storage pool that gets a disk
         Any Pool: [StorageUse],
         /// the network of the project, when the VM has an interface
