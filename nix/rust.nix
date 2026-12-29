@@ -1,7 +1,12 @@
 { inputs, ... }:
 {
   perSystem =
-    { lib, pkgs, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     let
       rustBin = inputs.rust-overlay.lib.mkRustBin { } pkgs;
       rustToolchain = rustBin.fromRustupToolchainFile ../rust-toolchain.toml;
@@ -73,10 +78,14 @@
           cargoClippyExtraArgs = "--all-targets -- --deny warnings";
         });
         nextest = craneLib.cargoNextest (withArtifacts {
-          src = sourceWith [
-            ../docs/guide/backend-support.md
-            ../nix/tests
-          ];
+          src = sourceWith [ ../docs/guide/backend-support.md ];
+          # Those read the NixOS tests. `checks.xtask` runs them, so that a change there does not run
+          # every test again.
+          cargoNextestExtraArgs = "-E 'not (package(xtask) and test(/^features::/))'";
+          postCheck = ''
+            cargo nextest list ''${CARGO_PROFILE:+--cargo-profile $CARGO_PROFILE} \
+              --run-ignored all --message-format json > $out/tests.json
+          '';
         });
         doc = craneLib.cargoDoc (withArtifacts {
           env.RUSTDOCFLAGS = "--deny warnings";
@@ -88,12 +97,18 @@
             cargoDenyChecks = "bans licenses sources";
           }
         );
-        # Dependency rules and generated files.
+        # Dependency rules, generated files and the feature catalogue.
         xtask = craneLib.mkCargoDerivation (withArtifacts {
           pnameSuffix = "-xtask";
+          src = sourceWith [ ../nix/tests ];
           buildPhaseCargoCommand = ''
             cargo xtask deps
             cargo xtask schema --check
+            cargo test --package xtask features::
+          ''
+          # The tests for macOS are in no list, and a list from there lacks those for Linux.
+          + lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+            cargo xtask features --compiled ${config.checks.nextest}/tests.json > /dev/null
           '';
           installPhaseCommand = "touch $out";
           doInstallCargoArtifacts = false;

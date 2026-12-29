@@ -10,6 +10,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, ensure};
+use serde_json::Value;
 
 use super::Case;
 
@@ -17,6 +18,8 @@ use super::Case;
 pub(super) struct Links {
     pub cases: Vec<Case>,
     pub unmapped: Vec<String>,
+    /// All ignored tests, also those that only another test starts.
+    ignored: BTreeSet<String>,
     /// What Cargo compiles.
     files: BTreeSet<PathBuf>,
 }
@@ -54,6 +57,42 @@ impl Links {
         ensure!(nix.is_empty(), "missing Nix tests {:?}", nix.keys());
         links.unmapped.sort();
         Ok(links)
+    }
+
+    /// The runner selects tests by the names that the scan derives. `compiled` has those of a build
+    /// for Linux with the default features, from `cargo nextest list --run-ignored all
+    /// --message-format json`.
+    pub(super) fn compare(&self, compiled: &Value) -> Result<()> {
+        let mut names = BTreeSet::new();
+        let binaries = compiled["rust-suites"].as_object();
+        for binary in binaries.context("not a list of tests")?.values() {
+            for (name, test) in binary["testcases"].as_object().into_iter().flatten() {
+                let suites = ["package-name", "binary-name"].map(|suite| binary[suite].as_str());
+                let is_slow = test["ignored"] == true;
+                let is_known = |suite: &str| self.ignored.contains(&format!("{suite}::{name}"));
+                ensure!(
+                    !is_slow || suites.into_iter().flatten().any(is_known),
+                    "the scan does not see the ignored test {name} of {}",
+                    suites[1].unwrap_or_default()
+                );
+                names.extend(suites.map(|suite| (suite, name, is_slow)));
+            }
+        }
+        for case in self.cases.iter().filter(|case| !case.is_macos) {
+            let is_slow = match case.kind.as_str() {
+                "e2e" | "package" => true,
+                _ => continue,
+            };
+            ensure!(
+                !case.variant.is_empty()
+                    || names.contains(&(Some(&case.suite), &case.name, is_slow)),
+                "{}: {} has no test {}",
+                case.place,
+                case.suite,
+                case.name
+            );
+        }
+        Ok(())
     }
 }
 
@@ -147,6 +186,51 @@ mod tests {
         ] {
             assert!(claims(&Case::default(), bad).is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_test_has_the_name_that_cargo_gives_it() -> Result<()> {
+        let list = r#"{"rust-suites": {
+            "roost-e2e::disk": {
+                "package-name": "roost-e2e",
+                "binary-name": "disk",
+                "testcases": {"moves::back": {"kind": "test", "ignored": true}}
+            },
+            "roost-types": {
+                "package-name": "roost-types",
+                "binary-name": "roost_types",
+                "testcases": {"tests::parses": {"kind": "test", "ignored": false}}
+            }
+        }}"#;
+        let compiled = serde_json::from_str(list)?;
+        let ignored = BTreeSet::from(["disk::moves::back".to_owned()]);
+        let has = |kind: &str, suite: &str, name: &str, variant: &str| {
+            let case = Case {
+                kind: kind.into(),
+                suite: suite.into(),
+                name: name.into(),
+                variant: variant.into(),
+                is_macos: suite == "macos",
+                ..Case::default()
+            };
+            let links = Links {
+                cases: vec![case],
+                ignored: ignored.clone(),
+                ..Links::default()
+            };
+            links.compare(&compiled).is_ok()
+        };
+        assert!(has("e2e", "disk", "moves::back", ""));
+        assert!(!has("e2e", "disk", "back", ""));
+        assert!(!has("e2e", "mesh", "moves::back", ""));
+        assert!(!has("package", "roost-types", "tests::parses", ""));
+        assert!(has("e2e", "disk", "back", "late"));
+        assert!(has("proxy", "roost-types", "back", ""));
+        assert!(has("e2e", "macos", "back", ""));
+        let unseen = Links::default().compare(&compiled).unwrap_err().to_string();
+        let expected = "the scan does not see the ignored test moves::back of disk";
+        assert_eq!(unseen, expected);
         Ok(())
     }
 }

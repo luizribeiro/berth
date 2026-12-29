@@ -33,6 +33,9 @@ pub(super) struct Options {
     /// Show features without a positive behavioral test in this selection.
     #[arg(long, conflicts_with = "run")]
     missing_tests: bool,
+    /// Check the names of the Rust tests against a list from nextest.
+    #[arg(long)]
+    compiled: Option<PathBuf>,
     /// Print the full catalogue as JSON.
     #[arg(long)]
     json: bool,
@@ -60,6 +63,8 @@ struct Case {
     /// The file and line of the claims, for errors.
     #[serde(skip)]
     place: String,
+    #[serde(skip)]
+    is_macos: bool,
 }
 
 impl Case {
@@ -578,6 +583,10 @@ impl Selection<'_> {
 
 pub(super) fn catalogue(root: &Path, opts: Options) -> Result<()> {
     let catalogue = Catalogue::read(root)?;
+    if let Some(path) = &opts.compiled {
+        let compiled = serde_json::from_slice(&fs::read(path)?)?;
+        catalogue.tests.compare(&compiled)?;
+    }
     let mut selection = catalogue.select(&opts)?;
     let failed = if opts.run {
         let (results, failed) = run::execute(

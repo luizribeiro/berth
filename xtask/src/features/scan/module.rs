@@ -133,11 +133,13 @@ impl Module {
             (None, [] | ["linux"]) => "package",
             _ => bail!("cannot tell which systems have a test for {systems:?}"),
         };
+        let is_macos = systems == ["macos"];
         Ok(Case {
             kind: kind.into(),
             suite: module.e2e.unwrap_or(module.package),
             name: format!("{}{name}", module.name),
             variant: Vec::from_iter(module.features).join(","),
+            is_macos,
             ..Case::default()
         })
     }

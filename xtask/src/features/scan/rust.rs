@@ -121,6 +121,10 @@ impl Scan<'_> {
         let Some(span) = ignore.map(Attribute::span) else {
             return Ok(());
         };
+        let name = function.sig.ident.to_string();
+        let suite = module.e2e.as_ref().unwrap_or(&module.package);
+        let test = format!("{suite}::{}{name}", module.name);
+        self.links.ignored.insert(test.clone());
         let taken = marks.extract_if(span.start()..span.end(), |_, _| true);
         let reason = taken.map(|(_, reason)| reason).collect::<String>();
         let place = module.place(span.start());
@@ -133,11 +137,8 @@ impl Scan<'_> {
             );
             return Ok(());
         }
-        let name = function.sig.ident.to_string();
         let Some((_, clauses)) = claimed else {
-            let suite = module.e2e.as_ref().unwrap_or(&module.package);
-            let unmapped = format!("{suite}::{}{name}", module.name);
-            self.links.unmapped.push(unmapped);
+            self.links.unmapped.push(test);
             return Ok(());
         };
         let case = module.case(&name, &function.attrs);
@@ -165,6 +166,7 @@ fn scan(root: &Path, targets: Vec<Module>) -> Result<Links> {
             let found = scan.join().map_err(|_| anyhow!("a scan panicked"))??;
             links.cases.extend(found.cases);
             links.unmapped.extend(found.unmapped);
+            links.ignored.extend(found.ignored);
             links.files.extend(found.files);
         }
         anyhow::Ok(())
