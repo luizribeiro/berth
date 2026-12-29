@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::{
     replies::{self, BACKUP, DIGEST, NODE, OPERATION, VM, event, everything, vm},
-    server::{Answer, Node, declared, ok, problem},
+    server::{Answer, Node, command_in, ok, problem},
 };
 
 /// Every command that calls the API and ends by itself, and the operation that it is for.
@@ -195,7 +195,7 @@ async fn every_command_works_and_its_json_parses() {
             !table.contains('{') || op == "vm.patch" || op == "audit.list",
             "{table}"
         );
-        let command = declared(&args).unwrap();
+        let command = command_in(&args).unwrap();
         let unasked = unasked.entry(&command.path);
         let unasked = unasked.or_insert_with(|| command.operations.clone());
         for seen in &node.seen()[before..] {

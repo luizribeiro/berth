@@ -48,15 +48,15 @@ pub struct CollectionSpec {
     pub put: &'static OpSpec,
     pub delete: &'static OpSpec,
     pub spec_schema: fn() -> Schema,
-    pub(crate) entry: fn(&Manifest, &Name) -> Option<Declared>,
+    pub(crate) entry: fn(&Manifest, &Name) -> Option<PlainEntry>,
     /// Checks what a PUT of each entry would send.
     pub(crate) check: fn(&Manifest, &mut Issues),
-    /// What the body of a PUT asks for, as [`Declared::put`].
+    /// What the body of a PUT asks for, as [`PlainEntry::put`].
     pub(crate) asked: fn(&[u8]) -> Result<Value, serde_json::Error>,
 }
 
 /// What an entry of a manifest says about its object.
-pub(crate) struct Declared {
+pub(crate) struct PlainEntry {
     pub project: Option<Name>,
     pub adopt: bool,
     /// A [`PutRequest`] as JSON, so every kind can be compared in the same way. A key's binding is not
@@ -81,7 +81,7 @@ impl CollectionSpec {
             spec_schema: || schema_for!(C::Spec),
             entry: |manifest, name| {
                 let entry = C::entries(manifest).get(name)?;
-                Some(Declared {
+                Some(PlainEntry {
                     project: entry.project().cloned(),
                     adopt: entry.adopt(),
                     put: plain::<C::Spec>(entry.put()).ok()?,

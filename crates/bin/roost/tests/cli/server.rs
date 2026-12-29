@@ -192,15 +192,15 @@ impl Node {
 
 /// What `commands.json` says about a command.
 #[derive(Deserialize)]
-pub struct Declared {
+pub struct CommandEntry {
     pub path: String,
     #[serde(default)]
     pub operations: BTreeSet<String>,
 }
 
 /// The command in these arguments, wherever it begins.
-pub fn declared(args: &[&str]) -> Option<&'static Declared> {
-    static COMMANDS: LazyLock<Vec<Declared>> = LazyLock::new(|| {
+pub fn command_in(args: &[&str]) -> Option<&'static CommandEntry> {
+    static COMMANDS: LazyLock<Vec<CommandEntry>> = LazyLock::new(|| {
         let mut file: Value = serde_json::from_str(include_str!("../../commands.json")).unwrap();
         serde_json::from_value(file["commands"].take()).unwrap()
     });
@@ -214,7 +214,7 @@ pub fn declared(args: &[&str]) -> Option<&'static Declared> {
 
 /// How the requests of a command do not fit what it is for.
 fn misuse(args: &[&str], asked: &[&OpSpec], is_done: bool) -> Option<String> {
-    let command = declared(args);
+    let command = command_in(args);
     let is_own = |op: &OpSpec| command.is_some_and(|command| command.operations.contains(op.id));
     // They send something, but change nothing.
     let is_harmless = |op: &OpSpec| ["placement.plan", "backup.open"].contains(&op.id);
@@ -252,7 +252,7 @@ fn a_command_does_only_what_it_is_for() {
     assert!(fits("vm create web --dry-run", &[plan], true));
     assert!(!fits("vm create web", &[plan], true));
 
-    let below = declared(&["apply", "diff", "all.json"]).unwrap();
+    let below = command_in(&["apply", "diff", "all.json"]).unwrap();
     assert_eq!(below.path, "apply.diff");
 }
 
