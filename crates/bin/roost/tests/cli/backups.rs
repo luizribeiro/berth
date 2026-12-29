@@ -867,6 +867,7 @@ fn put(store: &Path, kept: &Kept) -> PathBuf {
     directory
 }
 
+/// shows backup.open.directory on any
 #[tokio::test(flavor = "multi_thread")]
 async fn a_directory_says_what_is_in_it_without_a_fleet() {
     let bench = Bench::new(|_, _| Vec::new());

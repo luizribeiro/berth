@@ -96,6 +96,8 @@ pub async fn open(app: &App, options: Open) -> anyhow::Result<()> {
     show(app, None, &opened.manifest, &opened.vm)
 }
 
+/// Reads the backups in a directory on this machine, without asking a node.
+#[doc(alias = "backup.open.directory")]
 fn open_directory(app: &App, options: &Open) -> anyhow::Result<()> {
     if options.on.is_some() {
         return Err(usage("--on is for a backup of the fleet"));

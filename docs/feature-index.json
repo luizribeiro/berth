@@ -67,6 +67,7 @@
     "backup.key.show",
     "backup.list",
     "backup.open",
+    "backup.open.directory",
     "backup.restore",
     "backup.sheet",
     "boot.cloud-init",
