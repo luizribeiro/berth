@@ -361,6 +361,11 @@ mod tests {
 
     const NONE: [&str; 0] = [];
 
+    fn too_many_labels() -> Value {
+        let labels = (0..=MAX_LABELS).map(|n| (format!("l{n}"), json!("")));
+        labels.collect()
+    }
+
     #[test]
     fn a_project_cannot_give_its_vms_what_no_vm_may_have() {
         let project =
@@ -392,6 +397,69 @@ mod tests {
         assert_eq!(
             problems::<CreateVm>(create("fedora")),
             ["spec.cpu.vcpus out_of_range", "pins.fedora invalid"]
+        );
+    }
+
+    #[test]
+    fn a_restore_names_no_rights_no_node_and_no_sources_of_disks() {
+        let restore = |labels: Value, spec: Value| {
+            problems::<RestoreBackup>(json!({
+                "name": "web",
+                "labels": labels,
+                "spec": spec,
+                "identity": {
+                    "smbiosUuid": "00000000-0000-0000-0000-000000000000",
+                    "vmgenid": "00000000-0000-0000-0000-000000000000",
+                    "macs": {},
+                    "diskSerials": {},
+                    "ports": {},
+                },
+                "access": { "door": "age1", "key": "" },
+            }))
+        };
+        let blank = json!({ "source": "blank", "size": 5 });
+        let good = json!({ "disks": { "root": blank } });
+        assert_eq!(restore(json!({}), good), NONE);
+        let bad = json!({
+            "cpu": { "vcpus": 0 },
+            "delegate": {},
+            "placement": { "target": { "node": "attic" } },
+            "disks": {
+                "data": { "source": { "volume": "data" } },
+                "root": { "source": { "image": "debian" }, "size": 5 },
+                "swap": { "source": "blank" },
+            },
+        });
+        assert_eq!(
+            restore(too_many_labels(), bad),
+            [
+                "labels too_many",
+                "spec.cpu.vcpus out_of_range",
+                "spec.disks.swap.size required",
+                "spec.delegate conflict",
+                "spec.placement.target conflict",
+                "spec.disks.data invalid",
+                "spec.disks.root invalid",
+                "spec.disks.swap invalid",
+            ]
+        );
+    }
+
+    #[test]
+    fn only_a_backup_that_stops_the_vm_says_how_long_that_may_take() {
+        let backup = |stop: bool, seconds: u32| {
+            problems::<BackupVm>(json!({ "stop": stop, "gracefulSeconds": seconds }))
+        };
+        assert_eq!(problems::<BackupVm>(json!({})), NONE);
+        assert_eq!(backup(true, MAX_GRACEFUL_SECONDS), NONE);
+        assert_eq!(
+            backup(true, MAX_GRACEFUL_SECONDS + 1),
+            ["gracefulSeconds out_of_range"]
+        );
+        assert_eq!(backup(false, 0), ["gracefulSeconds conflict"]);
+        assert_eq!(
+            backup(false, MAX_GRACEFUL_SECONDS + 1),
+            ["gracefulSeconds out_of_range", "gracefulSeconds conflict"]
         );
     }
 
@@ -631,9 +699,7 @@ mod tests {
             ("volumes", json!({ "size": 8 })),
             ("vms", json!({})),
         ];
-        let labels: Value = (0..=MAX_LABELS)
-            .map(|n| (format!("l{n}"), json!("")))
-            .collect();
+        let labels = too_many_labels();
         let mut manifest = json!({ "version": Manifest::VERSION });
         for (kind, spec) in &kinds {
             manifest[kind] = json!({ "x": { "labels": labels, "spec": spec } });
