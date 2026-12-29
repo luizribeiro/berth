@@ -1,9 +1,18 @@
-use std::{collections::BTreeMap, fs, path::Path, thread};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    num::NonZero,
+    path::Path,
+    sync::{Mutex, OnceLock, PoisonError},
+    thread,
+};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use cargo_metadata::{MetadataCommand, TargetKind};
 use proc_macro2::{LineColumn, TokenStream, TokenTree};
-use syn::{Attribute, Fields, ImplItem, Item, Lit, Type, spanned::Spanned as _};
+use syn::{
+    Attribute, Fields, ImplItem, Item, Lit, Type, ext::IdentExt as _, spanned::Spanned as _,
+};
 
 use super::{
     Anchor, Links, STRAY, claims, files, is_claim, is_key,
@@ -26,11 +35,12 @@ fn marks(tokens: TokenStream, mut word: Option<String>, found: &mut Marks) {
                 marks(group.stream(), word, found);
             }
             TokenTree::Ident(name) if is_attribute => {
+                let at = name.span().start();
+                let name = name.unraw().to_string();
                 if name == "ignore" {
-                    let mark = (name.to_string(), String::new());
-                    found.insert(name.span().start(), mark);
+                    found.insert(at, (name.clone(), String::new()));
                 }
-                word = Some(name.to_string());
+                word = Some(name);
             }
             TokenTree::Literal(literal) => {
                 let at = literal.span().start();
@@ -73,9 +83,35 @@ fn has_string(tokens: TokenStream, line: usize) -> bool {
     })
 }
 
-/// Reads a file relative to `root`.
-fn read_tokens(root: &Path, path: &Path) -> Result<(TokenStream, Marks)> {
+/// Whether a file could have a mark, a stray line or a module. It can say yes for a file that has
+/// none of them, but never no for one that has: the text has every identifier as it is, also a raw
+/// one, and only these escapes can spell a claim that the text does not have.
+fn may_matter(text: &str) -> bool {
+    let has = |parts: &[&str]| parts.iter().any(|part| text.contains(part));
+    let is_part_of_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    has(&["ignore", "alias", "shows ", "refuses "])
+        || (text.contains("doc") && has(&["\\x", "\\u", "\\\n", "\\\r"]))
+        || text
+            .split(|c| !is_part_of_word(c))
+            .any(|word| word == "mod")
+        || !strays(text, "///", &BTreeSet::new()).is_empty()
+}
+
+/// Whether any tokens can declare a module.
+fn has_mod(tokens: TokenStream) -> bool {
+    tokens.into_iter().any(|token| match token {
+        TokenTree::Group(group) => has_mod(group.stream()),
+        TokenTree::Ident(name) => name == "mod",
+        _ => false,
+    })
+}
+
+/// Reads a file relative to `root`. Nothing if its text shows that the scan has no use for it.
+fn read_tokens(root: &Path, path: &Path) -> Result<Option<(TokenStream, Marks)>> {
     let text = fs::read_to_string(root.join(path))?;
+    if !may_matter(&text) {
+        return Ok(None);
+    }
     let tokens: TokenStream = text.parse().map_err(|error| anyhow!("{error}"))?;
     let mut found = Marks::new();
     marks(tokens.clone(), None, &mut found);
@@ -87,7 +123,7 @@ fn read_tokens(root: &Path, path: &Path) -> Result<(TokenStream, Marks)> {
             path.display()
         );
     }
-    Ok((tokens, found))
+    Ok(Some((tokens, found)))
 }
 
 /// The parts of an item that can have a mark, with their names.
@@ -165,7 +201,13 @@ impl Scan<'_> {
     }
 
     fn file(&mut self, mut file: Module) -> Result<()> {
-        let (tokens, mut marks) = read_tokens(self.root, &file.path)?;
+        let read = read_tokens(self.root, &file.path)?;
+        // Without marks, only the modules of a file can lead to more of them.
+        let read = read.filter(|(tokens, marks)| !marks.is_empty() || has_mod(tokens.clone()));
+        let Some((tokens, mut marks)) = read else {
+            self.links.files.insert(file.path);
+            return Ok(());
+        };
         let syn::File { attrs, items, .. } = syn::parse2(tokens)?;
         file.gate(&attrs)?;
         self.module(&file, &items, &mut marks)?;
@@ -266,27 +308,47 @@ impl Scan<'_> {
 /// Reads all that `targets` compile.
 fn scan(root: &Path, targets: Vec<Module>) -> Result<Links> {
     let root = &root.canonicalize()?;
-    let mut links = Links::default();
-    thread::scope(|scope| {
-        let scan = |target| Scan {
-            root,
-            files: vec![target],
-            links: Links::default(),
-        };
-        let start = |target| scope.spawn(move || scan(target).run());
-        for scan in Vec::from_iter(targets.into_iter().map(start)) {
-            let found = scan.join().map_err(|_| anyhow!("a scan panicked"))??;
-            links.cases.extend(found.cases);
-            links.unmapped.extend(found.unmapped);
-            links.ignored.extend(found.ignored);
-            links.keys.extend(found.keys);
-            links.files.extend(found.files);
+    let results = Vec::from_iter(targets.iter().map(|_| OnceLock::new()));
+    let queue = Mutex::new(targets.into_iter().zip(&results));
+    let work = || {
+        loop {
+            // The lock must not be held during a scan, so it ends with this statement.
+            let next = queue.lock().unwrap_or_else(PoisonError::into_inner).next();
+            let Some((target, result)) = next else {
+                break;
+            };
+            let scan = Scan {
+                root,
+                files: vec![target],
+                links: Links::default(),
+            };
+            // Each target comes out of the queue once, so its result is not set yet.
+            let _ = result.set(scan.run());
         }
-        anyhow::Ok(())
-    })?;
+    };
+    let workers = thread::available_parallelism().map_or(1, NonZero::get);
+    thread::scope(|scope| {
+        let start = |_| scope.spawn(work);
+        for worker in Vec::from_iter((0..workers.min(results.len())).map(start)) {
+            // A panic leaves its target without a result.
+            drop(worker.join());
+        }
+    });
+    // The queue borrows the results.
+    drop(queue);
+    let mut links = Links::default();
+    for result in results {
+        let found = result.into_inner().context("a scan panicked")??;
+        links.cases.extend(found.cases);
+        links.unmapped.extend(found.unmapped);
+        links.ignored.extend(found.ignored);
+        links.keys.extend(found.keys);
+        links.files.extend(found.files);
+    }
     for path in files(root, "crates", "rs")? {
         ensure!(
-            links.files.contains(&path) || read_tokens(root, &path)?.1.is_empty(),
+            links.files.contains(&path)
+                || read_tokens(root, &path)?.is_none_or(|(_, marks)| marks.is_empty()),
             "{} has links, but no crate compiles it",
             path.display()
         );
@@ -592,6 +654,113 @@ mod tests {
         ] {
             assert_eq!(error(comment), "");
         }
+    }
+
+    #[test]
+    fn a_mark_is_found_however_it_is_spelled() -> Result<()> {
+        for claim in [
+            r#"#[doc = "\x73hows vm.start on any"]"#,
+            r#"#[doc = "\u{73}hows vm.start on any"]"#,
+            "#[doc = \"sh\\\n    ows vm.start on any\"]",
+            r#"#[doc = "shows\x20vm.start on any"]"#,
+            r##"#[doc = r#"shows vm.start on any"#]"##,
+            "/** shows vm.start on any */",
+            "#[doc = \"sh\\\r\n    ows vm.start on any\"]\r",
+        ] {
+            let test = format!("{claim}\n#[test]\nfn starts() {{}}");
+            let found = links(&[("src/lib.rs", &test)])?;
+            assert_eq!(found.cases.len(), 1, "{claim}");
+        }
+        for hidden in [
+            r#"cases! { #[doc = "\x73hows vm.start on any"] }"#,
+            "cases! { /** shows vm.start on any */ }",
+            "cases! { /*! refuses vm.start on any */ }",
+            "macro_rules! cases { () => { #[ignore] fn a() {} } }",
+            r#"cases! { #[doc(alias = r"vm.start")] }"#,
+            r#"cases! { #[doc(r#alias = "vm.start")] }"#,
+            "#[r#doc = \"shows vm.start on any\"]\n#[test]\nfn a() {}",
+            "#[r#ignore = \"slow; shows vm.start on any\"]\n#[test]\nfn a() {}",
+        ] {
+            let found = error(&[("src/lib.rs", hidden)]);
+            assert!(found.contains("cannot tell what this"), "{hidden}: {found}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_order_of_the_targets_does_not_depend_on_the_workers() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let sources = root.path().join("crates/worker/src");
+        fs::create_dir_all(&sources)?;
+        let count = 2 * thread::available_parallelism()?.get() + 1;
+        // Another worker is done with the last targets long before this one with the first.
+        let filler = |index| "fn filler() {}\n".repeat(if index == 0 { 5000 } else { 0 });
+        let write = |index: usize, text: &str| {
+            let text = format!("{}{text}", filler(index));
+            fs::write(sources.join(format!("t{index}.rs")), text)
+        };
+        for index in 0..count {
+            let test = format!("/// shows vm.start on any\n#[test]\nfn t{index}() {{}}");
+            write(index, &test)?;
+        }
+        let read = || {
+            let files = (0..count).map(|index| sources.join(format!("t{index}.rs")));
+            let targets = files.map(|file| Module::default().file(file, true));
+            scan(root.path(), targets.collect())
+        };
+        let names = read()?.cases.into_iter().map(|case| case.name);
+        let expected = (0..count).map(|index| format!("t{index}"));
+        assert_eq!(Vec::from_iter(names), Vec::from_iter(expected));
+
+        for index in [0, count - 1] {
+            write(index, "/// shows vm.start on any\nfn helper() {}")?;
+        }
+        let first = read().map_or_else(|error| format!("{error:#}"), |_| String::new());
+        assert!(
+            first.contains("cannot scan crates/worker/src/t0.rs"),
+            "{first}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn no_file_of_the_workspace_is_skipped_with_a_mark() -> Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut skipped = 0;
+        for path in files(&root, "crates", "rs")? {
+            let text = fs::read_to_string(root.join(&path))?;
+            if may_matter(&text) {
+                continue;
+            }
+            skipped += 1;
+            let tokens: TokenStream = text.parse().map_err(|error| anyhow!("{error}"))?;
+            let mut found = Marks::new();
+            marks(tokens.clone(), None, &mut found);
+            assert!(found.is_empty() && !has_mod(tokens), "{}", path.display());
+        }
+        assert!(skipped > 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_without_marks_or_modules_needs_no_parse() -> Result<()> {
+        for text in ["fn a() {}", "const MODEL: &str = \"\\x41\";", "fn {"] {
+            assert!(!may_matter(text), "{text}");
+        }
+        // Neither of the last two is valid Rust, so a parse of them would fail.
+        for leaf in ["fn a() {}", "fn {", "// ignore\nfn"] {
+            let found = links(&[("src/lib.rs", "mod leaf;"), ("src/leaf.rs", leaf)])?;
+            assert_eq!(found.files.len(), 2, "{leaf}");
+        }
+        let stray = error(&[
+            ("src/lib.rs", "mod leaf;"),
+            ("src/leaf.rs", "// Shows vm.start on any"),
+        ]);
+        assert!(
+            stray.contains("leaf.rs:1: this reads like a link"),
+            "{stray}"
+        );
+        Ok(())
     }
 
     #[test]
