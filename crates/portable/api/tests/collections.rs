@@ -5,45 +5,38 @@
 use std::collections::BTreeSet;
 
 use roost_api::{COLLECTIONS, Declaration, Kind, Manifest, Validate, collection};
-use roost_auth::{Signer as _, SoftwareKey};
-use roost_types::{Name, Sha256};
+use roost_types::Name;
 use serde_json::{Value, json};
 
 fn name(text: &str) -> Name {
     text.parse().unwrap()
 }
 
-/// The spec of an object, for the property in a manifest that has it.
+/// An entry under a property of a manifest, from the examples that the tests of the converger and of
+/// roostd use as well.
+fn entry(property: &str) -> Value {
+    let everything: Value = serde_json::from_str(include_str!("everything.json")).unwrap();
+    let entries = everything[property].as_object();
+    let entries = entries.unwrap_or_else(|| panic!("everything.json has no {property}"));
+    entries.values().next().unwrap().clone()
+}
+
+/// What a PUT of that entry sends as its spec.
 fn spec(property: &str) -> Value {
-    let key = SoftwareKey::from_secret(&[7; 32]).unwrap().public();
+    let entry = entry(property);
     match property {
-        "projects" | "users" | "groups" | "nodes" => json!({}),
-        "roles" => json!({ "privileges": ["vm.read"] }),
-        "acl" => json!({ "path": "/", "subject": { "group": "ops" }, "role": "viewer" }),
-        "tokens" => json!({ "owner": "ana", "publicKey": key }),
-        "devices" => json!({ "user": "ana", "publicKey": key }),
-        "relays" => json!({ "url": "https://relay.example.org" }),
-        "backupKeys" => json!({ "recipient": "age1pq1kvzza2" }),
-        "grants" => json!({ "project": "lab", "bind": ["web"] }),
-        "storagePools" => json!({ "path": "/srv/fast" }),
         "images" => json!({
-            "url": "https://example.org/a", "sha256": Sha256::of(b"a"), "format": "qcow2",
+            "url": entry["source"]["url"], "sha256": entry["sha256"], "format": entry["format"],
         }),
-        "volumes" => json!({ "size": 8 }),
-        other => panic!("no spec for {other}"),
+        _ => entry["spec"].clone(),
     }
 }
 
 /// A manifest with one object of the kind, which has `extra` besides its spec.
 fn manifest(property: &str, extra: Value) -> Manifest {
-    let mut entry = extra;
-    match property {
-        "images" => {
-            entry["source"] = json!({ "url": "https://example.org/a" });
-            entry["sha256"] = json!(Sha256::of(b"a"));
-            entry["format"] = json!("qcow2");
-        }
-        _ => entry["spec"] = spec(property),
+    let mut entry = entry(property);
+    if let (Value::Object(entry), Value::Object(extra)) = (&mut entry, extra) {
+        entry.extend(extra);
     }
     serde_json::from_value(json!({ "version": 1, property: { "x": entry } })).unwrap()
 }
@@ -52,7 +45,7 @@ fn manifest(property: &str, extra: Value) -> Manifest {
 fn a_manifest_knows_its_objects_by_the_kind_of_their_collection() {
     for found in COLLECTIONS.iter() {
         let property = found.property;
-        let project = (found.kind == Kind::Volume).then(|| name("default"));
+        let project = found.in_project.then(|| name("default"));
         let project = project.as_ref();
         let entry = manifest(property, json!({}));
         for other in COLLECTIONS.iter() {
@@ -109,7 +102,7 @@ fn a_kind_has_no_data_only_if_somebody_said_so() {
 fn a_put_is_compared_with_the_entry_of_its_kind() {
     for found in COLLECTIONS.iter() {
         let property = found.property;
-        let project = (found.kind == Kind::Volume).then(|| name("default"));
+        let project = found.in_project.then(|| name("default"));
         let entry = manifest(property, json!({ "labels": { "team": "ops" } }));
         let declares = |which: &str, body: Value| {
             let body = serde_json::to_vec(&body).unwrap();

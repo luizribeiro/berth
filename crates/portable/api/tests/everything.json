@@ -1,0 +1,36 @@
+{
+  "fleetSettings": { "limits": { "vm": { "vcpus": 8 } } },
+  "projects": { "lab": { "spec": {} } },
+  "users": { "ana": { "spec": {} } },
+  "groups": { "ops": { "spec": { "members": ["ana"] } } },
+  "roles": { "starter": { "spec": { "privileges": ["vm.read", "vm.power"] } } },
+  "acl": {
+    "ops": { "spec": { "path": "/", "subject": { "group": "ops" }, "role": "starter" } },
+    "bot": { "spec": { "path": "/", "subject": { "token": "bot" }, "role": "starter" } }
+  },
+  "tokens": {
+    "bot": { "spec": { "owner": "ana", "publicKey": "Ax4YUy_UdUwC8wQdnHXOszuD_9gax85P6ILMscmLxYlu" } }
+  },
+  "devices": {
+    "laptop": { "spec": { "user": "ana", "publicKey": "AzrasV1mJWvxXNcWA1s_BBRE5RL-0d1k1Lp1WX0g42bx" } }
+  },
+  "relays": { "porch": { "spec": { "url": "https://relay.example.org" } } },
+  "backupKeys": { "owner": { "spec": { "recipient": "age1pq1kvzza2", "project": "lab" } } },
+  "nodes": { "attic": { "spec": { "pools": ["quiet"] } } },
+  "nodeSettings": { "guestApi": false },
+  "storagePools": { "fast": { "spec": { "path": "/srv/fast" } } },
+  "images": {
+    "debian": {
+      "source": { "url": "https://example.org/debian.qcow2" },
+      "sha256": "81d93757457f988523814ae0009837ae893f38d3fe123f2c37896f118b4c7804",
+      "format": "qcow2"
+    }
+  },
+  "volumes": {
+    "data": { "spec": { "size": 8, "storage": "fast" }, "onRemove": "deleteData" }
+  },
+  "vms": {
+    "web": { "spec": { "disks": { "root": { "source": { "image": "debian" } } } } }
+  },
+  "grants": { "runner": { "spec": { "project": "lab", "bind": ["web"] } } }
+}

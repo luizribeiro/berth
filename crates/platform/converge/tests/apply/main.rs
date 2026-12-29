@@ -25,38 +25,10 @@ fn key(n: u8) -> SoftwareKey {
     SoftwareKey::from_secret(&[n; 32]).unwrap()
 }
 
-/// One of everything that refers to something else.
+/// One of everything, each with something that refers to it or that it refers to.
 fn everything() -> Value {
-    json!({
-        "fleetSettings": { "limits": { "vm": { "vcpus": 8 } } },
-        "projects": { "lab": { "spec": {} } },
-        "users": { "ana": { "spec": {} } },
-        "groups": { "ops": { "spec": { "members": ["ana"] } } },
-        "roles": { "starter": { "spec": { "privileges": ["vm.read", "vm.power"] } } },
-        "acl": {
-            "ops": { "spec": { "path": "/", "subject": { "group": "ops" }, "role": "starter" } },
-            "bot": { "spec": { "path": "/", "subject": { "token": "bot" }, "role": "starter" } },
-        },
-        "tokens": { "bot": { "spec": { "owner": "ana", "publicKey": key(7).public() } } },
-        "devices": { "laptop": { "spec": { "user": "ana", "publicKey": key(8).public() } } },
-        "relays": { "porch": { "spec": { "url": "https://relay.example.org" } } },
-        "backupKeys": { "owner": { "spec": { "recipient": "age1pq1kvzza2", "project": "lab" } } },
-        "nodes": { "attic": { "spec": { "pools": ["quiet"] } } },
-        "nodeSettings": { "guestApi": false },
-        "storagePools": { "fast": { "spec": { "path": "/srv/fast" } } },
-        "images": {
-            "debian": {
-                "source": { "url": URL }, "sha256": Sha256::of(b"debian"), "format": "qcow2",
-            },
-        },
-        "volumes": {
-            "data": { "spec": { "size": 8, "storage": "fast" }, "onRemove": "deleteData" },
-        },
-        "vms": {
-            "web": { "spec": { "disks": { "root": { "source": { "image": "debian" } } } } },
-        },
-        "grants": { "runner": { "spec": { "project": "lab", "bind": ["web"] } } },
-    })
+    let everything = include_str!("../../../../portable/api/tests/everything.json");
+    serde_json::from_str(everything).unwrap()
 }
 
 struct Bench {
@@ -172,7 +144,7 @@ async fn every_collection_is_applied_and_pruned() {
     for found in COLLECTIONS.iter() {
         let (kind, property) = (found.kind, found.property);
         let entries = manifest[property].as_object();
-        let entries = entries.unwrap_or_else(|| panic!("{kind}: add one to `everything`"));
+        let entries = entries.unwrap_or_else(|| panic!("{kind}: add one to everything.json"));
         let end = match kind {
             // They joined or logged in, so they outlive their entry and only lose their manager.
             Kind::Device | Kind::Node => "PUT",
