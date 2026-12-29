@@ -1,16 +1,15 @@
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
+    sync::Arc,
 };
 
 use roost_caps::{BackendId, Needs, Offer};
 use roost_spec::{
-    CompleteSpec, DiskSource, FieldError, ImageRef, Level, PlacementSpec, PlacementTarget,
-    Strategy, VmSize, over_limit,
+    CompleteSpec, Completed, DiskSource, FieldError, ImageRef, Level, PlacementSpec,
+    PlacementTarget, Strategy, VmSize, over_limit,
 };
-use roost_types::{
-    Arch, GiB, ImageFormat, MiB, Millis, Name, NodeId, Origins, SettingOrigin, Sha256, VmLimits,
-};
+use roost_types::{Arch, GiB, ImageFormat, MiB, Millis, Name, NodeId, SettingOrigin, Sha256};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -59,6 +58,7 @@ impl ImageFacts {
 pub struct Requirements {
     /// Of the backend and the host that run it.
     pub needs: Needs,
+    pub(crate) image_boot: Option<Arc<Completed>>,
     pub capacity: Capacity,
     pub images: BTreeSet<ImageRef>,
     /// Disk needed in each storage pool.
@@ -72,15 +72,38 @@ impl Requirements {
     /// Each node cuts a default to its own limits, so only what somebody chose can be too much, or
     /// what these levels of the fleet demand.
     #[must_use]
-    pub fn with_defaults(self, origins: &Origins, levels: &[Level<'_>]) -> Self {
-        let size = self.size.chosen(origins, levels);
-        Self { size, ..self }
+    pub fn with_defaults(mut self, completed: &Completed, levels: &[Level<'_>]) -> Self {
+        self.size = self.size.chosen(&completed.origins, levels);
+        if !self.images.is_empty() && !completed.spec.portable_arm64() {
+            self.image_boot = Some(Arc::new(completed.clone()));
+        }
+        self
+    }
+
+    /// A fallback that drops the network or automatic restarts should not end the quote window.
+    #[must_use]
+    pub fn without_fallback(&self) -> Self {
+        Self {
+            image_boot: None,
+            ..self.clone()
+        }
+    }
+
+    pub fn may_run_on(&self, placement: &PlacementSpec, record: &NodeRecord) -> bool {
+        wrong_arch(&self.needs, record).is_none() && unsuitable(placement, record).is_empty()
     }
 
     /// What the VM takes on a node with these limits. Only a default gets smaller there, because more
     /// than that is refused.
-    fn within(&self, limits: &VmLimits) -> Self {
+    fn within(&self, facts: &AdvertFacts) -> Self {
+        let limits = &facts.limits.vm;
         let mut own = self.clone();
+        if let Some(boot) = &self.image_boot
+            && let Some(fitted) = boot.for_image_host(facts.offers.iter(), None)
+        {
+            own.needs = fitted.spec.needs_on(facts.offers.iter());
+            own.needs.arch = self.needs.arch;
+        }
         let Capacity { vcpus, memory, .. } = &mut own.capacity;
         *vcpus = (limits.vcpus).map_or(*vcpus, |most| (*vcpus).min(most.into()));
         *memory = (limits.memory_mib).map_or(*memory, |most| (*memory).min(most));
@@ -115,6 +138,7 @@ pub fn requirements(spec: &CompleteSpec, images: &BTreeMap<ImageRef, ImageFacts>
     let named = storage.values().copied().fold(GiB(0), GiB::saturating_add);
     Requirements {
         needs,
+        image_boot: None,
         size: VmSize::of(spec, Some(named)),
         capacity: Capacity {
             vcpus: spec.vcpus().into(),
@@ -252,6 +276,8 @@ pub fn decide(
     roster: &Roster,
 ) -> Decision {
     let mut decision = Decision::default();
+    let mut adjusted = BTreeSet::new();
+    let original = &requirements.needs;
     for candidate in candidates {
         let Some(record) = roster.node(&candidate.node) else {
             continue;
@@ -264,7 +290,7 @@ pub fn decide(
         match &candidate.facts {
             Ok(facts) => {
                 reasons.extend(facts.host_problem(record.arch));
-                let requirements = &requirements.within(&facts.limits.vm);
+                let requirements = &requirements.within(facts);
                 reasons.extend(shortages(requirements, facts));
                 let limits = Level::new(SettingOrigin::Node, None, Some(&facts.limits));
                 let over = over_limit(&requirements.size, &[limits]);
@@ -287,6 +313,9 @@ pub fn decide(
                         }
                         unsupported.extend(over);
                         if reasons.is_empty() && unsupported.is_empty() {
+                            if requirements.needs != *original {
+                                adjusted.insert(record.id);
+                            }
                             let scored =
                                 score(requirements, placement, candidate, facts, offer, record);
                             decision.chosen.push(scored);
@@ -310,7 +339,12 @@ pub fn decide(
     decision.chosen.sort_by_key(|scored| {
         let preferred = requirements.needs.prefer_backend.as_ref();
         let fallback = preferred.is_some() && preferred != scored.backend.as_ref();
-        (fallback, Reverse(scored.total), scored.node)
+        (
+            fallback,
+            adjusted.contains(&scored.node),
+            Reverse(scored.total),
+            scored.node,
+        )
     });
     decision.rejected.sort_by_key(|rejected| rejected.node);
     decision
@@ -581,6 +615,68 @@ mod tests {
     }
 
     #[test]
+    fn only_implicit_image_boot_choices_can_adapt_to_a_node() {
+        let lab = lab();
+        let mut raw = candidate(ATTIC);
+        let offer = &mut raw.facts.as_mut().unwrap().offers[0];
+        for cap in [Cap::DiskOverlay, Cap::ReachLan, Cap::GuestShutdownEvent] {
+            offer.caps.remove(&cap);
+        }
+        let only = [raw];
+        let fits = |mut asked: serde_json::Value| {
+            asked["disks"]["root"] = json!({"source":{"image":"debian"}});
+            let spec = serde_json::from_value(asked).unwrap();
+            let completed = resolve(&spec, Asker::Person, &[]).unwrap();
+            let required =
+                requirements(&completed.spec, &BTreeMap::new()).with_defaults(&completed, &[]);
+            !decide(&required, &completed.spec.placement, &only, lab.roster())
+                .chosen
+                .is_empty()
+        };
+        assert!(fits(json!({})));
+        assert!(fits(json!({"disks":{"data":{"source":{"volume":"data"}}}})));
+        assert!(fits(json!({"nics":{}, "runStrategy":"manual"})));
+        assert!(!fits(json!({"nics":{"lan":{}}})));
+        assert!(!fits(json!({"runStrategy":"rerunOnFailure"})));
+        assert!(!fits(
+            json!({"placement":{"require":{"capabilities":["disk.overlay"]}}})
+        ));
+    }
+
+    #[test]
+    fn a_nearby_offline_node_waits_for_a_node_that_can_honor_the_defaults() {
+        let lab = lab();
+        let spec = serde_json::from_value(json!({
+            "disks":{"root":{"source":{"image":"debian"}}}
+        }))
+        .unwrap();
+        let vm = resolve(&spec, Asker::Person, &[]).unwrap();
+        let required = requirements(&vm.spec, &BTreeMap::new()).with_defaults(&vm, &[]);
+        let mut local = candidate(ATTIC);
+        local.rtt = Some(Millis(0));
+        let offers = &mut local.facts.as_mut().unwrap().offers;
+        let mut incompatible = offers[0].clone();
+        incompatible.caps.remove(&Cap::DiskSerial);
+        for cap in [Cap::DiskOverlay, Cap::StableMac, Cap::GuestShutdownEvent] {
+            offers[0].caps.remove(&cap);
+        }
+        offers.push(incompatible);
+        let judge = |req: &Requirements, nodes: &[Candidate]| {
+            decide(req, &vm.spec.placement, nodes, lab.roster())
+        };
+        assert!(
+            judge(&required.without_fallback(), std::slice::from_ref(&local))
+                .chosen
+                .is_empty()
+        );
+        let mut remote = candidate(CELLAR);
+        remote.rtt = Some(Millis(500));
+        let choice = judge(&required, &[local, remote]);
+        assert_eq!(chosen(&choice), ["attic", "cellar"]);
+        assert_eq!(choice.chosen[0].node, node(CELLAR));
+    }
+
+    #[test]
     fn the_spec_and_the_roster_decide_which_nodes_are_asked() {
         let lab = lab();
         let table = [
@@ -760,7 +856,7 @@ mod tests {
             facts.limits = serde_json::from_value(limits).unwrap();
             facts.free.memory = MiB(free);
             let candidates = [strict, candidate(CELLAR)];
-            let needs = needs.with_defaults(&completed.origins, &[]);
+            let needs = needs.with_defaults(&completed, &[]);
             decide(&needs, &placement(json!({})), &candidates, lab.roster())
         };
         let decide = |asked, limits| decide_with(asked, limits, 8192);
@@ -821,7 +917,7 @@ mod tests {
             let levels = [Level::new(SettingOrigin::Fleet, None, Some(&of_fleet))];
             let completed = resolve(&VmSpec::default(), Asker::Person, &levels).unwrap();
             let needs = requirements(&completed.spec, &BTreeMap::new());
-            let needs = needs.with_defaults(&completed.origins, &levels);
+            let needs = needs.with_defaults(&completed, &levels);
             let mut strict = candidate(ATTIC);
             strict.facts.as_mut().unwrap().limits = only("off");
             let candidates = [strict, candidate(CELLAR)];

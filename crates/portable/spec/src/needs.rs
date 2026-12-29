@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use roost_caps::{Cap, Needs, Rejection};
+use roost_caps::{Cap, Needs, Offer, Rejection};
 use roost_types::{Arch, DeviceSlot, MiB, Name, Reach};
 
 use crate::{
@@ -15,6 +15,49 @@ use crate::{
 /// decided what it needs of a backend.
 impl CompleteSpec {
     pub fn needs(&self) -> Needs {
+        self.needs_for_images(self.portable_arm64())
+    }
+
+    pub fn materialize_images<'a>(&self, offers: impl Iterator<Item = &'a Offer> + Clone) -> bool {
+        if self.portable_arm64() {
+            return true;
+        }
+        if !self
+            .disks
+            .values()
+            .any(|disk| matches!(disk.source, DiskSource::Image(_)))
+        {
+            return false;
+        }
+        let required = self.placement.require.backend.as_ref();
+        let mut matching = offers.filter(|offer| required.is_none_or(|id| id == &offer.backend));
+        if !matching.clone().any(|offer| {
+            offer.has(Cap::DiskOverlay).is_err() && offer.has(Cap::DiskMaterialize).is_ok()
+        }) {
+            return false;
+        }
+        let needs = self.needs();
+        !matching.any(|offer| offer.refuse(&needs).0.is_empty())
+    }
+
+    pub fn needs_on<'a>(&self, offers: impl Iterator<Item = &'a Offer> + Clone) -> Needs {
+        self.needs_for_images(self.materialize_images(offers))
+    }
+
+    fn needs_for_images(&self, materialize: bool) -> Needs {
+        self.disk_needs(Some(if materialize {
+            Cap::DiskMaterialize
+        } else {
+            Cap::DiskOverlay
+        }))
+    }
+
+    // Only the node knows which volumes are overlays and which have already been copied.
+    pub fn needs_with_volumes(&self) -> Needs {
+        self.disk_needs(None)
+    }
+
+    fn disk_needs(&self, image: Option<Cap>) -> Needs {
         let VmSpec {
             arch,
             // What has a default is asked for below, where it has a value.
@@ -96,16 +139,11 @@ impl CompleteSpec {
                 read_only: _,
                 boot_order,
             } = disk;
-            let is_overlay = match source {
-                DiskSource::Image(_) if self.portable_arm64() => {
-                    needs.ask(Cap::DiskMaterialize, format!("disks.{name}.source"));
-                    false
-                }
-                DiskSource::Image(_) => true,
-                // The node that has the volume knows what is under it, and asks for the resolved disk.
-                DiskSource::Volume(_) | DiskSource::Blank => false,
+            let backing = match source {
+                DiskSource::Image(_) => image,
+                DiskSource::Volume(_) | DiskSource::Blank => None,
             };
-            add_disk(&mut needs, name.as_str(), boot_order.is_some(), is_overlay);
+            add_disk(&mut needs, name.as_str(), boot_order.is_some(), backing);
         }
         if *kind == FirmwareKind::Uefi {
             if starts_from_image(disks) {
@@ -211,7 +249,7 @@ impl ResolvedVmSpec {
                 &mut needs,
                 name_of(slot),
                 boot_order.is_some(),
-                base.is_some(),
+                base.is_some().then_some(Cap::DiskOverlay),
             );
         }
         for nic in nics {
@@ -298,11 +336,11 @@ fn starts_from_image(disks: &BTreeMap<Name, DiskSpec>) -> bool {
     from_image
 }
 
-fn add_disk(needs: &mut Needs, name: &str, ordered: bool, is_overlay: bool) {
+fn add_disk(needs: &mut Needs, name: &str, ordered: bool, backing: Option<Cap>) {
     needs.disks = needs.disks.saturating_add(1);
     needs.ask(Cap::DiskSerial, format!("disks.{name}"));
-    if is_overlay {
-        needs.ask(Cap::DiskOverlay, format!("disks.{name}.source"));
+    if let Some(cap) = backing {
+        needs.ask(cap, format!("disks.{name}.source"));
     }
     if ordered {
         needs.ask(Cap::BootOrder, format!("disks.{name}.bootOrder"));

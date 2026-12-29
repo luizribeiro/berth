@@ -77,6 +77,13 @@ pub fn sign<T: roost_auth::SignedPayload>(node: &Node, payload: &T) -> Result<Si
     Signed::sign(payload, &*node.deps.node.signer).map_err(|error| internal(error.to_string()))
 }
 
+fn initial_power(strategy: RunStrategy) -> DesiredPower {
+    match strategy {
+        RunStrategy::Always | RunStrategy::RerunOnFailure => DesiredPower::Running,
+        RunStrategy::Manual | RunStrategy::Halted => DesiredPower::Stopped,
+    }
+}
+
 fn refuse(class: RefusalClass, reason: impl Into<String>, field: Option<&str>) -> Refusal {
     Refusal {
         class,
@@ -434,6 +441,10 @@ impl Node {
         // Once, so that the VM is the one that was compared with the lease.
         let levels = here.levels(&project.name);
         let completed = settings::complete_to_run(&create.spec, asker, &levels)?;
+        let initial = initial_power(completed.spec.run_strategy());
+        let completed = completed
+            .for_image_host(self.platform.offers(), None)
+            .unwrap_or(completed);
         if let Some(lease) = &lease {
             self.check_demand(lease, &create, &completed.spec).await?;
         }
@@ -477,6 +488,8 @@ impl Node {
             Err(error) => return Ok(ReserveReply::Refuse(Refusal::from(error))),
         };
         if let Some(mut row) = row {
+            // A host may need manual restarts even when the create asks for an initial boot.
+            row.desired_power = initial;
             row.labels = create.labels;
             row.manager = request.manager;
             row.evidence = Some(request.evidence);
@@ -590,10 +603,7 @@ impl Node {
             manager: None,
             launches: definition.launch.0,
             running: None,
-            desired_power: match definition.spec.run_strategy() {
-                RunStrategy::Always | RunStrategy::RerunOnFailure => DesiredPower::Running,
-                RunStrategy::Manual | RunStrategy::Halted => DesiredPower::Stopped,
-            },
+            desired_power: initial_power(definition.spec.run_strategy()),
             created_at,
             signed: sign(self, &record)?,
             chain,

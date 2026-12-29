@@ -267,6 +267,10 @@ impl Node {
             let (here, before) = (settings::Here::now(&self.deps)?, old.definition.completed());
             let levels = here.levels_of(&old.project);
             let completed = settings::changed(&before, change, Some(&old.chain), &levels)?;
+            let offers = self.platform.offers_for(old.definition.abi.as_ref());
+            let completed = completed
+                .for_image_host(offers, Some(&before))
+                .unwrap_or(completed);
             if !completed.spec.same_credentials(old.spec()) {
                 permit.require_also(Privilege::VmCredentials)?;
             }

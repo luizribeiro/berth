@@ -111,6 +111,57 @@ async fn a_portable_image_is_only_needed_when_its_disk_is_created() {
 }
 
 #[tokio::test]
+#[cfg(target_os = "linux")]
+async fn an_image_boots_once_on_a_host_without_overlays_or_shutdown_events() {
+    use roost_caps::Cap;
+    let world = World::arm64();
+    world
+        .host
+        .lack([Cap::DiskOverlay, Cap::ReachLan, Cap::GuestShutdownEvent]);
+    let node = world.boot().await;
+    let digest = world.storage.add_raw_image("arm");
+    let mut spec = json!({
+        "disks": {"root":{"source":{"image":format!("sha256:{digest}")}, "size":10}},
+        "cloudInit": {"user":"me", "sshAuthorizedKeys":["ssh-ed25519 AAAA me"]}
+    });
+    let web = node.create("web", spec.clone()).await;
+    assert_eq!(web.status.phase, VmPhase::Running);
+    assert!(web.spec.placement.profile.is_none());
+    assert_eq!(web.spec.run_strategy, Some(roost_spec::RunStrategy::Manual));
+    assert!(web.spec.nics.as_ref().unwrap().is_empty());
+    let vm = id(&web);
+    let first = node.definition(vm).await;
+    assert!(first["disks"]["root"]["base"].is_null());
+    assert_eq!(first["disks"]["root"]["size"], 10);
+    assert_eq!(volume_ops(&world), ["nvram", "materialize", "seed"]);
+    node.power(vm, PowerVerb::Stop).await;
+    spec["runStrategy"] = json!("manual");
+    let manual = node.create("manual", spec).await;
+    assert_eq!(manual.status.phase, VmPhase::Stopped);
+    world.storage.forget_images();
+    node.patch(
+        vm,
+        json!({"nics":null, "runStrategy":null}),
+        WriteOptions::default(),
+    )
+    .await
+    .unwrap();
+    let reset = node.vm(vm).await;
+    assert_eq!(
+        reset.spec.run_strategy,
+        Some(roost_spec::RunStrategy::Manual)
+    );
+    assert!(reset.spec.nics.unwrap().is_empty());
+    node.patch(vm, json!({"memory":{"mib": 768}}), WriteOptions::default())
+        .await
+        .unwrap();
+    node.power(vm, PowerVerb::Start).await;
+    let after = node.definition(vm).await;
+    assert_eq!(after["disks"], first["disks"]);
+    assert_eq!(node.vm(vm).await.status.phase, VmPhase::Running);
+}
+
+#[tokio::test]
 async fn a_vm_gets_its_images_volumes_and_seed_before_it_starts() {
     let world = World::new();
     let node = world.boot().await;

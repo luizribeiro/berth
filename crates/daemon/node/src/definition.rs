@@ -336,6 +336,8 @@ impl Node {
     ) -> Result<Definition, Problem> {
         let Completed { spec, origins } = completed;
         let mut disks = BTreeMap::new();
+        let pin = before.and_then(|definition| definition.abi.as_ref());
+        let materialize = spec.materialize_images(self.platform.offers_for(pin));
         for (name, disk) in &spec.disks {
             if let Some(row) = before.and_then(|before| before.disks.get(name)) {
                 let size = match &disk.source {
@@ -396,7 +398,7 @@ impl Node {
                             "choose a node with working image isolation or use a blank volume",
                         ));
                     }
-                    if spec.portable_arm64() {
+                    if materialize {
                         DiskRow {
                             made: Made::Materialize(digest),
                             ..made

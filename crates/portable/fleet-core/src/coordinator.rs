@@ -358,16 +358,29 @@ impl Coordinator {
         }
     }
 
-    /// Whether nobody who has answered can take the VM, and somebody else still may.
+    /// A late answer might keep the VM's network or restart policy intact.
     fn needs_another_offer(&self, now: Millis) -> bool {
         let Phase::Quoting { sent, offers } = &self.phase else {
             return false;
         };
-        let mut silent = offers.iter().filter(|(_, offer)| offer.is_none());
-        let is_pointless = now >= sent.saturating_add(REPLY_DEADLINE)
-            || !silent.any(|(node, _)| self.may_have_it(*node));
+        let silent = offers.iter().filter(|(_, offer)| offer.is_none());
+        let ask = &self.ask;
+        if now >= sent.saturating_add(REPLY_DEADLINE)
+            || !silent
+                .filter_map(|(id, _)| self.roster.node(id))
+                .any(|node| ask.requirements.may_run_on(&ask.placement, node))
+        {
+            return false;
+        }
         let here: Vec<_> = offers.values().flatten().cloned().collect();
-        !is_pointless && self.judge(&here).chosen.is_empty()
+        decide(
+            &ask.requirements.without_fallback(),
+            &ask.placement,
+            &here,
+            &self.roster,
+        )
+        .chosen
+        .is_empty()
     }
 
     fn judge(&self, candidates: &[Candidate]) -> Decision {
@@ -666,6 +679,7 @@ mod tests {
             create: Blake3::of(BODY),
             nodes: nodes.iter().copied().map(node).collect(),
             requirements: Requirements {
+                image_boot: None,
                 needs: Needs::default(),
                 capacity: vcpus(1),
                 images: [].into(),
@@ -814,6 +828,51 @@ mod tests {
             .collect();
         let expected = [("attic", "did not answer in time"), ("cellar", "no room")];
         assert_eq!(reasons, expected.into());
+    }
+
+    #[test]
+    fn only_a_possible_better_host_extends_the_wait_for_an_image_vm() {
+        use roost_caps::Cap;
+        use roost_spec::{Asker, resolve};
+
+        let mut ask = ask(1, &[ATTIC, CELLAR]);
+        let spec = serde_json::from_value(serde_json::json!({
+            "disks":{"root":{"source":{"image":"debian"}}}
+        }))
+        .unwrap();
+        let vm = resolve(&spec, Asker::Person, &[]).unwrap();
+        ask.requirements = crate::requirements(&vm.spec, &BTreeMap::new()).with_defaults(&vm, &[]);
+        ask.requirements.needs.arch = Some(roost_types::Arch::X86_64);
+        let mut facts = testing::facts();
+        for cap in [Cap::DiskOverlay, Cap::ReachLan, Cap::GuestShutdownEvent] {
+            facts.offers[0].caps.remove(&cap);
+        }
+        let mut lab = Lab::new();
+        let mut arm = testing::record(4, "arm");
+        arm.arch = roost_types::Arch::Aarch64;
+        lab.push(HOME, lab.join(&arm, 55));
+        let deadline = START.saturating_add(QUOTE_DEADLINE);
+        for (other, waits) in [(node(CELLAR), true), (arm.id, false)] {
+            ask.nodes = [node(ATTIC), other].into();
+            let mut coordinator = Coordinator::new(ask.clone(), Arc::new(lab.roster().clone()));
+            coordinator.step(START, CoordinatorIn::Tick);
+            let advert = sign(ATTIC, &testing::advert(ATTIC, &facts));
+            let local = CoordinatorIn::Quote(node(ATTIC), Ok(QuoteReply::Offer { advert }));
+            assert!(coordinator.step(START, local).is_empty());
+            let out = coordinator.step(deadline, CoordinatorIn::Tick);
+            if waits {
+                assert_eq!(
+                    out,
+                    [CoordinatorOut::WakeAt(START.saturating_add(REPLY_DEADLINE))]
+                );
+                let advert = sign(CELLAR, &testing::advert(CELLAR, &testing::facts()));
+                let late = CoordinatorIn::Quote(other, Ok(QuoteReply::Offer { advert }));
+                let out = coordinator.step(deadline, late);
+                assert_eq!(asked(&out), [&CoordinatorOut::Reserve(other)]);
+            } else {
+                assert_eq!(asked(&out), [&CoordinatorOut::Reserve(node(ATTIC))]);
+            }
+        }
     }
 
     #[test]

@@ -3,7 +3,7 @@ use std::{io, net::TcpListener, os::unix::fs::DirBuilderExt};
 use super::client::{run_with_timeout, wait_until};
 use super::markers::{Guest, log, marker, refused};
 use super::*;
-use roost_api::{Image, ImageState, Vm};
+use roost_api::{Image, ImageState, StopReason, Vm};
 use roost_types::{Arch, ImageFormat, Sha256};
 
 #[path = "../../../../portable/image-codec/tests/fixtures/debian.rs"]
@@ -49,15 +49,18 @@ write_files:
     )
 }
 
-fn image_cli(lab: &Lab, args: &[&str]) -> Value {
+fn slow_cli(lab: &Lab, args: &[&str]) -> String {
     let mut command = lab.command(bin("roost"));
-    command.args(["--timeout", "180s", "-o", "json"]).args(args);
-    serde_json::from_str(&ok(run_with_timeout(
+    command.args(["--timeout", "180s"]).args(args);
+    ok(run_with_timeout(
         &mut command,
         None,
         Duration::from_secs(195),
-    )))
-    .unwrap()
+    ))
+}
+
+fn image_cli(lab: &Lab, args: &[&str]) -> Value {
+    serde_json::from_str(&slow_cli(lab, &[&["-o", "json"], args].concat())).unwrap()
 }
 
 fn proof_line<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
@@ -80,7 +83,7 @@ fn waits_for_a_complete_serial_proof_line() {
     );
 }
 
-fn debian(backend: &str, pull: bool) {
+fn with_debian(backend: &str, pull: bool, boot: fn(&Lab, &str)) {
     let lab = Lab::new(if pull { "image-pull" } else { "image-import" });
     lab.up(backend);
     let daemon = lab.loaded(&lab.state.join("node.plist")).unwrap();
@@ -115,11 +118,18 @@ fn debian(backend: &str, pull: bool) {
     assert_eq!(image.status.size, QCOW_BYTES);
     assert_eq!(image.status.virtual_size, RAW_BYTES);
 
+    boot(&lab, backend);
+    lab.cli(&["image", "delete", "debian-proof"]);
+    lab.down();
+    lab.wait_unloaded(&daemon);
+}
+
+fn portable(lab: &Lab, backend: &str) {
     let token = marker();
     let config = lab.home.join("image-proof.yaml");
     fs::write(&config, cloud_config(&token)).unwrap();
     let created = image_cli(
-        &lab,
+        lab,
         &[
             "vm",
             "create",
@@ -144,7 +154,7 @@ fn debian(backend: &str, pull: bool) {
             config.to_str().unwrap(),
         ],
     );
-    let guest = Guest::fresh(&lab, backend, &created);
+    let guest = Guest::fresh(lab, backend, &created);
     let root = || {
         let mut disks = volume_records(&lab.state, &guest.uid)
             .into_iter()
@@ -172,7 +182,7 @@ fn debian(backend: &str, pull: bool) {
         previous = Some(incarnation);
         let until = Instant::now() + Duration::from_secs(300);
         let entry = wait_until(until, || {
-            let output = log(&lab, &guest.uid).filter(|output| output.incarnation == incarnation);
+            let output = log(lab, &guest.uid).filter(|output| output.incarnation == incarnation);
             let entry = output
                 .as_ref()
                 .and_then(|log| proof_line(&log.text, &prefix))
@@ -203,9 +213,6 @@ fn debian(backend: &str, pull: bool) {
         assert_eq!(root(), path);
     }
     guest.delete(false);
-    lab.cli(&["image", "delete", "debian-proof"]);
-    lab.down();
-    lab.wait_unloaded(&daemon);
 }
 
 #[test]
@@ -255,11 +262,78 @@ fn a_missing_worker_refuses_cli_images_and_allows_a_blank_volume() {
 #[test]
 #[ignore = "e2e; shows image.pull image.put image.show storage.import-qcow2 disk.materialize boot.cloud-init boot.uefi abi.disk-serial on vz-arm64"]
 fn vz_pulls_and_boots_pinned_debian() {
-    debian("vz", true);
+    with_debian("vz", true, portable);
 }
 
 #[test]
 #[ignore = "e2e; shows image.import image.show storage.import-qcow2 disk.materialize boot.cloud-init boot.uefi abi.disk-serial on hvf-arm64"]
 fn hvf_imports_and_boots_pinned_debian() {
-    debian("qemu", false);
+    with_debian("qemu", false, portable);
+}
+
+#[test]
+#[ignore = "e2e; shows image.import vm.create disk.materialize boot.cloud-init agent.install guest-channel.vsock vm.ssh vm.connect vm.exec vm.stop vm.start on vz-arm64"]
+fn vz_first_vm() {
+    with_debian("vz", false, |lab, backend| {
+        let key = lab.home.join("guest");
+        let key = key.to_str().unwrap();
+        ok(run(
+            lab.command("ssh-keygen")
+                .args(["-q", "-t", "ed25519", "-N", "", "-f", key]),
+            None,
+        ));
+        let created = image_cli(
+            lab,
+            &[
+                "vm",
+                "create",
+                "web",
+                "--image",
+                "debian-proof",
+                "--disk",
+                "10G",
+                "--user",
+                "me",
+                "--ssh-key",
+                &format!("{key}.pub"),
+            ],
+        );
+        let guest = Guest::created(lab, backend, &created);
+        let first = lab.wait_running(&guest.uid, &created, None);
+        assert!(first["spec"]["placement"]["profile"].is_null());
+        assert_eq!(first["status"]["nics"], json!([]));
+        let before = first["status"]["incarnation"].as_str().unwrap();
+        let token = marker();
+        let run = |args: &[&str]| {
+            ok(run_with_timeout(
+                lab.command(bin("roost")).args(args),
+                None,
+                Duration::from_secs(315),
+            ))
+        };
+        let user = run(&[
+            "vm",
+            "ssh",
+            "web",
+            "--ssh-arg=-F/dev/null",
+            "--ssh-arg=-oBatchMode=yes",
+            "--ssh-arg=-oIdentitiesOnly=yes",
+            &format!("--ssh-arg=-i{key}"),
+            &format!("echo {token} > ~/hello && id -un"),
+        ]);
+        assert_eq!(user, "me\n");
+        run(&["vm", "stop", "web"]);
+        let stopped = guest.stopped();
+        assert_eq!(
+            stopped.status.last_stop.unwrap().reason,
+            StopReason::Requested
+        );
+        let started = lab.cli(&["vm", "start", "web"]);
+        lab.wait_running(&guest.uid, &started, Some(before));
+        let saved = run(&["vm", "exec", "web", "--", "cat", "/home/me/hello"]);
+        assert_eq!(saved, format!("{token}\n"));
+        guest.stop();
+        lab.cli(&["vm", "set", "web", "--protected", "off"]);
+        guest.delete(false);
+    });
 }

@@ -289,21 +289,14 @@ pub fn grown(from: &BTreeMap<Name, DiskRow>, to: &BTreeMap<Name, DiskRow>) -> BT
 /// What a VM with this spec on these volumes asks for. Only the node that has a volume knows that it
 /// lies on an image.
 pub fn needs(spec: &CompleteSpec, disks: &BTreeMap<Name, DiskRow>) -> Needs {
-    let mut needs = spec.needs();
-    if !disks
-        .values()
-        .any(|disk| matches!(disk.made, Made::Materialize(_)))
-        && !spec
-            .placement
-            .require
-            .capabilities
-            .contains(&Cap::DiskMaterialize.into())
-    {
-        // Moves and restores carry complete disks even when the original spec names an image.
-        needs.caps.remove(&Cap::DiskMaterialize);
-    }
-    for (name, _) in disks.iter().filter(|(_, row)| row.base.is_some()) {
-        needs.ask(Cap::DiskOverlay, format!("disks.{name}.source"));
+    let mut needs = spec.needs_with_volumes();
+    for (name, row) in disks {
+        if matches!(row.made, Made::Materialize(_)) {
+            needs.ask(Cap::DiskMaterialize, format!("disks.{name}.source"));
+        }
+        if row.base.is_some() {
+            needs.ask(Cap::DiskOverlay, format!("disks.{name}.source"));
+        }
     }
     needs
 }

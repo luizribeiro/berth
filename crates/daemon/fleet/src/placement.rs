@@ -146,15 +146,17 @@ impl FleetNode {
         let near = self.near(caller, &request.project, near).await;
         let roster = self.replica.roster();
         let unknown = images::unknown(spec, &pins, &images);
+        let preferred = requirements.without_fallback();
         let could_run = |candidates: &[Candidate]| {
-            let chosen = decide(&requirements, placement, candidates, &roster).chosen;
+            let chosen = decide(&preferred, placement, candidates, &roster).chosen;
             let has_images = |node: &NodeId| {
                 let candidate = candidates.iter().find(|candidate| candidate.node == *node);
                 candidate.is_some_and(|candidate| images::has_all(&unknown, candidate))
             };
             chosen.iter().any(|scored| has_images(&scored.node))
         };
-        let mut candidates = self.candidates(near, placement, could_run).await;
+        let may_go_to = |node: &NodeRecord| requirements.may_run_on(placement, node);
+        let mut candidates = self.candidates(near, may_go_to, could_run).await;
         pins.extend(images::elsewhere(
             &unknown,
             placement,
@@ -174,7 +176,7 @@ impl FleetNode {
     async fn candidates(
         &self,
         near: Option<NodeId>,
-        placement: &PlacementSpec,
+        may_go_to: impl Fn(&NodeRecord) -> bool,
         could_run: impl Fn(&[Candidate]) -> bool,
     ) -> Vec<Candidate> {
         let failures = self.peers.recent_failures();
@@ -201,8 +203,7 @@ impl FleetNode {
         candidates.push(candidate(self.deps.node.id, own, Some(Millis(0))));
         loop {
             let is_silent = |node: &&NodeRecord| candidates.iter().all(|it| it.node != node.id);
-            let may_go_to = |node: &NodeRecord| unsuitable(placement, node).is_empty();
-            if !others.iter().filter(is_silent).any(may_go_to) || could_run(&candidates) {
+            if !others.iter().filter(is_silent).any(&may_go_to) || could_run(&candidates) {
                 break;
             }
             let Some((node, (facts, rtt))) = asked.next().await else {
@@ -295,7 +296,7 @@ impl FleetNode {
     ) -> Requirements {
         let roster = self.replica.roster();
         let levels = settings::levels(roster.policy(), project);
-        requirements(&completed.spec, images).with_defaults(&completed.origins, &levels)
+        requirements(&completed.spec, images).with_defaults(completed, &levels)
     }
 
     pub(crate) async fn has_made(&self, vm: VmId, project: &Name) -> Result<bool, Problem> {

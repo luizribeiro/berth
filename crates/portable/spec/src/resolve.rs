@@ -6,6 +6,7 @@ use std::{
     ops::{ControlFlow, Deref},
 };
 
+use roost_caps::Offer;
 use roost_types::{
     AgentDefaults, AgentInstall, AgentLimits, Autostart, CutBy, FieldOrigin, GiB, MiB, Name,
     OnExpire, Origins, PerNodeLimits, Reach, SettingLimits, SettingOrigin, StopDefaults,
@@ -313,6 +314,55 @@ impl<'a> Level<'a> {
 pub struct Completed {
     pub spec: CompleteSpec,
     pub origins: Origins,
+}
+
+impl Completed {
+    // A backend that needs an independent disk may also lack isolation for the default
+    // network or the ability to distinguish shutdown from failure. Never widen access.
+    pub fn for_image_host<'a>(
+        &self,
+        offers: impl Iterator<Item = &'a Offer> + Clone,
+        before: Option<&Self>,
+    ) -> Option<Self> {
+        if self.spec.portable_arm64() || !self.spec.materialize_images(offers.clone()) {
+            return None;
+        }
+        let implicit_nics = self.origins.contains_key(path::NICS)
+            && before.is_none_or(|old| old.spec.nics() != self.spec.nics());
+        let implicit_strategy = self.origins.contains_key(path::RUN_STRATEGY)
+            && before.is_none_or(|old| old.spec.run_strategy() != self.spec.run_strategy());
+        if before.is_some() && !implicit_nics && !implicit_strategy {
+            return None;
+        }
+        let mut fitted = self.clone();
+        for (offline, manual) in [(false, false), (false, true), (true, false), (true, true)] {
+            if (offline && !implicit_nics) || (manual && !implicit_strategy) {
+                continue;
+            }
+            if offline {
+                fitted.spec.0.nics = Some(BTreeMap::new());
+            }
+            fitted.spec.0.run_strategy = if manual {
+                Some(RunStrategy::Manual)
+            } else {
+                self.spec.run_strategy
+            };
+            let needs = fitted.spec.needs_on(offers.clone());
+            if offers
+                .clone()
+                .any(|offer| offer.refuse(&needs).0.is_empty())
+            {
+                if offline {
+                    for name in self.spec.nics().keys() {
+                        fitted.origins.remove(&path::reach(name));
+                    }
+                }
+                return Some(fitted);
+            }
+        }
+        // Preserve the original choices so the refusal names what the caller asked for.
+        Some(self.clone())
+    }
 }
 
 /// A change of a VM that exists.

@@ -150,7 +150,7 @@ impl Node {
         mac_efi(&pin.backend).map(Some)
     }
 
-    fn mac_backup_disk(disk: &DiskRow, source: &DiskSource, applied_portable: bool) -> bool {
+    fn mac_backup_disk(disk: &DiskRow, source: &DiskSource, applied: bool) -> bool {
         if disk.base.is_some()
             || !matches!(disk.made, Made::ForTheVm | Made::CopiedFrom(_))
             || disk
@@ -161,8 +161,8 @@ impl Node {
         }
         match source {
             DiskSource::Blank => true,
-            // A portable move keeps the image reference after transferring the whole disk.
-            DiskSource::Image(_) => applied_portable,
+            // A complete raw disk can retain its source image in the spec.
+            DiskSource::Image(_) => applied,
             DiskSource::Volume(_) => false,
         }
     }
@@ -182,13 +182,13 @@ impl Node {
                 "disable autostart before using macOS backup or restore",
             ));
         }
-        let applied_portable = definition.applied && spec.portable_arm64();
+        let applied = definition.applied;
         if definition.disks.is_empty()
             || definition.disks.len() != spec.disks.len()
             || definition.disks.iter().any(|(name, disk)| {
-                spec.disks.get(name).is_none_or(|asked| {
-                    !Self::mac_backup_disk(disk, &asked.source, applied_portable)
-                })
+                spec.disks
+                    .get(name)
+                    .is_none_or(|asked| !Self::mac_backup_disk(disk, &asked.source, applied))
             })
         {
             return Err(conflict(

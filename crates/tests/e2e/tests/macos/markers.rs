@@ -76,7 +76,7 @@ impl<'a> Guest<'a> {
         Self::fresh(lab, backend, &created)
     }
 
-    pub(super) fn fresh(lab: &'a Lab, backend: &'a str, created: &Value) -> Self {
+    pub(super) fn created(lab: &'a Lab, backend: &'a str, created: &Value) -> Self {
         let guest = Self {
             lab,
             uid: id(created).to_owned(),
@@ -87,6 +87,11 @@ impl<'a> Guest<'a> {
             backend,
         };
         assert!(!guest.serial.is_empty());
+        guest
+    }
+
+    pub(super) fn fresh(lab: &'a Lab, backend: &'a str, created: &Value) -> Self {
+        let guest = Self::created(lab, backend, created);
         let machine = guest.stopped();
         assert!(machine.status.incarnation.is_none());
         assert!(machine.status.last_stop.is_none());

@@ -384,19 +384,21 @@ impl Platform {
             .unwrap_or(vm.memory)
     }
 
-    pub fn offers(&self) -> impl Iterator<Item = &Offer> {
+    pub fn offers(&self) -> impl Iterator<Item = &Offer> + Clone {
         self.engines.iter().map(|engine| &engine.offer)
+    }
+
+    pub fn offers_for(&self, pin: Option<&AbiPin>) -> impl Iterator<Item = &Offer> + Clone {
+        self.offers()
+            .filter(move |offer| pin.is_none_or(|pin| pin.backend == offer.backend.as_str()))
     }
 
     pub fn select(&self, needs: &Needs, pin: Option<&AbiPin>) -> Result<&Offer, Rejections> {
         if let Some(pin) = pin {
-            let id = pin.backend.parse::<BackendId>().ok();
-            if let Some(offer) = self
-                .offers()
-                .find(|offer| Some(&offer.backend) == id.as_ref())
-            {
+            if let Some(offer) = self.offers_for(Some(pin)).next() {
                 return Ok(offer);
             }
+            let id = pin.backend.parse::<BackendId>().ok();
             let mut rejected = Rejections::default();
             let why = format!(
                 "this VM requires the {} backend, enable it on this node",
@@ -718,6 +720,9 @@ esac
         needs.backend = None;
         node.engines.reverse();
         for pin in pins {
+            let mut offers = node.offers_for(Some(&pin));
+            assert_eq!(offers.next().unwrap().backend.as_str(), pin.backend);
+            assert!(offers.next().is_none());
             let (_, after) = node.launch(&needs, Some(&pin), &spec, context).unwrap();
             assert_eq!(pin, after);
         }
