@@ -73,22 +73,6 @@ impl Trail {
     }
 }
 
-/// What a request needs besides the privilege of its operation.
-#[derive(Clone, Copy, Default)]
-pub struct Also<'a> {
-    uses: &'a [(Privilege, Target)],
-}
-
-impl<'a> Also<'a> {
-    pub fn uses(uses: &'a [(Privilege, Target)]) -> Self {
-        Self { uses }
-    }
-
-    fn checks<'t>(self, spec: &'static OpSpec, target: &'t Target) -> Result<Checks<'t>, Problem> {
-        Checks::by_hand(spec, target, self.uses.to_vec(), None)
-    }
-}
-
 /// What the audit log calls a target. Several kinds share a path, so those also have their name.
 pub fn describe(target: &Target) -> String {
     let own = &target.own;
@@ -356,16 +340,6 @@ impl Call {
         facts: &F,
     ) -> Result<Permit, Problem> {
         self.decide(&Checks::of(spec, target, facts)?).await
-    }
-
-    /// For families without rules, until they have some.
-    pub async fn permit_by_hand(
-        &self,
-        spec: &'static OpSpec,
-        target: &Target,
-        also: Also<'_>,
-    ) -> Result<Permit, Problem> {
-        self.decide(&also.checks(spec, target)?).await
     }
 
     /// Like [`Self::permit`], with something in the audit log that the target does not say.

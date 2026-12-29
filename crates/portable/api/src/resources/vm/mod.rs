@@ -1,3 +1,4 @@
+mod change;
 mod copy;
 mod create;
 mod moving;
@@ -6,7 +7,7 @@ mod snapshot;
 use std::net::SocketAddrV4;
 
 use roost_auth::Signed;
-use roost_caps::{BackendId, CpuLabel};
+use roost_caps::CpuLabel;
 use roost_fleet_core::VmRecord;
 use roost_spec::{AbiPin, VmPhase, VmSpec};
 use roost_types::{
@@ -16,6 +17,7 @@ use roost_types::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub use change::*;
 pub use copy::*;
 pub use create::*;
 pub use moving::*;
@@ -30,7 +32,7 @@ use crate::{
 const POWER: &str = "The power of a VM is not part of its spec.";
 
 ops! {
-    with: [copy, create, moving, snapshot],
+    with: [change, copy, create, moving, snapshot],
     target: Vm, runs_on: Host, guests: Granted;
 
     /// List the VMs that the caller may see
@@ -379,32 +381,4 @@ pub struct MissingCapability {
     pub message: String,
 }
 
-/// A JSON merge patch (RFC 7396) on the spec.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
-pub struct PatchVm {
-    pub labels: Option<Labels>,
-    pub spec: Option<serde_json::Value>,
-    /// A stopped VM can switch hardware only in a request of its own.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub switch_backend: Option<SwitchBackend>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SwitchBackend {
-    pub to: BackendId,
-    /// EFI variable stores are specific to a firmware implementation.
-    #[serde(default)]
-    pub reset_efi: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RenameVm {
-    /// Also the host name of the guest from its next start on, if it has cloud-init and
-    /// `cloudInit.hostname` says nothing else.
-    pub name: Name,
-}
-
-json_payload!(PatchVm, RenameVm, VmLog, VmProcesses);
+json_payload!(VmLog, VmProcesses);

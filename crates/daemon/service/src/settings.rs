@@ -205,17 +205,32 @@ pub fn asker(lease: Option<&Lease>) -> Asker {
     })
 }
 
-/// What a change needs because of the end that it gives the VM, besides the right to change it.
-/// Whoever brings the end closer does what they could also do at once.
-pub fn needed_for_end(old: &CompleteSpec, new: &CompleteSpec) -> Option<Privilege> {
+/// How a change brings the end of a VM closer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SoonerEnd {
+    Deleted,
+    Stopped,
+}
+
+impl SoonerEnd {
+    /// Whoever brings the end closer does what they could also do at once.
+    pub const fn privilege(self) -> Privilege {
+        match self {
+            Self::Deleted => Privilege::VmDelete,
+            Self::Stopped => Privilege::VmPower,
+        }
+    }
+}
+
+pub fn sooner_end(old: &CompleteSpec, new: &CompleteSpec) -> Option<SoonerEnd> {
     let end = |spec: &CompleteSpec| spec.ttl_seconds.map(|after| (after, spec.on_expire()));
     let after = new.ttl_seconds?;
     let is_later = |old: u64| old <= after;
     match (new.on_expire(), end(old)) {
         (OnExpire::Delete, Some((old, OnExpire::Delete))) if is_later(old) => None,
-        (OnExpire::Delete, _) => Some(Privilege::VmDelete),
+        (OnExpire::Delete, _) => Some(SoonerEnd::Deleted),
         (_, Some((old, _))) if is_later(old) => None,
-        _ => Some(Privilege::VmPower),
+        _ => Some(SoonerEnd::Stopped),
     }
 }
 
@@ -227,7 +242,7 @@ pub fn needed_for_end(old: &CompleteSpec, new: &CompleteSpec) -> Option<Privileg
 pub fn after_failure(old: &Completed, new: &Completed) -> Completed {
     let mut after = old.clone();
     let is_spared = old.spec.deleted_after().is_some() && new.spec.deleted_after().is_none();
-    let is_later = is_spared || needed_for_end(&old.spec, &new.spec).is_none();
+    let is_later = is_spared || sooner_end(&old.spec, &new.spec).is_none();
     if is_later {
         after.take_end(new);
     }

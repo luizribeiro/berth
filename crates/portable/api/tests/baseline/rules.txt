@@ -57,6 +57,27 @@ vm.move
   network.expose on any number: the network of the project on the destination, when the guest reaches services of the host or a port is open on more than the loopback address
   vm.nest on any number: the VM that the destination gets, when it may run VMs of its own
 
+vm.patch
+  vm.power on any number: the VM, when it switches to another backend
+  vm.credentials on any number: the VM, when it switches to another backend
+  whatever the spec names: ByChange
+  vm.credentials on any number: the VM, when the request names user data or changes who gets into the guest
+  vm.nest on any number: the VM, when it may run VMs of its own and could not do so before
+  network.expose on any number: the VM, when its guest reaches services of the host and did not do so before
+  vm.delete on any number: the VM, when it is deleted at its end and would not have been, or not so soon
+  vm.power on any number: the VM, when it is stopped at its end and would have run for longer
+
+vm.put
+  whatever the spec names: ByChange
+  vm.credentials on any number: the VM, when the request names user data or changes who gets into the guest
+  vm.nest on any number: the VM, when it may run VMs of its own and could not do so before
+  network.expose on any number: the VM, when its guest reaches services of the host and did not do so before
+  vm.delete on any number: the VM, when it is deleted at its end and would not have been, or not so soon
+  vm.power on any number: the VM, when it is stopped at its end and would have run for longer
+
+vm.rename
+  vm.create on one: the project of the VM, because the name can be one that others already know a VM by
+
 vm.restore
   vm.configure on the target
   vm.credentials on the target

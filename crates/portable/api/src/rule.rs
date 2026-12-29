@@ -167,6 +167,10 @@ pub enum Named {
     /// A copy takes its data and its node from the source, and not from what the source was made of and
     /// how its node was chosen.
     ByCopy,
+    /// Of what a change adds. No guest may change a VM, so no size is compared with a grant. Whether the
+    /// VM may run VMs of its own is asked about the VM itself, because a right on one VM is enough for
+    /// that VM.
+    ByChange,
 }
 
 impl Named {
@@ -180,6 +184,17 @@ impl Named {
             (
                 Self::ByCopy,
                 SpecUse::Pool | SpecUse::Network | SpecUse::OpenNetwork | SpecUse::Nested,
+            ) => true,
+            (Self::ByChange, SpecUse::Nested) => false,
+            (
+                Self::ByChange,
+                SpecUse::Image
+                | SpecUse::AnyImage
+                | SpecUse::Volume
+                | SpecUse::Pool
+                | SpecUse::Network
+                | SpecUse::OpenNetwork
+                | SpecUse::Node,
             ) => true,
         }
     }

@@ -277,8 +277,8 @@ impl Node {
             if added.reach() == Some(Reach::All) {
                 permit.require_also(Privilege::NetworkExpose)?;
             }
-            if let Some(privilege) = settings::needed_for_end(old.spec(), &completed.spec) {
-                permit.require_also(privilege)?;
+            if let Some(end) = settings::sooner_end(old.spec(), &completed.spec) {
+                permit.require_also(end.privilege())?;
             }
             if completed.spec == *old.spec() {
                 row.definition.origins = completed.origins;

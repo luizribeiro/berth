@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use roost_api::{CreateVm, Problem, ProblemCode, SpecUse};
-use roost_auth::{Demand, Nodes, Privilege, ScopePath, Target};
+use roost_auth::{Demand, Nodes, ScopePath, Target};
 use roost_spec::{CompleteSpec, DiskSource, FieldError, ImageRef, PlacementTarget, code};
 use roost_types::{GiB, Name, NodeId, Reach, Sha256, VolumeRef};
 
@@ -132,15 +132,6 @@ impl Needs {
             },
             uses,
         })
-    }
-}
-
-impl Needs {
-    /// For families without rules, until they have some.
-    pub fn pairs(&self) -> Vec<(Privilege, Target)> {
-        let uses = self.uses.iter();
-        uses.map(|(used, target)| (used.privilege(), target.clone()))
-            .collect()
     }
 }
 

@@ -122,20 +122,6 @@ impl<'a> Checks<'a> {
         Ok(Self::with_read(spec, target, uses, demand))
     }
 
-    /// For a family without rules, until it has some.
-    pub fn by_hand(
-        spec: &'static OpSpec,
-        target: &'a Target,
-        uses: Vec<(Privilege, Target)>,
-        demand: Option<Demand>,
-    ) -> Result<Self, Problem> {
-        if !spec.rules.is_empty() {
-            let detail = format!("{} has rules, which say what to check", spec.id);
-            return Err(internal(detail));
-        }
-        Ok(Self::with_read(spec, target, uses, demand))
-    }
-
     /// Nobody gets an answer with an object that they may not read.
     fn with_read(
         spec: &'static OpSpec,
@@ -378,14 +364,6 @@ mod tests {
         let pools = Pools(Ok(vec!["fast"]));
         let checks = Checks::of(one, &vm, &pools).unwrap();
         assert_eq!(uses(&checks)[0], "storage.use /storage/fast");
-    }
-
-    #[test]
-    fn whoever_has_rules_takes_no_list_made_by_hand() {
-        let (create, vm) = (ops::VM_SNAPSHOT_CREATE.spec, vm());
-        let uses = vec![(Privilege::VmCredentials, vm.clone())];
-        let problem = Checks::by_hand(create, &vm, uses, None).unwrap_err();
-        assert_eq!(problem.code, ProblemCode::Internal);
     }
 
     /// The answer has the VM, and nobody sees one because they may change it.

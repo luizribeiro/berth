@@ -8,13 +8,10 @@ use anyhow::{Context as _, bail, ensure};
 use roost_api::{AuthKind, InManifest, Method, OpScope, OpSpec, ops::OPS};
 
 /// The calls behind each property of a manifest.
-const DECLARED: &[(&str, &[&str])] = &[("vms", &["vm.put", "vm.patch"])];
+const DECLARED: &[(&str, &[&str])] = &[];
 
 /// Calls that no manifest makes, by what keeps them out.
-const NOT_DECLARED: &[(&str, &[&str])] = &[(
-    "A manifest knows a VM by its name, so another name in it is another VM.",
-    &["vm.rename"],
-)];
+const NOT_DECLARED: &[(&str, &[&str])] = &[];
 
 /// The calls that people make to change something.
 fn writes() -> impl Iterator<Item = &'static OpSpec> {
