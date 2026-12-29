@@ -167,7 +167,7 @@ fn name(features: &mut BTreeMap<String, Feature>, keys: Vec<(String, scan::Ancho
             continue;
         }
         let feature = Feature {
-            sources: ["workflow"].into(),
+            sources: ["named"].into(),
             description: anchor.description.take(),
             anchor: Some(anchor),
         };
