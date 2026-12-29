@@ -79,21 +79,10 @@ macro_rules! ops {
                 type Query = $query;
                 type Body = $crate::$body<$spec>;
 
-                const LIST: $crate::Op<
-                    $crate::NoPath,
-                    $crate::ListQuery,
-                    $crate::NoBody,
-                    $crate::List<Self>,
-                > = $list;
-                const GET: $crate::Op<$path, $query, $crate::NoBody, Self> = $get;
-                const PUT: $crate::Op<$path, $crate::PutQuery, Self::Body, $crate::Applied<Self>> =
-                    $put;
-                const DELETE: $crate::Op<
-                    $path,
-                    $crate::DeleteQuery,
-                    $crate::NoBody,
-                    $crate::NoBody,
-                > = $delete;
+                const LIST: $crate::ListOp<Self> = $list;
+                const GET: $crate::GetOp<Self> = $get;
+                const PUT: $crate::PutOp<Self> = $put;
+                const DELETE: $crate::DeleteOp<Self> = $delete;
 
                 fn entries(
                     manifest: &$crate::Manifest,

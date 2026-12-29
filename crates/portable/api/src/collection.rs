@@ -24,13 +24,19 @@ pub trait Collection: Sized {
     type Query;
     type Body: From<PutRequest<Self::Spec>> + Into<PutKey<Self::Spec>> + DeserializeOwned + Validate;
 
-    const LIST: Op<NoPath, ListQuery, NoBody, List<Self>>;
-    const GET: Op<Self::Path, Self::Query, NoBody, Self>;
-    const PUT: Op<Self::Path, PutQuery, Self::Body, Applied<Self>>;
-    const DELETE: Op<Self::Path, DeleteQuery, NoBody, NoBody>;
+    const LIST: ListOp<Self>;
+    const GET: GetOp<Self>;
+    const PUT: PutOp<Self>;
+    const DELETE: DeleteOp<Self>;
 
     fn entries(manifest: &Manifest) -> &BTreeMap<Name, impl Entry<Self::Body>>;
 }
+
+pub(crate) type ListOp<C> = Op<NoPath, ListQuery, NoBody, List<C>>;
+pub(crate) type GetOp<C> = Op<<C as Collection>::Path, <C as Collection>::Query, NoBody, C>;
+pub(crate) type PutOp<C> =
+    Op<<C as Collection>::Path, PutQuery, <C as Collection>::Body, Applied<C>>;
+pub(crate) type DeleteOp<C> = Op<<C as Collection>::Path, DeleteQuery, NoBody, NoBody>;
 
 /// A [`Collection`] without its types, for what looks at objects of every kind.
 #[derive(Clone, Copy)]

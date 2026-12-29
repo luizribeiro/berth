@@ -18,6 +18,7 @@ mod validate;
 
 pub use changes::changed_fields;
 pub use collection::{Collection, CollectionSpec, collection};
+pub(crate) use collection::{DeleteOp, GetOp, ListOp, PutOp};
 pub use manifest::{
     Declaration, Entry, KeyEntry, Manifest, ManifestEntry, ManifestImage, ManifestImageSource,
     OnRemove, RestartPolicy, VmEntry, VolumeEntry,
