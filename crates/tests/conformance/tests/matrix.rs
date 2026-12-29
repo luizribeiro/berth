@@ -162,7 +162,7 @@ impl Column {
             }
         };
         json!({
-            "id": format!("{}-{}", accelerator.unwrap_or(backend), match first.arch { Arch::X86_64 => "x86_64", Arch::Aarch64 => "arm64" }),
+            "id": id(first),
             "external": external,
             "backend": backend,
             "accelerator": accelerator,
@@ -171,6 +171,20 @@ impl Column {
             "cases": cases,
             "no_cases": self.no_cases,
         })
+    }
+}
+
+/// The accelerators of QEMU stand for themselves. Another backend may use the same one, so its targets
+/// begin with its own name.
+fn id(offer: &Offer) -> String {
+    let arch = match offer.arch {
+        Arch::X86_64 => "x86_64",
+        Arch::Aarch64 => "arm64",
+    };
+    match (offer.backend.as_str(), offer.accelerator.as_deref()) {
+        ("qemu", Some(accelerator)) => format!("{accelerator}-{arch}"),
+        (backend, Some(accelerator)) => format!("{backend}-{accelerator}-{arch}"),
+        (backend, None) => format!("{backend}-{arch}"),
     }
 }
 

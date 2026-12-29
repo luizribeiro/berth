@@ -116,6 +116,7 @@ impl<'a> Suite<'a> {
     fn collect(
         self,
         root: &Path,
+        targets: &[Target],
         cases: &[&Case],
         products: &anyhow::Result<Option<tempfile::TempDir>>,
     ) -> anyhow::Result<(bool, BTreeMap<String, Trial>)> {
@@ -161,7 +162,7 @@ impl<'a> Suite<'a> {
                     serde_json::from_reader(file).context("missing conformance report")?;
                 Ok((
                     status.success(),
-                    conformance_trials(backend, &result, cases)?,
+                    conformance_trials(backend, targets, &result, cases)?,
                 ))
             }
             Self::E2e(..) | Self::Package(..) | Self::Quick(..) => {
@@ -209,19 +210,18 @@ struct Trial {
 
 fn conformance_trials(
     backend: &str,
+    targets: &[Target],
     report: &Value,
     cases: &[&Case],
 ) -> anyhow::Result<BTreeMap<String, Trial>> {
-    let arch = match report["arch"].as_str().context("missing architecture")? {
-        "aarch64" => "arm64",
-        arch => arch,
-    };
-    let id = format!(
-        "{}-{arch}",
-        report["accelerator"].as_str().unwrap_or(backend)
-    );
+    let ran = targets.iter().find(|target| {
+        report["backend"] == target.backend
+            && report["accelerator"].as_str() == target.accelerator.as_deref()
+            && report["arch"] == target.arch
+    });
+    let id = &ran.context("a report of an unknown target")?.id;
     ensure!(
-        report["backend"] == backend && cases.iter().all(|case| case.target == id),
+        report["backend"] == backend && cases.iter().all(|case| case.target == *id),
         "unexpected conformance target {id}"
     );
     let mut trials = BTreeMap::new();
@@ -558,7 +558,7 @@ pub(super) fn execute(
     };
     for (suite, cases) in groups {
         let start = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-        let run = suite.collect(root, &cases, &products);
+        let run = suite.collect(root, targets, &cases, &products);
         let (success, trials, error) = match run {
             Ok((ok, rows)) => (ok, rows, None),
             Err(e) => (false, BTreeMap::new(), Some(format!("{e:#}"))),
@@ -835,13 +835,13 @@ mod tests {
             "results":[{"kind":"negative", "name":case.name, "status":"passed",
                         "shows":[], "refuses":case.refuses}]
         });
-        let trials = conformance_trials("fake", &report, &[&case])?;
+        let trials = conformance_trials("fake", &TARGETS, &report, &[&case])?;
         let row = outcome(&case, trials.get(&case.name), "test", 42);
         assert_eq!(row.mode, "simulation");
         assert_eq!(row.status, "passed");
         assert!(row.case.shows.is_empty());
         report["results"][0]["refuses"] = json!([]);
-        assert!(conformance_trials("fake", &report, &[&case]).is_err());
+        assert!(conformance_trials("fake", &TARGETS, &report, &[&case]).is_err());
         Ok(())
     }
 
@@ -859,23 +859,23 @@ mod tests {
             "results": [{"kind":"scenario", "name":case.name, "shows":["abi.mac"], "refuses":[],
                          "status":"passed", "duration_ms":17}]
         });
-        let trials = conformance_trials("qemu", &report, &[&case])?;
+        let trials = conformance_trials("qemu", &TARGETS, &report, &[&case])?;
         let row = outcome(&case, trials.get(&case.name), "test", 42);
         assert_eq!(row.case.shows, ["abi.mac"]);
         let file = tempfile::NamedTempFile::new()?;
         serde_json::to_writer(&file, &Report { results: vec![row] })?;
         assert_eq!(load(file.path())?[0].duration_ms, 17);
         report["results"][0]["shows"] = json!([]);
-        let trials = conformance_trials("qemu", &report, &[&case])?;
+        let trials = conformance_trials("qemu", &TARGETS, &report, &[&case])?;
         assert_eq!(
             outcome(&case, trials.get(&case.name), "test", 0).status,
             "skipped"
         );
         report["results"][0]["shows"] = Value::Null;
-        assert!(conformance_trials("qemu", &report, &[&case]).is_err());
+        assert!(conformance_trials("qemu", &TARGETS, &report, &[&case]).is_err());
         report["results"][0]["shows"] = json!(["abi.mac"]);
         report["arch"] = json!("aarch64");
-        assert!(conformance_trials("qemu", &report, &[&case]).is_err());
+        assert!(conformance_trials("qemu", &TARGETS, &report, &[&case]).is_err());
         Ok(())
     }
 }
