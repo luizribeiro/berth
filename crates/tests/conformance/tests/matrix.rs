@@ -6,6 +6,7 @@ use roost_backend_fake::FakeLower;
 use roost_backend_qemu::{QemuHvfLower, QemuLower};
 use roost_backend_vz::VzLower;
 use roost_caps::{Cap, Need, Needs, Offer, PlatformFacts};
+use roost_hostfx::Backend;
 use roost_lower::{
     Lower, LowerInput,
     props::{self, Devices},
@@ -79,7 +80,26 @@ fn blocked<L: Lower>(facts: &PlatformFacts<L::Facts>) {
 
 struct Column {
     name: &'static str,
+    /// What its capabilities depend on. The page says it once for columns that share it.
+    varies: &'static str,
     offers: Vec<Offer>,
+}
+
+/// The reference configurations of a backend, or why the tables have none.
+fn configurations(backend: Backend) -> Result<Vec<Column>, &'static str> {
+    match backend {
+        Backend::Qemu => Ok(vec![
+            kvm(Arch::X86_64, "KVM x86_64", X86),
+            kvm(Arch::Aarch64, "KVM ARM64", ARM.as_bytes()),
+            hvf(),
+        ]),
+        Backend::Vz => Ok(vec![vz()]),
+        Backend::CloudHypervisor => Err("Roost can't run Cloud Hypervisor yet"),
+        Backend::Fake => Ok(vec![
+            fake(Arch::X86_64, "Fake x86_64"),
+            fake(Arch::Aarch64, "Fake ARM64"),
+        ]),
+    }
 }
 
 impl Column {
@@ -213,6 +233,7 @@ fn kvm(arch: Arch, name: &'static str, probe: &[u8]) -> Column {
     blocked::<QemuLower>(&facts);
     Column {
         name,
+        varies: "**QEMU/KVM** on Linux depends on the host CPU, the KVM nesting setting and the CPU controller. The ARM64 tests use an emulated machine list.",
         offers: vec![full, limited],
     }
 }
@@ -232,6 +253,7 @@ fn hvf() -> Column {
     blocked::<QemuHvfLower>(&facts);
     Column {
         name: "HVF ARM64",
+        varies: "**QEMU/HVF** on Apple silicon needs EL2 for nesting. Disks must be raw and the VM must stop before a disk grows.",
         offers: vec![full, limited],
     }
 }
@@ -249,6 +271,7 @@ fn vz() -> Column {
     blocked::<VzLower>(&facts(false, false));
     Column {
         name: "VZ ARM64",
+        varies: "**VZ** on Apple silicon depends on the bundled helper, kernel and initramfs, and host hardware. Direct boot and EFI can coexist. VZ supports full NAT but cannot restrict access to the internet or LAN alone.",
         offers: vec![
             contract::<VzLower>(&facts(true, false), Devices::Framework),
             contract::<VzLower>(&facts(false, true), Devices::Framework),
@@ -257,24 +280,38 @@ fn vz() -> Column {
     }
 }
 
+fn fake(arch: Arch, name: &'static str) -> Column {
+    let facts = FakeLower::interpret(&props::host(arch), &[]).unwrap();
+    Column {
+        name,
+        varies: "**Fake** simulates a backend for tests. Its offers describe the simulation only.",
+        offers: vec![contract::<FakeLower>(&facts, Devices::Host)],
+    }
+}
+
 #[test]
 fn backend_support_is_current() {
-    let fake = FakeLower::interpret(&props::host(Arch::X86_64), &[]).unwrap();
-    let fake_arm = FakeLower::interpret(&props::host(Arch::Aarch64), &[]).unwrap();
-    let columns = [
-        kvm(Arch::X86_64, "KVM x86_64", X86),
-        kvm(Arch::Aarch64, "KVM ARM64", ARM.as_bytes()),
-        hvf(),
-        vz(),
-        Column {
-            name: "Fake x86_64",
-            offers: vec![contract::<FakeLower>(&fake, Devices::Host)],
-        },
-        Column {
-            name: "Fake ARM64",
-            offers: vec![contract::<FakeLower>(&fake_arm, Devices::Host)],
-        },
-    ];
+    let mut backends = Backend::ALL.to_vec();
+    // The guides start with QEMU, and nobody chooses the simulation for a host.
+    backends.sort_by_key(|backend| match backend {
+        Backend::Qemu => 0,
+        Backend::Fake => 2,
+        _ => 1,
+    });
+    let mut columns = Vec::new();
+    let mut absent = String::new();
+    for backend in backends {
+        match configurations(backend) {
+            Ok(own) => {
+                assert!(!own.is_empty(), "say why {backend} has no column");
+                for offer in own.iter().flat_map(|column| &column.offers) {
+                    assert_eq!(offer.backend.as_str(), backend.key(), "see `Lower::ID`");
+                }
+                columns.extend(own);
+            }
+            Err(why) => writeln!(absent, "\n`{backend}` has no column because {why}.").unwrap(),
+        }
+    }
     let mut page = String::from(
         r#"---
 title: Backend capabilities
@@ -288,9 +325,10 @@ Roost generates this table from offline tests that check placement, launch plans
 - **Node** means the host needs an isolated image worker. Check `roost storage capabilities` for pool support.
 
 A blocked backend offers nothing. The table excludes blocked configurations.
-
-| Capability |"#,
+"#,
     );
+    page.push_str(&absent);
+    page.push_str("\n| Capability |");
     for column in &columns {
         write!(page, " {} |", column.name).unwrap();
     }
@@ -302,17 +340,13 @@ A blocked backend offers nothing. The table excludes blocked configurations.
         }
         page.push('\n');
     }
-    page.push_str(r#"
-## What varies
-
-- **QEMU/KVM** on Linux depends on the host CPU, the KVM nesting setting and the CPU controller. The ARM64 tests use an emulated machine list.
-- **QEMU/HVF** on Apple silicon needs EL2 for nesting. Disks must be raw and the VM must stop before a disk grows.
-- **VZ** on Apple silicon depends on the bundled helper, kernel and initramfs, and host hardware. Direct boot and EFI can coexist. VZ supports full NAT but cannot restrict access to the internet or LAN alone.
-- **Fake** simulates a backend for tests. Its offers describe the simulation only.
-
-## Capability names
-
-"#);
+    page.push_str("\n## What varies\n\n");
+    let mut varies: Vec<_> = columns.iter().map(|column| column.varies).collect();
+    varies.dedup();
+    for what in varies {
+        writeln!(page, "- {what}").unwrap();
+    }
+    page.push_str("\n## Capability names\n\n");
     for &cap in Cap::ALL {
         writeln!(page, "- `{cap}` — {}", cap.meta().doc).unwrap();
     }
