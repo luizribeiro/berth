@@ -1,10 +1,11 @@
 use std::collections::BTreeSet;
 
 use roost_api::{
-    AuthKind, COLLECTIONS, ImagePath, Method, OPS, OpScope, OpSpec, PayloadKind, VmPath, find, ops,
+    AuthKind, COLLECTIONS, ImagePath, InManifest, Manifest, Method, OPS, OpScope, OpSpec,
+    PayloadKind, VmPath, find, ops,
 };
 use roost_auth::{GuestExposure, Privilege, TargetKind};
-use schemars::SchemaGenerator;
+use schemars::{SchemaGenerator, schema_for};
 use serde_json::Value;
 
 fn placeholders(path: &str) -> Vec<&str> {
@@ -346,6 +347,59 @@ fn every_kind_the_manifest_declares_can_be_written() {
         assert_eq!(op.method, Method::Put);
     }
     assert!(find("web.get").is_none());
+}
+
+/// Whatever a caller can put in a request, a manifest can say too.
+#[test]
+fn an_entry_has_every_field_of_the_request() {
+    fn properties(schema: &Value) -> BTreeSet<String> {
+        let properties = schema["properties"].as_object().unwrap();
+        properties.keys().cloned().collect()
+    }
+    fn resolve<'a>(schema: &'a Value, defs: &'a Value) -> &'a Value {
+        match schema["$ref"].as_str() {
+            Some(target) => &defs[target.rsplit('/').next().unwrap()],
+            None => schema,
+        }
+    }
+
+    let manifest = schema_for!(Manifest);
+    let manifest = manifest.as_value();
+    for op in OPS.iter().filter(|op| op.method == Method::Put) {
+        let InManifest::Under(property) = op.manifest else {
+            continue;
+        };
+        let mut generator = SchemaGenerator::default();
+        let request = (op.request_schema)(&mut generator).unwrap();
+        let defs = Value::Object(generator.take_definitions(true));
+        let request = resolve(request.as_value(), &defs);
+
+        let kind = &manifest["properties"][property];
+        let entry = match kind["patternProperties"].as_object() {
+            Some(entries) => entries.values().next().unwrap(),
+            // The settings of a fleet or a node are one object, without labels.
+            None => {
+                let settings = &request["properties"]["spec"]["$ref"];
+                assert_eq!(kind["anyOf"][0]["$ref"], *settings, "{property}");
+                continue;
+            }
+        };
+        let entry = resolve(entry, &manifest["$defs"]);
+        let mut fields = properties(request);
+        if property == "images" {
+            // Its spec is not known before the image is.
+            fields.remove("spec");
+            fields.extend(properties(resolve(&request["properties"]["spec"], &defs)));
+            assert!(fields.remove("url"));
+            fields.insert("source".into());
+        } else {
+            let spec = |object: &Value| object["properties"]["spec"]["$ref"].clone();
+            assert!(spec(request).is_string(), "{property}");
+            assert_eq!(spec(entry), spec(request), "{property}");
+        }
+        let missing: Vec<_> = fields.difference(&properties(entry)).cloned().collect();
+        assert!(missing.is_empty(), "{property} lacks {missing:?}");
+    }
 }
 
 #[test]

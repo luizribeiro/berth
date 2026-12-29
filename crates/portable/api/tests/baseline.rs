@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use roost_api::{AuthKind, IfMatch, OPS, OpScope, OpSpec, PayloadKind, Rule};
+use roost_api::{AuthKind, IfMatch, InManifest, OPS, OpScope, OpSpec, PayloadKind, Rule};
 use roost_auth::GuestExposure;
 use serde_json::{Value, json};
 
@@ -44,6 +44,11 @@ fn facts(op: &OpSpec) -> Value {
         IfMatch::Optional => "optional",
         IfMatch::Required => "required",
     };
+    let declared_under = match op.manifest {
+        InManifest::Unrelated => None,
+        InManifest::Under(property) => Some(property),
+        InManifest::Never(_) => Some("never"),
+    };
     let alternate = (op.alternate).map(|(target, privilege)| format!("{privilege} on {target}"));
     json!({
         "id": op.id,
@@ -60,6 +65,7 @@ fn facts(op: &OpSpec) -> Value {
         "version": version,
         "guardsManager": op.guards_manager(),
         "manifest": op.manifest_kind(),
+        "declaredUnder": declared_under,
         "body": payload(op.body),
         "reply": payload(op.reply),
         "showsObject": op.shows_object,
@@ -74,13 +80,7 @@ fn by_id(rows: impl Iterator<Item = Value>) -> BTreeMap<String, Value> {
 
 #[test]
 fn no_operation_changed_with_its_place() {
-    // What an operation is in a manifest is not known here. The tests of xtask compare it.
-    let frozen = by_id(FROZEN.lines().map(|row| {
-        let mut row: Value = serde_json::from_str(row).unwrap();
-        let declared = row.as_object_mut().unwrap().remove("declaredUnder");
-        assert!(declared.is_some(), "{row}");
-        row
-    }));
+    let frozen = by_id(FROZEN.lines().map(|row| serde_json::from_str(row).unwrap()));
     let now = by_id(OPS.iter().map(|op| facts(op)));
     assert_eq!((FROZEN.lines().count(), OPS.len()), (137, 137));
     let ids: BTreeSet<_> = frozen.keys().chain(now.keys()).collect();

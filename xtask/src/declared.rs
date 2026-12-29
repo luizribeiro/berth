@@ -50,8 +50,8 @@ pub fn fleet_wide(properties: &BTreeSet<String>) -> anyhow::Result<Vec<&'static 
 
 #[cfg(test)]
 mod tests {
-    use roost_api::{Manifest, Method};
-    use schemars::{SchemaGenerator, schema_for};
+    use roost_api::Manifest;
+    use schemars::schema_for;
     use serde_json::Value;
 
     use super::*;
@@ -59,13 +59,6 @@ mod tests {
     fn properties(schema: &Value) -> BTreeSet<String> {
         let properties = schema["properties"].as_object().unwrap();
         properties.keys().cloned().collect()
-    }
-
-    fn resolve<'a>(schema: &'a Value, defs: &'a Value) -> &'a Value {
-        match schema["$ref"].as_str() {
-            Some(target) => &defs[target.rsplit('/').next().unwrap()],
-            None => schema,
-        }
     }
 
     #[test]
@@ -79,68 +72,5 @@ mod tests {
         names.insert("firewalls".into());
         let error = fleet_wide(&names).unwrap_err().to_string();
         assert!(error.contains("firewalls"), "{error}");
-    }
-
-    /// What each operation was in a manifest before the declarations moved to their resources.
-    #[test]
-    fn nothing_moved_in_or_out_of_the_manifest() {
-        let frozen = include_str!("../../crates/portable/api/tests/baseline/operations.jsonl");
-        let frozen: BTreeMap<_, _> = (frozen.lines())
-            .map(|row| {
-                let row: Value = serde_json::from_str(row).unwrap();
-                let text = |field: &str| row[field].as_str().map(str::to_owned);
-                (text("id").unwrap(), text("declaredUnder"))
-            })
-            .collect();
-        let now = OPS.iter().map(|op| {
-            let under = match op.manifest {
-                InManifest::Unrelated => None,
-                InManifest::Under(property) => Some(property.to_owned()),
-                InManifest::Never(_) => Some("never".to_owned()),
-            };
-            (op.id.to_owned(), under)
-        });
-        assert_eq!(now.collect::<BTreeMap<_, _>>(), frozen);
-    }
-
-    /// Whatever a caller can put in a request, a manifest can say too.
-    #[test]
-    fn an_entry_has_every_field_of_the_request() {
-        let manifest = schema_for!(Manifest);
-        let manifest = manifest.as_value();
-        for (property, ops) in declared() {
-            for op in ops.into_iter().filter(|op| op.method == Method::Put) {
-                let mut generator = SchemaGenerator::default();
-                let request = (op.request_schema)(&mut generator).unwrap();
-                let defs = Value::Object(generator.take_definitions(true));
-                let request = resolve(request.as_value(), &defs);
-
-                let kind = &manifest["properties"][property];
-                let entry = match kind["patternProperties"].as_object() {
-                    Some(entries) => entries.values().next().unwrap(),
-                    // The settings of a fleet or a node are one object, without labels.
-                    None => {
-                        let settings = &request["properties"]["spec"]["$ref"];
-                        assert_eq!(kind["anyOf"][0]["$ref"], *settings, "{property}");
-                        continue;
-                    }
-                };
-                let entry = resolve(entry, &manifest["$defs"]);
-                let mut fields = properties(request);
-                if property == "images" {
-                    // Its spec is not known before the image is.
-                    fields.remove("spec");
-                    fields.extend(properties(resolve(&request["properties"]["spec"], &defs)));
-                    assert!(fields.remove("url"));
-                    fields.insert("source".into());
-                } else {
-                    let spec = |object: &Value| object["properties"]["spec"]["$ref"].clone();
-                    assert!(spec(request).is_string(), "{property}");
-                    assert_eq!(spec(entry), spec(request), "{property}");
-                }
-                let missing: Vec<_> = fields.difference(&properties(entry)).cloned().collect();
-                assert!(missing.is_empty(), "{property} lacks {missing:?}");
-            }
-        }
     }
 }
