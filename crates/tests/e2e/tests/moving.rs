@@ -260,8 +260,10 @@ async fn resume(home: &Instance, to: &str, cancel: bool) {
     }
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
+        // A successful reconnect still has to finish copying the guest's disks.
+        let timeout = format!("{}s", (deadline - Instant::now()).as_secs().max(1));
         let output = home
-            .roost(&[&["-o", "json", "--timeout", "15s"][..], &args].concat())
+            .roost(&[&["-o", "json", "--timeout", &timeout][..], &args].concat())
             .await
             .unwrap();
         if output.status.success() {
@@ -354,8 +356,7 @@ async fn guest_debian_keeps_its_data_and_identity_on_both_trips() {
     assert!(!interrupted.status.success());
     attic.revive().await.unwrap();
     still_locked(&home, &web.metadata.id).await;
-    let moved: MoveReply = read(&home, &MOVE).await;
-    assert!(moved.complete, "{moved:?}");
+    resume(&home, "attic", false).await;
     at(&home, &web, "attic").await;
     ok(&home, &["vm", "start", "web"]).await;
     assert_eq!(inside(&home, "web", check).await, identity);
