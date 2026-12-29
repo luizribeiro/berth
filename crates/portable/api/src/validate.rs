@@ -6,11 +6,7 @@ use std::{
     net::{Ipv4Addr, Ipv6Addr},
 };
 
-use roost_auth::{
-    AclSpec, DeviceSpec, FleetSettings, GUEST_GRANTABLE, GrantSpec, GroupSpec, ProjectSpec,
-    RoleSpec, TokenSpec, UserSpec,
-};
-use roost_fleet_core::is_recipient;
+use roost_auth::FleetSettings;
 use roost_spec::{
     DiskSource, FieldError, Issues, PlacementTarget, VmSpec, code, validate_defaults,
     validate_limits,
@@ -21,24 +17,25 @@ use roost_types::{
 };
 
 use crate::{
-    BackupKeySpec, BackupVm, COLLECTIONS, CloneVm, CreateVm, ImageSpec, Kind, Manifest,
-    ManifestImageSource, NodeSettings, NodeSpec, PatchVm, PlanRequest, PortRange, PutKey,
-    PutRequest, RelaySpec, RelayTls, RestoreBackup, RestoreVm, StoragePoolSpec, VolumeSpec,
+    BackupVm, COLLECTIONS, CloneVm, CreateVm, Kind, Manifest, ManifestImageSource, NodeSettings,
+    PatchVm, PlanRequest, PortRange, PutKey, PutRequest, RelayTls, RestoreBackup, RestoreVm,
 };
 
 const MAX_TEXT: usize = 1024;
 const MAX_URL: usize = 2048;
 /// Nobody on the way may see or change what is downloaded.
-const IMAGE: &[&str] = &["https"];
-const RELAY: &[&str] = &["https", "http"];
+pub(crate) const IMAGE: &[&str] = &["https"];
+pub(crate) const RELAY: &[&str] = &["https", "http"];
 const MAX_LABELS: usize = 64;
-const MAX_VOLUME: GiB = GiB(64 << 10);
 /// With less, roost itself has no room beside its VMs.
 const LEAST_HOST_RESERVE: MiB = MiB(128);
 
 pub trait Validate {
-    /// Reports every problem at once, with paths relative to the object.
-    fn validate(&self) -> Result<(), Vec<FieldError>>;
+    /// Reports every problem at once, with paths relative to the object. The types of some objects
+    /// express everything.
+    fn validate(&self) -> Result<(), Vec<FieldError>> {
+        Ok(())
+    }
 }
 
 pub(crate) fn prefixed(issues: &mut Issues, prefix: &str, result: Result<(), Vec<FieldError>>) {
@@ -51,7 +48,7 @@ pub(crate) fn prefixed(issues: &mut Issues, prefix: &str, result: Result<(), Vec
     }
 }
 
-fn text(issues: &mut Issues, path: &str, text: &str) {
+pub(crate) fn text(issues: &mut Issues, path: &str, text: &str) {
     if text.len() > MAX_TEXT {
         issues.add(path, code::TOO_LONG, format!("at most {MAX_TEXT} bytes"));
     }
@@ -61,7 +58,7 @@ fn text(issues: &mut Issues, path: &str, text: &str) {
 }
 
 /// No password in it, because URLs are shown to everybody who may read the object.
-fn url(issues: &mut Issues, path: &str, url: &str, schemes: &[&str]) {
+pub(crate) fn url(issues: &mut Issues, path: &str, url: &str, schemes: &[&str]) {
     let rest = (schemes.iter()).find_map(|scheme| url.strip_prefix(scheme)?.strip_prefix("://"));
     let authority = rest.and_then(|rest| rest.split(['/', '?', '#']).next());
     let printable = url.bytes().all(|b| b.is_ascii_graphic());
@@ -100,7 +97,7 @@ fn host(issues: &mut Issues, path: &str, host: &str) {
     }
 }
 
-fn absolute(issues: &mut Issues, field: &str, path: &str) {
+pub(crate) fn absolute(issues: &mut Issues, field: &str, path: &str) {
     let clean = path.starts_with('/')
         && path.split('/').all(|part| part != ".." && part != ".")
         && !path.chars().any(char::is_control);
@@ -133,9 +130,9 @@ fn pins<'a>(issues: &mut Issues, spec: &VmSpec, pins: impl Iterator<Item = &'a N
 
 macro_rules! validate {
     ($($type:ty: |$value:ident, $issues:ident| $check:block)*) => {
-        $(impl Validate for $type {
-            fn validate(&self) -> Result<(), Vec<FieldError>> {
-                let ($value, mut issues) = (self, Issues::default());
+        $(impl $crate::Validate for $type {
+            fn validate(&self) -> Result<(), Vec<::roost_spec::FieldError>> {
+                let ($value, mut issues) = (self, ::roost_spec::Issues::default());
                 let $issues = &mut issues;
                 $check
                 issues.finish()
@@ -143,6 +140,8 @@ macro_rules! validate {
         })*
     };
 }
+
+pub(crate) use validate;
 
 validate! {
     CreateVm: |create, issues| {
@@ -160,33 +159,6 @@ validate! {
     CloneVm: |clone, issues| { labels(issues, &clone.labels); }
 
     PlanRequest: |plan, issues| { prefixed(issues, "spec", plan.spec.validate()); }
-
-    ImageSpec: |image, issues| {
-        if let Some(address) = &image.url {
-            url(issues, "url", address, IMAGE);
-        }
-    }
-
-    VolumeSpec: |volume, issues| {
-        if !(GiB(1)..=MAX_VOLUME).contains(&volume.size) {
-            issues.add("size", code::OUT_OF_RANGE, format!("must be 1 to {}", MAX_VOLUME.0));
-        }
-    }
-
-    StoragePoolSpec: |pool, issues| {
-        if let Some(path) = &pool.path {
-            absolute(issues, "path", path);
-        }
-    }
-
-    RelaySpec: |relay, issues| { url(issues, "url", &relay.url, RELAY); }
-
-    BackupKeySpec: |key, issues| {
-        if !is_recipient(&key.recipient) {
-            let message = "must be the public half of a key for backups, which begins with age1pq1";
-            issues.add("recipient", code::INVALID, message);
-        }
-    }
 
     RestoreBackup: |restore, issues| {
         labels(issues, &restore.labels);
@@ -218,8 +190,6 @@ validate! {
             issues.add("gracefulSeconds", code::CONFLICT, "only with stop");
         }
     }
-
-    NodeSpec: |_node, _issues| {}
 
     NodeSettings: |settings, issues| {
         let capacity = &settings.capacity;
@@ -302,41 +272,6 @@ validate! {
         }
     }
 
-    ProjectSpec: |project, issues| {
-        text(issues, "description", &project.description);
-        prefixed(issues, "defaults", validate_defaults(&project.defaults));
-    }
-
-    UserSpec: |user, issues| { text(issues, "displayName", &user.display_name); }
-
-    GroupSpec: |_group, _issues| {}
-
-    RoleSpec: |role, issues| { text(issues, "description", &role.description); }
-
-    AclSpec: |_acl, _issues| {}
-
-    TokenSpec: |_token, _issues| {}
-
-    DeviceSpec: |_device, _issues| {}
-
-    GrantSpec: |grant, issues| {
-        for privilege in &grant.privileges {
-            if !GUEST_GRANTABLE.contains(privilege) {
-                issues.add(
-                    "privileges",
-                    code::INVALID,
-                    format!("a guest can never get {privilege}"),
-                );
-            }
-        }
-        // It has no weight that a VM could have, and the guest would hear of a wrong weight in a spec
-        // that names none.
-        if grant.ceilings.vm_cpu_weight == 0 {
-            let message = "must be at least 1";
-            issues.add("ceilings.vmCpuWeight", code::OUT_OF_RANGE, message);
-        }
-    }
-
     Manifest: |manifest, issues| {
         if manifest.version != Manifest::VERSION {
             issues.add(
@@ -405,11 +340,12 @@ impl<S: Validate> Validate for PutKey<S> {
 
 #[cfg(test)]
 mod tests {
-    use roost_auth::{Signer as _, SoftwareKey};
+    use roost_auth::{GrantSpec, ProjectSpec, Signer as _, SoftwareKey};
     use serde::de::DeserializeOwned;
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::{ImageSpec, StoragePoolSpec};
 
     /// `path code` of every problem.
     fn problems<T: Validate + DeserializeOwned>(object: Value) -> Vec<String> {

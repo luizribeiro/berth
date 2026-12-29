@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Applied, DeleteQuery, List, ListQuery, NoBody, NoPath, NoStatus, NodePath, ProjectQuery,
-    PutQuery, PutRequest, Resource, declare::ops, payload::json_payload,
+    PutQuery, PutRequest, Resource, Validate, declare::ops, payload::json_payload,
 };
 
 pub type Node = Resource<NodeSpec, NodeStatus>;
@@ -53,6 +53,8 @@ ops! {
                 do it.",
         }
 }
+
+impl Validate for NodeSpec {}
 
 /// What the fleet says about a node. Labels are in the metadata.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

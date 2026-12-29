@@ -1,6 +1,6 @@
 use roost_auth::AclSpec;
 
-use crate::{NoStatus, Resource, declare::collection};
+use crate::{NoStatus, Resource, Validate, declare::collection};
 
 pub type AclEntry = Resource<AclSpec, NoStatus>;
 
@@ -14,3 +14,5 @@ collection! {
     ACL_PUT: "Create or replace an ACL entry",
     ACL_DELETE: "Delete an ACL entry",
 }
+
+impl Validate for AclSpec {}

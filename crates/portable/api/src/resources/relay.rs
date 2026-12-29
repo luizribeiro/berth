@@ -4,7 +4,11 @@ use roost_types::Name;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{NoStatus, Resource, declare::collection};
+use crate::{
+    NoStatus, Resource,
+    declare::collection,
+    validate::{RELAY, url, validate},
+};
 
 pub type Relay = Resource<RelaySpec, NoStatus>;
 
@@ -17,6 +21,10 @@ collection! {
     RELAY_GET: "Show a relay",
     RELAY_PUT: "Create or replace a relay",
     RELAY_DELETE: "Delete a relay",
+}
+
+validate! {
+    RelaySpec: |relay, issues| { url(issues, "url", &relay.url, RELAY); }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

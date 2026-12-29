@@ -3,7 +3,7 @@ use roost_types::TokenId;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Resource, declare::collection};
+use crate::{Resource, Validate, declare::collection};
 
 pub type Token = Resource<TokenSpec, TokenStatus>;
 
@@ -17,6 +17,8 @@ collection! {
     TOKEN_PUT: "Create or replace an API token",
     TOKEN_DELETE: "Revoke an API token for good and free its name",
 }
+
+impl Validate for TokenSpec {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

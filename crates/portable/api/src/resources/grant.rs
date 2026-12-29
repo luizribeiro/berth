@@ -1,13 +1,14 @@
 use std::collections::BTreeMap;
 
-use roost_auth::{GrantSpec, Usage};
+use roost_auth::{GUEST_GRANTABLE, GrantSpec, Usage};
+use roost_spec::code;
 use roost_types::{Name, NodeId, Sha256, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     Applied, DeleteQuery, List, ListQuery, NamePath, NoBody, NoPath, NoQuery, PutQuery, PutRequest,
-    Resource, declare::ops,
+    Resource, declare::ops, validate::validate,
 };
 
 pub type Grant = Resource<GrantSpec, GrantStatus>;
@@ -41,6 +42,26 @@ ops! {
     GRANT_DELETE: "grant.delete" Delete "/v1/access/grants/{name}"
         (NamePath, DeleteQuery, NoBody) -> NoBody
         { requires: GrantModify, success: 204, manifest: "grants" }
+}
+
+validate! {
+    GrantSpec: |grant, issues| {
+        for privilege in &grant.privileges {
+            if !GUEST_GRANTABLE.contains(privilege) {
+                issues.add(
+                    "privileges",
+                    code::INVALID,
+                    format!("a guest can never get {privilege}"),
+                );
+            }
+        }
+        // It has no weight that a VM could have, and the guest would hear of a wrong weight in a spec
+        // that names none.
+        if grant.ceilings.vm_cpu_weight == 0 {
+            let message = "must be at least 1";
+            issues.add("ceilings.vmCpuWeight", code::OUT_OF_RANGE, message);
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

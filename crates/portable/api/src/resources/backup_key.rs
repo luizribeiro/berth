@@ -1,8 +1,10 @@
+use roost_fleet_core::is_recipient;
+use roost_spec::code;
 use roost_types::Name;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{NoStatus, Resource, declare::collection};
+use crate::{NoStatus, Resource, declare::collection, validate::validate};
 
 pub type BackupKey = Resource<BackupKeySpec, NoStatus>;
 
@@ -15,6 +17,15 @@ collection! {
     BACKUP_KEY_GET: "Show the public half of a recovery key",
     BACKUP_KEY_PUT: "Create or replace a recovery key; later backups open with it",
     BACKUP_KEY_DELETE: "Take back a recovery key; it still opens earlier backups",
+}
+
+validate! {
+    BackupKeySpec: |key, issues| {
+        if !is_recipient(&key.recipient) {
+            let message = "must be the public half of a key for backups, which begins with age1pq1";
+            issues.add("recipient", code::INVALID, message);
+        }
+    }
 }
 
 /// The public half of a key that opens backups. The other half never reaches a node.

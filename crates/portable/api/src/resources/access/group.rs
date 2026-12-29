@@ -1,6 +1,6 @@
 use roost_auth::GroupSpec;
 
-use crate::{NoStatus, Resource, declare::collection};
+use crate::{NoStatus, Resource, Validate, declare::collection};
 
 pub type Group = Resource<GroupSpec, NoStatus>;
 
@@ -14,3 +14,5 @@ collection! {
     GROUP_PUT: "Create or replace a group",
     GROUP_DELETE: "Delete a group",
 }
+
+impl Validate for GroupSpec {}

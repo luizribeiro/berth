@@ -1,6 +1,10 @@
 use roost_auth::UserSpec;
 
-use crate::{NoStatus, Resource, declare::collection};
+use crate::{
+    NoStatus, Resource,
+    declare::collection,
+    validate::{text, validate},
+};
 
 pub type User = Resource<UserSpec, NoStatus>;
 
@@ -13,4 +17,8 @@ collection! {
     USER_GET: "Show a user",
     USER_PUT: "Create or replace a user",
     USER_DELETE: "Delete a user",
+}
+
+validate! {
+    UserSpec: |user, issues| { text(issues, "displayName", &user.display_name); }
 }

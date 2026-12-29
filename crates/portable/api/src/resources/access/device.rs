@@ -3,7 +3,7 @@ use roost_types::DeviceId;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Resource, declare::collection};
+use crate::{Resource, Validate, declare::collection};
 
 pub type Device = Resource<DeviceSpec, DeviceStatus>;
 
@@ -17,6 +17,8 @@ collection! {
     DEVICE_PUT: "Create or replace a device",
     DEVICE_DELETE: "Revoke a device for good and free its name",
 }
+
+impl Validate for DeviceSpec {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

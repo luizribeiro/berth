@@ -5,7 +5,11 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Applied, Bytes, ContentQuery, DeleteQuery, DigestPath, ExportQuery, ImagePath, ImportQuery,
     List, ListQuery, NoBody, NoPath, NoQuery, ProjectQuery, PutQuery, PutRequest, Resource,
-    StoredObject, declare::ops, lenient::open_enum, payload::json_payload,
+    StoredObject,
+    declare::ops,
+    lenient::open_enum,
+    payload::json_payload,
+    validate::{IMAGE, url, validate},
 };
 
 pub type Image = Resource<ImageSpec, ImageStatus>;
@@ -74,6 +78,14 @@ ops! {
     IMAGE_CONTENT: "image.content" Get "/v1/images/by-digest/{sha256}/content"
         (DigestPath, ContentQuery, NoBody) -> Bytes
         { requires: NodeRpc, caller: Node }
+}
+
+validate! {
+    ImageSpec: |image, issues| {
+        if let Some(address) = &image.url {
+            url(issues, "url", address, IMAGE);
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

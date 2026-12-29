@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Applied, DeleteQuery, List, ListQuery, NoBody, NoPath, PoolPath, ProjectQuery, PutQuery,
-    PutRequest, Resource, declare::ops, rule::touches,
+    PutRequest, Resource,
+    declare::ops,
+    rule::touches,
+    validate::{absolute, validate},
 };
 
 pub type StoragePool = Resource<StoragePoolSpec, StoragePoolStatus>;
@@ -33,6 +36,14 @@ ops! {
     STORAGE_DELETE: "storage.delete" Delete "/v1/storage-pools/{pool}"
         (PoolPath, DeleteQuery, NoBody) -> NoBody
         { requires: StorageModify, success: 204, manifest: "storagePools" }
+}
+
+validate! {
+    StoragePoolSpec: |pool, issues| {
+        if let Some(path) = &pool.path {
+            absolute(issues, "path", path);
+        }
+    }
 }
 
 touches! {
