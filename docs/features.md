@@ -92,6 +92,7 @@ A right that Roost doesn't have yet is a line in `privileges!` in [privilege.rs]
 Nothing asks for the rest.
 
 - **A test that somebody is refused**, for every rule but `Outside`. The tests that go over all operations take much of what they expect from the declaration, so they follow a wrong one. Show the order of the rights in [order.rs](../crates/bin/roostd/tests/route_walk/order.rs), and beside `facts` when an object counts.
+- **A rule that a handler has besides**, such as that only people, tokens and root can move a VM. The head of [what each operation asks for](permissions.md) names those, and it is written by hand in `HEAD` in [permissions.rs](../xtask/src/permissions.rs).
 
 ## A new operation
 
