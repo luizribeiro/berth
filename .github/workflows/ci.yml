@@ -217,7 +217,7 @@ jobs:
           'roost-sandbox'
           'roostd --test image_refusal'
           'roost-image-worker --test worker'
-          'roost-storage -E test(=tests::images::unavailable_inspection_blocks_images_before_a_transfer_or_write)'
+          'roost-storage --lib'
 
   # The packages for other systems. There is only room to cache QEMU, so they take long.
   packages:

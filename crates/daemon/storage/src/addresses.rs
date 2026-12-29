@@ -200,6 +200,7 @@ Local:
         }
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_kernel_lists_networks_as_expected() {
         let nearby = Nearby::read().unwrap();

@@ -1005,14 +1005,14 @@ async fn a_pull_waiter_sees_a_worker_failure_and_can_retry_the_same_image() {
 }
 
 #[tokio::test]
-async fn new_root_certificates_count_without_a_restart() {
+async fn downloads_follow_the_system_trust_store() {
     // The environment of a test cannot change while others run, so it is that of a child.
     const VARIABLE: &str = "SSL_CERT_FILE";
     const FILE: &str = "installed-later.pem";
     let file = std::env::var_os(VARIABLE).map(std::path::PathBuf::from);
     let Some(file) = file.filter(|file| file.ends_with(FILE)) else {
         let directory = tempfile::tempdir().unwrap();
-        let name = "tests::images::new_root_certificates_count_without_a_restart";
+        let name = "tests::images::downloads_follow_the_system_trust_store";
         let child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", name])
             .env(VARIABLE, directory.path().join(FILE))
@@ -1037,11 +1037,26 @@ async fn new_root_certificates_count_without_a_restart() {
     let ImageState::Failed { reason } = node.settled("debian").await else {
         panic!("nobody vouches for the server");
     };
-    assert!(reason.contains("ca-certificates"), "{reason}");
+    let mac = cfg!(target_os = "macos");
+    let expected = if mac {
+        "invalid peer certificate"
+    } else {
+        "ca-certificates"
+    };
+    assert!(reason.contains(expected), "{reason}");
 
     std::fs::write(file, &node.server.pem).unwrap();
     node.put(0, "debian", image).await.unwrap();
-    assert_eq!(node.settled("debian").await, ImageState::Ready);
+    let state = node.settled("debian").await;
+    if mac {
+        // Security.framework uses the keychain even when SSL_CERT_FILE changes.
+        let ImageState::Failed { reason } = state else {
+            panic!("the certificate is still untrusted");
+        };
+        assert!(reason.contains(expected), "{reason}");
+    } else {
+        assert_eq!(state, ImageState::Ready);
+    }
 }
 
 #[tokio::test]

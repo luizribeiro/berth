@@ -1,13 +1,6 @@
 //! Downloads for users, who must not reach through roostd what they cannot reach themselves.
 
-use std::{
-    collections::BTreeSet,
-    error::Error,
-    fmt, io,
-    net::{IpAddr, SocketAddr},
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::BTreeSet, error::Error, fmt, io, net::IpAddr, sync::Arc, time::Duration};
 
 use reqwest::{
     Certificate, Client, ClientBuilder, Response, Url,
@@ -54,10 +47,13 @@ impl Resolve for Resolver {
         let reach = self.0;
         Box::pin(async move {
             let found = tokio::net::lookup_host((name.as_str(), 0)).await?;
-            let allowed = Allowed::new(reach)?;
-            let allowed: Vec<SocketAddr> = found
-                .filter(|address| allowed.contains(address.ip()))
-                .collect();
+            let mut nearby = None;
+            let mut allowed = Vec::new();
+            for address in found {
+                if reach.allows(address.ip(), &mut nearby)? {
+                    allowed.push(address);
+                }
+            }
             if allowed.is_empty() {
                 return Err(Private.into());
             }
@@ -66,22 +62,20 @@ impl Resolve for Resolver {
     }
 }
 
-/// What a download may reach at this moment.
-struct Allowed(Option<Nearby>);
-
-impl Allowed {
-    fn new(reach: Reach) -> io::Result<Self> {
-        Ok(Self(match reach {
-            Reach::Public => Some(Nearby::read()?),
-            Reach::Anywhere => None,
-        }))
-    }
-
-    fn contains(&self, address: IpAddr) -> bool {
-        let Self(nearby) = self;
-        nearby
-            .as_ref()
-            .is_none_or(|nearby| is_public(address) && !nearby.contains(address))
+impl Reach {
+    // One lookup may return several addresses. Only a public candidate needs the node's routes.
+    fn allows(self, address: IpAddr, nearby: &mut Option<Nearby>) -> io::Result<bool> {
+        if self == Self::Anywhere {
+            return Ok(true);
+        }
+        if !is_public(address) {
+            return Ok(false);
+        }
+        let networks = match nearby {
+            Some(networks) => networks,
+            None => nearby.insert(Nearby::read()?),
+        };
+        Ok(!networks.contains(address))
     }
 }
 
@@ -167,9 +161,10 @@ impl Fetcher {
             };
             // The resolver never sees a host that is an address already.
             if let Some(address) = literal(&url) {
-                let allowed = Allowed::new(reach)
+                let allowed = reach
+                    .allows(address, &mut None)
                     .map_err(|error| internal(format!("the networks of this node: {error}")))?;
-                if !allowed.contains(address) {
+                if !allowed {
                     return Err(private());
                 }
             }
@@ -280,6 +275,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn private_addresses_are_refused_without_reading_routes() {
+        let mut nearby = None;
+        let address = "127.0.0.1".parse().unwrap();
+        assert!(!Reach::Public.allows(address, &mut nearby).unwrap());
+        assert!(Reach::Anywhere.allows(address, &mut nearby).unwrap());
+        assert!(nearby.is_none());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_public_address_requires_route_discovery() {
+        let address = "1.1.1.1".parse().unwrap();
+        assert!(Reach::Public.allows(address, &mut None).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_node_without_root_certificates_says_which_package_has_them() {
         // The environment of a test cannot change while others run, so it is that of a child.
