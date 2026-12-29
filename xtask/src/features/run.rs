@@ -555,10 +555,8 @@ mod tests {
             kind: "e2e".into(),
             suite: "macos".into(),
             name: "disk::rollback".into(),
-            variant: String::new(),
             shows: vec!["snapshot.rollback".into()],
-            refuses: vec![],
-            condition: String::new(),
+            ..Case::default()
         }
     }
 

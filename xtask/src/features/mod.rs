@@ -57,6 +57,9 @@ struct Case {
     shows: Vec<String>,
     refuses: Vec<String>,
     condition: String,
+    /// The file and line of the claims, for errors.
+    #[serde(skip)]
+    place: String,
 }
 
 impl Case {
@@ -141,7 +144,7 @@ struct Feature {
 struct Catalogue {
     features: BTreeMap<String, Feature>,
     targets: Vec<Target>,
-    tests: scan::Tests,
+    tests: scan::Links,
 }
 
 impl Catalogue {
@@ -231,9 +234,8 @@ impl Catalogue {
         ] {
             add(key, "workflow", None);
         }
-        let Matrix { mut targets } = serde_json::from_slice(&fs::read(
-            root.join("crates/tests/conformance/catalogue.json"),
-        )?)?;
+        let matrix = "crates/tests/conformance/catalogue.json";
+        let Matrix { mut targets } = serde_json::from_slice(&fs::read(root.join(matrix))?)?;
         // NixOS replaces KVM with TCG for one-vCPU guests. The emulator has no Roost offer.
         targets.push(Target {
             id: "tcg-x86_64".into(),
@@ -244,7 +246,7 @@ impl Catalogue {
             external: vec![],
             cases: vec![],
         });
-        let mut tests = scan::Tests::read(root)?;
+        let mut tests = scan::Links::read(root)?;
         for target in &mut targets {
             for scenario in target.cases.drain(..) {
                 tests.cases.push(Case {
@@ -254,6 +256,7 @@ impl Catalogue {
                     name: scenario.name,
                     shows: scenario.shows,
                     refuses: scenario.refuses,
+                    place: matrix.into(),
                     ..Case::default()
                 });
             }
@@ -283,7 +286,23 @@ impl Catalogue {
                 );
             }
         }
+        let mut names = BTreeSet::new();
         for case in &self.tests.cases {
+            // Two binaries of a package can have a test of the same name, and a command runs both.
+            ensure!(
+                names.insert((
+                    &case.target,
+                    &case.condition,
+                    &case.kind,
+                    &case.suite,
+                    &case.variant,
+                    &case.name
+                )),
+                "{}: another test of {} is {} as well",
+                case.place,
+                case.suite,
+                case.name
+            );
             ensure!(
                 matches!(
                     case.kind.as_str(),
@@ -306,15 +325,16 @@ impl Catalogue {
                         && endpoints
                             .iter()
                             .all(|id| self.targets.iter().any(|t| t.id == *id))),
-                "{} unknown target {}",
+                "{}: {} names the unknown target {}",
+                case.place,
                 case.name,
                 case.target
             );
             for key in case.shows.iter().chain(&case.refuses) {
                 ensure!(
                     self.features.contains_key(key),
-                    "{}::{} unknown feature {key}",
-                    case.suite,
+                    "{}: {} names the unknown feature {key}",
+                    case.place,
                     case.name
                 );
             }

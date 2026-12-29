@@ -40,23 +40,24 @@ check_fixture crates/tests/e2e/tests/rollback.rs 'package(=roost-e2e) | package(
 check_fixture crates/tests/conformance/catalogue.json 'package(=roost-conformance) | package(=xtask)'
 check_fixture nix/tests/moving.nix 'package(=xtask)'
 check_fixture docs/guide/backend-support.md 'package(=roost-conformance)'
-check_fixture crates/tests/checks/src/lifecycle.rs 'package(=roost-checks) | package(=roost-conformance) | package(=roost-e2e)'
+check_fixture crates/tests/checks/src/lifecycle.rs 'package(=roost-checks) | package(=roost-conformance) | package(=roost-e2e) | package(=xtask)'
 for probe in probe-1.0.0 probe-virt-1.0.0; do
     check_fixture "crates/backends/qemu/tests/data/$probe.jsonl" \
         'package(=roost-backend-qemu) | package(=roost-conformance)'
 done
 check_fixture crates/backends/qemu/tests/data/other.jsonl 'package(=roost-backend-qemu)'
 check_fixture crates/platform/transport/tests/fleet/mod.rs \
-    'package(=roost-e2e) | package(=roost-relay) | package(=roost-transport) | package(=roost-transport-iroh)'
-check_fixture crates/platform/transport/tests/other.rs 'package(=roost-transport)'
+    'package(=roost-e2e) | package(=roost-relay) | package(=roost-transport) | package(=roost-transport-iroh) | package(=xtask)'
+check_fixture crates/platform/transport/tests/other.rs 'package(=roost-transport) | package(=xtask)'
+check_fixture crates/platform/transport/tests/other.txt 'package(=roost-transport)'
 
 echo 'new' >crates/tests/one-more/src/$'a\nb.rs'
-[[ $("$filter") == 'package(=roost-one-more)' ]]
+[[ $("$filter") == 'package(=roost-one-more) | package(=xtask)' ]]
 git mv crates/tests/one/src/old.rs crates/tests/two/src/new.rs
 echo modified >crates/tests/two/src/lib.rs
-[[ $("$filter") == 'package(=roost-one) | package(=roost-one-more) | package(=roost-two)' ]]
+[[ $("$filter") == 'package(=roost-one) | package(=roost-one-more) | package(=roost-two) | package(=xtask)' ]]
 
-[[ $("$filter" --dependents) == 'rdeps(=roost-one) | rdeps(=roost-one-more) | rdeps(=roost-two)' ]]
+[[ $("$filter" --dependents) == 'rdeps(=roost-one) | rdeps(=roost-one-more) | rdeps(=roost-two) | rdeps(=xtask)' ]]
 touch Cargo.lock
 [[ $("$filter") == 'all()' ]]
 [[ $("$filter" --dependents) == 'all()' ]]

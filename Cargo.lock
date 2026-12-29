@@ -6643,6 +6643,7 @@ dependencies = [
  "anyhow",
  "cargo_metadata",
  "clap",
+ "proc-macro2",
  "roost-api",
  "roost-auth",
  "roost-caps",

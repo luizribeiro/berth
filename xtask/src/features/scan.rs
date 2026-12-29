@@ -1,9 +1,61 @@
-use std::{collections::BTreeMap, fs, path::Path};
+//! Finds which tests say that they show a feature.
+
+mod module;
+mod rust;
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context as _, Result, ensure};
-use syn::{Expr, Item, Lit, Meta};
 
 use super::Case;
+
+#[derive(Default)]
+pub(super) struct Links {
+    pub cases: Vec<Case>,
+    pub unmapped: Vec<String>,
+    /// What Cargo compiles.
+    files: BTreeSet<PathBuf>,
+}
+
+impl Links {
+    pub(super) fn read(root: &Path) -> Result<Self> {
+        let mut links = rust::read(root)?;
+        let dir = root.join("nix/tests");
+        let table = "nix/tests/evidence.toml";
+        let mut nix: BTreeMap<String, String> =
+            toml::from_str(&fs::read_to_string(root.join(table))?)?;
+        for entry in fs::read_dir(dir)? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|ext| ext == "nix") {
+                let name = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .context("invalid Nix test name")?;
+                if let Some(text) = nix.remove(name) {
+                    let base = Case {
+                        name: name.into(),
+                        suite: name.into(),
+                        kind: "nix".into(),
+                        place: table.into(),
+                        ..Case::default()
+                    };
+                    links
+                        .cases
+                        .extend(claims(&base, &text).with_context(|| name.to_owned())?);
+                } else {
+                    links.unmapped.push(format!("nix::{name}"));
+                }
+            }
+        }
+        ensure!(nix.is_empty(), "missing Nix tests {:?}", nix.keys());
+        links.unmapped.sort();
+        Ok(links)
+    }
+}
 
 fn claims(base: &Case, text: &str) -> Result<Vec<Case>> {
     let mut cases = BTreeMap::new();
@@ -57,232 +109,24 @@ fn claims(base: &Case, text: &str) -> Result<Vec<Case>> {
     Ok(cases.into_values().collect())
 }
 
-#[derive(Default)]
-pub(super) struct Tests {
-    pub cases: Vec<Case>,
-    pub unmapped: Vec<String>,
-}
-
-impl Tests {
-    fn rust(&mut self, file: &Path, base: Case, module: &str) -> Result<()> {
-        let source = fs::read_to_string(file)?;
-        if !source.contains("#[ignore") {
-            return Ok(());
+/// The files of a kind, relative to `root`.
+fn files(root: &Path, dir: impl AsRef<Path>, kind: &str) -> Result<BTreeSet<PathBuf>> {
+    let mut found = BTreeSet::new();
+    for entry in fs::read_dir(root.join(&dir))? {
+        let entry = entry?;
+        let path = dir.as_ref().join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            found.extend(files(root, path, kind)?);
+        } else if path.extension().is_some_and(|ext| ext == kind) {
+            found.insert(path);
         }
-        self.items(&syn::parse_file(&source)?.items, &base, module)
     }
-
-    fn items(&mut self, items: &[Item], base: &Case, module: &str) -> Result<()> {
-        for item in items {
-            if let Item::Mod(nested) = item
-                && let Some((_, inner)) = &nested.content
-            {
-                self.items(inner, base, &format!("{module}{}::", nested.ident))?;
-            }
-            let Item::Fn(function) = item else { continue };
-            let Some(ignore) = function
-                .attrs
-                .iter()
-                .find(|attr| attr.path().is_ident("ignore"))
-            else {
-                continue;
-            };
-            let name = format!("{module}{}", function.sig.ident);
-            let label = format!("{}::{name}", base.suite);
-            let reason = match &ignore.meta {
-                Meta::NameValue(meta) => match &meta.value {
-                    Expr::Lit(literal) => match &literal.lit {
-                        Lit::Str(value) => value.value(),
-                        _ => anyhow::bail!("{label} needs a literal ignore reason"),
-                    },
-                    _ => anyhow::bail!("{label} needs a literal ignore reason"),
-                },
-                _ => String::new(),
-            };
-            let Some((_, text)) = reason.split_once(';') else {
-                self.unmapped.push(label);
-                continue;
-            };
-            let case = Case {
-                name,
-                ..base.clone()
-            };
-            self.cases
-                .extend(claims(&case, text).with_context(|| label)?);
-        }
-        Ok(())
-    }
-
-    fn e2e(&mut self, directory: &Path, suite: Option<&str>) -> Result<()> {
-        for entry in fs::read_dir(directory)? {
-            let path = entry?.path();
-            let stem = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .context("invalid test path")?;
-            if path.is_dir() && path.join("main.rs").is_file() {
-                self.e2e(&path, Some(stem))?;
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
-                let (module, variant) = match (suite, stem) {
-                    (None, _) | (_, "main") => (String::new(), ""),
-                    (Some("macos"), "image_worker_stock") => ("image_worker::".into(), ""),
-                    (Some("macos"), "image_worker") => {
-                        ("image_worker::".into(), "wasmi-image-worker")
-                    }
-                    _ => (format!("{stem}::"), ""),
-                };
-                self.rust(
-                    &path,
-                    Case {
-                        suite: suite.unwrap_or(stem).into(),
-                        variant: variant.into(),
-                        kind: "e2e".into(),
-                        ..Case::default()
-                    },
-                    &module,
-                )?;
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) fn read(root: &Path) -> Result<Self> {
-        let mut tests = Self::default();
-        tests.e2e(&root.join("crates/tests/e2e/tests"), None)?;
-        for (kind, package, path, module, variant) in [
-            (
-                "proxy",
-                "roost-vmm-proxy",
-                "bin/vmm-proxy/src/tests/vz.rs",
-                "tests::vz::",
-                "",
-            ),
-            (
-                "proxy",
-                "roost-vmm-proxy",
-                "bin/vmm-proxy/src/tests/hvf.rs",
-                "tests::hvf::",
-                "",
-            ),
-            (
-                "proxy",
-                "roost-backup",
-                "daemon/backup/src/tests/darwin.rs",
-                "tests::darwin::",
-                "",
-            ),
-            (
-                "proxy",
-                "roost-archive",
-                "bin/archive/tests/darwin.rs",
-                "",
-                "",
-            ),
-            (
-                "package",
-                "roost-backup",
-                "daemon/backup/src/tests.rs",
-                "tests::",
-                "",
-            ),
-            (
-                "package",
-                "roost-storage",
-                "daemon/storage/src/inspect.rs",
-                "inspect::",
-                "wasmi-image-worker",
-            ),
-            (
-                "package",
-                "roost-image-worker",
-                "bin/image-worker/src/broker/guest_tests.rs",
-                "broker::guest_tests::",
-                "wasmi-image-worker",
-            ),
-            (
-                "package",
-                "roost-image-codec",
-                "portable/image-codec/tests/debian.rs",
-                "",
-                "",
-            ),
-        ] {
-            tests.rust(
-                &root.join("crates").join(path),
-                Case {
-                    kind: kind.into(),
-                    suite: package.into(),
-                    variant: variant.into(),
-                    ..Case::default()
-                },
-                module,
-            )?;
-        }
-        let dir = root.join("nix/tests");
-        let mut nix: BTreeMap<String, String> =
-            toml::from_str(&fs::read_to_string(dir.join("evidence.toml"))?)?;
-        for entry in fs::read_dir(dir)? {
-            let path = entry?.path();
-            if path.extension().is_some_and(|ext| ext == "nix") {
-                let name = path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .context("invalid Nix test name")?;
-                if let Some(text) = nix.remove(name) {
-                    let base = Case {
-                        name: name.into(),
-                        suite: name.into(),
-                        kind: "nix".into(),
-                        ..Case::default()
-                    };
-                    tests
-                        .cases
-                        .extend(claims(&base, &text).with_context(|| name.to_owned())?);
-                } else {
-                    tests.unmapped.push(format!("nix::{name}"));
-                }
-            }
-        }
-        ensure!(nix.is_empty(), "missing Nix tests {:?}", nix.keys());
-        tests.unmapped.sort();
-        Ok(tests)
-    }
+    Ok(found)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn inline_modules_keep_the_full_test_path() -> Result<()> {
-        let file = syn::parse_file(
-            r#"
-            mod tests {
-                mod deeper {
-                    #[test]
-                    #[ignore = "needs a fixture; shows image.inspect on any"]
-                    fn probe() {}
-                }
-                #[test]
-                #[ignore]
-                fn unlinked() {}
-            }
-        "#,
-        )?;
-        let base = Case {
-            kind: "package".into(),
-            suite: "worker".into(),
-            variant: "wasmi-image-worker".into(),
-            ..Case::default()
-        };
-        let mut tests = Tests::default();
-        tests.items(&file.items, &base, "inspect::")?;
-        assert_eq!(tests.unmapped, ["worker::inspect::tests::unlinked"]);
-        assert_eq!(tests.cases.len(), 1);
-        assert_eq!(tests.cases[0].name, "inspect::tests::deeper::probe");
-        assert_eq!(tests.cases[0].variant, base.variant);
-        Ok(())
-    }
 
     #[test]
     fn distinguish_refusals_targets_and_conditions() -> Result<()> {

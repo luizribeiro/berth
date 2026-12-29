@@ -65,7 +65,13 @@ Keep the original Rust test and add its claims to the ignore reason. A clause na
 
 List space-separated keys after `shows` or `refuses`. List space-separated targets after `on`. Only name behavior the test asserts. List multiple targets only when the test checks all of them in one invocation or when their native host architectures are mutually exclusive. If a host-dependent branch might not execute, put that claim in a separate clause ending in `when conditional`.
 
-Keep a suite's Linux image inputs on its `//! fixtures:` line. The feature runner skips those inputs for `any` and all-fake cases. Use `when xorriso` or `when roost-bundle` to request just that input. A named package probe can require its own build feature and tools. The [scanner](../xtask/src/features/scan.rs) records these exceptions. [NixOS links](../nix/tests/evidence.toml) use the same clauses and are checked against test filenames. Link only unconditional assertions in a NixOS build.
+Keep a suite's Linux image inputs on its `//! fixtures:` line. The feature runner skips those inputs for `any` and all-fake cases. Use `when xorriso` or `when roost-bundle` to request just that input. A named package probe can require its own build feature and tools.
+
+The [scanner](../xtask/src/features/scan.rs) follows the modules of every crate, including those for another system or build feature. It takes the package, suite, feature and system of a test from there, so a new test file needs no registration. An ignored test without claims is reported as unmapped. If another test starts an ignored one by name as a helper process, begin its reason with `only started`. The catalogue never lists or runs a helper.
+
+The scan has to tell what an attribute belongs to, so an ignored test inside a macro call, a function body or a `cfg_attr` is an error. A test with claims can depend on `target_os = "macos"` or `target_os = "linux"`. Any other condition on `target_os` is an error, because the runner could not tell where the test exists.
+
+[NixOS links](../nix/tests/evidence.toml) use the same clauses and are checked against test filenames. Link only unconditional assertions in a NixOS build.
 
 A VMM conformance scenario lists prerequisite capabilities in brackets. For example, `pause_stops_the_guest [SerialConsole, Pause] shows [Pause]` needs the console to observe pause. It proves pause. The focused `--cap` command selects the primary witnesses. Additional assertions and refusals are searchable through `just features`. Runtime offers narrow the claims in a result. Keep `just conformance qemu --list` for the raw VMM catalogue and `just e2e snapshots` to run a whole integration suite directly.
 
