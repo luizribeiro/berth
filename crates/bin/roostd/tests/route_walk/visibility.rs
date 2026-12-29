@@ -7,12 +7,12 @@ use roost_api::{COLLECTIONS, List, Method, OPS, OpScope, Operation, Verdict, Vm,
 use roost_auth::{DenyCode, PolicyKind, PolicySpec, Principal, Privilege, RoleSpec};
 use roost_fleet_core::RosterOp;
 use roost_service::FleetService as _;
-use roost_types::VmId;
+use roost_types::{BackupId, UnixMillis, VmId};
 use serde_json::{Value, json};
 
 use crate::{
     is_list,
-    world::{Caller, SECRET, World, acl, is_unwritten, name, request, root, user},
+    world::{BACKUP, Caller, SECRET, World, acl, is_unwritten, name, request, root, user},
 };
 
 /// The answer without what every answer has of its own.
@@ -248,6 +248,50 @@ async fn a_list_shows_whoever_has_no_role_only_their_own_keys() {
             _ => &[],
         };
         assert_eq!(names(Caller::ForeignOperator).await, own, "{op:?}");
+    }
+}
+
+/// An operation and a backup say on which node they are, but not what it is called.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_of_a_node_is_like_no_name_for_whoever_may_not_read_nodes() {
+    let world = World::new().await;
+    let shop = world.vm_in("yard", "shop").await;
+    let backup = BackupId::new(UnixMillis(7), [7; 10]);
+    world.back_up(backup, Some("yard"));
+    let list = request("GET", "/v1/operations?project=yard", &Value::Null);
+    let operations = world.send(root(), list).await.body;
+    let operation = operations["items"][0]["id"].as_str().unwrap();
+    (world.fleet).put("oscar", &acl("/projects/yard", user("oscar"), "admin"));
+    for op in [
+        ops::BACKUP_OPEN.spec,
+        ops::BACKUP_RESTORE.spec,
+        ops::BACKUP_DELETE.spec,
+        ops::OPERATION_GET.spec,
+    ] {
+        let ask = async |caller, node: &str| {
+            let call = world.call(op, &shop);
+            let path = if op.id == "operation.get" {
+                format!("/v1/operations/{operation}?node={node}")
+            } else {
+                let path = call.uri().path();
+                let path = path.replace("/nodes/home/", &format!("/nodes/{node}/"));
+                path.replace(BACKUP, &backup.to_string())
+            };
+            let body: Value = serde_json::from_slice(call.body()).unwrap_or_default();
+            let asked = request(op.method.key(), &path, &body);
+            world.ask(caller, op, asked).await
+        };
+        let oscar = Caller::ForeignOperator;
+        let not = ask(oscar, "nowhere").await;
+        assert_eq!(not.status, StatusCode::FORBIDDEN, "{op:?}: {}", not.body);
+        let not = text(not.body);
+        for node in ["home", "attic"] {
+            let there = ask(oscar, node).await;
+            assert_eq!(text(there.body), not, "{op:?} {node}");
+        }
+        // Whoever may read nodes is told.
+        let not = ask(Caller::Admin, "nowhere").await;
+        assert_eq!(not.status, StatusCode::NOT_FOUND, "{op:?}: {}", not.body);
     }
 }
 

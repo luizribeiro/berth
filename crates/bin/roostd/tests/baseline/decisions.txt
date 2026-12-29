@@ -5093,6 +5093,37 @@ volume.list May alice with alice-laptop: volume.read on volume /volumes/some in 
 volume.list May oscar with oscar-laptop: volume.read on volume /volumes/some in lab [] -> NoRole
 volume.put Permit root: volume.create on volume /volumes/some in lab [storage.use on storage /storage/default, volume.read] -> allow by LocalAdmin
 
+# visibility::a_name_of_a_node_is_like_no_name_for_whoever_may_not_read_nodes
+backup.delete Deny oscar with oscar-laptop: backup /vms/<1> backup#2 -> NoRole
+backup.delete Has oscar with oscar-laptop: node.read on node /nodes/attic at attic -> no
+backup.delete Has oscar with oscar-laptop: node.read on node /nodes/home -> no
+backup.delete Screen alice with alice-laptop: backup.delete on backup /vms/<1> backup#2 [] -> allow
+backup.delete Screen oscar with oscar-laptop: backup.delete on backup /vms/<1> backup#2 [] -> NoRole
+backup.open Deny oscar with oscar-laptop: backup /vms/<1> backup#2 -> NoRole
+backup.open Has oscar with oscar-laptop: node.read on node /nodes/attic at attic -> no
+backup.open Has oscar with oscar-laptop: node.read on node /nodes/home -> no
+backup.open Screen alice with alice-laptop: backup.restore on backup /vms/<1> backup#2 [] -> allow
+backup.open Screen oscar with oscar-laptop: backup.restore on backup /vms/<1> backup#2 [] -> NoRole
+backup.restore Deny oscar with oscar-laptop: backup /vms/<1> backup#2 -> NoRole
+backup.restore Has oscar with oscar-laptop: node.read on node /nodes/attic at attic -> no
+backup.restore Has oscar with oscar-laptop: node.read on node /nodes/home -> no
+backup.restore Screen alice with alice-laptop: backup.restore on backup /vms/<1> backup#2 [] -> allow
+backup.restore Screen oscar with oscar-laptop: backup.restore on backup /vms/<1> backup#2 [] -> NoRole
+operation.get Deny oscar with oscar-laptop: operation /vms/<1> <2> -> NoRole
+operation.get Has oscar with oscar-laptop: node.read on node /nodes/attic at attic -> no
+operation.get Has oscar with oscar-laptop: node.read on node /nodes/home -> no
+operation.get Screen alice with alice-laptop: operation.read on operation /vms/<1> <2> [] -> allow
+operation.get Screen oscar with oscar-laptop: operation.read on operation /vms/<1> <2> [] -> NoRole
+operation.list May root: operation.read on operation /vms/shop <1> in yard [] -> allow
+placement.plan Permit within vm.create root: vm.create on vm /projects/yard [network.use on network /projects/yard] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Has root: vm.credentials on vm /projects/yard -> yes
+vm.create Has root: vm.read on vm /projects/yard -> yes
+vm.create Permit root: vm.create on vm /projects/yard [network.use on network /projects/yard] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/yard [] -> allow
+vm.get Has root: vm.credentials on vm /vms/shop in yard -> yes
+vm.get Permit root: vm.read on vm /vms/shop in yard [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/shop in yard [] -> allow
+
 # visibility::a_new_vm_needs_rights_on_all_that_it_uses
 vm.create Has oscar with oscar-laptop: vm.credentials on vm /projects/yard -> yes
 vm.create Has oscar with oscar-laptop: vm.read on vm /projects/yard -> yes
