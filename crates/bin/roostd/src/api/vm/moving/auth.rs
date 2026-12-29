@@ -50,7 +50,15 @@ fn facts<'a>(
     nodes: &'a Nodes,
     spec: &CompleteSpec,
 ) -> Result<impl Facts<MoveObject> + use<'a>, Problem> {
-    let (place, named) = if request.cancel {
+    // Without `..`, so that somebody decides whether a new field names an object.
+    let MoveVm {
+        // The node that the argument `to` has already.
+        to: _,
+        switch_backend,
+        cancel,
+        dry_run: _,
+    } = request;
+    let (place, named) = if *cancel {
         // This gives the destination nothing, and has to work after that node has left the fleet.
         (None, SpecTargets::nothing_named())
     } else {
@@ -69,7 +77,7 @@ fn facts<'a>(
         Ok(match object {
             MoveObject::NewVm => vec![Target::new_vm(there.project.clone(), to)],
             MoveObject::Destination => vec![Target::node(to, nodes)],
-            MoveObject::Switched => when(request.switch_backend.is_some(), source),
+            MoveObject::Switched => when(switch_backend.is_some(), source),
         })
     };
     Ok((named, objects))

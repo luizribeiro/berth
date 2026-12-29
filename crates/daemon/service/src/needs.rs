@@ -2,7 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use roost_api::{CreateVm, Problem, ProblemCode, SpecUse};
 use roost_auth::{Demand, Nodes, ScopePath, Target};
-use roost_spec::{CompleteSpec, DiskSource, FieldError, ImageRef, PlacementTarget, code};
+use roost_spec::{
+    CompleteSpec, DiskSource, DiskSpec, FieldError, ImageRef, NicSpec, PlacementPrefer,
+    PlacementRequire, PlacementSpec, PlacementTarget, VmSpec, code,
+};
 use roost_types::{GiB, Name, NodeId, Reach, Sha256, VolumeRef};
 
 /// Everything that decides what a create needs.
@@ -59,10 +62,57 @@ impl SpecTargets {
         candidates: &[NodeId],
         pools_of_volumes: bool,
     ) -> Self {
+        // Without `..`, here and below, so that somebody decides whether a new field names an object.
+        let VmSpec {
+            disks,
+            placement:
+                PlacementSpec {
+                    target,
+                    profile: _,
+                    // These only say which of the nodes.
+                    require:
+                        PlacementRequire {
+                            backend: _,
+                            arch: _,
+                            node_labels: _,
+                            not_on: _,
+                            capabilities: _,
+                        },
+                    prefer:
+                        PlacementPrefer {
+                            backend: _,
+                            // Counts only for a caller that may see that VM.
+                            near: _,
+                            strategy: _,
+                        },
+                },
+            arch: _,
+            memory: _,
+            firmware: _,
+            cloud_init: _,
+            agent: _,
+            run_strategy: _,
+            stop: _,
+            autostart: _,
+            ttl_seconds: _,
+            on_expire: _,
+            protected: _,
+            delegate: _,
+            // Asked for below, where they have a value.
+            cpu: _,
+            nics: _,
+        } = &**spec;
         let mut all = Vec::new();
         let (mut images, mut pools) = (BTreeSet::new(), BTreeSet::new());
-        for disk in spec.disks.values() {
-            match &disk.source {
+        for disk in disks.values() {
+            let DiskSpec {
+                source,
+                storage,
+                size: _,
+                read_only: _,
+                boot_order: _,
+            } = disk;
+            match source {
                 DiskSource::Volume(volume) => {
                     let target = volumes.get(volume).cloned().unwrap_or_else(|| {
                         let volume = VolumeRef::Name(volume.clone());
@@ -81,7 +131,7 @@ impl SpecTargets {
                     all.push((SpecUse::AnyImage, any_image(at.node)));
                 }
             }
-            pools.insert(disk.storage.clone());
+            pools.insert(storage.clone());
         }
         let images = images.into_iter();
         all.extend(images.map(|image| (SpecUse::Image, Target::image(image, at.node))));
@@ -92,16 +142,25 @@ impl SpecTargets {
         if !spec.nics().is_empty() {
             all.push((SpecUse::Network, network()));
         }
+        let reaches_all = spec.nics().values().any(|nic| {
+            let NicSpec {
+                network: _,
+                mac: _,
+                reach,
+                forwards: _,
+            } = nic;
+            *reach == Some(Reach::All)
+        });
         // `all` opens services of the host to a guest, which is no smaller matter than a port of the guest
         // that is open to everybody.
-        if exposes(spec) || spec.reach() == Some(Reach::All) {
+        if exposes(spec) || reaches_all {
             all.push((SpecUse::OpenNetwork, network()));
         }
         if spec.nested() {
             let vm = Target::new_vm(at.project.clone(), at.node);
             all.push((SpecUse::Nested, vm));
         }
-        if spec.placement.target != PlacementTarget::Auto {
+        if *target != PlacementTarget::Auto {
             let nodes = candidates.iter();
             all.extend(nodes.map(|node| (SpecUse::Node, Target::node(*node, at.nodes))));
         }
