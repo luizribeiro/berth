@@ -10,6 +10,7 @@
     {
       lib,
       pkgs,
+      config,
       roostBuild,
       imageWorkerGuest,
       ...
@@ -17,7 +18,9 @@
     let
       onMac = lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "aarch64-darwin");
       helper = pkgs.callPackage ./darwin/vz.nix { };
+      guestAgent = config.packages.roost-guest-agent-setup;
       node = roostBuild {
+        passthru = { inherit guestAgent; };
         pname = "roost-node";
         profile = "dist";
         crates = [
@@ -39,6 +42,7 @@
           cat > "$out/libexec/roost/bundle.toml" <<EOF
           vz = "${helper}/bin/roost-vz"
           vmm-proxy = "$out/bin/roost-vmm-proxy"
+          guest-agent = "${guestAgent}"
           EOF
         '';
         meta.mainProgram = "roostd";

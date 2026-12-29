@@ -28,6 +28,7 @@ enum Programs {
 pub struct Vz {
     pub vz: PathBuf,
     pub vmm_proxy: PathBuf,
+    guest_agent: Option<PathBuf>,
     kernel: Option<PathBuf>,
     initrd: Option<PathBuf>,
     qemu: Option<PathBuf>,
@@ -227,7 +228,7 @@ impl Bundle {
             text,
             programs,
         };
-        for file in bundle.files() {
+        for file in bundle.files().into_iter().chain(bundle.guest_agent()) {
             if !file.is_absolute() {
                 return Err(HostError::Invalid(format!(
                     "{} is not an absolute path",
@@ -237,6 +238,14 @@ impl Bundle {
             if !file.exists() {
                 return Err(HostError::Missing(file.display().to_string()));
             }
+        }
+        if let Some(agent) = bundle.guest_agent()
+            && !agent.is_dir()
+        {
+            return Err(HostError::Invalid(format!(
+                "{} must be a directory",
+                agent.display()
+            )));
         }
         Ok(bundle)
     }
@@ -276,7 +285,6 @@ impl Bundle {
             ]
             .into_iter()
             .chain(&programs.cloud_hypervisor)
-            .chain(&programs.guest_agent)
             .map(PathBuf::as_path)
             .collect(),
         }
@@ -338,7 +346,11 @@ impl Bundle {
     /// A directory with the packages of the guest agent and the script that installs one of them.
     /// `None` when the bundle was built without it.
     pub fn guest_agent(&self) -> Option<&Path> {
-        self.linux().ok()?.guest_agent.as_deref()
+        match &self.programs {
+            Programs::Linux(programs) => programs.guest_agent.as_deref(),
+            #[cfg(target_os = "macos")]
+            Programs::Vz(programs) => programs.guest_agent.as_deref(),
+        }
     }
 
     /// A bundle of empty files in `directory`, for hosts that run no guests.
@@ -385,9 +397,14 @@ mod tests {
 
         let manifest = package.join("libexec/roost/bundle.toml");
         std::fs::create_dir_all(manifest.parent().unwrap()).unwrap();
-        std::fs::write(&manifest, format!("vz={helper:?}\nvmm-proxy={helper:?}\n")).unwrap();
+        let programs = format!("vz={helper:?}\nvmm-proxy={helper:?}\n");
+        let agent = package.join("setup");
+        std::fs::write(&manifest, format!("{programs}guest-agent={agent:?}\n")).unwrap();
+        assert!(discover().is_err());
+        std::fs::create_dir(&agent).unwrap();
         let found = discover().unwrap();
         assert_eq!(found.source(), manifest.canonicalize().unwrap());
+        assert_eq!(found.guest_agent(), Some(agent.as_path()));
         let runtime = found.vz().unwrap();
         runtime.check().unwrap();
         assert!(runtime.direct_boot().is_err());
@@ -396,8 +413,10 @@ mod tests {
         let custom = directory.path().join("custom.toml");
         let explicit = || Bundle::load_macos_daemon(Some(&custom), || panic!("explicit bundle"));
         assert!(explicit().is_err());
-        std::fs::copy(&manifest, &custom).unwrap();
-        assert_eq!(explicit().unwrap().source(), custom.canonicalize().unwrap());
+        std::fs::write(&custom, programs).unwrap();
+        let found = explicit().unwrap();
+        assert_eq!(found.source(), custom.canonicalize().unwrap());
+        assert!(found.guest_agent().is_none());
     }
 
     #[cfg(target_os = "macos")]
@@ -499,6 +518,9 @@ mod tests {
         let agent = directory.path().join("agent");
         std::fs::write(&path, format!("{}guest-agent = {agent:?}\n", bundle.text())).unwrap();
         Bundle::load(&path).unwrap_err();
+        std::fs::write(&agent, "").unwrap();
+        Bundle::load(&path).unwrap_err();
+        std::fs::remove_file(&agent).unwrap();
         std::fs::create_dir(&agent).unwrap();
         assert_eq!(
             Bundle::load(&path).unwrap().guest_agent(),

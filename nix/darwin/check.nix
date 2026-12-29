@@ -29,7 +29,9 @@ let
     ovmfVars = "/images/vars";
   };
   packages = {
-    roost-node = pkgs.emptyDirectory;
+    roost-node = pkgs.emptyDirectory // {
+      guestAgent = pkgs.emptyDirectory;
+    };
     roost = pkgs.writeShellScriptBin "roost" "exit 1";
   };
   darwinModules =
@@ -181,6 +183,7 @@ pkgs.runCommand "roost-darwin-module" { } ''
   grep -Fx 'kernel = "/images/Linux Image"' ${bundle direct}
   grep -Fx 'initrd = "/images/initrd"' ${bundle direct}
   if grep -q 'qemu' ${bundle direct}; then exit 1; fi
+  grep -Fx 'guest-agent = "${pkgs.emptyDirectory}"' ${bundle single}
   grep -Fx 'vz = "${pkgs.emptyDirectory}/bin/roost-vz"' ${bundle single}
   grep -Fx 'vmm-proxy = "${pkgs.emptyDirectory}/bin/roost-vmm-proxy"' ${bundle single}
   if grep -Eq 'kernel|initrd' ${bundle mixed}; then exit 1; fi

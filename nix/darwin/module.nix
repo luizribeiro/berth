@@ -43,6 +43,7 @@ let
   bin = "${cfg.package}/bin";
   paths = lib.filterAttrs (_: value: value != null) {
     vz = "${bin}/roost-vz";
+    guest-agent = cfg.package.guestAgent or null;
     vmm-proxy = "${bin}/roost-vmm-proxy";
     inherit (cfg) kernel initrd qemu;
     ovmf-code = cfg.ovmfCode;
