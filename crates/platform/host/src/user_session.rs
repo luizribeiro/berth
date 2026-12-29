@@ -40,6 +40,10 @@ pub enum UserCommand {
         #[cfg(target_os = "macos")]
         #[command(flatten)]
         backend: crate::BackendArgs<true>,
+        /// Refuse if this would change what the last start set up. Only launchd records settings of
+        /// a start: elsewhere they are in node.toml.
+        #[arg(long, hide = true)]
+        as_before: bool,
     },
     /// Stop roostd. VMs keep running unless asked otherwise.
     #[doc(alias = "roostd.user.down")]
@@ -93,16 +97,18 @@ pub fn main(args: UserArgs) -> anyhow::Result<()> {
 fn darwin(paths: Paths, command: UserCommand) -> anyhow::Result<()> {
     use roost_hostfx::{BackendSelection, Bundle, Launchd, prepare_user};
     enum Action {
-        Up(BackendSelection),
+        Up(BackendSelection, bool),
         Down { stop_vms: bool },
         Status,
     }
 
     let action = match command {
-        UserCommand::Up { backend, .. } => {
+        UserCommand::Up {
+            backend, as_before, ..
+        } => {
             let selection = BackendSelection::new(HostMode::User, backend.order)?;
             prepare_user(&paths)?;
-            Action::Up(selection)
+            Action::Up(selection, as_before)
         }
         UserCommand::Down { purge: true, .. } => {
             bail!("--purge is unavailable on macOS. Delete individual VMs with roost vm delete");
@@ -139,12 +145,12 @@ fn darwin(paths: Paths, command: UserCommand) -> anyhow::Result<()> {
     };
     connect()?;
     let message = match action {
-        Action::Up(backend) => {
+        Action::Up(backend, as_before) => {
             let runtime = Bundle::for_macos_daemon()?;
             let daemon = std::env::current_exe()
                 .and_then(|path| path.canonicalize())
                 .context("finding the running daemon")?;
-            let started = units.start_node(&daemon, &runtime, &backend)?;
+            let started = units.start_node(&daemon, &runtime, &backend, as_before)?;
             if let Err(error) = wait_until(ANSWER, || {
                 Ok(connect()?.is_some_and(|stream| ask(stream, ANSWER).is_ok()))
             }) {

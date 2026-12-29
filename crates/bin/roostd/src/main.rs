@@ -96,6 +96,11 @@ mod tests {
     }
 
     #[test]
+    fn every_system_takes_a_start_as_before() {
+        Cli::try_parse_from(["roostd", "user", "up", "--as-before"]).unwrap();
+    }
+
+    #[test]
     fn running_the_daemon_is_the_default_command() {
         let args = ["roostd", "--instance", "test", "--backend", "fake"];
         let cli = Cli::try_parse_from(args).unwrap();

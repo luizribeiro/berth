@@ -165,11 +165,13 @@ impl Launchd {
         Ok(state)
     }
 
+    /// `as_before` refuses to start with other settings than the last time.
     pub fn start_node(
         &self,
         daemon: &Path,
         bundle: &crate::Bundle,
         backends: &crate::BackendSelection,
+        as_before: bool,
     ) -> Result<bool, HostError> {
         let runtime = bundle.vz()?;
         runtime.check()?;
@@ -181,14 +183,18 @@ impl Launchd {
         // Registrations and their GC roots have to agree across concurrent up and down commands.
         let _lock = self.lock_node()?;
         let retain = || keep_programs(&self.paths, bundle, daemon);
+        let last = files::read_text(&file)?;
         if self.node_state()?.is_some() {
-            if files::read_text(&file)?.as_deref() != Some(job.as_str()) {
+            if last.as_deref() != Some(job.as_str()) {
                 return Err(HostError::Busy(
-                    "this launchd instance has different settings; run roostd user down before changing them".into(),
+                    "this node runs with different settings; stop it before changing them".into(),
                 ));
             }
             retain()?;
             return Ok(false);
+        }
+        if as_before {
+            check_as_before(&file, last.as_deref(), &job)?;
         }
         if let Err(error) = retain().and_then(|()| self.bootstrap(&file, &job)) {
             let _ = release_unloaded_programs(&self.paths, Duration::ZERO, || self.node_state());
@@ -273,6 +279,18 @@ impl Launchd {
         }
         Ok(())
     }
+}
+
+/// Fails if this job would replace a different one. Without a last one it is the first start.
+fn check_as_before(file: &Path, last: Option<&str>, job: &str) -> Result<(), HostError> {
+    if last.is_none_or(|last| last == job) {
+        return Ok(());
+    }
+    Err(HostError::Invalid(format!(
+        "the node was last started with other settings or by another release. {} has its backends \
+         and ROOST_BUNDLE. `roost local start` replaces them; name backends to keep with --backend",
+        file.display()
+    )))
 }
 
 fn release_unloaded_programs(
@@ -527,6 +545,19 @@ mod tests {
             )));
             assert!(job.contains("ROOST_BUNDLE") && job.contains("a&amp;b"));
         }
+        let node = |program: &str, order| {
+            let bundle = Some(Path::new("/test/bundle"));
+            units.plist(None, Path::new(program), bundle, order)
+        };
+        let (file, job) = node("/test/roostd", "vz,qemu").unwrap();
+        check_as_before(&file, None, &job).unwrap();
+        check_as_before(&file, Some(&job), &job).unwrap();
+        for (program, order) in [("/test/roostd", "qemu,vz"), ("/new/roostd", "vz,qemu")] {
+            let (_, last) = node(program, order).unwrap();
+            let refusal = check_as_before(&file, Some(&last), &job).unwrap_err();
+            assert!(refusal.to_string().contains("node.plist"), "{refusal}");
+        }
+
         let (_, job) = units
             .plist(Some(Job::Runner(vm)), program, None, "hvf")
             .unwrap();
