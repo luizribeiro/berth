@@ -806,7 +806,7 @@ that never start a VMM.
 
 GitHub Actions runs the same recipes for every push to `main` or `ci/**` and
 every pull request (`.github/workflows/ci.yml`). It finds end-to-end tests,
-conformance cases and VM tests by itself; a job with nothing to run is skipped.
+backends with conformance cases and VM tests by itself.
 
 ## Repository layout
 

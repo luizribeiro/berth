@@ -32,6 +32,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       vm: ${{ steps.plan.outputs.vm }}
+      backends: ${{ steps.plan.outputs.backends }}
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,7 +45,11 @@ jobs:
           tests=(nix/tests/*.nix) tests=("${tests[@]##*/}")
           vm=$(jq --null-input --compact-output '$ARGS.positional' --args -- "${tests[@]%.nix}")
           echo "vm=$vm" >> "$GITHUB_OUTPUT"
-          echo "VM tests: $vm." >> "$GITHUB_STEP_SUMMARY"
+          backends=$(jq --compact-output '[.targets[] | select(.no_cases == null).backend] | unique
+            | if . == [] then error("no backend has conformance cases") else . end' \
+            crates/tests/conformance/catalogue.json)
+          echo "backends=$backends" >> "$GITHUB_OUTPUT"
+          echo "VM tests: $vm. Backends: $backends." >> "$GITHUB_STEP_SUMMARY"
 
   lint:
     runs-on: ubuntu-26.04
@@ -104,11 +109,13 @@ jobs:
           cargo-cache: e2e
       - run: .github/each 'just e2e' $(basename --suffix .rs crates/tests/e2e/tests/*.rs)
 
+  # A backend that this runner cannot use fails, so that nobody takes its cases for tested.
   conformance:
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        backend: [fake, qemu]
+        backend: ${{ fromJSON(needs.plan.outputs.backends) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
