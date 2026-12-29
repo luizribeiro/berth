@@ -14,3 +14,5 @@ Choose the first row that describes the package's primary job. Keep the Cargo pa
 For example, the `storage` service uses the `store` library to persist data. The `relay` runs as a separate process. Tests specific to one crate stay with that crate.
 
 Register the package in [the dependency rules](../xtask/layers.toml) and run `just deps`. Those layers govern dependencies independently of the directory names. For example, `daemon/service` belongs to the platform dependency layer so all the daemon services can use its interfaces. The workspace tooling lives in [xtask](../xtask).
+
+[How Roost features get built](../docs/features.md) follows an operation through these packages, and says what to change in each.
