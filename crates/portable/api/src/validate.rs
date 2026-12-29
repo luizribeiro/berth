@@ -524,6 +524,25 @@ mod tests {
     }
 
     #[test]
+    fn a_relay_reads_its_certificate_from_absolute_paths() {
+        let found = |cert: &str, key: &str| {
+            problems::<NodeSettings>(json!({ "relay": {
+                "bind": "127.0.0.1:0",
+                "url": "https://relay.example.net",
+                "tls": { "files": { "cert": cert, "key": key } },
+            } }))
+        };
+        assert_eq!(found("/a", "/b"), NONE);
+        assert_eq!(
+            found("a", "b"),
+            [
+                "relay.tls.files.cert invalid",
+                "relay.tls.files.key invalid"
+            ]
+        );
+    }
+
+    #[test]
     fn memory_is_given_out_twice_at_most_and_the_host_keeps_some() {
         let settings = |capacity: Value| json!({ "capacity": capacity });
         for (capacity, path) in [
