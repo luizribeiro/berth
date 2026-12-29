@@ -421,6 +421,7 @@ fn camel_case(field: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use roost_auth::{Signer as _, SoftwareKey};
     use serde::de::DeserializeOwned;
     use serde_json::{Value, json};
 
@@ -686,5 +687,38 @@ mod tests {
             ]
         );
         assert_eq!(problems::<Manifest>(json!({})), NONE);
+    }
+
+    #[test]
+    fn the_mistakes_in_a_manifest_keep_their_order() {
+        let key = SoftwareKey::from_secret(&[7; 32]).unwrap().public();
+        let kinds = [
+            ("projects", json!({})),
+            ("users", json!({})),
+            ("groups", json!({})),
+            ("roles", json!({ "privileges": [] })),
+            (
+                "acl",
+                json!({ "path": "/", "subject": { "group": "ops" }, "role": "viewer" }),
+            ),
+            ("tokens", json!({ "owner": "ana", "publicKey": key })),
+            ("devices", json!({ "user": "ana", "publicKey": key })),
+            ("relays", json!({ "url": "https://relay.example.org" })),
+            ("backupKeys", json!({ "recipient": "age1pq1kvzza2" })),
+            ("nodes", json!({})),
+            ("grants", json!({ "project": "lab" })),
+            ("storagePools", json!({})),
+            ("volumes", json!({ "size": 8 })),
+            ("vms", json!({})),
+        ];
+        let labels: Value = (0..=MAX_LABELS)
+            .map(|n| (format!("l{n}"), json!("")))
+            .collect();
+        let mut manifest = json!({ "version": Manifest::VERSION });
+        for (kind, spec) in &kinds {
+            manifest[kind] = json!({ "x": { "labels": labels, "spec": spec } });
+        }
+        let expected = kinds.map(|(kind, _)| format!("{kind}.x.labels too_many"));
+        assert_eq!(problems::<Manifest>(manifest), expected);
     }
 }
