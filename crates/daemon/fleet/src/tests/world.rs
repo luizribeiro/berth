@@ -62,6 +62,8 @@ use crate::{
     peers::{attach, parse, request},
 };
 
+pub use roost_service::testing::key;
+
 /// Real time, which a test can move forward for the services. Signatures between nodes keep the
 /// real one.
 pub struct TestClock {
@@ -124,10 +126,6 @@ pub struct TestNode {
 
 pub fn name(text: &str) -> Name {
     text.parse().unwrap()
-}
-
-pub fn key(n: u8) -> SoftwareKey {
-    SoftwareKey::from_secret(&[n; 32]).unwrap()
 }
 
 /// How often each node came back without a goodbye to those that were connected to it.

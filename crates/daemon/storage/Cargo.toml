@@ -49,6 +49,7 @@ tempfile.workspace = true
 roost-forms.workspace = true
 roost-host.workspace = true
 roost-hostfx.workspace = true
+roost-service = { workspace = true, features = ["testing"] }
 roost-store = { workspace = true, features = ["testing"] }
 insta.workspace = true
 rcgen.workspace = true

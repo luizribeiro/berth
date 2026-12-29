@@ -17,21 +17,19 @@ use async_trait::async_trait;
 use roost_api::{ImageSettings, Problem, ProblemCode, PutRequest, Vm};
 use roost_auth::{
     AccessRequest, AuthContext, GuestExposure, NodeFacts, Nodes, Permit, Policy, PolicyKind,
-    PolicyObject, PolicySpec, Principal, Privilege, PrivilegeSet, ProjectSpec, ScopePath,
-    SoftwareKey, Target, authorize, effective_on,
+    PolicyObject, PolicySpec, Principal, Privilege, PrivilegeSet, ProjectSpec, ScopePath, Target,
+    authorize, effective_on,
 };
 use roost_host::FakeEffects;
 use roost_hostfx::{Env, Paths};
 use roost_privd_proto::{HostMode, HostRefusal, HostRequest, PoolId, RefusalKind, StorageRequest};
 use roost_service::{
-    Backend, Clock, Deps, Growth, ImageContent, Late, NodeConfig, NodeIdentity, StorageService,
-    WriteOptions, projects::project_named,
+    Backend, Deps, Growth, ImageContent, Late, NodeConfig, NodeIdentity, StorageService,
+    WriteOptions, projects::project_named, testing::TestClock,
 };
 use roost_spec::{Asker, GuestIdentity, VmSpec, mint, resolve};
 use roost_store::Store;
-use roost_types::{
-    FleetId, Labels, Millis, Name, NodeId, ObjectId, Sha256, UniqueName, UnixMillis, VmId,
-};
+use roost_types::{FleetId, Labels, Name, NodeId, ObjectId, Sha256, UniqueName, UnixMillis, VmId};
 use serde_json::json;
 
 use crate::{
@@ -62,18 +60,6 @@ fn rows_of_every_version_can_be_read() {
         crate::images::ImageRow,
         crate::images::ContentRow,
     );
-}
-
-struct TestClock(AtomicU64);
-
-impl Clock for TestClock {
-    fn now(&self) -> UnixMillis {
-        UnixMillis(self.0.load(Ordering::Relaxed))
-    }
-
-    fn monotonic(&self) -> Millis {
-        Millis(self.0.load(Ordering::Relaxed))
-    }
 }
 
 /// The user 0 may do everything, and others only what is in `rights`.
@@ -392,7 +378,7 @@ fn service(
         node: NodeIdentity {
             id: ME,
             name: name("attic"),
-            signer: Arc::new(SoftwareKey::from_secret(&[1; 32]).unwrap()),
+            signer: Arc::new(roost_service::testing::key(1)),
             transport_key: [0; 32],
         },
         config: Arc::new(NodeConfig::default()),

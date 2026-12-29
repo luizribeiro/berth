@@ -4,7 +4,7 @@ use std::{
     collections::BTreeMap,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicU32, AtomicU64, Ordering},
     },
 };
 
@@ -27,8 +27,8 @@ use roost_fleet_core::{
     ScoredNode, VmRecord, unsuitable, verify_evidence,
 };
 use roost_types::{
-    Arch, Blake3, Bytes64, Generation, InviteId, Labels, Manager, Name, NodeId, Sha256, UniqueName,
-    UnixMillis, VmId, VmRef,
+    Arch, Blake3, Bytes64, Generation, InviteId, Labels, Manager, Millis, Name, NodeId, Sha256,
+    UniqueName, UnixMillis, VmId, VmRef,
 };
 use tokio::sync::watch;
 
@@ -45,6 +45,19 @@ pub use crate::{
 
 pub fn key(n: u8) -> SoftwareKey {
     SoftwareKey::from_secret(&[n; 32]).expect("every secret is a key")
+}
+
+/// A clock that stands still until a test moves it.
+pub struct TestClock(pub AtomicU64);
+
+impl Clock for TestClock {
+    fn now(&self) -> UnixMillis {
+        UnixMillis(self.0.load(Ordering::Relaxed))
+    }
+
+    fn monotonic(&self) -> Millis {
+        Millis(self.0.load(Ordering::Relaxed))
+    }
 }
 
 pub fn metadata(id: String, name: Name, created_at: UnixMillis) -> Metadata {

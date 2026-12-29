@@ -16,7 +16,7 @@ use roost_api::{Backup, BackupAccess, BackupOrigin, OPS, OpenedBackup, Problem, 
 use roost_archive::pretend::Pretend;
 use roost_auth::{
     AccessRequest, AuthContext, GuestExposure, Permit, PolicyKind, PolicySpec, Principal,
-    ProjectSpec, SoftwareKey, authorize,
+    ProjectSpec, authorize,
 };
 use roost_backup_core::{
     BackedUpVm, EfiStore, KeyLabel, Manifest, NVRAM, PieceList, SavedIdentity,
@@ -26,13 +26,14 @@ use roost_host::{FakeEffects, HostEffects};
 use roost_hostfx::{Env, Paths};
 use roost_privd_proto::{CoreRequest, HostMode, HostRequest, PoolId, StorageRequest, VolumeOp};
 use roost_service::{
-    Backend, BackupService, Clock, Deps, DiskToTake, FillVolumes, FleetService, Late, NodeConfig,
-    NodeIdentity, SomeServices, TakeBackup, WantedBackup, testing::TestFleet,
+    Backend, BackupService, Deps, DiskToTake, FillVolumes, FleetService, Late, NodeConfig,
+    NodeIdentity, SomeServices, TakeBackup, WantedBackup,
+    testing::{TestClock, TestFleet},
 };
 use roost_spec::VmSpec;
 use roost_store::Store;
 use roost_types::{
-    BackupId, BackupRoot, Bytes64, GiB, HowTaken, Labels, Millis, Name, NodeId, Origins, Sha256,
+    BackupId, BackupRoot, Bytes64, GiB, HowTaken, Labels, Name, NodeId, Origins, Sha256,
     UniqueName, UnixMillis, VmId, VolumeId,
 };
 
@@ -42,18 +43,6 @@ mod darwin;
 const NOW: u64 = 1_790_000_000_000;
 const DAY: u64 = 24 * 60 * 60 * 1_000;
 const MIB: usize = 1 << 20;
-
-struct TestClock(AtomicU64);
-
-impl Clock for TestClock {
-    fn now(&self) -> UnixMillis {
-        UnixMillis(self.0.load(Ordering::Relaxed))
-    }
-
-    fn monotonic(&self) -> Millis {
-        Millis(self.0.load(Ordering::Relaxed))
-    }
-}
 
 struct TestEnv(PathBuf);
 
@@ -116,7 +105,7 @@ impl Node {
         let paths = Paths::new(HostMode::User, Some(&"test".parse().unwrap()), &env).unwrap();
         let host = host(paths);
         let clock = Arc::new(TestClock(AtomicU64::new(NOW)));
-        let signer = SoftwareKey::from_secret(&[key; 32]).unwrap();
+        let signer = roost_service::testing::key(key);
         let store = directory.path().join("vault");
         fs::create_dir(&store).unwrap();
         let mut root = BackupRoot::new(store.to_str().unwrap().to_owned());
