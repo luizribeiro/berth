@@ -9,7 +9,8 @@ use roost_api::{
 };
 use roost_auth::{
     BodyDigest, BuiltinRole, ChannelPrincipal, DenyCode, PolicySpec, Principal, Privilege,
-    RequestProof, RequestTarget, RoleSpec, Signed, Signer as _, Subject, TokenRole, TokenSpec,
+    RequestProof, RequestTarget, RoleSpec, Signed, Signer as _, Subject, Target, TokenRole,
+    TokenSpec, Use,
 };
 use roost_service::{moving::Move, testing::key};
 use roost_transport::ApiStream;
@@ -89,11 +90,10 @@ impl Offered {
         let vms = world.deps.late.vms().unwrap();
         let known = VmRef::Name(name("web"));
         let target = vms.target(&known, &name("lab")).await.unwrap();
-        let power = roost_auth::Use {
-            privilege: Privilege::VmPower,
-            target: &target,
-        };
-        let permit = permit_also(world, ops::VM_MOVE.spec, &target, &[power]);
+        let there = Target::new_vm(name("lab"), world.attic);
+        let uses = [(Privilege::VmPower, &target), (Privilege::VmCreate, &there)];
+        let uses = uses.map(|(privilege, target)| Use { privilege, target });
+        let permit = permit_also(world, ops::VM_MOVE.spec, &target, &uses);
         let seen = &web.metadata.resource_version;
         let source = vms.source().unwrap();
         let like_web = source.inspect(&permit, world.attic, seen, None).await;

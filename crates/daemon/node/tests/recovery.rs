@@ -16,7 +16,7 @@ use roost_api::{
     Applied, Condition, DesiredPower, OpState, Operation, PatchVm, PeerKind, Problem, ProblemCode,
     StopReason, Verdict, Vm,
 };
-use roost_auth::{AllowReason, SystemTask};
+use roost_auth::{AllowReason, Permit, Privilege, Signer as _, SystemTask, Target};
 use roost_fleet_core::{ReserveReply, Roster};
 use roost_host::{FakeEffects, HostEffects};
 use roost_privd_proto::{CoreRequest, HostRefusal, HostRequest, PoolId, RefusalKind, UnitVerb};
@@ -29,7 +29,7 @@ use roost_service::{
 use roost_spec::VmPhase;
 use roost_store::{Store, StoreError, Tx};
 use roost_types::{
-    Blake3, GiB, Millis, ObjectId, OperationId, ReservationId, UniqueName, VmId, VmRef,
+    Blake3, GiB, Millis, NodeId, ObjectId, OperationId, ReservationId, UniqueName, VmId, VmRef,
 };
 use serde_json::{Value, json};
 
@@ -1420,8 +1420,7 @@ async fn portable(node: &Node) -> VmId {
     vm
 }
 
-async fn switch_request(node: &Node, vm: VmId) -> (roost_auth::Permit, PatchVm, WriteOptions) {
-    use roost_auth::Privilege;
+async fn switch_request(node: &Node, vm: VmId) -> (Permit, PatchVm, WriteOptions) {
     let permit = node
         .on_with(
             "vm.patch",
@@ -1443,17 +1442,49 @@ async fn switch_request(node: &Node, vm: VmId) -> (roost_auth::Permit, PatchVm, 
     (permit, patch, options)
 }
 
+/// With these rights on the VM, and the one to make it on the other node.
+async fn to_move(node: &Node, vm: VmId, to: NodeId, on_vm: &[Privilege]) -> Permit {
+    let known = VmRef::Id(vm);
+    let target = node.vms.target(&known, &name("default")).await.unwrap();
+    let there = Target::new_vm(target.project.clone().unwrap(), to);
+    let on_vm = on_vm.iter().map(|privilege| (*privilege, target.clone()));
+    let uses: Vec<_> = on_vm.chain([(Privilege::VmCreate, there)]).collect();
+    let roster = node.deps.late.fleet().unwrap().roster();
+    let context = roster.auth(node.me(), node.deps.clock.now());
+    node.permit_for(&context, &node.admin(), "vm.move", &target, &uses, None)
+}
+
+#[tokio::test]
+async fn the_permit_to_give_a_move_up_begins_none() {
+    let world = World::arm64();
+    let node = world.boot().await;
+    let vm = portable(&node).await;
+    let seen = node.vm(vm).await.metadata.resource_version;
+    let source = node.vms.source().unwrap();
+    let [here, there] = [7, 8].map(|n| NodeId::from_digest(&key(n).public().digest()));
+    let on_vm = &[Privilege::VmPower];
+    let to_give_up = node.on_with("vm.move", vm, on_vm).await;
+    let elsewhere = to_move(&node, vm, there, on_vm).await;
+    for permit in [to_give_up, elsewhere] {
+        let problem = source.inspect(&permit, here, &seen, None).await;
+        let problem = problem.err().unwrap();
+        let detail = "the permit for vm.move does not include vm.create";
+        assert_eq!(problem.detail, detail);
+    }
+    let permit = to_move(&node, vm, here, on_vm).await;
+    source.inspect(&permit, here, &seen, None).await.unwrap();
+}
+
 #[tokio::test]
 async fn a_portable_move_omits_the_efi_store_only_with_credential_access() {
-    use roost_auth::{Privilege, Signer as _};
     let world = World::arm64();
     let node = world.boot().await;
     let vm = portable(&node).await;
     let before = node.definition(vm).await;
     let seen = node.vm(vm).await.metadata.resource_version;
-    let target = roost_types::NodeId::from_digest(&key(7).public().digest());
+    let target = NodeId::from_digest(&key(7).public().digest());
     let source = node.vms.source().unwrap();
-    let permit = node.on_with("vm.move", vm, &[Privilege::VmPower]).await;
+    let permit = to_move(&node, vm, target, &[Privilege::VmPower]).await;
     let switch = Some(roost_api::SwitchBackend {
         to: "fake".parse().unwrap(),
         reset_efi: true,
@@ -1466,13 +1497,8 @@ async fn a_portable_move_omits_the_efi_store_only_with_credential_access() {
     );
     let strict = source.inspect(&permit, target, &seen, None).await.unwrap();
     assert!(strict.volumes.fresh_efi_for.is_none());
-    let permit = node
-        .on_with(
-            "vm.move",
-            vm,
-            &[Privilege::VmPower, Privilege::VmCredentials],
-        )
-        .await;
+    let on_vm = [Privilege::VmPower, Privilege::VmCredentials];
+    let permit = to_move(&node, vm, target, &on_vm).await;
     let outgoing = source
         .inspect(&permit, target, &seen, switch.clone())
         .await

@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use roost_api::{DesiredPower, EventAction, LockInfo, Problem, ProblemCode};
-use roost_auth::{Permit, Privilege, Signed};
+use roost_auth::{Permit, Privilege, Signed, Target};
 use roost_fleet_core::{Roster, VmRecord};
 use roost_ops::host_problem;
 use roost_privd_proto::{CoreRequest, RefusalKind, VolumeOp};
@@ -188,6 +188,9 @@ impl Source for Handle {
     ) -> Result<Outgoing, Problem> {
         permit.require("vm.move")?;
         permit.require_also(Privilege::VmPower)?;
+        // Whoever gives a move up has a permit for the same operation, but not for this.
+        let there = Target::new_vm(permit.project_name()?.clone(), to);
+        permit.require_use(Privilege::VmCreate, &there)?;
         if switch_backend.is_some() {
             permit.require_also(Privilege::VmCredentials)?;
         }
