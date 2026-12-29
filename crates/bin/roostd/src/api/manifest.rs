@@ -659,13 +659,25 @@ impl Call {
             Kind::Node => self.node_and_manager(&NodeRef::Name(name.clone())).await,
             // Whoever writes them compares the manager, and says who it is only for a permit.
             Kind::NodeSettings => return Ok(true),
-            kind => {
+            Kind::Project
+            | Kind::User
+            | Kind::Group
+            | Kind::Role
+            | Kind::AclEntry
+            | Kind::Token
+            | Kind::Device
+            | Kind::Grant
+            | Kind::FleetSettings => {
                 let mut policies = PolicyKind::ALL.iter().copied();
-                match policies.find(|policy| Kind::from(*policy) == *kind) {
-                    Some(kind) => late.access()?.target(kind, name).await,
-                    None => return Ok(false),
-                }
+                let policy = policies.find(|policy| Kind::from(*policy) == *kind);
+                let policy = policy.ok_or_else(|| {
+                    let detail = format!("the access policy has no {kind}");
+                    Problem::new(ProblemCode::Internal, detail)
+                })?;
+                late.access()?.target(policy, name).await
             }
+            // No manifest has one.
+            Kind::Invite | Kind::Unknown => return Ok(false),
         };
         match target {
             Ok(target) => Ok(target.managed_by.as_ref() == Some(service)),
