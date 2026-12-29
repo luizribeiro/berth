@@ -44,29 +44,23 @@ pub fn add(routes: &mut Routes) {
     routes.add(&ops::STORAGE_DELETE, delete_pool);
 }
 
-struct Stored {
-    /// Only of a conversion.
-    source: Option<Target>,
-    pool: Target,
-}
-
-impl Facts for Stored {
-    type Object = StoredObject;
-
-    fn touched(&self, object: StoredObject) -> Result<Vec<Target>, Problem> {
-        Ok(match object {
-            StoredObject::Source => self.source.iter().cloned().collect(),
-            StoredObject::Pool => vec![self.pool.clone()],
-        })
-    }
-}
-
 impl Call {
-    /// Also in a pool that nobody made: whoever is refused does not learn whether there is one.
-    fn stored_in(&self, pool: &Name) -> Result<Stored, Problem> {
+    /// Only a conversion has a source. Nobody looks for that or for the pool: whoever is refused does
+    /// not learn whether there is one.
+    fn stored(
+        &self,
+        source: Option<&Name>,
+        pool: &Name,
+    ) -> Result<impl Facts<StoredObject> + use<>, Problem> {
         let nodes = self.deps().late.fleet()?.node_facts();
+        let source = source.map(|image| Target::image(image.clone(), self.me()));
         let pool = Target::storage(pool.clone(), self.me(), &nodes);
-        Ok(Stored { source: None, pool })
+        Ok(move |object| {
+            Ok(match object {
+                StoredObject::Source => source.iter().cloned().collect(),
+                StoredObject::Pool => vec![pool.clone()],
+            })
+        })
     }
 
     async fn with_known_users(&self, mut image: Image) -> Result<Image, Problem> {
@@ -122,7 +116,7 @@ async fn put_image(
 ) -> Result<Applied<Image>, Problem> {
     validated(&image)?;
     let target = call.image(&ImageRef::Name(path.image)).await?;
-    let stored = call.stored_in(&image.spec.storage)?;
+    let stored = call.stored(None, &image.spec.storage)?;
     let permit = call.permit_with(&target, &stored).await?;
     let options = call.put_options(&query)?;
     let storage = call.deps().late.storage()?;
@@ -177,7 +171,7 @@ fn missing(parameter: &str) -> Problem {
 async fn import(mut call: Call, path: ImagePath, query: ImportQuery) -> Result<Reply, Problem> {
     let target = call.image(&ImageRef::Name(path.image)).await?;
     let pool = query.storage.unwrap_or_else(Name::default_storage);
-    let stored = call.stored_in(&pool)?;
+    let stored = call.stored(None, &pool)?;
     let permit = call.permit_with(&target, &stored).await?;
     let signed = call.caller()?.upload;
     let sha256 = match (signed, query.sha256) {
@@ -214,11 +208,7 @@ async fn convert(
     request: ConvertImage,
 ) -> Result<Image, Problem> {
     let destination = call.image(&ImageRef::Name(path.image)).await?;
-    // Nobody looks for the source yet: whoever is refused does not learn whether there is one.
-    let stored = Stored {
-        source: Some(Target::image(request.source.clone(), call.me())),
-        ..call.stored_in(&request.storage)?
-    };
+    let stored = call.stored(Some(&request.source), &request.storage)?;
     let permit = call.permit_with(&destination, &stored).await?;
     let storage = call.deps().late.storage()?;
     let image = storage
@@ -293,7 +283,7 @@ async fn put_volume(
 ) -> Result<Applied<Volume>, Problem> {
     validated(&volume)?;
     let target = call.volume(&path.volume, query.project.clone()).await?;
-    let stored = call.stored_in(&volume.spec.storage)?;
+    let stored = call.stored(None, &volume.spec.storage)?;
     let permit = call.permit_with(&target, &stored).await?;
     let options = call.put_options(&query)?;
     let storage = call.deps().late.storage()?;

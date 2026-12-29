@@ -1,9 +1,8 @@
 use roost_api::{
-    CloneVm, CopyObject, CreateVm, Problem, ProblemCode, ProjectQuery, SpecUse, VmCreated, VmPath,
-    ops,
+    CloneVm, CopyObject, CreateVm, Problem, ProblemCode, ProjectQuery, VmCreated, VmPath, ops,
 };
 use roost_auth::Target;
-use roost_service::{Facts, UNKNOWN_IMAGE, settings};
+use roost_service::{UNKNOWN_IMAGE, settings};
 use roost_types::{Labels, Name, VmId};
 
 use super::{
@@ -16,26 +15,6 @@ use super::{
 
 pub fn add(routes: &mut Routes) {
     routes.add(&ops::VM_CLONE, clone);
-}
-
-/// A new VM with the disks of another one, or of a backup.
-pub struct Copied {
-    pub named: Vec<(SpecUse, Target)>,
-    pub vm: Target,
-}
-
-impl Facts for Copied {
-    type Object = CopyObject;
-
-    fn touched(&self, object: CopyObject) -> Result<Vec<Target>, Problem> {
-        match object {
-            CopyObject::Project => Ok(vec![self.vm.clone()]),
-        }
-    }
-
-    fn named(&self) -> Option<&[(SpecUse, Target)]> {
-        Some(&self.named)
-    }
 }
 
 async fn clone(
@@ -77,14 +56,12 @@ async fn copy(call: &Call, clone: CloneVm) -> Result<VmCreated, Problem> {
             .collect(),
     };
     let needs = call.needs(&copy, &completed.spec, &[call.me()]).await?;
-    let copied = Copied {
-        named: needs.uses,
-        vm: Target::new_vm(project, call.me()),
-    };
-    let permit = call.permit_with(source, &copied).await?;
+    let vm = Target::new_vm(project, call.me());
+    let facts = (needs.uses, |CopyObject::Project| Ok(vec![vm.clone()]));
+    let permit = call.permit_with(source, &facts).await?;
     let labels = clone.labels.clone();
     let vms = call.deps().late.vms()?;
     let created = vms.clone_vm(&permit, clone, &current.metadata.resource_version);
     let created = created.await?;
-    Ok(call.made(&copied.vm, created, labels, copy.spec))
+    Ok(call.made(&vm, created, labels, copy.spec))
 }

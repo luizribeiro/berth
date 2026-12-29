@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     BackupPath, BackupQuery, CopyObject, List, NoBody, NoPath, NoQuery, Operation, ProjectQuery,
-    VmCreated, VmPath, declare::ops, payload::json_payload, rule::touches,
+    VmCreated, VmPath, declare::ops, payload::json_payload, rule::object_family,
 };
 
 const NOT_A_STATE: &str =
@@ -25,7 +25,7 @@ ops! {
         {
             requires: BackupCreate,
             target: Vm,
-            uses: [Each(BackupObject::Stopped, VmPower)],
+            uses: [On(BackupObject::Stopped)],
             success: 202,
             not_in_manifest: NOT_A_STATE,
         }
@@ -60,7 +60,7 @@ ops! {
             // The same as for a copy of the VM itself.
             uses: [
                 Spec(ByCopy), OnTarget(VmConfigure), OnTarget(VmCredentials),
-                One(CopyObject::Project, VmCreate),
+                On(CopyObject::Project),
             ],
             listed_first: [VmConfigure, VmCredentials, VmCreate],
             success: 202,
@@ -73,10 +73,10 @@ ops! {
         { requires: BackupDelete, success: 204, version: Never, not_in_manifest: NOT_A_STATE }
 }
 
-touches! {
+object_family! {
     BackupObject {
         /// the VM, when it is to be stopped for the backup
-        Stopped,
+        Itself Stopped: [VmPower],
     }
 }
 

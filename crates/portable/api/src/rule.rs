@@ -2,17 +2,14 @@
 
 use roost_auth::Privilege;
 
-/// A right that a request takes besides that of its operation. The order of the rules is the order of
+/// What a request takes besides the right of its operation. The order of the rules is the order of
 /// the checks, and whoever is refused hears about the first that failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rule {
     /// On the object that the operation is about, whatever the request says.
     OnTarget(Privilege),
-    /// On the one object that every request touches in this way.
-    One(Touched, Privilege),
-    /// On every object that the request touches in this way. There can be none, so an object that is
-    /// always there takes [`Self::One`].
-    Each(Touched, Privilege),
+    /// On these objects, with every right that each of them takes.
+    Objects(&'static [ObjectRights]),
     /// On whatever a spec names, in the order in which it names it.
     Spec(Named),
     /// Not in the permit, because only its owner knows what the request comes down to.
@@ -30,22 +27,37 @@ impl Rule {
     /// Every privilege that the rule can ask for.
     pub fn privileges(&self) -> Vec<Privilege> {
         match self {
-            Self::OnTarget(privilege)
-            | Self::One(_, privilege)
-            | Self::Each(_, privilege)
-            | Self::InService(privilege, _) => vec![*privilege],
+            Self::OnTarget(privilege) | Self::InService(privilege, _) => vec![*privilege],
+            Self::Objects(all) => all
+                .iter()
+                .flat_map(|object| object.rights)
+                .copied()
+                .collect(),
             Self::Spec(named) => named.uses().map(SpecUse::privilege).collect(),
         }
     }
 }
 
-/// One way in which a request touches objects besides its target, without its type.
+/// The rights that an object of an [`ObjectFamily`] takes, without the type of the family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Touched {
+pub struct ObjectRights {
     pub(crate) family: &'static str,
     pub(crate) name: &'static str,
+    pub count: Count,
+    /// In the order of the checks.
+    pub rights: &'static [Privilege],
     /// Which objects, and when. Continues a sentence such as "`storage.use` on ...".
     pub about: &'static str,
+}
+
+/// How many targets one object of a family stands for in a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Count {
+    One,
+    /// There can be none, so an object that is always there is [`Self::One`].
+    Any,
+    /// The target of the operation, under a condition. Without one that is [`Rule::OnTarget`].
+    Itself,
 }
 
 /// How the operation relates to a manifest, which says what should be and not what to do.
@@ -59,24 +71,22 @@ pub enum InManifest {
     Never(&'static str),
 }
 
-/// Every way in which the requests of some operations touch objects besides their target. The daemon
-/// finds the objects with an exhaustive match, so a new way does not compile until it does.
-pub trait Touches: Copy + 'static {
+/// The objects that the requests of some operations touch, each of which takes rights of its own. The
+/// daemon finds their targets with an exhaustive match, so it does not compile without those of a new
+/// object.
+pub trait ObjectFamily: Copy + 'static {
     const ALL: &'static [Self];
-
-    fn touched(self) -> Touched;
+    /// What each of them takes, in the same order.
+    const RIGHTS: &'static [ObjectRights];
 }
 
-/// For operations whose rules are only about their target or about a spec.
+/// For operations without a rule about an object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NothingElse {}
 
-impl Touches for NothingElse {
+impl ObjectFamily for NothingElse {
     const ALL: &'static [Self] = &[];
-
-    fn touched(self) -> Touched {
-        match self {}
-    }
+    const RIGHTS: &'static [ObjectRights] = &[];
 }
 
 /// `///` leaves a space before the text.
@@ -90,8 +100,10 @@ pub(crate) const fn text_of(doc: &'static str) -> &'static str {
     }
 }
 
-macro_rules! touches {
-    ($(#[$meta:meta])* $name:ident { $($(#[doc = $about:literal])+ $variant:ident,)* }) => {
+macro_rules! object_family {
+    ($(#[$meta:meta])* $name:ident {
+        $($(#[doc = $about:literal])+ $count:ident $variant:ident: [$($right:ident),+],)*
+    }) => {
         $(#[$meta])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum $name {
@@ -99,63 +111,57 @@ macro_rules! touches {
         }
 
         impl $name {
-            pub(crate) const fn as_touched(self) -> $crate::Touched {
+            pub(crate) const fn with_rights(self) -> $crate::ObjectRights {
                 match self {
-                    $(Self::$variant => $crate::Touched {
+                    $(Self::$variant => $crate::ObjectRights {
                         family: concat!(module_path!(), "::", stringify!($name)),
                         name: stringify!($variant),
+                        count: $crate::Count::$count,
+                        rights: &[$(::roost_auth::Privilege::$right),+],
                         about: $crate::rule::text_of(concat!($($about),+)),
                     },)*
                 }
             }
         }
 
-        impl $crate::Touches for $name {
+        impl $crate::ObjectFamily for $name {
             const ALL: &'static [Self] = &[$(Self::$variant),*];
-
-            fn touched(self) -> $crate::Touched {
-                self.as_touched()
-            }
+            const RIGHTS: &'static [$crate::ObjectRights] = &[$(Self::$variant.with_rights()),*];
         }
     };
 }
-pub(crate) use touches;
+pub(crate) use object_family;
 
-touches! {
+object_family! {
     /// What a spec can name, each of which takes a right of its own. The reference lists them in this
     /// order. The checks follow the spec.
     SpecUse {
         /// each image that the spec names
-        Image,
+        Any Image: [ImageUse],
         /// all images, when the spec names one by its digest
-        AnyImage,
+        Any AnyImage: [ImageUse],
         /// each volume that the spec names
-        Volume,
+        Any Volume: [VolumeUse],
         /// each storage pool that gets a disk
-        Pool,
+        Any Pool: [StorageUse],
         /// the network of the project, when the VM has an interface
-        Network,
+        Any Network: [NetworkUse],
         /// the network of the project, when the guest reaches services of the host or a port is open on
         /// more than the loopback address
-        OpenNetwork,
+        Any OpenNetwork: [NetworkExpose],
         /// the project, when the VM may run VMs of its own
-        Nested,
+        Any Nested: [VmNest],
         /// each node that may run the VM, when the spec says where it should
-        Node,
+        Any Node: [NodeTarget],
     }
 }
 
 impl SpecUse {
     pub const fn privilege(self) -> Privilege {
-        match self {
-            Self::Image | Self::AnyImage => Privilege::ImageUse,
-            Self::Volume => Privilege::VolumeUse,
-            Self::Pool => Privilege::StorageUse,
-            Self::Network => Privilege::NetworkUse,
-            Self::OpenNetwork => Privilege::NetworkExpose,
-            Self::Nested => Privilege::VmNest,
-            Self::Node => Privilege::NodeTarget,
-        }
+        let [right] = self.with_rights().rights else {
+            panic!("everything that a spec names takes one right")
+        };
+        *right
     }
 }
 
@@ -202,5 +208,43 @@ impl Named {
     pub fn uses(self) -> impl Iterator<Item = SpecUse> {
         let all = SpecUse::ALL.iter().copied();
         all.filter(move |named| self.includes(*named))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        BackupObject, ChangeObject, CopyObject, MoveObject, OPS, RenameObject, SnapshotObject,
+        StoredObject,
+    };
+
+    /// Without a rule nobody would ask for the rights of an object.
+    #[test]
+    fn a_rule_names_every_object() {
+        let mut declared: Vec<_> = [
+            BackupObject::RIGHTS,
+            ChangeObject::RIGHTS,
+            CopyObject::RIGHTS,
+            MoveObject::RIGHTS,
+            RenameObject::RIGHTS,
+            SnapshotObject::RIGHTS,
+            StoredObject::RIGHTS,
+        ]
+        .concat();
+        let mut ruled = Vec::new();
+        for rule in OPS.iter().flat_map(|op| op.rules) {
+            if let Rule::Objects(all) = rule {
+                ruled.extend_from_slice(all);
+            }
+        }
+        for all in [&mut declared, &mut ruled] {
+            all.sort_by_key(|object| (object.family, object.name));
+            all.dedup();
+        }
+        assert_eq!(
+            ruled, declared,
+            "an object without a rule, or a family that is missing in the list above"
+        );
     }
 }

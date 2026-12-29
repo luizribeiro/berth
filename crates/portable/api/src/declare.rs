@@ -225,17 +225,11 @@ macro_rules! rule {
     (OnTarget ($privilege:ident)) => {
         $crate::Rule::OnTarget(::roost_auth::Privilege::$privilege)
     };
-    (One ($family:ident::$touched:ident, $privilege:ident)) => {
-        $crate::Rule::One(
-            $family::$touched.as_touched(),
-            ::roost_auth::Privilege::$privilege,
-        )
+    (On ($family:ident::$object:ident)) => {
+        $crate::Rule::Objects(&[$family::$object.with_rights()])
     };
-    (Each ($family:ident::$touched:ident, $privilege:ident)) => {
-        $crate::Rule::Each(
-            $family::$touched.as_touched(),
-            ::roost_auth::Privilege::$privilege,
-        )
+    (Every ($family:ident)) => {
+        $crate::Rule::Objects(<$family as $crate::ObjectFamily>::RIGHTS)
     };
     (Spec ($named:ident)) => {
         $crate::Rule::Spec($crate::Named::$named)
@@ -384,7 +378,7 @@ mod tests {
                 uses: [
                     Spec(ByCopy),
                     InService(GrantBind, Handout),
-                    One(SpecUse::Image, ImageUse),
+                    On(SpecUse::Image),
                     OnTarget(VmPower),
                 ],
                 listed_first: [VmPower],

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::SwitchBackend;
 use crate::{
     NoBody, NoPath, NoQuery, NodeRef, ProjectQuery, Upgrade, VmPath, declare::ops,
-    payload::json_payload, rule::touches,
+    payload::json_payload, rule::object_family,
 };
 
 ops! {
@@ -18,13 +18,7 @@ ops! {
             requires: VmConfigure,
             uses: [
                 OnTarget(VmPower),
-                Each(MoveObject::NewVm, VmCreate),
-                Each(MoveObject::Destination, NodeTarget),
-                Each(MoveObject::Switched, VmCredentials),
-                Each(MoveObject::Pool, StorageUse),
-                Each(MoveObject::Network, NetworkUse),
-                Each(MoveObject::OpenNetwork, NetworkExpose),
-                Each(MoveObject::Nested, VmNest),
+                Every(MoveObject),
             ],
             listed_first: [VmCredentials],
             not_in_manifest: "An operation is not a state.",
@@ -36,25 +30,25 @@ ops! {
         { requires: NodeRpc, target: Node, runs_on: Local, caller: Node, success: 101 }
 }
 
-touches! {
+object_family! {
     /// Cancelling a move touches none of these. It gives the destination nothing, and has to work after
     /// that node has left the fleet.
     MoveObject {
         /// the VM that the destination gets, in the same project, unless the move is cancelled
-        NewVm,
+        Any NewVm: [VmCreate],
         /// the destination, unless the move is cancelled
-        Destination,
+        Any Destination: [NodeTarget],
         /// the VM, when it switches its backend
-        Switched,
+        Itself Switched: [VmCredentials],
         /// each storage pool of the destination that gets a disk
-        Pool,
+        Any Pool: [StorageUse],
         /// the network of the project on the destination, when the VM has an interface
-        Network,
+        Any Network: [NetworkUse],
         /// the network of the project on the destination, when the guest reaches services of the host or
         /// a port is open on more than the loopback address
-        OpenNetwork,
+        Any OpenNetwork: [NetworkExpose],
         /// the VM that the destination gets, when it may run VMs of its own
-        Nested,
+        Any Nested: [VmNest],
     }
 }
 

@@ -4,8 +4,8 @@ use bytes::Bytes;
 use http::{header::IF_MATCH, request::Parts};
 use hyper::body::Incoming;
 use roost_api::{
-    AuditRecord, AuthKind, MANAGER_HEADER, Method, OpScope, OpSpec, PeerKind, Problem, ProblemCode,
-    PutQuery, Validate, Verdict,
+    AuditRecord, AuthKind, MANAGER_HEADER, Method, ObjectFamily, OpScope, OpSpec, PeerKind,
+    Problem, ProblemCode, PutQuery, Validate, Verdict,
     ops::{NODERPC_LEASE, WHOAMI_GET},
 };
 use roost_auth::{
@@ -315,20 +315,20 @@ impl Call {
     }
 
     /// For operations with rules about what else the request touches.
-    pub async fn permit_with<F: Facts>(
+    pub async fn permit_with<O: ObjectFamily>(
         &self,
         target: &Target,
-        facts: &F,
+        facts: &impl Facts<O>,
     ) -> Result<Permit, Problem> {
         self.permit_for(self.spec, target, facts).await
     }
 
     /// For another operation that this one consists of. The caller must be allowed to do it alone.
-    pub async fn permit_for<F: Facts>(
+    pub async fn permit_for<O: ObjectFamily>(
         &self,
         spec: &'static OpSpec,
         target: &Target,
-        facts: &F,
+        facts: &impl Facts<O>,
     ) -> Result<Permit, Problem> {
         self.decide(&Checks::of(spec, target, facts)?).await
     }
@@ -360,7 +360,11 @@ impl Call {
     }
 
     /// Like [`Self::screen`], when what the request says is known already.
-    pub async fn screen_with<F: Facts>(&self, target: &Target, facts: &F) -> Result<(), Problem> {
+    pub async fn screen_with<O: ObjectFamily>(
+        &self,
+        target: &Target,
+        facts: &impl Facts<O>,
+    ) -> Result<(), Problem> {
         let checks = Checks::of(self.spec, target, facts)?;
         match self.judge(Phase::Screen, &checks)? {
             Ok(_) => Ok(()),

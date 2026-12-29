@@ -2,7 +2,7 @@
 //! leave out a rule or add one of its own.
 
 use roost_api::{
-    Named, NothingElse, OpSpec, Problem, ProblemCode, Rule, SpecUse, Touched, Touches, ops,
+    Count, Named, NothingElse, ObjectFamily, ObjectRights, OpSpec, Problem, ProblemCode, Rule, ops,
 };
 use roost_auth::{
     AccessRequest, AuthContext, Demand, Denied, Permit, Principal, Privilege, Target, Use,
@@ -11,18 +11,17 @@ use roost_auth::{
 use roost_fleet_core::VerifiedCaller;
 use roost_types::{Manager, Name};
 
-use crate::Needs;
+use crate::{Needs, SpecTargets};
 
-/// What a request touches besides the target of its operation, as far as the rules ask.
-pub trait Facts: Send + Sync {
-    type Object: Touches;
+/// What a request touches, as far as the rules of its operation ask. Usually a closure with an
+/// exhaustive match, so a new object does not compile until somebody finds its targets.
+pub trait Facts<O: ObjectFamily>: Send + Sync {
+    /// The targets that an object stands for in this request, in the order of the checks. A lookup
+    /// that fails has to be an error: without targets there is nothing to check.
+    fn targets(&self, object: O) -> Result<Vec<Target>, Problem>;
 
-    /// All objects that the request touches in this way, in the order of the checks. A lookup that
-    /// fails has to be an error: without objects there is nothing to check.
-    fn touched(&self, object: Self::Object) -> Result<Vec<Target>, Problem>;
-
-    /// What the spec of the request names, in its order, if it has one.
-    fn named(&self) -> Option<&[(SpecUse, Target)]> {
+    /// What the spec of the request names, if it has one.
+    fn named(&self) -> Option<&SpecTargets> {
         None
     }
 
@@ -32,24 +31,41 @@ pub trait Facts: Send + Sync {
     }
 }
 
-/// For operations whose rules are all about their target.
-impl Facts for () {
-    type Object = NothingElse;
+impl<O, F> Facts<O> for F
+where
+    O: ObjectFamily,
+    F: Fn(O) -> Result<Vec<Target>, Problem> + Send + Sync,
+{
+    fn targets(&self, object: O) -> Result<Vec<Target>, Problem> {
+        self(object)
+    }
+}
 
-    fn touched(&self, object: NothingElse) -> Result<Vec<Target>, Problem> {
+/// For operations whose rules are all about their target.
+impl Facts<NothingElse> for () {
+    fn targets(&self, object: NothingElse) -> Result<Vec<Target>, Problem> {
         match object {}
     }
 }
 
-/// For a new VM.
-impl Facts for Needs {
-    type Object = NothingElse;
+/// What the spec names, and the objects that the request touches besides.
+impl<O: ObjectFamily, F: Facts<O>> Facts<O> for (SpecTargets, F) {
+    fn targets(&self, object: O) -> Result<Vec<Target>, Problem> {
+        self.1.targets(object)
+    }
 
-    fn touched(&self, object: NothingElse) -> Result<Vec<Target>, Problem> {
+    fn named(&self) -> Option<&SpecTargets> {
+        Some(&self.0)
+    }
+}
+
+/// For a new VM.
+impl Facts<NothingElse> for Needs {
+    fn targets(&self, object: NothingElse) -> Result<Vec<Target>, Problem> {
         match object {}
     }
 
-    fn named(&self) -> Option<&[(SpecUse, Target)]> {
+    fn named(&self) -> Option<&SpecTargets> {
         Some(&self.uses)
     }
 
@@ -58,11 +74,9 @@ impl Facts for Needs {
     }
 }
 
-/// The objects that the facts have for a rule.
-fn touched<F: Facts>(spec: &OpSpec, touched: Touched, facts: &F) -> Result<Vec<Target>, Problem> {
-    let mut all = F::Object::ALL.iter().copied();
-    let object = all.find(|object| object.touched() == touched);
-    facts.touched(object.ok_or_else(|| unanswered(spec))?)
+/// For an object that a request touches only when something is so.
+pub fn when(is_so: bool, target: &Target) -> Vec<Target> {
+    is_so.then(|| target.clone()).into_iter().collect()
 }
 
 fn unanswered(spec: &OpSpec) -> Problem {
@@ -71,6 +85,46 @@ fn unanswered(spec: &OpSpec) -> Problem {
 
 fn internal(detail: String) -> Problem {
     Problem::new(ProblemCode::Internal, detail)
+}
+
+fn targets_of<O: ObjectFamily>(
+    spec: &OpSpec,
+    object: &ObjectRights,
+    target: &Target,
+    facts: &impl Facts<O>,
+) -> Result<Vec<Target>, Problem> {
+    let mut family = O::ALL.iter().zip(O::RIGHTS);
+    let (found, _) = (family.find(|(_, its)| *its == object)).ok_or_else(|| unanswered(spec))?;
+    let targets = facts.targets(*found)?;
+    let fits = match object.count {
+        Count::One => targets.len() == 1,
+        Count::Any => true,
+        Count::Itself => targets.is_empty() || targets.iter().eq([target]),
+    };
+    if !fits {
+        let detail = format!("{} has other targets than {object:?}", spec.id);
+        return Err(internal(detail));
+    }
+    Ok(targets)
+}
+
+/// Fails if the facts have something that no rule asks about, because then nobody asks for its rights.
+fn all_ruled<O: ObjectFamily>(spec: &OpSpec, facts: &impl Facts<O>) -> Result<(), Problem> {
+    let is_ruled = |object| {
+        let about = |rule: &Rule| matches!(rule, Rule::Objects(all) if all.contains(object));
+        spec.rules.iter().any(about)
+    };
+    let names_spec = |rule: &Rule| matches!(rule, Rule::Spec(_));
+    let mut has_more = facts.named().is_some() && !spec.rules.iter().any(names_spec);
+    has_more |= !O::RIGHTS.is_empty() && !O::RIGHTS.iter().any(is_ruled);
+    for (object, its) in O::ALL.iter().zip(O::RIGHTS) {
+        has_more = has_more || !is_ruled(its) && !facts.targets(*object)?.is_empty();
+    }
+    if has_more {
+        let detail = format!("{} touches something that no rule is about", spec.id);
+        return Err(internal(detail));
+    }
+    Ok(())
 }
 
 /// Who asks, and for whom. Without its grant or its manager a question has an answer as well, but it
@@ -104,28 +158,28 @@ pub struct Checks<'a> {
 }
 
 impl<'a> Checks<'a> {
-    pub fn of<F: Facts>(
+    pub fn of<O: ObjectFamily>(
         spec: &'static OpSpec,
         target: &'a Target,
-        facts: &F,
+        facts: &impl Facts<O>,
     ) -> Result<Self, Problem> {
         if !spec.listed.is_empty() {
             let detail = format!("{} lists rights that no rule explains", spec.id);
             return Err(internal(detail));
         }
+        all_ruled(spec, facts)?;
         let mut uses = Vec::new();
         let mut demand = None;
         for rule in spec.rules {
             match rule {
                 Rule::OnTarget(privilege) => uses.push((*privilege, target.clone())),
-                Rule::One(object, privilege) => {
-                    let [target] = <[_; 1]>::try_from(touched(spec, *object, facts)?)
-                        .map_err(|_| internal(format!("{} touches one {object:?}", spec.id)))?;
-                    uses.push((*privilege, target));
-                }
-                Rule::Each(object, privilege) => {
-                    let targets = touched(spec, *object, facts)?.into_iter();
-                    uses.extend(targets.map(|target| (*privilege, target)));
+                Rule::Objects(all) => {
+                    for object in *all {
+                        let targets = targets_of(spec, object, target, facts)?;
+                        for right in object.rights {
+                            uses.extend(targets.iter().map(|target| (*right, target.clone())));
+                        }
+                    }
                 }
                 Rule::Spec(part) => {
                     let named = facts.named().ok_or_else(|| unanswered(spec))?;
@@ -253,7 +307,7 @@ pub fn holds(
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
-    use roost_api::{CreateVm, SnapshotObject};
+    use roost_api::{BackupObject, ChangeObject, CreateVm, RenameObject, SnapshotObject};
     use roost_auth::{DenyCode, NodeFacts, Nodes, Policy};
     use roost_spec::CompleteSpec;
     use roost_types::{FleetId, GiB, Labels, NodeId, Sha256, UnixMillis};
@@ -269,16 +323,10 @@ mod tests {
         manifest: None,
     };
 
-    struct Pools(Result<Vec<&'static str>, Problem>);
-
-    impl Facts for Pools {
-        type Object = SnapshotObject;
-
-        fn touched(&self, object: SnapshotObject) -> Result<Vec<Target>, Problem> {
-            let SnapshotObject::Pool = object;
-            let pools = self.0.clone()?.into_iter();
+    fn pools(found: Result<Vec<&'static str>, Problem>) -> impl Facts<SnapshotObject> {
+        move |SnapshotObject::Pool| {
             let target = |pool: &str| Target::storage(pool.parse().unwrap(), ME, &<_>::default());
-            Ok(pools.map(target).collect())
+            Ok(found.clone()?.into_iter().map(target).collect())
         }
     }
 
@@ -359,7 +407,7 @@ mod tests {
     #[test]
     fn rules_become_checks_in_their_order() {
         let (restore, vm) = (ops::VM_SNAPSHOT_RESTORE.spec, vm());
-        let checks = Checks::of(restore, &vm, &Pools(Ok(vec!["fast", "slow"]))).unwrap();
+        let checks = Checks::of(restore, &vm, &pools(Ok(vec!["fast", "slow"]))).unwrap();
         assert_eq!(
             uses(&checks),
             [
@@ -379,40 +427,80 @@ mod tests {
     fn a_lookup_that_failed_is_not_an_empty_answer() {
         let lost = || Problem::new(ProblemCode::Unavailable, "the VM is gone");
         let (create, vm) = (ops::VM_SNAPSHOT_CREATE.spec, vm());
-        let problem = Checks::of(create, &vm, &Pools(Err(lost()))).unwrap_err();
+        let problem = Checks::of(create, &vm, &pools(Err(lost()))).unwrap_err();
         assert_eq!(problem.code, ProblemCode::Unavailable);
-        // Whether its pools are known says nothing about who may delete a snapshot.
-        let delete = ops::VM_SNAPSHOT_DELETE.spec;
-        let checks = Checks::of(delete, &vm, &Pools(Err(lost()))).unwrap();
-        assert_eq!(uses(&checks), ["vm.credentials /projects/lab"]);
     }
 
     #[test]
     fn whoever_leaves_a_rule_without_an_answer_gets_no_checks() {
         let vm = vm();
-        let refused = |spec, pools: Option<Vec<&'static str>>| {
-            let checks = match pools {
-                Some(pools) => Checks::of(spec, &vm, &Pools(Ok(pools))),
-                None => Checks::of(spec, &vm, &()),
-            };
-            assert_eq!(checks.unwrap_err().code, ProblemCode::Internal);
+        let refused = |spec| {
+            let problem = Checks::of(spec, &vm, &()).unwrap_err();
+            assert_eq!(problem.code, ProblemCode::Internal);
         };
         let (create, start) = (ops::VM_SNAPSHOT_CREATE.spec, ops::VM_START.spec);
-        refused(create, None);
-        refused(ruled(start, &[Rule::Spec(Named::Everything)]), None);
+        refused(create);
+        refused(ruled(start, &[Rule::Spec(Named::Everything)]));
         // A right that no rule explains.
         let listed = &[Privilege::VmPower];
-        refused(Box::leak(Box::new(OpSpec { listed, ..*start })), None);
+        refused(Box::leak(Box::new(OpSpec { listed, ..*start })));
 
-        let [_, Rule::Each(pool, privilege)] = create.rules else {
-            panic!("a snapshot takes a right on each pool");
+        let rename = |projects| {
+            let facts = move |RenameObject::Project| Ok(vec![self::vm(); projects]);
+            Checks::of(ops::VM_RENAME.spec, &vm, &facts)
         };
-        let one = ruled(start, Box::leak(Box::new([Rule::One(*pool, *privilege)])));
-        refused(one, Some(vec![]));
-        refused(one, Some(vec!["fast", "slow"]));
-        let pools = Pools(Ok(vec!["fast"]));
-        let checks = Checks::of(one, &vm, &pools).unwrap();
-        assert_eq!(uses(&checks)[0], "storage.use /storage/fast");
+        for wrong in [0, 2] {
+            let problem = rename(wrong).unwrap_err();
+            assert_eq!(problem.code, ProblemCode::Internal);
+        }
+        let checks = rename(1).unwrap();
+        assert_eq!(uses(&checks)[0], "vm.create /projects/lab");
+    }
+
+    /// Such an operation would never ask for the right that the object takes.
+    #[test]
+    fn facts_that_no_rule_asks_for_give_no_checks() {
+        let vm = vm();
+        let refused = |checks: Result<Checks<'_>, Problem>| {
+            assert_eq!(checks.unwrap_err().code, ProblemCode::Internal);
+        };
+        let start = ops::VM_START.spec;
+        // Even while the request touches nothing of the family, so that any test finds it.
+        refused(Checks::of(start, &vm, &pools(Ok(Vec::new()))));
+        refused(Checks::of(start, &vm, &(SpecTargets::nothing_named(), ())));
+
+        // `Switched`, and none of the others.
+        const SWITCHED: &[Rule] = &[Rule::Objects(&[ChangeObject::RIGHTS[0]])];
+        let one = ruled(start, SWITCHED);
+        let touching = |wanted: &'static [ChangeObject]| {
+            let facts = |object| Ok(when(wanted.contains(&object), &vm));
+            Checks::of(one, &vm, &facts).map(|checks| uses(&checks))
+        };
+        assert_eq!(touching(&[]).unwrap(), [""; 0]);
+        let switched = touching(&[ChangeObject::Switched]).unwrap();
+        assert_eq!(
+            switched,
+            ["vm.power /projects/lab", "vm.credentials /projects/lab"]
+        );
+        let problem = touching(&[ChangeObject::Switched, ChangeObject::Opened]).unwrap_err();
+        assert_eq!(problem.code, ProblemCode::Internal);
+    }
+
+    #[test]
+    fn an_object_that_is_the_target_is_no_other_one() {
+        let vm = vm();
+        let backup = |found: Vec<Target>| {
+            let facts = move |BackupObject::Stopped| Ok(found.clone());
+            Checks::of(ops::VM_BACKUP.spec, &vm, &facts).map(|checks| uses(&checks))
+        };
+        assert_eq!(backup(Vec::new()).unwrap(), [""; 0]);
+        assert_eq!(
+            backup(vec![self::vm()]).unwrap(),
+            ["vm.power /projects/lab"]
+        );
+        for wrong in [vec![Target::fleet()], vec![self::vm(), self::vm()]] {
+            assert_eq!(backup(wrong).unwrap_err().code, ProblemCode::Internal);
+        }
     }
 
     /// The answer has the VM, and nobody sees one because they may change it.
@@ -446,25 +534,11 @@ mod tests {
     /// Without its size nothing would keep a guest within its grant.
     #[test]
     fn a_new_vm_without_a_size_gets_no_checks() {
-        struct Unsized;
-
-        impl Facts for Unsized {
-            type Object = NothingElse;
-
-            fn touched(&self, object: NothingElse) -> Result<Vec<Target>, Problem> {
-                match object {}
-            }
-
-            fn named(&self) -> Option<&[(SpecUse, Target)]> {
-                Some(&[])
-            }
-        }
-
-        let vm = vm();
-        let problem = Checks::of(ops::VM_CREATE.spec, &vm, &Unsized).unwrap_err();
+        let (vm, unsized_vm) = (vm(), (SpecTargets::nothing_named(), ()));
+        let problem = Checks::of(ops::VM_CREATE.spec, &vm, &unsized_vm).unwrap_err();
         assert_eq!(problem.code, ProblemCode::Internal);
         let copy = ruled(ops::VM_CLONE.spec, &[Rule::Spec(Named::ByCopy)]);
-        Checks::of(copy, &vm, &Unsized).unwrap();
+        Checks::of(copy, &vm, &unsized_vm).unwrap();
     }
 
     #[test]
@@ -473,7 +547,7 @@ mod tests {
         let stranger = Principal::Node {
             node: NodeId::new([2; 16]),
         };
-        let checks = Checks::of(restore, &vm, &Pools(Ok(vec!["fast"]))).unwrap();
+        let checks = Checks::of(restore, &vm, &pools(Ok(vec!["fast"]))).unwrap();
         ask(&checks, &stranger).unwrap_err();
         with_context(|context| {
             could(restore, &vm, context, &alone(&ROOT))

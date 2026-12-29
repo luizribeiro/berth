@@ -3,7 +3,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    NoBody, Operation, ProjectQuery, VmPath, declare::ops, payload::json_payload, rule::touches,
+    NoBody, Operation, ProjectQuery, VmPath, declare::ops, payload::json_payload,
+    rule::object_family,
 };
 
 const NOT_A_STATE: &str =
@@ -22,7 +23,7 @@ ops! {
         (VmPath, ProjectQuery, SnapshotVm) -> Operation
         {
             requires: BackupCreate,
-            uses: [OnTarget(VmCredentials), Each(SnapshotObject::Pool, StorageUse)],
+            uses: [OnTarget(VmCredentials), On(SnapshotObject::Pool)],
             success: 202,
             version: Required,
             not_in_manifest: NOT_A_STATE,
@@ -35,7 +36,7 @@ ops! {
             requires: BackupRestore,
             uses: [
                 OnTarget(VmConfigure), OnTarget(VmPower), OnTarget(VmCredentials),
-                Each(SnapshotObject::Pool, StorageUse),
+                On(SnapshotObject::Pool),
             ],
             success: 202,
             version: Required,
@@ -54,11 +55,11 @@ ops! {
         }
 }
 
-touches! {
+object_family! {
     SnapshotObject {
         /// each storage pool that has a disk of the VM, and the default pool when the VM has EFI
         /// variables
-        Pool,
+        Any Pool: [StorageUse],
     }
 }
 

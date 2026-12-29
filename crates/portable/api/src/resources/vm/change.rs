@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::{Vm, ops::VM_GET};
 use crate::{
     Applied, ProjectQuery, PutQuery, PutVm, VmPath, declare::ops, payload::json_payload,
-    rule::touches,
+    rule::object_family,
 };
 
 ops! {
@@ -19,11 +19,11 @@ ops! {
             requires: VmConfigure,
             uses: [
                 Spec(ByChange),
-                Each(ChangeObject::Entered, VmCredentials),
-                Each(ChangeObject::Nested, VmNest),
-                Each(ChangeObject::Opened, NetworkExpose),
-                Each(ChangeObject::Deleted, VmDelete),
-                Each(ChangeObject::Stopped, VmPower),
+                On(ChangeObject::Entered),
+                On(ChangeObject::Nested),
+                On(ChangeObject::Opened),
+                On(ChangeObject::Deleted),
+                On(ChangeObject::Stopped),
             ],
             listed_first: [
                 VmPower, VmDelete, VmCredentials, ImageUse, VolumeUse, StorageUse, NetworkUse,
@@ -39,14 +39,13 @@ ops! {
         {
             requires: VmConfigure,
             uses: [
-                Each(ChangeObject::Switched, VmPower),
-                Each(ChangeObject::Switched, VmCredentials),
+                On(ChangeObject::Switched),
                 Spec(ByChange),
-                Each(ChangeObject::Entered, VmCredentials),
-                Each(ChangeObject::Nested, VmNest),
-                Each(ChangeObject::Opened, NetworkExpose),
-                Each(ChangeObject::Deleted, VmDelete),
-                Each(ChangeObject::Stopped, VmPower),
+                On(ChangeObject::Entered),
+                On(ChangeObject::Nested),
+                On(ChangeObject::Opened),
+                On(ChangeObject::Deleted),
+                On(ChangeObject::Stopped),
             ],
             listed_first: [
                 VmPower, VmDelete, VmCredentials, ImageUse, VolumeUse, StorageUse, NetworkUse,
@@ -61,35 +60,34 @@ ops! {
         (VmPath, ProjectQuery, RenameVm) -> Vm
         {
             requires: VmConfigure,
-            uses: [One(RenameObject::Project, VmCreate)],
+            uses: [On(RenameObject::Project)],
             shown_by: VM_GET,
             not_in_manifest:
                 "A manifest knows a VM by its name, so another name in it is another VM.",
         }
 }
 
-touches! {
-    /// All of these are the VM itself. A request can touch it in several ways.
+object_family! {
     ChangeObject {
         /// the VM, when it switches to another backend
-        Switched,
+        Itself Switched: [VmPower, VmCredentials],
         /// the VM, when the request names user data or changes who gets into the guest
-        Entered,
+        Itself Entered: [VmCredentials],
         /// the VM, when it may run VMs of its own and could not do so before
-        Nested,
+        Itself Nested: [VmNest],
         /// the VM, when its guest reaches services of the host and did not do so before
-        Opened,
+        Itself Opened: [NetworkExpose],
         /// the VM, when it is deleted at its end and would not have been, or not so soon
-        Deleted,
+        Itself Deleted: [VmDelete],
         /// the VM, when it is stopped at its end and would have run for longer
-        Stopped,
+        Itself Stopped: [VmPower],
     }
 }
 
-touches! {
+object_family! {
     RenameObject {
         /// the project of the VM, because the name can be one that others already know a VM by
-        Project,
+        One Project: [VmCreate],
     }
 }
 

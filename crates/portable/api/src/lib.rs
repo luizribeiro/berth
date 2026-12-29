@@ -31,7 +31,9 @@ pub use problem::{Problem, ProblemCode};
 pub use resources::*;
 pub use roost_spec::FieldError;
 pub use roost_types::StreamChannel;
-pub use rule::{InManifest, Named, NothingElse, Owner, Rule, SpecUse, Touched, Touches};
+pub use rule::{
+    Count, InManifest, Named, NothingElse, ObjectFamily, ObjectRights, Owner, Rule, SpecUse,
+};
 pub use stream::MAX_MESSAGE;
 pub use validate::Validate;
 

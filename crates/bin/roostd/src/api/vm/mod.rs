@@ -12,8 +12,6 @@ use roost_service::{DeleteOptions, PowerOptions, PowerVerb};
 use roost_spec::{FieldError, code};
 use roost_types::{MAX_GRACEFUL_SECONDS, Millis, VmId};
 
-pub use copy::Copied;
-
 use super::{call::Call, routes::Routes};
 
 /// How often to decide at most when a VM changes each time after the API looked at it.

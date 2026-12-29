@@ -2,18 +2,17 @@
 
 use roost_api::{
     Applied, Backup, BackupKey, BackupKeySpec, BackupObject, BackupPath, BackupQuery, BackupVm,
-    CreateVm, DeleteQuery, List, ListQuery, NamePath, NoBody, NoPath, NoQuery, OpenedBackup,
-    Operation, Problem, ProblemCode, ProjectQuery, PutQuery, PutRequest, RestoreBackup, RestoreVm,
-    UnreachableNode, VmCreated, VmPath, ops,
+    CopyObject, CreateVm, DeleteQuery, List, ListQuery, NamePath, NoBody, NoPath, NoQuery,
+    OpenedBackup, Operation, Problem, ProblemCode, ProjectQuery, PutQuery, PutRequest,
+    RestoreBackup, RestoreVm, UnreachableNode, VmCreated, VmPath, ops,
 };
 use roost_auth::{NodeRef, PolicyKind, Privilege, Target};
-use roost_service::Facts;
+use roost_service::when;
 use roost_types::{BackupId, Name, NodeId, UnixMillis, VmId};
 
 use super::{
     call::{Call, validated},
     routes::Routes,
-    vm::Copied,
 };
 
 pub fn add(routes: &mut Routes) {
@@ -77,22 +76,6 @@ impl Call {
     }
 }
 
-struct Saved {
-    vm: Target,
-    stops: bool,
-}
-
-impl Facts for Saved {
-    type Object = BackupObject;
-
-    fn touched(&self, object: BackupObject) -> Result<Vec<Target>, Problem> {
-        let is_touched = match object {
-            BackupObject::Stopped => self.stops,
-        };
-        Ok(is_touched.then(|| self.vm.clone()).into_iter().collect())
-    }
-}
-
 async fn make(
     call: Call,
     _: VmPath,
@@ -100,11 +83,9 @@ async fn make(
     backup: BackupVm,
 ) -> Result<Operation, Problem> {
     validated(&backup)?;
-    let saved = Saved {
-        vm: call.found()?.clone(),
-        stops: backup.stop,
-    };
-    let permit = call.permit_with(&saved.vm, &saved).await?;
+    let vm = call.found()?;
+    let facts = |BackupObject::Stopped| Ok(when(backup.stop, vm));
+    let permit = call.permit_with(vm, &facts).await?;
     call.deps().late.vms()?.back_up(&permit, backup).await
 }
 
@@ -199,15 +180,13 @@ async fn restore_beside(
     };
     let completed = call.completed(&copy).await?;
     let needs = call.needs(&copy, &completed.spec, &[call.me()]).await?;
-    let copied = Copied {
-        named: needs.uses,
-        vm: Target::new_vm(restore.project.clone(), call.me()),
-    };
-    let permit = call.permit_with(&source, &copied).await?;
+    let vm = Target::new_vm(restore.project.clone(), call.me());
+    let facts = (needs.uses, |CopyObject::Project| Ok(vec![vm.clone()]));
+    let permit = call.permit_with(&source, &facts).await?;
     let late = &call.deps().late;
     let labels = restore.labels.clone();
     let created = late.vms()?.restore_beside(&permit, restore).await?;
-    Ok(call.made(&copied.vm, created, labels, copy.spec))
+    Ok(call.made(&vm, created, labels, copy.spec))
 }
 
 async fn keys(call: Call, _: NoPath, _: ListQuery, _: NoBody) -> Result<List<BackupKey>, Problem> {

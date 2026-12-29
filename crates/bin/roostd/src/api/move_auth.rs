@@ -13,7 +13,7 @@ use roost_auth::{
     Target, VerifyContext, VerifyError, headers_digest, verify_request,
 };
 use roost_fleet_core::VmRecord;
-use roost_service::{Facts, settings};
+use roost_service::{Facts, settings, when};
 use roost_spec::CompleteSpec;
 use roost_types::{Blake3, Name, NodeId, Reach, UnixMillis, VmRef};
 use serde::{Deserialize, Serialize};
@@ -46,83 +46,41 @@ fn destination(call: &Call, request: &MoveVm) -> Result<NodeId, Problem> {
 /// that the caller signed and its own view of the fleet. The destination knows the VM only from the
 /// source: the spec, from which it also makes the VM, and the record. If the request names the VM by its
 /// id, only that record says which project it is in.
-enum MoveFacts<'a> {
-    /// It gives the destination nothing, and has to work after that node has left the fleet.
-    Cancel,
-    Arrival(Arrival<'a>),
-}
-
-/// A VM that is to be on another node.
-struct Arrival<'a> {
-    request: &'a MoveVm,
-    source: &'a Target,
-    project: &'a Name,
+fn facts(
+    request: &MoveVm,
+    source: &Target,
     to: NodeId,
-    nodes: &'a Nodes,
-    spec: &'a CompleteSpec,
-}
-
-impl<'a> MoveFacts<'a> {
-    fn of(
-        request: &'a MoveVm,
-        source: &'a Target,
-        to: NodeId,
-        nodes: &'a Nodes,
-        spec: &'a CompleteSpec,
-    ) -> Result<Self, Problem> {
+    nodes: &Nodes,
+    spec: &CompleteSpec,
+) -> impl Facts<MoveObject> {
+    move |object| {
+        // This gives the destination nothing, and has to work after that node has left the fleet.
         if request.cancel {
-            return Ok(Self::Cancel);
+            return Ok(Vec::new());
         }
-        let project = source.project.as_ref();
-        Ok(Self::Arrival(Arrival {
-            request,
-            source,
-            project: project.ok_or_else(|| internal("the VM has no project"))?,
-            to,
-            nodes,
-            spec,
-        }))
-    }
-}
-
-impl Facts for MoveFacts<'_> {
-    type Object = MoveObject;
-
-    fn touched(&self, object: MoveObject) -> Result<Vec<Target>, Problem> {
-        Ok(match self {
-            Self::Cancel => Vec::new(),
-            Self::Arrival(arrival) => arrival.touched(object),
-        })
-    }
-}
-
-impl Arrival<'_> {
-    fn touched(&self, object: MoveObject) -> Vec<Target> {
-        let (spec, to) = (self.spec, self.to);
-        let vm = Target::new_vm(self.project.clone(), to);
-        let network = Target::network(self.project.clone(), to);
-        let when = |is_so: bool, target| is_so.then_some(target).into_iter().collect();
-        match object {
+        let project = source.project.clone();
+        let project = project.ok_or_else(|| internal("the VM has no project"))?;
+        let vm = Target::new_vm(project.clone(), to);
+        let network = Target::network(project, to);
+        Ok(match object {
             MoveObject::NewVm => vec![vm],
-            MoveObject::Destination => vec![Target::node(to, self.nodes)],
-            MoveObject::Switched => {
-                when(self.request.switch_backend.is_some(), self.source.clone())
-            }
+            MoveObject::Destination => vec![Target::node(to, nodes)],
+            MoveObject::Switched => when(request.switch_backend.is_some(), source),
             // A move brings its own disk contents, even when the image that the VM began with is gone.
             MoveObject::Pool => {
                 let pools = spec.disks.values().map(|disk| disk.storage.clone());
                 let pools: BTreeSet<_> = pools.collect();
-                let target = |pool| Target::storage(pool, to, self.nodes);
+                let target = |pool| Target::storage(pool, to, nodes);
                 pools.into_iter().map(target).collect()
             }
-            MoveObject::Network => when(!spec.nics().is_empty(), network),
+            MoveObject::Network => when(!spec.nics().is_empty(), &network),
             MoveObject::OpenNetwork => {
                 let mut forwards = spec.forwards();
                 let is_open = forwards.any(|(_, _, open)| !open.host_address.is_loopback());
-                when(is_open || spec.reach() == Some(Reach::All), network)
+                when(is_open || spec.reach() == Some(Reach::All), &network)
             }
-            MoveObject::Nested => when(spec.nested(), vm),
-        }
+            MoveObject::Nested => when(spec.nested(), &vm),
+        })
     }
 }
 
@@ -144,7 +102,7 @@ async fn permit(
         return Err(call.deny(source, denied).await?);
     }
     let nodes = call.deps().late.fleet()?.node_facts();
-    let facts = MoveFacts::of(request, source, to, &nodes, spec)?;
+    let facts = facts(request, source, to, &nodes, spec);
     call.permit_with(source, &facts).await
 }
 
@@ -399,7 +357,7 @@ mod tests {
     fn checks(request: &Value, spec: &Value) -> Vec<String> {
         let (source, nodes) = (web(), nodes());
         let (request, spec) = asked(request, spec);
-        let facts = MoveFacts::of(&request, &source, ATTIC, &nodes, &spec).unwrap();
+        let facts = facts(&request, &source, ATTIC, &nodes, &spec);
         let checks = Checks::of(ops::VM_MOVE.spec, &source, &facts).unwrap();
         let check = |(privilege, target): &(_, Target)| {
             let node = &nodes[&target.node.unwrap()].name;
@@ -488,7 +446,9 @@ mod tests {
         };
         let ask = |request: &Value| {
             let (request, spec) = asked(request, &json!({}));
-            MoveFacts::of(&request, &unknown, ATTIC, &nodes(), &spec).map(drop)
+            let (move_vm, nodes) = (ops::VM_MOVE.spec, nodes());
+            let facts = facts(&request, &unknown, ATTIC, &nodes, &spec);
+            Checks::of(move_vm, &unknown, &facts).map(drop)
         };
         assert_eq!(ask(&json!({})).unwrap_err().code, ProblemCode::Internal);
         ask(&json!({ "cancel": true })).unwrap();

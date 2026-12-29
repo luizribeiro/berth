@@ -30,7 +30,7 @@ ops! {
         (VolumePath, PutQuery, PutRequest<VolumeSpec>) -> Applied<Volume>
         {
             requires: VolumeCreate,
-            uses: [One(StoredObject::Pool, StorageUse)],
+            uses: [On(StoredObject::Pool)],
             shown_by: VOLUME_GET,
             manifest: "volumes",
         }

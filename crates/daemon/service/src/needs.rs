@@ -28,8 +28,23 @@ pub struct Ask<'a> {
 pub struct Needs {
     /// Compared with the ceilings of a grant when a guest asks.
     pub demand: Demand,
-    /// In the order in which the spec names them.
-    pub uses: Vec<(SpecUse, Target)>,
+    pub uses: SpecTargets,
+}
+
+/// What a spec names, in its order. Only [`Needs::of`] finds that out, so nobody can leave out a part
+/// of it by accident.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpecTargets(Vec<(SpecUse, Target)>);
+
+impl SpecTargets {
+    /// For a request that leaves the spec of a VM as it is.
+    pub const fn nothing_named() -> Self {
+        Self(Vec::new())
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &(SpecUse, Target)> {
+        self.0.iter()
+    }
 }
 
 impl Needs {
@@ -37,7 +52,7 @@ impl Needs {
     /// That `NotFound` must not reach a caller that may not read the image.
     pub fn of(ask: &Ask<'_>) -> Result<Self, Problem> {
         let (create, spec, me) = (ask.create, ask.spec, ask.me);
-        let mut uses = Vec::new();
+        let mut uses = SpecTargets::nothing_named();
         let mut images = BTreeMap::new();
         let mut storage = BTreeSet::new();
         let mut disk = GiB(0);
@@ -50,7 +65,7 @@ impl Needs {
                         let volume = VolumeRef::Name(volume.clone());
                         Target::new_volume(volume, me, create.project.clone())
                     });
-                    uses.push((SpecUse::Volume, target));
+                    uses.0.push((SpecUse::Volume, target));
                     continue;
                 }
                 DiskSource::Blank => wanted.size,
@@ -63,7 +78,7 @@ impl Needs {
                                 .ok_or_else(|| unpinned(name, image))?;
                             images.insert(image.clone(), *pin);
                         }
-                        ImageRef::Digest(_) => uses.push((SpecUse::AnyImage, any_image(me))),
+                        ImageRef::Digest(_) => uses.0.push((SpecUse::AnyImage, any_image(me))),
                     }
                     wanted.size.or_else(|| ask.image_sizes.get(image).copied())
                 }
@@ -79,9 +94,11 @@ impl Needs {
         }
 
         let named = images.keys().cloned();
-        uses.extend(named.map(|image| (SpecUse::Image, Target::image(image, me))));
+        uses.0
+            .extend(named.map(|image| (SpecUse::Image, Target::image(image, me))));
         let pools = storage.iter().cloned();
-        uses.extend(pools.map(|pool| (SpecUse::Pool, Target::storage(pool, me, ask.nodes))));
+        uses.0
+            .extend(pools.map(|pool| (SpecUse::Pool, Target::storage(pool, me, ask.nodes))));
 
         let networks: BTreeSet<_> = spec
             .nics()
@@ -93,20 +110,21 @@ impl Needs {
             .any(|(_, _, forward)| !forward.host_address.is_loopback());
         let network = || Target::network(create.project.clone(), me);
         if !networks.is_empty() {
-            uses.push((SpecUse::Network, network()));
+            uses.0.push((SpecUse::Network, network()));
         }
         // `all` opens services of the host to a guest, which is no smaller matter than a port of the guest
         // that is open to everybody.
         if exposes || spec.reach() == Some(Reach::All) {
-            uses.push((SpecUse::OpenNetwork, network()));
+            uses.0.push((SpecUse::OpenNetwork, network()));
         }
 
         if spec.nested() {
-            uses.push((SpecUse::Nested, Target::new_vm(create.project.clone(), me)));
+            uses.0
+                .push((SpecUse::Nested, Target::new_vm(create.project.clone(), me)));
         }
 
         if spec.placement.target != PlacementTarget::Auto {
-            uses.extend(
+            uses.0.extend(
                 ask.candidates
                     .iter()
                     .map(|node| (SpecUse::Node, Target::node(*node, ask.nodes))),
@@ -184,7 +202,7 @@ mod tests {
     }
 
     fn uses(needs: &Needs) -> Vec<String> {
-        let uses = needs.uses.iter();
+        let uses = needs.uses.0.iter();
         uses.map(|(used, target)| format!("{} {}", used.privilege(), target.own))
             .collect()
     }

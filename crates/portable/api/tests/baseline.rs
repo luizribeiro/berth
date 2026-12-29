@@ -4,7 +4,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use roost_api::{AuthKind, IfMatch, InManifest, OPS, OpScope, OpSpec, PayloadKind, Rule};
+use roost_api::{
+    AuthKind, Count, IfMatch, InManifest, OPS, ObjectRights, OpScope, OpSpec, PayloadKind, Rule,
+};
 use roost_auth::GuestExposure;
 use serde_json::{Value, json};
 
@@ -91,13 +93,21 @@ fn no_operation_changed_with_its_place() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-fn text(rule: &Rule) -> String {
+fn on(object: &ObjectRights) -> impl Iterator<Item = String> {
+    let count = match object.count {
+        Count::One => "one",
+        Count::Any | Count::Itself => "any number",
+    };
+    let rights = object.rights.iter();
+    rights.map(move |right| format!("{right} on {count}: {}", object.about))
+}
+
+fn text(rule: &Rule) -> Vec<String> {
     match rule {
-        Rule::OnTarget(privilege) => format!("{privilege} on the target"),
-        Rule::One(object, privilege) => format!("{privilege} on one: {}", object.about),
-        Rule::Each(object, privilege) => format!("{privilege} on any number: {}", object.about),
-        Rule::Spec(named) => format!("whatever the spec names: {named:?}"),
-        Rule::InService(privilege, owner) => format!("{privilege} by the service: {owner:?}"),
+        Rule::OnTarget(privilege) => vec![format!("{privilege} on the target")],
+        Rule::Objects(all) => all.iter().flat_map(on).collect(),
+        Rule::Spec(named) => vec![format!("whatever the spec names: {named:?}")],
+        Rule::InService(privilege, owner) => vec![format!("{privilege} by the service: {owner:?}")],
     }
 }
 
@@ -121,7 +131,7 @@ fn rules_say_what_the_handlers_checked() {
     }
     let ruled = OPS.iter().filter(|op| !op.rules.is_empty());
     let now: BTreeMap<_, Vec<_>> = ruled
-        .map(|op| (op.id, op.rules.iter().map(text).collect()))
+        .map(|op| (op.id, op.rules.iter().flat_map(text).collect()))
         .collect();
     let ids: BTreeSet<_> = reviewed.keys().chain(now.keys()).collect();
     for id in ids {

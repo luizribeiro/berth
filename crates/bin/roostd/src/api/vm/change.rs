@@ -2,12 +2,13 @@ use std::future::Future;
 
 use roost_api::{
     Applied, ChangeObject, CreateVm, PatchVm, Problem, ProblemCode, ProjectQuery, PutQuery, PutVm,
-    RenameObject, RenameVm, SpecUse, Vm, VmPath, ops,
+    RenameObject, RenameVm, Vm, VmPath, ops,
 };
 use roost_auth::{Denied, DenyCode, Permit, Privilege, Target};
 use roost_service::{
-    About as _, Facts, UNKNOWN_IMAGE, WriteOptions,
+    About as _, SpecTargets, UNKNOWN_IMAGE, WriteOptions,
     settings::{self, SoonerEnd},
+    when,
 };
 use roost_spec::{CompleteSpec, SpecChange, VmSpec};
 use roost_types::{Labels, Name, Reach};
@@ -25,61 +26,6 @@ pub fn add(routes: &mut Routes) {
     routes.add(&ops::VM_PUT, put);
     routes.add(&ops::VM_PATCH, patch);
     routes.add(&ops::VM_RENAME, rename);
-}
-
-struct Change<'a> {
-    vm: &'a Target,
-    added: Vec<(SpecUse, Target)>,
-    effects: Effects,
-}
-
-/// By default nothing, for a request that leaves the spec as it is.
-#[derive(Default)]
-struct Effects {
-    switches_backend: bool,
-    changes_credentials: bool,
-    nests: bool,
-    /// The node looks for this right on the VM, and `added` has it on the network of the project.
-    opens_host: bool,
-    end: Option<SoonerEnd>,
-}
-
-impl Facts for Change<'_> {
-    type Object = ChangeObject;
-
-    fn touched(&self, object: ChangeObject) -> Result<Vec<Target>, Problem> {
-        let effects = &self.effects;
-        let (is_deleted, is_stopped) = match effects.end {
-            Some(SoonerEnd::Deleted) => (true, false),
-            Some(SoonerEnd::Stopped) => (false, true),
-            None => (false, false),
-        };
-        let is_touched = match object {
-            ChangeObject::Switched => effects.switches_backend,
-            ChangeObject::Entered => effects.changes_credentials,
-            ChangeObject::Nested => effects.nests,
-            ChangeObject::Opened => effects.opens_host,
-            ChangeObject::Deleted => is_deleted,
-            ChangeObject::Stopped => is_stopped,
-        };
-        Ok(is_touched.then(|| self.vm.clone()).into_iter().collect())
-    }
-
-    fn named(&self) -> Option<&[(SpecUse, Target)]> {
-        Some(&self.added)
-    }
-}
-
-struct Renamed(Target);
-
-impl Facts for Renamed {
-    type Object = RenameObject;
-
-    fn touched(&self, object: RenameObject) -> Result<Vec<Target>, Problem> {
-        match object {
-            RenameObject::Project => Ok(vec![self.0.clone()]),
-        }
-    }
 }
 
 fn has_user_data(spec: &VmSpec) -> bool {
@@ -119,18 +65,22 @@ impl Call {
                 .collect(),
         };
         let needs = self.needs(&create, &spec, &[self.me()]).await?;
-        let change = Change {
-            vm: target,
-            added: needs.uses,
-            effects: Effects {
-                switches_backend: false,
-                changes_credentials: names_user_data || !new.same_credentials(current),
-                nests: new.newly_nested(current),
-                opens_host: spec.reach() == Some(Reach::All),
-                end: settings::sooner_end(current, new),
-            },
+        let end = settings::sooner_end(current, new).map(|end| match end {
+            SoonerEnd::Deleted => ChangeObject::Deleted,
+            SoonerEnd::Stopped => ChangeObject::Stopped,
+        });
+        let objects = |object| {
+            let is_touched = match object {
+                ChangeObject::Switched => false,
+                ChangeObject::Entered => names_user_data || !new.same_credentials(current),
+                ChangeObject::Nested => new.newly_nested(current),
+                // The node looks for this right on the VM, and the spec names the network.
+                ChangeObject::Opened => spec.reach() == Some(Reach::All),
+                ChangeObject::Deleted | ChangeObject::Stopped => end == Some(object),
+            };
+            Ok(when(is_touched, target))
         };
-        let permit = self.permit_with(target, &change).await;
+        let permit = self.permit_with(target, &(needs.uses, objects)).await;
         // Whoever writes back what a look has shown does not know that something is missing.
         if has_user_data(current)
             && !has_user_data(new)
@@ -158,13 +108,17 @@ impl Call {
         for attempt in 1.. {
             let current = self.current().await?;
             let permit = if options.release {
-                let vm = self.found()?;
-                let released = Change {
-                    vm,
-                    added: Vec::new(),
-                    effects: Effects::default(),
+                // It leaves the spec as it is.
+                let objects = |object| match object {
+                    ChangeObject::Switched
+                    | ChangeObject::Entered
+                    | ChangeObject::Nested
+                    | ChangeObject::Opened
+                    | ChangeObject::Deleted
+                    | ChangeObject::Stopped => Ok(Vec::new()),
                 };
-                self.permit_with(vm, &released).await?
+                let facts = (SpecTargets::nothing_named(), objects);
+                self.permit_with(self.found()?, &facts).await?
             } else {
                 let stored = settings::of_vm(&current)?;
                 let here = settings::Here::now(self.deps())?;
@@ -238,15 +192,18 @@ async fn patch(
     let vms = call.deps().late.vms()?;
     if patch.switch_backend.is_some() {
         let target = call.found()?;
-        let switch = Change {
-            vm: target,
-            added: Vec::new(),
-            effects: Effects {
-                switches_backend: true,
-                ..Effects::default()
-            },
+        let objects = |object| {
+            Ok(match object {
+                ChangeObject::Switched => vec![target.clone()],
+                ChangeObject::Entered
+                | ChangeObject::Nested
+                | ChangeObject::Opened
+                | ChangeObject::Deleted
+                | ChangeObject::Stopped => Vec::new(),
+            })
         };
-        let permit = call.permit_with(target, &switch).await?;
+        let facts = (SpecTargets::nothing_named(), objects);
+        let permit = call.permit_with(target, &facts).await?;
         let Applied { changed, object } = vms.patch(&permit, patch, options).await?;
         return Ok(Applied {
             changed,
@@ -265,8 +222,9 @@ async fn patch(
 async fn rename(call: Call, _: VmPath, _: ProjectQuery, new: RenameVm) -> Result<Vm, Problem> {
     let found = call.found()?;
     let project = found.project.clone().unwrap_or_else(Name::default_project);
-    let renamed = Renamed(Target::new_vm(project.clone(), call.me()));
-    let permit = call.permit_with(found, &renamed).await?;
+    let renamed = Target::new_vm(project.clone(), call.me());
+    let facts = |RenameObject::Project| Ok(vec![renamed.clone()]);
+    let permit = call.permit_with(found, &facts).await?;
     let (vm, caller) = (permit.vm_id()?, call.principal()?);
     let fleet = call.deps().late.fleet()?;
     (fleet.check_free(&new.name, &project, vm, caller)).await?;

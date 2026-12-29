@@ -8,7 +8,7 @@ use crate::{
     Applied, DeleteQuery, List, ListQuery, NoBody, NoPath, PoolPath, ProjectQuery, PutQuery,
     PutRequest, Resource,
     declare::ops,
-    rule::touches,
+    rule::object_family,
     validate::{absolute, validate},
 };
 
@@ -48,13 +48,13 @@ validate! {
     }
 }
 
-touches! {
+object_family! {
     /// What an image or a volume is made from, and where it goes.
     StoredObject {
         /// the image that is converted
-        Source,
+        One Source: [ImageRead, ImageUse],
         /// the storage pool that is written
-        Pool,
+        One Pool: [StorageUse],
     }
 }
 

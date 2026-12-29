@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::VmCreated;
-use crate::{ProjectQuery, VmPath, declare::ops, payload::json_payload, rule::touches};
+use crate::{ProjectQuery, VmPath, declare::ops, payload::json_payload, rule::object_family};
 
 ops! {
     target: Vm, runs_on: Host, guests: Never;
@@ -16,7 +16,7 @@ ops! {
             // Whoever has a copy of a VM sees everything on its disks, and can let others into it.
             uses: [
                 Spec(ByCopy), OnTarget(VmConfigure), OnTarget(VmCredentials),
-                One(CopyObject::Project, VmCreate),
+                On(CopyObject::Project),
             ],
             listed_first: [VmConfigure, VmCredentials, VmCreate],
             success: 202,
@@ -24,11 +24,11 @@ ops! {
         }
 }
 
-touches! {
+object_family! {
     /// For everything that makes a VM out of the disks of another one.
     CopyObject {
         /// the project that gets the new VM
-        Project,
+        One Project: [VmCreate],
     }
 }
 

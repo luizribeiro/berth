@@ -34,7 +34,7 @@ ops! {
         (ImagePath, PutQuery, PutRequest<ImageSpec>) -> Applied<Image>
         {
             requires: ImageImport,
-            uses: [One(StoredObject::Pool, StorageUse)],
+            uses: [On(StoredObject::Pool)],
             shown_by: IMAGE_GET,
             manifest: "images",
         }
@@ -49,7 +49,7 @@ ops! {
         (ImagePath, ImportQuery, Bytes) -> Image
         {
             requires: ImageImport,
-            uses: [One(StoredObject::Pool, StorageUse)],
+            uses: [On(StoredObject::Pool)],
             success: 201,
             version: Optional,
             shown_by: IMAGE_GET,
@@ -61,11 +61,7 @@ ops! {
         (ImagePath, NoQuery, ConvertImage) -> Image
         {
             requires: ImageImport,
-            uses: [
-                One(StoredObject::Source, ImageRead),
-                One(StoredObject::Source, ImageUse),
-                One(StoredObject::Pool, StorageUse),
-            ],
+            uses: [Every(StoredObject)],
             success: 201,
             shown_by: IMAGE_GET,
             not_in_manifest: "An operation or a copy is not a state.",
