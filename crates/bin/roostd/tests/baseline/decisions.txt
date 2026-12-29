@@ -151,6 +151,69 @@ vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
 vm.restore Permit kay with kay-laptop: backup.restore on vm /vms/web in lab [vm.configure, vm.credentials] -> allow by acl kay
 vm.restore Screen kay with kay-laptop: backup.restore on vm /vms/web in lab [] -> allow
 
+# bodies::a_wrong_body_is_refused_in_its_turn
+backup.restore Deny vera with vera-laptop: backup /vms/former backup in lab -> NoRole
+backup.restore Has alice with alice-laptop: node.read on node /nodes/home -> yes
+backup.restore Has vera with vera-laptop: node.read on node /nodes/home -> yes
+backup.restore Screen alice with alice-laptop: backup.restore on backup /vms/<1> <2> [] -> allow
+backup.restore Screen alice with alice-laptop: backup.restore on backup /vms/former backup in lab [] -> allow
+backup.restore Screen vera with vera-laptop: backup.restore on backup /vms/former backup in lab [] -> NoRole
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.clone Screen alice with alice-laptop: vm.read on vm /vms/<1> [] -> allow
+vm.clone Screen alice with alice-laptop: vm.read on vm /vms/web in lab [] -> allow
+vm.clone Screen vera with vera-laptop: vm.read on vm /vms/web in lab [] -> allow
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+vm.put Deny vera with vera-laptop: vm /vms/web in lab -> NoRole
+vm.put Has alice with alice-laptop: vm.credentials on vm /vms/web in lab -> yes
+vm.put Permit alice with alice-laptop: vm.configure on vm /vms/web in lab [vm.read] -> allow by acl alice
+vm.put Screen alice with alice-laptop: vm.configure on vm /vms/<1> [vm.read] -> allow
+vm.put Screen alice with alice-laptop: vm.configure on vm /vms/web in lab [vm.read] -> allow
+vm.put Screen vera with vera-laptop: vm.configure on vm /vms/web in lab [vm.read] -> NoRole
+
+# bodies::every_body_is_checked_but_for_some_that_release_the_object
+acl.put Permit alice with alice-laptop: access.modify on access /access acl some [access.read] -> allow by acl alice
+backup.key.put Permit alice with alice-laptop: fleet.modify on fleet /fleet [fleet.read] -> allow by acl alice
+backup.restore Has alice with alice-laptop: node.read on node /nodes/home -> yes
+backup.restore Screen alice with alice-laptop: backup.restore on backup /vms/former backup in lab [] -> allow
+device.put Permit alice with alice-laptop: key.manage on key /access device some [key.read] -> allow by acl alice
+fleet.settings.put Permit alice with alice-laptop: fleet.modify on fleet /fleet settings fleet [fleet.read] -> allow by acl alice
+grant.put Permit alice with alice-laptop: grant.modify on grant /projects/lab grant some in lab [grant.read] -> allow by acl alice
+group.put Permit alice with alice-laptop: access.modify on access /access group some [access.read] -> allow by acl alice
+node.settings.put Screen alice with alice-laptop: node.modify on node /nodes/home [node.read] -> allow
+node.system Screen alice with alice-laptop: node.modify on node /nodes/home [] -> allow
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+project.put Permit alice with alice-laptop: project.modify on project /projects/some project some in some [project.read] -> allow by acl alice
+role.put Permit alice with alice-laptop: access.modify on access /access role some [access.read] -> allow by acl alice
+token.put Permit alice with alice-laptop: key.manage on key /access token some [key.read] -> allow by acl alice
+user.put Permit alice with alice-laptop: access.modify on access /access user some [access.read] -> allow by acl alice
+vm.backup Screen alice with alice-laptop: backup.create on vm /vms/web in lab [] -> allow
+vm.clone Screen alice with alice-laptop: vm.read on vm /vms/web in lab [] -> allow
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+vm.move Screen alice with alice-laptop: vm.configure on vm /vms/web in lab [] -> allow
+vm.patch Has alice with alice-laptop: vm.credentials on vm /vms/web in lab -> yes
+vm.patch Permit alice with alice-laptop: vm.configure on vm /vms/web in lab [vm.read] -> allow by acl alice
+vm.patch Screen alice with alice-laptop: vm.configure on vm /vms/web in lab [vm.read] -> allow
+vm.put Has alice with alice-laptop: vm.credentials on vm /vms/web in lab -> yes
+vm.put Permit alice with alice-laptop: vm.configure on vm /vms/web in lab [vm.read] -> allow by acl alice
+vm.put Screen alice with alice-laptop: vm.configure on vm /vms/web in lab [vm.read] -> allow
+vm.rename Screen alice with alice-laptop: vm.configure on vm /vms/web in lab [vm.read] -> allow
+vm.restore Screen alice with alice-laptop: backup.restore on vm /vms/web in lab [] -> allow
+vm.snapshot.create Screen alice with alice-laptop: backup.create on vm /vms/web in lab [] -> allow
+vm.snapshot.delete Screen alice with alice-laptop: vm.configure on vm /vms/web in lab [] -> allow
+vm.snapshot.restore Screen alice with alice-laptop: backup.restore on vm /vms/web in lab [] -> allow
+
 # credentials::a_copy_takes_the_right_on_the_original
 placement.plan Permit within vm.create root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
 vm.clone Permit kay with kay-laptop: vm.read on vm /vms/web in lab [network.use on network /projects/lab, vm.configure, vm.credentials, vm.create on vm /projects/lab] -> UseDenied { index: 2 }

@@ -6,6 +6,7 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
 
 mod backups;
+mod bodies;
 mod credentials;
 mod events;
 mod fakes;
