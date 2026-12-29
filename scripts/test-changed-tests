@@ -10,7 +10,7 @@ printf '%s\n' '[workspace]' 'members=["crates/*/*","xtask"]' 'resolver="3"' >Car
 mkdir -p xtask/src
 printf '%s\n' '[package]' 'name="xtask"' 'version="0.1.0"' 'edition="2024"' >xtask/Cargo.toml
 touch xtask/src/lib.rs
-for crate in tests/{one,one-more,two,checks,e2e,conformance} backends/qemu platform/{transport,transport-iroh} bin/relay; do
+for crate in tests/{one,one-more,two,checks,e2e,conformance} backends/qemu platform/{hostfx,transport,transport-iroh} bin/relay daemon/node; do
     name=${crate##*/}
     if [[ $crate == backends/qemu ]]; then name=backend-qemu; fi
     mkdir -p "crates/$crate/src"
@@ -37,16 +37,18 @@ check_fixture() {
 }
 
 check_fixture crates/tests/e2e/tests/rollback.rs 'package(=roost-e2e) | package(=xtask)'
-check_fixture crates/tests/conformance/catalogue.json 'package(=roost-conformance) | package(=xtask)'
+check_fixture crates/tests/conformance/catalogue.json 'package(=roost-conformance) | package(=roost-node) | package(=xtask)'
 check_fixture nix/tests/moving.nix 'package(=xtask)'
 check_fixture nix/guest/package/default.nix 'package(=xtask)'
 check_fixture docs/guide/backend-support.md 'package(=roost-conformance)'
 check_fixture crates/tests/checks/src/lifecycle.rs 'package(=roost-checks) | package(=roost-conformance) | package(=roost-e2e) | package(=xtask)'
-for probe in probe-1.0.0 probe-virt-1.0.0; do
-    check_fixture "crates/backends/qemu/tests/data/$probe.jsonl" \
-        'package(=roost-backend-qemu) | package(=roost-conformance)'
-done
-check_fixture crates/backends/qemu/tests/data/other.jsonl 'package(=roost-backend-qemu)'
+check_fixture crates/backends/qemu/src/lower.rs \
+    'package(=roost-backend-qemu) | package(=roost-conformance) | package(=xtask)'
+check_fixture crates/backends/qemu/tests/data/probe-1.0.0.jsonl \
+    'package(=roost-backend-qemu) | package(=roost-conformance)'
+check_fixture crates/platform/hostfx/src/backends.rs \
+    'package(=roost-conformance) | package(=roost-hostfx) | package(=xtask)'
+check_fixture crates/platform/hostfx/src/paths.rs 'package(=roost-hostfx) | package(=xtask)'
 check_fixture crates/platform/transport/tests/fleet/mod.rs \
     'package(=roost-e2e) | package(=roost-relay) | package(=roost-transport) | package(=roost-transport-iroh) | package(=xtask)'
 check_fixture crates/platform/transport/tests/other.rs 'package(=roost-transport) | package(=xtask)'

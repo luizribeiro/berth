@@ -19,8 +19,10 @@ esac
     # Cargo metadata cannot see tests reading files from outside their own crate.
     def shared_with:
         if startswith("crates/tests/checks/") then ["roost-conformance", "roost-e2e"]
-        elif . == "docs/guide/backend-support.md"
-            or (startswith("crates/backends/qemu/tests/data/probe-") and endswith(".jsonl"))
+        elif . == "crates/tests/conformance/catalogue.json" then ["roost-node"]
+        # The support table compares what the backends offer.
+        elif . == "docs/guide/backend-support.md" or startswith("crates/backends/")
+            or . == "crates/platform/hostfx/src/backends.rs"
         then ["roost-conformance"]
         elif . == "crates/platform/transport/tests/fleet/mod.rs"
         then ["roost-relay", "roost-transport-iroh", "roost-e2e"]
