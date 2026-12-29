@@ -44,6 +44,15 @@ Use a separate `--report` path for each run. The runner replaces that file on co
 
 The JSON view includes `features`, `targets`, `tests`, `unmapped` and the selected `results`. When reading saved files, the CLI lists renamed tests and incompatible claims separately under `stale` and excludes them from the results. Each observation preserves the case and its claims, execution mode, status, reason, duration in milliseconds, start time in Unix seconds, driver OS and architecture, source revision and whether binaries were supplied. A dirty or unknown revision and prebuilt binaries limit reproducibility. The revision identifies the checkout running the tests. It cannot identify a separately built daemon. Raw guest output is excluded. Use the printed command to investigate a failure.
 
+SQLite reads that JSON for a question that no filter answers. This one counts the tests on each configuration that check that a feature is refused.
+
+```sh
+just features --json > target/features.json
+nix shell nixpkgs#sqlite --command sqlite3 :memory: "SELECT feature.value, test.value ->> 'target', count(*)
+  FROM json_each(readfile('target/features.json'), '$.tests') AS test, json_each(test.value, '$.refuses') AS feature
+  GROUP BY 1, 2"
+```
+
 The runner groups exact selectors and prepares the Linux binaries and fixture union once. A fake-only selection usually needs no Nix images. For repeated local runs with trusted matching binaries, set absolute `ROOST_BIN_DIR` and `ROOST_FIXTURES` paths and point `ROOST_BUNDLE` at the corresponding bundle. Linux daemon and CLI tests require the failpoints build. On macOS the archive worker must sit beside both the daemon and proxy. The VZ agent proxy test requires a bundle with the agent initramfs. The EFI proxy tests also need `ROOST_EFI_DISK`. The old-proxy tests need a matching protocol 2.0 fixture.
 
 For the [image worker probes](experiments/image-worker.md#reproduce-the-checks), set `ROOST_IMAGE_WORKER_GUEST` to the compiled Wasm module, `ROOST_WASMI_PACKAGED_DAEMON` to the packaged daemon beside its worker and `ROOST_CODEC_DEBIAN_QCOW2` to the [pinned ARM64 image](../crates/tests/e2e/tests/macos/image_worker.rs). The Linux backup recovery script needs age 1.3 or later, OpenSSL, jq, zstd and GNU coreutils.
