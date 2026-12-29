@@ -208,7 +208,7 @@ async fn every_command_works_and_its_json_parses() {
     assert_eq!(unused, [], "their bindings have more than they ask for");
 }
 
-/// Operations that no command is for, and why.
+/// Operations that are not in [`commands`], and why.
 const WITHOUT_COMMAND: &[&str] = &[
     // The dashboard reads these on a timer.
     "telemetry.list",
@@ -237,20 +237,29 @@ const WITHOUT_COMMAND: &[&str] = &[
     "vm.restore",
 ];
 
-#[tokio::test(flavor = "multi_thread")]
-async fn no_operation_is_forgotten() {
-    let node = Node::start(everything);
-    let mut covered: BTreeSet<_> = commands(&node).into_iter().map(|(_, op)| op).collect();
-    covered.extend(WITHOUT_COMMAND);
+/// Operations for people that are in neither list, and exceptions that nothing needs.
+fn misplaced<'a>(covered: &BTreeSet<&'a str>, without: &[&'a str]) -> Vec<&'a str> {
     let for_people = OPS.iter().filter(|op| {
         let of_a_guest = op.id.starts_with("self.");
         op.auth != AuthKind::Node && !of_a_guest
     });
-    let forgotten: Vec<_> = for_people
-        .map(|op| op.id)
-        .filter(|op| !covered.contains(op))
-        .collect();
-    assert_eq!(forgotten, Vec::<&str>::new());
+    let for_people: BTreeSet<_> = for_people.map(|op| op.id).collect();
+    let left = &for_people - covered;
+    let without = without.iter().copied().collect();
+    left.symmetric_difference(&without).copied().collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_operation_is_forgotten() {
+    let node = Node::start(everything);
+    let mut covered: BTreeSet<_> = commands(&node).into_iter().map(|(_, op)| op).collect();
+    assert_eq!(misplaced(&covered, WITHOUT_COMMAND), [""; 0]);
+    let gone = [WITHOUT_COMMAND, &["vm.gone"]].concat();
+    assert_eq!(misplaced(&covered, &gone), ["vm.gone"]);
+    covered.remove("vm.list");
+    assert_eq!(misplaced(&covered, WITHOUT_COMMAND), ["vm.list"]);
+    covered.extend(["vm.list", WITHOUT_COMMAND[0]]);
+    assert_eq!(misplaced(&covered, WITHOUT_COMMAND), [WITHOUT_COMMAND[0]]);
 }
 
 fn stopped(backend: &str) -> Value {
