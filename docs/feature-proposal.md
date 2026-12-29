@@ -1,6 +1,6 @@
 # How Roost actions become features
 
-**Design for implementation.** [How features get built](features.md) and the [migration plan](feature-plan.md) are separate. What this page says about today's code is about commit `005cc0510`, while its links lead to the files as they are now. A file without a link is gone or no longer has this, and `git show 005cc0510:<path>` shows it. Rust snippets show the intended authoring experience. The syntax is illustrative.
+**This is the design from before the work. It is built, and [the plan](feature-plan.md#how-it-went) says what became different.** [How features get built](features.md) has the real syntax. What this page says about today's code is about commit `005cc0510`, while its links lead to the files as they are now. A file without a link is gone or no longer has this, and `git show 005cc0510:<path>` shows it. Rust snippets show the intended authoring experience. The syntax is illustrative.
 
 A developer adding a snapshot action should open the snapshot module, describe the request and reply, implement the action and write its tests. The API reference, permission table and feature index should follow from that work. A new backend supporting the same behavior should change its offer and run the shared scenario without editing the action.
 
