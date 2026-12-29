@@ -1,14 +1,10 @@
 //! Every route of the API. A route that is not here does not exist.
 
-use roost_auth::{GuestExposure, Privilege, Signed, TargetKind};
-use roost_fleet_core::VmRecord;
+use roost_auth::{GuestExposure, Privilege, TargetKind};
 
 use crate::{
-    CollectionSpec, IfMatch, Method, Op, OpScope, OpSpec,
-    declare::join,
-    params::*,
-    payload::{NoBody, Upgrade},
-    resources::*,
+    CollectionSpec, IfMatch, Method, Op, OpScope, OpSpec, declare::join, params::*,
+    payload::NoBody, resources::*,
 };
 
 /// Privilege, target, guest exposure and scope have no defaults, so nobody can forget them.
@@ -86,11 +82,6 @@ const RENAME_USES: &[Privilege] = &[Privilege::VmCreate];
 const RESTORE_USES: &[Privilege] = CLONE_USES;
 
 ops! {
-    VM_LIST: "vm.list" Get "/v1/vms"
-        (NoPath, ListQuery, NoBody) -> List<Vm>
-        [VmRead, Vm, Granted, Fanout]
-        "List the VMs that the caller may see";
-
     VM_CREATE: "vm.create" Post "/v1/vms"
         (NoPath, NoQuery, CreateVm) -> VmCreated
         [VmCreate, Vm, Granted, Place] { success: 202, listed: SPEC_USES }
@@ -101,65 +92,16 @@ ops! {
         [VmConfigure, Vm, Never, Host] { listed: CHANGE_USES }
         "Replace the spec of a VM that exists";
 
-    VM_GET: "vm.get" Get "/v1/vms/{vm}"
-        (VmPath, ProjectQuery, NoBody) -> Vm
-        [VmRead, Vm, Granted, Host]
-        "Show a VM";
-
-    VM_LOCATE: "vm.locate" Get "/v1/vms/{vm}/record"
-        (VmPath, ProjectQuery, NoBody) -> Signed<VmRecord>
-        [VmRead, Vm, Granted, Local]
-        "Show which node holds a VM, in a record signed by that node";
-
     VM_PATCH: "vm.patch" Patch "/v1/vms/{vm}"
         (VmPath, PutQuery, PatchVm) -> Applied<Vm>
         [VmConfigure, Vm, Never, Host] { listed: CHANGE_USES }
         "Change part of a VM";
 
-    VM_DELETE: "vm.delete" Delete "/v1/vms/{vm}"
-        (VmPath, DeleteVmQuery, NoBody) -> Operation
-        [VmDelete, Vm, Granted, Host] { success: 202 }
-        "Stop and delete a VM";
-
-    VM_START: "vm.start" Post "/v1/vms/{vm}/start"
-        (VmPath, PowerQuery, NoBody) -> Operation
-        [VmPower, Vm, Granted, Host] { success: 202 }
-        "Start a VM";
-
-    VM_STOP: "vm.stop" Post "/v1/vms/{vm}/stop"
-        (VmPath, PowerQuery, NoBody) -> Operation
-        [VmPower, Vm, Granted, Host] { success: 202 }
-        "Shut a VM down";
-
-    VM_RESTART: "vm.restart" Post "/v1/vms/{vm}/restart"
-        (VmPath, PowerQuery, NoBody) -> Operation
-        [VmPower, Vm, Granted, Host] { success: 202 }
-        "Shut a VM down and start it with its current spec";
-
-    VM_RESET: "vm.reset" Post "/v1/vms/{vm}/reset"
-        (VmPath, PowerQuery, NoBody) -> Operation
-        [VmPower, Vm, Granted, Host] { success: 202 }
-        "Reset a VM without shutting it down";
-
-    VM_PAUSE: "vm.pause" Post "/v1/vms/{vm}/pause"
-        (VmPath, ProjectQuery, NoBody) -> Operation
-        [VmPower, Vm, Granted, Host] { success: 202 }
-        "Pause a running VM in memory";
-
-    VM_RESUME: "vm.resume" Post "/v1/vms/{vm}/resume"
-        (VmPath, ProjectQuery, NoBody) -> Operation
-        [VmPower, Vm, Granted, Host] { success: 202 }
-        "Resume a VM paused by a user";
-
-    VM_UNLOCK: "vm.unlock" Post "/v1/vms/{vm}/unlock"
-        (VmPath, ProjectQuery, NoBody) -> Vm
-        [VmUnlock, Vm, Never, Host]
-        "Release the lock of an operation that is stuck";
-
     VM_RENAME: "vm.rename" Post "/v1/vms/{vm}/rename"
         (VmPath, ProjectQuery, RenameVm) -> Vm
         [VmConfigure, Vm, Never, Host] { listed: RENAME_USES }
         "Give a VM another name";
+
     VM_BACKUP: "vm.backup" Post "/v1/vms/{vm}/backup"
         (VmPath, ProjectQuery, BackupVm) -> Operation
         [BackupCreate, Vm, Never, Host] { success: 202, listed: &[Privilege::VmPower] }
@@ -180,31 +122,6 @@ ops! {
             listed: CLONE_USES
         }
         "Copy a stopped VM under a new identity";
-
-    VM_CONSOLE: "vm.console" Get "/v1/vms/{vm}/console"
-        (VmPath, ConsoleQuery, NoBody) -> Upgrade
-        [VmConsole, Vm, Granted, Host] { success: 101 }
-        "Attach to the serial console";
-
-    VM_LOG: "vm.log" Get "/v1/vms/{vm}/log"
-        (VmPath, LogQuery, NoBody) -> VmLog
-        [VmConsole, Vm, Granted, Host]
-        "Read what the serial console has shown, also of a VM that is stopped";
-
-    VM_PROCESSES: "vm.processes" Get "/v1/vms/{vm}/processes"
-        (VmPath, ProjectQuery, NoBody) -> VmProcesses
-        [VmProcessRead, Vm, Never, Host]
-        "Inspect processes reported by the guest agent";
-
-    VM_EXEC: "vm.exec" Get "/v1/vms/{vm}/exec"
-        (VmPath, ExecQuery, NoBody) -> Upgrade
-        [VmExec, Vm, Granted, Host] { success: 101 }
-        "Run a command in the guest";
-
-    VM_CONNECT: "vm.connect" Get "/v1/vms/{vm}/connect"
-        (VmPath, ConnectQuery, NoBody) -> Upgrade
-        [VmConnect, Vm, Granted, Host] { success: 101 }
-        "Connect to a port in the guest";
 
     PLACEMENT_PLAN: "placement.plan" Post "/v1/placement/plan"
         (NoPath, NoQuery, PlanRequest) -> PlanReply
@@ -231,15 +148,6 @@ ops! {
         [BackupDelete, Backup, Never, Host] { success: 204, version: IfMatch::Never }
         "Delete a backup that is old enough";
 
-    OPERATION_LIST: "operation.list" Get "/v1/operations"
-        (NoPath, ListQuery, NoBody) -> List<Operation>
-        [OperationRead, Operation, Granted, Fanout]
-        "List recent operations";
-
-    OPERATION_GET: "operation.get" Get "/v1/operations/{operation}"
-        (OperationPath, OperationQuery, NoBody) -> Operation
-        [OperationRead, Operation, Granted, Host]
-        "Show an operation";
 }
 
 pub use crate::resources::ops::*;

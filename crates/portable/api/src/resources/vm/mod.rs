@@ -3,8 +3,10 @@ mod snapshot;
 
 use std::{collections::BTreeMap, net::SocketAddrV4};
 
+use roost_auth::Signed;
 use roost_caps::{BackendId, CpuLabel};
 use roost_fleet_core::Decision;
+use roost_fleet_core::VmRecord;
 use roost_spec::{AbiPin, VmPhase, VmSpec};
 use roost_types::{
     Blake3, Generation, GiB, Incarnation, Labels, LoginName, Mac, Name, NodeId, OperationId,
@@ -16,7 +18,103 @@ use serde::{Deserialize, Serialize};
 pub use moving::*;
 pub use snapshot::*;
 
-use crate::{Metadata, Operation, Resource, payload::json_payload};
+use crate::{
+    ConnectQuery, ConsoleQuery, DeleteVmQuery, ExecQuery, List, ListQuery, LogQuery, Metadata,
+    NoBody, NoPath, Operation, PowerQuery, ProjectQuery, Resource, Upgrade, VmPath, declare::ops,
+    payload::json_payload,
+};
+
+const POWER: &str = "The power of a VM is not part of its spec.";
+
+ops! {
+    with: [moving, snapshot],
+    target: Vm, runs_on: Host, guests: Granted;
+
+    /// List the VMs that the caller may see
+    VM_LIST: "vm.list" Get "/v1/vms"
+        (NoPath, ListQuery, NoBody) -> List<Vm>
+        { requires: VmRead, runs_on: Fanout }
+
+    /// Show a VM
+    VM_GET: "vm.get" Get "/v1/vms/{vm}"
+        (VmPath, ProjectQuery, NoBody) -> Vm
+        { requires: VmRead }
+
+    /// Show which node holds a VM, in a record signed by that node
+    VM_LOCATE: "vm.locate" Get "/v1/vms/{vm}/record"
+        (VmPath, ProjectQuery, NoBody) -> Signed<VmRecord>
+        { requires: VmRead, runs_on: Local }
+
+    /// Stop and delete a VM
+    VM_DELETE: "vm.delete" Delete "/v1/vms/{vm}"
+        (VmPath, DeleteVmQuery, NoBody) -> Operation
+        { requires: VmDelete, success: 202, manifest: "vms" }
+
+    /// Start a VM
+    VM_START: "vm.start" Post "/v1/vms/{vm}/start"
+        (VmPath, PowerQuery, NoBody) -> Operation
+        { requires: VmPower, success: 202, not_in_manifest: POWER }
+
+    /// Shut a VM down
+    VM_STOP: "vm.stop" Post "/v1/vms/{vm}/stop"
+        (VmPath, PowerQuery, NoBody) -> Operation
+        { requires: VmPower, success: 202, not_in_manifest: POWER }
+
+    /// Shut a VM down and start it with its current spec
+    VM_RESTART: "vm.restart" Post "/v1/vms/{vm}/restart"
+        (VmPath, PowerQuery, NoBody) -> Operation
+        { requires: VmPower, success: 202, not_in_manifest: POWER }
+
+    /// Reset a VM without shutting it down
+    VM_RESET: "vm.reset" Post "/v1/vms/{vm}/reset"
+        (VmPath, PowerQuery, NoBody) -> Operation
+        { requires: VmPower, success: 202, not_in_manifest: POWER }
+
+    /// Pause a running VM in memory
+    VM_PAUSE: "vm.pause" Post "/v1/vms/{vm}/pause"
+        (VmPath, ProjectQuery, NoBody) -> Operation
+        { requires: VmPower, success: 202, not_in_manifest: POWER }
+
+    /// Resume a VM paused by a user
+    VM_RESUME: "vm.resume" Post "/v1/vms/{vm}/resume"
+        (VmPath, ProjectQuery, NoBody) -> Operation
+        { requires: VmPower, success: 202, not_in_manifest: POWER }
+
+    /// Release the lock of an operation that is stuck
+    VM_UNLOCK: "vm.unlock" Post "/v1/vms/{vm}/unlock"
+        (VmPath, ProjectQuery, NoBody) -> Vm
+        {
+            requires: VmUnlock,
+            guests: Never,
+            shown_by: VM_GET,
+            not_in_manifest: "An operation is not a state.",
+        }
+
+    /// Read what the serial console has shown, also of a VM that is stopped
+    VM_LOG: "vm.log" Get "/v1/vms/{vm}/log"
+        (VmPath, LogQuery, NoBody) -> VmLog
+        { requires: VmConsole }
+
+    /// Inspect processes reported by the guest agent
+    VM_PROCESSES: "vm.processes" Get "/v1/vms/{vm}/processes"
+        (VmPath, ProjectQuery, NoBody) -> VmProcesses
+        { requires: VmProcessRead, guests: Never }
+
+    /// Attach to the serial console
+    VM_CONSOLE: "vm.console" Get "/v1/vms/{vm}/console"
+        (VmPath, ConsoleQuery, NoBody) -> Upgrade
+        { requires: VmConsole, success: 101 }
+
+    /// Run a command in the guest
+    VM_EXEC: "vm.exec" Get "/v1/vms/{vm}/exec"
+        (VmPath, ExecQuery, NoBody) -> Upgrade
+        { requires: VmExec, success: 101 }
+
+    /// Connect to a port in the guest
+    VM_CONNECT: "vm.connect" Get "/v1/vms/{vm}/connect"
+        (VmPath, ConnectQuery, NoBody) -> Upgrade
+        { requires: VmConnect, success: 101 }
+}
 
 pub type Vm = Resource<VmSpec, VmStatus>;
 
@@ -380,5 +478,3 @@ json_payload!(
     VmLog,
     VmProcesses,
 );
-
-crate::declare::families![moving, snapshot];

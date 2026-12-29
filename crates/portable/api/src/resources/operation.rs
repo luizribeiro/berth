@@ -2,7 +2,23 @@ use roost_types::{BackupId, NodeId, OperationId, UnixMillis, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{Problem, payload};
+use crate::{
+    List, ListQuery, NoBody, NoPath, OperationPath, OperationQuery, Problem, declare::ops, payload,
+};
+
+ops! {
+    target: Operation, runs_on: Host, guests: Granted;
+
+    /// List recent operations
+    OPERATION_LIST: "operation.list" Get "/v1/operations"
+        (NoPath, ListQuery, NoBody) -> List<Operation>
+        { requires: OperationRead, runs_on: Fanout }
+
+    /// Show an operation
+    OPERATION_GET: "operation.get" Get "/v1/operations/{operation}"
+        (OperationPath, OperationQuery, NoBody) -> Operation
+        { requires: OperationRead }
+}
 
 /// Something that takes a while. The VM's host owns it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

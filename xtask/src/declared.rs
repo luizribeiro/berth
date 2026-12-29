@@ -8,23 +8,11 @@ use anyhow::{Context as _, bail, ensure};
 use roost_api::{AuthKind, InManifest, Method, OpScope, OpSpec, ops::OPS};
 
 /// The calls behind each property of a manifest.
-const DECLARED: &[(&str, &[&str])] = &[("vms", &["vm.create", "vm.put", "vm.patch", "vm.delete"])];
+const DECLARED: &[(&str, &[&str])] = &[("vms", &["vm.create", "vm.put", "vm.patch"])];
 
 /// Calls that no manifest makes, by what keeps them out.
 const NOT_DECLARED: &[(&str, &[&str])] = &[
-    (
-        "The power of a VM is not part of its spec, and an operation or a copy is not a state.",
-        &[
-            "vm.start",
-            "vm.stop",
-            "vm.restart",
-            "vm.reset",
-            "vm.pause",
-            "vm.resume",
-            "vm.unlock",
-            "vm.clone",
-        ],
-    ),
+    ("An operation or a copy is not a state.", &["vm.clone"]),
     (
         "A manifest knows a VM by its name, so another name in it is another VM.",
         &["vm.rename"],
