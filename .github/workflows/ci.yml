@@ -172,9 +172,11 @@ jobs:
         with:
           cargo-cache: client
       - run: cargo nextest run --package roost --package roostop --package roost-client --package roost-converge
+      # One run for each, because nextest only fails if none of its tests exists.
       - run: >-
-          cargo nextest run --package roost-sandbox --package roost-storage
-          -E 'test(=unimplemented_host_refuses) | test(=tests::images::unavailable_inspection_blocks_images_before_a_transfer_or_write)'
+          .github/each 'cargo nextest run --package'
+          'roost-sandbox -E test(=unimplemented_host_refuses)'
+          'roost-storage -E test(=tests::images::unavailable_inspection_blocks_images_before_a_transfer_or_write)'
 
   # The packages for other systems. There is only room to cache QEMU, so they take long.
   packages:
