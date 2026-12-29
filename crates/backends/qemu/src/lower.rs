@@ -27,6 +27,28 @@ pub(crate) enum Accelerator {
 }
 
 impl Accelerator {
+    const ALL: [Self; 2] = [Self::Kvm, Self::Hvf];
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Kvm => "kvm",
+            Self::Hvf => "hvf",
+        }
+    }
+
+    /// The one that a command line asks for. `None` for any that no lowerer here writes, whose guest
+    /// has nothing that Roost could promise.
+    fn of(args: &[Arg]) -> Option<Self> {
+        let flag = Arg::Lit("-accel".into());
+        let value = match args.iter().skip_while(|arg| **arg != flag).nth(1)? {
+            Arg::Joined(parts) => parts.first()?,
+            value => value,
+        };
+        let Arg::Lit(value) = value else { return None };
+        let name = value.split(',').next()?;
+        Self::ALL.into_iter().find(|accel| accel.name() == name)
+    }
+
     fn report(self, limits: Limits) -> CapReport {
         let caps = match self {
             Self::Kvm => CAPS.into(),
@@ -204,13 +226,8 @@ impl NativePlan for QemuArgv {
             Cap::SmbiosIdentity,
             Cap::VmGenId,
         ];
-        let hvf = self.args.windows(2).any(|pair| {
-            matches!(pair, [Arg::Lit(key), Arg::Lit(value)] if key == "-accel" && value == "hvf")
-        });
-        let accel = if hvf {
-            Accelerator::Hvf
-        } else {
-            Accelerator::Kvm
+        let Some(accel) = Accelerator::of(&self.args) else {
+            return CapSet::new();
         };
         &accel.report(Limits::default()).effective() - &decided.into()
     }
@@ -248,7 +265,7 @@ const CAPS: [Cap; 25] = [
 
 impl Lower for QemuLower {
     const ID: &'static str = "qemu";
-    const ACCELERATOR: Option<&'static str> = Some("kvm");
+    const ACCELERATOR: Option<&'static str> = Some(Accelerator::Kvm.name());
     const PROBE: Option<Probe> = Some(facts::PROBE);
     type Facts = QemuFacts;
     type Native = QemuArgv;
@@ -320,7 +337,7 @@ impl Lower for QemuLower {
 
 impl Lower for QemuHvfLower {
     const ID: &'static str = QemuLower::ID;
-    const ACCELERATOR: Option<&'static str> = Some("hvf");
+    const ACCELERATOR: Option<&'static str> = Some(Accelerator::Hvf.name());
     const PROBE: Option<Probe> = Some(facts::HVF_PROBE);
     const EXTENDED_PROBE: Option<Probe> = Some(facts::EL2_PROBE);
     type Facts = QemuFacts;
@@ -573,18 +590,19 @@ impl Argv {
         }
     }
     fn board(&mut self, arch: Arch, nested: bool) {
-        if self.1 == Accelerator::Hvf {
-            self.option("-accel", "hvf");
-        } else {
-            // The VM's account need not be allowed to open the device itself.
-            self.descriptor(&slot_name("kvm"));
-            self.joined(
-                "-accel",
-                vec![
-                    Arg::Lit("kvm,device=/dev/fdset/".into()),
-                    Arg::FdSet(slot_name("kvm")),
-                ],
-            );
+        match self.1 {
+            Accelerator::Hvf => self.option("-accel", "hvf"),
+            Accelerator::Kvm => {
+                // The VM's account need not be allowed to open the device itself.
+                self.descriptor(&slot_name("kvm"));
+                self.joined(
+                    "-accel",
+                    vec![
+                        Arg::Lit("kvm,device=/dev/fdset/".into()),
+                        Arg::FdSet(slot_name("kvm")),
+                    ],
+                );
+            }
         }
         self.option(
             "-machine",

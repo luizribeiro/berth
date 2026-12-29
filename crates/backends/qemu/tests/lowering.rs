@@ -514,6 +514,32 @@ fn hvf_accepts_only_raw_disks_and_keeps_placement_and_running_capabilities_in_sy
 }
 
 #[test]
+fn a_running_guest_has_only_what_its_own_accelerator_gives() {
+    let kvm = QemuLower::lower(&LowerInput {
+        spec: &arm_guest(),
+        facts: &arm(),
+    });
+    let hvf = QemuHvfLower::lower(&LowerInput {
+        spec: &arm_guest(),
+        facts: &hvf(),
+    });
+    let (kvm, hvf) = (kvm.unwrap().native, hvf.unwrap().native);
+    assert!(kvm.caps().contains(&Cap::DiskGrow));
+    assert!(hvf.caps().contains(&Cap::Pause) && !hvf.caps().contains(&Cap::DiskGrow));
+    for (native, own) in [(&kvm, "kvm"), (&hvf, "hvf")] {
+        for other in ["tcg", "nvmm", ""] {
+            assert!(
+                change(native, own, other).caps().is_empty(),
+                "{own} {other}"
+            );
+        }
+    }
+    let mut silent = kvm;
+    silent.args.retain(|arg| *arg != Arg::Lit("-accel".into()));
+    assert!(silent.caps().is_empty());
+}
+
+#[test]
 fn hvf_refuses_unavailable_devices_and_acceleration() {
     let mut facts = hvf();
     let report = QemuHvfLower::declared(&facts);

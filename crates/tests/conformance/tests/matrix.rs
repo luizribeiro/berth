@@ -15,7 +15,7 @@ use roost_backend_vz::VzLower;
 use roost_caps::{Cap, Need, Needs, Offer, PlatformFacts};
 use roost_hostfx::Backend;
 use roost_lower::{
-    Lower, LowerInput,
+    Lower, LowerInput, NativePlan,
     props::{self, Devices},
 };
 use roost_spec::{FirmwareKind, ResolvedVmSpec};
@@ -51,6 +51,11 @@ fn contract<L: Lower>(facts: &PlatformFacts<L::Facts>, devices: Devices) -> Offe
     let mut spec = props::offered(&offer).unwrap();
     let audit = |spec: &ResolvedVmSpec| props::audit::<L>(&LowerInput { facts, spec }).unwrap();
     let plan = audit(&spec).expect("every working probe must yield a launchable spec");
+    assert!(
+        !plan.native.caps().is_empty(),
+        "{} does not recognize the accelerator of its own launch plan",
+        L::ID
+    );
     if devices == Devices::Framework {
         assert!(!spec.nics.is_empty() && plan.net.is_none());
         assert!(!plan.abi.macs.is_empty() && plan.abi.pci.is_empty());
