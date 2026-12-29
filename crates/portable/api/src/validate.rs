@@ -285,6 +285,14 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_is_only_for_a_vm_that_could_be_made() {
+        let plan = |vcpus: u32| json!({ "spec": { "cpu": { "vcpus": vcpus } } });
+        assert_eq!(problems::<PlanRequest>(plan(1)), NONE);
+        let found = problems::<PlanRequest>(plan(0));
+        assert_eq!(found, ["spec.cpu.vcpus out_of_range"]);
+    }
+
+    #[test]
     fn a_vm_has_only_so_many_labels_however_it_gets_them() {
         let labels = too_many_labels();
         let create = json!({ "name": "web", "labels": labels, "spec": { "cpu": { "vcpus": 0 } } });
