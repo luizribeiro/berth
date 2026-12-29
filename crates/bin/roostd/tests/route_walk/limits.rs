@@ -11,7 +11,7 @@ use roost_fleet_core::Admitted;
 use roost_privd_proto::{CoreRequest, HostRefusal, HostRequest, RefusalKind};
 use roost_service::WriteOptions;
 use roost_transport::{PeerIdentity, send};
-use roost_types::{UnixMillis, VmRef};
+use roost_types::{Manager, UnixMillis, VmId, VmRef};
 use serde_json::{Value, json};
 use tokio::time::timeout;
 
@@ -720,5 +720,110 @@ async fn whoever_takes_settings_from_their_manager_may_override() {
     ] {
         let answer = ask(caller, manager, query).await;
         assert_eq!(answer, expected, "{caller:?} {manager:?} {query}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_managed_vm_is_changed_in_the_name_of_its_manager() {
+    let world = World::new().await;
+    let role = RoleSpec {
+        privileges: [
+            Privilege::VmRead,
+            Privilege::VmConfigure,
+            Privilege::VmCreate,
+            Privilege::VmDelete,
+        ]
+        .into(),
+        ..RoleSpec::default()
+    };
+    world.fleet.put("tuner", &PolicySpec::Role(role));
+    let entry = acl("/projects/lab", user("oscar"), "tuner");
+    world.fleet.put("oscar-lab", &entry);
+    let of = |manager: Option<&str>, method: &str, path: &str, body: &Value| {
+        let mut request = request(method, path, body);
+        if let Some(manager) = manager {
+            let headers = request.headers_mut();
+            headers.insert(MANAGER_HEADER, manager.parse().unwrap());
+        }
+        request
+    };
+    let id = VmId::new(world.deps.clock.now(), rand::random());
+    let create = json!({ "id": id, "name": "web", "project": "lab", "spec": {
+        "nics": {}, "protected": false,
+    } });
+    let made = of(Some("tofu"), "POST", "/v1/vms", &create);
+    let made = world.send(root(), made).await;
+    assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
+    let web = world.vm_named("web").await;
+    let path = format!("/v1/vms/{id}");
+    for (op, path, body) in [
+        (
+            ops::VM_PATCH.spec,
+            path.clone(),
+            json!({ "labels": { "is": "new" } }),
+        ),
+        (ops::VM_PUT.spec, path.clone(), json!({ "spec": web.spec })),
+        (
+            ops::VM_RENAME.spec,
+            format!("{path}/rename"),
+            json!({ "name": "db" }),
+        ),
+        (
+            ops::VM_DELETE.spec,
+            format!("{path}?force=true"),
+            Value::Null,
+        ),
+    ] {
+        for manager in [None, Some("hand"), Some("tofu")] {
+            world.idle(&web).await;
+            let change = of(manager, op.method.key(), &path, &body);
+            let answer = world.ask(Caller::ForeignOperator, op, change).await;
+            let (status, body) = (answer.status, answer.body);
+            let refused = match manager {
+                // The service refuses this one, after the caller was allowed to ask.
+                Some("tofu") if op.id == "vm.rename" => Some("tofu manages this VM"),
+                Some("tofu") => None,
+                _ => Some("another manager looks after this object"),
+            };
+            let Some(refused) = refused else {
+                assert!(status.is_success(), "{}: {status} {body}", op.id);
+                continue;
+            };
+            assert_eq!(code(&body), Some(ProblemCode::ManagedByOther), "{body}");
+            let detail = body["detail"].as_str().unwrap();
+            assert!(
+                detail.starts_with(refused),
+                "{} {manager:?}: {detail}",
+                op.id
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_service_makes_a_vm_in_its_own_name() {
+    let world = World::new().await;
+    let role = RoleSpec {
+        privileges: [Privilege::VmCreate].into(),
+        ..RoleSpec::default()
+    };
+    world.fleet.put("maker", &PolicySpec::Role(role));
+    let entry = acl("/projects/lab", user("oscar"), "maker");
+    world.fleet.put("oscar-lab", &entry);
+    let service = Manager::on(name("nix"), world.me()).to_string();
+    for (manager, expected) in [
+        ("tofu", StatusCode::ACCEPTED),
+        (&service, StatusCode::FORBIDDEN),
+    ] {
+        let id = VmId::new(world.deps.clock.now(), rand::random());
+        let create = json!({
+            "id": id, "name": "web", "project": "lab", "spec": { "nics": {} },
+        });
+        let mut create = request("POST", "/v1/vms", &create);
+        let headers = create.headers_mut();
+        headers.insert(MANAGER_HEADER, manager.parse().unwrap());
+        let oscar = Caller::ForeignOperator;
+        let answer = world.ask(oscar, ops::VM_CREATE.spec, create).await;
+        assert_eq!(answer.status, expected, "{manager}: {}", answer.body);
     }
 }

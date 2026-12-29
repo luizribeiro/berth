@@ -3,10 +3,13 @@
 use std::time::Duration;
 
 use http::StatusCode;
-use roost_api::{List, PlanReply, Problem, ProblemCode, Verdict, Vm, VmCreated, ops};
+use roost_api::{
+    List, MANAGER_HEADER, PlanReply, Problem, ProblemCode, Verdict, Vm, VmCreated, ops,
+};
 use roost_auth::{DenyCode, PolicySpec};
 use roost_service::FanoutReply;
 use roost_transport::PeerIdentity;
+use roost_types::VmId;
 use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
 
@@ -356,4 +359,27 @@ async fn no_node_is_asked_about_a_vm_that_a_grant_has_no_room_for() {
         }
     }
     assert_eq!(plans(&world).await, asked);
+}
+
+/// The name of a managed VM leads to that VM, and nobody asks a guest for a right to see it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_is_no_manager() {
+    let world = World::with_ledger().await;
+    let guest = granted(&world).await;
+    let create = |id: Option<VmId>| {
+        let mut create = child("first");
+        if let Some(id) = id {
+            create["id"] = json!(id);
+        }
+        let mut create = request("POST", "/v1/vms", &create);
+        let headers = create.headers_mut();
+        headers.insert(MANAGER_HEADER, "tofu".parse().unwrap());
+        create
+    };
+    let id = VmId::new(world.deps.clock.now(), rand::random());
+    let made = world.send(root(), create(Some(id))).await;
+    assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
+    let refused = world.send(guest, create(None)).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert_eq!(refused.body["detail"], "a guest cannot be a manager");
 }

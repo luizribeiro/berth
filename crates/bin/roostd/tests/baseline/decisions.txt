@@ -2470,6 +2470,20 @@ vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
 vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
 vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
 
+# guests::a_guest_is_no_manager
+grant.put Permit root: grant.modify on grant /projects/lab grant agents in lab [grant.read] -> allow by LocalAdmin
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [] for memory=128 nodes=[attic,home] ttlSeconds=some vcpus=1 as tofu -> allow by LocalAdmin
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [] for memory=128 nodes=[attic,home] ttlSeconds=some vcpus=1 as tofu -> allow by LocalAdmin
+vm.create Permit root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.create Screen root: vm.create on vm /projects/lab [] as tofu -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+
 # guests::a_guest_makes_its_disks_of_what_its_grant_names
 audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
 grant.put Permit root: grant.modify on grant /projects/lab grant agents in lab [grant.read] -> allow by LocalAdmin
@@ -2705,6 +2719,42 @@ vm.list May root: vm.read on vm /vms/vm7 in lab [] -> allow
 vm.list May root: vm.read on vm /vms/vm8 in lab [] -> allow
 vm.list May root: vm.read on vm /vms/vm9 in lab [] -> allow
 
+# limits::a_managed_vm_is_changed_in_the_name_of_its_manager
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [] for memory=2048 nodes=[attic,home] vcpus=2 as tofu -> allow by LocalAdmin
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [] for memory=2048 nodes=[attic,home] vcpus=2 as tofu -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] as tofu -> allow
+vm.delete Deny oscar with oscar-laptop: vm /vms/web in lab of tofu -> ManagedByOther
+vm.delete Permit oscar with oscar-laptop: vm.delete on vm /vms/web in lab of tofu [] -> ManagedByOther
+vm.delete Permit oscar with oscar-laptop: vm.delete on vm /vms/web in lab of tofu [] as hand -> ManagedByOther
+vm.delete Permit oscar with oscar-laptop: vm.delete on vm /vms/web in lab of tofu [] as tofu -> allow by acl oscar-lab
+vm.delete Screen oscar with oscar-laptop: vm.delete on vm /vms/web in lab of tofu [] -> ManagedByOther
+vm.delete Screen oscar with oscar-laptop: vm.delete on vm /vms/web in lab of tofu [] as hand -> ManagedByOther
+vm.delete Screen oscar with oscar-laptop: vm.delete on vm /vms/web in lab of tofu [] as tofu -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab of tofu -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab of tofu [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab of tofu [] -> allow
+vm.patch Deny oscar with oscar-laptop: vm /vms/web in lab of tofu -> ManagedByOther
+vm.patch Has oscar with oscar-laptop: vm.credentials on vm /vms/web in lab of tofu -> no
+vm.patch Permit oscar with oscar-laptop: vm.configure on vm /vms/web in lab of tofu [vm.read] as tofu -> allow by acl oscar-lab
+vm.patch Screen oscar with oscar-laptop: vm.configure on vm /vms/web in lab of tofu [vm.read] -> ManagedByOther
+vm.patch Screen oscar with oscar-laptop: vm.configure on vm /vms/web in lab of tofu [vm.read] as hand -> ManagedByOther
+vm.patch Screen oscar with oscar-laptop: vm.configure on vm /vms/web in lab of tofu [vm.read] as tofu -> allow
+vm.put Deny oscar with oscar-laptop: vm /vms/web in lab of tofu -> ManagedByOther
+vm.put Has oscar with oscar-laptop: vm.credentials on vm /vms/web in lab of tofu -> no
+vm.put Permit oscar with oscar-laptop: vm.configure on vm /vms/web in lab of tofu [vm.read] as tofu -> allow by acl oscar-lab
+vm.put Screen oscar with oscar-laptop: vm.configure on vm /vms/web in lab of tofu [vm.read] -> ManagedByOther
+vm.put Screen oscar with oscar-laptop: vm.configure on vm /vms/web in lab of tofu [vm.read] as hand -> ManagedByOther
+vm.put Screen oscar with oscar-laptop: vm.configure on vm /vms/web in lab of tofu [vm.read] as tofu -> allow
+vm.rename Deny oscar with oscar-laptop: vm /vms/web in lab of tofu -> ManagedByOther
+vm.rename Permit oscar with oscar-laptop: vm.configure on vm /vms/web in lab of tofu [vm.create on vm /projects/lab, vm.read] -> ManagedByOther
+vm.rename Permit oscar with oscar-laptop: vm.configure on vm /vms/web in lab of tofu [vm.create on vm /projects/lab, vm.read] as hand -> ManagedByOther
+vm.rename Permit oscar with oscar-laptop: vm.configure on vm /vms/web in lab of tofu [vm.create on vm /projects/lab, vm.read] as tofu -> allow by acl oscar-lab
+vm.rename Screen oscar with oscar-laptop: vm.configure on vm /vms/web in lab of tofu [vm.read] -> ManagedByOther
+vm.rename Screen oscar with oscar-laptop: vm.configure on vm /vms/web in lab of tofu [vm.read] as hand -> ManagedByOther
+vm.rename Screen oscar with oscar-laptop: vm.configure on vm /vms/web in lab of tofu [vm.read] as tofu -> allow
+
 # limits::a_peer_that_fails_to_sign_is_slowed_down
 audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
 
@@ -2861,6 +2911,13 @@ vm.put Deny alice with alice-laptop: vm /vms/web in lab -> Escalation
 vm.put Deny root: vm /vms/web in lab -> Escalation
 vm.put Screen alice with alice-laptop: vm.configure on vm /vms/web in lab [vm.read] -> allow
 vm.put Screen root: vm.configure on vm /vms/web in lab [vm.read] -> allow
+
+# limits::only_a_service_makes_a_vm_in_its_own_name
+vm.create Deny oscar with oscar-laptop: vm /projects/lab -> NoRole
+vm.create Has oscar with oscar-laptop: vm.read on vm /projects/lab -> no
+vm.create Permit oscar with oscar-laptop: vm.create on vm /projects/lab [] for memory=2048 nodes=[home] vcpus=2 as tofu -> allow by acl oscar-lab
+vm.create Screen oscar with oscar-laptop: vm.create on vm /projects/lab [] as nix@home -> NoRole
+vm.create Screen oscar with oscar-laptop: vm.create on vm /projects/lab [] as tofu -> allow
 
 # limits::only_an_end_that_comes_sooner_needs_the_right_to_end_the_vm
 placement.plan Permit within vm.create root: vm.create on vm /projects/lab [] for memory=128 nodes=[attic,home] vcpus=2 -> allow by LocalAdmin
