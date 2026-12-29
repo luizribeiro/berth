@@ -12,7 +12,10 @@ Run inside the dev shell (`direnv allow` or `nix develop`).
 - Lint: `just lint` (clippy, `--deny warnings`)
 - Format: `just fmt` (`nix fmt`, runs treefmt: rustfmt, taplo, nixfmt, deadnix, statix)
 - Dependency rules: `just deps`; WebAssembly build of the portable crates: `just wasm`
-- Generated files: `just schema`, and `just bless` for goldens
+- Generated files: `just schema`, and `just bless` for goldens. Never edit
+  `openapi.json`, `commands.json`, `feature-index.json` or
+  `docs/permissions.md` by hand
+- Tests of a behavior: `just features --feature vm.move`
 - Slow tests: `just conformance <backend>`, `just e2e <file>`, `just vm <name>`;
   `just e2e-gc` removes what killed runs left behind
 - Full gate: `just check` (`nix flake check` and `just wasm`)
@@ -32,6 +35,14 @@ new advisories only show up after `nix flake update advisory-db`.
   They also need a layer in `xtask/layers.toml`; crates in the `portable` layer
   must build for `wasm32-unknown-unknown`, so they take the clock and
   randomness as parameters.
+- To add or change an option, right, operation, collection, command or backend,
+  follow [docs/features.md](docs/features.md). It also lists what no error asks
+  for.
+- An ignored test says in its reason what it shows, as
+  `#[ignore = "e2e; shows vm.move on any"]`. Any other test can say so in its
+  documentation.
+- A commit that removes a feature or an input says so with a `Retires-Feature:`
+  or `Retires-Input:` line, see [testing](docs/testing.md#retiring-a-feature-or-an-input).
 - Missing features return `Problem::not_implemented`, never an empty or
   successful answer.
 - Files in `nix/`, `nix/checks/` and `nix/tests/` are found by name; do not
