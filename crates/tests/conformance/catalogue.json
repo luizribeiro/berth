@@ -513,6 +513,7 @@
         "guest-channel.vsock"
       ],
       "id": "kvm-x86_64",
+      "no_cases": null,
       "offers": {
         "abi.disk-serial": "yes",
         "abi.mac": "yes",
@@ -550,6 +551,7 @@
       "cases": [],
       "external": [],
       "id": "kvm-arm64",
+      "no_cases": "the conformance guest contains x86 instructions and expects a Q35 machine",
       "offers": {
         "abi.disk-serial": "yes",
         "abi.mac": "yes",
@@ -587,6 +589,7 @@
       "cases": [],
       "external": [],
       "id": "hvf-arm64",
+      "no_cases": "the conformance guest contains x86 instructions and expects a Q35 machine",
       "offers": {
         "abi.disk-serial": "yes",
         "abi.mac": "no",
@@ -624,6 +627,7 @@
       "cases": [],
       "external": [],
       "id": "vz-arm64",
+      "no_cases": "the conformance guest contains x86 instructions and expects a Q35 machine",
       "offers": {
         "abi.disk-serial": "yes",
         "abi.mac": "yes",
@@ -1192,6 +1196,7 @@
         "net.forward"
       ],
       "id": "fake-x86_64",
+      "no_cases": null,
       "offers": {
         "abi.disk-serial": "yes",
         "abi.mac": "yes",
@@ -1229,6 +1234,7 @@
       "cases": [],
       "external": [],
       "id": "fake-arm64",
+      "no_cases": "the conformance guest contains x86 instructions and expects a Q35 machine",
       "offers": {
         "abi.disk-serial": "yes",
         "abi.mac": "yes",

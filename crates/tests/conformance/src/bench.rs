@@ -32,6 +32,8 @@ use crate::guest;
 
 /// Firmware needs a few seconds on an idle machine, and this one may be very busy.
 pub const BOOT_TIME: Duration = Duration::from_secs(180);
+/// The guest is written in instructions of this architecture and expects the machine that goes with it.
+pub const GUEST_ARCH: Arch = Arch::X86_64;
 /// For whatever takes the VMM milliseconds.
 pub const SOON: Millis = Millis(60_000);
 
@@ -243,7 +245,7 @@ impl Shape {
             vm,
             name: Name::default_project(),
             generation: Generation(1),
-            arch: Arch::X86_64,
+            arch: GUEST_ARCH,
             vcpus: 2,
             cpu_model: self.cpu_model.clone(),
             nested: self.nested || offer.has(Cap::NestedOff).is_err(),

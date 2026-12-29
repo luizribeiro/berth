@@ -130,6 +130,8 @@ struct Target {
     external: Vec<String>,
     #[serde(skip_serializing)]
     cases: Vec<Scenario>,
+    /// Why there are none.
+    no_cases: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -230,6 +232,7 @@ impl Catalogue {
             offers: BTreeMap::new(),
             external: vec![],
             cases: vec![],
+            no_cases: Some("only NixOS tests run in the emulator".into()),
         });
         for target in &mut targets {
             for scenario in target.cases.drain(..) {
@@ -259,6 +262,13 @@ impl Catalogue {
         let mut ids = BTreeSet::new();
         for target in &self.targets {
             ensure!(ids.insert(&target.id), "duplicate target {}", target.id);
+            let mut cases = self.tests.cases.iter();
+            ensure!(
+                cases.any(|c| c.target == target.id && c.suite == target.backend)
+                    != target.no_cases.is_some(),
+                "{} needs either conformance cases or the reason why there are none",
+                target.id
+            );
             if target.accelerator.as_deref() == Some("tcg") {
                 continue;
             }
@@ -592,6 +602,13 @@ pub(super) fn catalogue(root: &Path, opts: Options) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&selection)?);
     } else {
         selection.print(opts.feature.is_some() || opts.test.is_some());
+        if opts.target.is_some() || opts.backend.is_some() {
+            for target in &selection.targets {
+                if let Some(why) = &target.no_cases {
+                    println!("{} has no conformance cases because {why}", target.id);
+                }
+            }
+        }
     }
     ensure!(
         !failed,
@@ -671,6 +688,20 @@ mod tests {
         assert_eq!(declare("vm.late", "b.nix:2"), Err(twice.into()));
         let taken = "a.rs:2: vm.move already names what another source declares";
         assert_eq!(declare("vm.move", "a.rs:2"), Err(taken.into()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_target_has_conformance_cases_or_says_why_not() -> Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        for (id, reason) in [("kvm-arm64", None), ("kvm-x86_64", Some("a reason"))] {
+            let mut catalogue = Catalogue::read(&root)?;
+            let mut targets = catalogue.targets.iter_mut();
+            let target = targets.find(|t| t.id == id).context(id)?;
+            target.no_cases = reason.map(str::to_owned);
+            let error = catalogue.validate().unwrap_err().to_string();
+            assert!(error.contains(id), "{error}");
+        }
         Ok(())
     }
 

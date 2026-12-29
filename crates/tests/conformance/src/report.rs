@@ -9,6 +9,8 @@ use roost_caps::Offer;
 use roost_lower::Lower;
 use serde_json::{Value, json};
 
+use crate::bench::GUEST_ARCH;
+
 struct Record {
     name: String,
     kind: &'static str,
@@ -110,7 +112,7 @@ impl Report {
         let report = json!({
             "backend": L::ID,
             "accelerator": L::ACCELERATOR,
-            "arch": offer.map(|o| o.arch),
+            "arch": offer.map_or(GUEST_ARCH, |offer| offer.arch),
             "offer": offer,
             "results": results,
         });

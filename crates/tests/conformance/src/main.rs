@@ -14,9 +14,13 @@ mod report;
 use std::{path::PathBuf, process::ExitCode};
 
 use anyhow::{Context, ensure};
-use clap::{Parser, ValueEnum};
+use clap::{
+    Parser,
+    builder::{PossibleValuesParser, TypedValueParser},
+};
 use libtest_mimic::{Arguments, Completion};
 use roost_caps::{Cap, CapSet};
+use roost_hostfx::Backend;
 
 use crate::{
     bench::{Bench, LowerOf},
@@ -26,6 +30,7 @@ use crate::{
 
 #[derive(Debug, Parser)]
 struct Cli {
+    #[arg(value_parser = backends())]
     backend: Backend,
     /// Match test names by substring. Matching a capability also selects its evidence.
     filter: Option<String>,
@@ -47,11 +52,9 @@ struct Cli {
     record: Option<PathBuf>,
 }
 
-#[derive(Clone, Copy, Debug, ValueEnum)]
-enum Backend {
-    Fake,
-    Qemu,
-    Ch,
+fn backends() -> impl TypedValueParser<Value = Backend> {
+    let names = Backend::ALL.iter().map(|backend| backend.key());
+    PossibleValuesParser::new(names).try_map(|name| name.parse())
 }
 
 fn main() -> anyhow::Result<ExitCode> {
@@ -59,15 +62,15 @@ fn main() -> anyhow::Result<ExitCode> {
         return Ok(ended);
     }
     let cli = Cli::parse();
-    match cli.backend {
-        Backend::Fake => run::<fake::FakeBench>(&cli, Vec::new(), None),
+    let missing = match cli.backend {
+        Backend::Fake => return run::<fake::FakeBench>(&cli, Vec::new(), None),
         // More would slow each other down until firmware misses its time.
-        Backend::Qemu => run::<qemu::QemuBench>(&cli, qemu::catalogue(), Some(4)),
-        Backend::Ch => {
-            eprintln!("roost-conformance: the Cloud Hypervisor backend is not implemented");
-            Ok(ExitCode::from(2))
-        }
-    }
+        Backend::Qemu => return run::<qemu::QemuBench>(&cli, qemu::catalogue(), Some(4)),
+        Backend::Vz => "the guest of these cases is for x86, use `just e2e macos` on a Mac",
+        Backend::CloudHypervisor => "the Cloud Hypervisor backend is not implemented",
+    };
+    eprintln!("roost-conformance: {missing}");
+    Ok(ExitCode::from(2))
 }
 
 fn run<B: Bench>(

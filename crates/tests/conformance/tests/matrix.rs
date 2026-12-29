@@ -1,6 +1,13 @@
 #![allow(clippy::unwrap_used)]
 
-use std::{collections::BTreeMap, env, fmt::Write, fs, path::Path, process::Command};
+use std::{
+    collections::BTreeMap,
+    env,
+    fmt::Write,
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
 
 use roost_backend_fake::FakeLower;
 use roost_backend_qemu::{QemuHvfLower, QemuLower};
@@ -82,8 +89,12 @@ struct Column {
     name: &'static str,
     /// What its capabilities depend on. The page says it once for columns that share it.
     varies: &'static str,
+    /// Why `roost-conformance` has no cases for it, or `None` if it lists them.
+    no_cases: Option<&'static str>,
     offers: Vec<Offer>,
 }
+
+const X86_GUEST: &str = "the conformance guest contains x86 instructions and expects a Q35 machine";
 
 /// The reference configurations of a backend, or why the tables have none.
 fn configurations(backend: Backend) -> Result<Vec<Column>, &'static str> {
@@ -133,12 +144,17 @@ impl Column {
             .iter()
             .map(|&cap| (cap.key(), self.cell(cap).1))
             .collect();
-        // The conformance guest contains x86 instructions and expects a Q35 machine.
-        let (cases, external) = match (backend, accelerator, first.arch) {
-            ("qemu", Some("kvm"), Arch::X86_64) | ("fake", None, Arch::X86_64) => {
-                listed_cases(backend, accelerator, &self.offers)
+        let (cases, external) = match self.no_cases {
+            None => listed_cases(&self.offers),
+            Some(why) => {
+                let report = report(first, &[]);
+                assert!(
+                    !report.is_ok_and(|report| ran_on(&report, first)),
+                    "{} has cases, although {why}",
+                    self.name
+                );
+                (vec![], vec![])
             }
-            _ => (vec![], vec![]),
         };
         json!({
             "id": format!("{}-{}", accelerator.unwrap_or(backend), match first.arch { Arch::X86_64 => "x86_64", Arch::Aarch64 => "arm64" }),
@@ -148,11 +164,14 @@ impl Column {
             "arch": first.arch,
             "offers": offers,
             "cases": cases,
+            "no_cases": self.no_cases,
         })
     }
 }
 
-fn list(backend: &str, accelerator: Option<&str>, names: &[String]) -> Vec<Value> {
+/// What `roost-conformance` lists for a backend, or how it refuses.
+fn report(offer: &Offer, names: &[String]) -> Result<Value, Output> {
+    let backend = offer.backend.as_str();
     let file = tempfile::NamedTempFile::new().unwrap();
     // An executed report omits the capabilities unavailable on the machine that ran it.
     let mut command = Command::new(env!("CARGO_BIN_EXE_roost-conformance"));
@@ -163,20 +182,26 @@ fn list(backend: &str, accelerator: Option<&str>, names: &[String]) -> Vec<Value
         command.args(["--case", name]);
     }
     let output = command.output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let mut report: Value = serde_json::from_reader(file).unwrap();
-    assert_eq!(report["backend"], backend);
-    assert_eq!(report["accelerator"], json!(accelerator));
+    if !output.status.success() {
+        return Err(output);
+    }
+    Ok(serde_json::from_reader(file).unwrap())
+}
+
+fn ran_on(report: &Value, offer: &Offer) -> bool {
+    report["accelerator"] == json!(offer.accelerator) && report["arch"] == json!(offer.arch)
+}
+
+fn list(offer: &Offer, names: &[String]) -> Vec<Value> {
+    let mut report = report(offer, names).unwrap();
+    assert_eq!(report["backend"], offer.backend.as_str());
+    assert!(ran_on(&report, offer), "{report}");
     assert!(report["offer"].is_null());
     serde_json::from_value(report["results"].take()).unwrap()
 }
 
-fn listed_cases(
-    backend: &str,
-    accelerator: Option<&str>,
-    offers: &[Offer],
-) -> (Vec<Value>, Vec<Value>) {
-    let mut rows = list(backend, accelerator, &[]);
+fn listed_cases(offers: &[Offer]) -> (Vec<Value>, Vec<Value>) {
+    let mut rows = list(&offers[0], &[]);
     // A capability can be missing on one reference host and offered on another.
     let refusals: Vec<_> = Cap::ALL
         .iter()
@@ -184,7 +209,7 @@ fn listed_cases(
         .map(|cap| format!("refusal::{cap}"))
         .collect();
     if !refusals.is_empty() {
-        let checks = list(backend, accelerator, &refusals);
+        let checks = list(&offers[0], &refusals);
         assert_eq!(checks.len(), refusals.len());
         rows.extend(checks);
     }
@@ -234,6 +259,7 @@ fn kvm(arch: Arch, name: &'static str, probe: &[u8]) -> Column {
     Column {
         name,
         varies: "**QEMU/KVM** on Linux depends on the host CPU, the KVM nesting setting and the CPU controller. The ARM64 tests use an emulated machine list.",
+        no_cases: (arch == Arch::Aarch64).then_some(X86_GUEST),
         offers: vec![full, limited],
     }
 }
@@ -254,6 +280,7 @@ fn hvf() -> Column {
     Column {
         name: "HVF ARM64",
         varies: "**QEMU/HVF** on Apple silicon needs EL2 for nesting. Disks must be raw and the VM must stop before a disk grows.",
+        no_cases: Some(X86_GUEST),
         offers: vec![full, limited],
     }
 }
@@ -272,6 +299,7 @@ fn vz() -> Column {
     Column {
         name: "VZ ARM64",
         varies: "**VZ** on Apple silicon depends on the bundled helper, kernel and initramfs, and host hardware. Direct boot and EFI can coexist. VZ supports full NAT but cannot restrict access to the internet or LAN alone.",
+        no_cases: Some(X86_GUEST),
         offers: vec![
             contract::<VzLower>(&facts(true, false), Devices::Framework),
             contract::<VzLower>(&facts(false, true), Devices::Framework),
@@ -285,6 +313,7 @@ fn fake(arch: Arch, name: &'static str) -> Column {
     Column {
         name,
         varies: "**Fake** simulates a backend for tests. Its offers describe the simulation only.",
+        no_cases: (arch == Arch::Aarch64).then_some(X86_GUEST),
         offers: vec![contract::<FakeLower>(&facts, Devices::Host)],
     }
 }
