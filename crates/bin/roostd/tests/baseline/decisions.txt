@@ -5109,6 +5109,42 @@ backup.restore Has oscar with oscar-laptop: node.read on node /nodes/attic at at
 backup.restore Has oscar with oscar-laptop: node.read on node /nodes/home -> no
 backup.restore Screen alice with alice-laptop: backup.restore on backup /vms/<1> backup#2 [] -> allow
 backup.restore Screen oscar with oscar-laptop: backup.restore on backup /vms/<1> backup#2 [] -> NoRole
+node.delete Deny oscar with oscar-laptop: node /nodes/<1> at <1> -> NoRole
+node.delete Permit oscar with oscar-laptop: fleet.modify on node /nodes/attic at attic [] -> NoRole
+node.delete Permit oscar with oscar-laptop: fleet.modify on node /nodes/home [] -> NoRole
+node.delete Screen alice with alice-laptop: fleet.modify on node /nodes/<1> at <1> [] -> allow
+node.delete Screen oscar with oscar-laptop: fleet.modify on node /nodes/<1> at <1> [] -> NoRole
+node.get Deny oscar with oscar-laptop: node /nodes/<1> at <1> -> NoRole
+node.get Permit oscar with oscar-laptop: node.read on node /nodes/attic at attic [] -> NoRole
+node.get Permit oscar with oscar-laptop: node.read on node /nodes/home [] -> NoRole
+node.get Screen alice with alice-laptop: node.read on node /nodes/<1> at <1> [] -> allow
+node.get Screen oscar with oscar-laptop: node.read on node /nodes/<1> at <1> [] -> NoRole
+node.put Deny oscar with oscar-laptop: node /nodes/<1> at <1> -> NoRole
+node.put Permit oscar with oscar-laptop: fleet.modify on node /nodes/attic at attic [node.read] -> NoRole
+node.put Permit oscar with oscar-laptop: fleet.modify on node /nodes/home [node.read] -> NoRole
+node.put Screen alice with alice-laptop: fleet.modify on node /nodes/<1> at <1> [node.read] -> allow
+node.put Screen oscar with oscar-laptop: fleet.modify on node /nodes/<1> at <1> [node.read] -> NoRole
+node.settings.get Deny oscar with oscar-laptop: node /nodes/<1> at <1> -> NoRole
+node.settings.get Deny oscar with oscar-laptop: node /nodes/attic at attic -> NoRole
+node.settings.get Deny oscar with oscar-laptop: node /nodes/home -> NoRole
+node.settings.get Screen alice with alice-laptop: node.read on node /nodes/<1> at <1> [] -> allow
+node.settings.get Screen oscar with oscar-laptop: node.read on node /nodes/<1> at <1> [] -> NoRole
+node.settings.get Screen oscar with oscar-laptop: node.read on node /nodes/attic at attic [] -> NoRole
+node.settings.get Screen oscar with oscar-laptop: node.read on node /nodes/home [] -> NoRole
+node.settings.put Deny oscar with oscar-laptop: node /nodes/<1> at <1> -> NoRole
+node.settings.put Deny oscar with oscar-laptop: node /nodes/attic at attic -> NoRole
+node.settings.put Deny oscar with oscar-laptop: node /nodes/home -> NoRole
+node.settings.put Screen alice with alice-laptop: node.modify on node /nodes/<1> at <1> [node.read] -> allow
+node.settings.put Screen oscar with oscar-laptop: node.modify on node /nodes/<1> at <1> [node.read] -> NoRole
+node.settings.put Screen oscar with oscar-laptop: node.modify on node /nodes/attic at attic [node.read] -> NoRole
+node.settings.put Screen oscar with oscar-laptop: node.modify on node /nodes/home [node.read] -> NoRole
+node.system Deny oscar with oscar-laptop: node /nodes/<1> at <1> -> NoRole
+node.system Deny oscar with oscar-laptop: node /nodes/attic at attic -> NoRole
+node.system Deny oscar with oscar-laptop: node /nodes/home -> NoRole
+node.system Screen alice with alice-laptop: node.modify on node /nodes/<1> at <1> [] -> allow
+node.system Screen oscar with oscar-laptop: node.modify on node /nodes/<1> at <1> [] -> NoRole
+node.system Screen oscar with oscar-laptop: node.modify on node /nodes/attic at attic [] -> NoRole
+node.system Screen oscar with oscar-laptop: node.modify on node /nodes/home [] -> NoRole
 operation.get Deny oscar with oscar-laptop: operation /vms/<1> <2> -> NoRole
 operation.get Has oscar with oscar-laptop: node.read on node /nodes/attic at attic -> no
 operation.get Has oscar with oscar-laptop: node.read on node /nodes/home -> no
@@ -5243,6 +5279,119 @@ vm.get Permit oscar with oscar-laptop: vm.read on vm /vms/web in default [] -> N
 vm.get Permit root: vm.read on vm /vms/web in default [] -> allow by LocalAdmin
 vm.get Screen oscar with oscar-laptop: vm.read on vm /vms/web in default [] -> NoRole
 vm.get Screen root: vm.read on vm /vms/web in default [] -> allow
+
+# visibility::a_vm_of_another_node_looks_like_none
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.backup Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.backup Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.backup Screen oscar with oscar-laptop: backup.create on vm /vms/<1> [] -> NoRole
+vm.backup Screen oscar with oscar-laptop: backup.create on vm /vms/<1> in lab at attic [] -> NoRole
+vm.clone Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.clone Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.clone Screen oscar with oscar-laptop: vm.read on vm /vms/<1> [] -> NoRole
+vm.clone Screen oscar with oscar-laptop: vm.read on vm /vms/<1> in lab at attic [] -> NoRole
+vm.connect Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.connect Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.connect Screen oscar with oscar-laptop: vm.connect on vm /vms/<1> [] -> NoRole
+vm.connect Screen oscar with oscar-laptop: vm.connect on vm /vms/<1> in lab at attic [] -> NoRole
+vm.console Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.console Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.console Screen oscar with oscar-laptop: vm.console on vm /vms/<1> [] -> NoRole
+vm.console Screen oscar with oscar-laptop: vm.console on vm /vms/<1> in lab at attic [] -> NoRole
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.delete Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.delete Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.delete Screen oscar with oscar-laptop: vm.delete on vm /vms/<1> [] -> NoRole
+vm.delete Screen oscar with oscar-laptop: vm.delete on vm /vms/<1> in lab at attic [] -> NoRole
+vm.exec Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.exec Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.exec Screen oscar with oscar-laptop: vm.exec on vm /vms/<1> [] -> NoRole
+vm.exec Screen oscar with oscar-laptop: vm.exec on vm /vms/<1> in lab at attic [] -> NoRole
+vm.get Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.get Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen oscar with oscar-laptop: vm.read on vm /vms/<1> [] -> NoRole
+vm.get Screen oscar with oscar-laptop: vm.read on vm /vms/<1> in lab at attic [] -> NoRole
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+vm.locate Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.locate Permit oscar with oscar-laptop: vm.read on vm /vms/<1> in lab at attic [] -> NoRole
+vm.locate Screen oscar with oscar-laptop: vm.read on vm /vms/<1> [] -> NoRole
+vm.log Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.log Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.log Screen oscar with oscar-laptop: vm.console on vm /vms/<1> [] -> NoRole
+vm.log Screen oscar with oscar-laptop: vm.console on vm /vms/<1> in lab at attic [] -> NoRole
+vm.move Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.move Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.move Screen oscar with oscar-laptop: vm.configure on vm /vms/<1> [] -> NoRole
+vm.move Screen oscar with oscar-laptop: vm.configure on vm /vms/<1> in lab at attic [] -> NoRole
+vm.patch Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.patch Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.patch Screen oscar with oscar-laptop: vm.configure on vm /vms/<1> [vm.read] -> NoRole
+vm.patch Screen oscar with oscar-laptop: vm.configure on vm /vms/<1> in lab at attic [vm.read] -> NoRole
+vm.pause Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.pause Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.pause Screen oscar with oscar-laptop: vm.power on vm /vms/<1> [] -> NoRole
+vm.pause Screen oscar with oscar-laptop: vm.power on vm /vms/<1> in lab at attic [] -> NoRole
+vm.processes Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.processes Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.processes Screen oscar with oscar-laptop: vm.process.read on vm /vms/<1> [] -> NoRole
+vm.processes Screen oscar with oscar-laptop: vm.process.read on vm /vms/<1> in lab at attic [] -> NoRole
+vm.put Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.put Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.put Screen oscar with oscar-laptop: vm.configure on vm /vms/<1> [vm.read] -> NoRole
+vm.put Screen oscar with oscar-laptop: vm.configure on vm /vms/<1> in lab at attic [vm.read] -> NoRole
+vm.rename Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.rename Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.rename Screen oscar with oscar-laptop: vm.configure on vm /vms/<1> [vm.read] -> NoRole
+vm.rename Screen oscar with oscar-laptop: vm.configure on vm /vms/<1> in lab at attic [vm.read] -> NoRole
+vm.reset Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.reset Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.reset Screen oscar with oscar-laptop: vm.power on vm /vms/<1> [] -> NoRole
+vm.reset Screen oscar with oscar-laptop: vm.power on vm /vms/<1> in lab at attic [] -> NoRole
+vm.restart Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.restart Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.restart Screen oscar with oscar-laptop: vm.power on vm /vms/<1> [] -> NoRole
+vm.restart Screen oscar with oscar-laptop: vm.power on vm /vms/<1> in lab at attic [] -> NoRole
+vm.restore Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.restore Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.restore Screen oscar with oscar-laptop: backup.restore on vm /vms/<1> [] -> NoRole
+vm.restore Screen oscar with oscar-laptop: backup.restore on vm /vms/<1> in lab at attic [] -> NoRole
+vm.resume Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.resume Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.resume Screen oscar with oscar-laptop: vm.power on vm /vms/<1> [] -> NoRole
+vm.resume Screen oscar with oscar-laptop: vm.power on vm /vms/<1> in lab at attic [] -> NoRole
+vm.snapshot.create Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.snapshot.create Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.snapshot.create Screen oscar with oscar-laptop: backup.create on vm /vms/<1> [] -> NoRole
+vm.snapshot.create Screen oscar with oscar-laptop: backup.create on vm /vms/<1> in lab at attic [] -> NoRole
+vm.snapshot.delete Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.snapshot.delete Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.snapshot.delete Screen oscar with oscar-laptop: vm.configure on vm /vms/<1> [] -> NoRole
+vm.snapshot.delete Screen oscar with oscar-laptop: vm.configure on vm /vms/<1> in lab at attic [] -> NoRole
+vm.snapshot.list Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.snapshot.list Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.snapshot.list Screen oscar with oscar-laptop: vm.read on vm /vms/<1> [] -> NoRole
+vm.snapshot.list Screen oscar with oscar-laptop: vm.read on vm /vms/<1> in lab at attic [] -> NoRole
+vm.snapshot.restore Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.snapshot.restore Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.snapshot.restore Screen oscar with oscar-laptop: backup.restore on vm /vms/<1> [] -> NoRole
+vm.snapshot.restore Screen oscar with oscar-laptop: backup.restore on vm /vms/<1> in lab at attic [] -> NoRole
+vm.start Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.start Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.start Screen oscar with oscar-laptop: vm.power on vm /vms/<1> [] -> NoRole
+vm.start Screen oscar with oscar-laptop: vm.power on vm /vms/<1> in lab at attic [] -> NoRole
+vm.stop Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.stop Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.stop Screen oscar with oscar-laptop: vm.power on vm /vms/<1> [] -> NoRole
+vm.stop Screen oscar with oscar-laptop: vm.power on vm /vms/<1> in lab at attic [] -> NoRole
+vm.unlock Deny oscar with oscar-laptop: vm /vms/<1> -> NoRole
+vm.unlock Deny oscar with oscar-laptop: vm /vms/<1> in lab at attic -> NoRole
+vm.unlock Screen oscar with oscar-laptop: vm.unlock on vm /vms/<1> [vm.read] -> NoRole
+vm.unlock Screen oscar with oscar-laptop: vm.unlock on vm /vms/<1> in lab at attic [vm.read] -> NoRole
 
 # visibility::every_decision_is_in_the_log
 acl.delete Permit root: access.modify on access /access acl alice [] -> allow by LocalAdmin

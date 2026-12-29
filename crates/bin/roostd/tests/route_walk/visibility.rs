@@ -3,16 +3,18 @@
 use std::collections::BTreeSet;
 
 use http::StatusCode;
-use roost_api::{COLLECTIONS, List, Method, OPS, OpScope, Operation, Verdict, Vm, VmCreated, ops};
+use roost_api::{
+    COLLECTIONS, List, Method, OPS, OpScope, OpSpec, Operation, Verdict, Vm, VmCreated, ops,
+};
 use roost_auth::{DenyCode, PolicyKind, PolicySpec, Principal, Privilege, RoleSpec};
 use roost_fleet_core::RosterOp;
-use roost_service::FleetService as _;
+use roost_service::{FleetService as _, testing::key};
 use roost_types::{BackupId, UnixMillis, VmId};
 use serde_json::{Value, json};
 
 use crate::{
-    is_list,
-    world::{BACKUP, Caller, SECRET, World, acl, is_unwritten, name, request, root, user},
+    asks_who, is_list,
+    world::{ATTIC, BACKUP, Caller, SECRET, World, acl, is_unwritten, name, request, root, user},
 };
 
 /// The answer without what every answer has of its own.
@@ -251,7 +253,8 @@ async fn a_list_shows_whoever_has_no_role_only_their_own_keys() {
     }
 }
 
-/// An operation and a backup say on which node they are, but not what it is called.
+/// An operation and a backup say on which node they are, but not what it is called. Another node is
+/// asked only for whoever may ask this one.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_name_of_a_node_is_like_no_name_for_whoever_may_not_read_nodes() {
     let world = World::new().await;
@@ -262,19 +265,15 @@ async fn a_name_of_a_node_is_like_no_name_for_whoever_may_not_read_nodes() {
     let operations = world.send(root(), list).await.body;
     let operation = operations["items"][0]["id"].as_str().unwrap();
     (world.fleet).put("oscar", &acl("/projects/yard", user("oscar"), "admin"));
-    for op in [
-        ops::BACKUP_OPEN.spec,
-        ops::BACKUP_RESTORE.spec,
-        ops::BACKUP_DELETE.spec,
-        ops::OPERATION_GET.spec,
-    ] {
+    let names_one = |op: &OpSpec| op.path_params.contains(&"node") || op.id == "operation.get";
+    for op in (OPS.iter()).filter(|op| asks_who(op) && names_one(op)) {
         let ask = async |caller, node: &str| {
             let call = world.call(op, &shop);
             let path = if op.id == "operation.get" {
                 format!("/v1/operations/{operation}?node={node}")
             } else {
-                let path = call.uri().path();
-                let path = path.replace("/nodes/home/", &format!("/nodes/{node}/"));
+                let path = call.uri().to_string();
+                let path = path.replace("/nodes/home", &format!("/nodes/{node}"));
                 path.replace(BACKUP, &backup.to_string())
             };
             let body: Value = serde_json::from_slice(call.body()).unwrap_or_default();
@@ -292,6 +291,47 @@ async fn a_name_of_a_node_is_like_no_name_for_whoever_may_not_read_nodes() {
         // Whoever may read nodes is told.
         let not = ask(Caller::Admin, "nowhere").await;
         assert_eq!(not.status, StatusCode::NOT_FOUND, "{op:?}: {}", not.body);
+    }
+}
+
+/// The node that has it would be asked in the name of whoever may not know that there is such a VM.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_vm_of_another_node_looks_like_none() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let there = VmId::new(UnixMillis(1), [1; 10]);
+    let record = world.record(there, name("db"), &key(ATTIC));
+    world.fleet.records.lock().unwrap().push(record);
+    let guess = VmId::new(UnixMillis(1), [2; 10]);
+    for op in (OPS.iter()).filter(|op| asks_who(op) && op.path_params.contains(&"vm")) {
+        let ask = async |caller, vm: VmId| {
+            let (mut parts, body) = world.call(op, &web).into_parts();
+            let path = parts.uri.to_string();
+            let path = path.replace(&web.metadata.id, &vm.to_string());
+            parts.uri = path.parse().unwrap();
+            let asked = http::Request::from_parts(parts, body);
+            world.ask(caller, op, asked).await
+        };
+        let refused = async |vm: VmId| {
+            let answer = ask(Caller::ForeignOperator, vm).await;
+            let (status, body) = (answer.status, answer.body);
+            assert_eq!(status, StatusCode::FORBIDDEN, "{op:?}: {body}");
+            text(body).replace(&vm.to_string(), "it")
+        };
+        assert_eq!(refused(there).await, refused(guess).await, "{op:?}");
+        let forwarded = || std::mem::take(&mut *world.fleet.forwarded.lock().unwrap());
+        assert!(forwarded().is_empty(), "{op:?}");
+        // Whoever may know of it gets to its node, or hears which one it is if a signature is for this one.
+        let admin = ask(Caller::Admin, there).await;
+        let root = ask(Caller::Root, there).await;
+        let nodes: Vec<_> = forwarded().iter().map(|request| request.node).collect();
+        if op.id == ops::VM_LOCATE.spec.id {
+            // Any node knows this.
+            assert_eq!([admin.status, root.status], [StatusCode::OK; 2]);
+            continue;
+        }
+        assert_eq!(admin.body["hint"], world.attic.to_string(), "{op:?}");
+        assert_eq!(nodes, [world.attic], "{op:?}: {}", root.body);
     }
 }
 
