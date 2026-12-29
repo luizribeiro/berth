@@ -21,6 +21,11 @@ env:
   NIXFLAGS: --max-jobs 2 --cores 4 --print-build-logs
   CARGO_BUILD_JOBS: 4
   NEXTEST_PROFILE: ci
+  # What the job "packages" builds on main. The job "nix" evaluates it before that.
+  PACKAGES_ARM: >-
+    .#packages.aarch64-linux.roost .#packages.aarch64-linux.roost-node .#packages.aarch64-linux.roost-bundle
+    .#checks.aarch64-linux.node-closure .#checks.aarch64-linux.qemu-parts
+  PACKAGES_MACOS: .#packages.aarch64-darwin.roost
 
 defaults:
   run:
@@ -140,10 +145,8 @@ jobs:
       # The last one is for the VM tests, which get it from the cache of this job.
       - run: nix build $NIXFLAGS --no-link .#roost .#roost-node .#roost-bundle .#roost-qemu-tcg
       - run: nix flake check $NIXFLAGS
-      # The job "packages" builds these only on main, where it is too late to learn that they do not evaluate.
-      - run: |
-          nix build $NIXFLAGS --dry-run .#packages.aarch64-linux.{roost,roost-node,roost-bundle} \
-            .#checks.aarch64-linux.{node-closure,qemu-parts} .#packages.aarch64-darwin.roost
+      # On main it is too late to learn that they do not evaluate.
+      - run: nix build $NIXFLAGS --dry-run $PACKAGES_ARM $PACKAGES_MACOS
 
   vm:
     needs: plan
@@ -186,11 +189,9 @@ jobs:
       matrix:
         include:
           - os: ubuntu-26.04-arm
-            packages: >-
-              .#roost .#roost-node .#roost-bundle
-              .#checks.aarch64-linux.node-closure .#checks.aarch64-linux.qemu-parts
+            packages: $PACKAGES_ARM
           - os: macos-26
-            packages: .#roost
+            packages: $PACKAGES_MACOS
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
