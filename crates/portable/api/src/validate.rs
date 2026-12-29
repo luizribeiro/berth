@@ -285,6 +285,22 @@ mod tests {
     }
 
     #[test]
+    fn a_vm_has_only_so_many_labels_however_it_gets_them() {
+        let labels = too_many_labels();
+        let create = json!({ "name": "web", "labels": labels, "spec": { "cpu": { "vcpus": 0 } } });
+        assert_eq!(
+            problems::<CreateVm>(create),
+            ["labels too_many", "spec.cpu.vcpus out_of_range"]
+        );
+        let patch = problems::<PatchVm>(json!({ "labels": labels }));
+        assert_eq!(patch, ["labels too_many"]);
+        assert_eq!(problems::<PatchVm>(json!({})), NONE);
+        let clone = problems::<CloneVm>(json!({ "name": "web", "labels": labels }));
+        assert_eq!(clone, ["labels too_many"]);
+        assert_eq!(problems::<CloneVm>(json!({ "name": "web" })), NONE);
+    }
+
+    #[test]
     fn a_restore_names_no_rights_no_node_and_no_sources_of_disks() {
         let restore = |labels: Value, spec: Value| {
             problems::<RestoreBackup>(json!({
