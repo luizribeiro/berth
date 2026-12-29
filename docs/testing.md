@@ -59,10 +59,10 @@ For the [image worker probes](experiments/image-worker.md#reproduce-the-checks),
 
 ## Adding a feature or backend
 
-1. Define the capability, storage operation, public API operation or CLI action where Roost implements it. The inventory reads `Cap::ALL`, `StorageCapability::ALL`, public `OPS` and Clap commands. If none of these describes a behavior, [name it where it is](#naming-a-behavior). Untested keys are visible immediately.
+1. Follow [the guide to features](features.md) for what to change. The catalogue reads capabilities, storage operations, API operations and commands from the product. If none of these describes a behavior, [name it where it is](#naming-a-behavior). Untested keys are visible immediately.
 2. Put the assertion at the lowest level that can observe the behavior. Keep product-specific unit tests with their crates. Put reusable guest assertions in [checks](../crates/tests/checks/src) and real daemon scenarios in [e2e](../crates/tests/e2e). For example, the [snapshot helper](../crates/tests/e2e/src/snapshot.rs) checks the same typed VM and snapshot records on Linux and macOS. Each test supplies its own CLI invocation and verifies its own disk and firmware changes.
 3. For a new backend, accelerator or architecture, follow [the steps below](#adding-a-backend-accelerator-or-architecture).
-4. Regenerate changed reference data with `just schema`. Run `just test xtask features::` and the affected tests. The workspace checks selectors, unknown keys, missing links and generated file drift. Use `just lint`, `just test` and `just check` before handoff.
+4. Regenerate changed reference data with `just schema`. Run `just test xtask features::` and the affected tests. The workspace checks the claims of all tests and that the generated files are current. Nothing asks for a claim that is missing. Use `just lint`, `just test` and `just check` before handoff.
 
 ### Adding a backend, accelerator or architecture
 
@@ -124,7 +124,7 @@ A test that `just test` already runs can opt in. Put each clause on a line of it
 fn fleet_charts_and_their_time_window_only_appear_on_overview() {
 ```
 
-Only another clause or an empty line can follow a clause. A comment that reads like a claim but does not count is an error. To see what a test shows, use its name with the modules around it.
+Only another clause or an empty line can follow a clause. A comment that reads like a claim but does not count is an error. In an ignore reason only a semicolon separates claims. After a comma one is part of the reason, and nothing says so. To see what a test shows, use its name with the modules around it.
 
 ```sh
 just features --test tests::fleet_charts_and_their_time_window_only_appear_on_overview
