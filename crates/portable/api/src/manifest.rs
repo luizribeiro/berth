@@ -53,11 +53,11 @@ pub struct Manifest {
 
 validate! {
     Manifest: |manifest, issues| {
-        if manifest.version.0 != Manifest::VERSION {
+        if manifest.version != Manifest::VERSION {
             issues.add(
                 "version",
                 code::UNSUPPORTED,
-                format!("this release reads version {}", Manifest::VERSION),
+                format!("this release reads version {}", Manifest::VERSION.0),
             );
         }
         // The node that gets an image refuses its labels.
@@ -100,7 +100,7 @@ pub struct ManifestVersion(pub u32);
 
 impl Default for ManifestVersion {
     fn default() -> Self {
-        Self(Manifest::VERSION)
+        Manifest::VERSION
     }
 }
 
@@ -331,7 +331,7 @@ pub enum Declaration<'a> {
 }
 
 impl Manifest {
-    pub const VERSION: u32 = 1;
+    pub const VERSION: ManifestVersion = ManifestVersion(1);
     /// In bytes. Larger files are refused before they are parsed.
     pub const MAX_LEN: usize = 16 << 20;
 

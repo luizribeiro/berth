@@ -4,12 +4,20 @@
 
 use std::collections::BTreeSet;
 
-use roost_api::{COLLECTIONS, Declaration, Kind, Manifest, Validate, collection};
+use roost_api::{COLLECTIONS, Declaration, Kind, Manifest, ManifestVersion, Validate, collection};
 use roost_types::Name;
 use serde_json::{Value, json};
 
 fn name(text: &str) -> Name {
     text.parse().unwrap()
+}
+
+#[test]
+fn an_omitted_manifest_version_means_the_current_version() {
+    let current: ManifestVersion = Manifest::VERSION;
+    let empty: Manifest = serde_json::from_str("{}").unwrap();
+    assert_eq!(empty.version, current);
+    assert_eq!(json!(empty)["version"], json!(1));
 }
 
 /// An entry under a property of a manifest, from the examples that the tests of the converger and of

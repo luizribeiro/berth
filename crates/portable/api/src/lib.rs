@@ -21,7 +21,7 @@ pub use collection::{Collection, CollectionSpec, collection};
 pub(crate) use collection::{DeleteOp, GetOp, ListOp, PutOp};
 pub use manifest::{
     Declaration, Entry, KeyEntry, Manifest, ManifestEntry, ManifestImage, ManifestImageSource,
-    OnRemove, RestartPolicy, VmEntry, VolumeEntry,
+    ManifestVersion, OnRemove, RestartPolicy, VmEntry, VolumeEntry,
 };
 pub use op::{AuthKind, IfMatch, Method, Op, OpScope, OpSpec, find};
 pub use openapi::openapi;

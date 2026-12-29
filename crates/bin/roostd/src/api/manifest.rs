@@ -165,7 +165,7 @@ impl ManifestFile {
             return Err(io::ErrorKind::FileTooLarge.into());
         }
         let manifest: Manifest = serde_json::from_slice(&text)?;
-        if manifest.version.0 != Manifest::VERSION {
+        if manifest.version != Manifest::VERSION {
             return Err(untrusted(path, "is for another version of Roost"));
         }
         let manifest = Arc::new(manifest);
