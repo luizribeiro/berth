@@ -15,7 +15,7 @@ use roost_fleet_core::{
     CallerEvidence, EvidenceUse, ImageFacts, QuoteReply, QuoteRequest, Refusal, RefusalClass,
     ReserveReply, ReserveRequest, VerifiedCaller, verify_evidence,
 };
-use roost_service::{Ask, Asker, Checks, Needs, failpoint, settings};
+use roost_service::{Ask, Checks, Needs, Requester, failpoint, settings};
 use roost_spec::{DiskSource, ImageRef, VmSpec};
 use roost_store::Expect;
 use roost_types::{Blake3, GiB, Name, NodeId, Sha256, VmId, VmRef, VolumeRef};
@@ -432,7 +432,7 @@ impl FleetNode {
         let context = live.roster.auth(me, self.deps.clock.now());
         let checks = Checks::of(ops::VM_GET.spec, target, &())?;
         // A manager decides nothing about reading.
-        let by = Asker {
+        let by = Requester {
             principal: caller,
             grant: None,
             manager: None,

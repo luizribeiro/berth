@@ -14,7 +14,7 @@ use roost_auth::{
     authorize_open, effective, effective_on, manager_meant,
 };
 use roost_fleet_core::Roster;
-use roost_service::{Asker, Checks, Deps, Facts, WriteOptions, could};
+use roost_service::{Checks, Deps, Facts, Requester, WriteOptions, could};
 use roost_types::{Manager, Name, NodeId};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -271,13 +271,13 @@ impl Call {
     }
 
     /// For a question about `spec`, which can be another operation that this one consists of.
-    fn asker(&self, spec: &OpSpec) -> Result<Asker<'_>, Problem> {
+    fn requester(&self, spec: &OpSpec) -> Result<Requester<'_>, Problem> {
         let manager = match spec.method {
             // It decides nothing about reading, and a list would leave out what gives an error.
             Method::Get => self.manager().unwrap_or(None),
             _ => self.manager()?,
         };
-        Ok(Asker {
+        Ok(Requester {
             principal: self.principal()?,
             grant: None,
             manager,
@@ -286,13 +286,13 @@ impl Call {
 
     /// Decides and tells nobody.
     fn judge(&self, checks: &Checks<'_>) -> Result<Result<Permit, Denied>, Problem> {
-        let (roster, by) = (self.roster()?, self.asker(checks.spec())?);
+        let (roster, by) = (self.roster()?, self.requester(checks.spec())?);
         checks.ask(&self.context(&roster), &by)
     }
 
     /// Whether the caller could do this at all, for a screen or an object of a list.
     fn could(&self, target: &Target) -> Result<Result<(), Denied>, Problem> {
-        let (roster, by) = (self.roster()?, self.asker(self.spec)?);
+        let (roster, by) = (self.roster()?, self.requester(self.spec)?);
         could(self.spec, target, &self.context(&roster), &by)
     }
 

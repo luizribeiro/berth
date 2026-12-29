@@ -130,7 +130,7 @@ fn all_ruled<O: ObjectFamily>(spec: &OpSpec, facts: &impl Facts<O>) -> Result<()
 /// Who asks, and for whom. Without its grant or its manager a question has an answer as well, but it
 /// can be another one.
 #[derive(Clone, Debug)]
-pub struct Asker<'a> {
+pub struct Requester<'a> {
     pub principal: &'a Principal,
     /// The one under which a guest creates, if anybody has said so.
     pub grant: Option<&'a Name>,
@@ -138,7 +138,7 @@ pub struct Asker<'a> {
     pub manager: Option<Manager>,
 }
 
-impl<'a> From<&'a VerifiedCaller> for Asker<'a> {
+impl<'a> From<&'a VerifiedCaller> for Requester<'a> {
     fn from(caller: &'a VerifiedCaller) -> Self {
         Self {
             principal: caller.principal(),
@@ -226,7 +226,7 @@ impl<'a> Checks<'a> {
     pub fn ask(
         &self,
         context: &AuthContext<'_>,
-        by: &Asker<'_>,
+        by: &Requester<'_>,
     ) -> Result<Result<Permit, Denied>, Problem> {
         let (spec, target) = (self.spec, self.target);
         if spec.privilege.is_none() {
@@ -263,7 +263,7 @@ pub fn could(
     spec: &'static OpSpec,
     target: &Target,
     context: &AuthContext<'_>,
-    by: &Asker<'_>,
+    by: &Requester<'_>,
 ) -> Result<Result<(), Denied>, Problem> {
     let checks = Checks::with_read(spec, target, Vec::new(), None);
     let decision = checks.ask(context, by)?;
@@ -371,8 +371,8 @@ mod tests {
         })
     }
 
-    fn alone(principal: &Principal) -> Asker<'_> {
-        Asker {
+    fn alone(principal: &Principal) -> Requester<'_> {
+        Requester {
             principal,
             grant: None,
             manager: None,
