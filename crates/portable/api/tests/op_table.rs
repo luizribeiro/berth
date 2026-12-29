@@ -20,12 +20,33 @@ fn exposed(exposure: GuestExposure) -> BTreeSet<&'static str> {
         .collect()
 }
 
+/// The operations with an id or a route that an earlier one has.
+fn repeated(ops: &[&OpSpec]) -> Vec<&'static str> {
+    let (mut ids, mut routes) = (BTreeSet::new(), BTreeSet::new());
+    let mut repeated = Vec::new();
+    for op in ops {
+        let is_new = ids.insert(op.id);
+        if !routes.insert((op.method, op.path)) || !is_new {
+            repeated.push(op.id);
+        }
+    }
+    repeated
+}
+
 #[test]
 fn ids_and_routes_are_unique() {
-    let ids: BTreeSet<_> = OPS.iter().map(|op| op.id).collect();
-    assert_eq!(ids.len(), OPS.len());
-    let routes: BTreeSet<_> = OPS.iter().map(|op| (op.method, op.path)).collect();
-    assert_eq!(routes.len(), OPS.len());
+    assert_eq!(repeated(OPS), [""; 0]);
+    let vm = ops::VM_CONSOLE.spec;
+    let elsewhere = OpSpec {
+        path: "/v1/console",
+        ..*vm
+    };
+    assert_eq!(repeated(&[vm, &elsewhere]), ["vm.console"]);
+    let renamed = OpSpec {
+        id: "vm.screen",
+        ..*vm
+    };
+    assert_eq!(repeated(&[vm, &renamed]), ["vm.screen"]);
 }
 
 #[test]
