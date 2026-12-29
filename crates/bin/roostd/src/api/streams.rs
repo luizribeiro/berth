@@ -10,7 +10,7 @@ use roost_transport::{ApiStream, BoxIo, StreamError, StreamReceiver, StreamSende
 use roost_types::{ExecRequest, Name, VmRef};
 
 use super::{
-    call::{Also, Call},
+    call::Call,
     remote::RECHECK,
     reply::Reply,
     routes::{Routes, invalid},
@@ -26,13 +26,13 @@ const GOODBYE: Duration = Duration::from_secs(5);
 const NOTED: usize = 512;
 
 pub fn add(routes: &mut Routes) {
-    routes.add_raw(&ops::VM_CONSOLE, |call, _: VmPath, query| {
+    routes.add_raw(&ops::VM_CONSOLE, |call: Call, _: VmPath, query| {
         let ConsoleQuery { replay_bytes, .. } = query;
         let replay_bytes = replay_bytes.unwrap_or(REPLAY);
         open(call, StreamRequest::Console { replay_bytes })
     });
     routes.add_raw(&ops::VM_EXEC, exec);
-    routes.add_raw(&ops::VM_CONNECT, |call, _: VmPath, query| {
+    routes.add_raw(&ops::VM_CONNECT, |call: Call, _: VmPath, query| {
         let ConnectQuery { port, .. } = query;
         open(call, StreamRequest::Connect { port })
     });
@@ -67,7 +67,7 @@ async fn open(call: Call, request: StreamRequest) -> Result<Reply, Problem> {
     let target = call.found()?;
     let permit = match note(&request) {
         Some(note) => call.permit_noting(target, &note).await?,
-        None => call.permit(target, Also::NOTHING).await?,
+        None => call.permit(target).await?,
     };
     let (reply, io) = call.accept_stream()?;
     // Whoever connects to a port may end one direction and go on in the other, as in TCP.

@@ -2,10 +2,7 @@ use roost_api::{NoBody, NoPath, NoQuery, Problem, Version, WhoAmI, openapi, ops}
 use roost_auth::{Target, TargetKind};
 use serde_json::Value;
 
-use super::{
-    call::{Also, Call},
-    routes::Routes,
-};
+use super::{call::Call, routes::Routes};
 
 pub fn add(routes: &mut Routes) {
     routes.add(&ops::VERSION_GET, version);
@@ -26,7 +23,7 @@ async fn document(_: Call, _: NoPath, _: NoQuery, _: NoBody) -> Result<Value, Pr
 
 async fn whoami(call: Call, _: NoPath, _: NoQuery, _: NoBody) -> Result<WhoAmI, Problem> {
     let target = Target::of_node(TargetKind::System, call.me());
-    call.permit(&target, Also::NOTHING).await?;
+    call.permit(&target).await?;
     Ok(WhoAmI {
         principal: call.principal()?.clone(),
         node: call.me(),

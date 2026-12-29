@@ -87,7 +87,9 @@ async fn make(
     if backup.stop {
         uses.push((Privilege::VmPower, vm.clone()));
     }
-    let permit = call.permit(vm, Also::uses(&uses)).await?;
+    let permit = call
+        .permit_by_hand(call.spec, vm, Also::uses(&uses))
+        .await?;
     call.deps().late.vms()?.back_up(&permit, backup).await
 }
 
@@ -104,10 +106,12 @@ async fn restore_over(
         // Whoever could log in then can log in again.
         (Privilege::VmCredentials, vm.clone()),
     ];
-    let permit = call.permit(vm, Also::uses(&uses)).await?;
+    let permit = call
+        .permit_by_hand(call.spec, vm, Also::uses(&uses))
+        .await?;
     let backup = call.backup(restore.backup).await?;
     let opens = ops::BACKUP_OPEN.spec;
-    let opens = call.permit_for(opens, &backup, Also::NOTHING).await?;
+    let opens = call.permit_for(opens, &backup, &()).await?;
     let vms = call.deps().late.vms()?;
     vms.restore_over(&permit, &opens, restore.access).await
 }
@@ -154,13 +158,13 @@ async fn open(
     _: NoBody,
 ) -> Result<OpenedBackup, Problem> {
     let target = call.backup(path.backup).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     call.deps().late.backups()?.open(&permit).await
 }
 
 async fn delete(call: Call, path: BackupPath, _: NoQuery, _: NoBody) -> Result<NoBody, Problem> {
     let target = call.backup(path.backup).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     call.deps().late.backups()?.delete(&permit).await?;
     Ok(NoBody)
 }
@@ -189,12 +193,14 @@ async fn restore_beside(
     let completed = call.completed(&copy).await?;
     let needs = call.needs(&copy, &completed.spec, &[call.me()]).await?;
     let target = Target::new_vm(restore.project.clone(), call.me());
-    let mut uses = needs.uses;
+    let mut uses = needs.pairs();
     // Whoever has a copy of a VM sees everything on its disks, and can let others into it.
     uses.push((Privilege::VmConfigure, source.clone()));
     uses.push((Privilege::VmCredentials, source.clone()));
     uses.push((Privilege::VmCreate, target.clone()));
-    let permit = call.permit(&source, Also::uses(&uses)).await?;
+    let permit = call
+        .permit_by_hand(call.spec, &source, Also::uses(&uses))
+        .await?;
     let late = &call.deps().late;
     let labels = restore.labels.clone();
     let created = late.vms()?.restore_beside(&permit, restore).await?;
@@ -212,7 +218,7 @@ async fn keys(call: Call, _: NoPath, _: ListQuery, _: NoBody) -> Result<List<Bac
 
 async fn key(call: Call, path: NamePath, _: NoQuery, _: NoBody) -> Result<BackupKey, Problem> {
     let (key, target) = call.backup_key(&path.name).await?;
-    call.permit(&target, Also::NOTHING).await?;
+    call.permit(&target).await?;
     key.ok_or_else(|| {
         let detail = format!("there is no recovery key {}", path.name);
         Problem::new(ProblemCode::NotFound, detail)
@@ -229,7 +235,7 @@ async fn put_key(
         validated(&key)?;
     }
     let (_, target) = call.backup_key(&path.name).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     let options = call.put_options(&query)?;
     let access = call.deps().late.access()?;
     (access.put_backup_key(&permit, path.name, key, options)).await
@@ -242,7 +248,7 @@ async fn delete_key(
     _: NoBody,
 ) -> Result<NoBody, Problem> {
     let (_, target) = call.backup_key(&path.name).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     let options = call.delete_options(query.dry_run, query.force)?;
     let access = call.deps().late.access()?;
     (access.delete_backup_key(&permit, &path.name, options)).await?;

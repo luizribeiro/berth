@@ -20,7 +20,7 @@ use roost_types::NodeId;
 use serde::de::DeserializeOwned;
 
 use super::{
-    call::{Also, Call},
+    call::Call,
     reply::{Reply, full},
     routes::{Routes, invalid},
 };
@@ -252,7 +252,7 @@ impl Call {
     async fn permit_node(&self) -> Result<Permit, Problem> {
         let nodes = self.deps().late.fleet()?.node_facts();
         let target = Target::node(self.me(), &nodes);
-        self.permit(&target, Also::NOTHING).await
+        self.permit(&target).await
     }
 }
 
@@ -309,7 +309,7 @@ async fn settle(
     request: SettleRequest,
 ) -> Result<NoBody, Problem> {
     let grant = grant_in(&request.record).unwrap_or_else(|| Target::missing_grant(None));
-    let permit = call.permit(&grant, Also::NOTHING).await?;
+    let permit = call.permit(&grant).await?;
     let workload = call.deps().late.workload()?;
     workload.settle_lease(&permit, request).await?;
     Ok(NoBody)

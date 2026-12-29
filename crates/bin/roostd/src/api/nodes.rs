@@ -7,7 +7,7 @@ use roost_privd_proto::HostMode;
 use roost_spec::{FieldError, code};
 
 use super::{
-    call::{Also, Call, validated},
+    call::{Call, validated},
     routes::Routes,
 };
 
@@ -48,7 +48,7 @@ async fn list(call: Call, _: NoPath, query: ListQuery, _: NoBody) -> Result<List
 
 async fn get(call: Call, path: NodePath, _: ProjectQuery, _: NoBody) -> Result<Node, Problem> {
     let target = call.node(&path.node).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     call.deps().late.fleet()?.node(&permit).await
 }
 
@@ -60,7 +60,7 @@ async fn put(
 ) -> Result<Applied<Node>, Problem> {
     validated(&node)?;
     let target = call.node(&path.node).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     let options = call.put_options(&query)?;
     let fleet = call.deps().late.fleet()?;
     fleet.put_node(&permit, node, options).await
@@ -73,7 +73,7 @@ async fn delete(
     _: NoBody,
 ) -> Result<NoBody, Problem> {
     let target = call.node(&path.node).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     let options = call.delete_options(query.dry_run, query.force)?;
     call.deps()
         .late

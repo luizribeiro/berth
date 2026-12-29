@@ -11,7 +11,7 @@ use roost_api::{NoBody, NoPath, Problem, ProjectQuery, Telemetry, ops};
 use roost_auth::{Privilege, Target};
 use tokio::sync::Mutex;
 
-use super::{call::Call, routes::Routes, vms::internal};
+use super::{call::Call, routes::Routes, vm::internal};
 
 pub fn add(routes: &mut Routes) {
     routes.add(&ops::TELEMETRY_LIST, list);

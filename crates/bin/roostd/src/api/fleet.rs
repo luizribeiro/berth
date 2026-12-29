@@ -8,7 +8,7 @@ use roost_fleet_core::InviteKind;
 use roost_transport::PeerIdentity;
 
 use super::{
-    call::{Also, Call, describe, validated},
+    call::{Call, describe, validated},
     routes::{Routes, invalid},
 };
 
@@ -29,7 +29,7 @@ pub fn add(routes: &mut Routes) {
 }
 
 async fn get(call: Call, _: NoPath, _: NoQuery, _: NoBody) -> Result<Fleet, Problem> {
-    let permit = call.permit(&Target::fleet(), Also::NOTHING).await?;
+    let permit = call.permit(&Target::fleet()).await?;
     call.deps().late.fleet()?.info(&permit).await
 }
 
@@ -39,7 +39,7 @@ async fn roster(
     query: RosterQuery,
     _: NoBody,
 ) -> Result<RosterPage, Problem> {
-    let permit = call.permit(&Target::fleet(), Also::NOTHING).await?;
+    let permit = call.permit(&Target::fleet()).await?;
     call.deps().late.fleet()?.roster_page(&permit, query).await
 }
 
@@ -88,7 +88,7 @@ async fn accept(
 }
 
 async fn claim(call: Call, _: NoPath, _: NoQuery, claim: ClaimFleet) -> Result<Fleet, Problem> {
-    let permit = call.permit(&Target::fleet(), Also::NOTHING).await?;
+    let permit = call.permit(&Target::fleet()).await?;
     call.deps().late.fleet()?.claim(&permit, claim).await
 }
 
@@ -96,7 +96,7 @@ async fn join(call: Call, _: NoPath, _: NoQuery, join: JoinFleet) -> Result<Flee
     let fleet = call.deps().late.fleet()?;
     // Not the fleet, where the administrator of a node that was removed has no rights.
     let target = fleet.node_target(&NodeRef::Id(call.me())).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     fleet.join(&permit, join).await
 }
 
@@ -134,7 +134,7 @@ async fn create_invite(
             ..Target::fleet()
         },
     };
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     let fleet = call.deps().late.fleet()?;
     fleet.create_invite(&permit, invite).await
 }
@@ -146,7 +146,7 @@ async fn delete_invite(
     _: NoBody,
 ) -> Result<NoBody, Problem> {
     let target = call.invite(path.invite).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     call.deps().late.fleet()?.revoke_invite(&permit).await?;
     Ok(NoBody)
 }
@@ -163,7 +163,7 @@ async fn relays(call: Call, _: NoPath, _: ListQuery, _: NoBody) -> Result<List<R
 
 async fn relay(call: Call, path: NamePath, _: NoQuery, _: NoBody) -> Result<Relay, Problem> {
     let target = call.relay(&path.name).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     call.deps().late.fleet()?.relay(&permit).await
 }
 
@@ -175,7 +175,7 @@ async fn put_relay(
 ) -> Result<Applied<Relay>, Problem> {
     validated(&relay)?;
     let target = call.relay(&path.name).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     let options = call.put_options(&query)?;
     let fleet = call.deps().late.fleet()?;
     fleet.put_relay(&permit, relay, options).await
@@ -188,7 +188,7 @@ async fn delete_relay(
     _: NoBody,
 ) -> Result<NoBody, Problem> {
     let target = call.relay(&path.name).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     let options = call.delete_options(query.dry_run, query.force)?;
     call.deps()
         .late

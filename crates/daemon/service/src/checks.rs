@@ -1,0 +1,424 @@
+//! Turns the rules of an operation into the question that `authorize` answers, so that no handler can
+//! leave out a rule or add one of its own.
+
+use roost_api::{NothingElse, OpSpec, Problem, ProblemCode, Rule, Touched, Touches};
+use roost_auth::{
+    AccessRequest, AuthContext, Demand, Denied, Permit, Principal, Privilege, Target, Use,
+    authorize, authorize_open,
+};
+use roost_types::{Manager, Name};
+
+use crate::Needs;
+
+/// What a request touches besides the target of its operation, as far as the rules ask.
+pub trait Facts: Send + Sync {
+    type Object: Touches;
+
+    /// All objects that the request touches in this way, in the order of the checks. A lookup that
+    /// fails has to be an error: without objects there is nothing to check.
+    fn touched(&self, object: Self::Object) -> Result<Vec<Target>, Problem>;
+
+    /// What the spec of the request names, if it has one.
+    fn needs(&self) -> Option<&Needs> {
+        None
+    }
+}
+
+/// For operations whose rules are all about their target.
+impl Facts for () {
+    type Object = NothingElse;
+
+    fn touched(&self, object: NothingElse) -> Result<Vec<Target>, Problem> {
+        match object {}
+    }
+}
+
+/// For operations whose other rules are all about a spec.
+impl Facts for Needs {
+    type Object = NothingElse;
+
+    fn touched(&self, object: NothingElse) -> Result<Vec<Target>, Problem> {
+        match object {}
+    }
+
+    fn needs(&self) -> Option<&Needs> {
+        Some(self)
+    }
+}
+
+/// The objects that the facts have for a rule.
+fn touched<F: Facts>(spec: &OpSpec, touched: Touched, facts: &F) -> Result<Vec<Target>, Problem> {
+    let mut all = F::Object::ALL.iter().copied();
+    let object = all.find(|object| object.touched() == touched);
+    facts.touched(object.ok_or_else(|| unanswered(spec))?)
+}
+
+fn unanswered(spec: &OpSpec) -> Problem {
+    internal(format!("nobody said what {} touches", spec.id))
+}
+
+fn internal(detail: String) -> Problem {
+    Problem::new(ProblemCode::Internal, detail)
+}
+
+/// Everything that has to be allowed for an operation on a target.
+#[derive(Clone, Debug)]
+pub struct Checks<'a> {
+    spec: &'static OpSpec,
+    target: &'a Target,
+    uses: Vec<(Privilege, Target)>,
+    demand: Option<Demand>,
+}
+
+impl<'a> Checks<'a> {
+    pub fn of<F: Facts>(
+        spec: &'static OpSpec,
+        target: &'a Target,
+        facts: &F,
+    ) -> Result<Self, Problem> {
+        if !spec.listed.is_empty() {
+            let detail = format!("{} lists rights that no rule explains", spec.id);
+            return Err(internal(detail));
+        }
+        let mut uses = Vec::new();
+        let mut demand = None;
+        for rule in spec.rules {
+            match rule {
+                Rule::OnTarget(privilege) => uses.push((*privilege, target.clone())),
+                Rule::One(object, privilege) => {
+                    let [target] = <[_; 1]>::try_from(touched(spec, *object, facts)?)
+                        .map_err(|_| internal(format!("{} touches one {object:?}", spec.id)))?;
+                    uses.push((*privilege, target));
+                }
+                Rule::Each(object, privilege) => {
+                    let targets = touched(spec, *object, facts)?.into_iter();
+                    uses.extend(targets.map(|target| (*privilege, target)));
+                }
+                Rule::Spec(named) => {
+                    let needs = facts.needs().ok_or_else(|| unanswered(spec))?;
+                    let of_spec = needs.uses.iter().filter(|(used, _)| named.includes(*used));
+                    uses.extend(of_spec.map(|(used, target)| (used.privilege(), target.clone())));
+                    // `authorize` compares it with everything that is asked. The demand of a copy names
+                    // images that no rule asks about, and that of a change a delegate that the VM has.
+                    if spec.privilege == Some(Privilege::VmCreate) {
+                        demand = Some(needs.demand.clone());
+                    }
+                }
+                Rule::InService(..) => {}
+            }
+        }
+        Ok(Self::with_read(spec, target, uses, demand))
+    }
+
+    /// For a family without rules, until it has some.
+    pub fn by_hand(
+        spec: &'static OpSpec,
+        target: &'a Target,
+        uses: Vec<(Privilege, Target)>,
+        demand: Option<Demand>,
+    ) -> Result<Self, Problem> {
+        if !spec.rules.is_empty() {
+            let detail = format!("{} has rules, which say what to check", spec.id);
+            return Err(internal(detail));
+        }
+        Ok(Self::with_read(spec, target, uses, demand))
+    }
+
+    /// Nobody gets an answer with an object that they may not read.
+    fn with_read(
+        spec: &'static OpSpec,
+        target: &'a Target,
+        mut uses: Vec<(Privilege, Target)>,
+        demand: Option<Demand>,
+    ) -> Self {
+        uses.extend(spec.reads().map(|privilege| (privilege, target.clone())));
+        Self {
+            spec,
+            target,
+            uses,
+            demand,
+        }
+    }
+
+    pub fn spec(&self) -> &'static OpSpec {
+        self.spec
+    }
+
+    pub fn target(&self) -> &'a Target {
+        self.target
+    }
+
+    pub fn uses(&self) -> &[(Privilege, Target)] {
+        &self.uses
+    }
+
+    /// For the recorder of `roostd`.
+    #[cfg(feature = "trace-authorization")]
+    pub fn demand(&self) -> Option<&Demand> {
+        self.demand.as_ref()
+    }
+
+    /// `grant` is the one under which a guest creates, and `manager` is for whom the caller says it
+    /// manages objects. Fails only if the operation is never about such a target.
+    pub fn ask(
+        &self,
+        context: &AuthContext<'_>,
+        principal: &Principal,
+        grant: Option<&Name>,
+        manager: Option<&Manager>,
+    ) -> Result<Result<Permit, Denied>, Problem> {
+        let (spec, target) = (self.spec, self.target);
+        if spec.privilege.is_none() {
+            return Ok(authorize_open(context, spec.id, principal, target));
+        }
+        let privilege = spec
+            .privilege_for(target.kind)
+            .ok_or_else(|| internal(format!("{} is not about a {}", spec.id, target.kind)))?;
+        let uses = self.uses.iter();
+        let uses: Vec<_> = uses
+            .map(|(privilege, target)| Use {
+                privilege: *privilege,
+                target,
+            })
+            .collect();
+        let request = AccessRequest {
+            op: spec.id,
+            privilege,
+            guest: spec.guest,
+            principal,
+            target,
+            uses: &uses,
+            demand: self.demand.as_ref(),
+            grant,
+            manager,
+        };
+        Ok(authorize(context, &request))
+    }
+}
+
+/// Whether the caller could do this at all, whatever else the request says. That is less than the
+/// rules ask for, so there is no permit in the answer.
+pub fn could(
+    spec: &'static OpSpec,
+    target: &Target,
+    context: &AuthContext<'_>,
+    principal: &Principal,
+    manager: Option<&Manager>,
+) -> Result<Result<(), Denied>, Problem> {
+    let checks = Checks::with_read(spec, target, Vec::new(), None);
+    let decision = checks.ask(context, principal, None, manager)?;
+    Ok(decision.map(|_| ()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use roost_api::{CreateVm, Named, SnapshotObject, ops};
+    use roost_auth::{DenyCode, NodeFacts, Nodes, Policy};
+    use roost_spec::CompleteSpec;
+    use roost_types::{FleetId, GiB, Labels, NodeId, Sha256, UnixMillis};
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::Ask;
+
+    const ME: NodeId = NodeId::new([1; 16]);
+    const ROOT: Principal = Principal::LocalAdmin {
+        node: ME,
+        uid: 0,
+        manifest: None,
+    };
+
+    struct Pools(Result<Vec<&'static str>, Problem>);
+
+    impl Facts for Pools {
+        type Object = SnapshotObject;
+
+        fn touched(&self, object: SnapshotObject) -> Result<Vec<Target>, Problem> {
+            let SnapshotObject::Pool = object;
+            let pools = self.0.clone()?.into_iter();
+            let target = |pool: &str| Target::storage(pool.parse().unwrap(), ME, &<_>::default());
+            Ok(pools.map(target).collect())
+        }
+    }
+
+    /// Like `spec`, with these rules.
+    fn ruled(spec: &OpSpec, rules: &'static [Rule]) -> &'static OpSpec {
+        let listed = &[];
+        Box::leak(Box::new(OpSpec {
+            rules,
+            listed,
+            ..*spec
+        }))
+    }
+
+    fn vm() -> Target {
+        Target::new_vm("lab".parse().unwrap(), ME)
+    }
+
+    fn nodes() -> Nodes {
+        let me = NodeFacts {
+            id: ME,
+            name: "attic".parse().unwrap(),
+            labels: Labels::default(),
+            pools: BTreeSet::default(),
+            explicit_only: false,
+        };
+        BTreeMap::from([(ME, me)])
+    }
+
+    fn needs(spec: Value) -> Needs {
+        let create = json!({
+            "name": "web",
+            "project": "lab",
+            "spec": spec,
+            "pins": {"debian": Sha256::of(b"debian")},
+        });
+        let create: CreateVm = serde_json::from_value(create).unwrap();
+        let ask = Ask {
+            create: &create,
+            spec: &CompleteSpec::built_in(create.spec.clone()),
+            me: ME,
+            nodes: &nodes(),
+            candidates: &[ME],
+            image_sizes: &BTreeMap::from([("debian".parse().unwrap(), GiB(3))]),
+            volumes: &BTreeMap::new(),
+        };
+        Needs::of(&ask).unwrap()
+    }
+
+    fn with_context<T>(ask: impl FnOnce(&AuthContext<'_>) -> T) -> T {
+        ask(&AuthContext {
+            fleet: FleetId::new([0; 16]),
+            policy: &Policy::default(),
+            nodes: &nodes(),
+            me: ME,
+            home: ME,
+            now: UnixMillis(5),
+        })
+    }
+
+    fn ask(checks: &Checks<'_>, principal: &Principal) -> Result<Permit, Denied> {
+        with_context(|context| checks.ask(context, principal, None, None)).unwrap()
+    }
+
+    fn uses(checks: &Checks<'_>) -> Vec<String> {
+        let uses = checks.uses().iter();
+        uses.map(|(privilege, target)| format!("{privilege} {}", target.own))
+            .collect()
+    }
+
+    #[test]
+    fn rules_become_checks_in_their_order() {
+        let (restore, vm) = (ops::VM_SNAPSHOT_RESTORE.spec, vm());
+        let checks = Checks::of(restore, &vm, &Pools(Ok(vec!["fast", "slow"]))).unwrap();
+        assert_eq!(
+            uses(&checks),
+            [
+                "vm.configure /projects/lab",
+                "vm.power /projects/lab",
+                "vm.credentials /projects/lab",
+                "storage.use /storage/fast",
+                "storage.use /storage/slow",
+            ]
+        );
+        let permit = ask(&checks, &ROOT).unwrap();
+        assert_eq!(permit.op(), "vm.snapshot.restore");
+        permit.require_also(Privilege::VmCredentials).unwrap();
+    }
+
+    #[test]
+    fn a_lookup_that_failed_is_not_an_empty_answer() {
+        let lost = || Problem::new(ProblemCode::Unavailable, "the VM is gone");
+        let (create, vm) = (ops::VM_SNAPSHOT_CREATE.spec, vm());
+        let problem = Checks::of(create, &vm, &Pools(Err(lost()))).unwrap_err();
+        assert_eq!(problem.code, ProblemCode::Unavailable);
+        // Whether its pools are known says nothing about who may delete a snapshot.
+        let delete = ops::VM_SNAPSHOT_DELETE.spec;
+        let checks = Checks::of(delete, &vm, &Pools(Err(lost()))).unwrap();
+        assert_eq!(uses(&checks), ["vm.credentials /projects/lab"]);
+    }
+
+    #[test]
+    fn whoever_leaves_a_rule_without_an_answer_gets_no_checks() {
+        let vm = vm();
+        let refused = |spec, pools: Option<Vec<&'static str>>| {
+            let checks = match pools {
+                Some(pools) => Checks::of(spec, &vm, &Pools(Ok(pools))),
+                None => Checks::of(spec, &vm, &()),
+            };
+            assert_eq!(checks.unwrap_err().code, ProblemCode::Internal);
+        };
+        let (create, start) = (ops::VM_SNAPSHOT_CREATE.spec, ops::VM_START.spec);
+        refused(create, None);
+        refused(ruled(start, &[Rule::Spec(Named::Everything)]), None);
+        // Nobody turned the rights of these into rules yet.
+        refused(ops::VM_RESTORE.spec, None);
+
+        let [_, Rule::Each(pool, privilege)] = create.rules else {
+            panic!("a snapshot takes a right on each pool");
+        };
+        let one = ruled(start, Box::leak(Box::new([Rule::One(*pool, *privilege)])));
+        refused(one, Some(vec![]));
+        refused(one, Some(vec!["fast", "slow"]));
+        let pools = Pools(Ok(vec!["fast"]));
+        let checks = Checks::of(one, &vm, &pools).unwrap();
+        assert_eq!(uses(&checks)[0], "storage.use /storage/fast");
+    }
+
+    #[test]
+    fn whoever_has_rules_takes_no_list_made_by_hand() {
+        let (create, vm) = (ops::VM_SNAPSHOT_CREATE.spec, vm());
+        let uses = vec![(Privilege::VmCredentials, vm.clone())];
+        let problem = Checks::by_hand(create, &vm, uses, None).unwrap_err();
+        assert_eq!(problem.code, ProblemCode::Internal);
+    }
+
+    /// The answer has the VM, and nobody sees one because they may change it.
+    #[test]
+    fn what_an_answer_shows_is_checked_last() {
+        let vm = vm();
+        let checks = Checks::of(ops::VM_UNLOCK.spec, &vm, &()).unwrap();
+        assert_eq!(uses(&checks), ["vm.read /projects/lab"]);
+    }
+
+    #[test]
+    fn only_a_new_vm_is_compared_with_what_its_creator_may_hand_on() {
+        let vm = vm();
+        let from_image = needs(json!({"disks": {"root": {"source": {"image": "debian"}}}}));
+        let copy = ruled(ops::VM_CLONE.spec, &[Rule::Spec(Named::ByCopy)]);
+        let checks = Checks::of(copy, &vm, &from_image).unwrap();
+        assert_eq!(
+            uses(&checks),
+            ["storage.use /storage/default", "network.use /projects/lab"]
+        );
+        ask(&checks, &ROOT).unwrap();
+
+        let everything: &[Rule] = &[Rule::Spec(Named::Everything)];
+        let rights = json!({"nics": {}, "delegate": {"ceilings": {}, "privileges": []}});
+        let delegates = needs(rights);
+        let change = ruled(ops::VM_PUT.spec, everything);
+        ask(&Checks::of(change, &vm, &delegates).unwrap(), &ROOT).unwrap();
+        let create = ruled(ops::VM_CREATE.spec, everything);
+        let denied = ask(&Checks::of(create, &vm, &delegates).unwrap(), &ROOT).unwrap_err();
+        assert_eq!(denied.code, DenyCode::Escalation);
+    }
+
+    #[test]
+    fn a_question_about_the_wrong_kind_or_from_a_stranger_gives_no_permit() {
+        let (restore, vm) = (ops::VM_SNAPSHOT_RESTORE.spec, vm());
+        let stranger = Principal::Node {
+            node: NodeId::new([2; 16]),
+        };
+        let checks = Checks::of(restore, &vm, &Pools(Ok(vec!["fast"]))).unwrap();
+        ask(&checks, &stranger).unwrap_err();
+        with_context(|context| {
+            could(restore, &vm, context, &ROOT, None).unwrap().unwrap();
+            (could(restore, &vm, context, &stranger, None).unwrap()).unwrap_err();
+            let fleet = Target::fleet();
+            let problem = could(restore, &fleet, context, &ROOT, None).unwrap_err();
+            assert_eq!(problem.code, ProblemCode::Internal);
+        });
+    }
+}

@@ -23,7 +23,7 @@ use super::{
     call::{Also, Call},
     resolve::target_of,
     routes::{invalid, parse},
-    vms::internal,
+    vm::internal,
 };
 
 fn destination(call: &Call, request: &MoveVm) -> Result<NodeId, Problem> {
@@ -60,7 +60,11 @@ async fn permit(
     }
     if request.cancel {
         return call
-            .permit(source, Also::uses(&[(Privilege::VmPower, source.clone())]))
+            .permit_by_hand(
+                call.spec,
+                source,
+                Also::uses(&[(Privilege::VmPower, source.clone())]),
+            )
             .await;
     }
     let project = source
@@ -102,7 +106,8 @@ async fn permit(
     if spec.nested() {
         uses.push((Privilege::VmNest, vm));
     }
-    call.permit(source, Also::uses(&uses)).await
+    call.permit_by_hand(call.spec, source, Also::uses(&uses))
+        .await
 }
 
 fn validate(request: &MoveVm) -> Result<(), Problem> {

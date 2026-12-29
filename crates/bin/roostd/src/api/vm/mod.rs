@@ -1,4 +1,6 @@
-use std::{collections::BTreeSet, future::Future};
+mod snapshot;
+
+use std::future::Future;
 
 use roost_api::{
     Applied, CloneVm, CreateVm, DeleteVmQuery, List, ListQuery, LogQuery, NoBody, NoPath,
@@ -47,10 +49,7 @@ pub fn add(routes: &mut Routes) {
     });
     routes.add(&ops::VM_UNLOCK, unlock);
     routes.add(&ops::VM_RENAME, rename);
-    routes.add(&ops::VM_SNAPSHOT_LIST, snapshots);
-    routes.add(&ops::VM_SNAPSHOT_CREATE, snapshot);
-    routes.add(&ops::VM_SNAPSHOT_RESTORE, snapshot);
-    routes.add(&ops::VM_SNAPSHOT_DELETE, snapshot);
+    snapshot::add(routes);
     routes.add(&ops::VM_MOVE, super::move_auth::move_vm);
     routes.add(&ops::VM_CLONE, clone);
     routes.add(&ops::OPERATION_LIST, operations);
@@ -140,7 +139,7 @@ async fn locate(
     _: NoBody,
 ) -> Result<Signed<VmRecord>, Problem> {
     let (target, record) = call.locate(&path.vm, query.project).await?;
-    call.permit(&target, Also::NOTHING).await?;
+    call.permit(&target).await?;
     Ok(record)
 }
 
@@ -232,7 +231,7 @@ impl Call {
                 .map(|name| (name, UNKNOWN_IMAGE))
                 .collect(),
         };
-        let mut uses = self.needs(&create, &spec, &[self.me()]).await?.uses;
+        let mut uses = self.needs(&create, &spec, &[self.me()]).await?.pairs();
         if names_user_data || !new.same_credentials(current) {
             uses.push((Privilege::VmCredentials, target.clone()));
         }
@@ -245,7 +244,9 @@ impl Call {
         }
         let for_end = settings::needed_for_end(current, new);
         uses.extend(for_end.map(|privilege| (privilege, target.clone())));
-        let permit = self.permit(target, Also::uses(&uses)).await;
+        let permit = self
+            .permit_by_hand(self.spec, target, Also::uses(&uses))
+            .await;
         // Whoever writes back what a look has shown does not know that something is missing.
         if has_user_data(current)
             && !has_user_data(new)
@@ -273,7 +274,9 @@ impl Call {
         for attempt in 1.. {
             let current = self.current().await?;
             let permit = if options.release {
-                self.permit_found().await?
+                // It leaves the spec as it is, so nothing that the spec names is asked.
+                self.permit_by_hand(self.spec, self.found()?, Also::uses(&[]))
+                    .await?
             } else {
                 let stored = settings::of_vm(&current)?;
                 let here = settings::Here::now(self.deps())?;
@@ -351,7 +354,9 @@ async fn patch(
             (Privilege::VmPower, target.clone()),
             (Privilege::VmCredentials, target.clone()),
         ];
-        let permit = call.permit(target, Also::uses(&uses)).await?;
+        let permit = call
+            .permit_by_hand(call.spec, target, Also::uses(&uses))
+            .await?;
         let Applied { changed, object } = vms.patch(&permit, patch, options).await?;
         return Ok(Applied {
             changed,
@@ -374,7 +379,9 @@ async fn rename(call: Call, _: VmPath, _: ProjectQuery, new: RenameVm) -> Result
         Privilege::VmCreate,
         Target::new_vm(project.clone(), call.me()),
     )];
-    let permit = call.permit(found, Also::uses(&uses)).await?;
+    let permit = call
+        .permit_by_hand(call.spec, found, Also::uses(&uses))
+        .await?;
     let (vm, caller) = (permit.vm_id()?, call.principal()?);
     let fleet = call.deps().late.fleet()?;
     (fleet.check_free(&new.name, &project, vm, caller)).await?;
@@ -421,7 +428,7 @@ async fn copy(call: &Call, clone: CloneVm) -> Result<VmCreated, Problem> {
             .collect(),
     };
     let needs = call.needs(&copy, &copied.spec, &[call.me()]).await?;
-    let mut uses = needs.uses;
+    let mut uses = needs.pairs();
     // The copy takes its data and its node from the source, and not from what the source was made of
     // and how its node was chosen.
     uses.retain(|(privilege, _)| {
@@ -434,7 +441,9 @@ async fn copy(call: &Call, clone: CloneVm) -> Result<VmCreated, Problem> {
     uses.push((Privilege::VmCredentials, source.clone()));
     let target = Target::new_vm(project, call.me());
     uses.push((Privilege::VmCreate, target.clone()));
-    let permit = call.permit(source, Also::uses(&uses)).await?;
+    let permit = call
+        .permit_by_hand(call.spec, source, Also::uses(&uses))
+        .await?;
     let labels = clone.labels.clone();
     let vms = call.deps().late.vms()?;
     let created = vms.clone_vm(&permit, clone, &current.metadata.resource_version);
@@ -473,64 +482,6 @@ async fn operation(
     _: NoBody,
 ) -> Result<Operation, Problem> {
     let target = call.operation(path.operation).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     call.deps().late.vms()?.operation(&permit).await
-}
-
-async fn snapshots(
-    call: Call,
-    _: VmPath,
-    _: ProjectQuery,
-    _: NoBody,
-) -> Result<roost_api::VmSnapshots, Problem> {
-    let permit = call.permit_found().await?;
-    call.deps().late.vms()?.snapshots(&permit).await
-}
-
-async fn snapshot(
-    call: Call,
-    _: VmPath,
-    _: ProjectQuery,
-    request: roost_api::SnapshotVm,
-) -> Result<Operation, Problem> {
-    let target = call.found()?;
-    call.screen(target).await?;
-    let current = call.current().await?;
-    let mut uses = Vec::new();
-    for privilege in call.spec.uses() {
-        if privilege == Privilege::StorageUse {
-            let spec = settings::of_vm(&current)?.spec;
-            let mut pools: BTreeSet<_> = spec
-                .disks
-                .values()
-                .map(|disk| disk.storage.clone())
-                .collect();
-            if spec.firmware.kind == roost_spec::FirmwareKind::Uefi {
-                pools.insert(Name::default_storage());
-            }
-            let nodes = call.deps().late.fleet()?.node_facts();
-            uses.extend(
-                pools
-                    .into_iter()
-                    .map(|pool| (privilege, Target::storage(pool, call.me(), &nodes))),
-            );
-        } else {
-            uses.push((privilege, target.clone()));
-        }
-    }
-    let permit = call.permit(target, Also::uses(&uses)).await?;
-    let options = call.write_options()?;
-    if options.if_match.is_none() {
-        return Err(Problem::new(
-            ProblemCode::PreconditionFailed,
-            "changing a snapshot requires If-Match with the VM's current resource version",
-        ));
-    }
-    let seen = &current.metadata.resource_version;
-    options.check_version(Some(seen))?;
-    call.deps()
-        .late
-        .vms()?
-        .snapshot(&permit, request, seen)
-        .await
 }

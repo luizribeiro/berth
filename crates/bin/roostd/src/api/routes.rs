@@ -61,7 +61,8 @@ impl Routes {
         Fut: Future<Output = Result<Reply, Problem>> + Send + 'static,
     {
         let handler: Handler = Box::new(move |call| Box::pin(handler(call)));
-        self.0.insert(spec.id, handler);
+        let earlier = self.0.insert(spec.id, handler);
+        assert!(earlier.is_none(), "{spec:?} has two handlers");
     }
 
     pub async fn run(&self, call: Call) -> Result<Reply, Problem> {
@@ -109,8 +110,9 @@ pub fn parse<B: Payload + DeserializeOwned>(body: &[u8]) -> Result<B, Problem> {
 
 #[cfg(test)]
 mod tests {
-    use roost_api::OPS;
+    use roost_api::{NoBody, NoPath, NoQuery, OPS, Problem, Version, ops};
 
+    use super::{Call, Routes};
     use crate::api::handlers;
 
     #[test]
@@ -118,5 +120,17 @@ mod tests {
         let routes = handlers();
         let known: std::collections::BTreeSet<_> = OPS.iter().map(|spec| spec.id).collect();
         assert!(routes.0.keys().copied().eq(known));
+    }
+
+    async fn version(_: Call, _: NoPath, _: NoQuery, _: NoBody) -> Result<Version, Problem> {
+        Err(Problem::not_implemented("telling the version"))
+    }
+
+    #[test]
+    #[should_panic(expected = "has two handlers")]
+    fn an_operation_has_one_handler() {
+        let mut routes = Routes::default();
+        routes.add(&ops::VERSION_GET, version);
+        routes.add(&ops::VERSION_GET, version);
     }
 }

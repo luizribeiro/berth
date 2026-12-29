@@ -9,6 +9,9 @@
 # is images, volumes, pools, networks, open networks, nesting and the nodes that it asks for. "ByCopy"
 # leaves out images, volumes and nodes, because a copy has its data and its node from the source.
 
+grant.put
+  grant.bind by the service: Handout
+
 vm.snapshot.create
   vm.credentials on the target
   storage.use on any number: each storage pool that has a disk of the VM, and the default pool when the VM has EFI variables

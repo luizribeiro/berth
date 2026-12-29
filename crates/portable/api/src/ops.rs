@@ -11,7 +11,7 @@ use roost_types::Name;
 use serde_json::Value;
 
 use crate::{
-    AuthKind, Declaration, IfMatch, Manifest, Method, Op, OpScope, OpSpec,
+    AuthKind, Declaration, IfMatch, Manifest, Method, Op, OpScope, OpSpec, Owner, Rule,
     declare::join,
     params::*,
     payload::{Bytes, NoBody, Upgrade},
@@ -488,7 +488,7 @@ ops! {
 
     GRANT_PUT: "grant.put" Put "/v1/access/grants/{name}"
         (NamePath, PutQuery, PutRequest<GrantSpec>) -> Applied<Grant>
-        [GrantModify, Grant, Never, Home] { listed: &[Privilege::GrantBind] }
+        [GrantModify, Grant, Never, Home] { rules: &[Rule::InService(Privilege::GrantBind, Owner::Handout)] }
         "Create or replace a grant";
 
     GRANT_DELETE: "grant.delete" Delete "/v1/access/grants/{name}"

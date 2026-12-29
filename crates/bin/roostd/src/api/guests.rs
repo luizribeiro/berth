@@ -5,7 +5,7 @@ use roost_auth::{Permit, Target};
 use roost_types::{Name, VmRef};
 
 use super::{
-    call::{Also, Call},
+    call::Call,
     routes::{Routes, invalid},
 };
 
@@ -40,6 +40,6 @@ impl Call {
         let vm = VmRef::Id(who.vm);
         let vm = vms.target(&vm, &Name::default_project()).await?;
         let target = Target::workload(who.vm, who.node, Some(who.incarnation), vm.temporary);
-        self.permit(&target, Also::NOTHING).await
+        self.permit(&target).await
     }
 }

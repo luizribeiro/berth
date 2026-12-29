@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use roost_api::{CreateVm, Problem, ProblemCode};
+use roost_api::{CreateVm, Problem, ProblemCode, SpecUse};
 use roost_auth::{Demand, Nodes, Privilege, ScopePath, Target};
 use roost_spec::{CompleteSpec, DiskSource, FieldError, ImageRef, PlacementTarget, code};
 use roost_types::{GiB, Name, NodeId, Reach, Sha256, VolumeRef};
@@ -28,7 +28,8 @@ pub struct Ask<'a> {
 pub struct Needs {
     /// Compared with the ceilings of a grant when a guest asks.
     pub demand: Demand,
-    pub uses: Vec<(Privilege, Target)>,
+    /// In the order in which the spec names them.
+    pub uses: Vec<(SpecUse, Target)>,
 }
 
 impl Needs {
@@ -49,7 +50,7 @@ impl Needs {
                         let volume = VolumeRef::Name(volume.clone());
                         Target::new_volume(volume, me, create.project.clone())
                     });
-                    uses.push((Privilege::VolumeUse, target));
+                    uses.push((SpecUse::Volume, target));
                     continue;
                 }
                 DiskSource::Blank => wanted.size,
@@ -62,7 +63,7 @@ impl Needs {
                                 .ok_or_else(|| unpinned(name, image))?;
                             images.insert(image.clone(), *pin);
                         }
-                        ImageRef::Digest(_) => uses.push((Privilege::ImageUse, any_image(me))),
+                        ImageRef::Digest(_) => uses.push((SpecUse::AnyImage, any_image(me))),
                     }
                     wanted.size.or_else(|| ask.image_sizes.get(image).copied())
                 }
@@ -78,11 +79,9 @@ impl Needs {
         }
 
         let named = images.keys().cloned();
-        uses.extend(named.map(|image| (Privilege::ImageUse, Target::image(image, me))));
+        uses.extend(named.map(|image| (SpecUse::Image, Target::image(image, me))));
         let pools = storage.iter().cloned();
-        uses.extend(
-            pools.map(|pool| (Privilege::StorageUse, Target::storage(pool, me, ask.nodes))),
-        );
+        uses.extend(pools.map(|pool| (SpecUse::Pool, Target::storage(pool, me, ask.nodes))));
 
         let networks: BTreeSet<_> = spec
             .nics()
@@ -94,26 +93,23 @@ impl Needs {
             .any(|(_, _, forward)| !forward.host_address.is_loopback());
         let network = || Target::network(create.project.clone(), me);
         if !networks.is_empty() {
-            uses.push((Privilege::NetworkUse, network()));
+            uses.push((SpecUse::Network, network()));
         }
         // `all` opens services of the host to a guest, which is no smaller matter than a port of the guest
         // that is open to everybody.
         if exposes || spec.reach() == Some(Reach::All) {
-            uses.push((Privilege::NetworkExpose, network()));
+            uses.push((SpecUse::OpenNetwork, network()));
         }
 
         if spec.nested() {
-            uses.push((
-                Privilege::VmNest,
-                Target::new_vm(create.project.clone(), me),
-            ));
+            uses.push((SpecUse::Nested, Target::new_vm(create.project.clone(), me)));
         }
 
         if spec.placement.target != PlacementTarget::Auto {
             uses.extend(
                 ask.candidates
                     .iter()
-                    .map(|node| (Privilege::NodeTarget, Target::node(*node, ask.nodes))),
+                    .map(|node| (SpecUse::Node, Target::node(*node, ask.nodes))),
             );
         }
 
@@ -136,6 +132,15 @@ impl Needs {
             },
             uses,
         })
+    }
+}
+
+impl Needs {
+    /// For families without rules, until they have some.
+    pub fn pairs(&self) -> Vec<(Privilege, Target)> {
+        let uses = self.uses.iter();
+        uses.map(|(used, target)| (used.privilege(), target.clone()))
+            .collect()
     }
 }
 
@@ -189,7 +194,7 @@ mod tests {
 
     fn uses(needs: &Needs) -> Vec<String> {
         let uses = needs.uses.iter();
-        uses.map(|(privilege, target)| format!("{privilege} {}", target.own))
+        uses.map(|(used, target)| format!("{} {}", used.privilege(), target.own))
             .collect()
     }
 

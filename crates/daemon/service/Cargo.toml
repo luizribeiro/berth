@@ -42,6 +42,8 @@ tokio = { workspace = true, features = ["macros", "rt", "time"] }
 # Lets tests stop roostd at a named step. No release has it.
 failpoints = ["tokio/time"]
 testing = ["dep:roost-test-double"]
+# Temporary, for the recorder of roostd.
+trace-authorization = []
 
 [lints]
 workspace = true

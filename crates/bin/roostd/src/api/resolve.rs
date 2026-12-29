@@ -16,7 +16,7 @@ use roost_spec::{ImageRef, PlacementTarget};
 use roost_types::{InviteId, Name, NodeId, OperationId, VmRef, VolumeRef};
 
 use super::{
-    call::{Also, Call},
+    call::Call,
     routes::{invalid, parse},
 };
 
@@ -340,7 +340,7 @@ impl Call {
     /// Whoever hears what counts on a node sees its settings.
     pub async fn permit_to_see_settings(&self, node: &Target) -> Result<Permit, Problem> {
         let look = NODE_SETTINGS_GET.spec;
-        self.permit_for(look, node, Also::NOTHING).await
+        self.permit_for(look, node, &()).await
     }
 
     /// Only an operation that writes has to know the manager, and finding out takes a list.
@@ -476,7 +476,7 @@ impl Call {
     }
 
     pub async fn permit_found(&self) -> Result<roost_auth::Permit, Problem> {
-        self.permit(self.found()?, Also::NOTHING).await
+        self.permit(self.found()?).await
     }
 }
 

@@ -2,9 +2,9 @@
 //! nothing else is asked than before. Only for synthetic fixtures, and gone with the migration.
 
 #[cfg(not(feature = "trace-authorization"))]
-pub(super) use idle::{deny, lease, open, question, right};
+pub(super) use idle::{could, deny, lease, question, right};
 #[cfg(feature = "trace-authorization")]
-pub(super) use recorder::{deny, lease, open, question, right};
+pub(super) use recorder::{could, deny, lease, question, right};
 use roost_auth::Principal;
 use roost_types::{Manager, Name};
 
@@ -23,10 +23,6 @@ pub(super) enum Phase {
 
 /// Who asks, and for whom. What `authorize` gets is recorded from here and not from the call, because
 /// a manager that got lost on the way there has to make a difference.
-#[cfg_attr(
-    not(feature = "trace-authorization"),
-    expect(dead_code, reason = "only the recorder reads it")
-)]
 #[derive(Clone, Copy)]
 pub(super) struct Asker<'a> {
     pub principal: &'a Principal,
@@ -36,17 +32,17 @@ pub(super) struct Asker<'a> {
 
 #[cfg(not(feature = "trace-authorization"))]
 mod idle {
-    use roost_api::OpSpec;
-    use roost_auth::{AccessRequest, Denied, Permit, Privilege, Target};
+    use roost_auth::{Denied, Permit, Privilege, Target};
+    use roost_service::Checks;
     use roost_types::Name;
 
     use super::{super::call::Call, Asker, Phase};
 
     type Decision = Result<Permit, Denied>;
 
-    pub fn question(_: &Call, _: Phase, _: &'static OpSpec, _: &AccessRequest<'_>, _: &Decision) {}
+    pub fn question(_: &Call, _: Phase, _: Asker<'_>, _: &Checks<'_>, _: &Decision) {}
 
-    pub fn open(_: &Call, _: Phase, _: &'static OpSpec, _: Asker<'_>, _: &Target, _: &Decision) {}
+    pub fn could(_: &Call, _: Phase, _: Asker<'_>, _: &Target, _: &Result<(), Denied>) {}
 
     pub fn deny(_: &Call, _: &Target, _: &Denied) {}
 
@@ -60,9 +56,8 @@ mod recorder {
     use std::{collections::BTreeSet, env, fs::OpenOptions, io::Write as _, path::Path};
 
     use roost_api::{OpSpec, PayloadKind};
-    use roost_auth::{
-        AccessRequest, AllowReason, Demand, Denied, Permit, Principal, Privilege, Target, UserVia,
-    };
+    use roost_auth::{AllowReason, Demand, Denied, Permit, Principal, Privilege, Target, UserVia};
+    use roost_service::Checks;
     use roost_types::{Name, NodeId};
     use serde_json::Value;
 
@@ -73,49 +68,42 @@ mod recorder {
 
     type Decision = Result<Permit, Denied>;
 
-    /// Answers of `authorize`.
+    /// Answers of [`Checks::ask`].
     pub fn question(
         call: &Call,
         phase: Phase,
-        spec: &'static OpSpec,
-        request: &AccessRequest<'_>,
+        by: Asker<'_>,
+        checks: &Checks<'_>,
         decision: &Decision,
     ) {
-        let by = Asker {
-            principal: request.principal,
-            grant: request.grant,
-            manager: request.manager,
-        };
-        let demand = request.demand.map(|demand| capacity(call, demand));
+        let demand = checks.demand().map(|demand| capacity(call, demand));
         let answer = match (phase, decision) {
             (Phase::Permit, _) | (_, Err(_)) => verdict(decision),
             // Nobody gets to see why a preliminary answer was yes.
             (Phase::Screen | Phase::May, Ok(_)) => "allow".to_owned(),
         };
-        let target = request.target;
+        let (spec, target) = (checks.spec(), checks.target());
         let demand = demand.unwrap_or_default();
-        let uses: Vec<_> = request
-            .uses
-            .iter()
-            .map(|used| (used.privilege, used.target.clone()))
-            .collect();
-        asked(call, phase, by, spec, target, &uses, &demand, &answer);
+        let uses = checks.uses();
+        asked(call, phase, by, spec, target, uses, &demand, &answer);
     }
 
-    /// Answers of `authorize_open`.
-    pub fn open(
+    /// Answers of [`roost_service::could`], which nobody tells more than what the answer shows.
+    pub fn could(
         call: &Call,
         phase: Phase,
-        spec: &'static OpSpec,
         by: Asker<'_>,
         target: &Target,
-        decision: &Decision,
+        decision: &Result<(), Denied>,
     ) {
-        let answer = match (phase, decision) {
-            (Phase::Permit, _) | (_, Err(_)) => verdict(decision),
-            (Phase::Screen | Phase::May, Ok(_)) => "allow".to_owned(),
+        let read = call.spec.reads();
+        let read = read.map(|privilege| (privilege, target.clone()));
+        let answer = match decision {
+            Ok(()) => "allow".to_owned(),
+            Err(denied) => format!("{:?}", denied.code),
         };
-        asked(call, phase, by, spec, target, &[], "", &answer);
+        let read = read.as_slice();
+        asked(call, phase, by, call.spec, target, read, "", &answer);
     }
 
     #[expect(

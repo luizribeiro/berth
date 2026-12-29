@@ -24,10 +24,10 @@ use roost_types::{Labels, Name, NodeId, VmId, VmRef};
 use tokio::time::{Instant, timeout_at};
 
 use super::{
-    call::{Also, Call, validated},
+    call::{Call, validated},
     resolve::target_of as target_of_vm,
     routes::{Routes, invalid},
-    vms::internal,
+    vm::internal,
 };
 
 /// How long the nodes of all bound VMs may take to say what the VMs are called.
@@ -270,7 +270,7 @@ async fn get<K: Declared>(call: Call, path: NamePath, _: NoQuery, _: NoBody) -> 
 
 async fn one<K: Declared>(call: &Call, name: &Name) -> Result<K, Problem> {
     let target = call.policy(K::KIND, name).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     show(call.deps().late.access()?.get(&permit).await?)
 }
 
@@ -328,7 +328,7 @@ async fn write<K: Declared>(
         }
         (_, target) => target?,
     };
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     let options = call.put_options(query)?;
     let applied = (access.put(&permit, labels, spec, binding, options)).await?;
     Ok(Applied {
@@ -344,7 +344,7 @@ async fn delete<K: Declared>(
     _: NoBody,
 ) -> Result<NoBody, Problem> {
     let target = call.policy(K::KIND, &path.name).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     let options = call.delete_options(query.dry_run, query.force)?;
     call.deps().late.access()?.delete(&permit, options).await?;
     Ok(NoBody)
@@ -408,7 +408,7 @@ async fn revoke(
 ) -> Result<Applied<RevokedKey>, Problem> {
     let access = call.deps().late.access()?;
     let target = access.key_target(path.key).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     access.revoke_key(&permit, query).await
 }
 
@@ -422,7 +422,7 @@ async fn effective(
         return Err(invalid("ask about a user or about a token"));
     }
     let everybody = Target::access(None);
-    call.permit(&everybody, Also::NOTHING).await?;
+    call.permit(&everybody).await?;
     let path = query.path.clone().unwrap_or(ScopePath::Root);
     let privileges = match query.subject() {
         None => call.privileges_at(&path)?,
@@ -472,7 +472,7 @@ async fn audit(
     _: NoBody,
 ) -> Result<List<AuditRecord>, Problem> {
     let target = Target::of_node(TargetKind::Audit, call.me());
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     let size = query.page_size() as usize;
     let from_the_start = query.since.is_some();
     let local = query.local;

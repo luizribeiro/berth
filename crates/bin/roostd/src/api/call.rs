@@ -9,12 +9,12 @@ use roost_api::{
     ops::{NODERPC_LEASE, WHOAMI_GET},
 };
 use roost_auth::{
-    AccessRequest, AllowReason, AuthContext, Denied, DenyCode, GuestExposure, ObjectRef, Permit,
-    Principal, Privilege, PrivilegeSet, ScopePath, Target, TargetKind, Use, WorkloadId, authorize,
-    authorize_lease, authorize_open, effective, effective_on, manager_meant,
+    AllowReason, AuthContext, Denied, DenyCode, GuestExposure, ObjectRef, Permit, Principal,
+    Privilege, PrivilegeSet, ScopePath, Target, TargetKind, WorkloadId, authorize_lease,
+    authorize_open, effective, effective_on, manager_meant,
 };
 use roost_fleet_core::Roster;
-use roost_service::{Deps, Needs, WriteOptions};
+use roost_service::{Checks, Deps, Facts, Needs, WriteOptions, could};
 use roost_types::{Manager, Name, NodeId};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -76,16 +76,11 @@ impl Trail {
 /// What a request needs besides the privilege of its operation.
 #[derive(Clone, Copy, Default)]
 pub struct Also<'a> {
-    pub uses: &'a [(Privilege, Target)],
-    pub needs: Option<&'a Needs>,
+    uses: &'a [(Privilege, Target)],
+    needs: Option<&'a Needs>,
 }
 
 impl<'a> Also<'a> {
-    pub const NOTHING: Self = Self {
-        uses: &[],
-        needs: None,
-    };
-
     pub fn uses(uses: &'a [(Privilege, Target)]) -> Self {
         Self { uses, needs: None }
     }
@@ -93,9 +88,17 @@ impl<'a> Also<'a> {
     /// Compares what the VM needs with the grant of a guest as well.
     pub fn needs(needs: &'a Needs) -> Self {
         Self {
-            uses: &needs.uses,
+            uses: &[],
             needs: Some(needs),
         }
+    }
+
+    fn checks<'t>(self, spec: &'static OpSpec, target: &'t Target) -> Result<Checks<'t>, Problem> {
+        let named = self.needs.iter().flat_map(|needs| &needs.uses);
+        let named = named.map(|(used, target)| (used.privilege(), target.clone()));
+        let uses = self.uses.iter().cloned().chain(named).collect();
+        let demand = self.needs.map(|needs| needs.demand.clone());
+        Checks::by_hand(spec, target, uses, demand)
     }
 }
 
@@ -297,84 +300,91 @@ impl Call {
         roster.auth(self.me(), self.deps().clock.now())
     }
 
-    /// Asks [`authorize`] and tells nobody. Only for operations that have a privilege.
-    ///
-    /// Every decision about a target comes through here, so nobody gets an answer with an object
-    /// that he may not read, and nobody hears about it from an earlier refusal either.
-    fn judge(
-        &self,
-        phase: Phase,
-        spec: &'static OpSpec,
-        target: &Target,
-        also: Also<'_>,
-    ) -> Result<Result<Permit, Denied>, Problem> {
-        let roster = self.roster()?;
-        let context = self.context(&roster);
-        let principal = self.principal()?;
-        if spec.privilege.is_none() {
-            let decision = authorize_open(&context, spec.id, principal, target);
-            let by = Asker {
-                principal,
-                grant: None,
-                manager: None,
-            };
-            trace::open(self, phase, spec, by, target, &decision);
-            return Ok(decision);
-        }
-        let privilege = spec.privilege_for(target.kind).ok_or_else(|| {
-            let detail = format!("{} is not about a {}", spec.id, target.kind);
-            Problem::new(ProblemCode::Internal, detail)
-        })?;
-        let named = also
-            .uses
-            .iter()
-            .map(|(privilege, target)| (*privilege, target));
-        let uses: Vec<_> = named
-            .chain(spec.reads().map(|privilege| (privilege, target)))
-            .map(|(privilege, target)| Use { privilege, target })
-            .collect();
-        let manager = match spec.method {
+    /// For whom the caller says it manages objects.
+    fn manager_for(&self, spec: &OpSpec) -> Result<Option<Manager>, Problem> {
+        match spec.method {
             // It decides nothing about reading, and a list would leave out what gives an error.
-            Method::Get => self.manager().unwrap_or(None),
-            _ => self.manager()?,
-        };
-        let request = AccessRequest {
-            op: spec.id,
-            privilege,
-            guest: spec.guest,
+            Method::Get => Ok(self.manager().unwrap_or(None)),
+            _ => self.manager(),
+        }
+    }
+
+    /// Decides and tells nobody.
+    fn judge(&self, phase: Phase, checks: &Checks<'_>) -> Result<Result<Permit, Denied>, Problem> {
+        let (roster, principal) = (self.roster()?, self.principal()?);
+        let manager = self.manager_for(checks.spec())?;
+        let by = Asker {
             principal,
-            target,
-            uses: &uses,
-            demand: also.needs.map(|needs| &needs.demand),
             grant: None,
             manager: manager.as_ref(),
         };
-        let decision = authorize(&context, &request);
-        trace::question(self, phase, spec, &request, &decision);
+        let context = self.context(&roster);
+        let decision = checks.ask(&context, by.principal, by.grant, by.manager)?;
+        trace::question(self, phase, by, checks, &decision);
+        Ok(decision)
+    }
+
+    /// Whether the caller could do this at all, for a screen or an object of a list.
+    fn could(&self, phase: Phase, target: &Target) -> Result<Result<(), Denied>, Problem> {
+        let (roster, principal) = (self.roster()?, self.principal()?);
+        let manager = self.manager_for(self.spec)?;
+        let by = Asker {
+            principal,
+            grant: None,
+            manager: manager.as_ref(),
+        };
+        let context = self.context(&roster);
+        let decision = could(self.spec, target, &context, by.principal, by.manager)?;
+        trace::could(self, phase, by, target, &decision);
         Ok(decision)
     }
 
     /// Decides, and has the decision in the audit log before anything can happen.
-    pub async fn permit(&self, target: &Target, also: Also<'_>) -> Result<Permit, Problem> {
-        self.permit_for(self.spec, target, also).await
+    async fn decide(&self, checks: &Checks<'_>) -> Result<Permit, Problem> {
+        let decision = self.judge(Phase::Permit, checks)?;
+        let (target, verdict) = (describe(checks.target()), verdict_of(&decision));
+        self.audit_op(checks.spec(), target, verdict).await?;
+        Ok(decision?)
+    }
+
+    /// For operations whose rules are all about their target.
+    pub async fn permit(&self, target: &Target) -> Result<Permit, Problem> {
+        self.permit_with(target, &()).await
+    }
+
+    /// For operations with rules about what else the request touches.
+    pub async fn permit_with<F: Facts>(
+        &self,
+        target: &Target,
+        facts: &F,
+    ) -> Result<Permit, Problem> {
+        self.permit_for(self.spec, target, facts).await
     }
 
     /// For another operation that this one consists of. The caller must be allowed to do it alone.
-    pub async fn permit_for(
+    pub async fn permit_for<F: Facts>(
+        &self,
+        spec: &'static OpSpec,
+        target: &Target,
+        facts: &F,
+    ) -> Result<Permit, Problem> {
+        self.decide(&Checks::of(spec, target, facts)?).await
+    }
+
+    /// For families without rules, until they have some.
+    pub async fn permit_by_hand(
         &self,
         spec: &'static OpSpec,
         target: &Target,
         also: Also<'_>,
     ) -> Result<Permit, Problem> {
-        let decision = self.judge(Phase::Permit, spec, target, also)?;
-        let verdict = verdict_of(&decision);
-        self.audit_op(spec, describe(target), verdict).await?;
-        Ok(decision?)
+        self.decide(&also.checks(spec, target)?).await
     }
 
     /// Like [`Self::permit`], with something in the audit log that the target does not say.
     pub async fn permit_noting(&self, target: &Target, note: &str) -> Result<Permit, Problem> {
-        let decision = self.judge(Phase::Permit, self.spec, target, Also::NOTHING)?;
+        let checks = Checks::of(self.spec, target, &())?;
+        let decision = self.judge(Phase::Permit, &checks)?;
         let what = format!("{}: {note}", describe(target));
         self.audit(what, verdict_of(&decision)).await?;
         Ok(decision?)
@@ -391,12 +401,17 @@ impl Call {
     /// Refuses whoever could not do this whatever else the request says, so that later errors tell
     /// them nothing. A refusal is in the audit log, and the final decision will be.
     pub async fn screen(&self, target: &Target) -> Result<(), Problem> {
-        self.screen_with(target, Also::NOTHING).await
+        match self.could(Phase::Screen, target)? {
+            Ok(()) => Ok(()),
+            Err(denied) => Err(self.deny(target, denied).await?),
+        }
     }
 
-    /// Like [`Self::screen`], when what the request says is known already.
-    pub async fn screen_with(&self, target: &Target, also: Also<'_>) -> Result<(), Problem> {
-        match self.judge(Phase::Screen, self.spec, target, also)? {
+    /// Like [`Self::screen`], when what the request says is known already. For families without rules,
+    /// until they have some.
+    pub async fn screen_by_hand(&self, target: &Target, also: Also<'_>) -> Result<(), Problem> {
+        let checks = also.checks(self.spec, target)?;
+        match self.judge(Phase::Screen, &checks)? {
             Ok(_) => Ok(()),
             Err(denied) => Err(self.deny(target, denied).await?),
         }
@@ -432,7 +447,7 @@ impl Call {
     }
 
     pub fn may(&self, target: &Target) -> bool {
-        let decision = self.judge(Phase::May, self.spec, target, Also::NOTHING);
+        let decision = self.could(Phase::May, target);
         decision.is_ok_and(|decision| decision.is_ok())
     }
 

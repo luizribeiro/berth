@@ -9,10 +9,7 @@ use roost_service::settings::{Here, levels};
 use roost_spec::{InForce, in_force};
 use roost_types::{Manager, Name, SettingOrigin};
 
-use super::{
-    call::{Also, Call},
-    routes::Routes,
-};
+use super::{call::Call, routes::Routes};
 
 pub fn add(routes: &mut Routes) {
     routes.add(&ops::SETTINGS_SHOW, show);
@@ -25,8 +22,7 @@ async fn show(
     _: NoBody,
 ) -> Result<SettingsInForce, Problem> {
     let project = path.name;
-    call.permit(&Target::project(project.clone()), Also::NOTHING)
-        .await?;
+    call.permit(&Target::project(project.clone())).await?;
     let here = Here::now(call.deps())?;
     let policy = here.roster.policy();
     let Some(known) = policy.projects.get(&project) else {

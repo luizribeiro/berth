@@ -49,7 +49,8 @@ impl Call {
         let nodes = self.deps().late.fleet()?.node_facts();
         let pool = Target::storage(pool.clone(), self.me(), &nodes);
         let uses = [(Privilege::StorageUse, pool)];
-        self.permit(target, Also::uses(&uses)).await
+        self.permit_by_hand(self.spec, target, Also::uses(&uses))
+            .await
     }
 
     async fn with_known_users(&self, mut image: Image) -> Result<Image, Problem> {
@@ -92,7 +93,7 @@ async fn images(
 
 async fn image(call: Call, path: ImagePath, _: ProjectQuery, _: NoBody) -> Result<Image, Problem> {
     let target = call.image(&ImageRef::Name(path.image)).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     let image = call.deps().late.storage()?.image(&permit).await?;
     call.with_known_users(image).await
 }
@@ -122,7 +123,7 @@ async fn delete_image(
     _: NoBody,
 ) -> Result<NoBody, Problem> {
     let target = call.image(&ImageRef::Name(path.image)).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     let options = call.delete_options(query.dry_run, query.force)?;
     let storage = call.deps().late.storage()?;
     storage.delete_image(&permit, options).await?;
@@ -203,7 +204,9 @@ async fn convert(
         (Privilege::ImageUse, source),
         (Privilege::StorageUse, pool),
     ];
-    let permit = call.permit(&destination, Also::uses(&uses)).await?;
+    let permit = call
+        .permit_by_hand(call.spec, &destination, Also::uses(&uses))
+        .await?;
     let storage = call.deps().late.storage()?;
     let image = storage
         .convert_image(&permit, request, call.write_options()?)
@@ -214,7 +217,9 @@ async fn convert(
 async fn export(call: Call, path: ImagePath, query: ExportQuery) -> Result<Reply, Problem> {
     let target = call.image(&ImageRef::Name(path.image.clone())).await?;
     let uses = [(Privilege::ImageUse, target.clone())];
-    let permit = call.permit(&target, Also::uses(&uses)).await?;
+    let permit = call
+        .permit_by_hand(call.spec, &target, Also::uses(&uses))
+        .await?;
     let storage = call.deps().late.storage()?;
     reply::image(
         storage
@@ -266,7 +271,7 @@ async fn volume(
     _: NoBody,
 ) -> Result<Volume, Problem> {
     let target = call.volume(&path.volume, query.project).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     call.deps().late.storage()?.volume(&permit).await
 }
 
@@ -291,7 +296,7 @@ async fn delete_volume(
     _: NoBody,
 ) -> Result<NoBody, Problem> {
     let target = call.volume(&path.volume, query.project.clone()).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     let options = call.delete_options(query.dry_run, query.force)?;
     let storage = call.deps().late.storage()?;
     storage.delete_volume(&permit, options).await?;
@@ -324,7 +329,7 @@ async fn pool(
     _: NoBody,
 ) -> Result<StoragePool, Problem> {
     let target = call.pool(&path.pool).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     call.deps().late.storage()?.pool(&permit).await
 }
 
@@ -336,7 +341,7 @@ async fn put_pool(
 ) -> Result<Applied<StoragePool>, Problem> {
     validated(&pool)?;
     let target = call.pool(&path.pool).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     let options = call.put_options(&query)?;
     let storage = call.deps().late.storage()?;
     storage.put_pool(&permit, pool, options).await
@@ -349,7 +354,7 @@ async fn delete_pool(
     _: NoBody,
 ) -> Result<NoBody, Problem> {
     let target = call.pool(&path.pool).await?;
-    let permit = call.permit(&target, Also::NOTHING).await?;
+    let permit = call.permit(&target).await?;
     let options = call.delete_options(query.dry_run, query.force)?;
     let storage = call.deps().late.storage()?;
     storage.delete_pool(&permit, options).await?;

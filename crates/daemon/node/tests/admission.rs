@@ -559,12 +559,15 @@ async fn a_guest_gets_what_was_set_aside_for_it_and_no_more() {
     let roster = node.deps.late.fleet().unwrap().roster();
     let context = roster.auth(node.me(), node.deps.clock.now());
     let small = needs(&node, 256);
+    let uses: Vec<_> = (small.uses.iter())
+        .map(|(used, target)| (used.privilege(), target.clone()))
+        .collect();
     let permit = node.permit_for(
         &context,
         &Principal::Workload(who.clone()),
         "vm.create",
         &Target::new_vm(name("lab"), node.me()),
-        &small.uses,
+        &uses,
         Some(&small.demand),
     );
 

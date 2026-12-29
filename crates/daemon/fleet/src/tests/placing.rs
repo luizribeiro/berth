@@ -1280,8 +1280,8 @@ async fn create_with(
         lease: Some(Signed::sign(&lease, &*node.deps.node.signer).unwrap()),
     };
     let uses: Vec<_> = (needs.uses.iter())
-        .map(|(privilege, target)| Use {
-            privilege: *privilege,
+        .map(|(used, target)| Use {
+            privilege: used.privilege(),
             target,
         })
         .collect();
