@@ -13,9 +13,9 @@ Use [image pull or import](guide/images.md) with a trusted source and its
 published digest. A Linux node probes its native worker on startup. If the
 worker cannot run, the affected pool capabilities stay unavailable.
 
-On Apple Silicon the standard package can boot existing raw volumes. The
-[optional worker](experiments/image-worker.md) on Darwin 27 also accepts
-verified images. In the [Debian EFI walkthrough](guide/mac-debian.md),
+On Apple Silicon the standard package boots existing raw volumes. On
+Darwin 27 it also accepts verified images if its [bundled worker](experiments/image-worker.md)
+passes the startup probe. In the [Debian EFI walkthrough](guide/mac-debian.md),
 the node inspects the QCOW2 file and the portable profile creates a writable
 raw disk. Both Mac backends boot that disk. Keep space for the source, the
 expanded image and the VM disk even when the filesystem supports sparse files

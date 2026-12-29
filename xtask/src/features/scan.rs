@@ -182,7 +182,6 @@ fn claims(base: &Case, text: &str) -> Result<Vec<Case>> {
                     | "host-only"
                     | "xorriso"
                     | "roost-bundle"
-                    | "wasmi-image-worker"
                     | "direct-qemu"
             ),
             "unknown condition {condition}"

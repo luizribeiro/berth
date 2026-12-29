@@ -235,18 +235,8 @@ e2e file *args:
     fi
     run=(cargo nextest run --profile e2e -p roost-e2e --test "$file" --run-ignored only)
     # Compile before taking a VM slot, which must not wait for a compiler.
-    args=("${run[@]}" "$@")
-    build_args=("${run[@]}" --no-run)
-    while (( $# )); do
-        case $1 in
-            --) break ;;
-            --features) build_args+=("$1" "$2"); shift ;;
-            --features=*|--all-features|--no-default-features) build_args+=("$1") ;;
-        esac
-        shift
-    done
-    {{ build_slot }} "${build_args[@]}"
-    {{ vm_slot }} "${args[@]}"
+    {{ build_slot }} "${run[@]}" --no-run
+    {{ vm_slot }} "${run[@]}" "$@"
 
 # Remove instances of end-to-end tests that were killed before they could clean up.
 e2e-gc:

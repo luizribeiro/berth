@@ -8,7 +8,7 @@ fi
 client=$1/bin
 node=$2/bin
 version=$3
-for program in "$client"/{roost,roostop} "$node"/{roostd,roost-{vmm-proxy,archive,vz}}; do
+for program in "$client"/{roost,roostop} "$node"/{roostd,roost-{vmm-proxy,archive,image-worker,vz}}; do
   [[ -x "$program" ]] || { echo "Missing executable $program" >&2; exit 1; }
   /usr/bin/codesign --verify --strict "$program"
 done

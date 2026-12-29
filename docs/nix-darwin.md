@@ -1,13 +1,20 @@
 # Roost on Apple Silicon with Nix
 
 The Darwin `roost-node` package includes `roostd`, `roost-vmm-proxy`,
-`roost-archive` and `roost-vz`. Only `roost-vz` needs the
+`roost-archive`, `roost-vz` and `roost-image-worker`. Only `roost-vz` needs the
 virtualization entitlement. The build signs it ad hoc with `rcodesign`
 after stripping it. The client is the separate `roost` package. The
-module defaults to both distribution builds.
+module defaults to both.
 
 Keep the archive worker beside the proxy. The node still checks whether
 backup and restore are supported before using the worker.
+
+Image pull, import and conversion need Apple Silicon, Darwin 27
+(`uname -r`) and an image worker that passes the check `roostd` runs at
+startup. Keep the node package intact, with `roost-image-worker` as a real
+file beside the real `roostd`. Do not move or symlink the worker. Without
+these the node still runs, and blank volumes, existing volumes and direct
+kernel boot remain available.
 
 ## Check the build
 

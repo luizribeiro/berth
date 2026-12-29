@@ -3,7 +3,7 @@ title: Choose a host
 description: Compare Linux with KVM and Apple silicon Macs with VZ or QEMU for booting, connecting to and moving Linux VMs.
 ---
 
-For a Debian VM you can download and SSH into, [use QEMU/KVM on x86_64 Linux](/docs/start/). On an Apple silicon Mac, [start with Apple's Virtualization framework (VZ)](/docs/macos/) for a Linux console or [download Debian with the optional image worker](/docs/mac-debian/). Choose QEMU with Hypervisor framework (HVF) on a Mac if you need boot order controls or a hardware reset.
+For a Debian VM you can download and SSH into, [use QEMU/KVM on x86_64 Linux](/docs/start/). On an Apple silicon Mac, [start with Apple's Virtualization framework (VZ)](/docs/macos/) for a Linux console or [boot a Debian cloud image](/docs/mac-debian/). Choose QEMU with Hypervisor framework (HVF) on a Mac if you need boot order controls or a hardware reset.
 
 If you only want to manage VMs on another computer, [install the client](/docs/installation/#manage-an-existing-fleet). The host that runs the VM determines which features you can use.
 
@@ -17,10 +17,9 @@ Use trusted images and guests. If two people can't trust each other's workloads,
 
 | Task | Linux KVM | Mac VZ | Mac HVF |
 | --- | --- | --- | --- |
-| First boot | Debian cloud image | ARM64 kernel and initramfs | Installed ARM64 EFI disk |
+| First boot | Debian cloud image | Debian cloud image or ARM64 kernel and initramfs | Debian cloud image or installed ARM64 EFI disk |
 | Boot from EFI | Yes | Yes | Yes |
-| Standard image pull or import | Raw or qcow2 | No | No |
-| Tested with the optional worker | HTTPS pull | Owner HTTPS pull | Local import |
+| Images the node accepts | Raw or qcow2 | On Darwin 27, raw or qcow2 | On Darwin 27, raw or qcow2 |
 | Cloud-init | Yes | Yes | Yes |
 | Serial console | Yes | Yes | Yes |
 | `vm ssh` | Agent or SSH forward | Prepared agent | No |
@@ -32,7 +31,7 @@ Use trusted images and guests. If two people can't trust each other's workloads,
 
 Both Mac backends can [boot an installed Linux volume](/docs/macos/#boot-an-installed-system). The [temporary Mac shell](/docs/macos/#boot-linux-and-open-the-console) runs in memory. Restarting it discards files on its root filesystem.
 
-The [optional worker](/docs/mac-debian/) lets the node inspect and expand a cloud image. A local owner pulled Debian over HTTPS for VZ and imported the same file locally for HVF. Both VMs booted twice from independent raw EFI disks and kept their files. The worker runs on the node, so the download method is independent of the guest backend.
+The node inspects and expands a [cloud image](/docs/images/) before a VM exists, so the download method is independent of the guest backend. Both Mac backends attach only raw disks. Use `--profile arm64-linux-v1` to have the node expand qcow2 first. On a Mac, image handling requires Darwin 27 and an image worker that passes its startup check. On macOS 27.0.1 with the standard package, a local owner [pulled Debian over HTTPS for VZ and imported the same file locally for HVF](/docs/mac-debian/). Both VMs booted twice from independent raw EFI disks and kept their files.
 
 Both Mac backends can deliver cloud-init data. Only VZ has an agent channel. Offline SSH requires a separately installed ARM64 agent, an SSH server and an authorized key. With [VZ networking](/docs/macos/#choose-a-backend-for-other-guests), the guest can reach the host and LAN.
 

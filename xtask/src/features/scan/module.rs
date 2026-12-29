@@ -13,13 +13,6 @@ use syn::{
 
 use super::{Binary, Case};
 
-/// What the build script of the image worker sets, and the feature and the variable that it needs.
-const GUEST: [&str; 3] = [
-    "roost_image_worker_guest",
-    "wasmi-image-worker",
-    "ROOST_IMAGE_WORKER_GUEST",
-];
-
 /// Whether a path is this name. The compiler takes a raw one for the same.
 fn is(path: &Path, name: &str) -> bool {
     path.get_ident().is_some_and(|ident| ident.unraw() == name)
@@ -122,8 +115,6 @@ pub(super) struct Module {
     pub(super) systems: BTreeSet<String>,
     /// Each architecture that the tests must be compiled for. The guests can have another.
     pub(super) host_archs: BTreeSet<String>,
-    /// The variable that the build needs.
-    pub(super) env: Option<String>,
     /// Conditions that the runner cannot meet or does not know.
     pub(super) unclear: BTreeSet<String>,
 }
@@ -204,10 +195,6 @@ impl Module {
             return;
         } else if let Some(arch) = value(condition, "target_arch") {
             self.host_archs.insert(arch);
-            return;
-        } else if matches!(condition, Meta::Path(path) if is(path, GUEST[0])) {
-            self.features.insert(GUEST[1].into());
-            self.env = Some(GUEST[2].into());
             return;
         }
         let conditions = if text.contains("target_os") {
@@ -333,7 +320,6 @@ impl Module {
             binary: module.binary,
             needs_host_arch,
             without_features: module.without,
-            needs_env: module.env,
             is_macos,
             ..Case::default()
         })

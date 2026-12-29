@@ -3,7 +3,7 @@ title: Virtual machines
 description: Boot Linux on your own machine, connect to the guest, and keep or discard the results.
 ---
 
-[Boot Debian on Linux](/docs/start/) or [run Linux on an Apple silicon Mac](/docs/macos/). On Linux you'll use the same VM, `web`, throughout these guides. On a Mac, start with the console or [boot Debian from a cloud image](/docs/mac-debian/) with the optional image worker.
+[Boot Debian on Linux](/docs/start/) or [run Linux on an Apple silicon Mac](/docs/macos/). On Linux you'll use the same VM, `web`, throughout these guides. On a Mac, start with the console or [boot Debian from a cloud image](/docs/mac-debian/), which needs Darwin 27.
 
 [Compare Linux and Mac hosts](/docs/backends/) for image support, guest access and networking.
 

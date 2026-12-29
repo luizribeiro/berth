@@ -1,35 +1,40 @@
-#![cfg(feature = "wasmi-image-worker")]
 #![allow(clippy::unwrap_used)]
 
-use std::{fs::File, io::Write, num::NonZeroUsize, path::Path};
+use std::{
+    fs::File,
+    io::Write,
+    num::{NonZeroU64, NonZeroUsize},
+    path::Path,
+};
 
 use roost_image_codec::worker_v1::policy;
-#[cfg(roost_image_worker_guest)]
+#[cfg(target_os = "macos")]
 use roost_image_codec::worker_v1::{REFUSED, Report};
 use roost_sandbox::{
-    InterpretedLimits, InterpretedRequirements, MemoryLimit, RunError, Sandbox, SetupError,
-    WorkerCommand,
+    InterpreterLimits, MemoryLimit, Requirements, RunError, Sandbox, SetupError, WorkerCommand,
+    WorkerLimits,
 };
-#[cfg(roost_image_worker_guest)]
+#[cfg(target_os = "macos")]
 use roost_types::Sha256;
 
-fn start(
-    args: &[&str],
-    expanded: bool,
-    max_stdout: u64,
-) -> (WorkerCommand, InterpretedRequirements) {
+#[cfg(target_os = "macos")]
+#[path = "../src/broker/guest_tests/fixtures.rs"]
+mod fixtures;
+
+static GUEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/guest.wasm"));
+
+fn start(args: &[&str], expanded: bool, max_stdout: u64) -> (WorkerCommand, Requirements) {
     let program = Path::new(env!("CARGO_BIN_EXE_roost-image-worker"));
     let limits = policy(expanded);
     let command = WorkerCommand::new(program, args.iter().copied()).unwrap();
-    let requirements = InterpretedRequirements {
-        worker: InterpretedLimits {
-            cpu_seconds: limits.cpu_seconds,
-            native_memory: MemoryLimit::for_interpreted_host(
-                limits.linux_data_bytes,
-                limits.native_address_space_headroom,
-            ),
-            linear_memory_pages: limits.linear_memory_pages,
-            fuel: limits.fuel,
+    let requirements = Requirements {
+        worker: WorkerLimits {
+            cpu_seconds: limits.cpu_seconds.get(),
+            memory: MemoryLimit::AddressSpaceHeadroom(limits.native_address_space_headroom.get()),
+            interpreter: Some(InterpreterLimits {
+                linear_memory_pages: limits.linear_memory_pages,
+                fuel: limits.fuel,
+            }),
         },
         wall_time: limits.wall_time,
         max_stdout,
@@ -44,27 +49,23 @@ fn source(bytes: &[u8]) -> File {
 }
 
 fn supported_host() -> bool {
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let uname = std::process::Command::new("/usr/bin/uname")
-            .arg("-r")
-            .output()
-            .unwrap();
-        return uname.status.success() && uname.stdout.starts_with(b"27.");
+    if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        return false;
     }
-    cfg!(all(
-        target_os = "linux",
-        target_endian = "little",
-        any(target_arch = "x86_64", target_arch = "aarch64")
-    ))
+    let uname = std::process::Command::new("/usr/bin/uname")
+        .arg("-r")
+        .output()
+        .unwrap();
+    uname.status.success() && uname.stdout.starts_with(b"27.")
 }
 
 #[tokio::test]
 async fn refuses_a_different_managed_policy_or_unsupported_host_before_ready() {
     let sandbox = Sandbox::new(NonZeroUsize::MIN);
     let (command, mut requirements) = start(&["--format", "raw"], false, 256);
-    requirements.worker.fuel = requirements.worker.fuel.checked_add(1).unwrap();
+    requirements.worker.interpreter.as_mut().unwrap().fuel = NonZeroU64::MIN;
     let result = sandbox
-        .start_interpreted(&command, source(&[0; 512]), requirements)
+        .start(&command, source(&[0; 512]), requirements)
         .await;
     if supported_host() {
         assert!(matches!(
@@ -79,20 +80,21 @@ async fn refuses_a_different_managed_policy_or_unsupported_host_before_ready() {
     }
 }
 
-#[cfg(not(roost_image_worker_guest))]
 #[tokio::test]
-async fn missing_embedded_guest_refuses_setup() {
+async fn startup_requires_both_a_supported_host_and_an_embedded_guest() {
     let sandbox = Sandbox::new(NonZeroUsize::MIN);
     let (command, requirements) = start(&["--format", "raw"], false, 256);
+    let result = sandbox
+        .start(&command, source(&[0; 512]), requirements)
+        .await;
+    assert_eq!(result.is_ok(), supported_host() && !GUEST.is_empty());
     assert!(matches!(
-        sandbox
-            .start_interpreted(&command, source(&[0; 512]), requirements)
-            .await,
-        Err(RunError::Setup(SetupError::Unsupported))
+        result,
+        Ok(_) | Err(RunError::Setup(SetupError::Unsupported))
     ));
 }
 
-#[cfg(roost_image_worker_guest)]
+#[cfg(target_os = "macos")]
 async fn run(
     sandbox: &Sandbox,
     args: &[&str],
@@ -102,9 +104,9 @@ async fn run(
 ) -> (Vec<u8>, i32) {
     let (command, requirements) = start(args, expand, max_stdout);
     let mut run = sandbox
-        .start_interpreted(&command, source(input), requirements)
+        .start(&command, source(input), requirements)
         .await
-        .unwrap();
+        .expect("requires a build with ROOST_IMAGE_WORKER_GUEST and a Darwin 27 host");
     let mut output = Vec::new();
     let mut chunk = [0; 128];
     loop {
@@ -117,12 +119,10 @@ async fn run(
     (output, run.finish().await.unwrap().code().unwrap())
 }
 
-#[cfg(roost_image_worker_guest)]
+#[cfg(target_os = "macos")]
 #[tokio::test]
+#[ignore = "requires ROOST_IMAGE_WORKER_GUEST and a Darwin 27 host; shows image.inspect image.expand on any"]
 async fn approved_embedded_guest_reports_and_streams_after_ready() {
-    if !supported_host() {
-        return;
-    }
     let sandbox = Sandbox::new(NonZeroUsize::MIN);
     let raw = [0; 512];
     let (json, code) = run(&sandbox, &["--format", "raw"], &raw, false, 256).await;
@@ -138,21 +138,7 @@ async fn approved_embedded_guest_reports_and_streams_after_ready() {
         Ok(Report::Refused { .. })
     ));
 
-    let mut qcow = [0; 2048];
-    for (offset, bytes) in [
-        (0, roost_image_codec::MAGIC),
-        (4, &3u32.to_be_bytes()),
-        (20, &9u32.to_be_bytes()),
-        (24, &512u64.to_be_bytes()),
-        (36, &1u32.to_be_bytes()),
-        (40, &1536u64.to_be_bytes()),
-        (48, &512u64.to_be_bytes()),
-        (56, &1u32.to_be_bytes()),
-        (96, &4u32.to_be_bytes()),
-        (100, &104u32.to_be_bytes()),
-    ] {
-        qcow[offset..offset + bytes.len()].copy_from_slice(bytes);
-    }
+    let qcow = fixtures::zeros();
     let digest = Sha256::of(&qcow).to_string();
     let args = [
         "--format",
@@ -181,46 +167,13 @@ async fn approved_embedded_guest_reports_and_streams_after_ready() {
     assert!(stream.is_empty());
 }
 
-#[cfg(roost_image_worker_guest)]
+#[cfg(target_os = "macos")]
 #[tokio::test]
+#[ignore = "requires ROOST_IMAGE_WORKER_GUEST and a Darwin 27 host; shows image.expand on any"]
 async fn compressed_guest_expansion_works_in_debug_builds() {
-    if !supported_host() {
-        return;
-    }
-    const CLUSTER: usize = 64 << 10;
-    const RAW_BYTES: usize = 8 << 20;
-    const TABLE: usize = 2 * CLUSTER;
-    const DATA: usize = 4 * CLUSTER;
-    let packed = miniz_oxide::deflate::compress_to_vec(&vec![0x42; CLUSTER], 6);
-    assert!(packed.len() <= 512);
-
-    let mut qcow = vec![0; DATA + 512];
-    for (offset, bytes) in [
-        (0, roost_image_codec::MAGIC),
-        (4, &3u32.to_be_bytes()),
-        (20, &16u32.to_be_bytes()),
-        (24, &(RAW_BYTES as u64).to_be_bytes()),
-        (36, &1u32.to_be_bytes()),
-        (40, &(CLUSTER as u64).to_be_bytes()),
-        (48, &(3 * CLUSTER as u64).to_be_bytes()),
-        (56, &1u32.to_be_bytes()),
-        (96, &4u32.to_be_bytes()),
-        (100, &104u32.to_be_bytes()),
-        (CLUSTER, &(TABLE as u64).to_be_bytes()),
-        (DATA, packed.as_slice()),
-    ] {
-        qcow[offset..offset + bytes.len()].copy_from_slice(bytes);
-    }
-    let entry = ((1u64 << 62) | DATA as u64).to_be_bytes();
-    for slot in qcow[TABLE..TABLE + 8 * (RAW_BYTES / CLUSTER)]
-        .as_chunks_mut::<8>()
-        .0
-    {
-        *slot = entry;
-    }
-
+    let (qcow, disk) = fixtures::compressed();
     let digest = Sha256::of(&qcow).to_string();
-    let size = RAW_BYTES.to_string();
+    let size = disk.len().to_string();
     let args = [
         "--format",
         "qcow2",
@@ -229,14 +182,10 @@ async fn compressed_guest_expansion_works_in_debug_builds() {
         "--raw-size",
         &size,
     ];
-    let output_bytes = (RAW_BYTES + 32) as u64;
     let sandbox = Sandbox::new(NonZeroUsize::MIN);
-    let (stream, code) = run(&sandbox, &args, &qcow, true, output_bytes).await;
+    let (stream, code) = run(&sandbox, &args, &qcow, true, disk.len() as u64 + 32).await;
     assert_eq!(code, 0);
-    assert_eq!(stream.len() as u64, output_bytes);
-    assert!(stream[..RAW_BYTES].iter().all(|&byte| byte == 0x42));
-    assert_eq!(
-        &stream[RAW_BYTES..],
-        Sha256::of(&stream[..RAW_BYTES]).as_bytes()
-    );
+    let (raw, trailer) = stream.split_at(disk.len());
+    assert!(raw == disk);
+    assert_eq!(trailer, Sha256::of(&disk).as_bytes());
 }

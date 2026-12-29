@@ -174,20 +174,6 @@ fn lifecycle(order: &str, backend: &str, efi: bool) {
     let identity = vz.then(machine_id);
     if let Some(bytes) = &identity {
         assert!(!bytes.is_empty());
-        let sample = lab.home.join("sample.raw");
-        fs::write(&sample, [0; 4096]).unwrap();
-        refused(
-            &lab,
-            &[
-                "image",
-                "import",
-                "test",
-                sample.to_str().unwrap(),
-                "--arch",
-                "aarch64",
-            ],
-            "image inspection on macOS",
-        );
         refused(
             &lab,
             &["vm", "backup", uid, "--stop"],
@@ -295,13 +281,13 @@ fn lifecycle(order: &str, backend: &str, efi: bool) {
 }
 
 #[test]
-#[ignore = "e2e; shows boot.direct-kernel abi.disk-serial lifecycle.readopt console.serial vm.stop vm.restart roostd.user.status roostd.user.down abi.mac stop.acpi on vz-arm64; refuses lifecycle.reset vm.reset vm.backup image.import on vz-arm64"]
+#[ignore = "e2e; shows boot.direct-kernel abi.disk-serial lifecycle.readopt console.serial vm.stop vm.restart roostd.user.status roostd.user.down abi.mac stop.acpi on vz-arm64; refuses lifecycle.reset vm.reset vm.backup on vz-arm64"]
 fn vz_direct() {
     lifecycle("", "vz", false);
 }
 
 #[test]
-#[ignore = "e2e; shows boot.uefi nvram.persistent abi.disk-serial lifecycle.readopt console.serial vm.stop vm.restart roostd.user.status roostd.user.down abi.mac stop.acpi on vz-arm64; refuses lifecycle.reset vm.reset vm.backup image.import on vz-arm64"]
+#[ignore = "e2e; shows boot.uefi nvram.persistent abi.disk-serial lifecycle.readopt console.serial vm.stop vm.restart roostd.user.status roostd.user.down abi.mac stop.acpi on vz-arm64; refuses lifecycle.reset vm.reset vm.backup on vz-arm64"]
 fn vz_efi() {
     lifecycle("vz", "vz", true);
 }
@@ -319,7 +305,7 @@ fn mixed_vz_first() {
 }
 
 #[test]
-#[ignore = "e2e; shows boot.uefi nvram.persistent abi.disk-serial lifecycle.readopt console.serial vm.stop vm.restart roostd.user.status roostd.user.down abi.mac stop.acpi vm.create on vz-arm64; refuses lifecycle.reset vm.reset vm.backup image.import on vz-arm64"]
+#[ignore = "e2e; shows boot.uefi nvram.persistent abi.disk-serial lifecycle.readopt console.serial vm.stop vm.restart roostd.user.status roostd.user.down abi.mac stop.acpi vm.create on vz-arm64; refuses lifecycle.reset vm.reset vm.backup on vz-arm64"]
 fn mixed_hvf_first() {
     lifecycle("qemu,vz", "vz", true);
 }

@@ -184,17 +184,20 @@ fn qcow2(n: u8) -> Vec<u8> {
 
 const DISK: u64 = 10 << 30;
 
-#[cfg(all(target_os = "macos", not(feature = "wasmi-image-worker")))]
+fn refused(problem: Problem) {
+    assert_eq!(problem.code, ProblemCode::Unavailable);
+    assert_eq!(
+        problem.detail,
+        "image isolation is unavailable on this node"
+    );
+    assert!(problem.hint.unwrap().contains("use a blank volume"));
+}
+
 #[tokio::test]
 async fn unavailable_inspection_blocks_images_before_a_transfer_or_write() {
     let mut node = Fixture::new().await;
     let inspector = crate::inspect::ImageInspector::probe(std::env::current_exe()).await;
     Arc::get_mut(&mut node.service.0).unwrap().inspector = Box::new(inspector);
-    let refused = |problem: Problem| {
-        assert_eq!(problem.code, ProblemCode::NotImplemented);
-        assert!(problem.detail.contains("image inspection on macOS"));
-        assert_eq!(problem.hint.as_deref(), Some("use a blank raw volume"));
-    };
     let content = qcow2(1);
     let url = node.server.serve("image", &content);
     refused(
@@ -222,27 +225,13 @@ async fn unavailable_inspection_blocks_images_before_a_transfer_or_write() {
     assert_eq!((node.files("staging"), node.files("images")), (0, 0));
 }
 
-#[cfg(any(
-    target_os = "linux",
-    all(
-        target_os = "macos",
-        target_arch = "aarch64",
-        feature = "wasmi-image-worker"
-    )
-))]
 #[tokio::test]
 async fn a_missing_worker_has_an_actionable_refusal_without_its_path() {
     let mut node = Fixture::new().await;
     let path = node.directory.path().join("private-worker-path");
     let inspector = crate::inspect::ImageInspector::probe(Ok(path)).await;
     Arc::get_mut(&mut node.service.0).unwrap().inspector = Box::new(inspector);
-    let problem = node.import("debian", &qcow2(1)).await.unwrap_err();
-    assert_eq!(problem.code, ProblemCode::Unavailable);
-    assert_eq!(
-        problem.detail,
-        "image isolation is unavailable on this node"
-    );
-    assert!(problem.hint.unwrap().contains("use a blank volume"));
+    refused(node.import("debian", &qcow2(1)).await.unwrap_err());
     assert_eq!((node.files("staging"), node.files("images")), (0, 0));
 }
 

@@ -5,7 +5,7 @@ description: Boot Debian, log in over SSH, and keep the disk between runs, all f
 
 Boot a Debian VM named `web`, log in over SSH and write a file. Then restart the VM and check that the file is still there.
 
-These steps run on x86_64 Linux. On Apple silicon, [choose a Mac setup](/docs/macos/) or [boot Debian with the optional image worker](/docs/mac-debian/).
+These steps run on x86_64 Linux. On Apple silicon, [choose a Mac setup](/docs/macos/) or [boot Debian on a Mac](/docs/mac-debian/), which needs Darwin 27.
 
 ## Check your host
 

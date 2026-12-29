@@ -310,9 +310,13 @@ and the signed VZ probe. Nesting is expected on ferrum. Keep the guest
 inputs and the signed QEMU and firmware paths available separately.
 For packaged tests, use a fresh bundle with `vz` and `vmm-proxy` under
 `$node/bin`. In a fresh private directory, link `roost` from `$client/bin`
-and `roostd`, `roost-vmm-proxy`, `roost-archive` and `roost-vz` from `$node/bin`.
+and `roostd`, `roost-vmm-proxy`, `roost-archive`, `roost-image-worker` and
+`roost-vz` from `$node/bin`.
 Set `ROOST_BIN_DIR` to that directory's absolute path. The package
-checks do not boot guests or activate a service.
+checks do not boot guests or activate a service. To exercise image intake,
+use this package on Darwin 27 and follow the
+[image worker checks](image-worker.md#reproduce-the-checks).
+A plain Cargo build lacks the embedded decoder.
 
 ## Try a disposable instance by hand
 

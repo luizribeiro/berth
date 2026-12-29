@@ -15,7 +15,7 @@ If you've followed [Your first virtual machine](/docs/start/), you're ready to [
 | A standalone NixOS host or fleet node | [System service](/docs/nixos/) |
 | A spare x86_64 machine dedicated to running VMs | [Appliance](/docs/appliance/) |
 | An Apple silicon Mac with a bootable ARM64 volume or kernel | [macOS user service](/docs/macos/) |
-| An Apple silicon Mac where you want to download Debian | [Opt-in image worker](/docs/mac-debian/) |
+| An Apple silicon Mac on Darwin 27 where you want to download Debian | [Debian on a Mac](/docs/mac-debian/) |
 | A laptop that will control another machine | [CLI only](#manage-an-existing-fleet) |
 
 For automatic startup at boot, use the NixOS system service. It runs each VM under a separate account. Use trusted images and guests on every host. Keep people who don't trust each other's workloads on separate hosts.

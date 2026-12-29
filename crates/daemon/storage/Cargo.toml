@@ -7,9 +7,6 @@ license.workspace = true
 publish.workspace = true
 description = "Images, volumes, storage pools and cloud-init seeds"
 
-[features]
-wasmi-image-worker = ["roost-sandbox/wasmi-image-worker"]
-
 [dependencies]
 async-trait.workspace = true
 roost-api.workspace = true

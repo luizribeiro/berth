@@ -63,7 +63,6 @@ zeroize.workspace = true
 nix = { workspace = true, features = ["socket"] }
 
 [features]
-wasmi-image-worker = ["roost-storage/wasmi-image-worker"]
 failpoints = ["roost-service/failpoints", "dep:roost-archive"]
 
 [dev-dependencies]

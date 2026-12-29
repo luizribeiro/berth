@@ -5,9 +5,9 @@ description: Verify a downloaded or uploaded image, choose an exact version and 
 
 On Linux you can boot several VMs from the same Debian download. Each writes to its own disk. Before you replace or delete the image, check which disks still depend on it.
 
-Stock Linux nodes use a guarded native image worker. Stock macOS nodes refuse image pull, import and conversion, including for raw files. They can [boot an installed disk or a kernel directly](/docs/backends/#get-to-a-shell).
+The node inspects and expands images in a confined worker, before any VM exists. It can accept raw or qcow2 files and expand a compatible qcow2 image into an independent raw disk. This is separate from the [disk formats a backend can attach](/docs/backends/#storage-and-lifecycle). Without a working image worker, the node refuses pull, import and conversion, including for raw files. You can still create blank volumes and boot existing disks.
 
-The experimental Nix package `roost-node-wasmi-images` enables image intake on Apple Silicon and provides an alternative worker on x86-64 and ARM64 Linux. Follow the [Apple Silicon Debian walkthrough](/docs/mac-debian/) for the tested macOS setup. To try the worker on Linux, open a shell from the same checkout with `nix shell .#roost .#roost-node-wasmi-images` and start a fresh user instance. Keep the daemon and its worker in the same package.
+On a Mac, image handling requires Apple silicon, Darwin 27 (`uname -r`) and a worker that passes the check `roostd` runs at startup. Keep the node package intact, since `roostd` looks for the worker beside itself. Follow the [Debian walkthrough](/docs/mac-debian/) to pull or import an ARM64 image. A Mac that doesn't meet these requirements can still [boot an installed disk or a kernel directly](/docs/backends/#get-to-a-shell).
 
 Use trusted images and guests. A matching digest identifies the input from the publisher. The disk contents still require your trust.
 
@@ -49,7 +49,7 @@ Export `debian-13` as a standalone raw file to share the original image. To incl
 
 Check `roost storage capabilities` for `storage.convert` and choose a fresh image name and output path. Check the node's image size limit and leave room for staging and output at the expanded size, plus the export on the computer running the CLI.
 
-Expansion to raw requires clean, standalone qcow2 v3 with standard L2 entries and uncompressed or DEFLATE data. Zstandard expansion is unavailable. A qcow2 image can pass inspection and still fail expansion. The [image troubleshooting steps](/docs/troubleshooting/#a-node-wont-accept-or-expand-an-image) cover common failures.
+Expansion to raw requires clean, standalone qcow2 v3 with standard L2 entries and uncompressed or DEFLATE data. Zstandard expansion is unavailable. A qcow2 image can pass inspection and still fail expansion. On a Mac, a valid image can also exceed the worker's resource limits. The [image troubleshooting steps](/docs/troubleshooting/#a-node-wont-accept-or-expand-an-image) cover common failures.
 
 ```sh
 roost image convert debian-13 --format raw --as debian-raw

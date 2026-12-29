@@ -11,18 +11,16 @@ mod native {
         fs::{self, File},
         future::Future,
         io::{self, Read as _, Write as _},
-        num::NonZeroUsize,
+        num::{NonZeroU32, NonZeroU64, NonZeroUsize},
         os::unix::{fs::FileExt as _, process::ExitStatusExt as _},
         path::Path,
         time::Duration,
     };
 
     use libtest_mimic::Trial;
-    #[cfg(feature = "wasmi-image-worker")]
-    use roost_sandbox::{InterpretedLimits, InterpretedRequirements, enter_interpreted};
     use roost_sandbox::{
-        MemoryLimit, Requirements, RunError, Sandbox, SetupError, WorkerCommand, WorkerLimits,
-        WorkerMode, WorkerRun, enter_worker,
+        InterpreterLimits, MemoryLimit, Requirements, RunError, Sandbox, SetupError, WorkerCommand,
+        WorkerLimits, WorkerMode, WorkerRun, enter_worker,
     };
 
     const SHORT: Duration = Duration::from_millis(350);
@@ -32,6 +30,7 @@ mod native {
     const LIMITS: WorkerLimits = WorkerLimits {
         cpu_seconds: 3,
         memory: MemoryLimit::DataBytes(64 << 20),
+        interpreter: None,
     };
 
     fn limits(kind: &str) -> WorkerLimits {
@@ -61,37 +60,11 @@ mod native {
             std::thread::sleep(LONG * 2);
         }
         let pid = std::process::id();
-        let input = if let Some(config) = config.strip_prefix("--sandbox-worker=") {
-            let managed = config.parse().unwrap();
-            // SAFETY: the fixture owns this single-threaded entry point and its descriptors.
-            #[allow(unsafe_code)]
-            unsafe {
-                enter_worker(WorkerMode::Managed(managed), limits(&kind))
-            }
-        } else {
-            #[cfg(feature = "wasmi-image-worker")]
-            {
-                let managed = config
-                    .strip_prefix("--sandbox-interpreted=")
-                    .unwrap()
-                    .parse()
-                    .unwrap();
-                // SAFETY: this is the same trusted bootstrap, before the fixture reads input.
-                #[allow(unsafe_code)]
-                unsafe {
-                    enter_interpreted(managed, interpreted_limits(&kind), || {
-                        denied(File::open(&path).err().unwrap());
-                        if kind == "prepare-refused" {
-                            return Err(SetupError::Unsupported);
-                        }
-                        Ok(())
-                    })
-                }
-                .map(|(input, ())| input)
-            }
-            #[cfg(not(feature = "wasmi-image-worker"))]
-            panic!("unexpected managed protocol");
-        };
+        let config = config.strip_prefix("--sandbox-worker=").unwrap();
+        let managed = config.parse().unwrap();
+        // SAFETY: the fixture owns this single-threaded entry point and its descriptors.
+        #[allow(unsafe_code)]
+        let input = unsafe { enter_worker(WorkerMode::Managed(managed), limits(&kind)) };
         let input = input.unwrap_or_else(|_| std::process::exit(11));
         let mut stdout = io::stdout().lock();
         match kind.as_str() {
@@ -371,67 +344,24 @@ mod native {
         ));
     }
 
-    #[cfg(feature = "wasmi-image-worker")]
-    fn interpreted_limits(kind: &str) -> InterpretedLimits {
-        let native = limits(kind);
-        InterpretedLimits {
-            cpu_seconds: native.cpu_seconds.try_into().unwrap(),
-            native_memory: native.memory,
-            linear_memory_pages: 256.try_into().unwrap(),
-            fuel: 128.try_into().unwrap(),
-        }
-    }
-
-    #[cfg(feature = "wasmi-image-worker")]
-    async fn interpreted_setup_uses_the_same_linux_controls() {
+    async fn interpreter_limits_are_refused_before_launch() {
         let case = Case::new();
-        let requirements = |kind| InterpretedRequirements {
-            worker: interpreted_limits(kind),
+        let requirements = Requirements {
+            worker: WorkerLimits {
+                interpreter: Some(InterpreterLimits {
+                    linear_memory_pages: NonZeroU32::new(256).unwrap(),
+                    fuel: NonZeroU64::new(128).unwrap(),
+                }),
+                ..LIMITS
+            },
             wall_time: LONG,
-            max_stdout: DATA.len() as u64,
+            max_stdout: 0,
         };
-        let input = || File::open(case.file.path()).unwrap();
-
-        let mut run = case
-            .sandbox
-            .start_interpreted(&case.command("io"), input(), requirements("io"))
-            .await
-            .unwrap();
-        assert_eq!(output(&mut run).await, DATA);
-        assert!(run.finish().await.unwrap().success());
-        assert_eq!(fs::read(case.file.path()).unwrap(), DATA);
-
-        let mut run = case
-            .sandbox
-            .start_interpreted(&case.command("cpu"), input(), requirements("cpu"))
-            .await
-            .unwrap();
-        assert_eq!(run.read(&mut [0]).await.unwrap(), 0);
-        assert_eq!(run.finish().await.unwrap().signal(), Some(libc::SIGKILL));
-
+        // Launching this fixture would give BeforeReady.
+        let command = case.command("before-ready");
+        let input = File::open(case.file.path()).unwrap();
         assert!(matches!(
-            case.sandbox
-                .start_interpreted(
-                    &case.command("prepare-refused"),
-                    input(),
-                    requirements("prepare-refused")
-                )
-                .await,
-            Err(RunError::Setup(SetupError::Unsupported))
-        ));
-        let mut wrong = requirements("io");
-        wrong.worker.native_memory = MemoryLimit::DataBytes(128 << 20);
-        assert!(matches!(
-            case.sandbox
-                .start_interpreted(&case.command("io"), input(), wrong)
-                .await,
-            Err(RunError::Setup(SetupError::InvalidLimits))
-        ));
-        wrong.worker.native_memory = MemoryLimit::AddressSpaceHeadroom(64 << 20);
-        assert!(matches!(
-            case.sandbox
-                .start_interpreted(&case.command("io"), input(), wrong)
-                .await,
+            case.sandbox.start(&command, input, requirements).await,
             Err(RunError::Setup(SetupError::Unsupported))
         ));
     }
@@ -460,10 +390,9 @@ mod native {
             ),
             trial("cpu_limit_kills_worker", cpu_limit_kills_worker),
             trial("setup_failures_are_distinct", setup_failures_are_distinct),
-            #[cfg(feature = "wasmi-image-worker")]
             trial(
-                "interpreted_setup_uses_the_same_linux_controls",
-                interpreted_setup_uses_the_same_linux_controls,
+                "interpreter_limits_are_refused_before_launch",
+                interpreter_limits_are_refused_before_launch,
             ),
         ]
     }
@@ -476,46 +405,208 @@ mod native {
     any(target_arch = "x86_64", target_arch = "aarch64")
 )))]
 mod native {
+    use std::{num::NonZeroUsize, time::Duration};
+
+    use libtest_mimic::{Failed, Trial};
+    use roost_sandbox::{
+        MemoryLimit, Requirements, RunError, Sandbox, SetupError, WorkerCommand, WorkerLimits,
+    };
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub use super::darwin::child;
+
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
     pub fn child() {
         panic!("unsupported hosts must refuse before launch");
     }
 
-    pub fn tests() -> Vec<libtest_mimic::Trial> {
-        use roost_sandbox::{
-            MemoryLimit, Requirements, RunError, Sandbox, SetupError, WorkerCommand, WorkerLimits,
-        };
-        use std::{num::NonZeroUsize, time::Duration};
+    fn unimplemented_host_refuses() -> Result<(), Failed> {
+        let command = WorkerCommand::new(std::env::current_exe()?, ["--worker-fixture"])?;
+        let sandbox = Sandbox::new(NonZeroUsize::MIN);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let policies = [
+            MemoryLimit::DataBytes(64 << 20),
+            MemoryLimit::AddressSpaceHeadroom(16 << 20),
+        ];
+        for memory in policies {
+            let requirements = Requirements {
+                worker: WorkerLimits {
+                    cpu_seconds: 1,
+                    memory,
+                    interpreter: None,
+                },
+                wall_time: Duration::from_secs(1),
+                max_stdout: 1,
+            };
+            let input = tempfile::tempfile()?;
+            assert!(matches!(
+                runtime.block_on(sandbox.start(&command, input, requirements)),
+                Err(RunError::Setup(SetupError::Unsupported))
+            ));
+        }
+        Ok(())
+    }
 
-        vec![libtest_mimic::Trial::test(
-            "unimplemented_host_refuses",
-            || {
-                let command = WorkerCommand::new(std::env::current_exe()?, ["--worker-fixture"])?;
-                let sandbox = Sandbox::new(NonZeroUsize::MIN);
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()?;
-                let policies = [
-                    MemoryLimit::DataBytes(64 << 20),
-                    MemoryLimit::AddressSpaceHeadroom(16 << 20),
-                ];
-                for memory in policies {
-                    let requirements = Requirements {
-                        worker: WorkerLimits {
-                            cpu_seconds: 1,
-                            memory,
-                        },
-                        wall_time: Duration::from_secs(1),
-                        max_stdout: 1,
-                    };
-                    let input = tempfile::tempfile()?;
-                    assert!(matches!(
-                        runtime.block_on(sandbox.start(&command, input, requirements)),
-                        Err(RunError::Setup(SetupError::Unsupported))
-                    ));
+    pub fn tests() -> Vec<Trial> {
+        Vec::from([
+            Trial::test("unimplemented_host_refuses", unimplemented_host_refuses),
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            Trial::test(
+                "interpreter_needs_a_verified_kernel",
+                super::darwin::interpreter_needs_a_verified_kernel,
+            ),
+        ])
+    }
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod darwin {
+    use std::{
+        fs::File,
+        io::{self, Read as _, Write as _},
+        num::{NonZeroU32, NonZeroU64, NonZeroUsize},
+        process::{Command, exit},
+        time::Duration,
+    };
+
+    use libtest_mimic::Failed;
+    use roost_sandbox::{
+        InterpreterLimits, MemoryLimit, Requirements, RunError, Sandbox, SetupError, WorkerCommand,
+        WorkerLimits, WorkerMode, WorkerRun, enter_interpreted, enter_worker,
+    };
+
+    const DATA: &[u8] = b"alpha|bravo\n";
+    const LIMITS: WorkerLimits = WorkerLimits {
+        cpu_seconds: 3,
+        memory: MemoryLimit::AddressSpaceHeadroom(128 << 20),
+        interpreter: Some(InterpreterLimits {
+            linear_memory_pages: NonZeroU32::new(256).unwrap(),
+            fuel: NonZeroU64::new(128).unwrap(),
+        }),
+    };
+
+    pub fn child() {
+        let mut args = std::env::args().skip(2);
+        let kind = args.next().unwrap();
+        let config = args.next().unwrap();
+        assert!(args.next().is_none());
+        let config = config.strip_prefix("--sandbox-worker=").unwrap();
+        let managed = config.parse().unwrap();
+        if kind == "native-entry" {
+            let native = WorkerLimits {
+                interpreter: None,
+                ..LIMITS
+            };
+            for (mode, limits) in [
+                (WorkerMode::Direct, native),
+                (WorkerMode::Direct, LIMITS),
+                (WorkerMode::Managed(managed), LIMITS),
+            ] {
+                // SAFETY: the fixture is single-threaded and exits unless setup is refused.
+                #[allow(unsafe_code)]
+                let entered = unsafe { enter_worker(mode, limits) };
+                assert!(matches!(entered, Err(SetupError::Unsupported)));
+            }
+            return;
+        }
+        // SAFETY: the fixture owns this single-threaded entry point and its descriptors.
+        #[allow(unsafe_code)]
+        let entered = unsafe {
+            enter_interpreted(managed, LIMITS, || {
+                let opened = File::open("/dev/null");
+                assert_eq!(opened.err().unwrap().raw_os_error(), Some(libc::EMFILE));
+                if kind == "prepare-refused" {
+                    return Err(SetupError::InvalidInput);
                 }
                 Ok(())
-            },
-        )]
+            })
+        };
+        let (input, ()) = entered.unwrap_or_else(|_| exit(11));
+        if kind == "cpu" {
+            loop {
+                std::hint::spin_loop();
+            }
+        }
+        let protection = libc::PROT_READ | libc::PROT_WRITE;
+        let flags = libc::MAP_PRIVATE | libc::MAP_ANON;
+        // SAFETY: the private anonymous mapping is never accessed.
+        #[allow(unsafe_code)]
+        let large =
+            unsafe { libc::mmap(std::ptr::null_mut(), 256 << 20, protection, flags, -1, 0) };
+        assert_eq!(large, libc::MAP_FAILED);
+        let mut data = [0; DATA.len()];
+        input.file().read_exact(&mut data).unwrap();
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(&data).unwrap();
+        stdout.flush().unwrap();
+    }
+
+    async fn start(kind: &str) -> Result<WorkerRun, RunError> {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(DATA).unwrap();
+        let program = std::env::current_exe().unwrap();
+        let command = WorkerCommand::new(program, ["--worker-fixture", kind])?;
+        let requirements = Requirements {
+            worker: LIMITS,
+            wall_time: Duration::from_secs(10),
+            max_stdout: DATA.len() as u64,
+        };
+        let input = File::open(file.path()).unwrap();
+        let sandbox = Sandbox::new(NonZeroUsize::MIN);
+        sandbox.start(&command, input, requirements).await
+    }
+
+    async fn worker_is_limited() {
+        use std::os::unix::process::ExitStatusExt as _;
+
+        let mut cpu = start("cpu").await.unwrap();
+        assert_eq!(cpu.read(&mut [0]).await.unwrap(), 0);
+        let signal = cpu.finish().await.unwrap().signal();
+        assert!(
+            matches!(signal, Some(libc::SIGXCPU | libc::SIGKILL)),
+            "{signal:?}"
+        );
+
+        assert!(matches!(
+            start("prepare-refused").await,
+            Err(RunError::Setup(SetupError::InvalidInput))
+        ));
+        let mut run = start("io").await.unwrap();
+        let mut output = Vec::new();
+        let mut buffer = [0; 32];
+        loop {
+            let read = run.read(&mut buffer).await.unwrap();
+            if read == 0 {
+                break;
+            }
+            output.extend_from_slice(&buffer[..read]);
+        }
+        assert_eq!(output, DATA);
+        assert!(run.finish().await.unwrap().success());
+    }
+
+    pub fn interpreter_needs_a_verified_kernel() -> Result<(), Failed> {
+        let uname = Command::new("/usr/bin/uname").arg("-r").output()?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(async {
+            assert!(matches!(
+                start("native-entry").await,
+                Err(RunError::Setup(SetupError::Unsupported))
+            ));
+            if uname.stdout.starts_with(b"27.") {
+                worker_is_limited().await;
+            } else {
+                assert!(matches!(
+                    start("io").await,
+                    Err(RunError::Setup(SetupError::Unsupported))
+                ));
+            }
+        });
+        Ok(())
     }
 }
 

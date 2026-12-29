@@ -23,21 +23,20 @@ cannot establish guest isolation.
 
 ## Current coverage
 
-- **Stock Linux (QEMU/KVM).** Managed image intake requires a successful startup
+- **Linux (QEMU/KVM).** Managed image intake requires a successful startup
   probe of the native worker. It runs under supervision with a read-only input
   descriptor, seccomp and process limits. QEMU/KVM uses its
   own syscall filter and can still parse an admitted QCOW2 base and its overlay.
-- **Stock macOS (VZ and QEMU/HVF).** Image pull and import are disabled. Both backends
-  can boot an independent RAW disk. Their VM processes run under the login user.
-- **Optional image worker.** The [private prototype](experiments/image-worker.md) runs an
-  embedded Wasm codec in a supervised helper with bounded memory, fuel, and positional
-  I/O. Linux retains kernel confinement. macOS limits descriptors and CPU and bounds
-  virtual address space growth. The native helper still runs with login-user authority.
-  The worker handles image intake for either Mac backend. See [storage](storage-portability.md).
+- **macOS (VZ and QEMU/HVF).** On Darwin 27 the node probes its
+  [image worker](experiments/image-worker.md) before accepting images. Wasmi
+  bounds the decoder's memory, fuel and positional I/O. macOS limits descriptors,
+  CPU and virtual address space growth. The helper and VM processes still have
+  login-user authority. If the probe fails, both backends can still boot
+  independent raw disks. See [storage](storage-portability.md).
 - **Networking.** Linux supports disconnected guests, reach rules and port forwards
   with [routing caveats](../README.md#what-a-vm-reaches). VZ offers disconnected
   operation or unrestricted NAT with host/LAN reach and no forwards. HVF is offline.
-  On the Mac prototype, delegated public-only image pulls fail closed because the
+  On macOS, delegated public-only image pulls fail closed because the
   daemon needs Linux route data. The guest network policy is a separate control.
 - **Agent and console.** The serial console carries guest-controlled bytes. Linux
   supports the root guest agent on supported distributions. VZ has a lab path using
@@ -114,7 +113,7 @@ uploads and network access.
   of incompatible state and selective capability disablement. See [appliance updates](appliance.md).
 - [ ] **Real hardware.** Run the applicable gates on packaged Linux x86_64 and ARM64
   KVM and Apple Silicon VZ and HVF, including cold restart and mixed-fleet placement.
-  Record stock and opt-in results separately. Boot, persistence and exact-byte tests
+  Record the package and host version. Boot, persistence and exact-byte tests
   establish functional coverage. Record the isolation and limit results separately.
 
 ## Updating the checklist

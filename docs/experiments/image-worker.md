@@ -1,9 +1,10 @@
-# Opt-in image worker
+# Image workers
 
-Linux defaults to the guarded native worker. The private Nix package
-`roost-node-wasmi-images` selects Wasmi on Linux x86-64, Linux ARM64, and Apple
-Silicon (Darwin 27 at runtime). Stock Mac nodes allow blank volumes and refuse
-image inspection, import, pull, and conversion.
+The standard `roost-node` package uses the native decoder on Linux and an
+embedded Wasm build of the same decoder on Apple silicon running Darwin 27.
+The worker is a property of the node, so either Mac backend can use it.
+If the startup probe fails, the node refuses image operations before
+transfer. Existing raw disks and blank volumes remain available.
 
 ## Design and limits
 
@@ -28,15 +29,18 @@ file descriptor limits.
 
 The guest has up to 16 MiB of linear memory. Linux caps worker data at 64 MiB.
 Darwin allows 128 MiB of virtual address space above the startup baseline.
-The startup probe has 10 seconds and there are five worker slots. The wall
+The startup probe has 3 seconds on macOS and 10 seconds on Linux.
+There are five worker slots. The wall
 deadline covers host I/O. On cancellation, timeout, or overflow, the live
 supervisor holds the slot through kill and reap. Storage publishes expanded RAW
 only after a successful exit, exact length, digest verification, and EOF.
-Budget exhaustion drops staged output. Storage permissions still apply.
+Budget exhaustion drops staged output. A valid, highly compressed image can
+exhaust the instruction budget. Roost returns a resource error and never
+retries with weaker confinement. Storage permissions still apply.
 
 ## Storage measurements
 
-On x86-64 Linux we compared the first sparse builds, interleaving three fresh
+Before choosing one worker per host, we compared the first sparse builds on x86-64 Linux, interleaving three fresh
 nodes per package with fake VM backends, real storage, restricted systemd
 user units, and tmpfs. Each imported
 the same 323.5 MiB Debian 13 ARM64 QCOW2 and converted it to 3 GiB RAW. All six
@@ -54,20 +58,20 @@ Sparse writes reduced additional space for each admitted RAW from 3 GiB to
 cut median conversion time from 8.666 s to 7.659 s and CPU time from 12.144 s
 to 11.017 s. All six exports matched, with the same space use.
 
-The Linux Wasmi helper is 2.53 MiB. A valid 4 GiB repeated-DEFLATE image
+The experimental Linux Wasmi helper was 2.53 MiB. A valid 4 GiB repeated-DEFLATE image
 completed natively. Wasmi exhausted its fuel. The source stayed intact and the
 destination name could be reused.
 
 ## Guest and supervisor checks
 
-Linux x86-64 KVM covered native import and opt-in HTTPS pull. Both preserved
+Earlier Linux x86-64 KVM runs covered native import and experimental HTTPS pull. Both preserved
 a file and SSH host key across a cold restart. ARM64 Linux 7.3.9 under QEMU TCG
 passed 8 default supervisor tests and 11 with Wasmi enabled. Earlier TCG runs
 covered Linux 5.10. Physical ARM64 Linux remains unverified.
 
-On macOS 27.0.1 the local owner used `.#roost` and `.#roost-node-wasmi-images`
-from the same checkout with a disposable home and instance. Roost discovered
-VZ automatically. Use a clean shell with no saved fleet context.
+On macOS 27.0.1 the standard package passed the VZ pull and HVF import
+checks below. To try VZ as the local owner, use `.#roost` and `.#roost-node`
+from the same checkout with a disposable home and no saved fleet context.
 Set `PUBLIC_KEY` to a `.pub` path and use `URL` and
 `QCOW_SHA` from the [Debian 13 ARM64 test](../../crates/portable/image-codec/tests/fixtures/debian.rs).
 
@@ -86,7 +90,7 @@ The Mac package does not install the agent.
 Delegated public-only pulls on Mac fail closed because local network discovery
 reads Linux `/proc` files. Use an authorized local import or a ready image.
 
-VZ pull and HVF local import both matched the 3 GiB RAW digest before two
+The [original hardware runs](macos-rc2.md#debian-cloud-image-on-efi) matched the 3 GiB RAW digest before two
 offline EFI boots with distinct boot IDs, stable root UUID and disk serial,
 and a persisted file. APFS reported 1,129.75 MiB for the admitted RAW and
 1,223.75 MiB for the writable root before boot. These files may share blocks.
@@ -103,21 +107,28 @@ cargo test --locked -p roost-sandbox --test worker
 cargo test --locked -p roostd --test image_worker
 ```
 
-Build the guest and check the package. Use an unprivileged login on Darwin.
+Build the guest and run the broker tests on either host.
 
 ```sh
 CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release \
   -p roost-image-codec-guest --target wasm32-unknown-unknown --target-dir target
 export ROOST_IMAGE_WORKER_GUEST="$PWD/target/wasm32-unknown-unknown/release/roost_image_codec_guest.wasm"
-cargo test --locked -p roost-image-worker --features wasmi-image-worker
+cargo test --locked -p roost-image-worker --bin roost-image-worker -- --include-ignored
+```
+
+On Apple silicon with Darwin 27, use an unprivileged login to run the
+confined worker tests and the packaged daemon probe.
+
+```sh
+cargo test --locked -p roost-image-worker --test worker -- --include-ignored
 node=$(nix build --option builders '' --option post-build-hook '' \
-  --no-link --print-out-paths .#roost-node-wasmi-images)
-ROOST_WASMI_PACKAGED_DAEMON="$node/bin/roostd" cargo test --locked \
-  -p roost-storage --features wasmi-image-worker --lib \
+  --no-link --print-out-paths .#roost-node)
+ROOST_PACKAGED_DAEMON="$node/bin/roostd" cargo test --locked \
+  -p roost-storage --lib \
   the_packaged_interpreter_passes_the_startup_probe -- --ignored
 ```
 
-For each Linux package, import the pinned QCOW2 as `debian` on a fresh node.
+On Linux, import the pinned QCOW2 as `debian` on a fresh node.
 Run `roost image convert debian --format raw --as raw`, then
 `roost image export raw debian.raw`. Check the digest against the test's `RAW_SHA`.
 
@@ -126,5 +137,7 @@ Link the packaged `roost` and `roostd` into `ROOST_BIN_DIR` to preserve helper
 discovery. [HVF](macos-lab.md#test-both-efi-backends) needs signed QEMU, matching
 EFI firmware, and a login-owned, single-link `debian-arm64.qcow2` fixture.
 
-* With the opt-in node run `just e2e macos --features wasmi-image-worker image_worker::`.
-* With the stock node run `just e2e macos image_worker::` to verify refusal.
+Run `just e2e macos image_worker::` with the standard package. Two tests
+check the downloaded or imported disk, the expanded bytes and two EFI boots.
+A third isolates the daemon from its worker and checks for early refusal
+and continued blank-volume support.

@@ -250,6 +250,7 @@ impl Scan<'_> {
         let is_test = attributes.iter().any(is_test);
         let mut place = None;
         let mut clauses = Vec::new();
+        let mut needs_env = Vec::new();
         let (mut is_slow, mut is_helper) = (false, false);
         for attribute in attributes {
             // `cfg_attr` can leave out what it has.
@@ -274,9 +275,17 @@ impl Scan<'_> {
                     "doc" => clauses.push(text),
                     _ => {
                         is_slow = true;
+                        if let Some((reason, claims)) = text.split_once(';') {
+                            needs_env.extend(
+                                reason
+                                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                                    .filter(|word| word.starts_with("ROOST_"))
+                                    .map(str::to_owned),
+                            );
+                            clauses.push(claims.into());
+                        }
                         // Another test starts it by name, and alone it shows nothing.
                         is_helper |= text.starts_with("only started ");
-                        clauses.extend(text.split_once(';').map(|(_, clauses)| clauses.into()));
                     }
                 }
                 place.get_or_insert(at);
@@ -300,6 +309,7 @@ impl Scan<'_> {
         let case = module.case(name, attributes, is_slow);
         let found = case.and_then(|mut case| {
             case.place.clone_from(&place);
+            case.needs_env = needs_env;
             claims(&case, &clauses.join(";"))
         });
         self.links.cases.extend(found.context(place)?);
@@ -492,7 +502,7 @@ mod tests {
                 "src/inspect/tests/deeper.rs",
                 r#"
                 #[test]
-                #[ignore = "needs a fixture; shows image.inspect on any"]
+                #[ignore = "needs ROOST_FIXTURE, and a disk in ROOST_DISK; shows image.inspect on any"]
                 fn probe() {}
                 #[test]
                 #[ignore]
@@ -543,7 +553,9 @@ mod tests {
                 ("test", "tests::quick", ""),
             ]
         );
+        assert_eq!(tests.cases[0].needs_env, ["ROOST_FIXTURE", "ROOST_DISK"]);
         let quick = &tests.cases[5];
+        assert!(quick.needs_env.is_empty());
         assert!(quick.without_features.contains("images"));
         assert_eq!(quick.shows, ["image.inspect"]);
         assert_eq!(quick.refuses, ["image.expand"]);
@@ -880,11 +892,6 @@ mod tests {
                 assert_eq!(case.needs_host_arch.as_deref(), arch, "{condition}");
             }
         }
-        let guest =
-            "#[cfg(roost_image_worker_guest)]\n/// shows vm.start on any\n#[test]\nfn a() {}";
-        let case = links(&[("src/lib.rs", guest)])?.cases.remove(0);
-        assert_eq!(case.variant, "wasmi-image-worker");
-        assert_eq!(case.needs_env.as_deref(), Some("ROOST_IMAGE_WORKER_GUEST"));
         Ok(())
     }
 
@@ -897,10 +904,7 @@ mod tests {
                 "cannot ensure any(",
             ),
             ("cfg(not(all(unix, miri)))", "cannot ensure not(miri)"),
-            (
-                "cfg(not(roost_image_worker_guest))",
-                "cannot ensure not(roost_image_worker_guest)",
-            ),
+            ("cfg(generated)", "cannot ensure generated"),
             (
                 "cfg(not(target_arch = \"x86_64\"))",
                 "cannot ensure not(target_arch = \"x86_64\")",

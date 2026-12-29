@@ -1,21 +1,29 @@
 ---
 title: Boot Debian on a Mac
-description: Pull or import a Debian 13 ARM64 cloud image with the optional image worker and check what survives a cold restart.
+description: Pull or import a Debian 13 ARM64 cloud image on Apple silicon and check what survives a cold restart.
 ---
 
 Boot Debian twice and watch the second boot read a file left by the first. The VM stays offline. You'll see the result in its boot log without needing a guest login.
 
-This uses the **opt-in Wasmi image worker**. The standard Mac package can [boot a volume you already have or run a temporary shell](/docs/macos/). It can't pull, import or convert images.
+The Mac node package includes a confined worker that inspects and expands the image. If your Mac doesn't meet the requirements below, you can still [boot a volume you already have or run a temporary shell](/docs/macos/).
 
 ## Check your Mac
 
-Use a private login on Apple silicon with Command Line Tools and [Nix](https://nixos.org/download/) with [flakes enabled](https://wiki.nixos.org/wiki/Flakes). Run `uname -r`. The worker requires a Darwin release starting with `27.` and was tested on macOS 27.0.1. Use only trusted guests. The worker limits the image decoder, while the helper and VM processes run as you.
+Use a private login on Apple silicon with Command Line Tools and [Nix](https://nixos.org/download/) with [flakes enabled](https://wiki.nixos.org/wiki/Flakes). Run `uname -r`. The release must start with `27.`. The worker refuses other kernels, including newer ones, until their limits are verified. Image handling requires a worker that passes the check `roostd` runs at startup. Use only trusted guests. The worker limits the image decoder, while the helper and VM processes run as you.
 
-In a fresh terminal at the root of the [matching checkout](/releases/), run `nix flake show .`. Look for `roost-node-wasmi-images` under `aarch64-darwin`. This experimental package is only available in builds that include the worker. Open a shell with it and the CLI.
+In a fresh terminal at the root of the [matching checkout](/releases/), open a shell with the CLI and the node package.
 
 ```sh
-nix shell .#roost .#roost-node-wasmi-images
+nix shell .#roost .#roost-node
 ```
+
+Check that the image worker is beside `roostd`.
+
+```sh
+test -x "$(dirname "$(command -v roostd)")/roost-image-worker" && echo "Image worker found"
+```
+
+If this prints nothing, the `roostd` in your shell comes from a package without the worker. Run `command -v roostd` to see which one it is. Exit the shell and open it again from a checkout that includes the worker. Keep the node package intact, since `roostd` only looks for the worker beside itself.
 
 Use an unused instance named `mac-debian`. Stay in this shell for the rest of the guide. The digest below identifies the exact ARM64 download used for both backends.
 
@@ -28,7 +36,7 @@ sha=8027754de5a5838fbc511e142a4f9727e9477e77e61c531e52e29d6276c34ea9
 
 ## Choose one way to get Debian
 
-Image handling runs on the node, before a VM exists. These are the two tested combinations. Start with VZ unless you already use QEMU/HVF.
+Image handling runs on the node, before a VM exists. Both backends attach the expanded raw disk. We tested both combinations with the standard node on macOS 27.0.1. Start with VZ unless you already use QEMU/HVF.
 
 ### Pull over HTTPS with VZ
 
@@ -119,7 +127,7 @@ roost vm show web
 roost vm start web
 ```
 
-`vm start` can return well before Debian finishes booting. In the VZ test, the message appeared after about two minutes on each boot. Allow up to five minutes before troubleshooting. Repeat this command until you see the `Roost EFI` line.
+`vm start` can return well before Debian finishes booting. In the earlier VZ run, the message appeared after about two minutes on each boot. Allow up to five minutes before troubleshooting. Repeat this command until you see the `Roost EFI` line.
 
 ```sh
 roost vm log web | grep 'Roost EFI'
@@ -139,7 +147,7 @@ roost vm log web --previous | grep 'Roost EFI'
 roost vm log web | grep 'Roost EFI'
 ```
 
-The `first` ID should be unchanged and `now` should be different. Both tested backends kept the same root filesystem UUID and disk serial across the two boots.
+The `first` ID should be unchanged and `now` should be different. In the earlier runs, both backends kept the same root filesystem UUID and disk serial across the two boots.
 
 ## Can I SSH in?
 

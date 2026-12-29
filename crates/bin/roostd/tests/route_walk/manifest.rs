@@ -814,13 +814,9 @@ async fn the_converger_writes_and_removes_objects_of_every_collection() {
                 Some(object.outcome.clone())
             };
             let (written, removed) = (outcome(&written), outcome(&removed));
-            // These are let in, but the fleet here is a fake, and images have no worker. A stock Mac
-            // refuses them before it looks for one.
-            let has_no_images = cfg!(target_os = "macos")
-                && !cfg!(all(feature = "wasmi-image-worker", target_arch = "aarch64"));
+            // These are let in, but the fleet here is a fake, and images have no worker.
             let missing = match entry.as_str() {
                 "relays.porch" | "nodes.attic" => Some(ProblemCode::NotImplemented),
-                "images.debian" if has_no_images => Some(ProblemCode::NotImplemented),
                 "images.debian" => Some(ProblemCode::Unavailable),
                 _ => None,
             };

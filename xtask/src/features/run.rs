@@ -47,6 +47,10 @@ enum Suite<'a> {
     Nix(&'a str),
 }
 
+fn supplied(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|value| !value.is_empty())
+}
+
 impl<'a> Suite<'a> {
     fn of(case: &'a Case) -> Self {
         let binary = || match &case.binary {
@@ -65,13 +69,15 @@ impl<'a> Suite<'a> {
         }
     }
 
-    fn prebuilt(self) -> bool {
-        let set = |key| std::env::var_os(key).is_some_and(|value| !value.is_empty());
+    fn prebuilt(self, targets: &[Target]) -> bool {
         match self {
-            Self::E2e("macos" | "physical", _) => true,
-            Self::E2e(..) => set("ROOST_FIXTURES") && set("ROOST_BIN_DIR"),
-            Self::Conformance(backend, _) => {
-                backend != "fake" && set("ROOST_BUNDLE") && set("ROOST_BIN_DIR")
+            Self::E2e(..) => self.needs_build().is_none(),
+            Self::Conformance(_, id) => {
+                supplied("ROOST_BUNDLE")
+                    && supplied("ROOST_BIN_DIR")
+                    && targets
+                        .iter()
+                        .any(|t| t.id == id && t.execution != Execution::Simulation)
             }
             _ => false,
         }
@@ -79,7 +85,10 @@ impl<'a> Suite<'a> {
 
     fn needs_build(self) -> Option<&'a str> {
         match self {
-            Self::E2e(file, _) if file != "physical" && !self.prebuilt() => Some(file),
+            Self::E2e("macos" | "physical", _) => None,
+            Self::E2e(file, _) if !supplied("ROOST_FIXTURES") || !supplied("ROOST_BIN_DIR") => {
+                Some(file)
+            }
             _ => None,
         }
     }
@@ -463,9 +472,11 @@ fn outcome(
         case: case.clone(),
         mode: mode(case, targets)?.into(),
         revision: revision.into(),
-        prebuilt: case.kind == "proxy"
-            || case.condition == "wasmi-image-worker"
-            || Suite::of(case).prebuilt(),
+        prebuilt: if case.needs_env.is_empty() {
+            case.kind == "proxy" || Suite::of(case).prebuilt(targets)
+        } else {
+            case.needs_env.iter().all(|key| supplied(key))
+        },
         host_os: OS.into(),
         host_arch: ARCH.into(),
         started_at,
@@ -561,13 +572,19 @@ pub(super) fn execute(
     let mut failed = false;
     for test in &selection.tests {
         let case = test.case;
-        let env = case.needs_env.as_ref();
-        let env = env.filter(|key| std::env::var_os(key).is_none());
-        let env = env.map(|key| format!("only a build with {key} has the test"));
+        let missing: Vec<_> = case
+            .needs_env
+            .iter()
+            .map(String::as_str)
+            .filter(|key| !supplied(key))
+            .collect();
+        let env =
+            (!missing.is_empty()).then(|| format!("set {} to run this test", missing.join(", ")));
         if let Some(why) = obstacle(case, targets, OS, ARCH)?.or(env) {
             let start = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
             let mut row = outcome(case, targets, None, &revision, start)?;
             row.status = "skipped".into();
+            row.prebuilt = false;
             row.reason = Some(format!("{} cannot run on {OS}/{ARCH}: {why}", case.target));
             results.push(row);
             failed = true;
@@ -669,13 +686,13 @@ mod tests {
         let mut case = snapshot("vz-arm64");
         assert_eq!(command(&case), "just e2e macos -- --exact disk::rollback");
         let before = case.clone();
-        case.variant = "wasmi-image-worker".into();
+        case.variant = "late".into();
         let suite = Suite::of(&case);
         assert_ne!(Suite::of(&before), suite);
         let names = ["disk::rollback", "disk::create", "disk::rollback"].into();
         assert_eq!(
             suite.args(names, true).join(" "),
-            "just e2e macos --features wasmi-image-worker --message-format libtest-json-plus -- --exact disk::create disk::rollback"
+            "just e2e macos --features late --message-format libtest-json-plus -- --exact disk::create disk::rollback"
         );
         assert_eq!(
             Suite::Conformance("fake", "fake-x86_64").args(["a", "b"].into(), true),
@@ -930,7 +947,10 @@ mod tests {
         };
         let env = Case {
             needs_host_arch: None,
-            needs_env: Some("ROOST_NOBODY_SETS_THIS".into()),
+            needs_env: vec![
+                "ROOST_FIXTURE_UNSET".into(),
+                "ROOST_NOBODY_SETS_THIS".into(),
+            ],
             ..host.clone()
         };
         let selection = Selection {
@@ -942,6 +962,7 @@ mod tests {
         let rows = load(&report)?;
         for (row, needed) in rows.iter().zip([other, "ROOST_NOBODY_SETS_THIS"]) {
             assert_eq!(row.status, "skipped");
+            assert!(!row.prebuilt);
             let reason = row.reason.as_deref().unwrap_or_default();
             assert!(reason.contains(needed), "{reason}");
         }
@@ -986,6 +1007,11 @@ mod tests {
         case.kind = "proxy".into();
         case.suite = "roost-vmm-proxy".into();
         assert!(outcome(&case, None).prebuilt);
+        case.kind = "package".into();
+        case.needs_env = vec!["PATH".into()];
+        assert!(outcome(&case, None).prebuilt);
+        case.needs_env.push("ROOST_NOBODY_SETS_THIS".into());
+        assert!(!outcome(&case, None).prebuilt);
     }
 
     #[test]

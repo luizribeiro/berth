@@ -12,6 +12,7 @@ use roost_image_codec::abi_v1::{
     WRONG_EXPECTED_SIZE, valid_virtual_size,
 };
 use roost_image_codec::{MAX_HEADER, worker_v1::ImportBudget};
+use roost_types::ImageFormat;
 use sha2::{Digest, Sha256};
 use wasmi::{
     Caller, CompilationMode, Config, Engine, Error, Extern, Linker, Memory, Module, Store,
@@ -24,15 +25,8 @@ const INSPECT_SPAN: u64 = MAX_HEADER as u64;
 const MAX_MODULE_BYTES: usize = 4 << 20;
 
 #[derive(Clone, Copy)]
-#[repr(i32)]
-pub enum Format {
-    Raw = RAW,
-    Qcow2 = QCOW2,
-}
-
-#[derive(Clone, Copy)]
 pub enum Job {
-    Inspect { format: Format },
+    Inspect { format: ImageFormat },
     Expand { digest: [u8; 32], size: u64 },
 }
 
@@ -214,9 +208,13 @@ impl<'a> Prepared<'a> {
         });
         match self.job {
             Job::Inspect { format } => {
+                let tag = match format {
+                    ImageFormat::Raw => RAW,
+                    ImageFormat::Qcow2 => QCOW2,
+                };
                 let size = self
                     .inspect
-                    .call(&mut self.store, (format as i32, input_len))
+                    .call(&mut self.store, (tag, input_len))
                     .map_err(execution_error)?;
                 if size <= 0 {
                     return Err(status_error(size));
@@ -225,7 +223,7 @@ impl<'a> Prepared<'a> {
                 if !valid_virtual_size(size) {
                     return Err(RunError::Failure(anyhow!("invalid inspected virtual size")));
                 }
-                if matches!(format, Format::Raw) && size != len {
+                if matches!(format, ImageFormat::Raw) && size != len {
                     return Err(RunError::Failure(anyhow!(
                         "raw report does not match the input length"
                     )));
@@ -400,7 +398,7 @@ mod tests {
         write_bytes: 8,
     };
     const INSPECT: Job = Job::Inspect {
-        format: Format::Raw,
+        format: ImageFormat::Raw,
     };
     const COPY: &str = "
         i64.const 0 i32.const 0 i32.const 3 call $read
@@ -436,7 +434,7 @@ mod tests {
         )
     }
 
-    fn input(bytes: &[u8]) -> tempfile::NamedTempFile {
+    pub(super) fn input(bytes: &[u8]) -> tempfile::NamedTempFile {
         let mut file = tempfile::NamedTempFile::new().unwrap();
         file.write_all(bytes).unwrap();
         file
@@ -616,5 +614,5 @@ mod tests {
     }
 }
 
-#[cfg(all(test, roost_image_worker_guest))]
+#[cfg(test)]
 mod guest_tests;

@@ -9,10 +9,6 @@ mod cloud_init;
 mod connect;
 mod disk;
 mod fleet;
-#[cfg(feature = "wasmi-image-worker")]
-mod image_worker;
-#[cfg(not(feature = "wasmi-image-worker"))]
-#[path = "image_worker_stock.rs"]
 mod image_worker;
 mod install;
 mod lab;

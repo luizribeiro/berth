@@ -14,9 +14,9 @@ pub(super) fn configure_launch(_command: &mut Command) -> io::Result<()> {
 }
 
 pub(super) fn validate(limits: WorkerLimits) -> Result<(), SetupError> {
-    match limits.memory {
-        MemoryLimit::DataBytes(_) => Ok(()),
-        MemoryLimit::AddressSpaceHeadroom(_) => Err(SetupError::Unsupported),
+    match (limits.memory, limits.interpreter) {
+        (MemoryLimit::DataBytes(_), None) => Ok(()),
+        _ => Err(SetupError::Unsupported),
     }
 }
 

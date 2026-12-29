@@ -3,44 +3,37 @@ use std::{
     process::ExitCode,
 };
 
-use clap::{Parser, ValueEnum};
+use clap::Parser;
 use roost_image_codec::worker_v1::{self, FAILED, REFUSED, RESOURCE, Report};
 use roost_sandbox::{
-    InterpretedLimits, ManagedInterpreted, MemoryLimit, SetupError, enter_interpreted,
+    InterpreterLimits, ManagedWorker, MemoryLimit, SetupError, WorkerLimits, enter_interpreted,
 };
-use roost_types::Sha256;
+use roost_types::{ImageFormat, Sha256};
 
-use broker::{Format, Job, Prepared, Refusal, RunError, Success};
+use broker::{Job, Prepared, Refusal, RunError, Success};
 
 mod broker;
-
-#[derive(Clone, Copy, ValueEnum)]
-enum FormatArg {
-    Raw,
-    Qcow2,
-}
 
 #[derive(Parser)]
 struct Args {
     #[arg(long)]
-    format: FormatArg,
+    format: ImageFormat,
     #[arg(long, requires = "raw_size")]
     expand: Option<Sha256>,
     #[arg(long, requires = "expand")]
     raw_size: Option<u64>,
     #[arg(long, hide = true)]
-    sandbox_interpreted: ManagedInterpreted,
+    sandbox_worker: ManagedWorker,
 }
 
-fn guest() -> Result<&'static [u8], SetupError> {
-    #[cfg(roost_image_worker_guest)]
-    {
-        Ok(include_bytes!(env!("ROOST_IMAGE_WORKER_GUEST")))
+static GUEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/guest.wasm"));
+
+/// The build script embeds an empty guest unless the build supplies one.
+fn guest(bytes: &[u8]) -> Result<&[u8], SetupError> {
+    if bytes.is_empty() {
+        return Err(SetupError::Unsupported);
     }
-    #[cfg(not(roost_image_worker_guest))]
-    {
-        Err(SetupError::Unsupported)
-    }
+    Ok(bytes)
 }
 
 fn main() -> ExitCode {
@@ -56,37 +49,32 @@ fn main() -> ExitCode {
 #[allow(unsafe_code)]
 fn work(args: Args) -> anyhow::Result<ExitCode> {
     let job = match (args.format, args.expand, args.raw_size) {
-        (FormatArg::Qcow2, Some(digest), Some(size)) => Job::Expand {
+        (ImageFormat::Qcow2, Some(digest), Some(size)) => Job::Expand {
             digest: *digest.as_bytes(),
             size,
         },
-        (format, None, None) => Job::Inspect {
-            format: match format {
-                FormatArg::Raw => Format::Raw,
-                FormatArg::Qcow2 => Format::Qcow2,
-            },
-        },
+        (format, None, None) => Job::Inspect { format },
         _ => anyhow::bail!("expansion requires qcow2 and an expected raw size"),
     };
     let policy = worker_v1::policy(args.expand.is_some());
-    let limits = InterpretedLimits {
-        cpu_seconds: policy.cpu_seconds,
-        native_memory: MemoryLimit::for_interpreted_host(
-            policy.linux_data_bytes,
-            policy.native_address_space_headroom,
-        ),
+    let interpreter = InterpreterLimits {
         linear_memory_pages: policy.linear_memory_pages,
         fuel: policy.fuel,
+    };
+    let limits = WorkerLimits {
+        cpu_seconds: policy.cpu_seconds.get(),
+        memory: MemoryLimit::AddressSpaceHeadroom(policy.native_address_space_headroom.get()),
+        interpreter: Some(interpreter),
     };
     let budget = worker_v1::import_budget(args.raw_size).ok_or(SetupError::InvalidLimits)?;
     // SAFETY: The bootstrap runs before opening any other descriptors or starting threads.
     let (input, prepared) = unsafe {
-        enter_interpreted(args.sandbox_interpreted, limits, || {
+        enter_interpreted(args.sandbox_worker, limits, || {
             Prepared::new(
-                guest()?,
+                guest(GUEST)?,
                 job,
-                limits.linear_memory_pages,
-                limits.fuel,
+                interpreter.linear_memory_pages,
+                interpreter.fuel,
                 budget,
             )
             .map_err(|error| SetupError::System(io::Error::other(error)))
@@ -121,4 +109,15 @@ fn work(args: Args) -> anyhow::Result<ExitCode> {
     };
     output.flush()?;
     Ok(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_guest_is_unsupported() {
+        assert!(matches!(guest(&[]), Err(SetupError::Unsupported)));
+        assert!(matches!(guest(b"guest"), Ok(b"guest")));
+    }
 }

@@ -12,7 +12,7 @@ const options = [
     {
         title: 'macOS',
         description:
-            'Boot an existing ARM64 disk or a temporary Linux shell. To download Debian, choose the optional image worker below.',
+            'Boot a Debian cloud image, an existing ARM64 disk or a temporary Linux shell. Downloading Debian has extra requirements, listed below.',
         command: 'nix shell .#roost .#roost-node',
         next: 'Set up your Mac',
         href: '/docs/macos/',
@@ -80,9 +80,10 @@ const preview = [
     </section>
     <h2>Downloading Debian on a Mac?</h2>
     <p>
-        The standard Mac package needs a bootable volume or kernel. On Darwin 27, the
-        <a href="/docs/mac-debian/">optional image worker</a> can pull Debian over HTTPS or
-        import a local image. Follow that guide from a fresh terminal.
+        Pulling or importing a Debian image needs Apple silicon, Darwin 27, and an image
+        worker that passes the node’s startup check. Follow the{' '}
+        <a href="/docs/mac-debian/">Debian on a Mac guide</a> from a fresh terminal. Without those,
+        you can still boot existing ARM64 disks and kernels and create blank volumes.
     </p>
     <h2>Before you start</h2>
     <p>

@@ -429,10 +429,11 @@ the receiving VM boots. Do not run both copies at once.
 
 On Apple Silicon running macOS 27.0.1, revision `97b4e199a` passed both
 [Mac image tests](../../crates/tests/e2e/tests/macos/image_worker.rs)
-with the opt-in `roost-node-wasmi-images` package. The owner pulled the
+with the experimental package then called `roost-node-wasmi-images`.
+The [current package](image-worker.md) includes the worker. The owner pulled the
 pinned Debian 13 ARM64 QCOW2 over HTTPS for VZ and imported a local copy for
 QEMU/HVF. The latter used a signed QEMU and matching ARM64 EFI firmware.
-The stock node refused the pull before contacting the origin, rejected the
+The stock node at that revision refused the pull before contacting the origin, rejected the
 local import and allowed a blank volume.
 
 Each `arm64-linux-v1` guest booted a 3 GiB raw disk matching the expected
@@ -464,7 +465,7 @@ See the [worker limits](image-worker.md) for format and budget restrictions.
 * Keep exact VZ moves and restore-over blocked. The key helper must be
   available beside the running daemon and the disk helper beside the
   pinned proxy. Backup restore-as creates a new identity.
-* The optional worker confines the decoder using Wasmi and limits the
+* The image worker confines the decoder using Wasmi and limits the
   native host process. Keep image intake gated on the worker probe. Public-only
   delegated pulls still require Darwin route discovery. Track
   [host isolation](../untrusted-guests.md) separately from boot tests.

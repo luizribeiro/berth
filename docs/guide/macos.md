@@ -5,13 +5,13 @@ description: Choose a bootable volume, a temporary console shell or a persistent
 
 Choose what to boot on your Apple silicon Mac.
 
-- **Debian from a download.** [Pull or import an ARM64 image](/docs/mac-debian/) with the optional image worker on Darwin 27. You'll keep a full Linux disk across restarts.
+- **Debian from a download.** [Pull or import an ARM64 image](/docs/mac-debian/). This requires Darwin 27. You'll keep a full Linux disk across restarts.
 - **An existing EFI volume.** [Start VZ with the packaged defaults](#use-an-existing-efi-volume) and boot the installed guest.
 - **A temporary shell.** [Boot a Linux kernel and initramfs](#prepare-the-guest) to work at the serial console.
 
 To manage a remote server from your Mac, [install just the CLI](/docs/installation/#manage-an-existing-fleet).
 
-The steps below use the standard Mac package. It can boot disks but can't inspect files for image pull, import or conversion. Use a private login and trusted guests.
+The steps below boot disks and kernels you already have. Image pull, import and conversion have [stricter requirements](/docs/mac-debian/#check-your-mac). A node that doesn't meet them refuses those operations, but the steps here still work. Use a private login and trusted guests.
 
 ## Check your Mac
 

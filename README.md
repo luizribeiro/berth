@@ -736,9 +736,8 @@ guest outputs without the `roost-` prefix are temporary aliases.
 Faster builds for tests are under `.#testPackages`. They still contain the
 addresses of public relays that Roost never uses.
 
-For the [experimental image workflow](docs/experiments/image-worker.md), pair
-`roost` with `roost-node-wasmi-images` from the same checkout. Linux normally
-uses the native worker. Stock Mac packages decline image intake.
+A Mac node can pull, import and convert images only if it meets the
+[image requirements](docs/guide/mac-debian.md).
 
 `roost-bundle` is the Linux runtime bundle.
 

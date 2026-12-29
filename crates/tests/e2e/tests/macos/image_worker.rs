@@ -1,5 +1,7 @@
+use std::{io, net::TcpListener, os::unix::fs::DirBuilderExt};
+
 use super::client::{run_with_timeout, wait_until};
-use super::markers::{Guest, log, marker};
+use super::markers::{Guest, log, marker, refused};
 use super::*;
 use roost_api::{Image, ImageState, Vm};
 use roost_types::{Arch, ImageFormat, Sha256};
@@ -207,13 +209,57 @@ fn debian(backend: &str, pull: bool) {
 }
 
 #[test]
-#[ignore = "e2e; shows image.pull image.put image.show storage.import-qcow2 disk.materialize boot.cloud-init boot.uefi abi.disk-serial on vz-arm64 when wasmi-image-worker"]
+#[ignore = "e2e, starts roostd without its image worker; shows volume.set volume.show volume.delete on any; refuses image.import image.pull on any"]
+fn a_missing_worker_refuses_cli_images_and_allows_a_blank_volume() {
+    let lab = Lab::new("missing-worker");
+    let alone = lab.home.join("alone");
+    fs::DirBuilder::new().mode(0o700).create(&alone).unwrap();
+    let roostd = alone.join("roostd");
+    fs::copy(bin("roostd").canonicalize().unwrap(), &roostd).unwrap();
+    ok(run(
+        lab.command(&roostd).args(["user", "up", "--backend", "vz"]),
+        None,
+    ));
+    let daemon = lab.loaded(&lab.state.join("node.plist")).unwrap();
+    let local = lab.home.join("blank.raw");
+    let raw = [0; 512];
+    fs::write(&local, raw).unwrap();
+    let sha = Sha256::of(&raw).to_string();
+    refused(
+        &lab,
+        &["image", "import", "refused", local.to_str().unwrap()],
+        "image isolation is unavailable",
+    );
+    let origin = TcpListener::bind("127.0.0.1:0").unwrap();
+    origin.set_nonblocking(true).unwrap();
+    let url = format!("https://{}/image.raw", origin.local_addr().unwrap());
+    refused(
+        &lab,
+        &["image", "pull", "refused", &url, "--sha256", &sha],
+        "image isolation is unavailable",
+    );
+    assert_eq!(
+        origin.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+
+    lab.cli(&["volume", "set", "blank", "--size", "1G"]);
+    let blank: roost_api::Volume =
+        serde_json::from_value(lab.cli(&["volume", "show", "blank"])).unwrap();
+    assert_eq!(blank.spec.size.0, 1);
+    lab.cli(&["volume", "delete", "blank"]);
+    lab.down();
+    lab.wait_unloaded(&daemon);
+}
+
+#[test]
+#[ignore = "e2e; shows image.pull image.put image.show storage.import-qcow2 disk.materialize boot.cloud-init boot.uefi abi.disk-serial on vz-arm64"]
 fn vz_pulls_and_boots_pinned_debian() {
     debian("vz", true);
 }
 
 #[test]
-#[ignore = "e2e; shows image.import image.show storage.import-qcow2 disk.materialize boot.cloud-init boot.uefi abi.disk-serial on hvf-arm64 when wasmi-image-worker"]
+#[ignore = "e2e; shows image.import image.show storage.import-qcow2 disk.materialize boot.cloud-init boot.uefi abi.disk-serial on hvf-arm64"]
 fn hvf_imports_and_boots_pinned_debian() {
     debian("qemu", false);
 }

@@ -672,6 +672,13 @@ async fn a_version_is_compared_or_refused() {
                     .contains("cannot depend on a version")
                     && !spec.takes_version()
             }
+            // A Mac without a working image helper refuses intake before checking the version.
+            #[cfg(target_os = "macos")]
+            StatusCode::SERVICE_UNAVAILABLE => {
+                [ops::IMAGE_PUT.spec.id, ops::IMAGE_IMPORT.spec.id].contains(&spec.id)
+                    && code(&answer.body) == Some(ProblemCode::Unavailable)
+                    && answer.body["detail"] == "image isolation is unavailable on this node"
+            }
             _ => is_unwritten(&answer),
         };
         assert!(expected, "{}: {} {}", spec.id, answer.status, answer.body);

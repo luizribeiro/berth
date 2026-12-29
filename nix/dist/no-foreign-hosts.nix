@@ -14,6 +14,7 @@ let
     if pkgs.stdenv.hostPlatform.isDarwin then
       [
         "roost-vmm-proxy"
+        "roost-image-worker"
         "roost-vz"
       ]
     else

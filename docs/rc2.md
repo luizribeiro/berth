@@ -169,12 +169,11 @@ evidence. Do not use a successful stopped move as proof of live migration.
 
 ### First VM on Apple Silicon
 
-The [Debian walkthrough](guide/mac-debian.md) covers the opt-in image worker.
+The [Debian walkthrough](guide/mac-debian.md) uses the standard node package.
 On Darwin 27, VZ booted an owner-pulled Debian 13 ARM64 image over EFI.
 QEMU/HVF booted a local import of the same image. Both retained a file after
 a cold restart. The [hardware log](experiments/macos-rc2.md#debian-cloud-image-on-efi)
-records the extra setup used for offline SSH. The standard Mac package
-still requires a populated EFI volume or direct kernel boot.
+records the extra setup used for offline SSH.
 
 RC2 packages the client, daemon, worker, proxy and signed VZ helper.
 [nix-darwin](nix-darwin.md) can generate a runtime bundle from configured
@@ -198,8 +197,8 @@ forward should be necessary. Each gate needs its own evidence.
 1. **Runtime discovery in RC2.** Run `roostd user up`. The client must find that
    node and the daemon must find its signed runtime. Check ownership
    and isolation. Preserve explicit path, instance and bundle overrides.
-2. **Image intake in the standard package.** The optional worker has passed
-   the owner pull. Repeat with the standard package when available. Run
+2. **Image intake in the standard package.** Verify the owner pull on each
+   release build. Run
    `roost image pull debian-13 "$ARM64_URL" --arch aarch64 --sha256 "$SHA256"`.
    Check the trusted digest, architecture, capacity, disk format and EFI
    boot path. Isolate image handling. Reject unsafe backing references

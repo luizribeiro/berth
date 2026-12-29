@@ -13,9 +13,7 @@ use std::{
     ptr,
 };
 
-use crate::{MemoryLimit, SetupError, WorkerInput, input_length};
-
-use super::InterpretedLimits;
+use crate::{MemoryLimit, SetupError, WorkerInput, WorkerLimits, input_length};
 
 const STDIO: [c_int; 3] = [libc::STDIN_FILENO, libc::STDOUT_FILENO, libc::STDERR_FILENO];
 
@@ -23,7 +21,7 @@ pub(super) fn configure_launch(_command: &mut Command) -> io::Result<()> {
     require_unprivileged()
 }
 
-pub(super) fn validate(limits: InterpretedLimits) -> Result<(), SetupError> {
+pub(super) fn validate(limits: WorkerLimits) -> Result<(), SetupError> {
     headroom(limits)?;
     require_unprivileged()?;
     Ok(())
@@ -37,7 +35,10 @@ pub(super) fn validate(limits: InterpretedLimits) -> Result<(), SetupError> {
 /// owners above stderr. The launcher supplies stable input and stdin has no
 /// existing owner. Any error is terminal.
 #[allow(unsafe_code)]
-pub(super) unsafe fn enter(limits: InterpretedLimits) -> Result<WorkerInput, SetupError> {
+pub(super) unsafe fn enter(
+    limits: WorkerLimits,
+    _managed: bool,
+) -> Result<WorkerInput, SetupError> {
     let headroom = headroom(limits)?;
     require_unprivileged()?;
     single_thread(task_info()?)?;
@@ -51,7 +52,7 @@ pub(super) unsafe fn enter(limits: InterpretedLimits) -> Result<WorkerInput, Set
     reset_limit_signals()?;
     for (resource, limit) in [
         (libc::RLIMIT_CORE, 0),
-        (libc::RLIMIT_CPU, limits.cpu_seconds.get()),
+        (libc::RLIMIT_CPU, limits.cpu_seconds),
         (libc::RLIMIT_FSIZE, 0),
         (libc::RLIMIT_NPROC, 0),
         (libc::RLIMIT_NOFILE, 0),
@@ -82,8 +83,10 @@ fn address_ceiling(baseline: u64, headroom: u64) -> Result<libc::rlim_t, SetupEr
 }
 
 #[allow(unsafe_code)]
-fn headroom(limits: InterpretedLimits) -> Result<u64, SetupError> {
-    let MemoryLimit::AddressSpaceHeadroom(headroom) = limits.native_memory else {
+fn headroom(limits: WorkerLimits) -> Result<u64, SetupError> {
+    let (MemoryLimit::AddressSpaceHeadroom(headroom), Some(_)) =
+        (limits.memory, limits.interpreter)
+    else {
         return Err(SetupError::Unsupported);
     };
     check_interpreted_kernel()?;
@@ -93,7 +96,7 @@ fn headroom(limits: InterpretedLimits) -> Result<u64, SetupError> {
         .ok()
         .filter(|size| *size > 0)
         .ok_or_else(|| io::Error::other("could not read the Darwin page size"))?;
-    validate_limits(limits.cpu_seconds.get(), headroom, page_size)?;
+    validate_limits(limits.cpu_seconds, headroom, page_size)?;
     Ok(headroom)
 }
 

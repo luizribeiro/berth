@@ -16,9 +16,7 @@ use tokio::{
     time::{Instant, sleep, sleep_until, timeout_at},
 };
 
-#[cfg(feature = "wasmi-image-worker")]
-use crate::InterpretedRequirements;
-use crate::{PREFIX_LEN, Requirements, SetupError, WorkerCommand, WorkerProfile, input_length};
+use crate::{PREFIX_LEN, Requirements, SetupError, WorkerCommand, input_length};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
@@ -48,13 +46,6 @@ pub enum RunError {
 #[derive(Clone)]
 pub struct Sandbox(Arc<Semaphore>);
 
-#[derive(Clone, Copy)]
-struct Launch {
-    worker: WorkerProfile,
-    wall_time: Duration,
-    max_stdout: u64,
-}
-
 impl Sandbox {
     pub fn new(concurrency: NonZeroUsize) -> Self {
         Self(Arc::new(Semaphore::new(concurrency.get())))
@@ -67,45 +58,6 @@ impl Sandbox {
         command: &WorkerCommand,
         input: File,
         requirements: Requirements,
-    ) -> Result<WorkerRun, RunError> {
-        self.start_command(
-            command,
-            input,
-            Launch {
-                worker: WorkerProfile::Native(requirements.worker),
-                wall_time: requirements.wall_time,
-                max_stdout: requirements.max_stdout,
-            },
-        )
-        .await
-    }
-
-    /// Starts a cooperating interpreter worker and waits for its runtime setup acknowledgement.
-    /// The guest budget is separate from the native process controls of the host.
-    #[cfg(feature = "wasmi-image-worker")]
-    pub async fn start_interpreted(
-        &self,
-        command: &WorkerCommand,
-        input: File,
-        requirements: InterpretedRequirements,
-    ) -> Result<WorkerRun, RunError> {
-        self.start_command(
-            command,
-            input,
-            Launch {
-                worker: WorkerProfile::Interpreted(requirements.worker),
-                wall_time: requirements.wall_time,
-                max_stdout: requirements.max_stdout,
-            },
-        )
-        .await
-    }
-
-    async fn start_command(
-        &self,
-        command: &WorkerCommand,
-        input: File,
-        requirements: Launch,
     ) -> Result<WorkerRun, RunError> {
         let command = command.clone();
         self.start_with(requirements, move |deadline, output| {
@@ -122,7 +74,7 @@ impl Sandbox {
 
     async fn start_with(
         &self,
-        requirements: Launch,
+        requirements: Requirements,
         launch: impl FnOnce(Instant, &oneshot::Sender<Pipe>) -> Result<Child, RunError> + Send + 'static,
     ) -> Result<WorkerRun, RunError> {
         let deadline = Instant::now()
@@ -167,7 +119,7 @@ impl Sandbox {
             }
             Err(_) => return Err(RunError::Timeout),
         };
-        run.ready(requirements.worker.magic()).await?;
+        run.ready().await?;
         Ok(run)
     }
 }
@@ -217,7 +169,7 @@ pub struct WorkerRun {
 }
 
 impl WorkerRun {
-    async fn ready(&mut self, magic: [u8; 4]) -> Result<(), RunError> {
+    async fn ready(&mut self) -> Result<(), RunError> {
         let mut prefix = [0; PREFIX_LEN];
         let mut filled = 0;
         while filled < PREFIX_LEN {
@@ -227,7 +179,7 @@ impl WorkerRun {
             }
             filled += read;
         }
-        SetupError::check_prefix(magic, prefix).map_err(Into::into)
+        SetupError::check_prefix(prefix).map_err(Into::into)
     }
 
     async fn read_pipe(&mut self, buffer: &mut [u8]) -> Result<usize, RunError> {
@@ -429,11 +381,12 @@ mod tests {
             .map_err(RunError::Spawn)
     }
 
-    const REQUIREMENTS: Launch = Launch {
-        worker: WorkerProfile::Native(WorkerLimits {
+    const REQUIREMENTS: Requirements = Requirements {
+        worker: WorkerLimits {
             cpu_seconds: 1,
             memory: MemoryLimit::DataBytes(64 << 20),
-        }),
+            interpreter: None,
+        },
         wall_time: Duration::from_secs(2),
         max_stdout: 1,
     };

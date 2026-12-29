@@ -25,7 +25,9 @@ env:
   PACKAGES_ARM: >-
     .#legacyPackages.aarch64-linux.testPackages.roost .#legacyPackages.aarch64-linux.testPackages.roost-node .#packages.aarch64-linux.roost-bundle
     .#checks.aarch64-linux.node-closure .#checks.aarch64-linux.qemu-parts
-  PACKAGES_MACOS: .#packages.aarch64-darwin.roost
+  # The scan builds both release packages. The signed VZ probe needs a physical Mac.
+  PACKAGES_MACOS: >-
+    .#checks.aarch64-darwin.image-worker .#legacyPackages.aarch64-darwin.distChecks.no-foreign-hosts
 
 defaults:
   run:
@@ -212,7 +214,9 @@ jobs:
       # One run for each, because nextest only fails if none of its tests exists.
       - run: >-
           .github/each 'cargo nextest run --package'
-          'roost-sandbox -E test(=unimplemented_host_refuses)'
+          'roost-sandbox'
+          'roostd --test image_refusal'
+          'roost-image-worker --test worker'
           'roost-storage -E test(=tests::images::unavailable_inspection_blocks_images_before_a_transfer_or_write)'
 
   # The packages for other systems. There is only room to cache QEMU, so they take long.
@@ -224,10 +228,12 @@ jobs:
         include:
           - os: ubuntu-26.04-arm
             packages: $PACKAGES_ARM
+            timeout: 60
           - os: macos-26
             packages: $PACKAGES_MACOS
+            timeout: 180
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.timeout }}
     steps:
       - *checkout
       - uses: ./.github/actions/setup

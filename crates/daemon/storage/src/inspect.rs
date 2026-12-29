@@ -13,26 +13,21 @@ use async_trait::async_trait;
 use roost_api::{Problem, ProblemCode};
 use roost_image_codec::{
     MAX_HEADER, inspect_prefix,
-    worker_v1::{LINUX_DATA_BYTES, REFUSED, RESOURCE, Report},
+    worker_v1::{self, Policy, REFUSED, RESOURCE, Report},
 };
 use roost_sandbox::{
-    ManagedWorker, MemoryLimit, RunError, Sandbox, WorkerLimits, WorkerMode, WorkerRun,
-    enter_worker,
+    InterpreterLimits, ManagedWorker, MemoryLimit, Requirements, RunError, Sandbox, WorkerCommand,
+    WorkerLimits, WorkerMode, WorkerRun, enter_worker,
 };
-#[cfg(not(feature = "wasmi-image-worker"))]
-use roost_sandbox::{Requirements, WorkerCommand};
 use roost_types::{ImageFormat, Sha256};
 use tokio::time::timeout;
 
 use crate::{internal, qcow2, service::COPIES, staging::Staged};
 
-#[cfg(feature = "wasmi-image-worker")]
-mod interpreted;
-
-#[cfg(not(feature = "wasmi-image-worker"))]
-const PATIENCE: Duration = Duration::from_secs(30);
-const EXPANSION: Duration = Duration::from_secs(1800);
-const PROBE_TIME: Duration = Duration::from_secs(10);
+/// A Mac cannot confine the native decoder.
+const INTERPRETED: bool = cfg!(target_os = "macos");
+/// On a Mac `roostd user up` stops a node that has not answered within five seconds.
+const PROBE_TIME: Duration = Duration::from_secs(if INTERPRETED { 3 } else { 10 });
 const MAX_REPORT: u64 = 4 << 10;
 // An inspection needs a slot even when every conversion is using one.
 const WORKERS: NonZeroUsize = NonZeroUsize::new(COPIES + 1).expect("at least one worker");
@@ -40,22 +35,32 @@ const WORKERS: NonZeroUsize = NonZeroUsize::new(COPIES + 1).expect("at least one
 /// The image is the standard input.
 #[derive(Debug, clap::Args)]
 pub struct InspectArgs {
-    #[arg(long, value_parser = parse_format)]
-    pub format: ImageFormat,
     #[arg(long)]
+    pub format: ImageFormat,
+    #[arg(long, requires = "raw_size")]
     pub expand: Option<Sha256>,
+    #[arg(long, requires = "expand")]
+    raw_size: Option<u64>,
     #[arg(long = "sandbox-worker", hide = true)]
     sandbox_worker: Option<ManagedWorker>,
 }
 
-fn parse_format(text: &str) -> Result<ImageFormat, String> {
-    text.parse().map_err(|_| "must be qcow2 or raw".to_owned())
-}
-
-const fn worker_limits(expand: bool) -> WorkerLimits {
+fn worker_limits(policy: &Policy, interpreted: bool) -> WorkerLimits {
+    let (memory, interpreter) = if interpreted {
+        (
+            MemoryLimit::AddressSpaceHeadroom(policy.native_address_space_headroom.get()),
+            Some(InterpreterLimits {
+                linear_memory_pages: policy.linear_memory_pages,
+                fuel: policy.fuel,
+            }),
+        )
+    } else {
+        (MemoryLimit::DataBytes(policy.linux_data_bytes.get()), None)
+    };
     WorkerLimits {
-        cpu_seconds: if expand { EXPANSION.as_secs() } else { 5 },
-        memory: MemoryLimit::DataBytes(LINUX_DATA_BYTES.get()),
+        cpu_seconds: policy.cpu_seconds.get(),
+        memory,
+        interpreter,
     }
 }
 
@@ -70,12 +75,15 @@ pub unsafe fn main(args: InspectArgs) -> anyhow::Result<ExitCode> {
     let mode = args
         .sandbox_worker
         .map_or(WorkerMode::Direct, WorkerMode::Managed);
+    let expansion = args.expand.zip(args.raw_size);
+    // A Mac must refuse these limits, because this decoder is native on every host.
+    let limits = worker_limits(&worker_v1::policy(expansion.is_some()), false);
     // SAFETY: the executable dispatches here before starting the daemon or opening files.
-    let input = unsafe { enter_worker(mode, worker_limits(args.expand.is_some())) }?;
-    if let Some(digest) = args.expand {
+    let input = unsafe { enter_worker(mode, limits) }?;
+    if let Some((digest, size)) = expansion {
         anyhow::ensure!(args.format == ImageFormat::Qcow2, "expected a qcow2 image");
         let mut output = io::stdout().lock();
-        let raw = match qcow2::expand(input.file(), input.length(), digest, &mut output) {
+        let raw = match qcow2::expand(input.file(), input.length(), digest, size, &mut output) {
             Err(error)
                 if args.sandbox_worker.is_some()
                     && matches!(
@@ -135,16 +143,10 @@ impl ImageInspector {
     }
 
     async fn prepare(program: io::Result<PathBuf>) -> Result<ChildInspector, Problem> {
-        if cfg!(target_os = "macos")
-            && !cfg!(all(feature = "wasmi-image-worker", target_arch = "aarch64"))
-        {
-            return Err(Problem::not_implemented("image inspection on macOS")
-                .with_hint("use a blank raw volume"));
-        }
         let prepare = async {
             let program =
                 program.map_err(|error| internal(format!("the path of roostd: {error}")))?;
-            #[cfg(feature = "wasmi-image-worker")]
+            #[cfg(target_os = "macos")]
             let program = tokio::task::spawn_blocking(move || packaged_helper(&program))
                 .await
                 .map_err(|error| internal(format!("resolving the image worker: {error}")))?
@@ -195,7 +197,7 @@ impl Inspector for ImageInspector {
         size: u64,
         staged: &mut Staged,
     ) -> Result<Sha256, Problem> {
-        timeout(EXPANSION, async {
+        timeout(worker_v1::policy(true).wall_time, async {
             let run = self.worker()?.expand(image, digest, size).await?;
             expanded(run, size, Expansion::Stage(staged)).await
         })
@@ -216,26 +218,6 @@ struct ExpansionRequest {
 }
 
 impl ChildInspector {
-    #[cfg(feature = "wasmi-image-worker")]
-    async fn start(
-        &self,
-        image: File,
-        format: ImageFormat,
-        expand: Option<ExpansionRequest>,
-        max_stdout: u64,
-    ) -> Result<WorkerRun, Problem> {
-        interpreted::start(
-            &self.sandbox,
-            &self.program,
-            image,
-            format,
-            expand,
-            max_stdout,
-        )
-        .await
-    }
-
-    #[cfg(not(feature = "wasmi-image-worker"))]
     async fn start(
         &self,
         image: File,
@@ -244,24 +226,30 @@ impl ChildInspector {
         max_stdout: u64,
     ) -> Result<WorkerRun, Problem> {
         let expanding = expand.is_some();
-        let mut args = vec![
-            "inspect-image".to_owned(),
-            "--format".to_owned(),
-            format.as_str().to_owned(),
-        ];
-        if let Some(expand) = expand {
-            args.extend(["--expand".to_owned(), expand.digest.to_string()]);
+        let mut args = Vec::new();
+        if !INTERPRETED {
+            args.push("inspect-image".to_owned());
+        }
+        args.extend(["--format".to_owned(), format.as_str().to_owned()]);
+        if let Some(ExpansionRequest { digest, size }) = expand {
+            args.extend([
+                "--expand".to_owned(),
+                digest.to_string(),
+                "--raw-size".to_owned(),
+                size.to_string(),
+            ]);
         }
         let action = if expanding { "expanding" } else { "inspecting" };
         let command = WorkerCommand::new(&self.program, args)
             .map_err(|error| worker_problem(action, error))?;
+        let policy = worker_v1::policy(expanding);
         self.sandbox
             .start(
                 &command,
                 image,
                 Requirements {
-                    worker: worker_limits(expanding),
-                    wall_time: if expanding { EXPANSION } else { PATIENCE },
+                    worker: worker_limits(&policy, INTERPRETED),
+                    wall_time: policy.wall_time,
                     max_stdout,
                 },
             )
@@ -328,7 +316,7 @@ impl ChildInspector {
     }
 }
 
-#[cfg(any(feature = "wasmi-image-worker", test))]
+#[cfg(any(target_os = "macos", test))]
 fn packaged_helper(program: &std::path::Path) -> io::Result<PathBuf> {
     let helper = program.canonicalize()?.with_file_name("roost-image-worker");
     if helper.canonicalize()? != helper || !helper.metadata()?.is_file() {
@@ -382,16 +370,14 @@ fn expansion_failed(status: ExitStatus) -> Problem {
 }
 
 fn resource_failure(status: ExitStatus) -> Option<Problem> {
-    (cfg!(feature = "wasmi-image-worker") && status.code() == Some(i32::from(RESOURCE))).then(
-        || Problem {
-            title: "Image exceeds this node's sandbox budget".into(),
-            ..Problem::new(
-                ProblemCode::NoCapacity,
-                "the image worker exhausted its resource budget",
-            )
-            .with_hint("import a verified RAW image or convert it on another capable node")
-        },
-    )
+    (status.code() == Some(i32::from(RESOURCE))).then(|| Problem {
+        title: "Image exceeds this node's sandbox budget".into(),
+        ..Problem::new(
+            ProblemCode::NoCapacity,
+            "the image worker exhausted its resource budget",
+        )
+        .with_hint("import a verified RAW image or convert it on another capable node")
+    })
 }
 
 fn cannot_expand() -> Problem {
@@ -500,7 +486,8 @@ impl Inspector for InProcess {
             .metadata()
             .map_err(|error| internal(error.to_string()))?
             .len();
-        let raw = qcow2::expand(&image, length, digest, &mut bytes).map_err(|_| cannot_expand())?;
+        let raw =
+            qcow2::expand(&image, length, digest, size, &mut bytes).map_err(|_| cannot_expand())?;
         assert_eq!(size, bytes.len() as u64);
         staged.write_expanded_raw(&bytes).await?;
         Ok(raw)
@@ -512,17 +499,45 @@ mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
 
-    #[cfg(feature = "wasmi-image-worker")]
+    #[cfg(target_os = "macos")]
     #[tokio::test]
-    #[ignore = "requires ROOST_WASMI_PACKAGED_DAEMON with its image worker; shows image.inspect image.expand on any when wasmi-image-worker"]
+    #[ignore = "requires ROOST_PACKAGED_DAEMON with its image worker; shows image.inspect image.expand on any"]
     async fn the_packaged_interpreter_passes_the_startup_probe() {
-        let daemon = std::env::var_os("ROOST_WASMI_PACKAGED_DAEMON")
-            .expect("set ROOST_WASMI_PACKAGED_DAEMON to the opt-in roostd executable");
+        let daemon = std::env::var_os("ROOST_PACKAGED_DAEMON")
+            .expect("set ROOST_PACKAGED_DAEMON to the packaged roostd executable");
         let inspector = ImageInspector::probe(Ok(daemon.into())).await;
         assert!(inspector.available(), "{:?}", inspector.check_available());
     }
 
-    #[cfg(feature = "wasmi-image-worker")]
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_hung_interpreter_leaves_the_node_time_to_answer() {
+        use std::{os::unix::fs::PermissionsExt as _, time::Instant};
+
+        let package = tempfile::tempdir().unwrap();
+        let daemon = package.path().join("roostd");
+        fs::write(&daemon, []).unwrap();
+        let helper = package.path().join("roost-image-worker");
+        fs::write(&helper, "#!/bin/sh\nexec /bin/sleep 60\n").unwrap();
+        fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let started = Instant::now();
+        let inspector = ImageInspector::probe(Ok(daemon)).await;
+        assert!(!inspector.available());
+        let elapsed = started.elapsed();
+        assert!(elapsed < Duration::from_secs(5));
+        let release = std::process::Command::new("/usr/bin/uname")
+            .arg("-r")
+            .output()
+            .unwrap();
+        if release.stdout.starts_with(b"27.") {
+            assert!(
+                elapsed >= PROBE_TIME,
+                "the worker failed before the timeout"
+            );
+        }
+    }
+
     #[test]
     fn expansion_keeps_resource_and_codec_failures_distinct() {
         use roost_image_codec::worker_v1::FAILED;
@@ -549,10 +564,20 @@ mod tests {
 
     #[test]
     fn the_worker_is_told_the_format_by_name() {
-        assert_eq!(parse_format("qcow2"), Ok(ImageFormat::Qcow2));
-        assert_eq!(parse_format("raw"), Ok(ImageFormat::Raw));
+        use clap::Parser as _;
+
+        #[derive(clap::Parser)]
+        struct Command {
+            #[command(flatten)]
+            args: InspectArgs,
+        }
+
+        let parse = |name| Command::try_parse_from(["inspect-image", "--format", name]);
+        for format in [ImageFormat::Qcow2, ImageFormat::Raw] {
+            assert_eq!(parse(format.as_str()).unwrap().args.format, format);
+        }
         for other in ["RAW", "iso", ""] {
-            assert_eq!(parse_format(other), Err("must be qcow2 or raw".to_owned()));
+            assert!(parse(other).is_err());
         }
     }
 

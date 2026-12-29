@@ -42,6 +42,7 @@ pub fn expand(
     mut image: &File,
     length: u64,
     expected: Sha256,
+    size: u64,
     out: impl Write,
 ) -> io::Result<Sha256> {
     let mut buffer = vec![0; MAX_HEADER];
@@ -64,7 +65,7 @@ pub fn expand(
         writer: out,
         hash: sha2::Sha256::new(),
     };
-    expand_qcow2(&Image(image, length), None, &mut output).map_err(|error| match error {
+    expand_qcow2(&Image(image, length), Some(size), &mut output).map_err(|error| match error {
         CodecError::Io(error) => error,
         CodecError::Truncated => io::Error::new(io::ErrorKind::UnexpectedEof, error),
         error => io::Error::new(io::ErrorKind::InvalidData, error),
@@ -84,14 +85,21 @@ mod tests {
         file.write_all(&input).unwrap();
         file.rewind().unwrap();
 
+        let (length, expected) = (input.len() as u64, Sha256::of(&input));
         let mut bytes = Vec::new();
-        let error = expand(&file, input.len() as u64, Sha256::of(&[]), &mut bytes).unwrap_err();
+        let error = expand(&file, length, Sha256::of(&[]), 512, &mut bytes).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert_eq!(error.to_string(), "the image does not match its digest");
         assert!(bytes.is_empty());
 
         file.rewind().unwrap();
-        let digest = expand(&file, input.len() as u64, Sha256::of(&input), &mut bytes).unwrap();
+        let error = expand(&file, length, expected, 1024, &mut bytes).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(error.to_string(), "the image has the wrong virtual size");
+        assert!(bytes.is_empty());
+
+        file.rewind().unwrap();
+        let digest = expand(&file, length, expected, 512, &mut bytes).unwrap();
         assert_eq!(bytes, [0; 512]);
         assert_eq!(digest, Sha256::of(&bytes));
     }

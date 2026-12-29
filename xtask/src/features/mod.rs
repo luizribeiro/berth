@@ -71,14 +71,28 @@ struct Case {
     needs_host_arch: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     without_features: BTreeSet<String>,
-    /// The environment variable without which a build leaves out the test.
-    #[serde(default)]
-    needs_env: Option<String>,
+    #[serde(default, deserialize_with = "requirements")]
+    needs_env: Vec<String>,
     /// The file and line of the claims, for errors.
     #[serde(skip)]
     place: String,
     #[serde(skip)]
     is_macos: bool,
+}
+
+// Older reports use a single name or null.
+fn requirements<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Names {
+        Several(Vec<String>),
+        One(Option<String>),
+    }
+
+    Ok(match Names::deserialize(reader)? {
+        Names::Several(names) => names,
+        Names::One(name) => name.into_iter().collect(),
+    })
 }
 
 impl Case {
@@ -856,6 +870,19 @@ mod tests {
         assert_eq!(selection.results.len(), 2);
         assert_eq!(selection.results[0].status, "skipped");
         assert_eq!(selection.results[1].status, "passed");
+        Ok(())
+    }
+
+    #[test]
+    fn old_fixture_requirements_are_still_readable() -> Result<()> {
+        let mut case = serde_json::to_value(Case::default())?;
+        case["needs_env"] = json!("ROOST_FIXTURE");
+        assert_eq!(
+            serde_json::from_value::<Case>(case.clone())?.needs_env,
+            ["ROOST_FIXTURE"]
+        );
+        case["needs_env"] = json!(null);
+        assert!(serde_json::from_value::<Case>(case)?.needs_env.is_empty());
         Ok(())
     }
 
