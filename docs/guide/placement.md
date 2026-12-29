@@ -75,7 +75,7 @@ In a VM's JSON spec, `placement.require.arch` selects a CPU architecture and `pl
 
 For a VM created from an image, Roost favors nodes that can keep the default network and restart policy. A Mac may still qualify by booting offline or using manual restarts. If your workload needs LAN access or automatic recovery, request `--reach lan` or `--run-strategy rerun-on-failure` explicitly. Roost excludes nodes that can't provide those settings.
 
-Roost exposes the host CPU model by default. To request a versioned model, set `cpu.model` to a value such as `EPYC-v4`. Roost records the virtual hardware layout (ABI) and checks compatibility on restart. If you plan to switch an ARM64 guest between backends, choose a [hardware profile](/docs/portability/#hardware-profiles) when you create it.
+Roost exposes the host CPU model by default. To request a versioned model, set `cpu.model` to a value such as `EPYC-v4`. Roost records the virtual hardware layout (ABI) and checks compatibility on restart. If you plan to switch an ARM64 guest between backends, [check the requirements](/docs/portability/#change-the-backend) before you create it.
 
 ## Find the setting that applies
 

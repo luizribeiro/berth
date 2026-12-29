@@ -157,9 +157,6 @@ fn disk(guest: &Guest<'_>, volume: Option<&str>, direct: bool) {
         spec["firmware"]["kind"],
         if direct { "linux" } else { "uefi" }
     );
-    if !direct {
-        assert_eq!(spec["placement"]["profile"], "arm64-linux-v1");
-    }
     let source = &spec["disks"]["root"]["source"];
     if let Some(id) = volume {
         assert_eq!(source, &json!({"volume":"bootdisk"}));
@@ -196,23 +193,14 @@ pub(super) fn install<'a>(
     let mut direct = spec.clone();
     direct["arch"] = json!("aarch64");
     direct["firmware"] = json!({"kind":"linux"});
-    let create = |name: &str, flag: &str, value: &str, config: &Value| {
+    direct["placement"] = json!({"require":{"backend":"vz"}});
+    let create = |name: &str, config: &Value| {
         lab.input(
-            &[
-                "vm",
-                "create",
-                name,
-                flag,
-                value,
-                "-f",
-                "-",
-                "--protected",
-                "off",
-            ],
+            &["vm", "create", name, "-f", "-", "--protected", "off"],
             &config.to_string(),
         )
     };
-    let installer = Guest::fresh(lab, "vz", &create("installer", "--backend", "vz", &direct));
+    let installer = Guest::fresh(lab, "vz", &create("installer", &direct));
     disk(&installer, Some(vid), true);
     let uid = &installer.uid;
     lab.cli(&["vm", "start", uid]);
@@ -229,11 +217,7 @@ pub(super) fn install<'a>(
     lab.cli(&["vm", "stop", uid]);
     lab.cli(&["vm", "delete", uid]);
 
-    let source = Guest::fresh(
-        lab,
-        backend,
-        &create("portable", "--profile", "arm64-linux-v1", &spec),
-    );
+    let source = Guest::fresh(lab, backend, &create("installed", &spec));
     assert_ne!(source.uid, installer.uid);
     disk(&source, Some(vid), false);
     attached(&source);

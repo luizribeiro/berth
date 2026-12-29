@@ -970,11 +970,6 @@ let
           default = { };
           description = "Only changes the order of the nodes that qualify.";
         };
-        profile = mkOption {
-          type = nullOr types.VmProfile;
-          default = null;
-          description = "Fixed when the VM is made. ARM64 Linux v1 expects an EFI fallback loader and virtio drivers.";
-        };
         require = mkOption {
           type = types.PlacementRequire;
           default = { };
@@ -1402,7 +1397,6 @@ let
         };
       };
     };
-    VmProfile = enum [ "arm64-linux-v1" ];
     VmRef = strMatching "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$";
     VmSpec = submodule {
       options = {

@@ -124,7 +124,7 @@ fn with_debian(backend: &str, pull: bool, boot: fn(&Lab, &str)) {
     lab.wait_unloaded(&daemon);
 }
 
-fn portable(lab: &Lab, backend: &str) {
+fn cold_boots(lab: &Lab, backend: &str) {
     let token = marker();
     let config = lab.home.join("image-proof.yaml");
     fs::write(&config, cloud_config(&token)).unwrap();
@@ -136,8 +136,6 @@ fn portable(lab: &Lab, backend: &str) {
             "debian-proof",
             "--image",
             "debian-proof",
-            "--profile",
-            "arm64-linux-v1",
             "--backend",
             backend,
             "--memory",
@@ -262,13 +260,13 @@ fn a_missing_worker_refuses_cli_images_and_allows_a_blank_volume() {
 #[test]
 #[ignore = "e2e; shows image.pull image.put image.show storage.import-qcow2 disk.materialize boot.cloud-init boot.uefi abi.disk-serial on vz-arm64"]
 fn vz_pulls_and_boots_pinned_debian() {
-    with_debian("vz", true, portable);
+    with_debian("vz", true, cold_boots);
 }
 
 #[test]
 #[ignore = "e2e; shows image.import image.show storage.import-qcow2 disk.materialize boot.cloud-init boot.uefi abi.disk-serial on hvf-arm64"]
 fn hvf_imports_and_boots_pinned_debian() {
-    with_debian("qemu", false, portable);
+    with_debian("qemu", false, cold_boots);
 }
 
 #[test]
@@ -300,7 +298,6 @@ fn vz_first_vm() {
         );
         let guest = Guest::created(lab, backend, &created);
         let first = lab.wait_running(&guest.uid, &created, None);
-        assert!(first["spec"]["placement"]["profile"].is_null());
         assert_eq!(first["status"]["nics"], json!([]));
         let before = first["status"]["incarnation"].as_str().unwrap();
         let token = marker();

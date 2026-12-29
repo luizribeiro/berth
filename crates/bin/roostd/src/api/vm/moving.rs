@@ -340,7 +340,11 @@ async fn run(
     };
     wire.write(&Request::Offer(Box::new(offer))).await?;
     let remote: Vec<String> = wire.answer().await?;
-    reply.blockers.extend(remote);
+    for reason in remote {
+        if !reply.blockers.contains(&reason) {
+            reply.blockers.push(reason);
+        }
+    }
     if request.dry_run {
         return Ok(reply);
     }

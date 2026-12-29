@@ -5,9 +5,9 @@ use roost_auth::{Permit, Privilege};
 use roost_caps::BackendId;
 use roost_ops::OwnVolume;
 use roost_service::{About, WriteOptions, settings};
-use roost_spec::{FirmwareKind, code};
+use roost_spec::{CompleteSpec, CpuModel, FirmwareKind, Issues, code};
 use roost_store::{StoreError, Versioned};
-use roost_types::Generation;
+use roost_types::{Arch, Generation};
 
 use crate::{
     Node, conflict,
@@ -16,18 +16,43 @@ use crate::{
     reconfigure::{check_manager, version},
 };
 
-pub fn portable_efi(spec: &roost_spec::CompleteSpec) -> Result<(), Problem> {
-    if !spec.portable_arm64() || spec.firmware.kind != FirmwareKind::Uefi {
-        return Err(unprocessable(
-            "placement.profile",
-            code::CONFLICT,
-            "only VMs created with the arm64-linux-v1 profile and EFI can switch backends",
-        ));
-    }
-    if spec.disks.is_empty() {
-        return Err(conflict("a VM needs a boot disk to switch backends"));
-    }
-    Ok(())
+// A VM may inherit its architecture, so checking the spec alone could allow a cross-architecture reset.
+pub fn check_reset(
+    spec: &CompleteSpec,
+    hosts: impl IntoIterator<Item = Arch>,
+) -> Result<(), Problem> {
+    let mut issues = Issues::default();
+    let mut reject = |test, path: &str, needed: &str| {
+        if test {
+            let message = format!("resetting EFI requires {needed}");
+            issues.add(path, code::CONFLICT, message);
+        }
+    };
+    reject(
+        spec.arch
+            .into_iter()
+            .chain(hosts)
+            .any(|arch| arch != Arch::Aarch64),
+        "arch",
+        "an ARM64 guest on ARM64 hosts",
+    );
+    reject(
+        spec.firmware.kind != FirmwareKind::Uefi,
+        "firmware.kind",
+        "a guest that boots through EFI",
+    );
+    reject(spec.disks.is_empty(), "disks", "a boot disk");
+    reject(
+        *spec.cpu_model() != CpuModel::Host,
+        "cpu.model",
+        "the CPU model of the host",
+    );
+    reject(
+        spec.nested(),
+        "cpu.nested",
+        "nested virtualization to be off",
+    );
+    issues.finish().map_err(Problem::unprocessable)
 }
 
 pub fn retarget(next: &mut crate::records::Definition, to: BackendId) -> Result<(), Problem> {
@@ -86,7 +111,7 @@ impl Node {
                 "disable autostart so the host cannot start the VM during the switch",
             ));
         }
-        portable_efi(old.spec())?;
+        check_reset(old.spec(), [self.platform.arch])?;
         if old.running.is_some()
             || !old.definition.applied
             || old.definition.unchecked.is_some()
@@ -167,5 +192,47 @@ impl Node {
             changed: true,
             object,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_reset_needs_an_arm64_efi_guest_and_names_each_field_in_the_way() {
+        use Arch::{Aarch64, X86_64};
+        let root = json!({ "root": { "source": "blank", "size": 1 } });
+        for (spec, hosts, expected) in [
+            (json!({ "disks": root }), &[X86_64][..], &["arch"][..]),
+            (json!({ "disks": root }), &[Aarch64, X86_64], &["arch"]),
+            (json!({ "disks": root }), &[Aarch64], &[]),
+            (
+                json!({ "disks": root, "arch": "aarch64" }),
+                &[Aarch64, Aarch64],
+                &[],
+            ),
+            (
+                json!({ "disks": root, "arch": "x86_64" }),
+                &[Aarch64],
+                &["arch"],
+            ),
+            (
+                json!({
+                    "firmware": { "kind": "linux" },
+                    "cpu": { "model": "EPYC-v4", "nested": true },
+                }),
+                &[Aarch64],
+                &["firmware.kind", "disks", "cpu.model", "cpu.nested"],
+            ),
+        ] {
+            let complete = CompleteSpec::built_in(serde_json::from_value(spec.clone()).unwrap());
+            let checked = check_reset(&complete, hosts.iter().copied());
+            let fields = checked.err().map(|p| p.fields).unwrap_or_default();
+            let paths: Vec<_> = fields.iter().map(|field| field.path.as_str()).collect();
+            assert_eq!(paths, expected, "{spec}");
+        }
     }
 }

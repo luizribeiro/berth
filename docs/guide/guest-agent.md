@@ -50,7 +50,7 @@ Keep secrets out of this file. Anyone with [`vm.credentials`](/docs/access/) can
 
 ## Choose what to install
 
-Pass `--agent off` to `roost vm create` to skip installation. The [portable ARM64 profile](/docs/portability/#hardware-profiles) skips it by default. The VM can still boot. You can use its serial console or, on Linux, [reach services through ports on the host](/docs/networking/#publish-a-port-on-the-node). `vm exec` needs the agent.
+Pass `--agent off` to `roost vm create` to skip installation. You can't change this setting on an existing VM. On a Mac, skip the agent if you want to [switch the VM from VZ to QEMU/HVF](/docs/portability/#change-the-backend) later. The VM can still boot. You can use its serial console or, on Linux, [reach services through ports on the host](/docs/networking/#publish-a-port-on-the-node). `vm exec` needs the agent.
 
 Changing the default affects future VMs and leaves installed agents in place. On a shared host, [check which setting applies](/docs/settings/). Roost looks at the VM, project, node and fleet in that order.
 

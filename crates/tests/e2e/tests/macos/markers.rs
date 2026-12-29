@@ -56,23 +56,24 @@ pub(super) struct Guest<'a> {
 
 impl<'a> Guest<'a> {
     pub(super) fn blank(lab: &'a Lab, backend: &'a str, direct: bool) -> Self {
-        let mut spec = json!({
-            "memory": {"mib": 1024},
-            "disks": {"root": {"source": "blank", "size": 1}}
-        });
-        let mut args = vec!["vm", "create"];
-        if direct {
-            args.push("direct");
-            spec["arch"] = json!("aarch64");
-            spec["nics"] = json!({});
-            spec["firmware"] = json!({"kind": "linux"});
-            spec["runStrategy"] = json!("manual");
-            spec["agent"] = json!({"install": "off"});
+        let (name, firmware) = if direct {
+            ("direct", "linux")
         } else {
-            args.extend(["arm", "--profile", "arm64-linux-v1"]);
-        }
-        args.extend(["--protected", "off", "-f", "-"]);
-        let created = lab.input(&args, &spec.to_string());
+            ("arm", "uefi")
+        };
+        let spec = json!({
+            "arch": "aarch64",
+            "memory": {"mib": 1024},
+            "firmware": {"kind": firmware},
+            "disks": {"root": {"source": "blank", "size": 1}},
+            "nics": {},
+            "agent": {"install": "off"},
+            "runStrategy": "manual",
+        });
+        let created = lab.input(
+            &["vm", "create", name, "--protected", "off", "-f", "-"],
+            &spec.to_string(),
+        );
         Self::fresh(lab, backend, &created)
     }
 

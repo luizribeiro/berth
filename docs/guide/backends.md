@@ -51,13 +51,13 @@ Both Mac backends can deliver cloud-init data. Only VZ has an agent channel. The
 | [Snapshots](/docs/snapshots/) | Stopped | Stopped | Stopped |
 | Backup | `--stop` | Stop first | Stop first |
 | [Restore](/docs/backups/) | New or in place | New VZ VM | New HVF VM |
-| [Move a VM](/docs/portability/) | Compatible KVM host | Portable EFI | Portable EFI |
+| [Move a VM](/docs/portability/) | Compatible KVM host | ARM64 EFI guest | ARM64 EFI guest |
 
 </div>
 
-On a Mac, [switching backends](/docs/macos/#switch-an-installed-guest-between-backends) or [moving a VM](/docs/portability/#move-a-portable-arm64-guest) requires the [portable ARM64 profile](/docs/portability/#hardware-profiles), an explicit destination backend and a fresh EFI store. Transfers between VZ and HVF were tested with two instances on one Mac. Physical host-to-host transfers still need verification.
+On a Mac, [switching backends](/docs/macos/#switch-an-installed-guest-between-backends) or [moving a VM](/docs/portability/#move-a-portable-arm64-guest) requires an explicit destination backend, a fresh EFI store and a guest that [meets the requirements](/docs/portability/#change-the-backend). An ordinary Debian VM on VZ normally can't switch to HVF because HVF has no channel for its guest agent. Transfers between VZ and HVF were tested with two instances on one Mac. Physical host-to-host transfers still need verification.
 
-For nesting, check the specific host. Both Mac backends need hardware and runtime support. The portable ARM64 profile excludes nesting.
+For nesting, check the specific host. Both Mac backends need hardware and runtime support. Turn nesting off before you change a VM's backend.
 
 ## Monitoring
 

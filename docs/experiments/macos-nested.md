@@ -3,7 +3,7 @@
 Nesting is off by default. Request it when creating a VM with
 `roost vm create NAME --nested` or `cpu.nested = true`. The choice is
 part of the guest ABI. An explicit request needs a node offering
-`cpu.nested`. The `arm64-linux-v1` portable profile requires nesting off.
+`cpu.nested`. Switching backends requires nesting to be off.
 
 * **VZ** supports direct Linux boot and EFI. The Command Line Tools build
   enables the nested API with macOS SDK 15 or newer. The Nix build also
@@ -111,7 +111,7 @@ Keep the generated files in `$work` in place.
 
 The [recorded hardware runs](macos-rc2.md#nested-arm64) used Linux 6.12.49
 and passed on direct VZ, VZ EFI and QEMU/HVF EFI. Each
-node test checked the advertised capability and the portable profile
+node test checked the advertised capability and the former portable profile
 refusal. All guests had 512 MiB and two online CPUs. The default and
 explicitly disabled boots returned `KVM-OFF`. The enabled guest booted
 twice, keeping its VM ID, disk serial and ABI across stop/start. VZ

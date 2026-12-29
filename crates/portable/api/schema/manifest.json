@@ -1804,17 +1804,6 @@
             "strategy": "balanced"
           }
         },
-        "profile": {
-          "description": "Fixed when the VM is made. ARM64 Linux v1 expects an EFI fallback loader and virtio drivers.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/VmProfile"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "require": {
           "$ref": "#/$defs/PlacementRequire",
           "default": {
@@ -2521,12 +2510,6 @@
         }
       },
       "additionalProperties": false
-    },
-    "VmProfile": {
-      "type": "string",
-      "enum": [
-        "arm64-linux-v1"
-      ]
     },
     "VmRef": {
       "type": "string",

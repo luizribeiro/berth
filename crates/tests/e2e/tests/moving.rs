@@ -85,27 +85,23 @@ async fn back(home: &Instance, original: &Vm) {
 async fn portable_moves_check_the_signed_transition_and_return_the_same_vm() {
     let home = Target::FakeArm64.node("home").await.unwrap();
     let attic = Target::FakeArm64.node("attic").await.unwrap();
-    let image = home.state_dir().join("portable.raw");
+    let image = home.state_dir().join("base.raw");
     std::fs::write(&image, [0x75; 4096]).unwrap();
-    ok(
-        &home,
-        &[
-            "image",
-            "import",
-            "base",
-            image.to_str().unwrap(),
-            "--format",
-            "raw",
-            "--arch",
-            "aarch64",
-        ],
-    )
-    .await;
+    let import = [
+        "image",
+        "import",
+        "base",
+        image.to_str().unwrap(),
+        "--format",
+        "raw",
+        "--arch",
+        "aarch64",
+    ];
+    ok(&home, &import).await;
     let spec = json!({
-        "placement":{"profile":"arm64-linux-v1"},
-        "memory":{"mib":256},
-        "disks":{"root":{"source":{"image":"base"},"size":1}},
-        "protected":false
+        "memory": { "mib": 256 },
+        "disks": { "root": { "source": { "image": "base" }, "size": 1 } },
+        "protected": false,
     });
     let path = spec_file(&home, "web", &spec);
     let web: Vm = read(&home, &["vm", "create", "web", "--file", &path]).await;
@@ -120,9 +116,9 @@ async fn portable_moves_check_the_signed_transition_and_return_the_same_vm() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|result| result["action"] == "portableMove"
+            .any(|result| result["action"] == "move"
                 && result["state"] == "ready"
-                && result["requiresEfiReset"] == true),
+                && result["requiresEfiReset"] == false),
         "{report}"
     );
     for (from, to) in [("home", "attic"), ("attic", "home")] {
@@ -142,6 +138,35 @@ async fn portable_moves_check_the_signed_transition_and_return_the_same_vm() {
         ok(&home, &["vm", "start", "web"]).await;
         ok(&home, &["vm", "stop", "web", "--force"]).await;
     }
+}
+
+#[tokio::test]
+#[ignore = "e2e; shows vm.move.preflight on fake-arm64>fake-arm64; refuses vm.move vm.move.preflight on fake-arm64>fake-arm64"]
+async fn only_an_exact_move_accepts_a_nested_guest() {
+    let home = Target::FakeArm64.node("home").await.unwrap();
+    let attic = Target::FakeArm64.node("attic").await.unwrap();
+    let spec = json!({
+        "cpu": { "nested": true },
+        "memory": { "mib": 256 },
+        "disks": { "root": { "source": "blank", "size": 1 } },
+        "protected": false,
+    });
+    let path = spec_file(&home, "web", &spec);
+    let web: Vm = read(&home, &["vm", "create", "web", "--file", &path]).await;
+    home.add_node(&attic).await.unwrap();
+    ok(&home, &["vm", "stop", "web", "--force"]).await;
+    let plan: MoveReply = read(&home, &CHECK).await;
+    assert!(plan.blockers.is_empty() && !plan.unavailable, "{plan:?}");
+
+    let reset = [&MOVE[..], &["--backend", "fake"]].concat();
+    let check = [&["-o", "json"][..], &reset, &["--dry-run"]].concat();
+    let output = home.roost(&check).await.unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let plan: MoveReply = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(plan.blockers.len(), 1, "{plan:?}");
+    assert!(plan.blockers[0].contains("cpu.nested"), "{plan:?}");
+    fails(&home, &[&reset[..], &["--reset-efi"]].concat(), 1).await;
+    at(&home, &web, "home").await;
 }
 
 #[tokio::test]

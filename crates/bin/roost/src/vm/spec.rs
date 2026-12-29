@@ -184,9 +184,6 @@ impl EndOptions {
 #[derive(Debug, Default, clap::Args)]
 #[command(next_help_heading = "Placement")]
 struct PlacementOptions {
-    /// Set the hardware profile. arm64-linux-v1 defaults to no network, no agent installation and manual restarts.
-    #[arg(long)]
-    profile: Option<roost_spec::VmProfile>,
     /// Require this backend, such as qemu or vz.
     #[arg(long, conflicts_with = "prefer_backend")]
     backend: Option<BackendId>,
@@ -343,9 +340,6 @@ impl SpecOptions {
 impl PlacementOptions {
     fn apply(self, spec: &mut VmSpec) {
         let placement = &mut spec.placement;
-        if self.profile.is_some() {
-            placement.profile = self.profile;
-        }
         if let Some(node) = self.on {
             placement.target = PlacementTarget::Node(node);
         } else if let Some(pool) = self.pool {
@@ -721,18 +715,7 @@ mod tests {
 
     #[test]
     fn backend_selection_overrides_file_preferences_without_losing_other_constraints() {
-        let mut vm = spec(
-            None,
-            &[
-                "--profile",
-                "arm64-linux-v1",
-                "--prefer-backend",
-                "vz",
-                "--on",
-                "studio",
-            ],
-        );
-        assert!(vm.portable_arm64());
+        let mut vm = spec(None, &["--prefer-backend", "vz", "--on", "studio"]);
         assert_eq!(vm.placement.prefer.backend.as_ref().unwrap().as_str(), "vz");
         let options = Line::try_parse_from(["vm", "--backend", "qemu"])
             .unwrap()
@@ -746,6 +729,32 @@ mod tests {
         );
         assert!(build(None, &["--backend", "qemu", "--prefer-backend", "vz"]).is_err());
         assert!(build(None, &["--backend", "bad/name"]).is_err());
+    }
+
+    #[test]
+    fn only_explicit_options_leave_out_what_another_backend_may_lack() {
+        let chosen = |args: &[&str]| {
+            let vm = spec(
+                Some("debian-13"),
+                &[&["--backend", "vz"][..], args].concat(),
+            );
+            (vm.agent.install, vm.nics, vm.run_strategy)
+        };
+        assert_eq!(chosen(&[]), (None, None, None));
+        let bare = chosen(&[
+            "--agent",
+            "off",
+            "--network",
+            "none",
+            "--run-strategy",
+            "manual",
+        ]);
+        let expected = (
+            Some(AgentInstall::Off),
+            Some(BTreeMap::new()),
+            Some(RunStrategy::Manual),
+        );
+        assert_eq!(bare, expected);
     }
 
     #[test]

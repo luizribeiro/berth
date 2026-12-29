@@ -115,19 +115,9 @@ fn round_trip(first: &str, mode: FirstSwitch) {
             .collect::<Vec<_>>(),
         [first, other]
     );
-    let spec = json!({"memory":{"mib":1024},"disks":{"root":{"source":"blank","size":1}}});
+    let spec = json!({"memory":{"mib":1024},"disks":{"root":{"source":"blank","size":1}},"nics":{},"agent":{"install":"off"},"runStrategy":"manual"});
     let vm: Vm = serde_json::from_value(lab.input(
-        &[
-            "vm",
-            "create",
-            "arm",
-            "--profile",
-            "arm64-linux-v1",
-            "--protected",
-            "off",
-            "-f",
-            "-",
-        ],
+        &["vm", "create", "arm", "--protected", "off", "-f", "-"],
         &spec.to_string(),
     ))
     .unwrap();
@@ -184,6 +174,47 @@ fn round_trip(first: &str, mode: FirstSwitch) {
     }
     lab.cli(&["vm", "delete", "arm"]);
     assert!(!directory.exists());
+}
+
+#[test]
+#[ignore = "e2e; shows vm.compatibility on vz-arm64>hvf-arm64; refuses vm.switch-backend on vz-arm64>hvf-arm64"]
+fn hvf_cannot_take_a_vm_with_an_agent_channel() {
+    let lab = Lab::new("channel");
+    lab.up("vz,qemu");
+    online(&lab);
+    let vm: Vm = serde_json::from_value(lab.cli(&[
+        "vm",
+        "create",
+        "arm",
+        "--backend",
+        "vz",
+        "--protected",
+        "off",
+        "--disk",
+        "root=1G",
+        "--network",
+        "none",
+        "--run-strategy",
+        "manual",
+        "--agent",
+        "on",
+    ]))
+    .unwrap();
+    let report = lab.cli(&["vm", "compatibility", "arm"]);
+    let option = &report["checks"][0];
+    assert_eq!(option["backend"], "qemu");
+    assert_eq!(option["state"], "blocked", "{option}");
+    assert!(option["reasons"].to_string().contains("agent"), "{option}");
+    super::markers::refused(
+        &lab,
+        &["vm", "switch-backend", "arm", "--to", "qemu", "--reset-efi"],
+        "agent",
+    );
+    assert_eq!(
+        check(&lab, &vm, "vz").metadata.resource_version,
+        vm.metadata.resource_version
+    );
+    lab.cli(&["vm", "delete", "arm"]);
 }
 
 #[test]

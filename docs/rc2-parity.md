@@ -51,14 +51,15 @@ the host and LAN. Keep the guest disconnected if it needs restricted reach.
 | Copy a volume | Linux reflink when available | APFS clone when available | APFS clone when available |
 | Grow a disk | Live growth where offered | Stop first, then grow the raw disk | Stop first, then grow the raw disk |
 | Convert named images with the standard package | Raw and compatible qcow2 | Unverified | Unverified |
-| Expand qcow2 to a raw boot disk | Portable profile | Debian EFI | Debian EFI |
+| Expand qcow2 to a raw boot disk | Uses a qcow2 overlay instead | Debian EFI | Debian EFI |
 | Roll back a stopped disk and EFI snapshot | Tested with Debian | Tested on APFS | Tested on APFS |
 | Encrypted backup | Stopped or `--stop` | Stop first, owned raw EFI disks, `--same-disk` | Stop first, owned raw EFI disks, `--same-disk` |
 | Restore | New VM or eligible stopped target | Same node and fleet, `--as`, matching VZ firmware | Same node and fleet, `--as`, matching QEMU firmware |
 | Change backend on the same node | No second production backend | Lab switch to HVF | Lab switch to VZ |
 | Move a stopped VM | Compatible KVM nodes | Lab portable EFI transfer to HVF | Lab portable EFI transfer to VZ |
 
-Choose `arm64-linux-v1` before a [Mac switch](rc2.md#testing-a-stopped-switch)
+Check the [requirements](guide/portability.md#change-the-backend) before a
+[Mac switch](rc2.md#testing-a-stopped-switch)
 or [cross-backend move](experiments/macos-rc2.md#signed-stopped-moves).
 Stop the VM, preview the operation and check for `EFI/BOOT/BOOTAA64.EFI`.
 The required `--reset-efi` discards custom firmware state. The transfer
@@ -95,7 +96,7 @@ depends on the caller's rights and project. Process names require
 `vm.process.read` and a [supporting agent](guest-agent.md). Check the
 [lifecycle guide](vm-lifecycle.md) before relying on pause or nesting.
 Pause and resume require proxy protocol 2.1 or later. Process inspection
-requires 2.2 or later. The portable profile excludes nesting. Saving RAM to disk and live migration
+requires 2.2 or later. Changing backends requires nesting off. Saving RAM to disk and live migration
 remain experimental. macOS guests are deferred.
 
 ## Check a particular VM
@@ -118,7 +119,7 @@ Changing backend order leaves existing VM pins intact. Compare the
 
 | Decision | Implementation and regression coverage |
 | --- | --- |
-| Can this disk boot? | QEMU/HVF declines overlays and live growth. Its runner checks independent raw volumes. KVM retains its own disk features. The portable profile can use a complete raw disk without the source image. |
+| Can this disk boot? | QEMU/HVF declines overlays and live growth. Its runner checks independent raw volumes. KVM retains its own disk features. On a Mac, a VM from an image gets a complete raw disk and can boot without the source image. |
 | Who owns a stopped VM? | Darwin host effects check directory ownership and locks for guest and archive jobs. Keep launch fences, the QEMU child's inherited lock and the Swift machine identifier lock. Tests cover replaced paths, active workers and stale owners. |
 | Which stop policy applies? | Both Mac runners read the shared stop policy, including overrides and changes made after launch. All four [escalation tests](experiments/macos-rc2.md#rust-guest-suite) passed. |
 | Which resources does Nix manage? | NixOS and nix-darwin share schema options, manifest rendering and pruning. The user agent checks the instance and configured manifest. [Convergence tests](experiments/macos-rc2.md#user-configuration-and-convergence) include mismatched manifests and unmanaged mutations. |
@@ -137,7 +138,7 @@ Changing backend order leaves existing VM pins intact. Compare the
   allocating. Qualify the image URL policy for
   delegated callers on Darwin. On release builds, verify SSH on a fresh
   guest using the [first VM guide](guide/start.md) and check the
-  [portable VM's boot log](guide/mac-debian.md) separately.
+  [`proof` VM's boot log](guide/mac-debian.md) separately.
 * **QEMU bindings.** Share a typed block description between lowering and
   proxy validation. Retain independent checks of descriptor identity, access
   mode, length and backing references after opening the resources.

@@ -3,7 +3,7 @@ title: Verify a Debian boot on Apple silicon
 description: Have Debian report its boot ID on the serial console, check disk persistence and optionally import a local image for QEMU.
 ---
 
-This optional exercise reuses the `debian-13` image from [your first VM](/docs/start/#apple-silicon). Leave `web` as it is. You'll create a separate VM, `proof`, with the [portable ARM64 profile](/docs/portability/#hardware-profiles) and use its console to check that the disk survives a cold restart.
+This optional exercise reuses the `debian-13` image from [your first VM](/docs/start/#apple-silicon). Leave `web` as it is. You'll create a separate VM, `proof`, and use its console to check that the disk survives a cold restart.
 
 If you already have the ARM64 image file and want to try QEMU/HVF, [import it on a separate node](#import-a-local-file-with-qemuhvf) first.
 
@@ -29,11 +29,10 @@ Keep space for the download, the expanded disk and the VM's writable copy. Spars
 
 ## Leave a message for the second boot
 
-Check that `proof` is unused. Its profile defaults to manual startup, so start the VM after creating it. The dash in `--user-data -` reads the cloud-init configuration from the block below. On each EFI boot Debian writes the saved and current boot IDs to the serial console.
+Check that `proof` is unused. Roost starts the VM when you create it. The dash in `--user-data -` reads the cloud-init configuration from the block below. On each EFI boot Debian writes the saved and current boot IDs to the serial console.
 
 ```sh
-roost vm create proof --image debian-13 \
-  --profile arm64-linux-v1 --user-data - <<'YAML'
+roost vm create proof --image debian-13 --user-data - <<'YAML'
 #cloud-config
 write_files:
   - path: /var/lib/cloud/scripts/per-boot/roost-proof
@@ -51,7 +50,6 @@ write_files:
       fi
       echo "Roost EFI first=$(cat "$file") now=$boot" > /dev/hvc0
 YAML
-roost vm start proof
 ```
 
 Allow up to five minutes for the first message. The log can be empty until then. Repeat this command until the IDs appear.
@@ -84,7 +82,7 @@ roost vm delete proof
 
 ## Can I SSH in?
 
-For SSH on VZ, use [`web` from the first guide](/docs/start/#boot-and-log-in). The standard package installs the [guest agent](/docs/guest-agent/) on that VM at first boot. The `proof` example skips agent installation and sets no SSH key. QEMU/HVF has no agent channel or port forwarding. A serial console still needs a guest configured for console login.
+For SSH on VZ, use [`web` from the first guide](/docs/start/#boot-and-log-in). The standard package installs the [guest agent](/docs/guest-agent/) on that VM at first boot. The `proof` example sets no SSH key. QEMU/HVF has no agent channel or port forwarding. A serial console still needs a guest configured for console login.
 
 ## Import a local file with QEMU/HVF
 

@@ -24,7 +24,7 @@ roost --context home vm compatibility traveler
 roost --context home vm move traveler --to cellar --dry-run
 ```
 
-`vm compatibility` reports `Blocked` for a known incompatibility and `Unknown` when it couldn't check, such as when a node is offline. Resolve any blockers first. A successful preview reserves nothing.
+`vm compatibility` runs a preview for each destination and lists what would prevent the move. If the VM has no recorded backend yet, start and stop it first. Roost uses the host's architecture when the VM doesn't specify one. The command reports `blocked` for a known incompatibility and `unknown` when it couldn't check, such as when a node is offline. A successful preview reserves nothing.
 
 To move an existing VM, it must be persistent, created manually and use its own disks, with no pending changes or [snapshots](/docs/snapshots/). VMs with [guest grants](/docs/grants/), workers they created and their parents can't move. Leave room on both hosts.
 
@@ -40,22 +40,50 @@ Confirm the host is `cellar`, the VM ID and disk serials match, and any forwarde
 
 To go back, stop `traveler`, preview the move to `attic` and repeat it without `--dry-run`. When finished, [delete the test VM](/docs/start/#optional-cleanup) using `--context home` and the name `traveler`.
 
-## Hardware profiles
+## Change the backend
 
-A hardware profile fixes what a guest can count on across backends. You can leave it out for [an ordinary VM](/docs/start/). Choose one at creation with `--profile` or `placement.profile` in a manifest. You can't add or change it later.
+The move above keeps the VM's backend and virtual hardware. Roost calls this an **exact move**. To use another backend, [switch on the same node](/docs/macos/#switch-an-installed-guest-between-backends) or [name the backend when you move](#move-a-portable-arm64-guest). Both operations replace the EFI variables and need your consent with `--reset-efi`.
 
-Roost's maintainers define profiles in the `VmProfile` enum in `crates/portable/spec/src/placement.rs`. A new profile makes sense when guests need a different set of hardware guarantees that multiple backends can keep over time. Adding a distribution or a backend alone doesn't require one.
+**Moving to or from a Mac always requires fresh EFI variables**, even between two nodes running VZ. For that move, use `--backend vz --dry-run` to preview it, then `--backend vz --reset-efi` to confirm.
 
-The only profile today is `arm64-linux-v1`.
+A VM needs all of these for a switch or a move with `--reset-efi`.
 
-- **Required hardware.** ARM64, the host CPU model, nesting off, EFI with persistent variables and a serial console. The guest needs virtio drivers and a working fallback loader at `EFI/BOOT/BOOTAA64.EFI`. When starting from an image, Roost makes an independent raw disk.
-- **Defaults you can change.** The VM starts manually, has no network card and skips guest agent installation. Use [`--run-strategy`](/docs/virtual-machines/#decide-when-it-runs), [`--network` and `--reach`](/docs/networking/#limit-outbound-access) or [`--agent`](/docs/guest-agent/#choose-what-to-install) to override these defaults. Each destination must support your choices. For example, a VM that requires an agent channel can run on VZ but can't switch to QEMU/HVF.
+- An ARM64 guest and ARM64 hosts.
+- EFI boot with virtio drivers and a working fallback loader at `EFI/BOOT/BOOTAA64.EFI`. A preview can't check the loader inside the guest.
+- The host CPU model with nested virtualization turned off.
+- A boot disk the destination supports. VZ and QEMU/HVF require independent raw disks. Roost creates one automatically when you use an image on a Mac.
 
-Check `roost vm compatibility NAME` and preview the [switch](/docs/macos/#switch-an-installed-guest-between-backends) or move. A preview can't check the loader inside the guest.
+On Linux, a VM usually stores changes in a qcow2 overlay on top of the image. A move copies the full contents to an independent raw disk. A switch on the same node reuses the disk, so the new backend must support its format.
+
+### Resolve blockers
+
+The new backend must support the VM's network, devices and guest agent channel. Run `roost vm compatibility NAME` to see what is missing.
+
+**The Debian VM from the first guide can't switch from VZ to QEMU/HVF.** VZ gives the [guest agent](/docs/guest-agent/) a communication channel called vsock. HVF can't provide it. The setting is fixed at creation and a clone keeps it. If you plan to switch later, create the VM without the agent and supply [cloud-init user data](/docs/mac-debian/) for a console login.
+
+```sh
+roost vm create flexible --image debian-13 --backend vz --agent off --user-data FILE
+```
+
+| Blocker | What to do |
+| --- | --- |
+| Guest agent | Create a new VM with `--agent off`. |
+| Network access the new backend can't provide | Create the VM with `--network none`, or remove the card as shown below. HVF has no network cards. |
+| `rerun-on-failure` on the way to VZ | Run `roost vm set NAME --run-strategy manual`. |
+| Nested virtualization | Run `roost vm set NAME --nested off`. |
+| Named CPU model | Run `roost vm set NAME --cpu-type host`. |
+
+This command removes every network card from a VM.
+
+```sh
+echo '{"nics": {}}' | roost vm set NAME --file -
+```
+
+If `vm show` lists a pending change afterwards, start and stop the VM once. Then check compatibility again and preview the switch or move.
 
 ## Move a portable ARM64 guest
 
-For a stopped move between VZ and QEMU/HVF, use a VM created with [`--profile arm64-linux-v1`](#hardware-profiles) and independent raw disks owned by the VM. On each Mac, run the node under launchd and keep `roost-archive` alongside the VM proxy.
+To move between VZ and QEMU/HVF, the VM must [meet the requirements](#change-the-backend) and own its independent raw disks. On each Mac, run the node under launchd and keep `roost-archive` alongside the VM proxy.
 
 This workflow was tested with two isolated instances on one Mac. Physical host-to-host transfers still need verification. In a fleet with two Mac nodes, start with the [installed VZ guest](/docs/macos/#boot-an-installed-system) on the source node. Its boot volume is attached separately. Stop the guest, clone it so the copy owns its disks, and boot the copy once. Use an unused name for the clone.
 

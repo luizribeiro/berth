@@ -11,7 +11,6 @@ const ARGS: &[&str] = &["vm", "compatibility", "web", "--project", "lab"];
 
 fn vm(backend: &str) -> Value {
     let mut object = replies::vm();
-    object["spec"]["placement"] = json!({"profile":"arm64-linux-v1"});
     object["status"]["phase"] = json!("stopped");
     object["status"]["desiredPower"] = json!("stopped");
     object["status"]["abi"] = json!({
@@ -20,15 +19,36 @@ fn vm(backend: &str) -> Value {
     object
 }
 
-fn nodes() -> Value {
-    let mut local = replies::node();
-    let mut vz = local["status"]["offers"][0].clone();
+fn host(name: &str, id: &str, arch: &str) -> Value {
+    let mut node = replies::node();
+    let mut qemu = node["status"]["offers"][0].clone();
+    qemu["arch"] = json!(arch);
+    let mut vz = qemu.clone();
     vz["backend"] = json!("vz");
-    local["status"]["offers"].as_array_mut().unwrap().push(vz);
-    let mut remote = local.clone();
-    remote["metadata"]["name"] = json!("studio");
-    remote["status"]["id"] = json!(OTHER);
-    json!({"items":[local, remote], "unreachable":[]})
+    node["metadata"]["name"] = json!(name);
+    node["status"]["id"] = json!(id);
+    node["status"]["arch"] = json!(arch);
+    node["status"]["offers"] = json!([qemu, vz]);
+    node
+}
+
+fn nodes_on(local: &str, remote: &str) -> Value {
+    json!({
+        "items":[host("attic", NODE, local), host("studio", OTHER, remote)],
+        "unreachable":[],
+    })
+}
+
+fn nodes() -> Value {
+    nodes_on("aarch64", "aarch64")
+}
+
+fn moves(node: &Node) -> Vec<Value> {
+    let seen = node.seen();
+    let moves = seen.iter().filter(|request| request.op.id == "vm.move");
+    moves
+        .map(|request| request.json()["switchBackend"]["to"].clone())
+        .collect()
 }
 
 fn reply(seen: &Seen) -> Answer {
@@ -136,33 +156,88 @@ async fn incomplete_reports_preserve_denials_and_unreachable_nodes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_nonportable_vm_checks_only_an_exact_move_and_explains_a_refused_switch() {
+async fn a_vm_that_was_granted_an_agent_channel_shows_why_the_daemon_refuses_a_switch() {
+    const HINT: &str = "qemu has no channel for the agent of this VM";
     let node = Node::start(|seen| match seen.op.id {
-        "vm.get" => {
-            let mut object = vm("qemu");
-            object["spec"]["placement"] = json!({});
-            ok(&object)
-        }
+        "vm.get" => ok(&vm("vz")),
         "vm.patch" => {
             let mut error = Problem::new(ProblemCode::Unprocessable, "cannot switch");
-            error.hint = Some("choose a portable profile".into());
+            error.hint = Some(HINT.into());
             status(error.status, &error)
         }
         _ => reply(seen),
     });
     let report = node.json(ARGS).await;
+    let switch = &report["checks"][0];
+    assert_eq!(switch["action"], "switch");
+    assert_eq!(switch["backend"], "qemu");
+    assert_eq!(switch["state"], "blocked");
+    assert_eq!(switch["problem"]["hint"], HINT);
+    assert_eq!(node.ok(ARGS).await.matches(HINT).count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_possible_exact_move_is_the_only_check_of_the_same_backend() {
+    let node = Node::start(|seen| match seen.op.id {
+        "vm.move" => ok(&json!({
+            "vm":VM, "from":NODE, "to":OTHER, "complete":false, "blockers":[],
+        })),
+        _ => reply(seen),
+    });
+    let report = node.json(ARGS).await;
+    let checks = report["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 3);
+    for (check, (action, backend)) in
+        checks
+            .iter()
+            .zip([("switch", "vz"), ("move", "qemu"), ("portableMove", "vz")])
+    {
+        assert_eq!(check["action"], action);
+        assert_eq!(check["backend"], backend);
+        assert_eq!(check["state"], "ready");
+    }
+    assert_eq!(moves(&node), [Value::Null, json!("vz")]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_arm64_peers_get_efi_reset_probes() {
+    for (from, to) in [
+        ("x86_64", "x86_64"),
+        ("x86_64", "aarch64"),
+        ("aarch64", "x86_64"),
+    ] {
+        let node = Node::start(move |seen| match seen.op.id {
+            "node.list" => ok(&nodes_on(from, to)),
+            _ => reply(seen),
+        });
+        let report = node.json(ARGS).await;
+        let checks = report["checks"].as_array().unwrap();
+        let remote: Vec<_> = checks.iter().filter(|c| c["node"] == OTHER).collect();
+        assert_eq!(remote.len(), 1);
+        assert_eq!(remote[0]["action"], "move");
+        assert_eq!(remote[0]["reasons"], json!(["different hardware"]));
+        assert_eq!(moves(&node), [Value::Null]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_offline_host_stays_unknown_without_sending_a_move() {
+    let node = Node::start(|seen| match seen.op.id {
+        "node.list" => {
+            let mut list = nodes_on("aarch64", "x86_64");
+            list["items"][1]["status"]["online"] = json!(false);
+            ok(&list)
+        }
+        _ => reply(seen),
+    });
+    let result = node.roost(&[&["-o", "json"], ARGS].concat()).await;
+    assert_eq!(result.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
     let checks = report["checks"].as_array().unwrap();
     assert_eq!(checks.len(), 2);
-    assert_eq!(checks[0]["state"], "blocked");
-    assert_eq!(checks[0]["problem"]["hint"], "choose a portable profile");
-    assert_eq!(checks[1]["action"], "move");
-    assert_eq!(
-        node.ok(ARGS)
-            .await
-            .matches("choose a portable profile")
-            .count(),
-        1
-    );
+    assert_eq!(checks[1]["state"], "unknown");
+    assert_eq!(checks[1]["reasons"], json!(["the node is offline"]));
+    assert!(moves(&node).is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -192,6 +267,7 @@ async fn a_host_that_cannot_be_contacted_has_unknown_compatibility() {
     assert_eq!(result.status.code(), Some(1));
     let report: Value = serde_json::from_slice(&result.stdout).unwrap();
     let checks = report["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 3);
     assert_eq!(checks[0]["state"], "ready");
     for check in &checks[1..] {
         assert_eq!(check["state"], "unknown");

@@ -74,7 +74,7 @@ impl Requirements {
     #[must_use]
     pub fn with_defaults(mut self, completed: &Completed, levels: &[Level<'_>]) -> Self {
         self.size = self.size.chosen(&completed.origins, levels);
-        if !self.images.is_empty() && !completed.spec.portable_arm64() {
+        if !self.images.is_empty() {
             self.image_boot = Some(Arc::new(completed.clone()));
         }
         self
@@ -612,6 +612,27 @@ mod tests {
         assert_eq!(empty.needs.arch, Some(Arch::X86_64));
         assert_eq!(empty.capacity.disk, GiB(0));
         assert!(empty.storage.is_empty());
+    }
+
+    #[test]
+    fn an_image_needs_an_independent_disk_only_on_a_backend_without_overlays() {
+        let overlays = testing::offer();
+        let mut raw = testing::offer();
+        raw.backend = "raw".parse().unwrap();
+        raw.caps.remove(&Cap::DiskOverlay);
+        let offers = [overlays, raw];
+        for (backend, needed, other) in [
+            ("test", Cap::DiskOverlay, Cap::DiskMaterialize),
+            ("raw", Cap::DiskMaterialize, Cap::DiskOverlay),
+        ] {
+            let vm = spec(json!({
+                "disks": { "root": { "source": { "image": "debian" } } },
+                "placement": { "require": { "backend": backend } },
+            }));
+            let needs = vm.needs_on(offers.iter());
+            assert_eq!(needs.caps[&needed], "disks.root.source");
+            assert!(!needs.caps.contains_key(&other), "{backend}");
+        }
     }
 
     #[test]

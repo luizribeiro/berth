@@ -196,9 +196,10 @@ use `roostd --backend vz`.
   QCOW2 images automatically when you create a VM.
   The [Alpine lab](experiments/macos-lab.md#install-a-persistent-alpine-guest)
   installs a persistent root through a guest. Read the
-  [hardware profile requirements](guide/portability.md#hardware-profiles) before
-  choosing `--profile arm64-linux-v1`. Switching requires explicit consent
-  to lose firmware variables and a working fallback loader.
+  [requirements for changing backends](guide/portability.md#change-the-backend)
+  before you create a VM that should switch. Switching requires explicit consent
+  to lose firmware variables and a working fallback loader. A VM with the
+  guest agent on VZ cannot switch to HVF.
   [Mac backups](backups.md#back-up-a-mac-hosted-linux-guest) restore as a
   new VM on the original node with the same EFI layout.
 * **Networking.** A new image VM defaults to no network card. VZ NAT with

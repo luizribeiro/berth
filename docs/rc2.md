@@ -45,7 +45,7 @@ A node shares one reservation ledger and runtime bundle across ordered offers. A
 | CPU and devices | Host or named models | Native ARM64 | Refuse incompatible architectures, required models, identity devices or missing isolation |
 | Stopped migration | QEMU only | Blocked | Verify stage, fence, commit one owner, resume retries and allow cancellation before handover |
 
-Test the portable ARM64 profile with EFI fallback, virtio block, stable disk identifiers, persistent root, console, no nesting, and no dependence on a specific PCI address. Start offline, then test identical guest tools, policy and forwarding. Repeat each direction across a restart and inject interruption, capacity failure, data corruption, denied permissions and loss of a peer. Never convert through restore-as or silently reset identity. A hardware test left open must be explicitly identified in the handoff.
+Test a portable ARM64 guest with EFI fallback, virtio block, stable disk identifiers, persistent root, console, no nesting, and no dependence on a specific PCI address. Start offline, then test identical guest tools, policy and forwarding. Repeat each direction across a restart and inject interruption, capacity failure, data corruption, denied permissions and loss of a peer. Never convert through restore-as or silently reset identity. A hardware test left open must be explicitly identified in the handoff.
 
 Keep Rosetta, whole-system emulation, live migration, ASIF and additional import formats experimental. Defer macOS guests and native ZFS, LVM-thin, shared, distributed and object storage drivers.
 
@@ -68,9 +68,10 @@ checkpoint, with 114 separate end-to-end tests excluded. This checkpoint is for 
 
 ### Testing a stopped switch
 
-Choose the [`arm64-linux-v1` hardware profile](guide/portability.md#hardware-profiles)
-at creation. The profile rejects requests for an SMBIOS UUID or a VM generation ID.
-Use a disposable Linux
+Check the [requirements](guide/portability.md#change-the-backend) first. Create the VM with
+`--network none --agent off --run-strategy manual` so that both Mac backends can run it.
+Neither Mac backend offers an SMBIOS UUID or a VM generation ID, so do not require them.
+Use a disposable ARM64 Linux
 installation with `EFI/BOOT/BOOTAA64.EFI`, virtio block drivers and a root filesystem mounted
 by UUID or label. Configure both `ttyAMA0` and `hvc0` if console access is needed.
 
@@ -106,7 +107,7 @@ sleep experiment is `64219d5ce`. It is an integration build.
 | Placement | Signed host and guest architecture, accelerator, version, hard and soft selection, offline and missing offers. A changed preference keeps an existing pin. | Run the final binaries in a mixed physical fleet. Keep a blocked backend visible with its reason. |
 | Linux | x86_64 KVM conformance passed 81 cases. Debian boots, serial console, CPU weighting and real fleet use through another node passed. | Repeat on physical ARM64 KVM and two distinct physical migration hosts. |
 | Apple Silicon | Supervised ARM64 Linux on VZ and QEMU/HVF. Direct VZ boot, EFI, persistent disk, VM restart, pause, reattachment and nested workload probes. | Verify the exact packaged helpers. Check the [hardware log](experiments/macos-rc2.md) for limits on guest channels, networking, archive operations and boot inputs. |
-| Portability | Both local switch directions and both transfer directions between isolated instances on ferrum, including interruption. Linux stopped moves use separate instances with real signed transport. | Check physical node failure and return. Preserve the explicit fresh EFI requirement. An x86_64 to ARM64 conversion is outside this profile. |
+| Portability | Both local switch directions and both transfer directions between isolated instances on ferrum, including interruption. Linux stopped moves use separate instances with real signed transport. | Check physical node failure and return. Preserve the explicit fresh EFI requirement. An x86_64 to ARM64 conversion is not supported. |
 | Storage | RAW and QCOW2 conversion and export, Linux stopped snapshot rollback with a real Debian disk and EFI marker, APFS snapshot rollback on both Mac backends. | Repeat package tests, check free-space failures and keep unsupported attachment formats gated. See [storage](storage-portability.md). |
 | Backups | Encrypted backup and restore as a new VM on both Mac backends with independent raw disks. Linux rejection tests cover mismatched firmware, placement and rollback at publication. | Repeat packaged tests with signed EFI layouts. Keep the [Mac limits](backups.md#back-up-a-mac-hosted-linux-guest) explicit. |
 | Power | See the [lifecycle evidence](vm-lifecycle.md). Public pause, daemon reattachment and resume kept the boot and RAM markers. | Repeat on the final packages and on ARM64 KVM. Keep durable checkpointing experimental. |
@@ -165,6 +166,13 @@ emulation, [durable RAM saves](experiments/sleep-save.md) and
 [live migration](experiments/live-migration.md) as experiments with separate
 evidence. Do not use a successful stopped move as proof of live migration.
 
+### Upgrading from an earlier build
+
+VMs and data created with a VM profile, and moves in progress, may not load in this
+build. Finish moves and keep independent copies of the data before upgrading. Remove
+`--profile` from scripts and `placement.profile` from manifests. See
+[before you upgrade](guide/installation.md#before-you-upgrade).
+
 ### First VM on Apple Silicon
 
 The [first VM guide](guide/start.md) and [disk persistence check](guide/mac-debian.md) use the standard node package.
@@ -205,7 +213,7 @@ forward should be necessary. Each gate needs its own evidence.
    name. It must create no usable image and leave `debian-13` intact.
 3. **Automatic placement and guest access.** Follow the
    [first VM guide](guide/start.md#boot-and-log-in) with a user and an SSH
-   public key. Verify that the VM starts on creation without a profile and
+   public key. Verify that the VM starts on creation and
    `roost vm ssh web` reaches it. Check the expected account, host identity and
    `uname -m` output of `aarch64`. Never silently enable unrestricted
    networking to obtain access.

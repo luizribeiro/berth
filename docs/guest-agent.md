@@ -11,15 +11,15 @@ a forwarded port on Linux.
 
 On Apple silicon, VZ can talk to the ARM64 Linux agent even when the
 guest has no network card. QEMU/HVF has no agent channel or port forwards.
+A VM that has the channel on VZ
+[cannot switch to QEMU/HVF](guide/portability.md#change-the-backend).
 
 ## How a new machine gets it
 
 With the standard Linux KVM or Mac VZ package and agent installation enabled,
 a new VM from a supported image gets a cloud-init disk with the packages below.
 At first boot cloud-init installs the one that fits. Nothing is downloaded.
-On the console a line that begins with `roost:` says how it went. The
-[portable ARM64 profile](guide/portability.md#hardware-profiles) skips installation
-by default.
+On the console a line that begins with `roost:` says how it went.
 
 | `roost vm show` says of the agent | That is because |
 | --- | --- |

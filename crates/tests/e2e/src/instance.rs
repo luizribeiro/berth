@@ -36,7 +36,7 @@ pub enum Target {
     #[default]
     Qemu,
     Fake,
-    /// The portable profile needs an ARM guest even when CI only has x86 runners.
+    /// Changing the backend of a VM needs an ARM guest even when CI only has x86 runners.
     FakeArm64,
 }
 

@@ -84,7 +84,7 @@ To change a VM's name, run `roost vm rename builds worker` after checking that `
 
 Use `vm stop --force` or `vm reset` only if you're prepared to lose unsaved work. `vm stop --force` cuts power on all three backends. `vm reset` immediately resets the virtual hardware on QEMU/KVM and QEMU/HVF.
 
-A new VM from an image normally starts immediately. QEMU on KVM or HVF can distinguish a guest shutdown from a failure and defaults to `rerun-on-failure`. Apple's VZ lacks that signal and refuses `rerun-on-failure`, so Roost starts the VM once and uses `manual` for later starts. An explicit [`arm64-linux-v1` profile](/docs/portability/#hardware-profiles) defaults to manual startup from the first boot.
+A new VM from an image normally starts immediately. QEMU on KVM or HVF can distinguish a guest shutdown from a failure and defaults to `rerun-on-failure`. Apple's VZ lacks that signal and refuses `rerun-on-failure`, so Roost starts the VM once and uses `manual` for later starts.
 
 Set `--run-strategy` on `vm create` or `vm set` to choose a policy the backend supports. An explicit `vm stop` keeps the VM off even with `always`.
 

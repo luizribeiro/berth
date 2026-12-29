@@ -74,17 +74,19 @@ async fn the_directory_does_not_keep_services_alive_after_shutdown() {
 
 #[tokio::test]
 #[cfg(target_os = "linux")]
-async fn a_portable_image_is_only_needed_when_its_disk_is_created() {
+async fn a_materialized_image_is_only_needed_when_its_disk_is_created() {
     let world = World::arm64();
     world.host.lack([roost_caps::Cap::DiskOverlay]);
     let node = world.boot().await;
     let digest = world.storage.add_raw_image("arm");
     let image = format!("sha256:{digest}");
     let spec = json!({
-        "placement": {"profile":"arm64-linux-v1"},
+        "runStrategy": "manual",
+        "nics": {},
+        "agent": {"install":"off"},
         "disks": {"root":{"source":{"image":image}}},
     });
-    let vm = id(&node.create("portable", spec).await);
+    let vm = id(&node.create("raw", spec).await);
     assert_eq!(volume_ops(&world), ["nvram", "materialize"]);
     let disk = &node.definition(vm).await["disks"]["root"];
     assert_eq!(disk["size"], 1);
@@ -126,7 +128,6 @@ async fn an_image_boots_once_on_a_host_without_overlays_or_shutdown_events() {
     });
     let web = node.create("web", spec.clone()).await;
     assert_eq!(web.status.phase, VmPhase::Running);
-    assert!(web.spec.placement.profile.is_none());
     assert_eq!(web.spec.run_strategy, Some(roost_spec::RunStrategy::Manual));
     assert!(web.spec.nics.as_ref().unwrap().is_empty());
     let vm = id(&web);

@@ -99,7 +99,10 @@ pub enum Command {
         /// The new name.
         name: Name,
     },
-    /// Switch a stopped arm64-linux-v1 VM to another backend on the same node.
+    /// Switch a stopped ARM64 VM to another backend on the same node.
+    ///
+    /// The new backend must support everything that the VM was granted. Create the VM with
+    /// `--agent off`, `--network none` or `--run-strategy manual` to do without what it lacks.
     ///
     /// Switching replaces the EFI variables, including custom boot entries. Check that the
     /// guest can start from EFI/BOOT/BOOTAA64.EFI before using --reset-efi.
@@ -125,7 +128,7 @@ pub enum Command {
         /// The name or id of the destination node.
         #[arg(long)]
         to: NodeRef,
-        /// Reconfigure a portable guest for this backend at the destination.
+        /// Reconfigure an ARM64 guest for this backend at the destination.
         #[arg(long, conflicts_with = "cancel")]
         backend: Option<roost_caps::BackendId>,
         /// Replace EFI variables, including boot entries. Requires a working EFI fallback loader.

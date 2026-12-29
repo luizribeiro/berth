@@ -251,14 +251,27 @@ fn transfer(fleet: &Fleet<'_>, source: &Peer, target: &Peer, vm: &Vm, mode: Tran
     let exact: MoveReply =
         serde_json::from_value(fleet.blocked(&[args.as_slice(), &["--dry-run"]].concat(), None))
             .unwrap();
-    assert!(
-        !exact.complete
-            && exact
+    assert!(!exact.complete, "{exact:?}");
+    if source.backend != target.backend {
+        assert!(
+            exact
                 .blockers
                 .iter()
                 .any(|b| b.contains("incompatible backends")),
-        "{exact:?}"
-    );
+            "{exact:?}"
+        );
+    } else {
+        let report = fleet.cli(&["vm", "compatibility", uid]);
+        assert!(
+            report["checks"].as_array().unwrap().iter().any(|check| {
+                check["node"] == target.id.to_string()
+                    && check["action"] == "portableMove"
+                    && check["state"] == "ready"
+                    && check["requiresEfiReset"] == true
+            }),
+            "{report}"
+        );
+    }
     if mode != Transfer::MissingWorker {
         let why = "macOS transfers require an explicit backend and fresh EFI";
         assert!(exact.blockers.iter().any(|b| b == why), "{exact:?}");
@@ -320,21 +333,17 @@ fn transfer(fleet: &Fleet<'_>, source: &Peer, target: &Peer, vm: &Vm, mode: Tran
     assert_eq!(storage(&target.lab.state, uid, target.backend), received);
 }
 
-fn round_trip(first: &str, mode: Transfer) {
-    let apple = Peer::start("apple", "vz", false);
-    let hvf = Peer::start("hvf", "qemu", mode == Transfer::MissingWorker);
-    let fleet = Fleet::join(&apple.lab, &hvf.lab, apple.name, hvf.name);
+fn round_trip(from: &'static str, to: &'static str, mode: Transfer) {
+    let first = &Peer::start("one", from, false);
+    let other = &Peer::start("two", to, mode == Transfer::MissingWorker);
+    let fleet = Fleet::join(&first.lab, &other.lab, first.name, other.name);
     let nodes = fleet.online();
-    for peer in [&apple, &hvf] {
+    for peer in [first, other] {
         peer.check_offer(&nodes[peer.name]);
     }
     assert_eq!(fleet.cli(&["fleet", "relay", "list"])["items"], json!([]));
-    let (first, other) = if first == "vz" {
-        (&apple, &hvf)
-    } else {
-        (&hvf, &apple)
-    };
-    let request = json!({"memory":{"mib":1024},"disks":{"root":{"source":"blank","size":1}},"nics":{},"runStrategy":"manual"});
+    let apple = if from == "vz" { first } else { other };
+    let request = json!({"memory":{"mib":1024},"disks":{"root":{"source":"blank","size":1}},"nics":{},"agent":{"install":"off"},"runStrategy":"manual"});
     let vm: Vm = serde_json::from_value(fleet.input(
         &[
             "vm",
@@ -342,8 +351,6 @@ fn round_trip(first: &str, mode: Transfer) {
             "arm",
             "--on",
             first.name,
-            "--profile",
-            "arm64-linux-v1",
             "--protected",
             "off",
             "-f",
@@ -357,7 +364,7 @@ fn round_trip(first: &str, mode: Transfer) {
     assert!(initial.status.incarnation.is_none() && initial.status.last_stop.is_none());
     seed_efi(&first.lab.state, uid, &fixture("alpine.raw"), true);
     let mut saved = first.boot(&fleet, &vm, "fresh");
-    let mut identity = (first.backend == "vz").then(|| machine_id(&apple, uid));
+    let mut identity = (first.backend == "vz").then(|| machine_id(apple, uid));
     for (source, target) in [(first, other), (other, first)] {
         let step = if mode == Transfer::Interrupt && target.name != first.name {
             Transfer::Complete
@@ -370,33 +377,39 @@ fn round_trip(first: &str, mode: Transfer) {
         }
         saved = target.boot(&fleet, &vm, &saved);
         if target.backend == "vz" && identity.is_none() {
-            identity = Some(machine_id(&apple, uid));
+            identity = Some(machine_id(apple, uid));
         }
     }
-    assert_eq!(machine_id(&apple, uid), identity.unwrap());
+    assert_eq!(machine_id(apple, uid), identity.unwrap());
     first.delete(&fleet, uid);
+}
+
+#[test]
+#[ignore = "e2e; shows vm.compatibility vm.move vm.move.preflight on vz-arm64>vz-arm64; refuses vm.move vm.move.preflight on vz-arm64>vz-arm64"]
+fn alpine_moves_between_vz_nodes_with_fresh_efi() {
+    round_trip("vz", "vz", Transfer::Complete);
 }
 
 #[test]
 #[ignore = "e2e; shows vm.move vm.move.preflight on vz-arm64>hvf-arm64 hvf-arm64>vz-arm64; refuses vm.move vm.move.preflight on vz-arm64>hvf-arm64 hvf-arm64>vz-arm64"]
 fn alpine_moves_from_vz_to_hvf_and_back() {
-    round_trip("vz", Transfer::Complete);
+    round_trip("vz", "qemu", Transfer::Complete);
 }
 
 #[test]
 #[ignore = "e2e; shows vm.move vm.move.preflight on vz-arm64>hvf-arm64 hvf-arm64>vz-arm64; refuses vm.move vm.move.preflight on vz-arm64>hvf-arm64 hvf-arm64>vz-arm64"]
 fn interrupted_return_to_vz_preserves_the_source_fence() {
-    round_trip("vz", Transfer::Interrupt);
+    round_trip("vz", "qemu", Transfer::Interrupt);
 }
 
 #[test]
 #[ignore = "e2e; shows vm.move vm.move.preflight on vz-arm64>hvf-arm64 hvf-arm64>vz-arm64; refuses vm.move vm.move.preflight on vz-arm64>hvf-arm64 hvf-arm64>vz-arm64"]
 fn interrupted_return_to_hvf_preserves_the_source_fence() {
-    round_trip("qemu", Transfer::Interrupt);
+    round_trip("qemu", "vz", Transfer::Interrupt);
 }
 
 #[test]
 #[ignore = "e2e; refuses vm.move vm.move.preflight on vz-arm64>hvf-arm64"]
 fn missing_archive_worker_refuses_move_before_fencing() {
-    round_trip("vz", Transfer::MissingWorker);
+    round_trip("vz", "qemu", Transfer::MissingWorker);
 }

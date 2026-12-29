@@ -68,7 +68,6 @@ impl SpecTargets {
             placement:
                 PlacementSpec {
                     target,
-                    profile: _,
                     // These only say which of the nodes.
                     require:
                         PlacementRequire {

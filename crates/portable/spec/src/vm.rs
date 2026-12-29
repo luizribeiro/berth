@@ -569,6 +569,16 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_is_an_unknown_field_of_the_placement() {
+        let spec = json!({ "placement": { "profile": "arm64-linux-v1" } });
+        let error = serde_json::from_value::<VmSpec>(spec).unwrap_err();
+        assert!(
+            error.to_string().starts_with("unknown field `profile`"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn image_references_are_names_or_digests() {
         let digest = format!("sha256:{}", Sha256::of(b"image"));
         assert!(matches!(digest.parse(), Ok(ImageRef::Digest(_))));

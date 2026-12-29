@@ -21,6 +21,12 @@ For automatic startup at boot, use the NixOS system service. It runs each VM und
 
 These guides cover Roost 0.1.0-rc.2. Compare `roost --version` and `roostd --version` on the host. Keep the CLI, daemon and runtime helpers on the same release. Run the Nix commands in these guides from the root of the [matching source checkout](/releases/).
 
+### Before you upgrade
+
+Roost no longer has VM profiles. **VMs and data created with `--profile` or `placement.profile` may not load after you upgrade.** The same is true of any move still in progress. There is no automatic migration.
+
+Finish every move first. Copy the data you need to a place outside Roost. Don't rely on a Roost backup of such a VM as your only copy. Then remove `--profile` from your scripts and `placement.profile` from your manifests.
+
 ## Run as your own user
 
 On Linux and macOS, [follow the first VM guide](/docs/start/#open-a-shell). `nix shell .` provides the client and the node for the lifetime of the shell. Your VM data lives outside it, under `~/.local/state/roost/default` by default. Roost remembers the node as the `local` [context](/docs/connections/), so new shells need no settings. After a reboot, the next command offers to start it, or run `roost local start`.

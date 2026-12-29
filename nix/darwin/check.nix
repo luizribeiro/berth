@@ -10,7 +10,7 @@ let
     node.storageRoots = [ "/srv/guests" ];
     volumes.data.spec.size = 8;
     vms.web.spec = {
-      placement.profile = "arm64-linux-v1";
+      runStrategy = "manual";
       cpu.vcpus = 2;
     };
     prune = false;
@@ -192,6 +192,6 @@ pkgs.runCommand "roost-darwin-module" { } ''
   grep -Fx 'ovmf-vars = "/images/vars"' ${bundle mixed}
   grep -F 'memoryMib = 4096' ${node}
   grep -F 'manifest = "${manifest}"' ${node}
-  grep -F 'arm64-linux-v1' ${manifest}
+  grep -F '"manual"' ${manifest}
   touch "$out"
 ''

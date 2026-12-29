@@ -19,9 +19,7 @@ pub use limits::{
     Share, ShareLimit, VmSize, grown_over_limit, limits_of, over_limit, strictest, validate_limits,
 };
 pub use merge::merge;
-pub use placement::{
-    PlacementPrefer, PlacementRequire, PlacementSpec, PlacementTarget, Strategy, VmProfile,
-};
+pub use placement::{PlacementPrefer, PlacementRequire, PlacementSpec, PlacementTarget, Strategy};
 use resolve::path;
 pub use resolve::{
     Asker, CompleteSpec, Completed, Level, SpecChange, built_in, drop_unusable, resolve, rewrite,

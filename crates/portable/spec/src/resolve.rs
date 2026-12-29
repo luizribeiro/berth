@@ -324,7 +324,7 @@ impl Completed {
         offers: impl Iterator<Item = &'a Offer> + Clone,
         before: Option<&Self>,
     ) -> Option<Self> {
-        if self.spec.portable_arm64() || !self.spec.materialize_images(offers.clone()) {
+        if !self.spec.materialize_images(offers.clone()) {
             return None;
         }
         let implicit_nics = self.origins.contains_key(path::NICS)
@@ -845,12 +845,17 @@ impl Fill<'_> {
 
     /// Whoever said nothing is not refused for a default. Levels that allow nothing together leave
     /// it, so that the limits refuse the VM.
-    fn agent(&mut self, install: &mut Option<AgentInstall>, built_in: AgentInstall) {
+    fn agent(&mut self, install: &mut Option<AgentInstall>) {
         if install.is_some() {
             return;
         }
         let path = path::AGENT_INSTALL;
-        self.field(path, install, |defaults| defaults.agent.install, built_in);
+        self.field(
+            path,
+            install,
+            |defaults| defaults.agent.install,
+            built_in::AGENT_INSTALL,
+        );
         let is_allowed = |other: &&AgentInstall| who_forbids(**other, self.levels).is_none();
         let other = AgentInstall::ALL.iter().find(is_allowed);
         if let Some(value) = install
@@ -879,10 +884,6 @@ pub(crate) fn fill(
     asker: Asker,
     levels: &[Level<'_>],
 ) -> Completed {
-    let portable = spec.portable_arm64();
-    if portable {
-        spec.arch.get_or_insert(roost_types::Arch::Aarch64);
-    }
     let VmSpec {
         cpu:
             CpuSpec {
@@ -929,26 +930,14 @@ pub(crate) fn fill(
         fill.cut(path::CPU_WEIGHT, weight, CutBy::Grant, cpu_weight);
     }
     fill.limited(path::MEMORY, mib, built_in::MEMORY, |most| most.memory_mib);
-    let interfaces = if portable {
-        BTreeMap::new()
-    } else {
-        built_in::nics()
-    };
-    fill.field(path::NICS, nics, |_| None, interfaces);
-    fill.agent(
-        install,
-        if portable {
-            AgentInstall::Off
-        } else {
-            built_in::AGENT_INSTALL
-        },
+    fill.field(path::NICS, nics, |_| None, built_in::nics());
+    fill.agent(install);
+    fill.field(
+        path::RUN_STRATEGY,
+        run_strategy,
+        |_| None,
+        built_in::RUN_STRATEGY,
     );
-    let strategy = if portable {
-        RunStrategy::Manual
-    } else {
-        built_in::RUN_STRATEGY
-    };
-    fill.field(path::RUN_STRATEGY, run_strategy, |_| None, strategy);
     fill.field(
         path::GRACEFUL,
         graceful,

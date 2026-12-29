@@ -6,7 +6,7 @@ use roost_api::{
 };
 use roost_caps::BackendId;
 use roost_client::{Client, ClientError};
-use roost_types::{Name, NodeId, VmId, VmRef};
+use roost_types::{Arch, Name, NodeId, VmId, VmRef};
 use serde::Serialize;
 
 use super::{EFI_WARNING, Which};
@@ -97,9 +97,6 @@ impl Check {
                         check.state = State::Blocked;
                     }
                     check.reasons.push(problem.to_string());
-                    check
-                        .reasons
-                        .extend(problem.fields.iter().map(ToString::to_string));
                     check.reasons.extend(problem.hint.iter().cloned());
                     check.problem = Some(problem);
                 }
@@ -233,6 +230,11 @@ pub(super) async fn run(app: &App, which: Which) -> anyhow::Result<()> {
     let nodes = client
         .call(&ops::NODE_LIST, NoPath {}, ListQuery::default(), NoBody)
         .await?;
+    let source = nodes
+        .items
+        .iter()
+        .find(|node| node.status.id == vm.status.node.id);
+    let arch = vm.spec.arch.or_else(|| source.map(|node| node.status.arch));
     let mut report = Report {
         vm: vm.metadata.id.parse()?,
         resource_version: vm.metadata.resource_version.clone(),
@@ -250,25 +252,39 @@ pub(super) async fn run(app: &App, which: Which) -> anyhow::Result<()> {
             continue;
         }
         let local = node.status.id == report.current_node;
-        let exact = (!local).then_some((&report.current_backend, Action::Move));
-        // The same backend can have a different device layout on another host.
-        let switches = node.status.offers.iter().filter_map(|offer| {
-            if local {
-                (offer.backend != report.current_backend)
-                    .then_some((&offer.backend, Action::Switch))
-            } else {
-                vm.spec
-                    .portable_arm64()
-                    .then_some((&offer.backend, Action::PortableMove))
+        let mut retry = false;
+        if !local {
+            let exact = Check::probe(
+                &client,
+                &report,
+                which.project.clone(),
+                node,
+                &report.current_backend,
+                Action::Move,
+            )
+            .await;
+            // Even with the same backend, Macs need a fresh EFI store at the destination.
+            retry = exact.state == State::Blocked;
+            report.checks.push(exact);
+        }
+        if node.status.arch != Arch::Aarch64 || arch.is_some_and(|arch| arch != Arch::Aarch64) {
+            continue;
+        }
+        let action = if local {
+            Action::Switch
+        } else {
+            Action::PortableMove
+        };
+        for offer in &node.status.offers {
+            if offer.backend == report.current_backend && !retry {
+                continue;
             }
-        });
-        for (backend, action) in exact.into_iter().chain(switches) {
             let check = Check::probe(
                 &client,
                 &report,
                 which.project.clone(),
                 node,
-                backend,
+                &offer.backend,
                 action,
             )
             .await;

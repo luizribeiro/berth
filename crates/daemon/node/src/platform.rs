@@ -679,24 +679,36 @@ esac
     }
 
     #[test]
-    fn both_apple_silicon_engines_render_a_portable_efi_guest() {
+    fn both_apple_silicon_engines_render_an_efi_guest_without_an_agent() {
         use roost_backend_qemu::QemuHvfLower;
         use roost_spec::CompleteSpec;
 
         let host = props::host(Arch::Aarch64);
-        let vz =
-            br#"{"efi":true,"minMemoryMiB":4,"maxVcpus":64,"maxMemoryMiB":524288,"minVcpus":1}"#;
+        let vz = br#"{"efi":true,"vsock":true,"minMemoryMiB":4,"maxVcpus":64,"maxMemoryMiB":524288,"minVcpus":1}"#;
         let vz = Engine::from_facts::<VzLower>(VzLower::interpret(&host, vz).unwrap());
         let qemu = Engine::from_facts::<QemuHvfLower>(
             QemuHvfLower::interpret(&host, PAUSED_HVF.as_bytes()).unwrap(),
         );
         let mut node = platform(&host, vec![vz, qemu]);
-        let profile = json!({
-            "placement":{"profile":"arm64-linux-v1"},
-            "runStrategy":"manual",
-            "disks":{"root":{"source":"blank","size":10},"data":{"source":"blank","size":10}}
-        });
-        let mut needs = CompleteSpec::built_in(serde_json::from_value(profile).unwrap()).needs();
+        let needs = |agent: &str| {
+            let spec = json!({
+                "runStrategy":"manual",
+                "nics":{},
+                "agent":{"install":agent},
+                "disks":{"root":{"source":"blank","size":10},"data":{"source":"blank","size":10}}
+            });
+            CompleteSpec::built_in(serde_json::from_value(spec).unwrap()).needs()
+        };
+        // The agent may be the guest's only login path.
+        let mut with_agent = needs("on");
+        let granted = node.select(&with_agent, None).unwrap().grant(&with_agent);
+        assert!(granted.contains(&Cap::VsockChannel));
+        with_agent.keep(&granted);
+        with_agent.backend = Some(QemuHvfLower::ID.parse().unwrap());
+        let refused = node.select(&with_agent, None).unwrap().refuse(&with_agent);
+        assert!(refused.to_string().contains("agent"), "{refused}");
+
+        let mut needs = needs("off");
         let mut spec = props::example(host.arch);
         spec.has = node.select(&needs, None).unwrap().grant(&needs);
         spec.seed = None;

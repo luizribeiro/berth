@@ -15,13 +15,10 @@ use crate::{
 /// decided what it needs of a backend.
 impl CompleteSpec {
     pub fn needs(&self) -> Needs {
-        self.needs_for_images(self.portable_arm64())
+        self.disk_needs(Some(Cap::DiskOverlay))
     }
 
     pub fn materialize_images<'a>(&self, offers: impl Iterator<Item = &'a Offer> + Clone) -> bool {
-        if self.portable_arm64() {
-            return true;
-        }
         if !self
             .disks
             .values()
@@ -41,11 +38,7 @@ impl CompleteSpec {
     }
 
     pub fn needs_on<'a>(&self, offers: impl Iterator<Item = &'a Offer> + Clone) -> Needs {
-        self.needs_for_images(self.materialize_images(offers))
-    }
-
-    fn needs_for_images(&self, materialize: bool) -> Needs {
-        self.disk_needs(Some(if materialize {
+        self.disk_needs(Some(if self.materialize_images(offers) {
             Cap::DiskMaterialize
         } else {
             Cap::DiskOverlay
@@ -95,7 +88,6 @@ impl CompleteSpec {
             protected: _,
             placement:
                 PlacementSpec {
-                    profile: _,
                     target: _,
                     require:
                         PlacementRequire {
@@ -176,18 +168,6 @@ impl CompleteSpec {
         if self.installs_agent() {
             // Without it nobody hears the agent, and the VM works as one that has none.
             needs.wish(Cap::VsockChannel, "agent.install");
-        }
-        if self.portable_arm64() {
-            // A guest that observes one of these identities can bind its installation to it.
-            for cap in [Cap::SmbiosIdentity, Cap::VmGenId] {
-                needs.wishes.remove(&cap);
-            }
-            needs.ask(Cap::PersistentNvram, "firmware.kind");
-            needs.ask(Cap::SerialConsole, "placement.profile");
-            if self.installs_agent() {
-                needs.ask(Cap::VsockChannel, "agent.install");
-                needs.ask(Cap::CloudInit, "agent.install");
-            }
         }
         for key in capabilities {
             needs.ask_key(key, "placement.require.capabilities");
@@ -404,43 +384,20 @@ mod tests {
     }
 
     #[test]
-    fn portable_arm_linux_is_offline_by_default_and_asks_for_no_backend_specific_identity() {
-        let portable = json!({"placement":{"profile":"arm64-linux-v1"}});
-        let complete = CompleteSpec::built_in(serde_json::from_value(portable.clone()).unwrap());
-        assert!(complete.portable_arm64());
-        assert!(complete.nics().is_empty());
-        assert!(!complete.installs_agent());
-        let agent =
-            needs(json!({"placement":{"profile":"arm64-linux-v1"}, "agent":{"install":"on"}}));
-        assert_eq!(agent.caps[&Cap::VsockChannel], "agent.install");
-        assert_eq!(agent.caps[&Cap::CloudInit], "agent.install");
-        assert_eq!(complete.run_strategy(), RunStrategy::Manual);
-        let required = complete.needs();
-        assert_eq!(required.arch, Some(Arch::Aarch64));
-        for cap in [
-            Cap::SerialConsole,
-            Cap::PersistentNvram,
-            Cap::BootUefi,
-            Cap::NestedOff,
-        ] {
-            assert!(required.caps.contains_key(&cap));
+    fn an_offline_arm64_vm_needs_uefi_and_only_wishes_for_an_identity() {
+        let needs = needs(json!({
+            "arch": "aarch64",
+            "nics": {},
+            "agent": { "install": "off" },
+            "runStrategy": "manual",
+        }));
+        assert_eq!(needs.arch, Some(Arch::Aarch64));
+        for cap in [Cap::BootUefi, Cap::PersistentNvram, Cap::NestedOff] {
+            assert!(needs.caps.contains_key(&cap), "{cap}");
         }
-        for cap in [Cap::SmbiosIdentity, Cap::VmGenId, Cap::VsockChannel] {
-            assert!(!required.wishes.contains_key(&cap));
-        }
-        for (patch, path) in [
-            (json!({"arch":"x86_64"}), "arch"),
-            (json!({"cpu":{"nested":true}}), "cpu.nested"),
-            (json!({"firmware":{"kind":"linux"}}), "firmware.kind"),
-            (
-                json!({"placement":{"require":{"capabilities":["identity.vmgenid"]}}}),
-                "placement.require.capabilities",
-            ),
-        ] {
-            let mut spec = portable.clone();
-            crate::merge(&mut spec, patch);
-            let errors = crate::validate(&serde_json::from_value(spec).unwrap()).unwrap_err();
-            assert!(errors.iter().any(|e| e.path == path));
+        for cap in [Cap::SmbiosIdentity, Cap::VmGenId] {
+            assert!(!needs.caps.contains_key(&cap), "{cap}");
+            assert!(needs.wishes.contains_key(&cap), "{cap}");
         }
     }
 
@@ -586,17 +543,6 @@ mod tests {
         let image = json!({ "source": { "image": "debian13" } });
         let needs = needs(json!({ "disks": { "root": image } }));
         assert_eq!(needs.caps[&Cap::DiskOverlay], "disks.root.source");
-    }
-
-    #[test]
-    fn a_portable_image_needs_a_node_that_can_give_it_an_independent_disk() {
-        let image = json!({ "source": { "image": "debian13" } });
-        let needs = needs(json!({
-            "disks": { "root": image },
-            "placement": {"profile": "arm64-linux-v1"}
-        }));
-        assert_eq!(needs.caps[&Cap::DiskMaterialize], "disks.root.source");
-        assert!(!needs.caps.contains_key(&Cap::DiskOverlay));
     }
 
     #[test]

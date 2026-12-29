@@ -1404,15 +1404,17 @@ fn failed_start(vm: &Vm) -> Option<Condition> {
 }
 
 async fn portable(node: &Node) -> VmId {
+    pinned_to_vz(node, "portable", json!({"source":"blank","size":1})).await
+}
+
+async fn pinned_to_vz(node: &Node, name: &str, root: Value) -> VmId {
     let spec = json!({
-        "arch": "aarch64",
-        "placement": {"profile":"arm64-linux-v1"},
         "runStrategy": "manual",
         "nics": {},
         "agent": {"install":"off"},
-        "disks": {"root":{"source":"blank","size":1}}
+        "disks": {"root":root}
     });
-    let vm = id(&node.create("portable", spec).await);
+    let vm = id(&node.create(name, spec).await);
     // The simulated host has only one backend. Its on-disk guest can still
     // stand in for one pinned to a backend disabled before the daemon restarted.
     node.rewrite(vm, |row| row["definition"]["abi"]["backend"] = json!("vz"))
@@ -1625,28 +1627,48 @@ fn a_switch_survives_an_interruption_at_each_host_write() {
 }
 
 #[tokio::test]
-async fn a_stopped_vm_without_the_portable_profile_keeps_its_pin() {
+async fn a_vm_that_cannot_switch_keeps_its_pin_and_hears_every_reason() {
     let world = World::arm64();
     let node = world.boot().await;
-    let vm = id(&node.create("old", json!({"runStrategy":"manual"})).await);
+    let spec = json!({"runStrategy":"manual", "cpu":{"model":"Fake-v1"}});
+    let vm = id(&node.create("old", spec).await);
     let before = node.definition(vm).await;
-    let promotion = json!({"placement": {"profile":"arm64-linux-v1"}});
-    let denied = node
-        .patch(vm, promotion, WriteOptions::default())
-        .await
-        .unwrap_err();
-    assert!(
-        denied.fields.iter().any(|e| e.path == "placement.profile"),
-        "{denied:?}"
-    );
     let (permit, mut patch, options) = switch_request(&node, vm).await;
     patch.switch_backend.as_mut().unwrap().to = "vz".parse().unwrap();
     let blocked = node.vms.patch(&permit, patch, options).await.unwrap_err();
-    assert!(
-        blocked.fields.iter().any(|e| e.path == "placement.profile"),
-        "{blocked:?}"
-    );
+    let paths: Vec<_> = blocked.fields.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(paths, ["disks", "cpu.model"], "{blocked:?}");
     assert_eq!(before, node.definition(vm).await);
+}
+
+#[tokio::test]
+#[cfg(target_os = "linux")]
+async fn only_an_independent_image_disk_switches_to_a_backend_without_overlays() {
+    let world = World::arm64();
+    let node = world.boot().await;
+    let digest = world.storage.add_raw_image("arm");
+    let image = json!({"source":{"image":format!("sha256:{digest}")}});
+    let overlay = pinned_to_vz(&node, "overlay", image.clone()).await;
+    drop(node);
+
+    world.host.lack([roost_caps::Cap::DiskOverlay]);
+    let node = world.boot().await;
+    let before = node.definition(overlay).await;
+    assert!(!before["disks"]["root"]["base"].is_null());
+    let (permit, patch, options) = switch_request(&node, overlay).await;
+    let refused = node.vms.patch(&permit, patch, options).await.unwrap_err();
+    let mut fields = refused.fields.iter();
+    assert!(fields.any(|e| e.path == "disks.root.source"), "{refused:?}");
+    assert_eq!(before, node.definition(overlay).await);
+
+    let raw = pinned_to_vz(&node, "raw", image).await;
+    let before = node.definition(raw).await;
+    assert!(before["disks"]["root"]["base"].is_null());
+    let (permit, patch, options) = switch_request(&node, raw).await;
+    node.vms.patch(&permit, patch, options).await.unwrap();
+    let after = node.definition(raw).await;
+    assert_eq!(after["abi"]["backend"], "fake");
+    assert_eq!(after["disks"], before["disks"]);
 }
 
 #[tokio::test]

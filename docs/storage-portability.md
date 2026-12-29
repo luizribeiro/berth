@@ -27,7 +27,7 @@ or copy-on-write clones.
 | --- | --- | --- |
 | Blank raw volume | The host sets the file length. Holes read as zero on a sparse filesystem. | Check available space as the guest writes. Filesystem quotas, allocation and compression affect actual consumption. |
 | Ordinary image on an overlay-capable backend | The new writable qcow2 layer refers to the immutable base by digest. | Check `storage.overlay` and `disk.overlay`. Keep the base available. A copied overlay still needs its base. |
-| Backend without overlays or [portable ARM64 profile](guide/portability.md#hardware-profiles) | A new image-backed disk becomes an independent raw disk. | Check `disk.materialize` and `storage.materialize`. Roost still retains source images named by a VM specification. |
+| Image on a backend without overlays, such as VZ or QEMU/HVF | A new image-backed disk becomes an independent raw disk. | Check `disk.materialize` and `storage.materialize`. Roost still retains source images named by a VM specification. |
 | Managed volume copy | Linux tries a reflink. macOS tries a native file clone for a regular mode-0600 source. Files that cannot share blocks may need space for a full copy. | Check `storage.copy`. The clone strategy depends on the actual source and destination filesystems. |
 | Named image conversion | A new image has its own digest and name. The new qcow2 format has no backing file. | Check `storage.convert`, the image size limit and available space. Conversion does not capture changes in a VM's writable disk. |
 

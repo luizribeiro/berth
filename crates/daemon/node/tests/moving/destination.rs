@@ -45,18 +45,18 @@ struct Site {
 }
 
 async fn boot(dir: &Path) -> Site {
-    with_source(dir, roost_types::Arch::X86_64).await
+    sites(dir, Arch::X86_64, Arch::X86_64).await
 }
 
-async fn with_source(dir: &Path, arch: Arch) -> Site {
-    sites(dir, arch, Arch::X86_64).await
+async fn sites(dir: &Path, source: Arch, target: Arch) -> Site {
+    on_host(dir, source, target, target).await
 }
 
-async fn sites(dir: &Path, arch: Arch, target: Arch) -> Site {
+async fn on_host(dir: &Path, source: Arch, target: Arch, live: Arch) -> Site {
     let home = dir.to_str().unwrap().to_owned();
     let env = ["HOME", "XDG_RUNTIME_DIR"].map(|key| (key.to_owned(), home.clone()));
     let paths = Paths::new(HostMode::User, None, &BTreeMap::from(env)).unwrap();
-    let host = Arc::new(FakeEffects::new(paths).unwrap().with_arch(target));
+    let host = Arc::new(FakeEffects::new(paths).unwrap().with_arch(live));
     let store = Store::open(&dir.join("incoming.db")).unwrap();
     let deps = Deps {
         store: store.clone(),
@@ -68,7 +68,7 @@ async fn sites(dir: &Path, arch: Arch, target: Arch) -> Site {
         backends: BackendSelection::new(HostMode::User, vec![Backend::Fake]).unwrap(),
     };
     let fleet = TestFleet::with_node_arch(deps.node.clone(), deps.clock.clone(), target);
-    fleet.add_node_with_arch("away", 2, arch);
+    fleet.add_node_with_arch("away", 2, source);
     fleet.add_node("third", 3);
     let roster = fleet.roster();
     deps.late.fill_some(SomeServices {
@@ -449,7 +449,7 @@ async fn cancellation_can_finish_after_a_crash_without_touching_a_later_attempt(
 #[tokio::test]
 async fn an_implicit_cpu_and_the_backend_pin_block_incompatible_moves() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
-    let site = with_source(dir.path(), roost_types::Arch::Aarch64).await;
+    let site = sites(dir.path(), Arch::Aarch64, Arch::X86_64).await;
     let (plan, row) = site.plan();
     assert!(row.spec().arch.is_none());
     let mut value = portable(&row).unwrap();
@@ -467,6 +467,42 @@ async fn an_implicit_cpu_and_the_backend_pin_block_incompatible_moves() {
             "{reasons:?}"
         );
     }
+    let mut reset = plan.clone();
+    reset.switch_backend = Some(roost_api::SwitchBackend {
+        to: "fake".parse().unwrap(),
+        reset_efi: true,
+    });
+    let reasons = destination.check(reset, value.clone()).await.unwrap();
+    assert!(names(&reasons, "arch"), "{reasons:?}");
+    assert!(destination.reserve(plan, value).await.is_err());
+    assert!(!site.host.requests().iter().any(|request| matches!(
+        request,
+        roost_privd_proto::HostRequest::Core(CoreRequest::AllocateUid { .. })
+    )));
+}
+
+fn names(problems: &[Problem], path: &str) -> bool {
+    let mut fields = problems.iter().flat_map(|problem| &problem.fields);
+    fields.any(|field| field.path == path)
+}
+
+#[tokio::test]
+async fn resetting_efi_checks_the_live_host_even_if_both_roster_entries_are_arm64() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let site = on_host(dir.path(), Arch::Aarch64, Arch::Aarch64, Arch::X86_64).await;
+    let (mut plan, row) = site.plan();
+    assert!(row.spec().arch.is_none());
+    plan.switch_backend = Some(roost_api::SwitchBackend {
+        to: "fake".parse().unwrap(),
+        reset_efi: true,
+    });
+    let value = portable(&row).unwrap();
+    let destination = site.destination();
+    let reasons = destination
+        .check(plan.clone(), value.clone())
+        .await
+        .unwrap();
+    assert!(names(&reasons, "arch"), "{reasons:?}");
     assert!(destination.reserve(plan, value).await.is_err());
     assert!(!site.host.requests().iter().any(|request| matches!(
         request,
@@ -475,7 +511,7 @@ async fn an_implicit_cpu_and_the_backend_pin_block_incompatible_moves() {
 }
 
 #[tokio::test]
-async fn portable_arrival_requires_the_exact_target_and_keeps_its_efi_store_on_resume() {
+async fn an_arrival_with_fresh_efi_requires_the_exact_target_and_keeps_its_store_on_resume() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let site = sites(dir.path(), Arch::Aarch64, Arch::Aarch64).await;
     let (mut plan, mut row) = site.plan();
@@ -485,16 +521,19 @@ async fn portable_arrival_requires_the_exact_target_and_keeps_its_efi_store_on_r
         reset_efi: false,
     });
     let destination = site.destination();
-    assert!(
-        !destination
-            .check(plan.clone(), portable(&row).unwrap())
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    let mut nested = portable(&row).unwrap();
+    nested["spec"]["cpu"]["nested"] = true.into();
+    let mut exact = plan.clone();
+    exact.switch_backend = None;
+    for (plan, is_blocked) in [(plan.clone(), true), (exact, false)] {
+        let reasons = destination.check(plan, nested.clone()).await.unwrap();
+        assert_eq!(names(&reasons, "cpu.nested"), is_blocked, "{reasons:?}");
+    }
     let spec = serde_json::json!({
-        "placement":{"profile":"arm64-linux-v1","require":{"backend":"vz"}},
+        "placement":{"require":{"backend":"vz"}},
         "disks":{"data":{"size":1,"source":"blank"}},
+        "nics":{},
+        "agent":{"install":"off"},
         "runStrategy":"manual"
     });
     let spec = CompleteSpec::built_in(serde_json::from_value(spec).unwrap());

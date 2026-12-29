@@ -203,7 +203,7 @@ and `image.read` on the new name, and `storage.use` on the selected pool
 (`default` if omitted). The source must be ready on this node. Roost pins
 its digest, keeps the guest architecture and refuses an existing destination.
 The qcow2 writer omits all-zero data clusters. For qcow2 inputs, the same
-format and temporary space limits apply as for portable disks below.
+format and temporary space limits apply as for independent raw disks below.
 
 Inside a guest with the agent `roost` asks the guest's own host, which gives it the
 rights of the VM. Only root and the members of the guest's group `roost-guest` can use it.
@@ -471,8 +471,8 @@ on filesystem health, permissions and free space. On Linux, volume copies try a
 reflink first and fall back to copying data. A pool can create a qcow2 overlay
 even when a particular VM backend cannot attach it. Check `roost node show` too.
 
-On a Mac or with the [portable ARM64 profile](docs/guide/portability.md#hardware-profiles),
-an image-backed disk starts as an independent raw copy. This requires `disk.materialize` on the node
+On a Mac, an image-backed disk starts as an independent raw copy.
+This requires `disk.materialize` on the node
 and `storage.materialize` on the pool. Use raw or a clean standalone qcow2 v3
 image with standard L2 entries and either no compression or DEFLATE.
 Zstandard images can be imported but cannot be expanded. Expansion
@@ -500,8 +500,10 @@ requires a particular hypervisor, or `--prefer-backend` when compatible
 alternatives are allowed. Changing a preference does not move a VM.
 
 For an existing VM run `roost vm compatibility NAME`. For an ARM64 guest
-intended to switch between VZ and QEMU, read the [portable guest
-requirements](docs/guide/portability.md#hardware-profiles) before creating it.
+intended to switch between VZ and QEMU, read the [requirements for changing
+backends](docs/guide/portability.md#change-the-backend) before creating it.
+An ordinary Debian VM on VZ normally cannot switch to HVF, because HVF has
+no channel for its guest agent.
 Cross-backend switches require a stopped VM and explicit consent to
 replace firmware variables. A dry run cannot verify the guest's fallback
 bootloader. Keep a recovery copy.

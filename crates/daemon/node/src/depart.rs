@@ -32,7 +32,7 @@ fn restrictions(
     row: &VmRow,
     roster: &Roster,
     node: &Node,
-    switching: bool,
+    reset_to: Option<NodeId>,
 ) -> Result<Vec<String>, StoreError> {
     let mut reasons = Vec::new();
     let mut reject = |test, why: &str| {
@@ -67,7 +67,7 @@ fn restrictions(
     if let Some(reason) = super::platform::transfer_blocker(
         &node.deps.backends,
         node.deps.host.supports_portable_archive(),
-        switching,
+        reset_to.is_some(),
         row.definition
             .disks
             .values()
@@ -116,6 +116,13 @@ fn restrictions(
         row.unused.iter().any(|v| v.keep) || !row.drop.is_empty(),
         "the VM has volumes waiting to be released",
     );
+    if let Some(to) = reset_to {
+        let target = roster.node(&to).map(|target| target.arch);
+        let hosts = std::iter::once(node.platform.arch).chain(target);
+        if let Err(problem) = super::switch::check_reset(row.spec(), hosts) {
+            reasons.push(problem.detail);
+        }
+    }
     Ok(reasons)
 }
 
@@ -130,7 +137,8 @@ impl Node {
         if self.signed(row)? != plan.source {
             return Err(StoreError::Stale);
         }
-        let blockers = restrictions(tx, row, roster, self, plan.switch_backend.is_some())?;
+        let reset_to = plan.switch_backend.is_some().then_some(plan.to);
+        let blockers = restrictions(tx, row, roster, self, reset_to)?;
         if let Some(reason) = blockers.first() {
             return Err(conflict(reason).into());
         }
@@ -209,12 +217,8 @@ impl Source for Handle {
                 }
                 let row = stored.record;
                 let roster = fleet.roster();
-                let mut blockers = restrictions(tx, &row, &roster, &local, switch_backend.is_some())?;
-                if switch_backend.is_some()
-                    && let Err(problem) = super::switch::portable_efi(row.spec())
-                {
-                    blockers.push(problem.detail);
-                }
+                let reset_to = switch_backend.is_some().then_some(to);
+                let mut blockers = restrictions(tx, &row, &roster, &local, reset_to)?;
                 let mut plan = Move {
                     switch_backend,
                     operation: OperationId::new(local.deps.clock.now(), rand::random()),
@@ -285,9 +289,6 @@ impl Source for Handle {
                 return Err(StoreError::Stale);
             }
             local.revalidate_departure(tx, &row, moves.roster, &plan)?;
-            if plan.switch_backend.is_some() {
-                super::switch::portable_efi(row.spec())?;
-            }
             moves.begin(tx, plan.clone())?;
             if row.lock.is_some() {
                 return require_locked(&row, &plan);

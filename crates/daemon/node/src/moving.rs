@@ -463,7 +463,10 @@ impl Node {
             problems.push(conflict(reason));
         }
         if let Some(switch) = &plan.switch_backend {
-            super::switch::portable_efi(row.spec())?;
+            let hosts = [source.arch, target.arch, self.platform.arch];
+            if let Err(problem) = super::switch::check_reset(row.spec(), hosts) {
+                problems.push(problem);
+            }
             super::switch::retarget(&mut row.definition, switch.to.clone())?;
         }
         let mut placement = row.spec().placement.clone();

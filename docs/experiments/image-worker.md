@@ -70,22 +70,10 @@ passed 8 default supervisor tests and 11 with Wasmi enabled. Earlier TCG runs
 covered Linux 5.10. Physical ARM64 Linux remains unverified.
 
 On macOS 27.0.1 the standard package passed the VZ pull and HVF import
-checks below. To try VZ as the local owner, use `.#roost` and `.#roost-node`
-from the same checkout with a disposable home and no saved fleet context.
-Set `PUBLIC_KEY` to a `.pub` path and use `URL` and
-`QCOW_SHA` from the [Debian 13 ARM64 test](../../crates/portable/image-codec/tests/fixtures/debian.rs).
-
-```sh
-roostd user up
-roost --timeout 180s image pull debian-13 "$URL" --sha256 "$QCOW_SHA" --arch aarch64
-roost --timeout 180s vm create web --image debian-13 --profile arm64-linux-v1 --ssh-key "$PUBLIC_KEY"
-roost vm start web
-```
-
-Omitting the profile failed placement. The key alone gives no offline SSH
-transport. A separate VZ test provided a locally built ARM64 agent via a data
+checks. A separate VZ test supplied a locally built ARM64 agent via a data
 disk and NoCloud. SSH verified the same host key and file after a cold restart.
-The Mac package does not install the agent.
+The current Mac package includes the agent. Follow [Your first VM](../guide/start.md)
+to repeat the download and SSH checks with VZ.
 
 Delegated public-only pulls on Mac fail closed because local network discovery
 reads Linux `/proc` files. Use an authorized local import or a ready image.

@@ -51,20 +51,15 @@ fn check_offer(lab: &Lab, backend: &str, supported: bool) {
     assert_eq!(caps.contains(&json!("cpu.nested")), supported, "{offer}");
 }
 
-fn refused(lab: &Lab, backend: &str, flags: &[&str], reason: &str) {
-    let create = ["vm", "create", "arm", "--backend", backend, "--nested"];
-    let output = lab.output(
-        &[&create[..], flags, &["-f", "-"]].concat(),
-        Some(&spec(true).to_string()),
-    );
+fn refused(lab: &Lab, args: &[&str], input: Option<&str>) {
+    let output = lab.output(args, input);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let error = String::from_utf8_lossy(&output.stderr);
     let response = String::from_utf8_lossy(&output.stdout);
     assert!(
-        error.contains(reason) || response.contains(reason),
+        error.contains("cpu.nested") || response.contains("cpu.nested"),
         "{output:?}"
     );
-    assert_eq!(lab.cli(&["vm", "list"])["items"], json!([]));
 }
 
 fn exercise(backend: &str, image: Option<&Path>) {
@@ -76,13 +71,8 @@ fn exercise(backend: &str, image: Option<&Path>) {
     let lab = Lab::new("nested");
     lab.up(backend);
     check_offer(&lab, backend, supported);
-    refused(
-        &lab,
-        backend,
-        &["--profile", "arm64-linux-v1", "--dry-run"],
-        "nesting off",
-    );
 
+    let other = if backend == "vz" { "qemu" } else { "vz" };
     let spec = spec(image.is_some()).to_string();
     let create = ["vm", "create", "arm", "--backend", backend];
     for (nested, flags) in [
@@ -90,11 +80,12 @@ fn exercise(backend: &str, image: Option<&Path>) {
         (true, &["--nested"][..]),
         (false, &["--nested", "off"][..]),
     ] {
+        let args = [&create[..], flags, &["--protected", "off", "-f", "-"]].concat();
         if nested && !supported {
-            refused(&lab, backend, &[], "cpu.nested");
+            refused(&lab, &args, Some(&spec));
+            assert_eq!(lab.cli(&["vm", "list"])["items"], json!([]));
             continue;
         }
-        let args = [&create[..], flags, &["--protected", "off", "-f", "-"]].concat();
         let vm = lab.input(&args, &spec);
         let uid = vm["metadata"]["id"].as_str().unwrap();
         assert_eq!(uuid::Uuid::parse_str(uid).unwrap().to_string(), uid);
@@ -105,6 +96,10 @@ fn exercise(backend: &str, image: Option<&Path>) {
         assert!(status["lastStop"].is_null());
         assert_eq!(status["abi"]["backend"], backend);
         assert_eq!(status["nics"], json!([]));
+        if nested {
+            let switch = ["vm", "switch-backend", uid, "--to", other, "--dry-run"];
+            refused(&lab, &switch, None);
+        }
         if let Some(image) = image {
             seed_efi(&lab.state, uid, image, false);
         }

@@ -171,16 +171,17 @@ Check that the volume is free. If you changed the bundle, stop the service, rest
 Substitute the name of your installed volume for `bootdisk`. Check that `portable` is unused. To boot the installed system on VZ, run
 
 ```sh
-roost vm create portable --profile arm64-linux-v1 --backend vz --disk root=volume:bootdisk
+roost vm create portable --backend vz --disk root=volume:bootdisk \
+  --network none --agent off --run-strategy manual
 roost vm start portable
 roost vm console portable
 ```
 
-Use `--backend qemu` for HVF. For console access on both backends, configure the guest for `hvc0` and `ttyAMA0`. For backups or moves, [clone the stopped VM](/docs/virtual-machines/#clone-a-stopped-vm) to get a copy that owns its disks.
+VZ can't provide the default network or restart policy for a VM on an existing volume, so this command sets both. `--agent off` lets you switch the VM to HVF later. Use `--backend qemu` for HVF. For console access on both backends, configure the guest for `hvc0` and `ttyAMA0`. For backups or moves, [clone the stopped VM](/docs/virtual-machines/#clone-a-stopped-vm) to get a copy that owns its disks.
 
 ## Switch an installed guest between backends
 
-Switching requires the [`arm64-linux-v1` hardware profile](/docs/portability/#hardware-profiles) chosen when creating `portable`. Check the guest's EFI fallback loader before switching. The direct-kernel `lab` VM and the ordinary `web` VM from the first guide can't switch.
+A guest must [meet the requirements](/docs/portability/#change-the-backend) to switch. The options you used for `portable` work on both backends. Check the guest's EFI fallback loader before switching. The direct-kernel `lab` VM can't switch. The `web` VM from the first guide can't switch to HVF because HVF has no channel for its guest agent.
 
 Stop `portable` on VZ before previewing a switch to QEMU on the same Mac. Start and stop it first if it has pending changes. The preview can't check the loader inside the guest.
 
@@ -198,7 +199,7 @@ roost vm start portable
 roost vm show portable
 ```
 
-To return to VZ, stop the VM and repeat the preview and switch with `--to vz`. This resets EFI again. To change hosts, see [moving a portable guest](/docs/portability/#move-a-portable-arm64-guest).
+To return to VZ, stop the VM and repeat the preview and switch with `--to vz`. This resets EFI again. To change hosts, see [moving an ARM64 guest](/docs/portability/#move-a-portable-arm64-guest).
 
 ## Run with nix-darwin
 
