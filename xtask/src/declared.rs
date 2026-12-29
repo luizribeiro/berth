@@ -1,61 +1,27 @@
-//! What each call that changes something is in a manifest. A call that says nothing about it and is in
-//! neither table breaks the build of the schema, so an object cannot become part of the API and be left
-//! out of Nix.
+//! What the operations say about the manifest. A change that people can make says what it is in one, or
+//! it does not compile. A property that only the operations or only the manifest has breaks the build of
+//! the schema. So an object cannot become part of the API and be left out of Nix.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::{Context as _, bail, ensure};
-use roost_api::{AuthKind, InManifest, Method, OpScope, OpSpec, ops::OPS};
+use anyhow::{Context as _, ensure};
+use roost_api::{InManifest, OpScope, OpSpec, ops::OPS};
 
 /// The calls behind each property of a manifest.
-const DECLARED: &[(&str, &[&str])] = &[];
-
-/// Calls that no manifest makes, by what keeps them out.
-const NOT_DECLARED: &[(&str, &[&str])] = &[];
-
-/// The calls that people make to change something.
-fn writes() -> impl Iterator<Item = &'static OpSpec> {
-    let writes = |op: &&OpSpec| op.auth != AuthKind::Node && op.method != Method::Get;
-    OPS.iter().copied().filter(writes)
-}
-
-/// The calls behind each property of a manifest. Fails when the API and the tables above do not say
-/// exactly once what each call is in it.
-fn declared() -> anyhow::Result<BTreeMap<&'static str, Vec<&'static OpSpec>>> {
-    let under = DECLARED
-        .iter()
-        .flat_map(|(property, ids)| ids.iter().map(move |id| (*id, Some(*property))));
-    let never = NOT_DECLARED.iter().flat_map(|(_, ids)| *ids);
-    let mut listed = BTreeMap::new();
-    for (id, property) in under.chain(never.map(|id| (*id, None))) {
-        ensure!(
-            listed.insert(id, property).is_none(),
-            "{id} is in the tables twice"
-        );
-    }
+fn declared() -> BTreeMap<&'static str, Vec<&'static OpSpec>> {
     let mut calls = BTreeMap::<_, Vec<_>>::new();
-    for op in writes() {
-        let listed = listed.remove(op.id);
-        let property = match (op.manifest, listed) {
-            (InManifest::Under(property), None) => Some(property),
-            (InManifest::Never(_), None) => None,
-            (InManifest::Unrelated, Some(property)) => property,
-            (InManifest::Unrelated, None) => bail!("nothing says what {} is in a manifest", op.id),
-            (_, Some(_)) => bail!("{} says it itself and is in a table as well", op.id),
-        };
-        if let Some(property) = property {
-            calls.entry(property).or_default().push(op);
+    for op in OPS {
+        if let InManifest::Under(property) = op.manifest {
+            calls.entry(property).or_default().push(*op);
         }
     }
-    let stale: Vec<_> = listed.keys().collect();
-    ensure!(stale.is_empty(), "the API has no {stale:?}");
-    Ok(calls)
+    calls
 }
 
 /// The properties that only the home node of a fleet can change. Fails when the API does not say
 /// everything about the manifest.
 pub fn fleet_wide(properties: &BTreeSet<String>) -> anyhow::Result<Vec<&'static str>> {
-    let calls = declared()?;
+    let calls = declared();
     let mut known: BTreeSet<_> = calls
         .keys()
         .map(|property| (*property).to_owned())
@@ -84,7 +50,7 @@ pub fn fleet_wide(properties: &BTreeSet<String>) -> anyhow::Result<Vec<&'static 
 
 #[cfg(test)]
 mod tests {
-    use roost_api::Manifest;
+    use roost_api::{Manifest, Method};
     use schemars::{SchemaGenerator, schema_for};
     use serde_json::Value;
 
@@ -126,13 +92,15 @@ mod tests {
                 (text("id").unwrap(), text("declaredUnder"))
             })
             .collect();
-        let mut now: BTreeMap<_, _> = OPS.iter().map(|op| (op.id.to_owned(), None)).collect();
-        now.extend(writes().map(|op| (op.id.to_owned(), Some("never".to_owned()))));
-        for (property, ops) in declared().unwrap() {
-            let under = |op: &OpSpec| (op.id.to_owned(), Some(property.to_owned()));
-            now.extend(ops.into_iter().map(under));
-        }
-        assert_eq!(now, frozen);
+        let now = OPS.iter().map(|op| {
+            let under = match op.manifest {
+                InManifest::Unrelated => None,
+                InManifest::Under(property) => Some(property.to_owned()),
+                InManifest::Never(_) => Some("never".to_owned()),
+            };
+            (op.id.to_owned(), under)
+        });
+        assert_eq!(now.collect::<BTreeMap<_, _>>(), frozen);
     }
 
     /// Whatever a caller can put in a request, a manifest can say too.
@@ -140,7 +108,7 @@ mod tests {
     fn an_entry_has_every_field_of_the_request() {
         let manifest = schema_for!(Manifest);
         let manifest = manifest.as_value();
-        for (property, ops) in declared().unwrap() {
+        for (property, ops) in declared() {
             for op in ops.into_iter().filter(|op| op.method == Method::Put) {
                 let mut generator = SchemaGenerator::default();
                 let request = (op.request_schema)(&mut generator).unwrap();
