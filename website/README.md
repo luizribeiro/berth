@@ -14,9 +14,9 @@ The first run installs locked dependencies. After pulling a new lockfile, run
 
 Write guides in `docs/guide/` at the root of the repository. Set `title` and `description`
 in the Markdown frontmatter. The filename becomes the URL under `/docs/`.
-Add the guide to its section in `website/src/sections.mjs` and update the expected
-order in `website/scripts/site.test.mjs`. Follow the Next links from `/docs/`,
-`/docs/fleets/` or `/docs/reference/`. Check direct links from the installation selector too.
+Add the guide to its section in `website/src/sections.mjs`. Follow the Next links from
+`/docs/`, `/docs/fleets/` or `/docs/reference/`. Check direct links from the installation
+selector too.
 
 Assume readers know VMs, SSH and ordinary shell commands. Explain Roost-specific
 behavior where it changes a decision. Keep the VM examples usable on one host

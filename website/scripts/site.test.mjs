@@ -4,6 +4,7 @@ import { existsSync, globSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
 import { parse } from 'parse5'
+import { sections } from '../src/sections.mjs'
 
 const guides = new URL('../../docs/guide/', import.meta.url)
 const output = new URL('../dist/', import.meta.url)
@@ -90,53 +91,13 @@ test('internal links, fragments and local assets resolve in the built site', () 
     assert.deepEqual([...errors], [])
 })
 
-const sections = {
-    '/docs/': [
-        'backends',
-        'start',
-        'installation',
-        'macos',
-        'mac-debian',
-        'virtual-machines',
-        'images',
-        'storage',
-        'snapshots',
-        'backups',
-        'guest-agent',
-        'networking',
-        'sandboxes',
-        'roostop',
-        'operations',
-        'declarative',
-        'troubleshooting',
-    ],
-    '/docs/fleets/': [
-        'fleet',
-        'connections',
-        'projects',
-        'users',
-        'access',
-        'storage-pools',
-        'placement',
-        'portability',
-        'settings',
-        'grants',
-        'architecture',
-        'recovery',
-        'nixos',
-        'appliance',
-    ],
-    '/docs/reference/': [
-        'reference/cli',
-        'daemon',
-        'backend-support',
-        'reference/manifest',
-        'reference/manifest/types',
-        'reference/nixos',
-        'api',
-        'reference/api',
-    ],
-}
+// The pages of each section in reading order, by the address of its overview.
+const trails = new Map(
+    sections.map(({ link, items }) => [
+        link,
+        items.flatMap((item) => item.items ?? item).map((page) => page.link),
+    ]),
+)
 
 function inspectNavigation(route, section) {
     const page = parse(readFileSync(new URL(route.slice(1) + 'index.html', output), 'utf8'))
@@ -162,22 +123,15 @@ function inspectNavigation(route, section) {
         node.childNodes?.forEach((child) => inspect(child, region))
     }
     inspect(page)
-    assert.deepEqual(tabs, Object.keys(sections), route)
+    assert.deepEqual(tabs, [...trails.keys()], route)
     assert.deepEqual(current, [section], route)
-    if (route !== '/docs/reference/api/') {
-        assert.deepEqual(
-            sidebar,
-            [section, ...sections[section].map((slug) => '/docs/' + slug + '/')],
-            route,
-        )
-    }
+    if (route !== '/docs/reference/api/') assert.deepEqual(sidebar, trails.get(section), route)
     return pagination
 }
 
 test('each section has its own sidebar and reading order', () => {
     const visited = new Set()
-    for (const [section, slugs] of Object.entries(sections)) {
-        const trail = [section, ...slugs.map((slug) => '/docs/' + slug + '/')]
+    for (const [section, trail] of trails) {
         for (const [i, route] of trail.entries()) {
             assert.ok(!visited.has(route), 'duplicate guide ' + route)
             visited.add(route)
@@ -191,6 +145,8 @@ test('each section has its own sidebar and reading order', () => {
         const url = '/docs/' + path.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '/')
         assert.ok(visited.has(url), 'missing guide ' + url)
     }
+    for (const page of ['cli', 'manifest', 'manifest/types', 'nixos', 'api'])
+        assert.ok(visited.has('/docs/reference/' + page + '/'), 'missing reference ' + page)
     inspectNavigation('/docs/reference/cli/vm/create/', '/docs/reference/')
 })
 
