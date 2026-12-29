@@ -26,7 +26,7 @@ fn assemble() -> Value {
 
     let problem = json_schema::<Problem>(&mut generator);
     let mut paths = Map::new();
-    for op in OPS {
+    for op in OPS.iter() {
         let item = paths
             .entry(op.path.to_owned())
             .or_insert_with(|| Value::Object(Map::new()));

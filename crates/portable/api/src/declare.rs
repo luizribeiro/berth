@@ -66,10 +66,9 @@ macro_rules! ops {
                 });
             )*
 
-            pub(crate) const ALL: &[&$crate::OpSpec] = $crate::declare::join![
-                &[$($name.spec),*],
-                $($(super::$child::ops::ALL),*)?
-            ];
+            pub(crate) fn all() -> Vec<&'static $crate::OpSpec> {
+                [vec![$($name.spec),*], $($(super::$child::ops::all()),*)?].concat()
+            }
 
             $(impl $crate::Collection for $resource {
                 const KIND: $crate::Kind = $crate::Kind::$resource;
@@ -106,11 +105,13 @@ macro_rules! ops {
                 }
             })?
 
-            pub(crate) const COLLECTIONS: &[&$crate::CollectionSpec] = $crate::declare::join![
-                CollectionSpec:
-                &[$(&$crate::CollectionSpec::of::<$resource>())?],
-                $($(super::$child::ops::COLLECTIONS),*)?
-            ];
+            pub(crate) fn collections() -> Vec<&'static $crate::CollectionSpec> {
+                [
+                    vec![$(const { &$crate::CollectionSpec::of::<$resource>() })?],
+                    $($(super::$child::ops::collections()),*)?
+                ]
+                .concat()
+            }
         }
     };
 }
@@ -295,61 +296,24 @@ pub(crate) const fn property(put: &OpSpec) -> &'static str {
     }
 }
 
-pub(crate) const fn count<T>(lists: &[&[T]]) -> usize {
-    let (mut at, mut count) = (0, 0);
-    while at < lists.len() {
-        count += lists[at].len();
-        at += 1;
-    }
-    count
-}
-
-/// `nothing` is only there until the array is full.
-pub(crate) const fn joined<T: Copy, const N: usize>(nothing: T, lists: &[&[T]]) -> [T; N] {
-    let mut all = [nothing; N];
-    let (mut list, mut at) = (0, 0);
-    while list < lists.len() {
-        let mut row = 0;
-        while row < lists[list].len() {
-            all[at] = lists[list][row];
-            at += 1;
-            row += 1;
-        }
-        list += 1;
-    }
-    all
-}
-
-/// One list of operations, or of what the prefix says, out of several.
-macro_rules! join {
-    ($item:ident: $($list:expr),* $(,)?) => {
-        const {
-            const LISTS: &[&[&$crate::$item]] = &[$($list),*];
-            const COUNT: usize = $crate::declare::count(LISTS);
-            &$crate::declare::joined::<_, COUNT>(&$crate::$item::NOTHING, LISTS)
-        }
-    };
-    ($($list:expr),* $(,)?) => {
-        $crate::declare::join![OpSpec: $($list),*]
-    };
-}
-
 /// The operations of modules that belong together.
 macro_rules! families {
     ($($family:ident),* $(,)?) => {
         pub(crate) mod ops {
             $(pub use super::$family::ops::*;)*
 
-            pub(crate) const ALL: &[&$crate::OpSpec] =
-                $crate::declare::join![$(super::$family::ops::ALL),*];
+            pub(crate) fn all() -> Vec<&'static $crate::OpSpec> {
+                [$(super::$family::ops::all()),*].concat()
+            }
 
-            pub(crate) const COLLECTIONS: &[&$crate::CollectionSpec] =
-                $crate::declare::join![CollectionSpec: $(super::$family::ops::COLLECTIONS),*];
+            pub(crate) fn collections() -> Vec<&'static $crate::CollectionSpec> {
+                [$(super::$family::ops::collections()),*].concat()
+            }
         }
     };
 }
 
-pub(crate) use {caller, collection, families, join, ops, privilege, rule, set};
+pub(crate) use {caller, collection, families, ops, privilege, rule, set};
 
 #[cfg(test)]
 mod tests {
@@ -405,10 +369,10 @@ mod tests {
 
         #[test]
         fn a_row_can_differ_from_its_family() {
-            let [show, change, ask] = ops::ALL else {
+            let [show, change, ask] = ops::all()[..] else {
                 panic!("three rows are three operations");
             };
-            assert!(ops::COLLECTIONS.is_empty());
+            assert!(ops::collections().is_empty());
             assert_eq!(
                 (show.version, change.version),
                 (IfMatch::Never, IfMatch::Optional)
@@ -441,13 +405,6 @@ mod tests {
                 ]
             );
         }
-    }
-
-    #[test]
-    fn lists_are_joined_in_their_order() {
-        const ALL: &[&OpSpec] = join![&[&LOOK], &[], &[&CHANGE, &LOOK]];
-        let methods: Vec<_> = ALL.iter().map(|op| op.method).collect();
-        assert_eq!(methods, [Method::Get, Method::Put, Method::Get]);
     }
 
     #[test]

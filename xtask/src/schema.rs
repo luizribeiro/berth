@@ -38,7 +38,7 @@ fn spec_schema(kind: Kind) -> Option<Schema> {
 /// left out of Nix.
 fn fleet_wide(properties: &BTreeSet<&str>) -> anyhow::Result<Vec<&'static str>> {
     let mut scopes = BTreeMap::<_, BTreeSet<_>>::new();
-    for op in OPS {
+    for op in OPS.iter() {
         if let InManifest::Under(property) = op.manifest {
             let scopes = scopes.entry(property).or_default();
             scopes.insert(op.scope == OpScope::Home);

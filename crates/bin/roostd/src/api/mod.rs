@@ -332,7 +332,7 @@ mod tests {
 
     #[test]
     fn every_operation_is_found_by_its_own_path() {
-        for spec in OPS {
+        for spec in OPS.iter() {
             let path = spec.path.replace(['{', '}'], "");
             let (found, params) = find(spec.method.key(), &path).unwrap();
             assert_eq!(found.id, spec.id);

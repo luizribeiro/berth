@@ -48,12 +48,12 @@ fn manifest(property: &str, extra: Value) -> Manifest {
 
 #[test]
 fn a_manifest_knows_its_objects_by_the_kind_of_their_collection() {
-    for found in COLLECTIONS {
+    for found in COLLECTIONS.iter() {
         let property = found.property;
         let project = (found.kind == Kind::Volume).then(|| name("default"));
         let project = project.as_ref();
         let entry = manifest(property, json!({}));
-        for other in COLLECTIONS {
+        for other in COLLECTIONS.iter() {
             let names = entry.names(other.kind, project, &name("x"));
             assert_eq!(names, other.kind == found.kind, "{property} {}", other.kind);
         }
@@ -67,7 +67,7 @@ fn a_manifest_knows_its_objects_by_the_kind_of_their_collection() {
 
 #[test]
 fn a_put_is_compared_with_the_entry_of_its_kind() {
-    for found in COLLECTIONS {
+    for found in COLLECTIONS.iter() {
         let property = found.property;
         let project = (found.kind == Kind::Volume).then(|| name("default"));
         let entry = manifest(property, json!({ "labels": { "team": "ops" } }));
@@ -89,7 +89,7 @@ fn a_put_is_compared_with_the_entry_of_its_kind() {
 fn a_mistake_in_an_entry_of_any_kind_is_found() {
     let labels: Value = (0..65).map(|n| (format!("l{n}"), json!(""))).collect();
     let mut unseen = Vec::new();
-    for found in COLLECTIONS {
+    for found in COLLECTIONS.iter() {
         let entry = manifest(found.property, json!({ "labels": labels }));
         let path = format!("{}.x.labels", found.property);
         let issues = entry.validate().err().unwrap_or_default();

@@ -64,9 +64,6 @@ fn plain<S: Serialize>(body: impl Into<PutKey<S>>) -> Result<Value, serde_json::
 }
 
 impl CollectionSpec {
-    /// Fills a list until its own entries are in it, for which any collection will do.
-    pub(crate) const NOTHING: Self = Self::of::<crate::User>();
-
     pub(crate) const fn of<C: Collection>() -> Self {
         Self {
             kind: C::KIND,
@@ -129,7 +126,7 @@ mod tests {
     #[test]
     fn each_collection_writes_and_deletes_at_its_own_path() {
         // Several collections accept exactly the same delete parameters.
-        for found in COLLECTIONS {
+        for found in COLLECTIONS.iter() {
             let path = found.get.path;
             assert_eq!((found.put.path, found.delete.path), (path, path));
             assert_eq!(path.rsplit_once('/').unwrap().0, found.list.path);

@@ -831,7 +831,7 @@ mod tests {
 
     #[test]
     fn only_whole_object_writes_and_deletes_have_manifest_kinds() {
-        for spec in OPS {
+        for spec in OPS.iter() {
             let declared =
                 matches!(spec.method, Method::Put | Method::Delete) && spec.takes_version();
             assert_eq!(spec.manifest_kind().is_some(), declared, "{}", spec.id);

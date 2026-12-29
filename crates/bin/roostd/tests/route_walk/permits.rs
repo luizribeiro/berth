@@ -152,7 +152,7 @@ async fn each_owner_of_a_check_refuses_whoever_lacks_only_that_right() {
         })
     };
     let (mut asked, mut elsewhere) = (Vec::new(), BTreeSet::new());
-    for op in OPS {
+    for op in OPS.iter() {
         for rule in op.rules {
             let Rule::Outside(Asked::Right(right, _)) = rule else {
                 continue;

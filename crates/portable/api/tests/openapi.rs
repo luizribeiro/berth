@@ -36,7 +36,7 @@ fn exporting_image_bytes_requires_a_pin_and_permission_to_use_the_image() {
 fn every_operation_is_in_the_document() {
     let document = openapi();
     let mut ids = BTreeSet::new();
-    for op in OPS {
+    for op in OPS.iter() {
         let operation = &document["paths"][op.path][op.method.key().to_ascii_lowercase()];
         assert_eq!(operation["operationId"], op.id);
         assert!(operation["responses"][op.success.to_string()].is_object());

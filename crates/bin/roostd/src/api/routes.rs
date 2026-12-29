@@ -185,10 +185,10 @@ mod tests {
     #[test]
     fn every_operation_has_a_handler_and_nothing_else_has() {
         let mut routes = handlers();
-        assert_eq!(unmatched(OPS, &routes), [""; 0]);
+        assert_eq!(unmatched(&OPS, &routes), [""; 0]);
         assert_eq!(unmatched(&OPS[1..], &routes), [OPS[0].id]);
         routes.0.remove(ops::VERSION_GET.spec.id);
-        assert_eq!(unmatched(OPS, &routes), ["version.get"]);
+        assert_eq!(unmatched(&OPS, &routes), ["version.get"]);
     }
 
     async fn version(_: Call, _: NoPath, _: NoQuery, _: NoBody) -> Result<Version, Problem> {

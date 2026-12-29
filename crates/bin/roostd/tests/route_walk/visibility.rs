@@ -41,7 +41,7 @@ async fn a_foreign_object_looks_like_none() {
     let id = &web.metadata.id;
     let guess = "01900000-0000-7000-8000-00000000abcd";
     let mut pairs = Vec::new();
-    for spec in roost_api::OPS {
+    for spec in roost_api::OPS.iter() {
         let about_a_vm = spec.path_params.contains(&"vm") && spec.scope != OpScope::Local;
         if about_a_vm || spec.id == "vm.locate" {
             let of = |vm: &str| {
@@ -226,7 +226,7 @@ async fn a_list_shows_whoever_has_no_role_only_their_own_keys() {
     let world = World::new().await;
     let web = world.vm("web").await;
     world.fill_lists();
-    for found in COLLECTIONS {
+    for found in COLLECTIONS.iter() {
         world.send(root(), world.call(found.put, &web)).await;
     }
     world.fleet.apply(RosterOp::DeletePolicy {

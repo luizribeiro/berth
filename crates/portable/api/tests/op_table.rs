@@ -49,7 +49,7 @@ fn overlapping(ops: &[&OpSpec]) -> Vec<[&'static str; 2]> {
 
 #[test]
 fn ids_are_unique() {
-    assert_eq!(repeated(OPS), [""; 0]);
+    assert_eq!(repeated(&OPS), [""; 0]);
     let vm = ops::VM_CONSOLE.spec;
     let elsewhere = OpSpec {
         path: "/v1/console",
@@ -61,7 +61,7 @@ fn ids_are_unique() {
 /// The router takes the first that fits, so the order of the declarations would decide otherwise.
 #[test]
 fn no_path_fits_two_operations() {
-    assert_eq!(overlapping(OPS), [[""; 2]; 0]);
+    assert_eq!(overlapping(&OPS), [[""; 2]; 0]);
     let vm = ops::VM_CONSOLE.spec;
     for path in [vm.path, "/v1/vms/{vm}/{view}"] {
         let renamed = OpSpec {
@@ -75,7 +75,7 @@ fn no_path_fits_two_operations() {
 
 #[test]
 fn path_templates_match_their_parameters() {
-    for op in OPS {
+    for op in OPS.iter() {
         assert_eq!(placeholders(op.path), op.path_params, "{op:?}");
         assert!(op.path.starts_with("/v1/"), "{op:?}");
     }
@@ -175,7 +175,7 @@ fn guests_reach_exactly_these_operations() {
 /// `authorize` gives a node nothing but `node.rpc`, and nobody else has it.
 #[test]
 fn node_rpc_is_for_nodes_and_nodes_have_nothing_else() {
-    for op in OPS {
+    for op in OPS.iter() {
         let internal = op.path.starts_with("/v1/node/") || op.id == "image.content";
         assert_eq!(op.auth == AuthKind::Node, internal, "{op:?}");
         assert_eq!(op.privilege == Some(Privilege::NodeRpc), internal, "{op:?}");
@@ -348,7 +348,7 @@ fn whoever_does_this_needs_exactly_this_right() {
 
 #[test]
 fn a_change_that_shows_an_object_takes_the_right_to_read_it() {
-    for found in COLLECTIONS {
+    for found in COLLECTIONS.iter() {
         assert_eq!(found.put.reads(), found.get.privilege, "{:?}", found.put);
     }
     let is_collected = |op: &OpSpec| COLLECTIONS.iter().any(|found| found.put.id == op.id);
@@ -430,7 +430,7 @@ fn managed_objects_are_guarded_against_writes_but_not_against_verbs() {
     ] {
         assert!(!guards(id), "{id}");
     }
-    for op in OPS {
+    for op in OPS.iter() {
         let writes = matches!(op.method, Method::Put | Method::Patch | Method::Delete);
         if writes && op.privilege != Some(Privilege::SelfDelete) {
             assert!(op.guards_manager(), "{op:?}");
@@ -441,7 +441,7 @@ fn managed_objects_are_guarded_against_writes_but_not_against_verbs() {
 #[test]
 fn replies_agree_with_methods_and_status() {
     let is = |op: &OpSpec, kind| op.reply == kind;
-    for op in OPS {
+    for op in OPS.iter() {
         assert_eq!(op.success == 101, is(op, PayloadKind::Upgrade), "{op:?}");
         assert_eq!(op.success == 204, is(op, PayloadKind::Empty), "{op:?}");
         if matches!(op.method, Method::Get | Method::Delete) {

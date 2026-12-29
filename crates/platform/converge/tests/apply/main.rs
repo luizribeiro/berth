@@ -169,7 +169,7 @@ async fn every_collection_is_applied_and_pruned() {
     let applied = bench.node.writes();
     bench.apply(&json!({})).await;
     let pruned = bench.node.writes();
-    for found in COLLECTIONS {
+    for found in COLLECTIONS.iter() {
         let (kind, property) = (found.kind, found.property);
         let entries = manifest[property].as_object();
         let entries = entries.unwrap_or_else(|| panic!("{kind}: add one to `everything`"));

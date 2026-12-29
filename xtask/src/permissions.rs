@@ -227,7 +227,7 @@ mod tests {
         let rows = tables.lines().filter(|line| line.starts_with("| `"));
         let entries: Vec<_> = rows.chain(sections.split("\n### ").skip(1)).collect();
         assert_eq!(entries.len(), OPS.len());
-        for op in OPS {
+        for op in OPS.iter() {
             let (row, title) = (format!("| `{}` |", op.id), format!("{}\n", op.id));
             let is_it = |entry: &&&str| entry.starts_with(&row) || entry.starts_with(&title);
             let [entry] = entries.iter().filter(is_it).collect::<Vec<_>>()[..] else {
