@@ -722,18 +722,8 @@ async fn whoever_takes_settings_from_their_manager_may_override() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_managed_vm_is_changed_in_the_name_of_its_manager() {
     let world = World::new().await;
-    let role = RoleSpec {
-        privileges: [
-            Privilege::VmRead,
-            Privilege::VmConfigure,
-            Privilege::VmCreate,
-            Privilege::VmDelete,
-        ]
-        .into(),
-        ..RoleSpec::default()
-    };
-    world.fleet.put("tuner", &PolicySpec::Role(role));
-    let entry = acl("/projects/lab", user("oscar"), "tuner");
+    // An admin could override the manager.
+    let entry = acl("/projects/lab", user("oscar"), "operator");
     world.fleet.put("oscar-lab", &entry);
     let of = |manager: Option<&str>, method: &str, path: &str, body: &Value| {
         let mut request = request(method, path, body);

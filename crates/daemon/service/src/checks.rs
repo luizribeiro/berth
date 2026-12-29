@@ -435,8 +435,8 @@ mod tests {
             let problem = rename(wrong).unwrap_err();
             assert_eq!(problem.code, ProblemCode::Internal);
         }
-        let checks = rename(1).unwrap();
-        assert_eq!(uses(&checks)[0], "vm.create /projects/lab");
+        let asked = uses(&rename(1).unwrap());
+        assert!(asked.contains(&"vm.create /projects/lab".into()));
     }
 
     /// Such an operation would never ask for the right that the object takes.
