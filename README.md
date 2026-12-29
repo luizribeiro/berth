@@ -765,12 +765,11 @@ Common tasks are available through [just](https://github.com/casey/just):
 | `just lint`               | Run clippy, denying warnings                         |
 | `just fmt`                | Format the tree (`nix fmt`)                          |
 | `just watch`              | Run [bacon](https://dystroy.org/bacon/) continuously |
-| `just schema`             | Regenerate the files that come from the API's types  |
+| `just schema`             | Regenerate the schemas, backend guide and catalogues |
 | `just docs-serve`         | Preview the [website and guides](website/README.md) locally |
 | `just docs-check`         | Build the site and check the reference, examples and links |
 | `just conformance <name>` | Run the VMM cases against `fake` or `qemu`           |
 | `just features`           | List features, reference offers and tests             |
-| `just matrix`             | Regenerate the backend guide and test catalogue      |
 | `just e2e <file>`         | Run one end-to-end suite (Linux guest tests use KVM) |
 | `just vm <name>`          | Run one test in virtual machines (needs KVM)         |
 

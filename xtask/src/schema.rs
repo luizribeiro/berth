@@ -15,7 +15,8 @@ use crate::{declared, options};
 
 /// Holds nothing but generated files, so others in it are deleted.
 const SCHEMA_DIR: &str = "crates/portable/api/schema";
-const OPENAPI: &str = "crates/portable/api/openapi.json";
+pub const OPENAPI: &str = "crates/portable/api/openapi.json";
+pub const MANIFEST: &str = "crates/portable/api/schema/manifest.json";
 const OPTIONS: &str = "nix/generated/options.nix";
 
 /// Contents by path, relative to the repository.
@@ -44,7 +45,7 @@ pub fn generated() -> anyhow::Result<Files> {
         }
     }
     let manifest = schema_for!(Manifest);
-    files.insert(schema("manifest"), json(&manifest)?);
+    files.insert(MANIFEST.into(), json(&manifest)?);
     let properties = manifest.get("properties").and_then(Value::as_object);
     let properties = properties.into_iter().flatten();
     let fleet_wide = declared::fleet_wide(&properties.map(|(name, _)| name.clone()).collect())?;

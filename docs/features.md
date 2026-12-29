@@ -76,16 +76,17 @@ routes.add(&ops::VM_MOVE, move_vm);
 
 `switch_backend` is an option that takes a permission of its own. `cancel` is a mode that needs fewer. A new one goes to the same places.
 
-1. Add the field to [`MoveVm`](../crates/portable/api/src/resources/vm/moving.rs#L64-L75). `#[serde(default)]` lets older clients omit it. Run `just schema`.
+1. Add the field to [`MoveVm`](../crates/portable/api/src/resources/vm/moving.rs#L64-L75). `#[serde(default)]` lets older clients omit it.
 2. Expose it in [the command](../crates/bin/roost/src/vm/mod.rs#L122-L140) and pass it on in [the command handler](../crates/bin/roost/src/vm/mod.rs#L359-L383). The CLI doesn't compile until it says what it sends.
 3. If it takes another permission, add a variant to [`MoveObject`](../crates/portable/api/src/resources/vm/moving.rs#L42-L58) and a line to `uses`. The daemon compiles again once [`touched`](../crates/bin/roostd/src/api/move_auth.rs#L100-L126) says what the variant stands for in a request. A mode with other permissions, like `cancel`, is also a variant of [`MoveFacts`](../crates/bin/roostd/src/api/move_auth.rs#L49-L53). `just test roost-api` fails until you change [the reviewed facts](../crates/portable/api/tests/baseline) by hand. Skip this step for an option like `dry_run`, which changes no permission.
 4. Refuse combinations that make no sense in [`validate`](../crates/bin/roostd/src/api/move_auth.rs#L151-L166), and implement the behavior in [`run`](../crates/bin/roostd/src/api/moving.rs#L238).
 5. Test the permissions [next to the rules](../crates/bin/roostd/src/api/move_auth.rs#L416-L468) and [at the destination](../crates/bin/roostd/tests/route_walk/moving.rs#L332-L355), and the behavior [with two daemons](../crates/tests/e2e/tests/moving.rs#L252-L302).
 6. If it is an outcome that a test can show by itself, [name it on the field](testing.md#naming-a-behavior), like [`#[doc(alias = "vm.move.cancel")]`](../crates/portable/api/src/resources/vm/moving.rs#L72-L74).
+7. Run `just schema`.
 
 ## What reaches the catalogue?
 
-[`just features`](../xtask/src/features/mod.rs#L194-L258) merges entries by exact key. A command contributes its own name and the operations that it is for, so the command and the operation both contribute `vm.move`. Names can also differ. `roost vm show` [calls `vm.get`](../crates/bin/roost/src/vm/mod.rs#L729-L732), so the catalogue lists `vm.show` and `vm.get` separately, and `vm.get` with `cli` among its sources.
+[`just features`](../xtask/src/features/mod.rs#L204-L254) merges entries by exact key. A command contributes its own name and the operations that it is for, so the command and the operation both contribute `vm.move`. Names can also differ. `roost vm show` [calls `vm.get`](../crates/bin/roost/src/vm/mod.rs#L729-L732), so the catalogue lists `vm.show` and `vm.get` separately, and `vm.get` with `cli` among its sources.
 
 Which arguments deserve their own key? The destination `--to` supplies data. Checking a move and cancelling one are independently testable outcomes, so we also track `vm.move.preflight` and `vm.move.cancel`.
 
@@ -97,11 +98,11 @@ Which arguments deserve their own key? The destination `--to` supplies data. Che
 | Storage operation | [`StorageCapability::ALL`](../crates/portable/types/src/platform.rs#L50-L72) includes `storage.snapshot`. [Pools advertise it](../crates/daemon/storage/src/pools.rs#L105-L126) separately from the user action `vm.snapshot.restore`. |
 | Flags, request fields, configuration, agent actions or UI pages | [Put a key on the item](testing.md#naming-a-behavior) when these expose a distinct behavior. A documentation alias in lower case with a dot is a feature, such as `#[doc(alias = "vm.expiration")]`. Other examples are `agent.exec` and [`roostop.overview`](../crates/bin/roostop/src/rows.rs#L7-L22). |
 
-Two [`VmSpec` fields](../crates/portable/spec/src/vm.rs#L17-L54), `ttl_seconds` and `on_expire`, share one workflow key, `vm.expiration`. [`CompleteSpec::needs()`](../crates/portable/spec/src/needs.rs#L14-L44) names every field so a new one forces a decision about backend requirements. **A new field or flag can still go uncatalogued.** The compiler doesn't require a feature key for it.
+Two [`VmSpec` fields](../crates/portable/spec/src/vm.rs#L17-L54), `ttl_seconds` and `on_expire`, share one workflow key, `vm.expiration`. [`CompleteSpec::needs()`](../crates/portable/spec/src/needs.rs#L14-L44) names every field so a new one forces a decision about backend requirements. **A new field appears in [the index of inputs](feature-index.json).** A new flag can still go uncatalogued.
 
 ## When adding a behavior
 
-1. Change the relevant Rust declarations and implementation. Run `just schema` for changes to [OpenAPI, JSON schemas or generated Nix options](../xtask/src/schema.rs#L60-L84), including changes to the [manifest](../crates/portable/api/src/manifest.rs#L19-L45) read by `roost apply`. Run `just matrix` after adding a command or backend capability, or changing which operations a command uses.
+1. Change the relevant Rust declarations and implementation, then run `just schema`. It writes every generated file, such as [the OpenAPI document, the JSON schemas and the Nix options](../xtask/src/schema.rs#L35-L56), [commands.json](../crates/bin/roost/commands.json) and [the index of inputs](feature-index.json).
 2. Check that the user outcome has a key. Add a workflow entry if needed.
 3. [Link tests](testing.md#linking-a-test) to what they assert. Multiple tests can cover the same key and configuration. One [move recovery test](../crates/tests/e2e/tests/moving.rs#L250-L260) checks that cancellation works early (`shows`) and is rejected later (`refuses`).
 

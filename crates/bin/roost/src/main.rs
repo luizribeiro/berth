@@ -273,7 +273,7 @@ mod tests {
             std::fs::write(&file, &expected)?;
         }
         let current = std::fs::read_to_string(file)?;
-        assert!(current == expected, "run `just matrix`");
+        assert!(current == expected, "run `just schema`");
         Ok(())
     }
 

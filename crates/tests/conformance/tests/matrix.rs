@@ -413,7 +413,7 @@ A blocked backend offers nothing. The table excludes blocked configurations.
         assert_eq!(
             fs::read_to_string(path).unwrap(),
             expected,
-            "{file}: run `just matrix`"
+            "{file}: run `just schema`"
         );
     }
 }

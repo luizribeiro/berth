@@ -100,7 +100,10 @@
         # Dependency rules, generated files and the feature catalogue.
         xtask = craneLib.mkCargoDerivation (withArtifacts {
           pnameSuffix = "-xtask";
-          src = sourceWith [ (lib.fileset.fileFilter (file: file.hasExt "nix") ../nix) ];
+          src = sourceWith [
+            (lib.fileset.fileFilter (file: file.hasExt "nix") ../nix)
+            ../docs/feature-index.json
+          ];
           buildPhaseCargoCommand = ''
             cargo xtask deps
             cargo xtask schema --check

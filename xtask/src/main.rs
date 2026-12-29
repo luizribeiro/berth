@@ -17,7 +17,7 @@ enum Task {
     Deps,
     /// Build the portable crates for WebAssembly, where there is no OS to depend on.
     Wasm,
-    /// Write the files generated from the API's types.
+    /// Write the files generated from the API's types, and the index of features and inputs.
     Schema {
         /// Fail instead if a file is out of date.
         #[arg(long)]
@@ -33,7 +33,13 @@ fn main() -> anyhow::Result<()> {
         Task::Features(options) => features::catalogue(root, options),
         Task::Deps => deps::check(root),
         Task::Wasm => deps::wasm(root),
-        Task::Schema { check: false } => schema::write(root, &schema::generated()?),
-        Task::Schema { check: true } => schema::check(root, &schema::generated()?),
+        Task::Schema { check } => {
+            let files = schema::generated()?;
+            match check {
+                true => schema::check(root, &files)?,
+                false => schema::write(root, &files)?,
+            }
+            features::index(root, check)
+        }
     }
 }

@@ -53,7 +53,7 @@ For the [image worker probes](experiments/image-worker.md#reproduce-the-checks),
 1. Define the capability, storage operation, public API operation or CLI action where Roost implements it. The inventory reads `Cap::ALL`, `StorageCapability::ALL`, public `OPS` and Clap commands. If none of these describes a behavior, [name it where it is](#naming-a-behavior). Untested keys are visible immediately.
 2. Put the assertion at the lowest level that can observe the behavior. Keep product-specific unit tests with their crates. Put reusable guest assertions in [checks](../crates/tests/checks/src) and real daemon scenarios in [e2e](../crates/tests/e2e). For example, the [snapshot helper](../crates/tests/e2e/src/snapshot.rs) checks the same typed VM and snapshot records on Linux and macOS. Each test supplies its own CLI invocation and verifies its own disk and firmware changes.
 3. For a new backend, accelerator or architecture, follow [the steps below](#adding-a-backend-accelerator-or-architecture).
-4. Regenerate changed reference data with `just matrix`. Run `just test xtask features::` and the affected tests. The workspace checks selectors, unknown keys, missing links and generated file drift. Use `just lint`, `just test` and `just check` before handoff.
+4. Regenerate changed reference data with `just schema`. Run `just test xtask features::` and the affected tests. The workspace checks selectors, unknown keys, missing links and generated file drift. Use `just lint`, `just test` and `just check` before handoff.
 
 ### Adding a backend, accelerator or architecture
 
@@ -63,7 +63,7 @@ The compiler and the tests ask for these steps, in this order. Skip those that y
 2. Add the backend to `Backend` in [backends.rs](../crates/platform/hostfx/src/backends.rs) and run `cargo check --workspace --all-targets`. Every match that stops the build asks one question, such as which hosts can use the backend, what launchd starts for it, which lowerer the node probes and whether `roost-conformance` can run it.
 3. For a new architecture, add it to `Arch` in [platform.rs](../crates/portable/types/src/platform.rs). The build then stops in `roost-types`, `roost-backup-core`, `roost-lower`, `roost-backend-qemu`, the tests of `roost-fleet` and matrix.rs. Run `just schema` afterwards.
 4. Add a column for each accelerator and architecture in [matrix.rs](../crates/tests/conformance/tests/matrix.rs), or the reason why the backend has none. Use the backend's own offers and include blocked and limited hosts. A column gets the cases of `roost-conformance` or says why it has none. The small boot guest of these cases uses x86 instructions. Native ARM Linux and Apple tests use their own guests with the shared lifecycle assertions.
-5. Run `just matrix`, then `just test`. The tests ask on which hosts the backend runs, in backends.rs, and what a new accelerator needs, in `engine` in [run.rs](../xtask/src/features/run.rs).
+5. Run `just schema`, then `just test`. The tests ask on which hosts the backend runs, in backends.rs, and what a new accelerator needs, in `engine` in [run.rs](../xtask/src/features/run.rs).
 
 Nothing asks for the rest.
 
@@ -92,6 +92,10 @@ The scan reads source text, so it cannot follow an alias into a macro and report
 ```nix
 # feature agent.install: Installing the package starts the agent.
 ```
+
+### The index of features and inputs
+
+[The index](feature-index.json) names each feature and each input: the parameters and fields of each operation and the fields of the manifest. `just schema` writes it. Nothing asks whether a new input needs a key, so look for it in the difference of the index and decide.
 
 ### Linking a test
 

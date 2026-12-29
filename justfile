@@ -81,8 +81,8 @@ dist-check:
         scripts/check-macos-dist "$client" "$node" "$version"
     fi
 
-# Regenerate the files that come from the API's types.
-schema:
+# Regenerate all files that come from types: those of the API, the commands and the feature catalogue.
+schema: matrix
     {{ build_slot }} cargo xtask schema
 
 schema-check:

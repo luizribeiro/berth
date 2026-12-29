@@ -1,3 +1,4 @@
+mod inputs;
 mod run;
 mod scan;
 
@@ -12,6 +13,7 @@ use roost_api::{AuthKind, ops::OPS};
 use roost_caps::Cap;
 use roost_types::StorageCapability;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 #[derive(clap::Args, Default)]
 pub(super) struct Options {
@@ -275,7 +277,7 @@ impl Catalogue {
             for cap in Cap::ALL {
                 ensure!(
                     target.offers.contains_key(cap.key()),
-                    "{} missing {cap}, run just matrix",
+                    "{} missing {cap}, run `just schema`",
                     target.id
                 );
             }
@@ -573,6 +575,24 @@ impl Selection<'_> {
     }
 }
 
+const INDEX: &str = "docs/feature-index.json";
+
+/// Writes the names of all features and inputs, or compares them.
+pub(super) fn index(root: &Path, check: bool) -> Result<()> {
+    let features = Catalogue::read(root)?.features;
+    let features: BTreeSet<_> = features.into_keys().collect();
+    let index = json!({ "features": features, "inputs": inputs::read(root)? });
+    let (file, text) = (root.join(INDEX), format!("{index:#}\n"));
+    if !check {
+        return Ok(fs::write(&file, &text)?);
+    }
+    ensure!(
+        fs::read_to_string(file)? == text,
+        "{INDEX} is out of date; run `just schema`"
+    );
+    Ok(())
+}
+
 pub(super) fn catalogue(root: &Path, opts: Options) -> Result<()> {
     let catalogue = Catalogue::read(root)?;
     if let Some(path) = &opts.compiled {
@@ -704,6 +724,11 @@ mod tests {
             assert!(error.contains(id), "{error}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn the_index_has_every_feature_and_input() -> Result<()> {
+        index(&Path::new(env!("CARGO_MANIFEST_DIR")).join(".."), true)
     }
 
     #[test]
