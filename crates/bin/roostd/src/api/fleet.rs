@@ -8,7 +8,7 @@ use roost_fleet_core::InviteKind;
 use roost_transport::PeerIdentity;
 
 use super::{
-    call::{Call, describe, validated},
+    call::{Call, describe},
     routes::{Routes, invalid},
 };
 
@@ -173,7 +173,6 @@ async fn put_relay(
     query: PutQuery,
     relay: PutRequest<RelaySpec>,
 ) -> Result<Applied<Relay>, Problem> {
-    validated(&relay)?;
     let target = call.relay(&path.name).await?;
     let permit = call.permit(&target).await?;
     let options = call.put_options(&query)?;

@@ -12,7 +12,7 @@ use roost_api::{
     DeviceStatus, EffectiveAccess, EffectiveQuery, FleetSettingsObject, Grant, GrantStatus, Group,
     KeyPath, Kind, List, ListQuery, Metadata, NamePath, NoBody, NoPath, NoQuery, NoStatus, Problem,
     ProblemCode, Project, PutKey, PutQuery, PutRequest, Resource, RevokeQuery, RevokedKey, Role,
-    RoleStatus, Token, TokenStatus, User, Validate, ops,
+    RoleStatus, Token, TokenStatus, User, ops,
 };
 use roost_auth::{
     BuiltinRole, Creator, Denied, DenyCode, FleetSettings, GrantResolved, GrantSpec, ObjectRef,
@@ -23,7 +23,7 @@ use roost_types::{Name, NodeId, VmId, VmRef};
 use tokio::time::{Instant, timeout_at};
 
 use super::{
-    call::{Call, validated},
+    call::Call,
     resolve::target_of as target_of_vm,
     routes::{Routes, invalid},
     vm::internal,
@@ -36,7 +36,7 @@ const NAMES_AT_ONCE: usize = 32;
 /// The resource of one kind of policy object.
 trait Declared: Send + Sized + 'static {
     type Spec;
-    type Body: Into<PutKey<Self::Spec>> + Validate + Send + 'static;
+    type Body: Into<PutKey<Self::Spec>> + Send + 'static;
 
     const KIND: PolicyKind;
 
@@ -92,7 +92,7 @@ macro_rules! declared {
             $(
                 routes.add(&$resource::LIST, list::<$resource>);
                 routes.add(&$resource::GET, get::<$resource>);
-                routes.add(&$resource::PUT, put::<$resource>);
+                routes.add_releasable(&$resource::PUT, put::<$resource>);
                 routes.add(&$resource::DELETE, delete::<$resource>);
             )*
         }
@@ -193,10 +193,10 @@ impl Declared for Grant {
 pub fn add(routes: &mut Routes) {
     add_collections(routes);
     routes.add(&ops::FLEET_SETTINGS_GET, fleet_settings);
-    routes.add(&ops::FLEET_SETTINGS_PUT, put_fleet_settings);
+    routes.add_releasable(&ops::FLEET_SETTINGS_PUT, put_fleet_settings);
     routes.add(&ops::GRANT_LIST, grants);
     routes.add(&ops::GRANT_GET, grant);
-    routes.add(&ops::GRANT_PUT, put::<Grant>);
+    routes.add_releasable(&ops::GRANT_PUT, put::<Grant>);
     routes.add(&ops::GRANT_DELETE, delete::<Grant>);
     routes.add(&ops::KEY_REVOKE, revoke);
     routes.add(&ops::ACCESS_EFFECTIVE, effective);
@@ -291,9 +291,6 @@ async fn write<K: Declared>(
     query: &PutQuery,
     body: K::Body,
 ) -> Result<Applied<K>, Problem> {
-    if !query.release {
-        validated(&body)?;
-    }
     let PutKey {
         labels,
         spec,

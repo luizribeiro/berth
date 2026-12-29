@@ -1,6 +1,8 @@
 use std::{collections::BTreeMap, pin::Pin};
 
-use roost_api::{Op, OpSpec, PathParams, Payload, PayloadKind, Problem, ProblemCode};
+use roost_api::{
+    Op, OpSpec, PathParams, Payload, PayloadKind, Problem, ProblemCode, PutQuery, Validate,
+};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -20,22 +22,69 @@ const fn is_raw(payload: PayloadKind) -> bool {
     }
 }
 
+/// A body that can be wrong. Only [`Self::checked`] gives it to a handler.
+pub struct Unchecked<B>(B);
+
+impl<B: Validate> Unchecked<B> {
+    pub fn checked(self) -> Result<B, Problem> {
+        self.0.validate().map_err(Problem::unprocessable)?;
+        Ok(self.0)
+    }
+}
+
 impl Routes {
-    /// The types of the path, the query, the body and the reply are those of the operation.
+    /// The types of the path, the query, the body and the reply are those of the operation. The body is
+    /// checked before the handler gets it, so none can forget that.
     pub fn add<P, Q, B, R, F, Fut>(&mut self, op: &Op<P, Q, B, R>, handler: F)
+    where
+        P: PathParams + DeserializeOwned + Send + 'static,
+        Q: DeserializeOwned + Send + 'static,
+        B: Payload + DeserializeOwned + Validate + Send + 'static,
+        R: Payload + Serialize + Send + 'static,
+        F: Fn(Call, P, Q, B) -> Fut + Copy + Send + Sync + 'static,
+        Fut: Future<Output = Result<R, Problem>> + Send + 'static,
+    {
+        self.add_late(op, move |call, path, query, body| async move {
+            handler(call, path, query, body.checked()?).await
+        });
+    }
+
+    /// For a write that can release the object. That keeps the object as it is, so it does not matter
+    /// what is wrong with the body. Images, volumes, storage pools, relays, nodes and their settings use
+    /// [`Self::add`] and refuse a wrong body all the same. To accept it there would change the API.
+    pub fn add_releasable<P, B, R, F, Fut>(&mut self, op: &Op<P, PutQuery, B, R>, handler: F)
+    where
+        P: PathParams + DeserializeOwned + Send + 'static,
+        B: Payload + DeserializeOwned + Validate + Send + 'static,
+        R: Payload + Serialize + Send + 'static,
+        F: Fn(Call, P, PutQuery, B) -> Fut + Copy + Send + Sync + 'static,
+        Fut: Future<Output = Result<R, Problem>> + Send + 'static,
+    {
+        self.add_late(op, move |call, path, query: PutQuery, body| async move {
+            let body = match query.release {
+                true => body.0,
+                false => body.checked()?,
+            };
+            handler(call, path, query, body).await
+        });
+    }
+
+    /// For a handler that says what is wrong with the body only to somebody who may do this to the
+    /// object that it found.
+    pub fn add_late<P, Q, B, R, F, Fut>(&mut self, op: &Op<P, Q, B, R>, handler: F)
     where
         P: PathParams + DeserializeOwned + Send + 'static,
         Q: DeserializeOwned + Send + 'static,
         B: Payload + DeserializeOwned + Send + 'static,
         R: Payload + Serialize + Send + 'static,
-        F: Fn(Call, P, Q, B) -> Fut + Copy + Send + Sync + 'static,
+        F: Fn(Call, P, Q, Unchecked<B>) -> Fut + Copy + Send + Sync + 'static,
         Fut: Future<Output = Result<R, Problem>> + Send + 'static,
     {
         const { assert!(!is_raw(B::KIND) && !is_raw(R::KIND), "use add_raw") };
         let spec = op.spec;
         self.insert(spec, move |call| async move {
             let (path, query, body) = (call.path()?, call.query()?, parse(&call.body)?);
-            let reply = handler(call, path, query, body).await?;
+            let reply = handler(call, path, query, Unchecked(body)).await?;
             let reply = serde_json::to_value(reply)
                 .map_err(|error| Problem::new(ProblemCode::Internal, error.to_string()))?;
             Ok(success(spec, &reply))

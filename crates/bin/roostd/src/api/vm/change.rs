@@ -15,16 +15,13 @@ use roost_types::{Labels, Name, Reach};
 use serde_json::json;
 
 use super::{
-    super::{
-        call::{Call, validated},
-        routes::Routes,
-    },
+    super::{call::Call, routes::Routes},
     ATTEMPTS, internal, redacted,
 };
 
 pub fn add(routes: &mut Routes) {
-    routes.add(&ops::VM_PUT, put);
-    routes.add(&ops::VM_PATCH, patch);
+    routes.add_releasable(&ops::VM_PUT, put);
+    routes.add_releasable(&ops::VM_PATCH, patch);
     routes.add(&ops::VM_RENAME, rename);
 }
 
@@ -163,9 +160,6 @@ fn names_user_data(change: SpecChange<'_>) -> bool {
 }
 
 async fn put(call: Call, _: VmPath, query: PutQuery, vm: PutVm) -> Result<Applied<Vm>, Problem> {
-    if !query.release {
-        validated(&vm)?;
-    }
     call.screen(call.found()?).await?;
     let options = call.put_options(&query)?;
     let vms = call.deps().late.vms()?;
@@ -183,9 +177,6 @@ async fn patch(
     query: PutQuery,
     patch: PatchVm,
 ) -> Result<Applied<Vm>, Problem> {
-    if !query.release {
-        validated(&patch)?;
-    }
     // Even what is wrong with a change tells about the VM.
     call.screen(call.found()?).await?;
     let options = call.put_options(&query)?;

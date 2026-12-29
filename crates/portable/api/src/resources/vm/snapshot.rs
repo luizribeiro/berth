@@ -90,4 +90,5 @@ pub struct VmSnapshot {
     pub backend: String,
 }
 
-json_payload!(SnapshotVm, VmSnapshots);
+json_payload!(VmSnapshots);
+json_payload!(nothing to check: SnapshotVm);

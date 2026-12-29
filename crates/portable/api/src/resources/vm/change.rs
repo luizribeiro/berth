@@ -122,4 +122,5 @@ pub struct RenameVm {
     pub name: Name,
 }
 
-json_payload!(PatchVm, RenameVm);
+json_payload!(PatchVm);
+json_payload!(nothing to check: RenameVm);

@@ -152,4 +152,4 @@ pub enum ImageState {
 
 open_enum!(ImageState);
 
-json_payload!(ConvertImage);
+json_payload!(nothing to check: ConvertImage);

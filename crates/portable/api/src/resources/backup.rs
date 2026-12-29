@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     BackupPath, BackupQuery, CopyObject, List, NoBody, NoPath, NoQuery, Operation, ProjectQuery,
-    Validate, VmCreated, VmPath,
+    VmCreated, VmPath,
     declare::ops,
     payload::json_payload,
     rule::object_family,
@@ -112,8 +112,6 @@ validate! {
         }
     }
 }
-
-impl Validate for RestoreVm {}
 
 object_family! {
     BackupObject {
@@ -262,4 +260,5 @@ pub struct RestoreBackup {
     pub access: BackupAccess,
 }
 
-json_payload!(Backup, BackupVm, OpenedBackup, RestoreVm, RestoreBackup);
+json_payload!(Backup, BackupVm, OpenedBackup, RestoreBackup);
+json_payload!(nothing to check: RestoreVm);

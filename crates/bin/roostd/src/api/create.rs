@@ -15,7 +15,7 @@ use roost_spec::{CompleteSpec, Completed, DiskSource, ImageRef, PlacementTarget,
 use roost_types::{Blake3, GiB, Labels, Name, NodeId, Sha256, UnixMillis, VmId, VolumeRef};
 
 use super::{
-    call::{Call, validated},
+    call::Call,
     routes::{Routes, invalid},
     vm::{internal, redacted},
 };
@@ -265,7 +265,6 @@ impl Call {
 }
 
 async fn place(call: Call, create: CreateVm) -> Result<VmCreated, Problem> {
-    validated(&create)?;
     let target = Target::new_vm(create.project.clone(), call.me());
     let guest = call.guest()?.cloned();
     if guest.is_none() {
@@ -414,7 +413,6 @@ async fn plan(
     _: NoQuery,
     request: PlanRequest,
 ) -> Result<PlanReply, Problem> {
-    validated(&request)?;
     if call.guest()?.is_none() {
         // What is wrong with the spec can be a limit of the project.
         let target = Target::new_vm(request.project.clone(), call.me());

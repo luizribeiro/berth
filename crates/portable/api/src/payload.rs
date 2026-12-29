@@ -1,6 +1,8 @@
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
+use crate::Validate;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PayloadKind {
     Empty,
@@ -49,11 +51,19 @@ macro_rules! raw_payload {
 
 raw_payload!(NoBody => Empty, Bytes => Bytes, Upgrade => Upgrade);
 
+impl Validate for NoBody {}
+
 pub(crate) fn json_schema<T: JsonSchema>(generator: &mut SchemaGenerator) -> Option<Schema> {
     Some(generator.subschema_for::<T>())
 }
 
+/// A body whose types refuse all that is wrong with it says that there is `nothing to check`, and any
+/// other body needs a `validate!`.
 macro_rules! json_payload {
+    (nothing to check: $($type:ty),* $(,)?) => {
+        $crate::payload::json_payload!($($type),*);
+        $(impl $crate::Validate for $type {})*
+    };
     ($($type:ty),* $(,)?) => {
         $(impl $crate::Payload for $type {
             fn schema(
@@ -76,11 +86,11 @@ mod fleet_core {
         CommitReply,
         OutcomeReply,
         QuoteReply,
-        QuoteRequest,
         ReserveReply,
-        ReserveRequest,
         Signed<VmRecord>,
     );
+    // A mistake in the create of a reservation is no wrong request but a refusal of the node that gets it.
+    json_payload!(nothing to check: QuoteRequest, ReserveRequest);
 }
 
 impl Payload for serde_json::Value {

@@ -512,4 +512,4 @@ impl Default for RelayLimits {
     }
 }
 
-json_payload!(SystemAction);
+json_payload!(nothing to check: SystemAction);

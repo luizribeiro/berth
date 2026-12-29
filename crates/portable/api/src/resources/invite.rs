@@ -107,4 +107,5 @@ pub struct AcceptInvite {
     pub addrs: Vec<SocketAddr>,
 }
 
-json_payload!(AcceptInvite, CreateInvite, Invite);
+json_payload!(Invite);
+json_payload!(nothing to check: AcceptInvite, CreateInvite);

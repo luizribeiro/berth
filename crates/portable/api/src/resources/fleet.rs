@@ -163,11 +163,5 @@ pub struct JoinFleet {
     pub name: Option<Name>,
 }
 
-json_payload!(
-    AppendChange,
-    ClaimFleet,
-    Fleet,
-    JoinFleet,
-    RosterHead,
-    RosterPage,
-);
+json_payload!(Fleet, RosterHead, RosterPage);
+json_payload!(nothing to check: AppendChange, ClaimFleet, JoinFleet);

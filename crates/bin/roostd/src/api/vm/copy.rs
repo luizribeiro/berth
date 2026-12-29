@@ -6,10 +6,7 @@ use roost_service::{UNKNOWN_IMAGE, settings};
 use roost_types::{Labels, Name, VmId};
 
 use super::{
-    super::{
-        call::{Call, validated},
-        routes::Routes,
-    },
+    super::{call::Call, routes::Routes},
     ATTEMPTS,
 };
 
@@ -23,7 +20,6 @@ async fn clone(
     _: ProjectQuery,
     mut clone: CloneVm,
 ) -> Result<VmCreated, Problem> {
-    validated(&clone)?;
     call.screen(call.found()?).await?;
     let now = call.deps().clock.now();
     clone

@@ -6,10 +6,7 @@ use roost_auth::Target;
 use roost_privd_proto::HostMode;
 use roost_spec::{FieldError, code};
 
-use super::{
-    call::{Call, validated},
-    routes::Routes,
-};
+use super::{call::Call, routes::Routes};
 
 pub fn add(routes: &mut Routes) {
     routes.add(&ops::NODE_LIST, list);
@@ -58,7 +55,6 @@ async fn put(
     query: PutQuery,
     node: PutRequest<NodeSpec>,
 ) -> Result<Applied<Node>, Problem> {
-    validated(&node)?;
     let target = call.node(&path.node).await?;
     let permit = call.permit(&target).await?;
     let options = call.put_options(&query)?;
@@ -99,7 +95,6 @@ async fn put_settings(
     query: PutQuery,
     settings: PutRequest<NodeSettings>,
 ) -> Result<Applied<NodeSettingsObject>, Problem> {
-    validated(&settings)?;
     let permit = call.permit_found().await?;
     let is_user = call.deps().host.paths().mode() == HostMode::User;
     if is_user && settings.spec.shutdown_timeout_seconds.is_some() {

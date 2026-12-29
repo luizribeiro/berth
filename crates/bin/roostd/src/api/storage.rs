@@ -17,7 +17,7 @@ use tokio::time::timeout;
 use tokio_util::io::StreamReader;
 
 use super::{
-    call::{Call, validated},
+    call::Call,
     reply::{self, Reply},
     routes::{Routes, invalid},
 };
@@ -114,7 +114,6 @@ async fn put_image(
     query: PutQuery,
     image: PutRequest<ImageSpec>,
 ) -> Result<Applied<Image>, Problem> {
-    validated(&image)?;
     let target = call.image(&ImageRef::Name(path.image)).await?;
     let stored = call.stored(None, &image.spec.storage)?;
     let permit = call.permit_with(&target, &stored).await?;
@@ -281,7 +280,6 @@ async fn put_volume(
     query: PutQuery,
     volume: PutRequest<VolumeSpec>,
 ) -> Result<Applied<Volume>, Problem> {
-    validated(&volume)?;
     let target = call.volume(&path.volume, query.project.clone()).await?;
     let stored = call.stored(None, &volume.spec.storage)?;
     let permit = call.permit_with(&target, &stored).await?;
@@ -340,7 +338,6 @@ async fn put_pool(
     query: PutQuery,
     pool: PutRequest<StoragePoolSpec>,
 ) -> Result<Applied<StoragePool>, Problem> {
-    validated(&pool)?;
     let target = call.pool(&path.pool).await?;
     let permit = call.permit(&target).await?;
     let options = call.put_options(&query)?;

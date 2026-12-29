@@ -71,4 +71,6 @@ pub struct MoveReply {
     pub blockers: Vec<String>,
 }
 
-json_payload!(MoveReply, MoveVm);
+json_payload!(MoveReply);
+// Options that do not fit together are refused only once the caller may see the VM.
+json_payload!(nothing to check: MoveVm);

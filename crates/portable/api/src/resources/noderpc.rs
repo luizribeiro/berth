@@ -202,16 +202,14 @@ pub struct SettleRequest {
     pub lease: Option<Signed<Lease>>,
 }
 
+json_payload!(AdvertReply, LeaseReply, LocateReply, ProjectContents);
 json_payload!(
-    AdvertReply,
+    nothing to check:
     AskProject,
     CommitRequest,
-    LeaseReply,
     LeaseRequest,
-    LocateReply,
     LocateRequest,
     OutcomeRequest,
-    ProjectContents,
     ReleaseRequest,
     RosterSync,
     SettleRequest,

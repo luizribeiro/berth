@@ -11,8 +11,8 @@ use roost_service::when;
 use roost_types::{BackupId, Name, NodeId, UnixMillis, VmId};
 
 use super::{
-    call::{Call, validated},
-    routes::Routes,
+    call::Call,
+    routes::{Routes, Unchecked},
 };
 
 pub fn add(routes: &mut Routes) {
@@ -20,11 +20,11 @@ pub fn add(routes: &mut Routes) {
     routes.add(&ops::VM_RESTORE, restore_over);
     routes.add(&ops::BACKUP_LIST, list);
     routes.add(&ops::BACKUP_OPEN, open);
-    routes.add(&ops::BACKUP_RESTORE, restore_beside);
+    routes.add_late(&ops::BACKUP_RESTORE, restore_beside);
     routes.add(&ops::BACKUP_DELETE, delete);
     routes.add(&ops::BACKUP_KEY_LIST, keys);
     routes.add(&ops::BACKUP_KEY_GET, key);
-    routes.add(&ops::BACKUP_KEY_PUT, put_key);
+    routes.add_releasable(&ops::BACKUP_KEY_PUT, put_key);
     routes.add(&ops::BACKUP_KEY_DELETE, delete_key);
 }
 
@@ -82,7 +82,6 @@ async fn make(
     _: ProjectQuery,
     backup: BackupVm,
 ) -> Result<Operation, Problem> {
-    validated(&backup)?;
     let vm = call.found()?;
     let facts = |BackupObject::Stopped| Ok(when(backup.stop, vm));
     let permit = call.permit_with(vm, &facts).await?;
@@ -95,7 +94,6 @@ async fn restore_over(
     _: ProjectQuery,
     restore: RestoreVm,
 ) -> Result<Operation, Problem> {
-    validated(&restore)?;
     let permit = call.permit_found().await?;
     let backup = call.backup(restore.backup).await?;
     let opens = ops::BACKUP_OPEN.spec;
@@ -161,11 +159,11 @@ async fn restore_beside(
     call: Call,
     path: BackupPath,
     _: NoQuery,
-    mut restore: RestoreBackup,
+    restore: Unchecked<RestoreBackup>,
 ) -> Result<VmCreated, Problem> {
     let source = call.backup(path.backup).await?;
     call.screen(&source).await?;
-    validated(&restore)?;
+    let mut restore = restore.checked()?;
     let now = call.deps().clock.now();
     let id = *restore
         .id
@@ -213,9 +211,6 @@ async fn put_key(
     query: PutQuery,
     key: PutRequest<BackupKeySpec>,
 ) -> Result<Applied<BackupKey>, Problem> {
-    if !query.release {
-        validated(&key)?;
-    }
     let (_, target) = call.backup_key(&path.name).await?;
     let permit = call.permit(&target).await?;
     let options = call.put_options(&query)?;

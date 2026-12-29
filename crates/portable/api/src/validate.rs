@@ -1,5 +1,4 @@
-//! What the types of request bodies cannot express. Every handler calls [`Validate::validate`]
-//! before it does anything else.
+//! What the types of request bodies cannot express. roostd checks each body before its handler runs.
 
 use roost_spec::{FieldError, Issues, VmSpec, code};
 use roost_types::Labels;
@@ -13,6 +12,12 @@ pub(crate) const IMAGE: &[&str] = &["https"];
 pub(crate) const RELAY: &[&str] = &["https", "http"];
 const MAX_LABELS: usize = 64;
 
+#[diagnostic::on_unimplemented(
+    message = "nothing says what can be wrong with `{Self}`",
+    label = "roostd would not check this body",
+    note = "say it in `validate!` beside the type",
+    note = "if its types refuse all that is wrong, write `json_payload!(nothing to check: {Self})` for a body, or `impl Validate for {Self} {{}}` for a spec"
+)]
 pub trait Validate {
     /// Reports every problem at once, with paths relative to the object. The types of some objects
     /// express everything.

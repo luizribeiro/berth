@@ -5,7 +5,7 @@ use http::{header::IF_MATCH, request::Parts};
 use hyper::body::Incoming;
 use roost_api::{
     AuditRecord, AuthKind, MANAGER_HEADER, Method, ObjectFamily, OpScope, OpSpec, PeerKind,
-    Problem, ProblemCode, PutQuery, Validate, Verdict,
+    Problem, ProblemCode, PutQuery, Verdict,
     ops::{NODERPC_LEASE, WHOAMI_GET},
 };
 use roost_auth::{
@@ -481,8 +481,4 @@ impl Call {
         let peer = self.parts.extensions.get();
         peer.map_or(PeerKind::Unknown, peer_kind)
     }
-}
-
-pub fn validated<T: Validate>(body: &T) -> Result<(), Problem> {
-    body.validate().map_err(Problem::unprocessable)
 }
