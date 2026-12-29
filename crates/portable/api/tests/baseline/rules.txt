@@ -26,6 +26,16 @@ image.import
 image.put
   storage.use on one: the storage pool that is written
 
+vm.move
+  vm.power on the target
+  vm.create on any number: the VM that the destination gets, in the same project, unless the move is cancelled
+  node.target on any number: the destination, unless the move is cancelled
+  vm.credentials on any number: the VM, when it switches its backend
+  storage.use on any number: each storage pool of the destination that gets a disk
+  network.use on any number: the network of the project on the destination, when the VM has an interface
+  network.expose on any number: the network of the project on the destination, when the guest reaches services of the host or a port is open on more than the loopback address
+  vm.nest on any number: the VM that the destination gets, when it may run VMs of its own
+
 vm.snapshot.create
   vm.credentials on the target
   storage.use on any number: each storage pool that has a disk of the VM, and the default pool when the VM has EFI variables

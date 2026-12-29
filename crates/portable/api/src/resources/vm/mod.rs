@@ -1,3 +1,4 @@
+mod moving;
 mod snapshot;
 
 use std::{collections::BTreeMap, net::SocketAddrV4};
@@ -12,6 +13,7 @@ use roost_types::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub use moving::*;
 pub use snapshot::*;
 
 use crate::{Metadata, Operation, Resource, payload::json_payload};
@@ -323,33 +325,6 @@ pub struct SwitchBackend {
     pub reset_efi: bool,
 }
 
-/// A stopped VM stays stopped on its new node. Repeat the request to resume a move.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MoveVm {
-    pub to: crate::NodeRef,
-    /// Request a fresh hardware pin at the destination. Omit to preserve firmware and the exact ABI.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub switch_backend: Option<SwitchBackend>,
-    #[serde(default)]
-    pub dry_run: bool,
-    #[serde(default)]
-    pub cancel: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct MoveReply {
-    /// A dry run could not ask the destination, so its compatibility remains unknown.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub unavailable: bool,
-    pub vm: VmId,
-    pub from: NodeId,
-    pub to: NodeId,
-    pub complete: bool,
-    pub blockers: Vec<String>,
-}
-
 /// The clone gets a fresh identity and no grants.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -397,8 +372,6 @@ pub struct PlanReply {
 json_payload!(
     CloneVm,
     CreateVm,
-    MoveReply,
-    MoveVm,
     PatchVm,
     PlanReply,
     PlanRequest,
@@ -408,4 +381,4 @@ json_payload!(
     VmProcesses,
 );
 
-crate::declare::families![snapshot];
+crate::declare::families![moving, snapshot];

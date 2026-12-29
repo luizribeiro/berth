@@ -4,7 +4,7 @@ mod wire;
 
 use super::{
     Call, Reply,
-    move_auth::{Evidence, authorize_move, evidence},
+    move_auth::{self, Evidence, authorize_move, evidence},
     routes::{Routes, invalid},
 };
 use roost_api::{MoveReply, MoveVm, NoPath, NoQuery, Problem, ProblemCode, ops};
@@ -68,6 +68,7 @@ async fn connect(deps: &Deps, to: NodeId) -> Result<Wire, Problem> {
 }
 
 pub(super) fn add(routes: &mut Routes) {
+    move_auth::add(routes);
     routes.add_raw(&ops::NODERPC_MOVE, accept);
 }
 

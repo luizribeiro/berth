@@ -50,7 +50,6 @@ pub fn add(routes: &mut Routes) {
     routes.add(&ops::VM_UNLOCK, unlock);
     routes.add(&ops::VM_RENAME, rename);
     snapshot::add(routes);
-    routes.add(&ops::VM_MOVE, super::move_auth::move_vm);
     routes.add(&ops::VM_CLONE, clone);
     routes.add(&ops::OPERATION_LIST, operations);
     routes.add(&ops::OPERATION_GET, operation);
