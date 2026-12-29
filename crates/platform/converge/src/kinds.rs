@@ -2,13 +2,12 @@ use std::fmt::Debug;
 
 use roost_api::{
     AclEntry, Applied, BackupKey, Collection, DeleteQuery, Device, DeviceStatus, Entry, Grant,
-    Group, Image, ImagePath, ListQuery, Manifest, Metadata, NamePath, NoBody, NoPath, Node,
-    NodePath, OnRemove, OpScope, OpSpec, PoolPath, ProblemCode, Project, ProjectQuery, PutQuery,
-    Relay, Resource, Role, StoragePool, Token, TokenStatus, User, Volume, VolumePath,
+    Group, Image, ListQuery, Manifest, Metadata, NoBody, NoPath, Node, OnRemove, OpScope, OpSpec,
+    ProblemCode, Project, ProjectQuery, PutQuery, Relay, Resource, Role, StoragePool, Token,
+    TokenStatus, User, Volume,
 };
-use roost_auth::NodeRef;
 use roost_client::{Client, ClientError};
-use roost_types::{Name, VolumeRef};
+use roost_types::Name;
 use serde_json::Value;
 
 use crate::{report::document, run::is_code};
@@ -76,7 +75,7 @@ const fn reach_of(put: &OpSpec) -> Reach {
     }
 }
 
-pub trait Declarable: Collection<Spec: Debug, Body: Clone> {
+pub trait Declarable: Collection<Spec: Debug, Body: Clone, Path: From<Name>> {
     fn document(body: &Self::Body) -> Value;
 
     const REACH: Reach = reach_of(Self::PUT.spec);
@@ -95,7 +94,13 @@ pub trait Declarable: Collection<Spec: Debug, Body: Clone> {
         query: PutQuery,
         body: Self::Body,
     ) -> Result<Applied<Existing<Self::Spec>>, ClientError>;
-    async fn delete(client: &Client, name: &Name, query: DeleteQuery) -> Result<(), ClientError>;
+    async fn delete(client: &Client, name: &Name, query: DeleteQuery) -> Result<(), ClientError> {
+        let path = Self::Path::from(name.clone());
+        client
+            .call(&Self::DELETE, path, query, NoBody)
+            .await
+            .map(|_: NoBody| ())
+    }
 
     /// Whether the object is in an earlier project of the same name. A list has it as well, and it
     /// is none that a manifest could mean.
@@ -110,12 +115,12 @@ pub trait Declarable: Collection<Spec: Debug, Body: Clone> {
     }
 }
 
-/// Every kind says how a name becomes a path, and a key also when it is there only for the record.
+/// A key says when it is there only for the record.
 macro_rules! declarable {
     (@deleted) => { |_| false };
     (@deleted $deleted:expr) => { $deleted };
     ($(
-        $resource:ident $({ $($extra:tt)* })?: $path:expr $(, deleted: $deleted:expr)?;
+        $resource:ident $({ $($extra:tt)* })? $(, deleted: $deleted:expr)?;
     )*) => {
         $(
             impl Declarable for $resource {
@@ -142,7 +147,7 @@ macro_rules! declarable {
                     query: PutQuery,
                     body: Self::Body,
                 ) -> Result<Applied<Existing<Self::Spec>>, ClientError> {
-                    let path = $path(name.clone());
+                    let path = Self::Path::from(name.clone());
                     let applied = client.call(&$resource::PUT, path, query, body).await?;
                     Ok(Applied {
                         changed: applied.changed,
@@ -152,41 +157,28 @@ macro_rules! declarable {
                         ),
                     })
                 }
-
-                async fn delete(
-                    client: &Client,
-                    name: &Name,
-                    query: DeleteQuery,
-                ) -> Result<(), ClientError> {
-                    let path = $path(name.clone());
-                    client.call(&$resource::DELETE, path, query, NoBody).await.map(|_: NoBody| ())
-                }
             }
         )*
     };
 }
 
-fn named(name: Name) -> NamePath {
-    NamePath { name }
-}
-
 declarable! {
-    Project: named;
-    User: named;
-    Group: named;
-    Role: named;
-    AclEntry: named;
-    Token: named, deleted: |token: &TokenStatus| token.revoked;
-    Device: named, deleted: |device: &DeviceStatus| device.revoked;
-    Relay: named;
-    BackupKey: named;
-    Node: |name| NodePath { node: NodeRef::Name(name) };
-    Grant: named;
-    StoragePool: |pool| PoolPath { pool };
-    Image: |image| ImagePath { image };
+    Project;
+    User;
+    Group;
+    Role;
+    AclEntry;
+    Token, deleted: |token: &TokenStatus| token.revoked;
+    Device, deleted: |device: &DeviceStatus| device.revoked;
+    Relay;
+    BackupKey;
+    Node;
+    Grant;
+    StoragePool;
+    Image;
     Volume {
         async fn is_left_behind(client: &Client, volume: &Metadata) -> Result<bool, ClientError> {
-            let path = VolumePath { volume: VolumeRef::Name(volume.name.clone()) };
+            let path = Self::Path::from(volume.name.clone());
             let query = ProjectQuery { project: volume.project.clone() };
             // A name means the one in the project that is there now.
             match client.call(&Volume::GET, path, query, NoBody).await {
@@ -195,5 +187,5 @@ declarable! {
                 Err(error) => Err(error),
             }
         }
-    }: |name| VolumePath { volume: VolumeRef::Name(name) };
+    };
 }

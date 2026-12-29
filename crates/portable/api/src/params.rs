@@ -50,6 +50,26 @@ path_params! {
     BackupPath { node: NodeRef, backup: BackupId }
 }
 
+macro_rules! from_name {
+    ($(|$name:ident| $type:ident { $($field:tt)* })*) => {
+        $(
+            impl From<Name> for $type {
+                fn from($name: Name) -> Self {
+                    Self { $($field)* }
+                }
+            }
+        )*
+    };
+}
+
+from_name! {
+    |name| NamePath { name }
+    |name| NodePath { node: NodeRef::Name(name) }
+    |pool| PoolPath { pool }
+    |image| ImagePath { image }
+    |name| VolumePath { volume: VolumeRef::Name(name) }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExportQuery {
@@ -211,5 +231,31 @@ impl EffectiveQuery {
             .clone()
             .map(Subject::User)
             .or_else(|| self.token.clone().map(Subject::Token))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Collection, Image, Node, Project, StoragePool, Volume};
+
+    #[test]
+    fn a_name_gives_the_path_of_its_object() {
+        let name: Name = "attic".parse().unwrap();
+        let paths = [
+            Project::GET.path(&NamePath::from(name.clone())),
+            Node::GET.path(&NodePath::from(name.clone())),
+            StoragePool::GET.path(&PoolPath::from(name.clone())),
+            Image::GET.path(&ImagePath::from(name.clone())),
+            Volume::GET.path(&VolumePath::from(name)),
+        ];
+        let expected = [
+            "/v1/access/projects/attic",
+            "/v1/nodes/attic",
+            "/v1/storage-pools/attic",
+            "/v1/images/attic",
+            "/v1/volumes/attic",
+        ];
+        assert_eq!(paths, expected);
     }
 }
