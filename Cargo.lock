@@ -6655,7 +6655,6 @@ dependencies = [
  "roost-auth",
  "roost-caps",
  "roost-forms",
- "roost-spec",
  "roost-types",
  "schemars",
  "serde",

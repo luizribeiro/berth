@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 
 use roost_spec::Issues;
 use roost_types::Name;
-use schemars::{JsonSchema, Schema, schema_for};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -27,7 +26,7 @@ pub trait Collection: Sized + 'static {
     /// its entry, and it outlives it.
     const ENROLLED: bool = false;
 
-    type Spec: Serialize + JsonSchema;
+    type Spec: Serialize;
     type Path: PathParams;
     type Query;
     type Body: From<PutRequest<Self::Spec>> + Into<PutKey<Self::Spec>> + DeserializeOwned + Validate;
@@ -68,7 +67,6 @@ pub struct CollectionSpec {
     pub get: &'static OpSpec,
     pub put: &'static OpSpec,
     pub delete: &'static OpSpec,
-    pub spec_schema: fn() -> Schema,
     pub(crate) entry: fn(&Manifest, &Name) -> Option<PlainEntry>,
     pub(crate) data: fn(&Manifest) -> Data,
     /// Checks what a PUT of each entry would send.
@@ -113,7 +111,6 @@ impl CollectionSpec {
             get: C::GET.spec,
             put: C::PUT.spec,
             delete: C::DELETE.spec,
-            spec_schema: || schema_for!(C::Spec),
             entry: |manifest, name| {
                 let entry = C::entries(manifest).get(name)?;
                 Some(PlainEntry {

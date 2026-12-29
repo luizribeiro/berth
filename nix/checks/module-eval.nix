@@ -2,6 +2,7 @@
 { pkgs, roost }:
 let
   inherit (pkgs) lib;
+  manifestSchema = ../../crates/portable/api/schema/manifest.json;
   nixosSystem = args: import (pkgs.path + "/nixos/lib/eval-config.nix") (args // { system = null; });
 
   consumer = (import ./consumer/flake.nix).outputs {
@@ -146,7 +147,13 @@ lib.throwIfNot (wrong == [ ]) (lib.concatStringsSep "\n" wrong) (
         consumer.packages.x86_64-linux.manifest
       ];
       inherit (consumer.packages.x86_64-linux) vm;
-      schemas = ../../crates/portable/api/schema;
+      inherit manifestSchema;
+      vmSchema = pkgs.writeText "vm-schema.json" (
+        builtins.toJSON {
+          inherit (lib.importJSON manifestSchema) "$schema" "$defs";
+          "$ref" = "#/$defs/VmSpec";
+        }
+      );
       limited =
         (configOf {
           services.roost.node.limits = {
@@ -156,8 +163,8 @@ lib.throwIfNot (wrong == [ ]) (lib.concatStringsSep "\n" wrong) (
         }).environment.etc."roost/node.toml".source;
     }
     ''
-      check-jsonschema --schemafile $schemas/manifest.json $manifests
-      check-jsonschema --schemafile $schemas/vm.json $vm
+      check-jsonschema --schemafile $manifestSchema $manifests
+      check-jsonschema --schemafile $vmSchema $vm
       grep --quiet "memoryMib = 4096" $limited
       grep --quiet 'install = \["off"\]' $limited
       echo $evaluated > $out

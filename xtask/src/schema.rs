@@ -4,10 +4,8 @@ use std::{
 };
 
 use anyhow::{Context as _, bail, ensure};
-use roost_api::{InManifest, Kind, Manifest, NodeSettings, OPS, OpScope, collection};
-use roost_auth::FleetSettings;
-use roost_spec::VmSpec;
-use schemars::{Schema, schema_for};
+use roost_api::{InManifest, Manifest, OPS, OpScope};
+use schemars::schema_for;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -22,16 +20,6 @@ const PERMISSIONS: &str = "docs/permissions.md";
 
 /// Contents by path, relative to the repository.
 pub type Files = BTreeMap<PathBuf, String>;
-
-/// `None` for kinds that nobody can declare.
-fn spec_schema(kind: Kind) -> Option<Schema> {
-    match kind {
-        Kind::Vm => Some(schema_for!(VmSpec)),
-        Kind::NodeSettings => Some(schema_for!(NodeSettings)),
-        Kind::FleetSettings => Some(schema_for!(FleetSettings)),
-        kind => collection(kind).map(|found| (found.spec_schema)()),
-    }
-}
 
 /// The properties of a manifest that only the home node of a fleet can change. Fails when only the
 /// manifest or only the operations have one of them, so an object cannot become part of the API and be
@@ -64,14 +52,7 @@ pub fn generated() -> anyhow::Result<Files> {
     fn json(value: &impl Serialize) -> anyhow::Result<String> {
         Ok(serde_json::to_string_pretty(value)? + "\n")
     }
-    let schema = |name: &str| Path::new(SCHEMA_DIR).join(format!("{name}.json"));
-
     let mut files = Files::new();
-    for kind in Kind::ALL {
-        if let Some(spec) = spec_schema(*kind) {
-            files.insert(schema(kind.key()), json(&spec)?);
-        }
-    }
     let manifest = schema_for!(Manifest);
     files.insert(MANIFEST.into(), json(&manifest)?);
     let properties = manifest.get("properties").and_then(Value::as_object);
@@ -135,14 +116,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_kind_of_a_manifest_has_a_schema() {
+    fn specs_are_addressable_from_the_published_schemas() {
         let files = generated().unwrap();
-        for name in ["vm", "nodeSettings", "manifest"] {
-            let path = Path::new(SCHEMA_DIR).join(format!("{name}.json"));
-            assert!(files.contains_key(&path), "{name}");
+        let document = |path| serde_json::from_str::<Value>(&files[Path::new(path)]).unwrap();
+        let manifest = document(MANIFEST);
+        let api = document(OPENAPI);
+        for name in ["VmSpec", "NodeSettings", "ManifestImage"] {
+            assert!(manifest["$defs"][name].is_object(), "{name}");
         }
-        assert!(files.contains_key(Path::new(OPENAPI)));
-        assert!(!files.keys().any(|path| path.ends_with("unknown.json")));
+        assert!(api["components"]["schemas"]["ImageSpec"].is_object());
     }
 
     #[test]
@@ -172,13 +154,12 @@ mod tests {
         write(root.path(), &files).unwrap();
         check(root.path(), &files).unwrap();
 
-        let vm = root.path().join(SCHEMA_DIR).join("vm.json");
-        std::fs::write(&vm, "{}").unwrap();
+        std::fs::write(root.path().join(MANIFEST), "{}").unwrap();
         let extra = root.path().join(SCHEMA_DIR).join("gone.json");
         std::fs::write(&extra, "{}").unwrap();
         let error = check(root.path(), &files).unwrap_err().to_string();
         assert!(
-            error.contains("vm.json") && error.contains("gone.json"),
+            error.contains("manifest.json") && error.contains("gone.json"),
             "{error}"
         );
 

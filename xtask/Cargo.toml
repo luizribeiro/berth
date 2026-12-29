@@ -11,7 +11,6 @@ description = "Repository rules and generated files"
 anyhow.workspace = true
 roost-api.workspace = true
 roost-auth.workspace = true
-roost-spec.workspace = true
 roost-caps.workspace = true
 roost-forms.workspace = true
 roost-types.workspace = true

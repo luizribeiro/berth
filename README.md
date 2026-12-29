@@ -479,6 +479,15 @@ needs `--force`. A VM or a volume that leaves the file stays, unless you say `--
 editor can check the file with it. The spec of a VM in it is also what
 `roost vm create --file` takes, and `roost vm set --file` takes a part of one.
 
+For an editor that expects a schema for just a VM, select `VmSpec` from the manifest
+schema. Replace `VmSpec` with any other name under `$defs` to select its schema. The API's
+`ImageSpec` lives in [OpenAPI](crates/portable/api/openapi.json) under
+`components.schemas`. The manifest uses `ManifestImage`.
+
+```sh
+jq '{"$schema", "$defs", "$ref": "#/$defs/VmSpec"}' crates/portable/api/schema/manifest.json > vm.schema.json
+```
+
 ## Disks in another place
 
 Roost keeps images and disks in its own state directory. For a pool on another disk, name a
