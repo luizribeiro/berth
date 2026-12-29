@@ -393,17 +393,13 @@ async fn only_a_guest_passes_a_grant_on() {
         (Caller::Root, "placement.plan"),
         (Caller::Admin, "vm.create"),
     ] {
-        refused("create", &world.create_as(caller, "new", &spec).await);
-        let log = world.audit().await;
-        let last = log
-            .iter()
-            .rfind(|record| record.op != "audit.list")
-            .unwrap();
+        let create = world.create_as(caller, "new", &spec).await;
+        refused("create", &create);
+        let log = world.audit().await.into_iter();
+        let of_this = log.filter(|record| create.body["requestId"] == record.request_id);
+        let decisions: Vec<_> = of_this.map(|record| (record.op, record.verdict)).collect();
         let code = DenyCode::Escalation;
-        assert_eq!(
-            (last.op.as_str(), &last.verdict),
-            (decided, &Verdict::Deny { code })
-        );
+        assert_eq!(decisions, [(decided.to_owned(), Verdict::Deny { code })]);
         let plan = json!({ "project": "lab", "spec": spec });
         let plan = request("POST", "/v1/placement/plan", &plan);
         refused(

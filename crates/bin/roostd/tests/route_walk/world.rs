@@ -678,6 +678,8 @@ impl World {
         Box::new(ours)
     }
 
+    /// By time. Repeated reads are counted before they are written, so within one millisecond they can
+    /// come after a refusal that followed them. Look for a record by what it says and not for the last.
     pub async fn audit(&self) -> Vec<AuditRecord> {
         let request = request("GET", "/v1/audit", &Value::Null);
         let answer = self.send(root(), request).await;
