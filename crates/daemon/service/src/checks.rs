@@ -226,12 +226,6 @@ impl<'a> Checks<'a> {
         &self.uses
     }
 
-    /// For the recorder of `roostd`.
-    #[cfg(feature = "trace-authorization")]
-    pub fn demand(&self) -> Option<&Demand> {
-        self.demand.as_ref()
-    }
-
     /// Fails only if the operation is never about such a target.
     pub fn ask(
         &self,

@@ -24,7 +24,6 @@ use super::{
     authenticate::{Caller, peer_kind},
     budget::Slot,
     routes::invalid,
-    trace::{self, Phase},
 };
 
 /// One request, on its way to the service that answers it.
@@ -286,24 +285,20 @@ impl Call {
     }
 
     /// Decides and tells nobody.
-    fn judge(&self, phase: Phase, checks: &Checks<'_>) -> Result<Result<Permit, Denied>, Problem> {
+    fn judge(&self, checks: &Checks<'_>) -> Result<Result<Permit, Denied>, Problem> {
         let (roster, by) = (self.roster()?, self.asker(checks.spec())?);
-        let decision = checks.ask(&self.context(&roster), &by)?;
-        trace::question(self, phase, &by, checks, &decision);
-        Ok(decision)
+        checks.ask(&self.context(&roster), &by)
     }
 
     /// Whether the caller could do this at all, for a screen or an object of a list.
-    fn could(&self, phase: Phase, target: &Target) -> Result<Result<(), Denied>, Problem> {
+    fn could(&self, target: &Target) -> Result<Result<(), Denied>, Problem> {
         let (roster, by) = (self.roster()?, self.asker(self.spec)?);
-        let decision = could(self.spec, target, &self.context(&roster), &by)?;
-        trace::could(self, phase, &by, target, &decision);
-        Ok(decision)
+        could(self.spec, target, &self.context(&roster), &by)
     }
 
     /// Decides, and has the decision in the audit log before anything can happen.
     async fn decide(&self, checks: &Checks<'_>) -> Result<Permit, Problem> {
-        let decision = self.judge(Phase::Permit, checks)?;
+        let decision = self.judge(checks)?;
         let (target, verdict) = (describe(checks.target()), verdict_of(&decision));
         self.audit_op(checks.spec(), target, verdict).await?;
         Ok(decision?)
@@ -336,7 +331,7 @@ impl Call {
     /// Like [`Self::permit`], with something in the audit log that the target does not say.
     pub async fn permit_noting(&self, target: &Target, note: &str) -> Result<Permit, Problem> {
         let checks = Checks::of(self.spec, target, &())?;
-        let decision = self.judge(Phase::Permit, &checks)?;
+        let decision = self.judge(&checks)?;
         let what = format!("{}: {note}", describe(target));
         self.audit(what, verdict_of(&decision)).await?;
         Ok(decision?)
@@ -344,7 +339,6 @@ impl Call {
 
     /// For what [`authorize`] does not decide. Returns what the caller gets to see.
     pub async fn deny(&self, target: &Target, denied: Denied) -> Result<Problem, Problem> {
-        trace::deny(self, target, &denied);
         let code = denied.code.clone();
         self.audit(describe(target), Verdict::Deny { code }).await?;
         Ok(denied.into())
@@ -353,7 +347,7 @@ impl Call {
     /// Refuses whoever could not do this whatever else the request says, so that later errors tell
     /// them nothing. A refusal is in the audit log, and the final decision will be.
     pub async fn screen(&self, target: &Target) -> Result<(), Problem> {
-        match self.could(Phase::Screen, target)? {
+        match self.could(target)? {
             Ok(()) => Ok(()),
             Err(denied) => Err(self.deny(target, denied).await?),
         }
@@ -366,7 +360,7 @@ impl Call {
         facts: &impl Facts<O>,
     ) -> Result<(), Problem> {
         let checks = Checks::of(self.spec, target, facts)?;
-        match self.judge(Phase::Screen, &checks)? {
+        match self.judge(&checks)? {
             Ok(_) => Ok(()),
             Err(denied) => Err(self.deny(target, denied).await?),
         }
@@ -389,7 +383,6 @@ impl Call {
             |_| self.spec.target.to_string(),
             |permit| describe(permit.target()),
         );
-        trace::lease(self, grant, &decision);
         self.audit(target, verdict_of(&decision)).await?;
         Ok(decision?)
     }
@@ -402,7 +395,7 @@ impl Call {
     }
 
     pub fn may(&self, target: &Target) -> bool {
-        let decision = self.could(Phase::May, target);
+        let decision = self.could(target);
         decision.is_ok_and(|decision| decision.is_ok())
     }
 
@@ -439,10 +432,7 @@ impl Call {
     }
 
     pub fn has(&self, privilege: Privilege, target: &Target) -> bool {
-        let privileges = self.privileges(target);
-        let has = privileges.is_ok_and(|privileges| privileges.contains(&privilege));
-        trace::right(self, privilege, target, has);
-        has
+        (self.privileges(target)).is_ok_and(|privileges| privileges.contains(&privilege))
     }
 
     pub fn privileges_at(&self, path: &ScopePath) -> Result<PrivilegeSet, Problem> {

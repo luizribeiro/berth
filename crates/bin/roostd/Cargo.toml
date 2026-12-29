@@ -65,8 +65,6 @@ nix = { workspace = true, features = ["socket"] }
 [features]
 wasmi-image-worker = ["roost-storage/wasmi-image-worker"]
 failpoints = ["roost-service/failpoints", "dep:roost-archive"]
-# Temporary. Records decisions for docs/feature-plan.md.
-trace-authorization = ["roost-service/trace-authorization"]
 
 [dev-dependencies]
 roost-access = { workspace = true, features = ["testing"] }
