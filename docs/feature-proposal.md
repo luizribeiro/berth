@@ -95,7 +95,7 @@ collection! {
 }
 ```
 
-Keep the present per-operation summaries. Expand only genuine conventions. Start with User, Group and Role. Keep explicit operations in the same local `ops!` form for families that differ, referencing them from the collection in that module. Stop adding options to the shorthand when four plain rows are easier to read. A node's deletion, key binding, image import or grant update needs its own explicit differences. Reuse the generic CLI and daemon collection handlers. Remove string splitting in [policy lookup](../crates/daemon/service/src/access.rs#L43-L66) and derive the inputs of [the Nix coverage checks](../xtask/src/declared.rs) from the declarations. Still compare against the actual manifest schema. Manifest eligibility, matching a signed declaration and resolving the authoritative node are distinct decisions.
+Keep the present per-operation summaries. Expand only genuine conventions. Start with User, Group and Role. Keep explicit operations in the same local `ops!` form for families that differ, referencing them from the collection in that module. Stop adding options to the shorthand when four plain rows are easier to read. A node's deletion, key binding, image import or grant update needs its own explicit differences. Reuse the generic CLI and daemon collection handlers. Remove string splitting in [policy lookup](../crates/daemon/service/src/access.rs#L43-L66) and derive the inputs of [the Nix coverage checks](../xtask/src/schema.rs) from the declarations. Still compare against the actual manifest schema. Manifest eligibility, matching a signed declaration and resolving the authoritative node are distinct decisions.
 
 ## Keep permissions local and decisions independent
 

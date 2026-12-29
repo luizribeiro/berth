@@ -1,4 +1,3 @@
-mod declared;
 mod deps;
 mod features;
 mod options;

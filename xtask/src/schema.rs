@@ -3,15 +3,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context as _, bail};
-use roost_api::{Kind, Manifest, NodeSettings, collection};
+use anyhow::{Context as _, bail, ensure};
+use roost_api::{InManifest, Kind, Manifest, NodeSettings, OPS, OpScope, collection};
 use roost_auth::FleetSettings;
 use roost_spec::VmSpec;
 use schemars::{Schema, schema_for};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{declared, options};
+use crate::options;
 
 /// Holds nothing but generated files, so others in it are deleted.
 const SCHEMA_DIR: &str = "crates/portable/api/schema";
@@ -32,6 +32,33 @@ fn spec_schema(kind: Kind) -> Option<Schema> {
     }
 }
 
+/// The properties of a manifest that only the home node of a fleet can change. Fails when only the
+/// manifest or only the operations have one of them, so an object cannot become part of the API and be
+/// left out of Nix.
+fn fleet_wide(properties: &BTreeSet<&str>) -> anyhow::Result<Vec<&'static str>> {
+    let mut scopes = BTreeMap::<_, BTreeSet<_>>::new();
+    for op in OPS {
+        if let InManifest::Under(property) = op.manifest {
+            let scopes = scopes.entry(property).or_default();
+            scopes.insert(op.scope == OpScope::Home);
+        }
+    }
+    let known: BTreeSet<_> = scopes.keys().copied().chain(["version"]).collect();
+    let wrong: Vec<_> = properties.symmetric_difference(&known).collect();
+    ensure!(
+        wrong.is_empty(),
+        "the API and the manifest differ about {wrong:?}"
+    );
+    for (property, scopes) in &scopes {
+        ensure!(
+            scopes.len() == 1,
+            "only some calls of {property} are for the home node"
+        );
+    }
+    scopes.retain(|_, scopes| scopes.contains(&true));
+    Ok(scopes.into_keys().collect())
+}
+
 pub fn generated() -> anyhow::Result<Files> {
     fn json(value: &impl Serialize) -> anyhow::Result<String> {
         Ok(serde_json::to_string_pretty(value)? + "\n")
@@ -48,7 +75,7 @@ pub fn generated() -> anyhow::Result<Files> {
     files.insert(MANIFEST.into(), json(&manifest)?);
     let properties = manifest.get("properties").and_then(Value::as_object);
     let properties = properties.into_iter().flatten();
-    let fleet_wide = declared::fleet_wide(&properties.map(|(name, _)| name.clone()).collect())?;
+    let fleet_wide = fleet_wide(&properties.map(|(name, _)| name.as_str()).collect())?;
     let options = options::options(manifest.as_value(), &fleet_wide)?;
     files.insert(OPTIONS.into(), options);
     files.insert(OPENAPI.into(), json(roost_api::openapi())?);
@@ -113,6 +140,24 @@ mod tests {
         }
         assert!(files.contains_key(Path::new(OPENAPI)));
         assert!(!files.keys().any(|path| path.ends_with("unknown.json")));
+    }
+
+    #[test]
+    fn a_kind_that_nobody_thought_of_is_an_error() {
+        let manifest = schema_for!(Manifest);
+        let properties = manifest.get("properties").and_then(Value::as_object);
+        let mut names: BTreeSet<_> = properties.unwrap().keys().map(String::as_str).collect();
+        let fleet = fleet_wide(&names).unwrap();
+        assert!(fleet.contains(&"acl") && fleet.contains(&"revokedKeys"));
+        assert!(!fleet.contains(&"vms") && !fleet.contains(&"images"));
+
+        names.insert("firewalls");
+        names.remove("acl");
+        let error = fleet_wide(&names).unwrap_err().to_string();
+        assert!(
+            error.contains("firewalls") && error.contains("acl"),
+            "{error}"
+        );
     }
 
     #[test]
