@@ -42,6 +42,8 @@ enum Suite<'a> {
     Conformance(&'a str),
     E2e(&'a str, &'a str),
     Package(&'a str, &'a str),
+    /// Tests that `just test` runs as well.
+    Quick(&'a str, &'a str),
     Nix(&'a str),
 }
 
@@ -51,6 +53,7 @@ impl<'a> Suite<'a> {
             "scenario" | "contract" | "negative" | "refusal" => Self::Conformance(&case.suite),
             "e2e" => Self::E2e(&case.suite, &case.variant),
             "proxy" | "package" => Self::Package(&case.suite, &case.variant),
+            "test" | "linux-test" | "macos-test" => Self::Quick(&case.suite, &case.variant),
             "nix" => Self::Nix(&case.suite),
             _ => unreachable!("unknown case kind {}", case.kind),
         }
@@ -90,18 +93,12 @@ impl<'a> Suite<'a> {
                 }
                 args
             }
-            Self::Package(package, variant) => {
-                let mut args = vec![
-                    "cargo",
-                    "nextest",
-                    "run",
-                    "--profile",
-                    "e2e",
-                    "-p",
-                    package,
-                    "--run-ignored",
-                    "only",
-                ];
+            Self::Package(package, variant) | Self::Quick(package, variant) => {
+                let mut args = vec!["cargo", "nextest", "run", "-p", package];
+                if matches!(self, Self::Package(..)) {
+                    args.splice(3..3, ["--profile", "e2e"]);
+                    args.extend(["--run-ignored", "only"]);
+                }
                 if !variant.is_empty() {
                     args.extend(["--features", variant]);
                 }
@@ -124,7 +121,7 @@ impl<'a> Suite<'a> {
     ) -> anyhow::Result<(bool, BTreeMap<String, Trial>)> {
         let names = cases.iter().map(|case| case.name.as_str()).collect();
         let args = self.args(names, true);
-        let mut run = if matches!(self, Self::Package(..)) {
+        let mut run = if matches!(self, Self::Package(..) | Self::Quick(..)) {
             let flags = args.iter().take_while(|s| **s != "--message-format");
             let status = Command::new(root.join("scripts/slot"))
                 .current_dir(root)
@@ -135,7 +132,11 @@ impl<'a> Suite<'a> {
                 .status()?;
             ensure!(status.success(), "probe build failed: {status}");
             let mut slot = Command::new(root.join("scripts/slot"));
-            slot.args(["vm", "2", args[0]]);
+            slot.args(match self {
+                Self::Quick(..) => ["build", "4"],
+                _ => ["vm", "2"],
+            });
+            slot.arg(args[0]);
             slot
         } else {
             Command::new(args[0])
@@ -163,7 +164,7 @@ impl<'a> Suite<'a> {
                     conformance_trials(backend, &result, cases)?,
                 ))
             }
-            Self::E2e(..) | Self::Package(..) => {
+            Self::E2e(..) | Self::Package(..) | Self::Quick(..) => {
                 let output = run.env("NEXTEST_EXPERIMENTAL_LIBTEST_JSON", "1").output()?;
                 Ok((
                     output.status.success(),
@@ -249,7 +250,7 @@ fn conformance_trials(
 fn nextest_trials(suite: Suite<'_>, output: &[u8]) -> anyhow::Result<BTreeMap<String, Trial>> {
     let prefix = match suite {
         Suite::E2e(binary, _) => format!("roost-e2e::{binary}$"),
-        Suite::Package(package, _) => format!("{package}::"),
+        Suite::Package(package, _) | Suite::Quick(package, _) => format!("{package}::"),
         _ => unreachable!(),
     };
     let mut trials = BTreeMap::new();
@@ -307,11 +308,11 @@ fn runnable(case: &Case, os: &str, arch: &str) -> bool {
     if case.kind == "nix" && arch != "x86_64" {
         return false;
     }
-    let apple = case.kind == "proxy" || case.suite == "macos";
+    let apple = matches!(case.kind.as_str(), "proxy" | "macos-test") || case.suite == "macos";
     let platform = if apple {
         os == "macos" && arch == "aarch64"
     } else {
-        os == "linux"
+        os == "linux" || case.kind == "test"
     };
     platform
         && case.target.split('>').all(|target| match target {
@@ -320,8 +321,8 @@ fn runnable(case: &Case, os: &str, arch: &str) -> bool {
             "fake-arm64" => !apple || case.target.contains('>'),
             "any" => true,
             "vz-arm64" | "hvf-arm64" => apple,
-            "kvm-x86_64" | "tcg-x86_64" => !apple && arch == "x86_64",
-            "kvm-arm64" => !apple && arch == "aarch64",
+            "kvm-x86_64" | "tcg-x86_64" => os == "linux" && arch == "x86_64",
+            "kvm-arm64" => os == "linux" && arch == "aarch64",
             _ => false,
         })
 }
@@ -576,6 +577,32 @@ mod tests {
         assert_eq!(
             Suite::Conformance("fake").args(["a", "b"].into(), true),
             ["just", "conformance", "fake", "--case", "a", "--case", "b"]
+        );
+    }
+
+    #[test]
+    fn a_quick_test_runs_without_the_ignored_ones() {
+        let mut case = Case {
+            target: "any".into(),
+            kind: "test".into(),
+            suite: "roost-types".into(),
+            name: "tests::parses".into(),
+            ..Case::default()
+        };
+        assert_eq!(
+            command(&case),
+            "cargo nextest run -p roost-types -- --exact tests::parses"
+        );
+        assert!(runnable(&case, "linux", "x86_64") && runnable(&case, "macos", "aarch64"));
+        case.target = "kvm-arm64".into();
+        assert!(!runnable(&case, "macos", "aarch64"));
+        case.kind = "macos-test".into();
+        case.target = "any".into();
+        assert!(!runnable(&case, "linux", "x86_64") && runnable(&case, "macos", "aarch64"));
+        case.kind = "package".into();
+        assert_eq!(
+            command(&case),
+            "cargo nextest run --profile e2e -p roost-types --run-ignored only -- --exact tests::parses"
         );
     }
 

@@ -317,6 +317,9 @@ impl Catalogue {
                         | "scenario"
                         | "proxy"
                         | "package"
+                        | "test"
+                        | "linux-test"
+                        | "macos-test"
                         | "e2e"
                         | "nix"
                 ),

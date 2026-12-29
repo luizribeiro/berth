@@ -120,23 +120,28 @@ impl Module {
         Ok(found)
     }
 
-    pub(super) fn case(&self, name: &str, attributes: &[Attribute]) -> Result<Case> {
+    /// `slow` is whether only a run that asks for it has the test.
+    pub(super) fn case(&self, name: &str, attributes: &[Attribute], slow: bool) -> Result<Case> {
         let mut module = self.clone();
         module.gate(attributes)?;
         let systems = Vec::from_iter(module.systems.iter().map(String::as_str));
-        let kind = match (&module.e2e, &systems[..]) {
+        let kind = match (&module.e2e, slow, &systems[..]) {
             // The runner knows the system of a suite by its name.
-            (Some(_), []) => "e2e",
-            (Some(suite), ["macos"]) if suite == "macos" => "e2e",
-            (Some(suite), ["linux"]) if suite != "macos" => "e2e",
-            (None, ["macos"]) => "proxy",
-            (None, [] | ["linux"]) => "package",
+            (Some(_), true, []) => "e2e",
+            (Some(suite), true, ["macos"]) if suite == "macos" => "e2e",
+            (Some(suite), true, ["linux"]) if suite != "macos" => "e2e",
+            (None, true, ["macos"]) => "proxy",
+            (None, true, [] | ["linux"]) => "package",
+            (_, false, ["macos"]) => "macos-test",
+            (_, false, ["linux"]) => "linux-test",
+            (_, false, []) => "test",
             _ => bail!("cannot tell which systems have a test for {systems:?}"),
         };
         let is_macos = systems == ["macos"];
+        let suite = module.e2e.filter(|_| slow).unwrap_or(module.package);
         Ok(Case {
             kind: kind.into(),
-            suite: module.e2e.unwrap_or(module.package),
+            suite,
             name: format!("{}{name}", module.name),
             variant: Vec::from_iter(module.features).join(","),
             is_macos,

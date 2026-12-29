@@ -419,6 +419,7 @@ mod tests {
         assert!(screen.contains("2/6"));
     }
 
+    /// shows roostop.overview on any
     #[test]
     fn fleet_charts_and_their_time_window_only_appear_on_overview() {
         let mut ui = Ui::new("lab".into(), Page::Overview, true);

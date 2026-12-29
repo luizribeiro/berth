@@ -63,13 +63,27 @@ Keep the original Rust test and add its claims to the ignore reason. A clause na
 #[ignore = "e2e; shows vm.snapshot.restore on vz-arm64; refuses vm.snapshot.restore on vz-arm64"]
 ```
 
+A test that `just test` already runs can opt in. Put each clause on a line of its own in the test's documentation.
+
+```rust
+/// shows roostop.overview on any
+#[test]
+fn fleet_charts_and_their_time_window_only_appear_on_overview() {
+```
+
+Only another clause or an empty line can follow a clause. A comment that reads like a claim but does not count is an error. To see what a test shows, use its name with the modules around it.
+
+```sh
+just features --test tests::fleet_charts_and_their_time_window_only_appear_on_overview
+```
+
 List space-separated keys after `shows` or `refuses`. List space-separated targets after `on`. Only name behavior the test asserts. List multiple targets only when the test checks all of them in one invocation or when their native host architectures are mutually exclusive. If a host-dependent branch might not execute, put that claim in a separate clause ending in `when conditional`.
 
 Keep a suite's Linux image inputs on its `//! fixtures:` line. The feature runner skips those inputs for `any` and all-fake cases. Use `when xorriso` or `when roost-bundle` to request just that input. A named package probe can require its own build feature and tools.
 
-The [scanner](../xtask/src/features/scan.rs) follows the modules of every crate, including those for another system or build feature. It takes the package, suite, feature and system of a test from there, so a new test file needs no registration. `just check` compares the names that it derives with the tests in a Linux build, and an ignored test that only one of the two has is an error. It leaves out the tests that need macOS or a build feature. An ignored test without claims is reported as unmapped. If another test starts an ignored one by name as a helper process, begin its reason with `only started`. The catalogue never lists or runs a helper.
+The [scanner](../xtask/src/features/scan.rs) follows the modules of every crate, including those for another system or build feature. It takes the package, suite, feature and system of a test from there, so a new test file needs no registration. `just check` compares the names that it derives with the tests in a Linux build, and an ignored test that only one of the two has is an error. It leaves out the tests that need macOS or a build feature. Nothing notices an ordinary test that only `include!` or a macro brings in. An ignored test without claims is reported as unmapped. If another test starts an ignored one by name as a helper process, begin its reason with `only started`. The catalogue never lists or runs a helper.
 
-The scan has to tell what an attribute belongs to, so an ignored test inside a macro call, a function body or a `cfg_attr` is an error. A test with claims can depend on `target_os = "macos"` or `target_os = "linux"`. Any other condition on `target_os` is an error, because the runner could not tell where the test exists.
+The scan has to tell what an attribute belongs to, so an ignored test or a claim inside a macro call, a function body or a `cfg_attr` is an error. A test with claims can depend on `target_os = "macos"` or `target_os = "linux"`. Any other condition on `target_os` is an error, because the runner could not tell where the test exists.
 
 [NixOS links](../nix/tests/evidence.toml) use the same clauses and are checked against test filenames. Link only unconditional assertions in a NixOS build.
 

@@ -5,10 +5,10 @@ use cargo_metadata::{MetadataCommand, TargetKind};
 use proc_macro2::{LineColumn, TokenStream, TokenTree};
 use syn::{Attribute, Item, ItemFn, Lit, spanned::Spanned as _};
 
-use super::{Links, claims, files, module::Module};
+use super::{Links, STRAY, claims, files, is_claim, module::Module, resembles_link, strays};
 
-/// Each `ignore` in an attribute, and the text of its reason.
-type Marks = BTreeMap<LineColumn, String>;
+/// Each `ignore` and claim in an attribute, with the word in front of the text.
+type Marks = BTreeMap<LineColumn, (String, String)>;
 
 /// Finds the marks in all tokens of a file, also those that only a macro gets. `word` is the last one
 /// in the attribute around these tokens.
@@ -23,16 +23,23 @@ fn marks(tokens: TokenStream, mut word: Option<String>, found: &mut Marks) {
             }
             TokenTree::Ident(name) if is_attribute => {
                 if name == "ignore" {
-                    found.insert(name.span().start(), String::new());
+                    let mark = (name.to_string(), String::new());
+                    found.insert(name.span().start(), mark);
                 }
                 word = Some(name.to_string());
             }
             TokenTree::Literal(literal) => {
                 let at = literal.span().start();
-                if word.as_ref().is_some_and(|word| word == "ignore")
+                if let Some(word) = &word
                     && let Lit::Str(text) = Lit::new(literal)
                 {
-                    found.insert(at, text.value());
+                    let text = text.value();
+                    if match word.as_str() {
+                        "doc" => is_claim(&text),
+                        word => word == "ignore",
+                    } {
+                        found.insert(at, (word.clone(), text));
+                    }
                 }
             }
             TokenTree::Punct(mark) => {
@@ -48,11 +55,33 @@ fn marks(tokens: TokenStream, mut word: Option<String>, found: &mut Marks) {
     }
 }
 
-fn read_tokens(path: &Path) -> Result<(TokenStream, Marks)> {
-    let text = fs::read_to_string(path)?;
+/// Whether a string is on a line. The text of a documentation comment is a string without quotes.
+fn has_string(tokens: TokenStream, line: usize) -> bool {
+    tokens.into_iter().any(|token| match token {
+        TokenTree::Group(group) => has_string(group.stream(), line),
+        TokenTree::Literal(literal) => {
+            let span = literal.span();
+            let is_comment = || span.source_text().is_some_and(|text| text.starts_with('/'));
+            (span.start().line..=span.end().line).contains(&line) && !is_comment()
+        }
+        _ => false,
+    })
+}
+
+/// Reads a file relative to `root`.
+fn read_tokens(root: &Path, path: &Path) -> Result<(TokenStream, Marks)> {
+    let text = fs::read_to_string(root.join(path))?;
     let tokens: TokenStream = text.parse().map_err(|error| anyhow!("{error}"))?;
     let mut found = Marks::new();
     marks(tokens.clone(), None, &mut found);
+    let lines = found.keys().map(|at| at.line).collect();
+    for line in strays(&text, "///", &lines) {
+        ensure!(
+            has_string(tokens.clone(), line),
+            "{}:{line}: {STRAY}",
+            path.display()
+        );
+    }
     Ok((tokens, found))
 }
 
@@ -79,15 +108,15 @@ impl Scan<'_> {
     }
 
     fn file(&mut self, mut file: Module) -> Result<()> {
-        let (tokens, mut marks) = read_tokens(&self.root.join(&file.path))?;
+        let (tokens, mut marks) = read_tokens(self.root, &file.path)?;
         let syn::File { attrs, items, .. } = syn::parse2(tokens)?;
         file.gate(&attrs)?;
         self.module(&file, &items, &mut marks)?;
-        if let Some((at, _)) = marks.first_key_value() {
-            bail!(
-                "{}: cannot tell what this ignore belongs to",
-                file.place(*at)
-            );
+        // Other documentation can have a line that begins with one of the words.
+        marks.retain(|_, (word, text)| word != "doc" || resembles_link(text));
+        if let Some((at, (word, _))) = marks.first_key_value() {
+            let place = file.place(*at);
+            bail!("{place}: cannot tell what this {word} belongs to");
         }
         self.links.files.insert(file.path);
         Ok(())
@@ -116,35 +145,45 @@ impl Scan<'_> {
         if !function.attrs.iter().any(is_test) {
             return Ok(());
         }
-        // `cfg_attr` can leave out what it has.
-        let ignore = function.attrs.iter().find(|a| a.path().is_ident("ignore"));
-        let Some(span) = ignore.map(Attribute::span) else {
-            return Ok(());
-        };
         let name = function.sig.ident.to_string();
+        let mut place = None;
+        let mut clauses = Vec::new();
+        let (mut is_slow, mut is_helper) = (false, false);
+        for attribute in &function.attrs {
+            // `cfg_attr` can leave out what it has.
+            if !attribute.path().is_ident("doc") && !attribute.path().is_ident("ignore") {
+                continue;
+            }
+            let span = attribute.span();
+            for (at, (word, text)) in marks.extract_if(span.start()..span.end(), |_, _| true) {
+                if word == "doc" {
+                    clauses.push(text);
+                } else {
+                    is_slow = true;
+                    // Another test starts it by name, and alone it shows nothing.
+                    is_helper |= text.starts_with("only started ");
+                    clauses.extend(text.split_once(';').map(|(_, clauses)| clauses.into()));
+                }
+                place.get_or_insert(module.place(at));
+            }
+        }
         let suite = module.e2e.as_ref().unwrap_or(&module.package);
         let test = format!("{suite}::{}{name}", module.name);
-        self.links.ignored.insert(test.clone());
-        let taken = marks.extract_if(span.start()..span.end(), |_, _| true);
-        let reason = taken.map(|(_, reason)| reason).collect::<String>();
-        let place = module.place(span.start());
-        let claimed = reason.split_once(';');
-        // Another test starts it by name, and alone it shows nothing.
-        if reason.starts_with("only started ") {
-            ensure!(
-                claimed.is_none(),
-                "{place}: a helper process is not a scenario"
-            );
+        if is_slow {
+            self.links.ignored.insert(test.clone());
+        }
+        if clauses.is_empty() {
+            if is_slow && !is_helper {
+                self.links.unmapped.push(test);
+            }
             return Ok(());
         }
-        let Some((_, clauses)) = claimed else {
-            self.links.unmapped.push(test);
-            return Ok(());
-        };
-        let case = module.case(&name, &function.attrs);
+        let place = place.unwrap_or_default();
+        ensure!(!is_helper, "{place}: a helper process is not a scenario");
+        let case = module.case(&name, &function.attrs, is_slow);
         let found = case.and_then(|mut case| {
             case.place.clone_from(&place);
-            claims(&case, clauses)
+            claims(&case, &clauses.join(";"))
         });
         self.links.cases.extend(found.context(place)?);
         Ok(())
@@ -173,7 +212,7 @@ fn scan(root: &Path, targets: Vec<Module>) -> Result<Links> {
     })?;
     for path in files(root, "crates", "rs")? {
         ensure!(
-            links.files.contains(&path) || read_tokens(&root.join(&path))?.1.is_empty(),
+            links.files.contains(&path) || read_tokens(root, &path)?.1.is_empty(),
             "{} has links, but no crate compiles it",
             path.display()
         );
@@ -241,11 +280,11 @@ mod tests {
                 #[cfg(not(feature = "images"))]
                 mod tests {
                     /// Text about the test.
+                    /// shows image.inspect on any
+                    /// refuses image.expand on any
                     #[tokio::test]
-                    #[ignore = "slow; shows image.inspect on any; refuses image.expand on any"]
-                    async fn both() {}
-                    #[test]
-                    fn quick() {}
+                    async fn quick() {}
+                    /// refuses to be a test.
                     fn helper() {}
                 }
                 "#,
@@ -268,9 +307,11 @@ mod tests {
                 #[test]
                 #[ignore = "needs a Mac; shows image.inspect on any"]
                 fn native() {}
+                /// shows image.inspect on any
+                #[test]
+                fn quick_native() {}
                 #[cfg(not(target_os = "macos"))]
                 #[test]
-                #[ignore = "never"]
                 fn never() {}
                 "#,
             ),
@@ -281,16 +322,13 @@ mod tests {
                 #[cfg(feature = "late")]
                 #[ignore = "slow; shows image.inspect on any"]
                 fn plain() {}
+                /** shows image.inspect on any */
+                #[test]
+                fn quick_plain() {}
                 "#,
             ),
         ])?;
-        assert_eq!(
-            tests.unmapped,
-            [
-                "worker::platform::never",
-                "worker::inspect::tests::deeper::unlinked"
-            ]
-        );
+        assert_eq!(tests.unmapped, ["worker::inspect::tests::deeper::unlinked"]);
         let found: Vec<_> = tests
             .cases
             .iter()
@@ -302,11 +340,14 @@ mod tests {
                 ("package", "inspect::tests::deeper::probe", "images"),
                 ("proxy", "platform::native", ""),
                 ("package", "platform::plain", "late"),
-                ("package", "tests::both", ""),
+                ("macos-test", "platform::quick_native", ""),
+                ("linux-test", "platform::quick_plain", ""),
+                ("test", "tests::quick", ""),
             ]
         );
-        assert_eq!(tests.cases[3].shows, ["image.inspect"]);
-        assert_eq!(tests.cases[3].refuses, ["image.expand"]);
+        let quick = &tests.cases[5];
+        assert_eq!(quick.shows, ["image.inspect"]);
+        assert_eq!(quick.refuses, ["image.expand"]);
         Ok(())
     }
 
@@ -353,6 +394,8 @@ mod tests {
             (format!("cases! {{\n{bare}}}"), 3),
             (format!("fn a() {{\n{bare}}}"), 3),
             (sometimes.to_owned(), 2),
+            ("/// shows vm.start on any\nfn helper() {}".to_owned(), 1),
+            ("//! refuses vm.start on any".to_owned(), 1),
         ] {
             let found = error(&[("src/lib.rs", &text)]);
             let place = format!("crates/worker/src/lib.rs:{line}: ");
@@ -366,15 +409,53 @@ mod tests {
     }
 
     #[test]
-    fn a_claim_needs_a_system_that_the_runner_knows() {
-        for condition in ["not(target_os = \"macos\")", "target_os = \"freebsd\""] {
-            let test = "#[ignore = \"slow; shows vm.start on any\"]\n#[test]\nfn starts() {}";
-            let test = format!("#[cfg(all(test, {condition}))]\nmod tests {{\n{test}\n}}");
-            let found = error(&[("src/lib.rs", &test)]);
+    fn a_claim_with_a_mistake_is_an_error() {
+        let error = |comment: &str| {
+            let test = format!("{comment}\n#[test]\nfn starts() {{}}");
+            error(&[("src/lib.rs", &test)])
+        };
+        for comment in [
+            "// shows vm.start on any",
+            "/// Shows vm.start on any.",
+            "/// show vm.start on any",
+            "/// Refuse vm.start on any",
+            "/// Text; shows vm.start on kvm-x86_64",
+            "/// Text. shows vm.start at any",
+            "/** Text.\nshows vm.start on any */",
+            "/// shows vm.stop on any\n/// Text",
+            "/// shows vm.start on kvm-x86_64\n/// hvf-arm64",
+        ] {
+            let line = comment.lines().count();
+            let found = error(comment);
             assert!(
-                found.contains("lib.rs:3: cannot tell which systems have a test"),
+                found.contains(&format!("lib.rs:{line}: this reads like a link")),
                 "{found}"
             );
+        }
+        for comment in [
+            "/// shows vm.start on any\n///\n/// Text",
+            "/** shows vm.start on any */",
+            "/// What it shows on the screen.",
+            "const A: &str = \"\n// shows vm.start on any\n\";",
+        ] {
+            assert_eq!(error(comment), "");
+        }
+    }
+
+    #[test]
+    fn a_claim_needs_a_system_that_the_runner_knows() {
+        for condition in ["not(target_os = \"macos\")", "target_os = \"freebsd\""] {
+            for test in [
+                "/// shows vm.start on any\n#[test]\nfn starts() {}",
+                "#[ignore = \"slow; shows vm.start on any\"]\n#[test]\nfn starts() {}",
+            ] {
+                let test = format!("#[cfg(all(test, {condition}))]\nmod tests {{\n{test}\n}}");
+                let found = error(&[("src/lib.rs", &test)]);
+                assert!(
+                    found.contains("lib.rs:3: cannot tell which systems have a test"),
+                    "{found}"
+                );
+            }
         }
         let suite = |suite: &str, system: &str| {
             let module = Module {
@@ -382,7 +463,7 @@ mod tests {
                 systems: [system.into()].into(),
                 ..Module::default()
             };
-            module.case("starts", &[]).is_ok()
+            module.case("starts", &[], true).is_ok()
         };
         assert!(suite("macos", "macos") && suite("disk", "linux"));
         assert!(!suite("disk", "macos") && !suite("macos", "linux"));

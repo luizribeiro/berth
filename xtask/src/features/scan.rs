@@ -81,6 +81,7 @@ impl Links {
         for case in self.cases.iter().filter(|case| !case.is_macos) {
             let is_slow = match case.kind.as_str() {
                 "e2e" | "package" => true,
+                "test" | "linux-test" => false,
                 _ => continue,
             };
             ensure!(
@@ -146,6 +147,51 @@ fn claims(base: &Case, text: &str) -> Result<Vec<Case>> {
         }
     }
     Ok(cases.into_values().collect())
+}
+
+fn is_claim(clause: &str) -> bool {
+    let clause = clause.trim_start();
+    clause.starts_with("shows ") || clause.starts_with("refuses ")
+}
+
+/// Whether somebody could take a line for a link, also if it has a mistake.
+fn resembles_link(line: &str) -> bool {
+    // Few lines of the sources get past this.
+    if !line.contains("how") && !line.contains("efuse") {
+        return false;
+    }
+    let line = line.to_lowercase();
+    let words = line.split(|c: char| c.is_whitespace() || ",;*/".contains(c));
+    let words = words.map(|word| word.trim_end_matches('.'));
+    let words = words.filter(|word| !word.is_empty());
+    let mut words = words.skip_while(|word| !["show", "shows", "refuse", "refuses"].contains(word));
+    words.next();
+    let words = Vec::from_iter(words);
+    let is_target =
+        |word: &str| word == "any" || word.ends_with("-arm64") || word.ends_with("-x86_64");
+    let has_key = words.first().is_some_and(|word| word.contains('.'));
+    let mut pairs = words.windows(2);
+    pairs.any(|pair| is_target(pair[1]) && (has_key || pair[0] == "on"))
+}
+
+const STRAY: &str = "this reads like a link, but does not count, see docs/testing.md";
+
+/// The lines that somebody could take for a link or a part of one, while `links` does not have
+/// them. Only another link can follow one in a comment that begins with `start`.
+fn strays(text: &str, start: &str, links: &BTreeSet<usize>) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut is_after = false;
+    for (index, line) in text.lines().enumerate() {
+        let line_number = index + 1;
+        let is_similar = resembles_link(line);
+        let comment = line.trim_start().strip_prefix(start);
+        let goes_on = is_after && comment.is_some_and(|text| !text.trim().is_empty());
+        if (is_similar || goes_on) && !links.contains(&line_number) {
+            found.push(line_number);
+        }
+        is_after = is_similar && comment.is_some();
+    }
+    found
 }
 
 /// The files of a kind, relative to `root`.
@@ -222,6 +268,7 @@ mod tests {
             links.compare(&compiled).is_ok()
         };
         assert!(has("e2e", "disk", "moves::back", ""));
+        assert!(has("test", "roost-types", "tests::parses", ""));
         assert!(!has("e2e", "disk", "back", ""));
         assert!(!has("e2e", "mesh", "moves::back", ""));
         assert!(!has("package", "roost-types", "tests::parses", ""));
