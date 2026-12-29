@@ -1,48 +1,24 @@
 # How Roost features get built
 
-Start with what a user can do. A **command** or **API operation** lets them ask for it. A **capability** describes something a backend or storage pool can provide. A **feature key** is the name `just features` uses to connect a behavior to its tests. One command can expose several behaviors, and many behaviors need no new backend capability.
+A **command** of `roost` or an **API operation** lets someone ask Roost for something. A **capability** is what a backend or a storage pool can provide. A **feature key** is the name under which `just features` connects a behavior to its tests.
 
-For the proposed design, see [how actions become features](feature-proposal.md) and the [workspace migration plan](feature-plan.md). This guide describes the current implementation.
+Find your change below and follow its steps in order. The build and the tests ask for most of them. Where a section ends with what nothing asks for, read that before you call the change done.
 
-## Follow a move from the terminal to the daemon
+- [A new option of an operation](#a-new-option-of-an-operation)
+- [A new permission of an operation](#a-new-permission-of-an-operation)
+- [A new operation](#a-new-operation)
+- [A new collection](#a-new-collection)
+- [A new command](#a-new-command)
+- [A new backend, accelerator or target](#a-new-backend-accelerator-or-target)
+- [A new test](#a-new-test)
 
-Suppose you want to find out what would prevent moving the stopped VM `web` to node `attic`, without reserving resources.
+## The way of a request
 
-```sh
-roost vm move web --project demo --to attic --dry-run
-```
+`roost vm move web --to attic --dry-run` goes through three places.
 
-### 1. Declare the command and its arguments
-
-[The CLI entry point](../crates/bin/roost/src/main.rs#L43-L97) uses Clap, a Rust argument parser. [`#[derive(Subcommand)]`](../crates/bin/roost/src/vm/mod.rs#L41-L43) turns enum variants into commands, fields into arguments and doc comments into help text. Here's part of [the `Move` variant](../crates/bin/roost/src/vm/mod.rs#L119-L140).
-
-```rust
-Move {
-    #[command(flatten)]
-    which: Which,
-    #[arg(long)]
-    to: NodeRef,
-    // …
-    #[arg(long, conflicts_with = "cancel")]
-    dry_run: bool,
-    #[arg(long)]
-    cancel: bool,
-},
-```
-
-`flatten` brings in [the shared VM arguments](../crates/bin/roost/src/vm/mod.rs#L233-L252), here `web` and `--project demo`. `to: NodeRef` requires a value. The Boolean `dry_run` becomes the flag `--dry-run`. Clap rejects it together with `--cancel`.
-
-### 2. Turn the arguments into a request
-
-[The command handler](../crates/bin/roost/src/vm/mod.rs#L337-L362) builds a `MoveVm` and [passes it to the client](../crates/bin/roost/src/vm/mod.rs#L485-L496) alongside the path and query. The request looks like this.
-
-```http
-POST /v1/vms/web/move?project=demo
-
-{"to":"attic","dryRun":true,"cancel":false}
-```
-
-[The declaration of that endpoint](../crates/portable/api/src/resources/vm/moving.rs#L14-L24) is beside the types of a move. Here's part of it.
+1. [The command](../crates/bin/roost/src/vm/mod.rs) is the variant `Move` of an enum. Clap turns its fields into arguments and its comments into help. Its handler makes a `MoveVm` of them, and the client sends that.
+2. [The declaration](../crates/portable/api/src/resources/vm/moving.rs) of the operation is beside the types of its request and its reply. The client, the daemon and the reference all read it.
+3. [The handler](../crates/bin/roostd/src/api/vm/moving.rs) in the daemon [asks for every right at once](../crates/bin/roostd/src/api/vm/moving/auth.rs) and begins the work. Most handlers leave the work to [a service](../crates/daemon/service/src), such as `VmService`.
 
 ```rust
 /// Move a stopped VM to another node
@@ -50,60 +26,140 @@ VM_MOVE: "vm.move" Post "/v1/vms/{vm}/move"
     (VmPath, ProjectQuery, MoveVm) -> MoveReply
     {
         requires: VmConfigure,
-        uses: [OnTarget(VmPower), Every(MoveObject), Spec(ByMove)],
-        // …
+        uses: [
+            OnTarget(VmPower),
+            Every(MoveObject), Spec(ByMove),
+        ],
+        not_in_manifest: "An operation is not a state.",
     }
 ```
 
-The comment is the summary in the catalogue and in the [OpenAPI reference](../crates/portable/api/src/openapi.rs#L66-L70). Below it are the operation ID, the HTTP method and URL pattern, and the types of the path, query, JSON body and response. Serde converts Rust fields like `dry_run` to JSON names like `dryRun`. `requires` is the permission that every move needs on the VM. `uses` lists the other checks in their order, and [`MoveObject`](../crates/portable/api/src/resources/vm/moving.rs#L35-L42) says what else a move touches and which permissions that takes. [`ByMove`](../crates/portable/api/src/rule.rs#L187-L198) is what the spec of the VM takes at the destination.
+The comment is the summary in the reference. The types are those of the path, the query, the body and the reply. `requires` is the right that every request needs, and `uses` has the others.
 
-### 3. Implement the behavior
+## At the end of every change
 
-[`ops!`](../crates/portable/api/src/declare.rs#L17) turns the declaration into a typed constant, `VM_MOVE: Op<VmPath, ProjectQuery, MoveVm, MoveReply>`, and adds it to the list of operations, `OPS`. [The client](../crates/platform/client/src/client.rs#L425-L438) uses the constant to send requests. [The daemon](../crates/bin/roostd/src/api/vm/moving.rs#L73-L76) uses it to register the function that handles them.
+1. Run `just schema`. It writes everything that is generated, such as the OpenAPI document, the options for NixOS, [commands.json](../crates/bin/roost/commands.json), [what each operation asks for](permissions.md) and [the index of features and inputs](feature-index.json).
+2. Read the difference of the last two. They show the rights that you declared, and each new input. Nothing asks whether an input needs [a key of its own](#what-gets-a-key).
+3. Give the behavior [a test that claims it](#a-new-test).
+4. Run `just lint` and `just test`.
+
+## A new option of an operation
+
+`switch_backend` and `dry_run` are options of a move.
+
+1. Add the field to the type of the request, here [`MoveVm`](../crates/portable/api/src/resources/vm/moving.rs). Make it an `Option` with `skip_serializing_if = "Option::is_none"`, like `switch_backend`.
+2. The build stops wherever something makes such a request. Add an argument to [the command](../crates/bin/roost/src/vm/mod.rs) and pass it on there. Other commands and the tests can say `None`.
+3. Refuse a wrong value in `validate!` beside the type, as [`RelaySpec`](../crates/portable/api/src/resources/relay.rs) does. `MoveVm` has `nothing to check`, because [its handler](../crates/bin/roostd/src/api/vm/moving/auth.rs) refuses options that don't fit together only once the caller may see the VM.
+4. Implement it. If it takes a right that the operation doesn't ask for yet, go on with [the next section](#a-new-permission-of-an-operation).
+
+Nothing asks for the rest.
+
+- **Effect.** All tests pass while the daemon ignores the option. Write the one that fails.
+- **Older daemons.** They refuse a field that they don't know. A Boolean with a plain `#[serde(default)]` is always sent, so an older daemon refuses every request of a new client. That is fine only for a field that comes together with its operation, like `dry_run`.
+
+## A new permission of an operation
+
+Add it to `uses`, in the order in which the rights are checked. Whoever is refused hears about the first that is missing.
+
+| The right is about | Rule |
+| --- | --- |
+| The target of the operation, in every request | `OnTarget(VmPower)` |
+| Another object, or the target in some requests only | `On(RenameObject::Project)`, or `Every(MoveObject)` for a whole family |
+| What the spec of a VM names | `Spec(ByMove)`, see `Named` in [rule.rs](../crates/portable/api/src/rule.rs) |
+| What only the handler or the service can find out | `Outside(BackupRestore on "the backup")`, or `Outside(Handout)` for a write that can give somebody a right. [permits.rs](../crates/bin/roostd/tests/route_walk/permits.rs) asks for a test of it. |
+
+An object is a line in a family beside the declaration.
 
 ```rust
-routes.add(&ops::VM_MOVE, move_vm);
+object_family! {
+    MoveObject {
+        /// the VM, when it switches its backend
+        Itself Switched: [VmCredentials],
+    }
+}
 ```
 
-[Rust checks the handler's types](../crates/bin/roostd/src/api/routes.rs#L25-L33). [A test checks that every operation has a handler](../crates/bin/roostd/src/api/routes.rs#L136-L143). The handler [validates the request and checks permissions](../crates/bin/roostd/src/api/vm/moving/auth.rs#L117-L133) even for clients that bypass Clap, and [the destination checks them again](../crates/bin/roostd/src/api/vm/moving/auth.rs#L259-L290). The [move implementation](../crates/bin/roostd/src/api/vm/moving.rs#L341-L344) returns blockers on a dry run before starting the transfer.
+`Itself` is the target or nothing, `One` is exactly one object, and `Any` is any number of them. The comment goes on after "`vm.credentials` on" in [what each operation asks for](permissions.md). In [`facts`](../crates/bin/roostd/src/api/vm/moving/auth.rs) the handler says when a request touches the object, and the build asks for that line.
 
-### 4. Add an option or a mode
-
-`switch_backend` is an option that takes a permission of its own. `cancel` is a mode that needs fewer. A new one goes to the same places.
-
-1. Add the field to [`MoveVm`](../crates/portable/api/src/resources/vm/moving.rs#L48-L59). Prefer an `Option` with `skip_serializing_if = "Option::is_none"`, like `switch_backend`. The daemon then knows a client that says nothing from one that says no, and a request that doesn't use the option still works on an older daemon. A Boolean with a plain `#[serde(default)]` means false for every client that doesn't know it. It is also always sent, and a daemon refuses fields that it doesn't know, so every request of a new client fails on an older daemon. That is fine only for a field that comes together with its operation and whose absence can mean no, like `dry_run`.
-2. Expose it in [the command](../crates/bin/roost/src/vm/mod.rs#L122-L140) and pass it on in [the command handler](../crates/bin/roost/src/vm/mod.rs#L337-L361). The CLI doesn't compile until it says what it sends.
-3. If it takes another permission, add a variant with that permission to [`MoveObject`](../crates/portable/api/src/resources/vm/moving.rs#L35-L42). `Every` puts it into `uses`. The order of the rows is the order of the checks, and whoever is refused hears about the first that failed. The daemon compiles again once [`facts`](../crates/bin/roostd/src/api/vm/moving/auth.rs#L46-L76) says what the variant stands for in a request, and what a mode like `cancel` leaves out. `just schema` writes the new check into [what each operation asks for](permissions.md), and `just test roost-api` fails until you change [the reviewed facts](../crates/portable/api/tests/baseline/operations.jsonl) by hand. Skip this step for an option like `dry_run`, which changes no permission.
-4. Refuse combinations that make no sense in [`validate`](../crates/bin/roostd/src/api/vm/moving/auth.rs#L100-L115), and implement the behavior in [`run`](../crates/bin/roostd/src/api/vm/moving.rs#L241).
-5. Test the permissions [next to the rules](../crates/bin/roostd/src/api/vm/moving/auth.rs#L361-L413) and [at the destination](../crates/bin/roostd/tests/route_walk/moving.rs#L332-L355), and the behavior [with two daemons](../crates/tests/e2e/tests/moving.rs#L252-L302).
-6. Decide whether it is a feature. A new field only shows in the difference of [the index](feature-index.json), and nothing asks whether it needs a key. If it is an outcome that a test can show by itself, [name it on the field](testing.md#naming-a-behavior), like [`#[doc(alias = "vm.move.cancel")]`](../crates/portable/api/src/resources/vm/moving.rs#L56-L58).
-7. Run `just schema`.
-
-## What reaches the catalogue?
-
-[`just features`](../xtask/src/features/mod.rs#L204-L254) merges entries by exact key. A command contributes its own name and the operations that it is for, so the command and the operation both contribute `vm.move`. Names can also differ. `roost vm show` [calls `vm.get`](../crates/bin/roost/src/vm/mod.rs#L707-L710), so the catalogue lists `vm.show` and `vm.get` separately, and `vm.get` with `cli` among its sources.
-
-Which arguments deserve their own key? The destination `--to` supplies data. Checking a move and cancelling one are independently testable outcomes, so we also track `vm.move.preflight` and `vm.move.cancel`.
-
-| Where a change starts | How it gets a key |
-| --- | --- |
-| New runnable `roost` command | If an operation has the same name, the command is for that one. Otherwise its module says in `bindings` [which operations it is for](../crates/bin/roost/src/vm/mod.rs#L216-L231). [A test](../crates/bin/roost/src/main.rs#L275-L281) fails for a command that has neither, and checks [commands.json](../crates/bin/roost/commands.json). |
-| API operation | The catalogue reads IDs directly from `OPS`, excluding node-only operations. |
-| Backend capability | [`caps!`](../crates/portable/caps/src/catalogue.rs#L38-L48) generates `Cap::ALL` from entries like [`Pause => "lifecycle.pause"`](../crates/portable/caps/src/catalogue.rs#L149-L150). Each backend [declares what it offers](../crates/backends/vz/src/lib.rs#L60-L66) on a given host. |
-| Storage operation | [`StorageCapability::ALL`](../crates/portable/types/src/platform.rs#L50-L72) includes `storage.snapshot`. [Pools advertise it](../crates/daemon/storage/src/pools.rs#L105-L126) separately from the user action `vm.snapshot.restore`. |
-| Flags, request fields, configuration, agent actions or UI pages | [Put a key on the item](testing.md#naming-a-behavior) when these expose a distinct behavior. A documentation alias in lower case with a dot is a feature, such as `#[doc(alias = "vm.expiration")]`. Other examples are `agent.exec` and [`roostop.overview`](../crates/bin/roostop/src/rows.rs#L7-L22). |
-
-Two [`VmSpec` fields](../crates/portable/spec/src/vm.rs#L17-L54), `ttl_seconds` and `on_expire`, share one workflow key, `vm.expiration`. [`CompleteSpec::needs()`](../crates/portable/spec/src/needs.rs#L14-L44) names every field so a new one forces a decision about backend requirements. **A new field or flag appears in [the index of inputs](feature-index.json).**
-
-## When adding a behavior
-
-1. Change the relevant Rust declarations and implementation, then run `just schema`. It writes every generated file, such as [the OpenAPI document, the JSON schemas and the Nix options](../xtask/src/schema.rs#L63-L85), [what each operation asks for](permissions.md), [commands.json](../crates/bin/roost/commands.json) and [the index of inputs](feature-index.json).
-2. Check that the user outcome has a key. Add a workflow entry if needed.
-3. [Link tests](testing.md#linking-a-test) to what they assert. Multiple tests can cover the same key and configuration. One [move recovery test](../crates/tests/e2e/tests/moving.rs#L250-L260) checks that cancellation works early (`shows`) and is rejected later (`refuses`).
-
-```sh
-just features --feature vm.move --target 'fake-x86_64>fake-x86_64'
-just features --feature vm.move --missing-tests
+```rust
+MoveObject::Switched => when(request.switch_backend.is_some(), source),
 ```
 
-The first command lists tests for a pair of simulated nodes. The second lists known move keys without a positive behavioral test on any configuration. Neither runs tests. See [testing Roost](testing.md) to run them and interpret results.
+The first object of an operation needs more. Its handler calls `permit_with(target, &facts)` in place of `permit(target)` or `permit_found()`, where `call.found()?` is the target that the latter takes. Until then it builds, and every request fails with "nobody said what vm.unlock touches".
+
+A right that Roost doesn't have yet is a line in `privileges!` in [privilege.rs](../crates/portable/auth/src/privilege.rs), with the roles that hold it, and one in the table of its tests. `just bless` records how policies write it, see [ADR 55](adr/0055-what-may-grow.md).
+
+Nothing asks for the rest.
+
+- **A test that somebody is refused**, for every rule but `Outside`. The tests that go over all operations take much of what they expect from the declaration, so they follow a wrong one. Show the order of the rights in [order.rs](../crates/bin/roostd/tests/route_walk/order.rs), and beside `facts` when an object counts.
+
+## A new operation
+
+`vm.rename` is a small one to copy.
+
+1. Add a row to `ops!` beside the types, here in [vm/change.rs](../crates/portable/api/src/resources/vm/change.rs). The head of `ops!` says what holds for all its rows, and a row can differ. The build asks for what is missing, but not always by name. "No rules expected" the ID means that the `///` summary is missing. "No rules expected" a field means that `requires` doesn't come first.
+2. Put each new type of a body or a reply in `json_payload!`. The build says what to do about its checks.
+3. Register a handler in [the daemon](../crates/bin/roostd/src/api/vm/change.rs) with `routes.add`, which checks the body first. [Its variants](../crates/bin/roostd/src/api/routes.rs) are for other cases: `add_releasable` accepts a wrong body when a write releases the object, `add_late` lets the handler find the object and check the caller first, and `add_raw` is for streams.
+4. Add what it does to the trait of [the service](../crates/daemon/service/src/vm.rs), to [its implementation](../crates/daemon/node/src/vms.rs) and to the [fakes](../crates/bin/roostd/tests/route_walk/fakes.rs).
+5. Add an example of the body to `body` in [world.rs](../crates/bin/roostd/tests/route_walk/world.rs). The tests there say "EOF while parsing a value" without it. If guests may call the operation or it has `shown_by`, add it to the list in [op_table.rs](../crates/portable/api/tests/op_table.rs).
+6. Add [a command](#a-new-command), or say in `WITHOUT_COMMAND` in [commands.rs](../crates/bin/roost/tests/cli/commands.rs) why there is none.
+
+Nothing asks for the rest.
+
+- **The right.** The tests follow a wrong `requires`. Say the right once more in `whoever_does_this_needs_exactly_this_right` in [op_table.rs](../crates/portable/api/tests/op_table.rs).
+- **The permit.** The service begins with a line like `permit.require("vm.unlock")?`, so that no handler can come with the permit of another operation. Add the call to [permits.rs](../crates/bin/roostd/tests/route_walk/permits.rs), which then does ask.
+- **A full disk.** An operation that makes room belongs in `MAKE_ROOM` in [audit.rs](../crates/daemon/access/src/audit.rs). No change begins before its audit record is on disk, and only these may use the reserve for it.
+
+## A new collection
+
+A collection is a kind of object that people list, show, write and delete, and that a manifest can declare. [relay.rs](../crates/portable/api/src/resources/relay.rs) says in one short file all that the API knows about a relay.
+
+1. Write such a file with the type, `collection!`, `validate!` and the spec. If one of the four operations is special, write rows in `ops!`, as [volume.rs](../crates/portable/api/src/resources/volume.rs) does.
+2. In [resources/mod.rs](../crates/portable/api/src/resources/mod.rs) add `mod`, `pub use`, a variant of `Kind` and the name in `families!`. Until then the file isn't compiled, and nothing says so.
+3. Add the field to `Manifest` and its `Default` in [manifest.rs](../crates/portable/api/src/manifest.rs), and an example to `spec` in [collections.rs](../crates/portable/api/tests/collections.rs).
+4. Let the converger apply it. It needs a line in `declarable!` in [kinds.rs](../crates/platform/converge/src/kinds.rs), and `apply` and `prune` in [run.rs](../crates/platform/converge/src/run.rs). Add an object to `everything` in [its tests](../crates/platform/converge/tests/apply/main.rs), where some tests count or list all of them, and the spec to `normal` in [node.rs](../crates/platform/converge/tests/apply/node.rs).
+5. Write the four handlers as for [a new operation](#a-new-operation). Those of a relay are in [fleet.rs](../crates/bin/roostd/src/api/fleet.rs). Add an object to `fill_lists` in [world.rs](../crates/bin/roostd/tests/route_walk/world.rs), so that the list has something to show.
+6. Say who manages an object, in `is_managed` in [api/manifest.rs](../crates/bin/roostd/src/api/manifest.rs). The arm for the access policy is only for a `PolicyKind`. Any other kind compiles there too, but the converger can't remove its objects.
+7. Say who hears of a change, in `about` in [events.rs](../crates/bin/roostd/src/api/events.rs), unless the target is `Fleet` or `Access`.
+8. Say who may read, write and delete an object, in `COLLECTED` in [op_table.rs](../crates/portable/api/tests/op_table.rs).
+9. Add the commands. `objects::<Volume>("volume")` in [volume.rs](../crates/bin/roost/src/volume.rs) says for all four what they are for.
+
+## A new command
+
+1. Add a variant and what it does to the module of the command, such as [vm/mod.rs](../crates/bin/roost/src/vm/mod.rs).
+2. A command with the name of an operation, like `roost vm unlock`, is for that one. Any other says in `bindings` of its module what it is for, or `local` if it asks no node. A new module also has to be in the list in [main.rs](../crates/bin/roost/src/main.rs).
+
+   ```rust
+   bind("vm.compatibility", &ops::VM_PATCH)
+       .and(&ops::VM_MOVE)
+       .note("only tries what a switch or a move would do"),
+   ```
+
+3. Run `just schema`, because the tests read what a command is for from [commands.json](../crates/bin/roost/commands.json).
+4. Add a line that runs it to `commands` in [commands.rs](../crates/bin/roost/tests/cli/commands.rs), and what the fake node answers in [replies.rs](../crates/bin/roost/tests/cli/replies.rs). The test fails if the command changes something that it isn't for, asks for nothing that it is for, or prints no JSON with `--output json`.
+
+Nothing asks for the line in `commands` if another command is already for the same operation. Then no test ever runs the new one.
+
+## A new backend, accelerator or target
+
+Follow [the steps](testing.md#adding-a-backend-accelerator-or-architecture) in the guide to tests, which also say what nothing asks for. A new capability is an entry of `caps!` in [catalogue.rs](../crates/portable/caps/src/catalogue.rs), and each backend says with it what it offers on a host.
+
+## A new test
+
+A test that shows a feature says so beside itself. An ignored test has the claim in its reason, and any other in its documentation.
+
+```rust
+/// shows roostop.overview on any
+#[test]
+fn fleet_charts_and_their_time_window_only_appear_on_overview() {
+```
+
+`shows` is for a behavior that works, and `refuses` for a request that has to fail. After `on` comes a target such as `kvm-x86_64`, or `any` if no backend matters. [Linking a test](testing.md#linking-a-test) has the rest. `just features --feature vm.move` lists the tests of a feature, and `--missing-tests` the features without one.
+
+Most mistakes in a claim are errors, but nothing asks for a claim that is missing. An ignored test without a claim is only counted.
+
+## What gets a key
+
+A command, an operation and a capability have their name as the key, like `vm.show`, `vm.get`, `lifecycle.pause` and `storage.snapshot`. An option, a field, a setting, an action of the agent or a page of `roostop` has none until you [put one on it](testing.md#naming-a-behavior), like `#[doc(alias = "vm.move.cancel")]`.
+
+Do that if a test can show the outcome by itself. Trying a move and giving one up are such outcomes. `--to` only says where the VM goes. Two fields can share a key, as `ttl_seconds` and `on_expire` do with `vm.expiration`.

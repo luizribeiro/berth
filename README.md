@@ -783,9 +783,9 @@ Try `just fast -E 'package(=roost-node) & binary(=admission)'` or
 
 Use `just features --feature vm.snapshot` to find the tests for a workflow,
 or `just features --target vz-arm64 --missing-tests` to find gaps.
-[How Roost features get built](docs/features.md) traces a command through
-the API, daemon and catalogue. See [testing Roost](docs/testing.md) for
-running a selection, combining reports and adding a feature or backend.
+[How Roost features get built](docs/features.md) says what to change for a new
+option, operation, command or test. See [testing Roost](docs/testing.md) for
+running a selection, combining reports and adding a backend.
 
 [Backend capabilities](docs/guide/backend-support.md) compares reference
 configurations. Workspace tests check this page for drift. List scenarios
