@@ -7,10 +7,6 @@ license.workspace = true
 publish.workspace = true
 description = "The signed roster and the placement protocol, without I/O"
 
-[features]
-default = ["schema"]
-schema = []
-
 [dependencies]
 roost-auth.workspace = true
 roost-caps = { workspace = true, features = ["schema"] }

@@ -117,14 +117,13 @@ macro_rules! bytes_serde {
 #[macro_export]
 macro_rules! string_schema {
     ($type:ty, $schema:literal, $pattern:literal) => {
-        #[cfg(feature = "schema")]
-        impl ::schemars::JsonSchema for $type {
+        $crate::schema_impl! { $type =>
             fn schema_name() -> ::std::borrow::Cow<'static, str> {
                 $schema.into()
             }
 
-            fn json_schema(_: &mut ::schemars::SchemaGenerator) -> ::schemars::Schema {
-                ::schemars::json_schema!({ "type": "string", "pattern": $pattern })
+            fn json_schema(_: &mut $crate::schemars::SchemaGenerator) -> $crate::schemars::Schema {
+                $crate::schemars::json_schema!({ "type": "string", "pattern": $pattern })
             }
         }
     };

@@ -7,10 +7,6 @@ license.workspace = true
 publish.workspace = true
 description = "The HTTP API: resources, the operation table, errors and the manifest"
 
-[features]
-default = ["schema"]
-schema = []
-
 [dependencies]
 roost-auth.workspace = true
 roost-backup-core.workspace = true

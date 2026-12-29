@@ -1,8 +1,3 @@
-#![expect(
-    unexpected_cfgs,
-    reason = "keyed_enum asks for the feature `schema`, which a crate without schemas lacks"
-)]
-
 use std::env::consts::{ARCH, OS};
 
 use roost_privd_proto::{BundleProgram, HostMode};

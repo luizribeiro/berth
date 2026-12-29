@@ -8,8 +8,6 @@ publish.workspace = true
 description = "VM specifications, their defaults, and the identity a guest sees"
 
 [features]
-default = ["schema"]
-schema = []
 # For the tests of other crates.
 testing = []
 

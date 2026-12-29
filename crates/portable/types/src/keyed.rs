@@ -52,17 +52,16 @@ macro_rules! keyed_enum {
             }
         }
 
-        #[cfg(feature = "schema")]
-        impl ::schemars::JsonSchema for $name {
+        $crate::schema_impl! { $name =>
             fn schema_name() -> ::std::borrow::Cow<'static, str> {
                 stringify!($name).into()
             }
 
-            fn json_schema(_: &mut ::schemars::SchemaGenerator) -> ::schemars::Schema {
-                let schema = ::schemars::json_schema!({ "type": "string", "enum": [$($key),*] });
+            fn json_schema(_: &mut $crate::schemars::SchemaGenerator) -> $crate::schemars::Schema {
+                let schema = $crate::schemars::json_schema!({ "type": "string", "enum": [$($key),*] });
                 $(
                     let _ = Self::$fallback;
-                    let schema = ::schemars::json_schema!({
+                    let schema = $crate::schemars::json_schema!({
                         "anyOf": [schema, { "type": "string" }]
                     });
                 )?

@@ -15,6 +15,27 @@ mod settings;
 pub mod text;
 mod units;
 
+#[cfg(feature = "schema")]
+#[doc(hidden)]
+pub use schemars;
+
+// Exported macros expand in callers whose Cargo features are independent of ours.
+#[doc(hidden)]
+#[cfg(feature = "schema")]
+#[macro_export]
+macro_rules! schema_impl {
+    ($type:ty => $($body:tt)*) => {
+        impl $crate::schemars::JsonSchema for $type { $($body)* }
+    };
+}
+
+#[doc(hidden)]
+#[cfg(not(feature = "schema"))]
+#[macro_export]
+macro_rules! schema_impl {
+    ($($tokens:tt)*) => {};
+}
+
 pub use digest::{Blake3, Bytes64, RuntimeId, Sha256};
 pub use error::ParseError;
 pub use exec::{ExecRequest, PtySize, StreamChannel, StreamControl};
