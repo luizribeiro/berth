@@ -14,13 +14,13 @@ directory. Start with the route that fits your disk.
 
 | What you have | Where to start |
 | --- | --- |
-| A Debian 13 ARM64 cloud image or its HTTPS URL | Follow [Boot Debian on a Mac](guide/mac-debian.md). It needs Darwin 27, so check `uname -r`. |
+| A Debian 13 ARM64 cloud image or its HTTPS URL | Follow [Your first VM](guide/start.md) or [import a local file](guide/images.md#use-a-local-image). It needs Darwin 27, so check `uname -r`. |
 | A bootable EFI volume in Roost | Use the [existing volume](guide/macos.md#use-an-existing-efi-volume). This needs no image pull, import or conversion. |
 | A trusted ARM64 kernel and initramfs | [Boot a temporary shell](#boot-a-disposable-guest) on VZ. |
 
 On a fresh login the Debian walkthrough uses `roostd user up` without a
-custom bundle, XDG settings or boot files. It checks persistence in the boot
-log. VZ also supports offline SSH with a separately installed guest agent.
+custom bundle, XDG settings or boot files. The [optional boot check](guide/mac-debian.md) verifies disk
+persistence in the boot log. VZ also supports offline SSH with a separately installed guest agent.
 The Mac package does not install that agent. QEMU/HVF needs a custom runtime
 and has no agent channel. See the [hardware results](experiments/macos-rc2.md#debian-cloud-image-on-efi).
 

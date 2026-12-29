@@ -7,7 +7,7 @@ Keep the configuration for a build VM in a JSON manifest. With `roost apply diff
 
 ## Describe one VM
 
-Use [the same local instance](/docs/start/#start-a-node) as `web`. Check that it has the [Debian image](/docs/start/#get-a-debian-image) and the name `builder` is free.
+On Linux, use [the same local instance](/docs/start/#start-a-node) as `web`. Check that it has the [Debian image](/docs/start/#get-a-debian-image) and the name `builder` is free.
 
 ```sh
 roost --instance default node list

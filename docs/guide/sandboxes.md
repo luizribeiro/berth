@@ -7,7 +7,7 @@ Run a build or try a package in a fresh VM. When the timer expires, Roost delete
 
 ## Try a ten-minute VM
 
-Start with the `debian-13` image from [Your first virtual machine](/docs/start/). Give the sandbox a name so you can use ordinary VM commands with it.
+On Linux, start with the `debian-13` image from [Your first virtual machine](/docs/start/). Give the sandbox a name so you can use ordinary VM commands with it.
 
 ```sh
 roost sandbox run debian-13 --name scratch --delete-after 10m \

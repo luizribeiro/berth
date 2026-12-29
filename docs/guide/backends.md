@@ -3,7 +3,7 @@ title: Choose a host
 description: Compare Linux with KVM and Apple silicon Macs with VZ or QEMU for booting, connecting to and moving Linux VMs.
 ---
 
-For a Debian VM you can download and SSH into, [use QEMU/KVM on x86_64 Linux](/docs/start/). On an Apple silicon Mac, [start with Apple's Virtualization framework (VZ)](/docs/macos/) for a Linux console or [boot a Debian cloud image](/docs/mac-debian/). Choose QEMU with Hypervisor framework (HVF) on a Mac if you need boot order controls or a hardware reset.
+[Boot Debian](/docs/start/) with the default backend on either host. Linux uses QEMU/KVM and sets up SSH. Apple silicon uses Apple's Virtualization framework (VZ) and boots Debian offline on Darwin 27. Choose QEMU with Hypervisor framework (HVF) on a Mac if you need boot order controls or a hardware reset.
 
 If you only want to manage VMs on another computer, [install the client](/docs/installation/#manage-an-existing-fleet). The host that runs the VM determines which features you can use.
 

@@ -3,7 +3,7 @@ title: Working with VMs
 description: Plan a VM, find its host, adjust its resources, and decide which disks to keep when you remove it.
 ---
 
-Leave `web` running. Use the [same local instance](/docs/start/#start-a-node) and [Debian image](/docs/start/#get-a-debian-image) to create a second VM, `builds`. You'll adjust its resources, try a clone and keep the system disk when you delete the VM.
+On your Linux host, leave `web` running. Use the [same local instance](/docs/start/#start-a-node) and [Debian image](/docs/start/#get-a-debian-image) to create a second VM, `builds`. You'll adjust its resources, try a clone and keep the system disk when you delete the VM.
 
 ## Preview placement
 
@@ -84,11 +84,11 @@ To change a VM's name, run `roost vm rename builds worker` after checking that `
 
 Use `vm stop --force` or `vm reset` only if you're prepared to lose unsaved work. `vm stop --force` cuts power on all three backends. `vm reset` immediately resets the virtual hardware on QEMU/KVM and QEMU/HVF.
 
-Set `--run-strategy` on `vm create` or `vm set` to choose when the VM runs. An explicit `vm stop` keeps it off even with `always`.
+The `arm64-linux-v1` profile defaults to `manual`. Set `--run-strategy` on `vm create` or `vm set` to choose when the VM runs. An explicit `vm stop` keeps it off even with `always`.
 
 | Strategy | At creation | After the guest stops |
 | --- | --- | --- |
-| `rerun-on-failure` (default) | Starts | Restart after failure. Stay off after a clean shutdown. |
+| `rerun-on-failure` (default without a profile) | Starts | Restart after failure. Stay off after a clean shutdown. |
 | `always` | Starts | Restart even after a clean shutdown. |
 | `manual` | Stopped | Wait for `vm start`. |
 | `halted` | Stopped | Refuse `vm start` until you change the strategy. |

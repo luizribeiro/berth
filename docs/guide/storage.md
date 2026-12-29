@@ -14,7 +14,7 @@ Only one VM can use a volume at a time. Stopping the VM keeps the volume attache
 
 ## Use a local image
 
-Use the [local instance](/docs/start/#start-a-node) and [Debian image](/docs/start/#get-a-debian-image) from the first guide. You can also [import your own image](/docs/images/#use-a-local-image) and substitute its name for `debian-13`. The guest commands assume Debian with the [guest agent](/docs/guest-agent/).
+On Linux, use the [local instance](/docs/start/#start-a-node) and [Debian image](/docs/start/#get-a-debian-image) from the first guide. You can also [import your own image](/docs/images/#use-a-local-image) and substitute its name for `debian-13`. The guest commands assume Debian with the [guest agent](/docs/guest-agent/).
 
 The default boot disk is `root`. With installation media on a disk named `cd`, use [`--boot cd,root`](/docs/reference/cli/vm/create/) to try it before `root`.
 

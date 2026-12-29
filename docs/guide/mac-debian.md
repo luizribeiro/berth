@@ -1,85 +1,21 @@
 ---
-title: Boot Debian on a Mac
-description: Pull or import a Debian 13 ARM64 cloud image on Apple silicon and check what survives a cold restart.
+title: Verify a Debian boot on Apple silicon
+description: Have Debian report its boot ID on the serial console, check disk persistence and optionally import a local image for QEMU.
 ---
 
-Boot Debian twice and watch the second boot read a file left by the first. The VM stays offline. You'll see the result in its boot log without needing a guest login.
+This optional exercise uses the `debian-13` image from [your first VM](/docs/start/#apple-silicon) and a second VM, `proof`. You'll verify from inside Debian that the disk survives a cold restart, even without SSH.
 
-The Mac node package includes a confined worker that inspects and expands the image. If your Mac doesn't meet the requirements below, you can still [boot a volume you already have or run a temporary shell](/docs/macos/).
+If you already have the ARM64 image file and want to try QEMU/HVF, [import it on a separate node](#import-a-local-file-with-qemuhvf) first.
 
 ## Check your Mac
 
-Use a private login on Apple silicon with Command Line Tools and [Nix](https://nixos.org/download/) with [flakes enabled](https://wiki.nixos.org/wiki/Flakes). Run `uname -r`. The release must start with `27.`. The worker refuses other kernels, including newer ones, until their limits are verified. Image handling requires a worker that passes the check `roostd` runs at startup. Use only trusted guests. The worker limits the image decoder, while the helper and VM processes run as you.
+Use a private login on Apple silicon with trusted guests. The image worker requires Darwin 27. Run `uname -r` and look for `27.` at the start. The worker refuses other kernels, including newer ones, until their limits are verified.
 
-In a fresh terminal at the root of the [matching checkout](/releases/), open a shell with the CLI and the node package.
-
-```sh
-nix shell .#roost .#roost-node
-```
-
-Check that the image worker is beside `roostd`.
-
-```sh
-test -x "$(dirname "$(command -v roostd)")/roost-image-worker" && echo "Image worker found"
-```
-
-If this prints nothing, the `roostd` in your shell comes from a package without the worker. Run `command -v roostd` to see which one it is. Exit the shell and open it again from a checkout that includes the worker. Keep the node package intact, since `roostd` only looks for the worker beside itself.
-
-Use an unused instance named `mac-debian`. Stay in this shell for the rest of the guide. The digest below identifies the exact ARM64 download used for both backends.
-
-```sh
-unset ROOST_CONTEXT ROOST_BUNDLE ROOST_NODE_CONFIG ROOST_RELAY_ONLY ROOST_INSTANCE
-export ROOST_INSTANCE=mac-debian
-url=https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-arm64-20261217-2695.qcow2
-sha=8027754de5a5838fbc511e142a4f9727e9477e77e61c531e52e29d6276c34ea9
-```
-
-## Choose one way to get Debian
-
-Image handling runs on the node, before a VM exists. Both backends attach the expanded raw disk. We tested both combinations with the standard node on macOS 27.0.1. Start with VZ unless you already use QEMU/HVF.
-
-### Pull over HTTPS with VZ
-
-As the local owner, start the node with Apple's Virtualization framework (VZ). Roost finds the packaged runtime automatically.
-
-```sh
-backend=vz
-roostd user up
-roost --timeout 180s image pull debian-13 "$url" --format qcow2 --arch aarch64 --sha256 "$sha"
-```
-
-A fleet user limited to public download addresses can't pull on macOS because the node can't verify the local routes. Ask the owner to pull the image or use an authorized local import.
-
-[Continue to the disk check](#check-the-disk).
-
-### Import a local file with QEMU/HVF
-
-Use a signed `qemu-system-aarch64` with the `com.apple.security.hypervisor` entitlement and matching ARM64 EFI firmware. Each firmware file must be 64 MiB. If you already have a [QEMU bundle](/docs/macos/#choose-a-backend-for-other-guests), check that its `vmm-proxy` comes from the same node package as `roostd`. Export the absolute bundle path as `ROOST_BUNDLE`. Otherwise, replace the QEMU installation path below and check the firmware filenames.
-
-```sh
-qemu=/absolute/path/to/qemu
-bin=$(cd "$(dirname "$(command -v roostd)")" && pwd -P)
-runtime=$(mktemp -d "$HOME/roost-hvf.XXXXXXXX")
-export ROOST_BUNDLE="$runtime/bundle.toml"
-cat > "$ROOST_BUNDLE" <<EOF
-vz = "$bin/roost-vz"
-vmm-proxy = "$bin/roost-vmm-proxy"
-qemu = "$qemu/bin/qemu-system-aarch64"
-ovmf-code = "$qemu/share/qemu/edk2-aarch64-code.fd"
-ovmf-vars = "$qemu/share/qemu/edk2-arm-vars.fd"
-EOF
-```
-
-Keep this bundle and its files in place for future starts. Put the file from `$url` at `$HOME/Downloads/debian-arm64.qcow2`. The CLI checks its digest before uploading it.
-
-```sh
-backend=qemu
-roostd user up --backend qemu
-roost --timeout 180s image import debian-13 "$HOME/Downloads/debian-arm64.qcow2" \
-  --format qcow2 --arch aarch64 --sha256 "$sha"
-```
+The standard node package includes the confined worker. Keep it beside `roostd` and [check the startup diagnostics](/docs/troubleshooting/#a-node-wont-accept-or-expand-an-image) if the node refuses a download. A fleet user limited to public download addresses can't pull on macOS because the node can't verify local routes. Ask the owner to pull the image or use an authorized local import.
 
 ## Check the disk
+
+Use the shell where you downloaded or imported Debian.
 
 ```sh
 roost -o json image show debian-13
@@ -93,11 +29,11 @@ The `arm64-linux-v1` profile tells Roost to make an independent raw disk and boo
 
 ## Leave a message for the second boot
 
-Debian runs this small cloud-init script on each boot. It saves the first boot ID on disk and prints both IDs on the serial console.
+Check that `proof` is unused. The dash in `--user-data -` reads the cloud-init configuration from the block below. On each EFI boot Debian writes the saved and current boot IDs to the serial console.
 
 ```sh
-config=$(mktemp)
-cat > "$config" <<'YAML'
+roost vm create proof --image debian-13 \
+  --profile arm64-linux-v1 --user-data - <<'YAML'
 #cloud-config
 write_files:
   - path: /var/lib/cloud/scripts/per-boot/roost-proof
@@ -115,39 +51,36 @@ write_files:
       fi
       echo "Roost EFI first=$(cat "$file") now=$boot" > /dev/hvc0
 YAML
+roost vm start proof
 ```
 
-Create a VM named `web` on your chosen backend. Manual startup lets you inspect the VM before it boots.
+Allow up to five minutes for the first message. The log can be empty until then. Repeat this command until the IDs appear.
 
 ```sh
-roost --timeout 180s vm create web --image debian-13 \
-  --profile arm64-linux-v1 --backend "$backend" --memory 1G \
-  --network none --agent off --run-strategy manual --user-data "$config"
-roost vm show web
-roost vm start web
+roost vm log proof | grep 'Roost EFI'
 ```
 
-`vm start` can return well before Debian finishes booting. In the earlier VZ run, the message appeared after about two minutes on each boot. Allow up to five minutes before troubleshooting. Repeat this command until you see the `Roost EFI` line.
+The first time, `first` and `now` match. Stop the VM completely and boot it again.
 
 ```sh
-roost vm log web | grep 'Roost EFI'
+roost vm stop proof
+roost vm start proof
 ```
 
-The first time, `first` and `now` match. Stop the VM completely, then boot it again.
+Repeat the second command until the new message appears, then compare both boots.
 
 ```sh
-roost vm stop web
-roost vm start web
+roost vm log proof --previous | grep 'Roost EFI'
+roost vm log proof | grep 'Roost EFI'
 ```
 
-Wait for the new log line and compare the two boots.
+The `first` ID should be unchanged and `now` should be different. These commands **delete the test VM and its disk** while keeping `web` and the image. Skip the stop command if it's already stopped.
 
 ```sh
-roost vm log web --previous | grep 'Roost EFI'
-roost vm log web | grep 'Roost EFI'
+roost vm stop proof
+roost vm set proof --protected off
+roost vm delete proof
 ```
-
-The `first` ID should be unchanged and `now` should be different. In the earlier runs, both backends kept the same root filesystem UUID and disk serial across the two boots.
 
 ## Can I SSH in?
 
@@ -155,22 +88,47 @@ This example has no network or agent. Adding `--ssh-key` when creating a differe
 
 On VZ, offline `roost vm ssh` worked with a separately installed ARM64 [guest agent](/docs/guest-agent/) and an authorized key. The Mac package doesn't install the agent for you. HVF has no agent channel or port forwarding. A serial console still needs a guest configured for console login.
 
-## Keep or delete the VM
+## Import a local file with QEMU/HVF
 
-To keep the disk, stop `web` and leave it in the same instance. To **delete the VM and its disk**, check the instance and name first. Skip the stop command if the VM is already stopped.
+Image handling runs on the node. Both VZ and QEMU/HVF can use the expanded disk. This example pairs a local import with QEMU on a new instance. The [first VM guide](/docs/start/) uses an HTTPS download with VZ.
+
+[Open a fresh shell](/docs/start/#open-a-shell) and choose an unused instance so that your first VM can stay where it is.
 
 ```sh
-roost vm stop web
-roost vm set web --protected off
-roost vm delete web
-roost image delete debian-13 --dry-run
+unset ROOST_CONTEXT ROOST_BUNDLE ROOST_NODE_CONFIG ROOST_RELAY_ONLY
+export ROOST_INSTANCE=mac-import
 ```
 
-If the preview succeeds and you're done with the image, remove it and stop the service.
+Use a signed `qemu-system-aarch64` with the `com.apple.security.hypervisor` entitlement and matching ARM64 EFI firmware. Each firmware file must be 64 MiB. If you already have a [QEMU bundle](/docs/macos/#choose-a-backend-for-other-guests), check that its `vmm-proxy` comes from the same node package as `roostd`. Export the absolute bundle path as `ROOST_BUNDLE`. Otherwise, replace the QEMU installation path below and check the firmware filenames.
+
+```sh
+qemu=/absolute/path/to/qemu
+bin=$(cd "$(dirname "$(command -v roostd)")" && pwd -P)
+runtime=$(mktemp -d "$HOME/roost-hvf.XXXXXXXX")
+export ROOST_BUNDLE="$runtime/bundle.toml"
+cat > "$ROOST_BUNDLE" <<EOF
+vz = "$bin/roost-vz"
+vmm-proxy = "$bin/roost-vmm-proxy"
+qemu = "$qemu/bin/qemu-system-aarch64"
+ovmf-code = "$qemu/share/qemu/edk2-aarch64-code.fd"
+ovmf-vars = "$qemu/share/qemu/edk2-arm-vars.fd"
+EOF
+```
+
+Keep the bundle and its files in place for future starts. Save the [Debian ARM64 image](https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-arm64-20261217-2695.qcow2) as `$HOME/Downloads/debian-arm64.qcow2`. The CLI checks the digest before uploading it.
+
+```sh
+roostd user up --backend qemu
+roost --timeout 180s image import debian-13 "$HOME/Downloads/debian-arm64.qcow2" \
+  --sha256 8027754de5a5838fbc511e142a4f9727e9477e77e61c531e52e29d6276c34ea9 \
+  --arch aarch64
+```
+
+[Check the disk](#check-the-disk) and run the same boot exercise in this shell. After deleting `proof`, preview image deletion with `roost image delete debian-13 --dry-run`. To **remove the imported image** and stop this separate service, run
 
 ```sh
 roost image delete debian-13
 roostd user down
 ```
 
-The local QCOW2 file, if you imported one, stays in your Downloads folder. You can discard the temporary cloud-init file named by `$config`.
+The file in Downloads stays on your Mac.

@@ -11,11 +11,9 @@ export const sections = [
         {
             label: 'Getting started',
             items: [
-                guide('Choose a host', 'backends'),
                 guide('Your first VM', 'start'),
                 guide('Installation', 'installation'),
-                guide('Linux on a Mac', 'macos'),
-                guide('Debian on a Mac', 'mac-debian'),
+                guide('Choose a host', 'backends'),
             ],
         },
         {
@@ -38,6 +36,13 @@ export const sections = [
                 guide('Tracking operations', 'operations'),
                 guide('Applying a manifest', 'declarative'),
                 guide('Troubleshooting', 'troubleshooting'),
+            ],
+        },
+        {
+            label: 'More on Apple silicon',
+            items: [
+                guide('Existing disks and kernels', 'macos'),
+                guide('Verify a Debian boot', 'mac-debian'),
             ],
         },
     ),

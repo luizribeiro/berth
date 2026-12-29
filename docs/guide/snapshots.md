@@ -3,7 +3,7 @@ title: Local snapshots
 description: Save the state of a stopped VM, test a rollback and remove the saved copy.
 ---
 
-Stop [your Debian VM](/docs/start/#boot-and-log-in) and take a snapshot. You'll make a change, roll it back and check that the original `hello` file survived. For protection against drive failure, keep a [backup on another drive](/docs/backups/).
+On Linux, stop [your Debian VM](/docs/start/#boot-and-log-in) and take a snapshot. You'll make a change, roll it back and check that the original `hello` file survived. For protection against drive failure, keep a [backup on another drive](/docs/backups/).
 
 ## Save a known good boot
 

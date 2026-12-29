@@ -17,7 +17,7 @@ Mac image handling requires Darwin 27 and a successful worker probe.
 | Workflow | Linux QEMU/KVM | macOS VZ | macOS QEMU/HVF |
 | --- | --- | --- | --- |
 | First shell | Pull Debian, create a VM, use `vm ssh` | Lab kernel and initramfs give a temporary console shell | Supply a populated EFI disk and use its console |
-| [Pull or import Debian with the standard package](guide/mac-debian.md) | Verified pull and local import | Owner HTTPS pull on ARM64 | Local import on ARM64 |
+| [Pull](guide/start.md) or [import Debian](guide/mac-debian.md#import-a-local-file-with-qemuhvf) with the standard package | Verified pull and local import | Owner HTTPS pull on ARM64 | Local import on ARM64 |
 | Keep files after a cold restart | Debian system disk | Lab Alpine and Debian EFI disks | Switched Alpine disk and Debian EFI disk |
 | Boot firmware | UEFI, persistent variables, boot order | UEFI with persistent variables or direct Linux kernel | UEFI, persistent variables, boot order |
 | Cloud-init | Standard cloud images | Debian NoCloud on EFI | Debian NoCloud on EFI |
@@ -135,8 +135,9 @@ Changing backend order leaves existing VM pins intact. Compare the
 * **Image admission.** Check `disk.materialize` on the backend and
   `storage.materialize` on the pool. Recheck capacity and ownership when
   allocating. Qualify the image URL policy for
-  delegated callers on Darwin and test fresh guest access before promoting
-  the [Debian walkthrough](guide/mac-debian.md) to the default setup.
+  delegated callers on Darwin. The [first VM guide](guide/start.md) verifies
+  Mac boot through the serial log. Verify SSH access on a fresh guest before
+  offering the same login steps as Linux.
 * **QEMU bindings.** Share a typed block description between lowering and
   proxy validation. Retain independent checks of descriptor identity, access
   mode, length and backing references after opening the resources.

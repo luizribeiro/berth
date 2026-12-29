@@ -1,11 +1,11 @@
 ---
-title: Run Linux on Apple silicon
-description: Choose a bootable volume, a temporary console shell or a persistent Debian VM on Apple silicon.
+title: Boot an existing disk or kernel on Apple silicon
+description: Boot an installed ARM64 system from a volume or use a temporary Linux shell on Apple silicon.
 ---
 
 Choose what to boot on your Apple silicon Mac.
 
-- **Debian from a download.** [Pull or import an ARM64 image](/docs/mac-debian/). This requires Darwin 27. You'll keep a full Linux disk across restarts.
+- **Debian from a download.** [Follow the first VM guide](/docs/start/). This requires Darwin 27. You'll keep a full Linux disk across restarts.
 - **An existing EFI volume.** [Start VZ with the packaged defaults](#use-an-existing-efi-volume) and boot the installed guest.
 - **A temporary shell.** [Boot a Linux kernel and initramfs](#prepare-the-guest) to work at the serial console.
 

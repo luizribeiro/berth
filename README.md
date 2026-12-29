@@ -17,72 +17,34 @@ hosts. See [current limitations](#what-does-not-work-yet) and the
 
 ## Quick start
 
-Try the dashboard with `roostop --demo` or follow the Linux example below
-to boot your first VM. On Apple Silicon, start with the
-[Mac guide](docs/macos.md) or [boot Debian 13 ARM64](docs/guide/mac-debian.md).
-You can also [compare backends](docs/rc2-parity.md) or browse the
-[guides and command reference](website/README.md) locally with
-`just docs-serve` in the [development shell](#development-quickstart).
+[Boot your first Debian VM](docs/guide/start.md) under your own account.
+On x86_64 Linux you'll need systemd, access to `/dev/kvm` and an SSH client.
+On an Apple silicon Mac you'll need Darwin 27 and Command Line Tools.
 
-The following Linux example runs Roost as your own user, with nothing installed
-and without root. It needs an x86_64 machine with systemd, access to `/dev/kvm`, and
-[Nix](https://nixos.org/download/) with
-[flakes](https://wiki.nixos.org/wiki/Flakes) switched on. Nix builds Roost from
-source, which takes a while the first time. Run these commands from the repository root.
+With [Nix](https://nixos.org/download/) and [flakes](https://wiki.nixos.org/wiki/Flakes)
+enabled, open a shell from the repository root. The first build can take a while.
 
 ```sh
 nix shell .#roost .#roost-node
+```
+
+In that shell, start a local node and list its VMs.
+
+```sh
 unset ROOST_CONTEXT
 export ROOST_INSTANCE=default
 roostd user up
-```
-
-`ROOST_INSTANCE` selects the user daemon. With no context or instance selected,
-`roost` on Linux uses the system daemon.
-
-Create a VM from a cloud image of Debian. `--user` and `--ssh-key` say who may
-log in. If you have no SSH key yet, `ssh-keygen -t ed25519` makes one.
-
-```sh
-roost image pull debian-13 \
-  https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2 \
-  --sha256 439392024a2d372cd83d32f115196f3eec70436ae98a5d3adbf3f9232b1b4369
-roost vm create web --image debian-13 --cpus 2 --memory 2G --disk 10G \
-  --user me --ssh-key ~/.ssh/id_ed25519.pub
-```
-
-Then log in, run a command in it, or watch its console, which you leave with
-Ctrl-] and a dot. The first two wait for some seconds, until the VM has booted:
-
-```sh
-roost vm ssh web
-roost vm exec web -- uname -a
-roost vm console web
-```
-
-`roost vm log web` shows what the console has shown, also once the VM is stopped or
-has crashed, and with `--previous` what it showed the time before.
-
-The VM keeps running when roostd stops or crashes, and its disk stays when you
-stop it:
-
-```sh
 roost vm list
-roost vm stop web
-roost vm start web
 ```
 
-A VM that you keep is protected from being deleted by mistake. This takes the
-protection away and deletes the VM, and then stops roostd and deletes everything
-that it has stored:
+[Download Debian and create `web`](docs/guide/start.md#get-a-debian-image).
+The guide includes the verified download for each CPU and shows how to check
+that Debian booted. On other macOS releases, you can [use an existing disk or
+kernel](docs/guide/macos.md).
 
-```sh
-roost vm set web --protected off
-roost vm delete web
-roostd user down --stop-vms --purge
-```
-
-`roost --help` shows what else there is.
+To explore without a VM, try `roostop --demo`. To browse the [guides and
+command reference](website/README.md) locally, run `just docs-serve` in the
+[development shell](#development-quickstart).
 
 ## Watch the fleet
 

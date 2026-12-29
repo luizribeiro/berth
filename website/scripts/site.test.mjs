@@ -11,10 +11,20 @@ const output = new URL('../dist/', import.meta.url)
 const source = process.env.ROOST_SOURCE || resolve(import.meta.dirname, '../..')
 
 if (process.env.ROOST_DOCS_RELEASE === '1') {
+    const start = readFileSync(new URL('start.md', guides), 'utf8').replaceAll('\\\n', ' ')
+
+    function checkPull(url, sha, arch) {
+        const command = start.split('\n').find((line) => line.includes(url))
+        assert.ok(command?.includes('image pull debian-13 '), arch)
+        assert.ok(command.includes('--sha256 ' + sha), arch)
+        assert.ok(command.includes('--arch ' + arch), arch)
+    }
+
     test('all Debian x86 examples use the Nix test image', () => {
         const fixture = readFileSync(resolve(source, 'nix/fixtures.nix'), 'utf8')
         const url = fixture.match(/url = "(https:\/\/cloud\.debian\.org\/[^"]+)"/)[1]
         const sha = fixture.match(/debian-cloud-image = [^}]*sha256 = "([a-f0-9]{64})"/)[1]
+        checkPull(url, sha, 'x86_64')
         for (const file of [
             new URL('../../README.md', import.meta.url),
             ...globSync('*.md', { cwd: guides }).map((file) => new URL(file, guides)),
@@ -38,15 +48,16 @@ if (process.env.ROOST_DOCS_RELEASE === '1') {
         )
         const url = fixture.match(/const URL: &str = "([^"]+)"/)[1]
         const sha = fixture.match(/const QCOW_SHA: &str = "([a-f0-9]{64})"/)[1]
-        assert.equal(guide.match(/^url=(https:\S+)$/m)?.[1], url)
-        assert.equal(guide.match(/^sha=([0-9a-f]{64})$/m)?.[1], sha)
+        checkPull(url, sha, 'aarch64')
+        assert.ok(guide.includes('](' + url + ')'), 'ARM64 download link')
         for (const field of ['QCOW_BYTES', 'RAW_BYTES']) {
             const bytes = fixture.match(new RegExp(field + ': u64 = ([0-9_]+)'))[1]
             assert.ok(guide.includes(bytes.replaceAll('_', ',')), field)
         }
         const commands = guide.replaceAll('\\\n', ' ')
-        assert.match(commands, /image pull debian-13 "\$url" .*--sha256 "\$sha"/)
-        assert.match(commands, /image import debian-13 .*--sha256 "\$sha"/)
+        const local = commands.split('\n').find((line) => line.includes('image import debian-13 '))
+        assert.ok(local?.includes('--sha256 ' + sha))
+        assert.ok(local.includes('--arch aarch64'))
     })
 }
 

@@ -7,7 +7,7 @@ With the Roost agent running inside the guest, you can run commands, update SSH 
 
 ## Check whether it's ready
 
-Use the [`web` VM](/docs/start/#boot-and-log-in) with the local instance selected. Start it with `roost vm start web` if it's stopped. Check the agent line and ask the guest for its kernel version.
+On Linux, use the [`web` VM](/docs/start/#boot-and-log-in) with the local instance selected. Start it with `roost vm start web` if it's stopped. Check the agent line and ask the guest for its kernel version.
 
 ```sh
 roost vm show web
@@ -16,7 +16,7 @@ roost vm exec web -- uname -a
 
 On a Linux host, cloud-init installs the agent at first boot from a disk Roost attaches to the VM. No download is needed. Supported cloud-init images include Debian, Ubuntu, Fedora, AlmaLinux, Amazon Linux, openSUSE, Arch and Alpine.
 
-On [Apple silicon](/docs/macos/), both backends can supply cloud-init data. The Mac node doesn't install the guest agent. On VZ, offline SSH was verified with an ARM64 agent installed separately, a running SSH server and an authorized key. [Pulling Debian](/docs/mac-debian/) alone leaves the guest without that connection. QEMU/HVF has no agent channel. Use `roost vm log NAME` or attach with `roost vm console NAME` if the guest is configured for serial login.
+On [Apple silicon](/docs/macos/), both backends can supply cloud-init data. The Mac node doesn't install the guest agent. On VZ, offline SSH was verified with an ARM64 agent installed separately, a running SSH server and an authorized key. [Pulling Debian](/docs/start/) alone leaves the guest without that connection. QEMU/HVF has no agent channel. Use `roost vm log NAME` or attach with `roost vm console NAME` if the guest is configured for serial login.
 
 | Agent status | What to do |
 | --- | --- |

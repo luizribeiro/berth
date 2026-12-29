@@ -169,7 +169,7 @@ evidence. Do not use a successful stopped move as proof of live migration.
 
 ### First VM on Apple Silicon
 
-The [Debian walkthrough](guide/mac-debian.md) uses the standard node package.
+The [first VM guide](guide/start.md) and [disk persistence check](guide/mac-debian.md) use the standard node package.
 On Darwin 27, VZ booted an owner-pulled Debian 13 ARM64 image over EFI.
 QEMU/HVF booted a local import of the same image. Both retained a file after
 a cold restart. The [hardware log](experiments/macos-rc2.md#debian-cloud-image-on-efi)
