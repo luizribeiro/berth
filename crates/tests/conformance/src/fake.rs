@@ -24,7 +24,7 @@ use roost_translate::{
     ChannelId, EndpointInfo, FdToken, Happening, StreamRecipe, Vmm,
     campaign::{Campaign, Simulation},
 };
-use roost_types::{Epoch, Generation, GiB, Incarnation, Millis, Sha256, UnixMillis, VmId};
+use roost_types::{Arch, Epoch, Generation, GiB, Incarnation, Millis, Sha256, UnixMillis, VmId};
 use roost_vmm_proto::{
     BackendError, Hosting,
     model::{FaultClass, GuestAction},
@@ -67,6 +67,9 @@ impl Bench for FakeBench {
     type T = FakeTranslate;
     type W = FakeWorld;
 
+    const ARCH: Arch = GUEST_ARCH;
+    const HOST_OS: &'static str = "linux";
+
     const SHOWN_ELSEWHERE: &'static [(Cap, &'static str)] = &[
         (Cap::VsockChannel, NO_GUEST),
         (Cap::CpuWeight, NO_GUEST),
@@ -79,7 +82,7 @@ impl Bench for FakeBench {
         let facts = FakeFacts {
             without: WITHOUT.get().into_iter().collect(),
         };
-        Ok(props::facts::<FakeLower>(GUEST_ARCH, facts))
+        Ok(props::facts::<FakeLower>(Self::ARCH, facts))
     }
 
     fn new(shape: &Shape) -> anyhow::Result<Self> {

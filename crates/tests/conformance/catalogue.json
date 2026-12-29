@@ -4,6 +4,7 @@
       "accelerator": "kvm",
       "arch": "x86_64",
       "backend": "qemu",
+      "bench_os": "linux",
       "cases": [
         {
           "kind": "scenario",
@@ -548,6 +549,7 @@
       "accelerator": "kvm",
       "arch": "aarch64",
       "backend": "qemu",
+      "bench_os": null,
       "cases": [],
       "external": [],
       "id": "kvm-arm64",
@@ -586,6 +588,7 @@
       "accelerator": "hvf",
       "arch": "aarch64",
       "backend": "qemu",
+      "bench_os": null,
       "cases": [],
       "external": [],
       "id": "hvf-arm64",
@@ -624,6 +627,7 @@
       "accelerator": null,
       "arch": "aarch64",
       "backend": "vz",
+      "bench_os": null,
       "cases": [],
       "external": [],
       "id": "vz-arm64",
@@ -662,6 +666,7 @@
       "accelerator": null,
       "arch": "x86_64",
       "backend": "fake",
+      "bench_os": "linux",
       "cases": [
         {
           "kind": "scenario",
@@ -1231,6 +1236,7 @@
       "accelerator": null,
       "arch": "aarch64",
       "backend": "fake",
+      "bench_os": null,
       "cases": [],
       "external": [],
       "id": "fake-arm64",

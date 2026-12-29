@@ -39,7 +39,7 @@ pub(super) fn load(path: &Path) -> anyhow::Result<Vec<Outcome>> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum Suite<'a> {
-    Conformance(&'a str),
+    Conformance(&'a str, &'a str),
     E2e(&'a str, &'a str),
     Package(&'a str, &'a str),
     /// Tests that `just test` runs as well.
@@ -50,7 +50,9 @@ enum Suite<'a> {
 impl<'a> Suite<'a> {
     fn of(case: &'a Case) -> Self {
         match case.kind.as_str() {
-            "scenario" | "contract" | "negative" | "refusal" => Self::Conformance(&case.suite),
+            "scenario" | "contract" | "negative" | "refusal" => {
+                Self::Conformance(&case.suite, &case.target)
+            }
             "e2e" => Self::E2e(&case.suite, &case.variant),
             "proxy" | "package" => Self::Package(&case.suite, &case.variant),
             "test" | "linux-test" | "macos-test" => Self::Quick(&case.suite, &case.variant),
@@ -64,7 +66,7 @@ impl<'a> Suite<'a> {
         match self {
             Self::E2e("macos" | "physical", _) => true,
             Self::E2e(..) => set("ROOST_FIXTURES") && set("ROOST_BIN_DIR"),
-            Self::Conformance(backend) => {
+            Self::Conformance(backend, _) => {
                 backend != "fake" && set("ROOST_BUNDLE") && set("ROOST_BIN_DIR")
             }
             _ => false,
@@ -80,8 +82,8 @@ impl<'a> Suite<'a> {
 
     fn args(self, names: BTreeSet<&'a str>, capture: bool) -> Vec<&'a str> {
         let mut args = match self {
-            Self::Conformance(backend) => {
-                let mut args = vec!["just", "conformance", backend];
+            Self::Conformance(_, target) => {
+                let mut args = vec!["just", "conformance", target];
                 for name in names {
                     args.extend(["--case", name]);
                 }
@@ -157,7 +159,7 @@ impl<'a> Suite<'a> {
         }
         eprintln!("{}", args.join(" "));
         match self {
-            Self::Conformance(backend) => {
+            Self::Conformance(backend, _) => {
                 let file = tempfile::NamedTempFile::new()?;
                 let status = run.arg("--report").arg(file.path()).output()?.status;
                 let result: Value =
@@ -343,11 +345,28 @@ fn obstacle(
     os: &str,
     arch: &str,
 ) -> anyhow::Result<Option<String>> {
+    if let Suite::Conformance(_, id) = Suite::of(case) {
+        let target = targets
+            .iter()
+            .find(|target| target.id == id)
+            .context("unknown conformance target")?;
+        let host = target
+            .bench_os
+            .as_deref()
+            .with_context(|| format!("{id} has no conformance bench"))?;
+        // Simulation can choose its guest CPU independently of the host.
+        let native = engine(target)? != Engine::Simulation;
+        return Ok(if native && arch != target.arch {
+            Some(format!("{id} needs {host}/{}", target.arch))
+        } else {
+            (os != host).then(|| format!("{id} needs {host}"))
+        });
+    }
     let apple = matches!(case.kind.as_str(), "proxy" | "macos-test") || case.suite == "macos";
     let mut reasons = BTreeSet::new();
     for target in endpoints(case, targets)? {
         let (started, needs) = match engine(target)? {
-            // The fake conformance bench and the portable ARM fixture force their guest architecture.
+            // The portable ARM fixture forces its guest architecture.
             Engine::Simulation if target.arch == "aarch64" => {
                 (!apple || case.target.contains('>'), None)
             }
@@ -664,9 +683,44 @@ mod tests {
             "just e2e macos --features wasmi-image-worker --message-format libtest-json-plus -- --exact disk::create disk::rollback"
         );
         assert_eq!(
-            Suite::Conformance("fake").args(["a", "b"].into(), true),
-            ["just", "conformance", "fake", "--case", "a", "--case", "b"]
+            Suite::Conformance("fake", "fake-x86_64").args(["a", "b"].into(), true),
+            [
+                "just",
+                "conformance",
+                "fake-x86_64",
+                "--case",
+                "a",
+                "--case",
+                "b"
+            ]
         );
+    }
+
+    #[test]
+    fn different_targets_of_one_backend_run_separately() -> anyhow::Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut targets = targets(&root)?;
+        let mut case = Case {
+            kind: "scenario".into(),
+            suite: "qemu".into(),
+            name: "pause".into(),
+            ..snapshot("kvm-x86_64")
+        };
+        let linux = case.clone();
+        case.target = "hvf-arm64".into();
+        let apple = targets
+            .iter_mut()
+            .find(|t| t.id == case.target)
+            .context("HVF")?;
+        apple.bench_os = Some("macos".into());
+        apple.no_cases = None;
+        assert_ne!(Suite::of(&linux), Suite::of(&case));
+        assert_eq!(command(&linux), "just conformance kvm-x86_64 --case pause");
+        assert_eq!(command(&case), "just conformance hvf-arm64 --case pause");
+        assert!(obstacle(&case, &targets, "macos", "aarch64")?.is_none());
+        assert!(obstacle(&case, &targets, "linux", "aarch64")?.is_some());
+        assert!(obstacle(&case, &targets, "macos", "x86_64")?.is_some());
+        Ok(())
     }
 
     #[test]

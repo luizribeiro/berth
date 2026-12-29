@@ -12,6 +12,7 @@ use roost_backend_fake::FakeLower;
 use roost_backend_qemu::{QemuHvfLower, QemuLower};
 use roost_backend_vz::VzLower;
 use roost_caps::{Cap, Need, Needs, Offer, PlatformFacts};
+use roost_conformance::target_id;
 use roost_hostfx::Backend;
 use roost_lower::{
     Lower, LowerInput, NativePlan,
@@ -149,20 +150,18 @@ impl Column {
             .iter()
             .map(|&cap| (cap.key(), self.cell(cap).1))
             .collect();
-        let (cases, external) = match self.no_cases {
+        let (bench_os, cases, external) = match self.no_cases {
             None => listed_cases(&self.offers),
             Some(why) => {
-                let report = report(first, &[]);
-                assert!(
-                    !report.is_ok_and(|report| ran_on(&report, first)),
-                    "{} has cases, although {why}",
-                    self.name
-                );
-                (vec![], vec![])
+                let error = report(first, &[])
+                    .expect_err(&format!("{} has cases, although {why}", self.name));
+                assert_eq!(error.status.code(), Some(2), "{error:?}");
+                (Value::Null, vec![], vec![])
             }
         };
         json!({
             "id": id(first),
+            "bench_os": bench_os,
             "external": external,
             "backend": backend,
             "accelerator": accelerator,
@@ -174,28 +173,22 @@ impl Column {
     }
 }
 
-/// The accelerators of QEMU stand for themselves. Another backend may use the same one, so its targets
-/// begin with its own name.
 fn id(offer: &Offer) -> String {
-    let arch = match offer.arch {
-        Arch::X86_64 => "x86_64",
-        Arch::Aarch64 => "arm64",
-    };
-    match (offer.backend.as_str(), offer.accelerator.as_deref()) {
-        ("qemu", Some(accelerator)) => format!("{accelerator}-{arch}"),
-        (backend, Some(accelerator)) => format!("{backend}-{accelerator}-{arch}"),
-        (backend, None) => format!("{backend}-{arch}"),
-    }
+    target_id(
+        offer.backend.as_str(),
+        offer.accelerator.as_deref(),
+        offer.arch,
+    )
 }
 
 /// What `roost-conformance` lists for a backend, or how it refuses.
 fn report(offer: &Offer, names: &[String]) -> Result<Value, Output> {
-    let backend = offer.backend.as_str();
     let file = tempfile::NamedTempFile::new().unwrap();
     // An executed report omits the capabilities unavailable on the machine that ran it.
     let mut command = Command::new(env!("CARGO_BIN_EXE_roost-conformance"));
     command
-        .args([backend, "--list", "--report"])
+        .arg(id(offer))
+        .args(["--list", "--report"])
         .arg(file.path());
     for name in names {
         command.args(["--case", name]);
@@ -207,20 +200,19 @@ fn report(offer: &Offer, names: &[String]) -> Result<Value, Output> {
     Ok(serde_json::from_reader(file).unwrap())
 }
 
-fn ran_on(report: &Value, offer: &Offer) -> bool {
-    report["accelerator"] == json!(offer.accelerator) && report["arch"] == json!(offer.arch)
-}
-
-fn list(offer: &Offer, names: &[String]) -> Vec<Value> {
+fn list(offer: &Offer, names: &[String]) -> (Value, Vec<Value>) {
     let mut report = report(offer, names).unwrap();
     assert_eq!(report["backend"], offer.backend.as_str());
-    assert!(ran_on(&report, offer), "{report}");
+    assert_eq!(report["accelerator"], json!(offer.accelerator));
+    assert_eq!(report["arch"], json!(offer.arch));
+    assert!(report["bench_os"].is_string());
     assert!(report["offer"].is_null());
-    serde_json::from_value(report["results"].take()).unwrap()
+    let rows = serde_json::from_value(report["results"].take()).unwrap();
+    (report["bench_os"].take(), rows)
 }
 
-fn listed_cases(offers: &[Offer]) -> (Vec<Value>, Vec<Value>) {
-    let mut rows = list(&offers[0], &[]);
+fn listed_cases(offers: &[Offer]) -> (Value, Vec<Value>, Vec<Value>) {
+    let (bench_os, mut rows) = list(&offers[0], &[]);
     // A capability can be missing on one reference host and offered on another.
     let refusals: Vec<_> = Cap::ALL
         .iter()
@@ -228,7 +220,7 @@ fn listed_cases(offers: &[Offer]) -> (Vec<Value>, Vec<Value>) {
         .map(|cap| format!("refusal::{cap}"))
         .collect();
     if !refusals.is_empty() {
-        let checks = list(&offers[0], &refusals);
+        let (_, checks) = list(&offers[0], &refusals);
         assert_eq!(checks.len(), refusals.len());
         rows.extend(checks);
     }
@@ -259,7 +251,7 @@ fn listed_cases(offers: &[Offer]) -> (Vec<Value>, Vec<Value>) {
         }
     }
     assert!(!cases.is_empty());
-    (cases, external)
+    (bench_os, cases, external)
 }
 
 fn kvm(arch: Arch, name: &'static str, probe: &[u8]) -> Column {

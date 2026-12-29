@@ -13,14 +13,11 @@ mod report;
 
 use std::{path::PathBuf, process::ExitCode};
 
-use anyhow::{Context, bail, ensure};
-use clap::{
-    Parser,
-    builder::{PossibleValuesParser, TypedValueParser},
-};
+use anyhow::{Context, ensure};
+use clap::Parser;
 use libtest_mimic::{Arguments, Completion};
 use roost_caps::{Cap, CapSet};
-use roost_hostfx::Backend;
+use roost_lower::Lower;
 
 use crate::{
     bench::{Bench, LowerOf},
@@ -30,8 +27,9 @@ use crate::{
 
 #[derive(Debug, Parser)]
 struct Cli {
-    #[arg(value_parser = backends())]
-    backend: Backend,
+    /// Exact target ID or the backend's default target.
+    #[arg(value_parser = select)]
+    target: Suite,
     /// Match test names by substring. Matching a capability also selects its evidence.
     filter: Option<String>,
     /// Run the cases demonstrating this capability or check its refusal.
@@ -52,9 +50,49 @@ struct Cli {
     record: Option<PathBuf>,
 }
 
-fn backends() -> impl TypedValueParser<Value = Backend> {
-    let names = Backend::ALL.iter().map(|backend| backend.key());
-    PossibleValuesParser::new(names).try_map(|name| name.parse())
+#[derive(Clone, Debug)]
+struct Suite {
+    id: String,
+    backend: &'static str,
+    run: fn(&Cli, Vec<Case>, Option<usize>) -> anyhow::Result<ExitCode>,
+    cases: fn() -> Vec<Case>,
+    threads: Option<usize>,
+}
+
+impl Suite {
+    fn new<B: Bench>(cases: fn() -> Vec<Case>, threads: Option<usize>) -> Self {
+        Self {
+            id: B::id(),
+            backend: LowerOf::<B>::ID,
+            run: run::<B>,
+            cases,
+            threads,
+        }
+    }
+}
+
+fn suites() -> Vec<Suite> {
+    // The first suite of a backend keeps the short spelling of its original command.
+    vec![
+        Suite::new::<fake::FakeBench>(Vec::new, None),
+        // More would slow each other down until firmware misses its time.
+        Suite::new::<qemu::QemuBench>(qemu::catalogue, Some(4)),
+    ]
+}
+
+fn select(name: &str) -> Result<Suite, String> {
+    let suites = suites();
+    let found = suites
+        .iter()
+        .find(|suite| suite.id == name)
+        .or_else(|| suites.iter().find(|suite| suite.backend == name));
+    found.cloned().ok_or_else(|| {
+        let ids: Vec<_> = suites.into_iter().map(|suite| suite.id).collect();
+        format!(
+            "no conformance bench for {name}, available targets are {}",
+            ids.join(", ")
+        )
+    })
 }
 
 fn main() -> anyhow::Result<ExitCode> {
@@ -62,15 +100,8 @@ fn main() -> anyhow::Result<ExitCode> {
         return Ok(ended);
     }
     let cli = Cli::parse();
-    match cli.backend {
-        Backend::Fake => run::<fake::FakeBench>(&cli, Vec::new(), None),
-        // More would slow each other down until firmware misses its time.
-        Backend::Qemu => run::<qemu::QemuBench>(&cli, qemu::catalogue(), Some(4)),
-        // tests/matrix.rs asks for the reason, or for cases.
-        other => bail!(
-            "no bench for {other} in crates/tests/conformance/src/main.rs, see docs/guide/backend-support.md"
-        ),
-    }
+    let suite = &cli.target;
+    (suite.run)(&cli, (suite.cases)(), suite.threads)
 }
 
 fn run<B: Bench>(
@@ -80,10 +111,11 @@ fn run<B: Bench>(
 ) -> anyhow::Result<ExitCode> {
     let mut cases = cases::catalogue::<B>();
     cases.extend(own);
+    let with_negatives = cli.target.id == fake::FakeBench::id() && cli.cap.is_none();
     let negatives = Cap::ALL
         .iter()
         .copied()
-        .filter(|_| matches!(cli.backend, Backend::Fake) && cli.cap.is_none())
+        .filter(|_| with_negatives)
         .map(|cap| (format!("without::{cap}"), cap));
     let mut refusals = CapSet::new();
     for name in &cli.cases {
@@ -189,7 +221,7 @@ fn run<B: Bench>(
     };
     let result = libtest_mimic::run(&arguments, trials);
     if let Some(path) = &cli.report {
-        report.write::<LowerOf<B>>(path, offer.as_ref(), cli.list)?;
+        report.write::<B>(path, offer.as_ref(), cli.list)?;
     }
     Ok(if report.blocked() {
         ExitCode::FAILURE
@@ -220,6 +252,27 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn every_bench_is_listed_and_the_backend_selects_its_first_target() {
+        let matrix: Value = serde_json::from_str(include_str!("../catalogue.json")).unwrap();
+        let available: Vec<_> = matrix["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|target| target["no_cases"].is_null())
+            .collect();
+        let suites = suites();
+        assert_eq!(suites.len(), available.len());
+        for target in &available {
+            let id = target["id"].as_str().unwrap();
+            let backend = target["backend"].as_str().unwrap();
+            assert_eq!(select(id).unwrap().id, id);
+            let first = available.iter().find(|t| t["backend"] == backend).unwrap();
+            assert_eq!(first["id"], select(backend).unwrap().id);
+        }
+        assert!(select("kvm-typo").is_err());
+    }
+
     fn results(args: &[&str], own: Vec<Case>, expected: ExitCode) -> Value {
         let mut cli = Cli::parse_from(
             ["roost-conformance"]
@@ -228,10 +281,9 @@ mod tests {
         );
         let file = tempfile::NamedTempFile::new().unwrap();
         cli.report = Some(file.path().into());
-        let exit = match cli.backend {
-            Backend::Qemu => run::<qemu::QemuBench>(&cli, qemu::catalogue(), Some(1)),
-            _ => run::<fake::FakeBench>(&cli, own, Some(1)),
-        };
+        let mut cases = (cli.target.cases)();
+        cases.extend(own);
+        let exit = (cli.target.run)(&cli, cases, Some(1));
         assert_eq!(exit.unwrap(), expected);
         serde_json::from_reader(file).unwrap()
     }

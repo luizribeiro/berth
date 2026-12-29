@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, anyhow, bail};
+use anyhow::{Context, anyhow, bail, ensure};
 use roost_caps::{Cap, CapReport, CapSet, Offer, PlatformFacts, Rejections};
 use roost_lower::{Lower, props};
 use roost_spec::{
@@ -245,7 +245,7 @@ impl Shape {
             vm,
             name: Name::default_project(),
             generation: Generation(1),
-            arch: GUEST_ARCH,
+            arch: offer.arch,
             vcpus: 2,
             cpu_model: self.cpu_model.clone(),
             nested: self.nested || offer.has(Cap::NestedOff).is_err(),
@@ -321,12 +321,30 @@ pub fn report<B: Bench>() -> anyhow::Result<CapReport> {
 
 pub fn offer<B: Bench>() -> anyhow::Result<Offer> {
     let facts = B::facts()?;
-    Ok(LowerOf::<B>::offer(&facts))
+    let offer = LowerOf::<B>::offer(&facts);
+    ensure!(
+        offer.arch == B::ARCH,
+        "{} cannot run on {}",
+        B::id(),
+        offer.arch
+    );
+    Ok(offer)
 }
 
 pub trait Bench: Sized + 'static {
     type T: Translate;
     type W: World<Self::T>;
+
+    const ARCH: Arch;
+    const HOST_OS: &'static str;
+
+    fn id() -> String {
+        roost_conformance::target_id(
+            LowerOf::<Self>::ID,
+            LowerOf::<Self>::ACCELERATOR,
+            Self::ARCH,
+        )
+    }
 
     /// Capabilities that no case here can show with this backend, and what does show them.
     const SHOWN_ELSEWHERE: &'static [(Cap, &'static str)] = &[];

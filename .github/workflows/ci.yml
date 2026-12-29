@@ -37,7 +37,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       vm: ${{ steps.plan.outputs.vm }}
-      backends: ${{ steps.plan.outputs.backends }}
+      targets: ${{ steps.plan.outputs.targets }}
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,11 +50,16 @@ jobs:
           tests=(nix/tests/*.nix) tests=("${tests[@]##*/}")
           vm=$(jq --null-input --compact-output '$ARGS.positional' --args -- "${tests[@]%.nix}")
           echo "vm=$vm" >> "$GITHUB_OUTPUT"
-          backends=$(jq --compact-output '[.targets[] | select(.no_cases == null).backend] | unique
-            | if . == [] then error("no backend has conformance cases") else . end' \
-            crates/tests/conformance/catalogue.json)
-          echo "backends=$backends" >> "$GITHUB_OUTPUT"
-          echo "VM tests: $vm. Backends: $backends." >> "$GITHUB_STEP_SUMMARY"
+          targets=$(jq --compact-output '
+            def runner:
+              { "linux/x86_64": "ubuntu-26.04", "linux/aarch64": "ubuntu-26.04-arm",
+                "macos/aarch64": "macos-26" } as $runners |
+              $runners["\(.bench_os)/\(.arch)"] // error("no runner for \(.id)");
+            [.targets[] | select(.no_cases == null) | {target: .id, runner: runner}] |
+            if . == [] then error("no target has conformance cases") else . end
+          ' crates/tests/conformance/catalogue.json)
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+          echo "VM tests: $vm. Conformance targets: $targets." >> "$GITHUB_STEP_SUMMARY"
 
   lint:
     runs-on: ubuntu-26.04
@@ -114,14 +119,14 @@ jobs:
           cargo-cache: e2e
       - run: .github/each 'just e2e' $(basename --suffix .rs crates/tests/e2e/tests/*.rs)
 
-  # A backend that this runner cannot use fails, so that nobody takes its cases for tested.
+  # Two targets of a backend can need different runners and have cases of the same name.
   conformance:
     needs: plan
     strategy:
       fail-fast: false
       matrix:
-        backend: ${{ fromJSON(needs.plan.outputs.backends) }}
-    runs-on: ubuntu-26.04
+        include: ${{ fromJSON(needs.plan.outputs.targets) }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - *checkout
@@ -129,7 +134,12 @@ jobs:
         with:
           store: true
           cargo-cache: conformance
-      - run: just conformance ${{ matrix.backend }} --report results.json
+      - run: |
+          just conformance --help > /dev/null
+          just conformance "$TARGET" -h > /dev/null
+          just conformance "$TARGET" --report results.json
+        env:
+          TARGET: ${{ matrix.target }}
       - if: always() && hashFiles('results.json') != ''
         run: jq -r -f .github/conformance.jq results.json >> "$GITHUB_STEP_SUMMARY"
 
@@ -175,6 +185,17 @@ jobs:
         with:
           cargo-cache: client
       - run: cargo nextest run --package roost --package roostop --package roost-client --package roost-converge
+      # Darwin's default temporary path can exceed the length of a Unix socket address.
+      - run: |
+          # One proxy test keeps both ends of 200 sockets in the same process.
+          ulimit -Sn 4096
+          .github/each 'cargo nextest run --package' \
+            'roost-hostfx --lib -E test(/^launchd::tests::|^backends::tests::/)' \
+            'roostd --lib -E test(/^api::telemetry::darwin::tests::/)' \
+            'roostd --bin roostd -E test(catalogue_commands)' \
+            'roost-vmm-proxy --lib --bins'
+        env:
+          TMPDIR: /tmp
       # One run for each, because nextest only fails if none of its tests exists.
       - run: >-
           .github/each 'cargo nextest run --package'

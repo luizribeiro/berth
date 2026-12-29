@@ -193,7 +193,8 @@ fn vmm_has_an_account_of_its_own() -> anyhow::Result<()> {
     }
     let mut itself = Command::new(std::env::current_exe()?);
     itself
-        .args(["qemu", "vmm_has_an_account_of_its_own"])
+        .arg(QemuBench::id())
+        .arg("vmm_has_an_account_of_its_own")
         .env(INSIDE, "1");
     let (users, groups) = (accounts("/etc/subuid")?, accounts("/etc/subgid")?);
     let options = ["--mount", "--map-users", &users, "--map-groups", &groups];

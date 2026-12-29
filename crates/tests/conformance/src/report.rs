@@ -9,7 +9,7 @@ use roost_caps::Offer;
 use roost_lower::Lower;
 use serde_json::{Value, json};
 
-use crate::bench::GUEST_ARCH;
+use crate::bench::{Bench, LowerOf};
 
 struct Record {
     name: String,
@@ -102,7 +102,7 @@ impl Report {
         .with_kind(kind)
     }
 
-    pub fn write<L: Lower>(
+    pub fn write<B: Bench>(
         &self,
         path: &Path,
         offer: Option<&Offer>,
@@ -110,9 +110,10 @@ impl Report {
     ) -> anyhow::Result<()> {
         let results: Vec<_> = self.records.iter().map(|entry| entry.json(list)).collect();
         let report = json!({
-            "backend": L::ID,
-            "accelerator": L::ACCELERATOR,
-            "arch": offer.map_or(GUEST_ARCH, |offer| offer.arch),
+            "backend": LowerOf::<B>::ID,
+            "accelerator": LowerOf::<B>::ACCELERATOR,
+            "arch": B::ARCH,
+            "bench_os": B::HOST_OS,
             "offer": offer,
             "results": results,
         });

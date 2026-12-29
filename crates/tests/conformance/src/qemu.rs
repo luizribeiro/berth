@@ -26,14 +26,14 @@ use roost_privd_proto::{
 use roost_spec::{GuestAbi, ResolvedVmSpec};
 use roost_translate::{EndpointInfo, InProcess, campaign::Campaign};
 use roost_types::{
-    Epoch, ImageFormat, Incarnation, Millis, Name, PciAddr, Sha256, UnixMillis, VmId,
+    Arch, Epoch, ImageFormat, Incarnation, Millis, Name, PciAddr, Sha256, UnixMillis, VmId,
 };
 use roost_vmm_proto::Hosting;
 
 pub use self::{cases::catalogue, process::Running};
 use self::{host::Host, process::Process};
 use crate::{
-    bench::{Bench, Disk, Shape, World},
+    bench::{Bench, Disk, GUEST_ARCH, Shape, World},
     guest,
     namespace::namespace,
 };
@@ -209,6 +209,9 @@ impl QemuBench {
 impl Bench for QemuBench {
     type T = QemuTranslate;
     type W = Process;
+
+    const ARCH: Arch = GUEST_ARCH;
+    const HOST_OS: &'static str = "linux";
 
     const SHOWN_ELSEWHERE: &'static [(Cap, &'static str)] = &[
         (

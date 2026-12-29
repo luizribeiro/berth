@@ -128,6 +128,8 @@ struct Target {
     backend: String,
     accelerator: Option<String>,
     arch: String,
+    /// Host of the standalone conformance bench, if there is one.
+    bench_os: Option<String>,
     offers: BTreeMap<String, String>,
     external: Vec<String>,
     #[serde(skip_serializing)]
@@ -186,6 +188,7 @@ fn targets(root: &Path) -> Result<Vec<Target>> {
         backend: "qemu".into(),
         accelerator: Some("tcg".into()),
         arch: "x86_64".into(),
+        bench_os: None,
         offers: BTreeMap::new(),
         external: vec![],
         cases: vec![],
@@ -257,11 +260,14 @@ impl Catalogue {
         let mut ids = BTreeSet::new();
         for target in &self.targets {
             ensure!(ids.insert(&target.id), "duplicate target {}", target.id);
-            let mut cases = self.tests.cases.iter();
+            let has_cases = self
+                .tests
+                .cases
+                .iter()
+                .any(|c| c.target == target.id && c.suite == target.backend);
             ensure!(
-                cases.any(|c| c.target == target.id && c.suite == target.backend)
-                    != target.no_cases.is_some(),
-                "{} needs either conformance cases or the reason why there are none",
+                has_cases == target.bench_os.is_some() && has_cases != target.no_cases.is_some(),
+                "{} needs either conformance cases and their host or the reason why there are none",
                 target.id
             );
             if target.accelerator.as_deref() == Some("tcg") {

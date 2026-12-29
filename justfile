@@ -137,14 +137,35 @@ matrix:
     ROOST_UPDATE_MATRIX=1 {{ build_slot }} cargo test -p roost -p roostd -p roostop --lib --bins catalogue_commands
     ROOST_UPDATE_MATRIX=1 {{ build_slot }} cargo test -p roost-service --lib catalogue_settings
 
-# Run VMM cases on fake or qemu. Pass --list to inspect cases without a host.
+# Run VMM cases by target ID or backend. Pass --list to inspect cases without a host.
 [positional-arguments]
-conformance backend *args:
+conformance target *args:
     #!/usr/bin/env bash
     set -euo pipefail
+    for arg in "$@"; do
+        if [[ $arg == -h || $arg == --help ]]; then
+            exec {{ build_slot }} cargo run --quiet -p roost-conformance -- "$arg"
+        fi
+    done
+    # Reject a missing bench before paying for a bundle or a build.
+    selected=$(jq -er --arg key "$1" '
+        [.targets[] | select(.no_cases == null)] as $available |
+        (first($available[] | select(.id == $key)) //
+         first($available[] | select(.backend == $key)) //
+         error("no conformance bench for \($key), available targets are \($available | map(.id) | join(", "))")) |
+        [.id, .backend, .bench_os, .arch] | @tsv
+    ' crates/tests/conformance/catalogue.json)
+    read -r target backend os arch <<< "$selected"
+    shift
     packages=(-p roost-conformance)
     runner=()
-    if [[ $1 != fake && " $* " != *" --list "* ]]; then
+    if [[ $backend != fake && " $* " != *" --list "* ]]; then
+        host=$(uname -sm)
+        case "$host" in
+            'Darwin arm64') host='macos aarch64' ;;
+            'Linux '*) host="linux ${host#Linux }" ;;
+        esac
+        [[ $host == "$os $arch" ]] || { echo "$target needs $os/$arch" >&2; exit 2; }
         if [[ -z ${ROOST_BUNDLE:-} || -z ${ROOST_BIN_DIR:-} ]]; then
             just fixtures roost-bundle
             export ROOST_BUNDLE="$(readlink -f "{{ fixture_dir }}/roost-bundle")"
@@ -154,7 +175,7 @@ conformance backend *args:
         runner=({{ vm_slot }})
     fi
     {{ build_slot }} cargo build --bins "${packages[@]}"
-    exec "${runner[@]}" "{{ justfile_directory() }}/target/debug/roost-conformance" "$@"
+    exec "${runner[@]}" "{{ justfile_directory() }}/target/debug/roost-conformance" "$target" "$@"
 
 [private]
 [positional-arguments]
