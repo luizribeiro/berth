@@ -119,16 +119,27 @@ pub fn parse<B: Payload + DeserializeOwned>(body: &[u8]) -> Result<B, Problem> {
 
 #[cfg(test)]
 mod tests {
-    use roost_api::{NoBody, NoPath, NoQuery, OPS, Problem, Version, ops};
+    use std::collections::BTreeSet;
+
+    use roost_api::{NoBody, NoPath, NoQuery, OPS, OpSpec, Problem, Version, ops};
 
     use super::{Call, Routes};
     use crate::api::handlers;
 
+    /// Operations without a handler, and handlers without an operation.
+    fn unmatched(ops: &[&OpSpec], routes: &Routes) -> Vec<&'static str> {
+        let known: BTreeSet<_> = ops.iter().map(|spec| spec.id).collect();
+        let answered = routes.0.keys().copied().collect();
+        known.symmetric_difference(&answered).copied().collect()
+    }
+
     #[test]
     fn every_operation_has_a_handler_and_nothing_else_has() {
-        let routes = handlers();
-        let known: std::collections::BTreeSet<_> = OPS.iter().map(|spec| spec.id).collect();
-        assert!(routes.0.keys().copied().eq(known));
+        let mut routes = handlers();
+        assert_eq!(unmatched(OPS, &routes), [""; 0]);
+        assert_eq!(unmatched(&OPS[1..], &routes), [OPS[0].id]);
+        routes.0.remove(ops::VERSION_GET.spec.id);
+        assert_eq!(unmatched(OPS, &routes), ["version.get"]);
     }
 
     async fn version(_: Call, _: NoPath, _: NoQuery, _: NoBody) -> Result<Version, Problem> {
