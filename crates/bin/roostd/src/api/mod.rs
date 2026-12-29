@@ -13,8 +13,6 @@ mod floor;
 mod guests;
 mod manifest;
 mod meta;
-mod move_auth;
-mod moving;
 mod nodes;
 mod remote;
 mod reply;
@@ -65,7 +63,7 @@ pub struct Api {
     replay: Mutex<ReplayCache>,
     budget: Arc<Budget>,
     manifest: ManifestFile,
-    moves: moving::Transfers,
+    moves: vm::Transfers,
     telemetry: telemetry::Sampler,
 }
 
@@ -85,7 +83,6 @@ fn handlers() -> Routes {
     settings::add(&mut routes);
     guests::add(&mut routes);
     remote::add(&mut routes);
-    moving::add(&mut routes);
     routes
 }
 
@@ -95,7 +92,7 @@ impl Api {
             floor: Floor::load(deps.clone()).await?,
             replay: Mutex::default(),
             budget: Arc::default(),
-            moves: moving::Transfers::new(&deps),
+            moves: vm::Transfers::new(&deps),
             telemetry: telemetry::Sampler::default(),
             manifest: ManifestFile::new(&deps),
             routes: handlers(),

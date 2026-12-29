@@ -18,11 +18,11 @@ use roost_spec::CompleteSpec;
 use roost_types::{Blake3, Name, NodeId, Reach, UnixMillis, VmRef};
 use serde::{Deserialize, Serialize};
 
-use super::{
-    Caller, Spender,
+use crate::api::{
+    self, Caller, Spender,
     call::Call,
     resolve::target_of,
-    routes::{Routes, invalid, parse},
+    routes::{invalid, parse},
     vm::internal,
 };
 
@@ -123,11 +123,7 @@ fn validate(request: &MoveVm) -> Result<(), Problem> {
     Ok(())
 }
 
-pub(super) fn add(routes: &mut Routes) {
-    routes.add(&ops::VM_MOVE, move_vm);
-}
-
-async fn move_vm(
+pub(super) async fn move_vm(
     call: Call,
     _: VmPath,
     _: ProjectQuery,
@@ -142,7 +138,7 @@ async fn move_vm(
     let spec = settings::of_vm(&current)?.spec;
     let permit = permit(&call, source, to, &spec, &request).await?;
     let seen = &current.metadata.resource_version;
-    super::moving::run(&call, &permit, to, request, seen, &approved).await
+    super::run(&call, &permit, to, request, seen, &approved).await
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -216,7 +212,7 @@ impl Evidence {
             request = request.header(name.as_str(), value.as_str());
         }
         let (parts, ()) = request.body(()).map_err(invalid)?.into_parts();
-        let params = super::matches(spec.path, parts.uri.path()).ok_or(VerifyError::WrongTarget)?;
+        let params = api::matches(spec.path, parts.uri.path()).ok_or(VerifyError::WrongTarget)?;
         let headers: Vec<_> = parts
             .headers
             .iter()

@@ -1,12 +1,15 @@
 //! A source can retry a copy up to surrender. From then on it may only retry the
 //! same signed decision, even if the caller disconnects or either node restarts.
+
+mod auth;
 mod wire;
 
-use super::{
-    Call, Reply,
-    move_auth::{self, Evidence, authorize_move, evidence},
+use super::super::{
+    Reply,
+    call::Call,
     routes::{Routes, invalid},
 };
+use auth::{Evidence, authorize_move, evidence, move_vm};
 use roost_api::{MoveReply, MoveVm, NoPath, NoQuery, Problem, ProblemCode, ops};
 use roost_auth::{Permit, Principal, Signed};
 use roost_fleet_core::{HandOver, Roster, VmRecord};
@@ -68,7 +71,7 @@ async fn connect(deps: &Deps, to: NodeId) -> Result<Wire, Problem> {
 }
 
 pub(super) fn add(routes: &mut Routes) {
-    move_auth::add(routes);
+    routes.add(&ops::VM_MOVE, move_vm);
     routes.add_raw(&ops::NODERPC_MOVE, accept);
 }
 
@@ -235,7 +238,7 @@ async fn receive(call: &Call, from: NodeId, wire: &mut Wire, offer: Offer) -> Re
     wire.write(&Ok::<_, Problem>(ready)).await
 }
 
-pub(super) async fn run(
+async fn run(
     call: &Call,
     permit: &Permit,
     to: NodeId,
@@ -442,7 +445,7 @@ async fn deliver(deps: &Deps, source: &dyn Source, operation: OperationId) -> Re
 
 // A dropped connection must release the stream slot before another writer can use
 // the staging volumes. Each direction is independent so opposite moves can cross.
-pub(super) struct Transfers {
+pub struct Transfers {
     stop: broadcast::Sender<OperationId>,
     incoming: Mutex<()>,
     outgoing: Arc<Mutex<()>>,

@@ -1,5 +1,6 @@
 mod change;
 mod copy;
+mod moving;
 mod snapshot;
 
 use roost_api::{
@@ -12,6 +13,7 @@ use roost_service::{DeleteOptions, PowerOptions, PowerVerb};
 use roost_spec::{FieldError, code};
 use roost_types::{MAX_GRACEFUL_SECONDS, Millis, VmId};
 
+pub(super) use self::moving::Transfers;
 use super::{call::Call, routes::Routes};
 
 /// How often to decide at most when a VM changes each time after the API looked at it.
@@ -42,6 +44,7 @@ pub fn add(routes: &mut Routes) {
     routes.add(&ops::VM_UNLOCK, unlock);
     snapshot::add(routes);
     copy::add(routes);
+    moving::add(routes);
     routes.add(&ops::OPERATION_LIST, operations);
     routes.add(&ops::OPERATION_GET, operation);
 }
