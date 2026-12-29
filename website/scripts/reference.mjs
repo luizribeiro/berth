@@ -14,12 +14,10 @@ const website = resolve(import.meta.dirname, '..')
 const output = join(website, '.generated/docs/reference')
 const source = resolve(process.env.ROOST_SOURCE || join(website, '..'))
 const api = join(source, 'crates/portable/api')
-const binary = process.env.ROOST_BIN || join(source, 'target/debug/roost')
-// Generated help must not depend on the user's shell destination settings.
-const helpFor = (args) => execFileSync(binary, [...args, '--help'], { encoding: 'utf8', env: {} })
-const rootHelp = helpFor([])
-const program = rootHelp.match(/^Usage: (\S+)/m)?.[1]
-if (!program) throw new Error('Missing command name in CLI help')
+const binary =
+    process.env.ROOST_CLI_REFERENCE || join(source, 'target/debug/examples/cli-reference')
+const reference = JSON.parse(execFileSync(binary, { encoding: 'utf8', env: {} }))
+const program = reference.command.name
 const pages = new Map()
 
 function page(route, title, description, sections) {
@@ -65,80 +63,72 @@ const examples = {
     'apply diff': 'apply diff --file manifest.json',
 }
 
-function cli(args = []) {
-    const help = args.length ? helpFor(args) : rootHelp
+function cli(node, args = []) {
     const command = [program, ...args].join(' ')
     const route = ['cli', ...args].join('/')
-    const [about, rest] = help.trim().split('\n\nUsage: ')
     const intro = args.length
-        ? about
+        ? node.description
         : 'Use ' + code(program) + ' to manage Roost on this computer or connect to a fleet.'
-    if (!rest) throw new Error(`Missing usage for ${command}`)
-    const [usage, ...groups] = rest.split(/^([A-Z][\w -]+):\n/gm)
     const sections = [
         intro,
+        node.aliases.length && '**Aliases** ' + node.aliases.map(code).join(', '),
         '## Usage',
-        '```text\n' + usage.trim().replaceAll('\n       ', '\n') + '\n```',
+        '```text\n' + node.usage + '\n```',
     ]
     const example = examples[args.join(' ')]
     if (example) sections.push('## Example', '```sh\n' + program + ' ' + example + '\n```')
 
-    for (let i = 0; i < groups.length; i += 2) {
-        const heading = groups[i]
-        const body = groups[i + 1].trimEnd()
-        if (heading === 'Commands') {
-            const rows = ['| Command | Purpose |', '| --- | --- |']
-            for (const line of body.split('\n')) {
-                const match = /^  ([a-z0-9-]+)\s+(.*)$/.exec(line)
-                if (!match) throw new Error(`Unknown subcommand format in ${command}: ${line}`)
-                const [, name, about] = match
-                if (name === 'help') continue
-                rows.push(tableRow([link(code(name), route + '/' + name), about]))
-                cli([...args, name])
-            }
-            sections.push('## Commands', rows.join('\n'))
-        } else if (heading === 'Global options' && args.length) {
-            const parent = args.slice(0, -1)
-            sections.push(
-                '## Related',
-                [
-                    '- ' +
-                        link(
-                            parent.length ? code(program + ' ' + parent.join(' ')) : 'All commands',
-                            ['cli', ...parent].join('/'),
-                        ),
-                    '- [Global options and environment variables](/docs/reference/cli/#global-options)',
-                    '- [Exit codes](/docs/reference/cli/#exit-codes)',
-                ].join('\n'),
-            )
-        } else {
-            // clap indents flags and arguments by two or six spaces. Their text may span paragraphs.
-            const options = body
-                .split('\nExit codes:')[0]
-                .trimEnd()
-                .split(/\n(?= {2}\S| {6}--)/)
-            sections.push('## ' + heading)
-            for (const option of options) {
-                const [signature, ...lines] = option.trim().split('\n')
-                const detail = lines
-                    .map((line) => line.trim())
-                    .join('\n')
-                    .replace(/^\[env: (\w+)=?\]$/gm, '**Environment** `$1`')
-                    .replace(/^\[default: (.+)\]$/gm, '**Default** `$1`')
-                    .replace(/^\[possible values: (.+)\]$/gm, '**Choices** $1')
-                sections.push('### ' + code(signature), detail)
+    if (node.children.length) {
+        const rows = ['| Command | Purpose |', '| --- | --- |']
+        for (const child of node.children) {
+            rows.push(tableRow([link(code(child.name), route + '/' + child.name), child.about]))
+            cli(child, [...args, child.name])
+        }
+        sections.push('## Commands', rows.join('\n'))
+    }
+    for (const [heading, group] of Object.entries(
+        Object.groupBy(node.args, (arg) => arg.heading),
+    )) {
+        sections.push('## ' + heading)
+        for (const { signature, help, aliases, env, defaults, choices } of group) {
+            sections.push('### ' + code(signature), help)
+            if (aliases.length)
+                sections.push('**Aliases** ' + aliases.map((a) => code('--' + a)).join(', '))
+            if (env) sections.push('**Environment** ' + code(env))
+            if (defaults.length) sections.push('**Default** ' + defaults.map(code).join(', '))
+            if (choices.some(([, help]) => help)) {
+                sections.push(
+                    '**Choices**',
+                    choices
+                        .map(([name, help]) => '- ' + code(name) + (help ? ' — ' + help : ''))
+                        .join('\n'),
+                )
+            } else if (choices.length) {
+                sections.push('**Choices** ' + choices.map(([name]) => name).join(', '))
             }
         }
     }
-    if (!args.length) {
-        const exitCodes = help.match(/^Exit codes: (.+)\.$/m)[1].split(', ')
+
+    if (args.length) {
+        const parent = args.slice(0, -1)
+        sections.push(
+            '## Related',
+            [
+                '- ' +
+                    link(
+                        parent.length ? code(program + ' ' + parent.join(' ')) : 'All commands',
+                        ['cli', ...parent].join('/'),
+                    ),
+                '- [Global options and environment variables](/docs/reference/cli/#global-options)',
+                '- [Exit codes](/docs/reference/cli/#exit-codes)',
+            ].join('\n'),
+        )
+    } else {
         sections.push(
             '## Exit codes',
-            [
-                '| Status | Meaning |',
-                '| --- | --- |',
-                ...exitCodes.map((line) => tableRow(line.match(/^(\d+) (.+)$/).slice(1))),
-            ].join('\n'),
+            ['| Status | Meaning |', '| --- | --- |', ...reference.exitCodes.map(tableRow)].join(
+                '\n',
+            ),
             'After a timeout, check whether the change took effect before you try again. ' +
                 link(code(program + ' vm exec'), 'cli/vm/exec') +
                 ' returns the exit status of the command in the guest.',
@@ -287,7 +277,7 @@ function nixos() {
     ])
 }
 
-cli()
+cli(reference.command)
 for (const command of Object.keys(examples)) {
     if (!pages.has(['cli', ...command.split(' '), 'index.md'].join('/')))
         throw new Error(`There is an example for "${program} ${command}", which does not exist`)

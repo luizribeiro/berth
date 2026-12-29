@@ -17,6 +17,23 @@ const UNKNOWN_OUTCOME: u8 = 5;
 const COMMAND_NOT_ALLOWED: u8 = 126;
 const COMMAND_NOT_FOUND: u8 = 127;
 
+pub const EXIT_CODES: &[(u8, &str)] = &[
+    (0, "done"),
+    (FAILED, "failed"),
+    (USAGE, "not understood"),
+    (DENIED, "denied"),
+    (NOT_FOUND, "not found"),
+    (UNKNOWN_OUTCOME, "no answer in time or outcome unknown"),
+];
+
+pub fn summary() -> String {
+    let meanings: Vec<_> = EXIT_CODES
+        .iter()
+        .map(|(status, meaning)| format!("{status} {meaning}"))
+        .collect();
+    format!("Exit codes: {}.", meanings.join(", "))
+}
+
 /// The arguments are well formed and make no sense.
 #[derive(Debug)]
 pub struct Usage(pub String);

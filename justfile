@@ -90,7 +90,7 @@ schema-check:
 
 [private]
 docs-inputs:
-    {{ build_slot }} cargo build --locked -p roost --bin roost
+    {{ build_slot }} cargo build --locked -p roost --example cli-reference
     test -x website/node_modules/.bin/astro || npm --prefix website ci --ignore-scripts --no-audit --no-fund
 
 [doc("Build the website and searchable documentation.")]

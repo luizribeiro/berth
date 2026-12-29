@@ -100,11 +100,138 @@ pub fn check(file: impl AsRef<Path>, root: &Command) {
     crate::check_generated(file, &document(root, &entries));
 }
 
+/// Help for the website, including groups that have no runnable command of their own.
+pub fn reference(mut root: Command) -> serde_json::Value {
+    fn argument(arg: &clap::Arg) -> serde_json::Value {
+        let signature = match (arg.get_short(), arg.get_long()) {
+            (Some(short), Some(_)) => format!("-{short}, {arg}"),
+            _ => arg.to_string(),
+        };
+        let help = arg.get_long_help().or_else(|| arg.get_help());
+        let env = arg.get_env().filter(|_| !arg.is_hide_env_set());
+        let values = arg.get_action().takes_values();
+        let defaults = if values && !arg.is_hide_default_value_set() {
+            arg.get_default_values()
+                .iter()
+                .map(|s| s.to_string_lossy())
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let choices: Vec<_> = arg
+            .get_possible_values()
+            .iter()
+            .filter(|value| values && !arg.is_hide_possible_values_set() && !value.is_hide_set())
+            .map(|value| {
+                (
+                    value.get_name().to_owned(),
+                    value.get_help().map(ToString::to_string),
+                )
+            })
+            .collect();
+        json!({
+            "heading": arg.get_help_heading().unwrap_or(if arg.is_positional() {"Arguments"} else {"Options"}),
+            "signature": signature,
+            "help": help.map(ToString::to_string),
+            "env": env.map(|s| s.to_string_lossy()),
+            "defaults": defaults,
+            "choices": choices,
+            "aliases": arg.get_visible_aliases().unwrap_or_default(),
+        })
+    }
+
+    fn visit(cmd: &mut Command, root: bool) -> serde_json::Value {
+        let mut args: Vec<_> = cmd
+            .get_arguments()
+            .filter(|arg| {
+                !arg.is_hide_set() && !arg.is_hide_long_help_set() && (root || !arg.is_global_set())
+            })
+            .collect();
+        args.sort_by_key(|a| {
+            (
+                a.get_help_heading().is_some(),
+                !a.is_positional(),
+                a.get_display_order(),
+            )
+        });
+        let args: Vec<_> = args.into_iter().map(argument).collect();
+        let children: Vec<_> = cmd
+            .get_subcommands_mut()
+            .filter(|sub| !sub.is_hide_set() && sub.get_name() != "help")
+            .map(|sub| visit(sub, false))
+            .collect();
+        let usage = cmd.render_usage().to_string();
+        json!({
+            "name": cmd.get_name(),
+            "aliases": cmd.get_visible_aliases().collect::<Vec<_>>(),
+            "about": cmd.get_about().map(ToString::to_string),
+            "description": cmd.get_long_about().or_else(|| cmd.get_about()).map(ToString::to_string),
+            "usage": usage.trim_start_matches("Usage: ").lines().map(str::trim_start).collect::<Vec<_>>().join("\n"),
+            "args": args,
+            "children": children,
+        })
+    }
+
+    root.build();
+    visit(&mut root, true)
+}
+
 #[cfg(test)]
 mod tests {
     use clap::{Arg, builder::PossibleValue};
 
     use super::*;
+
+    #[test]
+    fn the_reference_uses_visible_names_and_keeps_the_environment_private() {
+        let arg = Arg::new("where")
+            .long("where")
+            .visible_alias("site")
+            .alias("internal")
+            .env("HOME")
+            .help("First line.\n\nSecond line.");
+        let cmd = Command::new("list")
+            .arg(arg.short('w'))
+            .arg(Arg::new("hidden").long("hidden").hide(true))
+            .arg(
+                Arg::new("flag")
+                    .long("flag")
+                    .action(clap::ArgAction::SetTrue),
+            )
+            .arg(
+                Arg::new("mode")
+                    .long("mode")
+                    .value_parser(["on", "off"])
+                    .hide_possible_values(true),
+            )
+            .visible_alias("ls")
+            .alias("private");
+        let reference = reference(Command::new("tool").subcommand(cmd));
+        let child = &reference["children"][0];
+        assert_eq!(child["aliases"], json!(["ls"]));
+        let args = child["args"].as_array().unwrap();
+        let signatures: Vec<_> = args
+            .iter()
+            .map(|arg| arg["signature"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            signatures,
+            [
+                "-w, --where <where>",
+                "--flag",
+                "--mode <mode>",
+                "-h, --help"
+            ]
+        );
+        assert_eq!(args[1]["defaults"], json!([]));
+        assert_eq!(args[2]["choices"], json!([]));
+        assert_eq!(reference["children"].as_array().unwrap().len(), 1);
+        let arg = &child["args"][0];
+        assert_eq!(arg["aliases"], json!(["site"]));
+        assert_eq!(arg["env"], "HOME");
+        assert_eq!(arg["defaults"], json!([]));
+        assert_eq!(arg["help"], "First line.\n\nSecond line.");
+    }
 
     #[test]
     fn accepted_spellings_survive_a_help_edit() {

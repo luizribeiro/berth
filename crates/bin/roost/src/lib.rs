@@ -37,6 +37,8 @@ use roost_auth::NodeRef;
 use roost_client::{CONTEXT_VAR, INSTANCE_VAR, Selector};
 use roost_types::{InstanceName, Name};
 
+pub use exit::EXIT_CODES;
+
 use app::App;
 use output::Format;
 
@@ -46,8 +48,7 @@ use output::Format;
     bin_name = "roost",
     version,
     about,
-    after_help = "Exit codes: 0 done, 1 failed, 2 not understood, 3 denied, 4 not found, \
-                  5 no answer in time or outcome unknown."
+    after_help = exit::summary()
 )]
 struct Cli {
     #[command(flatten)]

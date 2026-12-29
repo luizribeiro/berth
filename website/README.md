@@ -25,7 +25,7 @@ should draw on the implementation wherever possible.
 
 The home page, installation selector and project pages are under `website/src/pages/`.
 
-The build reads the CLI help, manifest schema and evaluated NixOS module into
+The build reads the structured Clap command tree, manifest schema and evaluated NixOS module into
 `website/.generated/`. Restart the dev server after changing these inputs. The API
 explorer uses the exact OpenAPI file from the Rust workspace. After a schema change,
 regenerate the checked-in schemas with `just schema`.
@@ -34,12 +34,13 @@ regenerate the checked-in schemas with `just schema`.
 
 By default the reference comes from this checkout. These guides cover
 `0.1.0-rc.2`. If the website branch is based on older code, select the matching
-source and binary before building, testing or starting the live site.
+source and reference generator before building, testing or starting the live site.
+The selected revision must include the `cli-reference` example.
 
 ```sh
 export ROOST_SOURCE=/absolute/path/to/source
-export ROOST_BIN="$ROOST_SOURCE/target/debug/roost"
-"$ROOST_BIN" --version
+cargo build --manifest-path "$ROOST_SOURCE/Cargo.toml" -p roost --example cli-reference
+export ROOST_CLI_REFERENCE="$ROOST_SOURCE/target/debug/examples/cli-reference"
 npm --prefix website run build
 ROOST_DOCS_RELEASE=1 npm --prefix website test
 ```
@@ -48,7 +49,7 @@ The release check ensures the generated reference uses the current command,
 environment and NixOS option names.
 
 Use absolute paths. For an unpacked archive, keep build outputs outside the
-archive and set `ROOST_BIN` to that location. Nix copies the entire source
+archive and set `ROOST_CLI_REFERENCE` to that location. Nix copies the entire source
 directory for an archive input.
 
 Only the contents of `website/dist/` go to the static host. The configured canonical
