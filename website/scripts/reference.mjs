@@ -288,6 +288,10 @@ function nixos() {
 }
 
 cli()
+for (const command of Object.keys(examples)) {
+    if (!pages.has(['cli', ...command.split(' '), 'index.md'].join('/')))
+        throw new Error(`There is an example for "${program} ${command}", which does not exist`)
+}
 manifest()
 nixos()
 writePages()
