@@ -71,7 +71,10 @@ pub fn bindings() -> [crate::bindings::Binding; 2] {
         let is_used = matches!(action, "list" | "put" | "delete") && !unused.contains(id);
         is_used && declared.contains(&kind)
     });
-    let (lists, writes): (Vec<_>, Vec<_>) = objects.partition(|id| id.ends_with(".list"));
+    let (mut lists, mut writes): (Vec<_>, Vec<_>) = objects.partition(|id| id.ends_with(".list"));
+    // Which module declares an operation makes no difference to the command.
+    lists.sort_unstable();
+    writes.sort_unstable();
     let mut diff = bind("apply.diff", &ops::KEY_REVOKE)
         .needs(&ops::FLEET_GET)
         .needs(&ops::WHOAMI_GET)
