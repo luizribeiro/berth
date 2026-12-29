@@ -21,6 +21,12 @@ let
 in
 assert lib.all (name: packages.${name}.CARGO_PROFILE == "dist") programs;
 assert lib.all (name: testPackages.${name}.CARGO_PROFILE == "release") programs;
+assert
+  packages.default.paths == map toString [
+    packages.roost
+    packages.roost-node
+  ];
+assert packages.default.meta.mainProgram == "roost";
 assert nixos.services.roost.package == packages.roost-node;
 assert nixos.services.roost.clientPackage == packages.roost;
 assert nixos.services.roost-guest.clientPackage == packages.roost;

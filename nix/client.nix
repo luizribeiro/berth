@@ -59,7 +59,24 @@
     {
       packages = {
         inherit roost;
-        default = roost;
+        # A host that can run VMs gets the node too, so that one install is enough to start one.
+        default =
+          if config.packages ? roost-node then
+            pkgs.symlinkJoin {
+              name = "roost-with-node-${roost.version}";
+              paths = [
+                roost
+                config.packages.roost-node
+              ];
+              # `nix run` executes roost without adding its siblings to PATH.
+              nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
+              postBuild = ''
+                wrapProgram "$out/bin/roost" --prefix PATH : "${config.packages.roost-node}/bin"
+              '';
+              meta.mainProgram = "roost";
+            }
+          else
+            roost;
       };
       apps.roostop = {
         type = "app";
