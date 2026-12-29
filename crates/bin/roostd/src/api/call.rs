@@ -14,7 +14,7 @@ use roost_auth::{
     authorize_open, effective, effective_on, manager_meant,
 };
 use roost_fleet_core::Roster;
-use roost_service::{Checks, Deps, Facts, WriteOptions, could};
+use roost_service::{Asker, Checks, Deps, Facts, WriteOptions, could};
 use roost_types::{Manager, Name, NodeId};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -24,7 +24,7 @@ use super::{
     authenticate::{Caller, peer_kind},
     budget::Slot,
     routes::invalid,
-    trace::{self, Asker, Phase},
+    trace::{self, Phase},
 };
 
 /// One request, on its way to the service that answers it.
@@ -271,42 +271,33 @@ impl Call {
         roster.auth(self.me(), self.deps().clock.now())
     }
 
-    /// For whom the caller says it manages objects.
-    fn manager_for(&self, spec: &OpSpec) -> Result<Option<Manager>, Problem> {
-        match spec.method {
+    /// For a question about `spec`, which can be another operation that this one consists of.
+    fn asker(&self, spec: &OpSpec) -> Result<Asker<'_>, Problem> {
+        let manager = match spec.method {
             // It decides nothing about reading, and a list would leave out what gives an error.
-            Method::Get => Ok(self.manager().unwrap_or(None)),
-            _ => self.manager(),
-        }
+            Method::Get => self.manager().unwrap_or(None),
+            _ => self.manager()?,
+        };
+        Ok(Asker {
+            principal: self.principal()?,
+            grant: None,
+            manager,
+        })
     }
 
     /// Decides and tells nobody.
     fn judge(&self, phase: Phase, checks: &Checks<'_>) -> Result<Result<Permit, Denied>, Problem> {
-        let (roster, principal) = (self.roster()?, self.principal()?);
-        let manager = self.manager_for(checks.spec())?;
-        let by = Asker {
-            principal,
-            grant: None,
-            manager: manager.as_ref(),
-        };
-        let context = self.context(&roster);
-        let decision = checks.ask(&context, by.principal, by.grant, by.manager)?;
-        trace::question(self, phase, by, checks, &decision);
+        let (roster, by) = (self.roster()?, self.asker(checks.spec())?);
+        let decision = checks.ask(&self.context(&roster), &by)?;
+        trace::question(self, phase, &by, checks, &decision);
         Ok(decision)
     }
 
     /// Whether the caller could do this at all, for a screen or an object of a list.
     fn could(&self, phase: Phase, target: &Target) -> Result<Result<(), Denied>, Problem> {
-        let (roster, principal) = (self.roster()?, self.principal()?);
-        let manager = self.manager_for(self.spec)?;
-        let by = Asker {
-            principal,
-            grant: None,
-            manager: manager.as_ref(),
-        };
-        let context = self.context(&roster);
-        let decision = could(self.spec, target, &context, by.principal, by.manager)?;
-        trace::could(self, phase, by, target, &decision);
+        let (roster, by) = (self.roster()?, self.asker(self.spec)?);
+        let decision = could(self.spec, target, &self.context(&roster), &by)?;
+        trace::could(self, phase, &by, target, &decision);
         Ok(decision)
     }
 

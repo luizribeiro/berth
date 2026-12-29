@@ -27,7 +27,7 @@ mod workload;
 pub use about::About;
 pub use access::{AccessService, NamedPolicy, PolicyVerb, UnixPeer, policy_op};
 pub use backup::{BackupService, DiskToTake, FillVolumes, TakeBackup, WantedBackup};
-pub use checks::{Checks, Facts, could};
+pub use checks::{Asker, Checks, Facts, could};
 pub use config::{NodeConfig, Seed};
 #[cfg(any(test, feature = "testing"))]
 pub use deps::SomeServices;

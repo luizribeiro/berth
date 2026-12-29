@@ -5,8 +5,6 @@
 pub(super) use idle::{could, deny, lease, question, right};
 #[cfg(feature = "trace-authorization")]
 pub(super) use recorder::{could, deny, lease, question, right};
-use roost_auth::Principal;
-use roost_types::{Manager, Name};
 
 #[cfg(all(feature = "trace-authorization", not(debug_assertions)))]
 compile_error!("only tests write their decisions down, so no release is built with this");
@@ -21,28 +19,19 @@ pub(super) enum Phase {
     May,
 }
 
-/// Who asks, and for whom. What `authorize` gets is recorded from here and not from the call, because
-/// a manager that got lost on the way there has to make a difference.
-#[derive(Clone, Copy)]
-pub(super) struct Asker<'a> {
-    pub principal: &'a Principal,
-    pub grant: Option<&'a Name>,
-    pub manager: Option<&'a Manager>,
-}
-
 #[cfg(not(feature = "trace-authorization"))]
 mod idle {
     use roost_auth::{Denied, Permit, Privilege, Target};
-    use roost_service::Checks;
+    use roost_service::{Asker, Checks};
     use roost_types::Name;
 
-    use super::{super::call::Call, Asker, Phase};
+    use super::{super::call::Call, Phase};
 
     type Decision = Result<Permit, Denied>;
 
-    pub fn question(_: &Call, _: Phase, _: Asker<'_>, _: &Checks<'_>, _: &Decision) {}
+    pub fn question(_: &Call, _: Phase, _: &Asker<'_>, _: &Checks<'_>, _: &Decision) {}
 
-    pub fn could(_: &Call, _: Phase, _: Asker<'_>, _: &Target, _: &Result<(), Denied>) {}
+    pub fn could(_: &Call, _: Phase, _: &Asker<'_>, _: &Target, _: &Result<(), Denied>) {}
 
     pub fn deny(_: &Call, _: &Target, _: &Denied) {}
 
@@ -57,22 +46,23 @@ mod recorder {
 
     use roost_api::{OpSpec, PayloadKind};
     use roost_auth::{AllowReason, Demand, Denied, Permit, Principal, Privilege, Target, UserVia};
-    use roost_service::Checks;
+    use roost_service::{Asker, Checks};
     use roost_types::{Name, NodeId};
     use serde_json::Value;
 
     use super::{
         super::call::{Call, describe},
-        Asker, Phase,
+        Phase,
     };
 
     type Decision = Result<Permit, Denied>;
 
-    /// Answers of [`Checks::ask`].
+    /// Answers of [`Checks::ask`]. `by` is what it got and not what the call says, because a manager
+    /// that got lost on the way there has to make a difference.
     pub fn question(
         call: &Call,
         phase: Phase,
-        by: Asker<'_>,
+        by: &Asker<'_>,
         checks: &Checks<'_>,
         decision: &Decision,
     ) {
@@ -92,7 +82,7 @@ mod recorder {
     pub fn could(
         call: &Call,
         phase: Phase,
-        by: Asker<'_>,
+        by: &Asker<'_>,
         target: &Target,
         decision: &Result<(), Denied>,
     ) {
@@ -113,7 +103,7 @@ mod recorder {
     fn asked(
         call: &Call,
         phase: Phase,
-        by: Asker<'_>,
+        by: &Asker<'_>,
         spec: &OpSpec,
         target: &Target,
         uses: &[(Privilege, Target)],
@@ -131,7 +121,7 @@ mod recorder {
         let is_open = spec.privilege.is_none();
         let grant = by.grant.filter(|_| !is_open);
         let grant = grant.map(|grant| format!(" with grant {grant}"));
-        let manager = by.manager.filter(|_| !is_open);
+        let manager = by.manager.as_ref().filter(|_| !is_open);
         let manager = manager.map(|manager| format!(" as {manager}"));
         // An open stream asks again whenever something changes. How often depends on the timing, so
         // the script takes only the last answer.

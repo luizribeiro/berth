@@ -72,6 +72,17 @@ fn internal(detail: String) -> Problem {
     Problem::new(ProblemCode::Internal, detail)
 }
 
+/// Who asks, and for whom. Without its grant or its manager a question has an answer as well, but it
+/// can be another one.
+#[derive(Clone, Debug)]
+pub struct Asker<'a> {
+    pub principal: &'a Principal,
+    /// The one under which a guest creates, if anybody has said so.
+    pub grant: Option<&'a Name>,
+    /// For whom the caller says it manages objects.
+    pub manager: Option<Manager>,
+}
+
 /// Everything that has to be allowed for an operation on a target.
 #[derive(Clone, Debug)]
 pub struct Checks<'a> {
@@ -156,18 +167,15 @@ impl<'a> Checks<'a> {
         self.demand.as_ref()
     }
 
-    /// `grant` is the one under which a guest creates, and `manager` is for whom the caller says it
-    /// manages objects. Fails only if the operation is never about such a target.
+    /// Fails only if the operation is never about such a target.
     pub fn ask(
         &self,
         context: &AuthContext<'_>,
-        principal: &Principal,
-        grant: Option<&Name>,
-        manager: Option<&Manager>,
+        by: &Asker<'_>,
     ) -> Result<Result<Permit, Denied>, Problem> {
         let (spec, target) = (self.spec, self.target);
         if spec.privilege.is_none() {
-            return Ok(authorize_open(context, spec.id, principal, target));
+            return Ok(authorize_open(context, spec.id, by.principal, target));
         }
         let privilege = spec
             .privilege_for(target.kind)
@@ -183,12 +191,12 @@ impl<'a> Checks<'a> {
             op: spec.id,
             privilege,
             guest: spec.guest,
-            principal,
+            principal: by.principal,
             target,
             uses: &uses,
             demand: self.demand.as_ref(),
-            grant,
-            manager,
+            grant: by.grant,
+            manager: by.manager.as_ref(),
         };
         Ok(authorize(context, &request))
     }
@@ -200,11 +208,10 @@ pub fn could(
     spec: &'static OpSpec,
     target: &Target,
     context: &AuthContext<'_>,
-    principal: &Principal,
-    manager: Option<&Manager>,
+    by: &Asker<'_>,
 ) -> Result<Result<(), Denied>, Problem> {
     let checks = Checks::with_read(spec, target, Vec::new(), None);
-    let decision = checks.ask(context, principal, None, manager)?;
+    let decision = checks.ask(context, by)?;
     Ok(decision.map(|_| ()))
 }
 
@@ -297,8 +304,16 @@ mod tests {
         })
     }
 
+    fn alone(principal: &Principal) -> Asker<'_> {
+        Asker {
+            principal,
+            grant: None,
+            manager: None,
+        }
+    }
+
     fn ask(checks: &Checks<'_>, principal: &Principal) -> Result<Permit, Denied> {
-        with_context(|context| checks.ask(context, principal, None, None)).unwrap()
+        with_context(|context| checks.ask(context, &alone(principal))).unwrap()
     }
 
     fn uses(checks: &Checks<'_>) -> Vec<String> {
@@ -427,10 +442,12 @@ mod tests {
         let checks = Checks::of(restore, &vm, &Pools(Ok(vec!["fast"]))).unwrap();
         ask(&checks, &stranger).unwrap_err();
         with_context(|context| {
-            could(restore, &vm, context, &ROOT, None).unwrap().unwrap();
-            (could(restore, &vm, context, &stranger, None).unwrap()).unwrap_err();
+            could(restore, &vm, context, &alone(&ROOT))
+                .unwrap()
+                .unwrap();
+            (could(restore, &vm, context, &alone(&stranger)).unwrap()).unwrap_err();
             let fleet = Target::fleet();
-            let problem = could(restore, &fleet, context, &ROOT, None).unwrap_err();
+            let problem = could(restore, &fleet, context, &alone(&ROOT)).unwrap_err();
             assert_eq!(problem.code, ProblemCode::Internal);
         });
     }
