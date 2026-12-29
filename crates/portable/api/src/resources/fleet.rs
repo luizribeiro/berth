@@ -44,19 +44,6 @@ pub struct RosterPage {
     pub head: Blake3,
 }
 
-/// What a node knows, for another node that answers with what it knows itself.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RosterSync {
-    /// The newest state of the asking node.
-    pub head: RosterHead,
-    /// Up to `head`, from the last change that both are known to have. Empty if that is unknown.
-    #[serde(default)]
-    pub changes: Vec<Signed<Change>>,
-    #[serde(default)]
-    pub tombstones: Vec<Signed<Tombstone>>,
-}
-
 /// Something an authority signed, for the fleet to take in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -109,5 +96,4 @@ json_payload!(
     JoinFleet,
     RosterHead,
     RosterPage,
-    RosterSync,
 );

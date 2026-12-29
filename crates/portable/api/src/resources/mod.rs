@@ -7,6 +7,7 @@ mod grant;
 mod image;
 mod invite;
 mod node;
+mod noderpc;
 mod operation;
 mod pool;
 mod relay;
@@ -36,6 +37,7 @@ pub use grant::*;
 pub use image::*;
 pub use invite::*;
 pub use node::*;
+pub use noderpc::*;
 pub use operation::*;
 pub use pool::*;
 pub use relay::*;
@@ -50,7 +52,7 @@ use crate::{Payload, payload};
 // The mistakes in a manifest are listed in the order of these.
 crate::declare::families![
     vm, access, settings, relay, invite, backup_key, node, grant, pool, volume, image, event,
-    telemetry
+    telemetry, noderpc, workload
 ];
 
 roost_types::keyed_enum!(Kind {

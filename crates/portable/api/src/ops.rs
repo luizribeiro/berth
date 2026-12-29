@@ -1,9 +1,7 @@
 //! Every route of the API. A route that is not here does not exist.
 
 use roost_auth::{FleetSettings, GuestExposure, Privilege, Signed, TargetKind};
-use roost_fleet_core::{
-    CommitReply, OutcomeReply, QuoteReply, QuoteRequest, ReserveReply, ReserveRequest, VmRecord,
-};
+use roost_fleet_core::VmRecord;
 use serde_json::Value;
 
 use crate::{
@@ -301,96 +299,6 @@ ops! {
         (OperationPath, OperationQuery, NoBody) -> Operation
         [OperationRead, Operation, Granted, Host]
         "Show an operation";
-
-    SELF_GET: "self.get" Get "/v1/self"
-        (NoPath, NoQuery, NoBody) -> SelfInfo
-        [SelfRead, Workload, SelfOnly, Local]
-        "Show the calling VM";
-
-    SELF_METADATA: "self.metadata" Get "/v1/self/metadata"
-        (NoPath, NoQuery, NoBody) -> SelfMetadata
-        [SelfRead, Workload, SelfOnly, Local]
-        "Show the metadata of the calling VM";
-
-    SELF_QUOTA: "self.quota" Get "/v1/self/quota"
-        (NoPath, NoQuery, NoBody) -> Quota
-        [SelfRead, Workload, SelfOnly, Local]
-        "Show what the calling VM may still create";
-
-    SELF_READY: "self.ready" Post "/v1/self/ready"
-        (NoPath, NoQuery, NoBody) -> NoBody
-        [SelfWrite, Workload, SelfOnly, Local] { success: 204 }
-        "Report that the calling VM is ready";
-
-    SELF_DELETE: "self.delete" Delete "/v1/self"
-        (NoPath, NoQuery, NoBody) -> Operation
-        [SelfDelete, Workload, SelfOnly, Local] { success: 202, version: IfMatch::Never }
-        "Delete the calling VM";
-
-    NODERPC_QUOTE: "noderpc.quote" Post "/v1/node/quote"
-        (NoPath, NoQuery, QuoteRequest) -> QuoteReply
-        [NodeRpc, Node, Never, Local] { auth: AuthKind::Node }
-        "Ask whether this node can take a VM";
-
-    NODERPC_RESERVE: "noderpc.reserve" Post "/v1/node/reserve"
-        (NoPath, NoQuery, ReserveRequest) -> ReserveReply
-        [NodeRpc, Node, Never, Local] { auth: AuthKind::Node }
-        "Hold capacity on this node";
-
-    NODERPC_COMMIT: "noderpc.commit" Post "/v1/node/commit"
-        (NoPath, NoQuery, CommitRequest) -> CommitReply
-        [NodeRpc, Node, Never, Local] { auth: AuthKind::Node }
-        "Turn a reservation into a VM";
-
-    NODERPC_RELEASE: "noderpc.release" Post "/v1/node/release"
-        (NoPath, NoQuery, ReleaseRequest) -> NoBody
-        [NodeRpc, Node, Never, Local] { auth: AuthKind::Node, success: 204 }
-        "Give a reservation back";
-
-    NODERPC_OUTCOME: "noderpc.outcome" Post "/v1/node/outcome"
-        (NoPath, NoQuery, OutcomeRequest) -> OutcomeReply
-        [NodeRpc, Node, Never, Local] { auth: AuthKind::Node }
-        "Ask what became of a commit";
-
-    NODERPC_ADVERT: "noderpc.advert" Post "/v1/node/advert"
-        (NoPath, NoQuery, NoBody) -> AdvertReply
-        [NodeRpc, Node, Never, Local] { auth: AuthKind::Node }
-        "Ask a node what it offers";
-
-    NODERPC_CREATED: "noderpc.created" Post "/v1/node/created"
-        (NoPath, NoQuery, ReserveRequest) -> VmCreated
-        [NodeRpc, Node, Never, Local] { auth: AuthKind::Node }
-        "Show a new VM to the node that placed it, which proves for whom";
-
-    NODERPC_ROSTER: "noderpc.roster" Post "/v1/node/roster"
-        (NoPath, NoQuery, RosterSync) -> RosterPage
-        [NodeRpc, Node, Never, Local] { auth: AuthKind::Node }
-        "Exchange the signed changes that the other node lacks";
-
-    NODERPC_LOCATE: "noderpc.locate" Post "/v1/node/locate"
-        (NoPath, NoQuery, LocateRequest) -> LocateReply
-        [NodeRpc, Node, Never, Local] { auth: AuthKind::Node }
-        "Ask a node which VMs it holds under an id or a name";
-
-    NODERPC_PROJECT: "noderpc.project" Post "/v1/node/project"
-        (NoPath, NoQuery, AskProject) -> ProjectContents
-        [NodeRpc, Node, Never, Local] { auth: AuthKind::Node }
-        "Ask a node what it has in a project that is about to be deleted";
-
-    NODERPC_LEASE: "noderpc.lease" Post "/v1/node/lease"
-        (NoPath, NoQuery, LeaseRequest) -> LeaseReply
-        [NodeRpc, Grant, Never, Home] { auth: AuthKind::Node }
-        "Take capacity out of a guest's grant";
-
-    NODERPC_SETTLE: "noderpc.settle" Post "/v1/node/settle"
-        (NoPath, NoQuery, SettleRequest) -> NoBody
-        [NodeRpc, Grant, Never, Home] { auth: AuthKind::Node, success: 204 }
-        "Report where a leased VM was created";
-
-    NODERPC_UNLEASE: "noderpc.unlease" Post "/v1/node/unlease"
-        (NoPath, NoQuery, UnleaseRequest) -> NoBody
-        [NodeRpc, Grant, Never, Home] { auth: AuthKind::Node, success: 204 }
-        "Return leased capacity";
 }
 
 pub use crate::resources::ops::*;

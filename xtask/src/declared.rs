@@ -53,10 +53,6 @@ const NOT_DECLARED: &[(&str, &[&str])] = &[
         "It happens once, from fleet.admins or fleet.joinTokenFile in the node's own settings.",
         &["fleet.claim", "fleet.join"],
     ),
-    (
-        "Only a guest calls it, about itself.",
-        &["self.ready", "self.delete"],
-    ),
 ];
 
 /// The calls that people make to change something.
