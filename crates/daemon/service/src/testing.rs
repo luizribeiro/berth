@@ -116,6 +116,10 @@ pub struct TestFleet {
     pub news: Mutex<Option<Vec<RosterOp>>>,
     /// How often this node asked for them.
     pub asked_for_news: AtomicU32,
+    /// What the lists of the fleet have. None of it is in the roster because of that.
+    pub nodes: Mutex<Vec<Node>>,
+    pub relays: Mutex<Vec<Relay>>,
+    pub invites: Mutex<Vec<Invite>>,
 }
 
 fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -187,6 +191,9 @@ impl TestFleet {
             contents: Mutex::default(),
             news: Mutex::new(Some(Vec::new())),
             asked_for_news: AtomicU32::default(),
+            nodes: Mutex::default(),
+            relays: Mutex::default(),
+            invites: Mutex::default(),
         })
     }
 
@@ -403,7 +410,7 @@ impl FleetService for TestFleet {
     }
 
     async fn invites(&self, _principal: &Principal) -> Result<Vec<Invite>, Problem> {
-        Ok(Vec::new())
+        Ok(lock(&self.invites).clone())
     }
 
     async fn create_invite(
@@ -435,7 +442,7 @@ impl FleetService for TestFleet {
     }
 
     async fn nodes(&self, _principal: &Principal, _local: bool) -> Result<Vec<Node>, Problem> {
-        Ok(Vec::new())
+        Ok(lock(&self.nodes).clone())
     }
 
     async fn node(&self, permit: &Permit) -> Result<Node, Problem> {
@@ -499,7 +506,7 @@ impl FleetService for TestFleet {
     }
 
     async fn relays(&self, _principal: &Principal) -> Result<Vec<Relay>, Problem> {
-        Ok(Vec::new())
+        Ok(lock(&self.relays).clone())
     }
 
     async fn relay(&self, permit: &Permit) -> Result<Relay, Problem> {

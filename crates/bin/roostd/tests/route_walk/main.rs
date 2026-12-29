@@ -124,6 +124,7 @@ async fn everybody_gets_what_the_operation_declares() {
     let guest = world.vm("guest").await;
     world.guest_is(&guest).await;
     let web = world.vm("web").await;
+    world.fill_lists();
     // Whoever passes changes this one.
     let mut spare = world.vm("spare").await;
     let mut spares = 1..;
@@ -132,7 +133,16 @@ async fn everybody_gets_what_the_operation_declares() {
         for caller in Caller::ALL {
             let passes = passes(caller, spec);
             let request = world.call(spec, if passes { &spare } else { &web });
-            let answer = world.ask(caller, spec, request).await;
+            if passes && spec.path_params.contains(&"vm") {
+                // What the last one began could still keep it from everybody else.
+                world.idle(&spare).await;
+            }
+            // Whoever signs a create chooses the id of the VM, and nobody else does.
+            let answer = if spec.id == "vm.create" && caller.signer().is_some() {
+                world.create_as(caller, "new", &serde_json::json!({})).await
+            } else {
+                world.ask(caller, spec, request).await
+            };
             if passes && spec.id == "vm.delete" {
                 let next = spares.next().unwrap();
                 spare = world.vm(&format!("spare-{next}")).await;
@@ -141,7 +151,8 @@ async fn everybody_gets_what_the_operation_declares() {
                 // No proof of a node is one for this.
                 answer.status == StatusCode::UNAUTHORIZED
             } else if passes || is_unwritten(&answer) {
-                !REFUSED.contains(&answer.status)
+                // Nobody decides about a request that cannot be read.
+                !REFUSED.contains(&answer.status) && answer.status != StatusCode::BAD_REQUEST
             } else {
                 answer.status == StatusCode::FORBIDDEN
                     && code(&answer.body) == Some(ProblemCode::Forbidden)

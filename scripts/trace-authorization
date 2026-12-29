@@ -57,6 +57,15 @@ for test in "$work"/tests/*; do
   if [[ $lines ]]; then printf '# %s\n%s\n\n' "${test##*/}" "$lines"; fi
 done > "$work/now"
 
+# What nobody asks here can change without a difference below. So far there is no such operation.
+asked=$(cut -d' ' -f1 "$work/now" | sort -u)
+silent=$(jq -r 'select(.caller | IN("principal", "node", "localAdmin")).id' \
+  crates/portable/api/tests/baseline/operations.jsonl | sort | comm -23 - <(echo "$asked"))
+if [[ $silent ]]; then
+  printf 'The route walk never gets to a decision about:\n%s\n' "$silent" >&2
+  failed=1
+fi
+
 different=0
 : > "$work/new"
 awk -v new="$work/new" 'NR == FNR { if (/^# /) known[$0]; next }

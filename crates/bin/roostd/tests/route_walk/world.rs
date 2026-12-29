@@ -20,23 +20,25 @@ use roost_api::{
     VmCreated, ops,
 };
 use roost_auth::{
-    AclSpec, BodyDigest, BuiltinRole, ChannelPrincipal, Creator, OwnerChain, PolicyKind,
+    AclSpec, BodyDigest, BuiltinRole, ChannelPrincipal, Creator, GroupSpec, OwnerChain, PolicyKind,
     PolicySpec, Privilege, ProjectSpec, RequestProof, RequestTarget, RoleSpec, Signed, Signer,
     SignerId, SoftwareKey, Subject, TokenRole, TokenSpec, UserSpec, WorkloadId, headers_digest,
 };
-use roost_fleet_core::{Admitted, InviteGrant, InviteKind, KeyGrant, VmRecord};
+use roost_fleet_core::{
+    Admitted, CallerEvidence, InviteGrant, InviteKind, KeyGrant, Reservation, VmRecord,
+};
 use roost_host::FakeEffects;
 use roost_hostfx::Paths;
 use roost_privd_proto::HostMode;
 use roost_service::{
     Backend, Deps, FleetService as _, Late, NodeConfig, NodeIdentity, StorageService, SystemClock,
-    testing::{TestFleet, TestPlacement, key},
+    testing::{TestFleet, TestPlacement, key, metadata},
 };
 use roost_store::Store;
 use roost_transport::{Incoming, MemoryTransport, PeerIdentity, ServerLimits, send, serve_stream};
 use roost_types::{
-    BackupId, Blake3, DeviceId, Epoch, InviteId, Name, NodeId, ReservationId, Sha256, TokenId,
-    UnixMillis, VmId, VmRef,
+    BackupId, Blake3, DeviceId, Epoch, InviteId, Millis, Name, NodeId, ReservationId, Sha256,
+    TokenId, UnixMillis, VmId, VmRef,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -433,6 +435,7 @@ impl World {
         let project = project.map(|project| self.fleet.unique(PolicyKind::Project, project));
         let former = VmId::new(UnixMillis(5), [5; 10]);
         is_called(former, "former");
+        is_called(id, "backup");
         let backup = json!({
             "id": id,
             "node": self.me(),
@@ -673,6 +676,63 @@ impl World {
         list.items
     }
 
+    /// Something in every list that is empty otherwise, because only then does anybody decide about it.
+    pub fn fill_lists(&self) {
+        let fleet = &self.fleet;
+        fleet.put("crew", &PolicySpec::Group(GroupSpec::default()));
+        let facts = json!({ "vcpus": 1, "memory": 1, "disk": 1 });
+        for (id, called) in [(self.me(), "home"), (self.attic, "attic")] {
+            let node = json!({
+                "kind": "Node",
+                "metadata": metadata(id.to_string(), name(called), UnixMillis(0)),
+                "spec": {},
+                "status": {
+                    "id": id,
+                    "home": id == self.me(),
+                    "online": true,
+                    "arch": "x86_64",
+                    "kernel": "",
+                    "version": "",
+                    "capacity": facts,
+                    "free": facts,
+                    "isolation": "user",
+                    "guestReach": [],
+                    "outdated": false,
+                },
+            });
+            let node = serde_json::from_value(node).unwrap();
+            fleet.nodes.lock().unwrap().push(node);
+        }
+        let relay = json!({
+            "kind": "Relay",
+            "metadata": metadata("some".to_owned(), name("some"), UnixMillis(0)),
+            "spec": { "url": "https://relay.example.net" },
+            "status": {},
+        });
+        let relay = serde_json::from_value(relay).unwrap();
+        fleet.relays.lock().unwrap().push(relay);
+        let invite = json!({
+            "id": InviteId::from_digest(&Blake3::of(b"some")),
+            "kind": { "device": { "user": "alice" } },
+            "notAfter": u64::MAX,
+            "state": "open",
+        });
+        let invite = serde_json::from_value(invite).unwrap();
+        fleet.invites.lock().unwrap().push(invite);
+    }
+
+    /// What a node on whose channel somebody asks for a VM shows the others.
+    fn evidence(&self) -> CallerEvidence {
+        let create = request("POST", "/v1/vms", &Value::Null);
+        let signer = Caller::Node.signer().unwrap();
+        let proof = self.proof(signer, ops::VM_CREATE.spec, &create);
+        CallerEvidence {
+            proof: Signed::sign(&proof, &key(ATTIC)).unwrap(),
+            headers: Vec::new(),
+            lease: None,
+        }
+    }
+
     /// A request that is well formed for the operation, about the VM and the project `lab`.
     pub fn call(&self, spec: &OpSpec, vm: &Vm) -> Request<Bytes> {
         let digest = "0".repeat(64);
@@ -726,6 +786,7 @@ impl World {
         let digest = "0".repeat(64);
         let spec_of = |spec: Value| json!({ "spec": spec });
         let access = json!({ "door": "age1pq1", "key": "" });
+        let nobody = VmId::new(UnixMillis(5), [6; 10]);
         match spec.id {
             "vm.create" => json!({ "name": "new", "project": "lab", "spec": {} }),
             "vm.put" => spec_of(json!({})),
@@ -789,6 +850,49 @@ impl World {
                 };
                 json!({ "invite": Signed::sign(&invite, &key(ALICE)).unwrap() })
             }
+            "fleet.claim" => json!({
+                "user": "alice",
+                "authority": {
+                    "name": "chip", "publicKey": key(53).public(), "assurance": "hardware",
+                },
+                "device": {
+                    "name": "laptop", "publicKey": key(54).public(), "assurance": "software",
+                },
+            }),
+            "fleet.join" => json!({ "invite": "some" }),
+            "noderpc.quote" => json!({
+                "vm": nobody, "create": Blake3::of(b"create"), "evidence": self.evidence(),
+            }),
+            "noderpc.reserve" | "noderpc.created" => json!({
+                "vm": nobody, "create": "", "evidence": self.evidence(),
+            }),
+            "noderpc.commit" => {
+                let reservation = Reservation {
+                    fleet: self.fleet.roster().fleet_id(),
+                    id: ReservationId::new(UnixMillis(5), [6; 10]),
+                    vm: nobody,
+                    node: self.me(),
+                    epoch: Epoch(1),
+                    body: Blake3::of(b"create"),
+                    ttl: Millis(1),
+                };
+                // Nobody commits what another node set aside.
+                let by = &*self.deps.node.signer;
+                json!({ "reservation": Signed::sign(&reservation, by).unwrap() })
+            }
+            "noderpc.release" => json!({
+                "reservation": ReservationId::new(UnixMillis(5), [6; 10]), "vm": nobody,
+            }),
+            "noderpc.outcome" => json!({ "vm": nobody }),
+            "noderpc.roster" => {
+                let (epoch, seq, head) = self.fleet.roster().head();
+                json!({ "head": { "epoch": epoch, "seq": seq, "head": head } })
+            }
+            "noderpc.locate" => json!({ "vm": nobody, "project": "lab" }),
+            "noderpc.settle" => json!({
+                "record": self.record(nobody, name("child"), &key(ATTIC)),
+            }),
+            "noderpc.unlease" => json!({ "child": nobody }),
             "noderpc.lease" => json!({ "request": "", "demand": {
                 "vcpus": 1, "memory": 128, "disk": 0, "ttlSeconds": 60, "images": {},
                 "networks": [], "storage": [], "hostForwards": 0, "exposes": false,
