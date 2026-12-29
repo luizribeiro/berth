@@ -11,6 +11,7 @@ collection! {
     Device(DeviceSpec, PutKey),
     id: "device", path: "/v1/access/devices", manifest: devices as "devices",
     target: Key, guests: Never,
+    enrolled: true,
     read: (KeyRead, Local),
     write: (KeyManage, Home, uses: [Outside(Handout)]),
     DEVICE_LIST: "List devices",

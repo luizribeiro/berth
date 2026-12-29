@@ -23,6 +23,9 @@ pub trait Collection: Sized + 'static {
     const IN_PROJECT: bool = in_project(Self::entries);
     /// Whether they have data that nobody can make again, as their entries say.
     const HAS_DATA: bool = has_data(Self::entries);
+    /// Whether they joined or logged in, rather than being declared: such an object is there before
+    /// its entry, and it outlives it.
+    const ENROLLED: bool = false;
 
     type Spec: Serialize + JsonSchema;
     type Path: PathParams;
@@ -60,6 +63,7 @@ pub struct CollectionSpec {
     pub property: &'static str,
     pub in_project: bool,
     pub has_data: bool,
+    pub enrolled: bool,
     pub list: &'static OpSpec,
     pub get: &'static OpSpec,
     pub put: &'static OpSpec,
@@ -103,6 +107,7 @@ impl CollectionSpec {
             property: C::PROPERTY,
             in_project: C::IN_PROJECT,
             has_data: C::HAS_DATA,
+            enrolled: C::ENROLLED,
             list: C::LIST.spec,
             get: C::GET.spec,
             put: C::PUT.spec,
@@ -172,9 +177,9 @@ mod tests {
             let path = found.get.path;
             assert_eq!((found.put.path, found.delete.path), (path, path));
             assert_eq!(path.rsplit_once('/').unwrap().0, found.list.path);
-            // A node leaves the fleet for good, so no manifest does that by leaving it out.
+            // What no manifest deletes by leaving it out has to be there without one as well.
             let is_declared = found.delete.manifest == found.put.manifest;
-            assert_eq!(is_declared, found.kind != Kind::Node, "{path}");
+            assert!(is_declared || found.enrolled, "{path}");
         }
         assert_eq!(ops::VM_DELETE.spec.manifest, ops::VM_PUT.spec.manifest);
     }

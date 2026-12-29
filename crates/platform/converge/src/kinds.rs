@@ -80,9 +80,6 @@ pub trait Declarable: Collection<Spec: Debug, Body: Clone> {
     fn document(body: &Self::Body) -> Value;
 
     const REACH: Reach = reach_of(Self::PUT.spec);
-    /// Joined or logged in, rather than declared: such an object is always there already, and it
-    /// outlives its entry.
-    const ENROLLED: bool = false;
 
     fn wanted(manifest: &Manifest) -> Vec<Wanted<Self::Body>> {
         let entries = Self::entries(manifest).iter();
@@ -180,10 +177,10 @@ declarable! {
     Role: named;
     AclEntry: named;
     Token: named, deleted: |token: &TokenStatus| token.revoked;
-    Device { const ENROLLED: bool = true; }: named, deleted: |device: &DeviceStatus| device.revoked;
+    Device: named, deleted: |device: &DeviceStatus| device.revoked;
     Relay: named;
     BackupKey: named;
-    Node { const ENROLLED: bool = true; }: |name| NodePath { node: NodeRef::Name(name) };
+    Node: |name| NodePath { node: NodeRef::Name(name) };
     Grant: named;
     StoragePool: |pool| PoolPath { pool };
     Image: |image| ImagePath { image };

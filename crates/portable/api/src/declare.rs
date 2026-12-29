@@ -13,12 +13,14 @@ use crate::{AuthKind, InManifest, Method, OpSpec, Rule};
 /// A module that has others below it names them in `with`, and hands their operations on. One that
 /// declares none of its own uses [`families!`]. `collection` binds four of the rows to the resource
 /// that they list, show, write and delete, with the types of its spec, path, query and body and the
-/// field of the manifest that has its entries. [`collection!`] writes such rows itself.
+/// field of the manifest that has its entries. `enrolled` says that the objects joined or logged in,
+/// rather than being declared. [`collection!`] writes such rows itself.
 macro_rules! ops {
     (
         $(with: [$($child:ident),* $(,)?],)?
         $(collection: $resource:ident($spec:ty, $path:ty, $query:ty, $body:ident) in $entries:ident
-            [$list:ident, $get:ident, $put:ident, $delete:ident],)?
+            [$list:ident, $get:ident, $put:ident, $delete:ident],
+            $(enrolled: $enrolled:literal,)?)?
         target: $target:ident, runs_on: $scope:ident, guests: $guest:ident
             $(, caller: $caller:ident)?;
         $(
@@ -73,6 +75,7 @@ macro_rules! ops {
             $(impl $crate::Collection for $resource {
                 const KIND: $crate::Kind = $crate::Kind::$resource;
                 const PROPERTY: &'static str = $crate::declare::property($put.spec);
+                $(const ENROLLED: bool = $enrolled;)?
 
                 type Spec = $spec;
                 type Path = $path;
@@ -117,6 +120,7 @@ macro_rules! collection {
         $resource:ident($spec:ty, $body:ident),
         id: $id:literal, path: $path:literal, manifest: $entries:ident as $property:literal,
         target: $target:ident, guests: $guest:ident,
+        $(enrolled: $enrolled:literal,)?
         read: ($read:ident, $reads_on:ident),
         write: ($write:ident, $writes_on:ident $(, uses: $uses:tt)?),
         $list:ident: $listed:literal,
@@ -127,6 +131,7 @@ macro_rules! collection {
         $crate::declare::ops! {
             collection: $resource($spec, $crate::NamePath, $crate::NoQuery, $body) in $entries
                 [$list, $get, $put, $delete],
+            $(enrolled: $enrolled,)?
             target: $target, runs_on: $writes_on, guests: $guest;
 
             #[doc = $listed]

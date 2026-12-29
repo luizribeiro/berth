@@ -30,6 +30,7 @@ pub type NodeSettingsObject = Resource<NodeSettings, NoStatus>;
 ops! {
     collection: Node(NodeSpec, NodePath, ProjectQuery, PutRequest) in nodes
         [NODE_LIST, NODE_GET, NODE_PUT, NODE_DELETE],
+    enrolled: true,
     target: Node, runs_on: Home, guests: Never;
 
     /// List nodes

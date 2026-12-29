@@ -248,11 +248,11 @@ impl ManifestFile {
 
 /// Whether the manifest lets its writer take over an object that nobody manages.
 fn may_adopt(manifest: &Manifest, kind: Kind, name: &Name) -> bool {
-    // They exist before anybody can declare them.
-    let is_first = matches!(
-        kind,
-        Kind::Device | Kind::Node | Kind::NodeSettings | Kind::FleetSettings
-    );
+    let is_first = match collection(kind) {
+        Some(found) => found.enrolled,
+        // They exist before anybody can declare them.
+        None => matches!(kind, Kind::NodeSettings | Kind::FleetSettings),
+    };
     is_first || manifest.adopts(kind, name)
 }
 
