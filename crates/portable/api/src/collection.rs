@@ -10,8 +10,8 @@ use serde_json::Value;
 
 use crate::{
     Applied, COLLECTIONS, DeleteQuery, Entry, Kind, List, ListQuery, Manifest, NoBody, NoPath, Op,
-    OpSpec, PathParams, PutKey, PutQuery, PutRequest, Validate, manifest::Data, ops,
-    validate::prefixed,
+    OpSpec, PathParams, PutKey, PutQuery, PutRequest, Validate, declare::fits_enrollment,
+    manifest::Data, ops, validate::prefixed,
 };
 
 /// A resource that the CLI, the daemon and manifests treat like all others.
@@ -102,6 +102,7 @@ impl CollectionSpec {
             "only volumes have a place in the ledger of the converger, which remembers whether the \
              data of an object may go"
         );
+        fits_enrollment(C::DELETE.spec, C::ENROLLED);
         Self {
             kind: C::KIND,
             property: C::PROPERTY,
@@ -179,7 +180,7 @@ mod tests {
             assert_eq!(path.rsplit_once('/').unwrap().0, found.list.path);
             // What no manifest deletes by leaving it out has to be there without one as well.
             let is_declared = found.delete.manifest == found.put.manifest;
-            assert!(is_declared || found.enrolled, "{path}");
+            assert_eq!(is_declared, !found.enrolled, "{path}");
         }
         assert_eq!(ops::VM_DELETE.spec.manifest, ops::VM_PUT.spec.manifest);
     }

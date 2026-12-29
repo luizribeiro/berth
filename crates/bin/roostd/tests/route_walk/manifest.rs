@@ -798,6 +798,11 @@ async fn the_converger_writes_and_removes_objects_of_every_collection() {
     everything["vms"] = json!({});
     everything["grants"]["runner"]["spec"]["bind"] = json!([]);
     let written = nix.apply(&everything).await;
+    declare(&nix.file, &json!({ "version": 1 }));
+    let deletion = nix
+        .ask("DELETE", "/v1/access/devices/laptop", &Value::Null)
+        .await;
+    assert_eq!(deletion.status, StatusCode::FORBIDDEN, "{}", deletion.body);
     let removed = nix.apply(&json!({ "version": 1 })).await;
     for found in COLLECTIONS.iter() {
         let entries = everything[found.property].as_object();
@@ -823,8 +828,12 @@ async fn the_converger_writes_and_removes_objects_of_every_collection() {
                 Outcome::Failed(problem) => {
                     assert_eq!(Some(problem.code), missing, "{entry}: {problem}");
                 }
+                _ if found.enrolled => assert!(
+                    matches!(removed, Some(Outcome::Released)),
+                    "{entry}: {removed:?}"
+                ),
                 _ => assert!(
-                    matches!(removed, Some(Outcome::Deleted | Outcome::Released)),
+                    matches!(removed, Some(Outcome::Deleted)),
                     "{entry}: {removed:?}"
                 ),
             }

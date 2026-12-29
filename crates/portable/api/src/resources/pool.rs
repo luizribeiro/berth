@@ -37,7 +37,7 @@ ops! {
     /// Delete a storage pool
     STORAGE_DELETE: "storage.delete" Delete "/v1/storage-pools/{pool}"
         (PoolPath, DeleteQuery, NoBody) -> NoBody
-        { requires: StorageModify, success: 204, manifest: "storagePools" }
+        { requires: StorageModify, success: 204, removes: StoragePool }
 }
 
 validate! {

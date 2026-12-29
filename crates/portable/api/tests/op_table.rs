@@ -297,6 +297,33 @@ fn a_collection_is_read_written_and_deleted_with_its_own_rights() {
     }
 }
 
+/// Devices logged in and nodes joined, so they are there without an entry.
+#[test]
+fn a_missing_line_deletes_everything_but_devices_and_nodes() {
+    let mut kept = BTreeSet::new();
+    for found in COLLECTIONS.iter() {
+        let declared = InManifest::Under(found.property);
+        assert_eq!(found.put.manifest, declared, "{:?}", found.put);
+        if let InManifest::Never(_) = found.delete.manifest {
+            kept.insert(found.property);
+        } else {
+            assert_eq!(found.delete.manifest, declared, "{:?}", found.delete);
+        }
+        // The daemon looks for the object of either, whatever a manifest does with it.
+        for op in [found.put, found.delete] {
+            assert_eq!(op.manifest_kind(), Some(found.kind), "{op:?}");
+        }
+    }
+    assert_eq!(kept, ["devices", "nodes"].into());
+    let enrolled = COLLECTIONS.iter().filter(|found| found.enrolled);
+    assert_eq!(kept, enrolled.map(|found| found.property).collect());
+
+    // A manifest that wants a key or a node gone for good has to name it.
+    let named = [ops::KEY_REVOKE.spec, ops::ROSTER_APPEND.spec].map(|op| op.manifest);
+    let expected = ["revokedKeys", "signedChanges"].map(InManifest::Under);
+    assert_eq!(named, expected);
+}
+
 /// What each operation takes that belongs to no collection.
 const NEEDED: &[(Privilege, &str)] = {
     use Privilege::*;

@@ -38,7 +38,7 @@ ops! {
     /// Delete a volume
     VOLUME_DELETE: "volume.delete" Delete "/v1/volumes/{volume}"
         (VolumePath, DeleteQuery, NoBody) -> NoBody
-        { requires: VolumeDelete, success: 204, manifest: "volumes" }
+        { requires: VolumeDelete, success: 204, removes: Volume }
 }
 
 const MAX_VOLUME: GiB = GiB(64 << 10);

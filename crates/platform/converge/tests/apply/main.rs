@@ -7,7 +7,7 @@ mod node;
 use std::{path::Path, time::Duration};
 
 use node::{Node, failed, id, name};
-use roost_api::{COLLECTIONS, Kind, Manifest, Problem, ProblemCode};
+use roost_api::{COLLECTIONS, InManifest, Kind, Manifest, Problem, ProblemCode};
 use roost_auth::{Signed, Signer, SoftwareKey};
 use roost_client::Client;
 use roost_converge::{ApplyError, ApplyOptions, Outcome, Report, run};
@@ -150,12 +150,16 @@ async fn every_collection_is_applied_and_pruned() {
             Kind::Device | Kind::Node => "PUT",
             _ => "DELETE",
         };
+        let is_deleted = matches!(found.delete.manifest, InManifest::Under(_));
+        assert_eq!(is_deleted, end == "DELETE", "{kind}: its DELETE says else");
         for name in entries.keys() {
             let path = format!("{}/{name}", found.list.path);
             let is_applied = applied.contains(&format!("PUT {path}"));
             assert!(is_applied, "{kind}: `run` has no `apply` for it");
             let is_pruned = pruned.contains(&format!("{end} {path}"));
             assert!(is_pruned, "{kind}: `run` has no `prune` for it");
+            let is_gone = pruned.contains(&format!("DELETE {path}"));
+            assert_eq!(is_gone, is_deleted, "{kind}");
         }
     }
 }

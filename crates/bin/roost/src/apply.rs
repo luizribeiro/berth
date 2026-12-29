@@ -53,17 +53,16 @@ struct Source {
 
 #[cfg(test)]
 pub fn bindings() -> Vec<crate::bindings::Binding> {
-    use roost_api::{OPS, ops};
+    use roost_api::{InManifest, Method, OPS, OpSpec, collection, ops};
 
     use crate::bindings::bind;
-    // A node and a device outlive their entries, and a dry run does not ask to delete a VM.
-    let unused = [
-        ops::NODE_DELETE.spec,
-        ops::DEVICE_DELETE.spec,
-        ops::VM_DELETE.spec,
-    ];
-    let writes = OPS.iter().filter(|op| op.manifest_kind().is_some());
-    let writes = writes.filter(|op| unused.iter().all(|unused| unused.id != op.id));
+    // Those that a dry run asks for too. Outside the collections no DELETE has one.
+    let has_dry_run = |op: &OpSpec| {
+        let is_put = op.method == Method::Put;
+        (op.manifest_kind()).is_some_and(|kind| is_put || collection(kind).is_some())
+    };
+    let writes = OPS.iter().filter(|op| has_dry_run(op));
+    let writes = writes.filter(|op| matches!(op.manifest, InManifest::Under(_)));
     let mut writes: Vec<_> = writes.map(|op| op.id).collect();
     // Which module declares an operation makes no difference to the command.
     writes.sort_unstable();

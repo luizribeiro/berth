@@ -45,7 +45,7 @@ ops! {
             requires: GrantModify,
             uses: [Outside(Handout)],
             success: 204,
-            manifest: "grants",
+            removes: Grant,
         }
 }
 

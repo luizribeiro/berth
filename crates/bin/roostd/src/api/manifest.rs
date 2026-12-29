@@ -11,10 +11,10 @@ use std::{
 };
 
 use roost_api::{
-    CreateVm, Declaration, DeleteQuery, DeleteVmQuery, ImagePath, ImageSpec, ImportQuery, KeyPath,
-    Kind, MANAGER_HEADER, Manifest, ManifestImageSource, Method, NodePath, OnRemove, OpSpec,
-    PlanRequest, PowerQuery, Problem, ProblemCode, PutQuery, PutRequest, RestartPolicy, Validate,
-    VmPath, VolumePath, collection, ops,
+    CreateVm, Declaration, DeleteQuery, DeleteVmQuery, ImagePath, ImageSpec, ImportQuery,
+    InManifest, KeyPath, Kind, MANAGER_HEADER, Manifest, ManifestImageSource, Method, NodePath,
+    OnRemove, OpSpec, PlanRequest, PowerQuery, Problem, ProblemCode, PutQuery, PutRequest,
+    RestartPolicy, Validate, VmPath, VolumePath, collection, ops,
 };
 use roost_auth::{CONVERGER, NodeRef, PolicyKind, Principal};
 use roost_privd_proto::HostMode;
@@ -446,7 +446,9 @@ impl Call {
         }
         match (self.spec.method, self.spec.manifest_kind()) {
             (Method::Put, Some(kind)) => self.is_declared_write(manifest, kind, service).await,
-            (Method::Delete, Some(kind)) => self.is_declared_removal(manifest, kind, service).await,
+            (Method::Delete, Some(kind)) if matches!(self.spec.manifest, InManifest::Under(_)) => {
+                self.is_declared_removal(manifest, kind, service).await
+            }
             _ => Ok(false),
         }
     }

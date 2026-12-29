@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use roost_api::ProblemCode;
+use roost_api::{COLLECTIONS, Method, ProblemCode};
 use roost_types::FleetId;
 use serde_json::{Value, json};
 
@@ -57,15 +57,18 @@ impl Store {
                     return problem(ProblemCode::NoCapacity);
                 }
                 let body = seen.json();
+                let manager = seen.headers["roost-manager"].to_str().unwrap();
+                let is_kept = seen.query("release") != Some("true");
+                let status = objects.get(&seen.path).map(|object| &object["status"]);
                 let object = json!({
                     "kind": kind,
                     "metadata": {
                         "id": name, "name": name, "project": null, "labels": body["labels"],
                         "generation": 1, "resourceVersion": "v1", "createdAt": 0, "owner": null,
-                        "managedBy": seen.headers["roost-manager"].to_str().unwrap(),
+                        "managedBy": is_kept.then_some(manager),
                     },
                     "spec": body["spec"],
-                    "status": {},
+                    "status": status.unwrap_or(&json!({})),
                 });
                 let changed = objects.get(&seen.path) != Some(&object);
                 if !dry_run {
@@ -250,6 +253,55 @@ async fn only_prune_deletes_and_only_what_has_the_same_manager() {
         assert_eq!(outcomes.len(), 2);
     }
     assert_eq!(store.paths(), [LAB, "/v1/access/projects/theirs"]);
+}
+
+/// shows apply apply.diff on any
+#[tokio::test(flavor = "multi_thread")]
+async fn prune_releases_what_was_enrolled_and_deletes_the_rest() {
+    let (store, node) = Store::start();
+    let mut expected = BTreeMap::new();
+    // Data stays unless its last entry said otherwise, and here it had none.
+    for found in COLLECTIONS.iter().filter(|found| !found.has_data) {
+        let (kind, _) = found.get.id.rsplit_once('.').unwrap();
+        let mut object = crate::replies::object(kind).unwrap();
+        object["metadata"]["managedBy"] = "cli".into();
+        let name = object["metadata"]["name"].as_str().unwrap().to_owned();
+        let outcome = match found.enrolled {
+            true => json!("released"),
+            false => json!("deleted"),
+        };
+        expected.insert(format!("{}.{name}", found.property), outcome);
+        let path = format!("{}/{name}", found.list.path);
+        store.0.lock().unwrap().insert(path, object);
+    }
+    let all = store.paths();
+    let file = node.write("none.json", "{}");
+
+    let preview = node
+        .json(&["apply", "diff", "--file", &file, "--prune"])
+        .await;
+    assert_eq!(store.paths(), all);
+    let done = node.json(&["apply", "--file", &file, "--prune"]).await;
+    for report in [&preview, &done] {
+        let outcomes = outcomes(report).into_iter();
+        let outcomes: BTreeMap<_, _> = outcomes
+            .map(|(entry, outcome)| (entry.to_owned(), outcome.clone()))
+            .collect();
+        assert_eq!(outcomes, expected);
+    }
+    let enrolled = ["/v1/access/devices/laptop", "/v1/nodes/attic"];
+    assert_eq!(store.paths(), enrolled);
+    let objects = store.0.lock().unwrap();
+    let mut managers = objects
+        .values()
+        .map(|object| &object["metadata"]["managedBy"]);
+    assert!(managers.all(Value::is_null));
+    for seen in node.seen() {
+        if enrolled.contains(&seen.path.as_str()) {
+            assert_eq!(seen.op.method, Method::Put, "{:?}", seen.op);
+            assert_eq!(seen.query("release"), Some("true"), "{:?}", seen.op);
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

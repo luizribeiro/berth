@@ -1,6 +1,6 @@
 //! How the modules of [`crate::resources`] declare their operations.
 
-use crate::{AuthKind, InManifest, Method, OpSpec, Rule};
+use crate::{AuthKind, Collection, InManifest, Method, OpSpec, Rule};
 
 /// Declares the operations of one family as typed constants in a module `ops`, which
 /// [`crate::ops`] exports.
@@ -14,7 +14,8 @@ use crate::{AuthKind, InManifest, Method, OpSpec, Rule};
 /// declares none of its own uses [`families!`]. `collection` binds four of the rows to the resource
 /// that they list, show, write and delete, with the types of its spec, path, query and body and the
 /// field of the manifest that has its entries. `enrolled` says that the objects joined or logged in,
-/// rather than being declared. [`collection!`] writes such rows itself.
+/// rather than being declared. The row that deletes them can say `removes` with the resource, and what
+/// a manifest does with it follows from that. [`collection!`] writes such rows itself.
 macro_rules! ops {
     (
         $(with: [$($child:ident),* $(,)?],)?
@@ -152,7 +153,7 @@ macro_rules! collection {
             #[doc = $deleted]
             $delete: $id ".delete" Delete $path "/{name}"
                 ($crate::NamePath, $crate::DeleteQuery, $crate::NoBody) -> $crate::NoBody
-                { requires: $write, $(uses: $uses,)? success: 204, manifest: $property }
+                { requires: $write, $(uses: $uses,)? success: 204, removes: $resource }
         }
     };
 }
@@ -209,6 +210,9 @@ macro_rules! set {
     };
     ($spec:ident, not_in_manifest $why:tt) => {
         $spec.manifest = $crate::InManifest::Never($why);
+    };
+    ($spec:ident, removes $resource:ident) => {
+        $spec.manifest = $crate::declare::removal::<$resource>();
     };
     ($spec:ident, uses [$($rule:ident $about:tt),* $(,)?]) => {
         $spec.rules = const { &[$($crate::declare::rule!($rule $about)),*] };
@@ -290,6 +294,32 @@ pub(crate) const fn property(put: &OpSpec) -> &'static str {
     }
 }
 
+/// How the DELETE of a collection relates to a manifest that no longer names an object.
+pub(crate) const fn removal<C: Collection>() -> InManifest {
+    if C::ENROLLED {
+        InManifest::Never(
+            "Pruning releases management of an enrolled object. Removing it would revoke its enrollment.",
+        )
+    } else {
+        InManifest::Under(C::PROPERTY)
+    }
+}
+
+/// Fails the build when a row of its own contradicts what [`removal`] says.
+pub(crate) const fn fits_enrollment(delete: &OpSpec, is_enrolled: bool) {
+    let is_in_manifest = matches!(delete.manifest, InManifest::Under(_));
+    assert!(
+        !is_enrolled || !is_in_manifest,
+        "the collection is `enrolled`, so a manifest releases its objects and never deletes one: say \
+         `removes` with the resource in the DELETE instead of `manifest`"
+    );
+    assert!(
+        is_enrolled || is_in_manifest,
+        "a manifest deletes the objects of a collection that is not `enrolled`: say `removes` with \
+         the resource in the DELETE, or `enrolled: true` if they joined or logged in"
+    );
+}
+
 /// The operations of modules that belong together.
 macro_rules! families {
     ($($family:ident),* $(,)?) => {
@@ -312,7 +342,9 @@ pub(crate) use {caller, collection, families, ops, privilege, rule, set};
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Applied, IfMatch, NoBody, NoPath, NoQuery, Rule, SpecUse, Vm};
+    use crate::{
+        Applied, Device, IfMatch, NoBody, NoPath, NoQuery, Node, Rule, SpecUse, User, Vm, Volume,
+    };
 
     const LOOK: OpSpec = OpSpec {
         privilege: Some(roost_auth::Privilege::VmRead),
@@ -448,6 +480,40 @@ mod tests {
             manifest: InManifest::Never("a secret"),
             ..CHANGE
         });
+    }
+
+    fn delete(manifest: InManifest) -> OpSpec {
+        OpSpec {
+            manifest,
+            ..OpSpec::of::<NoPath, NoQuery, NoBody, NoBody>(Method::Delete)
+        }
+    }
+
+    #[test]
+    fn a_manifest_deletes_what_it_declared_and_releases_what_was_enrolled() {
+        for (removal, property) in [
+            (removal::<User>(), "users"),
+            (removal::<Volume>(), "volumes"),
+        ] {
+            assert_eq!(removal, InManifest::Under(property));
+            fits_enrollment(&delete(removal), false);
+        }
+        for removal in [removal::<Device>(), removal::<Node>()] {
+            assert!(matches!(removal, InManifest::Never(_)), "{removal:?}");
+            fits_enrollment(&delete(removal), true);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "releases its objects and never deletes one")]
+    fn an_enrolled_object_that_a_manifest_deletes_does_not_compile() {
+        fits_enrollment(&delete(InManifest::Under("nodes")), true);
+    }
+
+    #[test]
+    #[should_panic(expected = "or `enrolled: true` if they joined")]
+    fn a_declared_object_that_no_manifest_deletes_does_not_compile() {
+        fits_enrollment(&delete(InManifest::Never("a secret")), false);
     }
 
     #[test]

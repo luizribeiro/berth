@@ -56,12 +56,7 @@ ops! {
     /// Remove a node from the fleet
     NODE_DELETE: "node.delete" Delete "/v1/nodes/{node}"
         (NodePath, DeleteQuery, NoBody) -> NoBody
-        {
-            requires: FleetModify,
-            success: 204,
-            not_in_manifest: "A node leaves the fleet for good, so a line missing from a file must not \
-                do it.",
-        }
+        { requires: FleetModify, success: 204, removes: Node }
 
     /// Show the settings of a node
     NODE_SETTINGS_GET: "node.settings.get" Get "/v1/nodes/{node}/settings"

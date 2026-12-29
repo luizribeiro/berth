@@ -50,7 +50,7 @@ ops! {
     /// Delete an image
     IMAGE_DELETE: "image.delete" Delete "/v1/images/{image}"
         (ImagePath, DeleteQuery, NoBody) -> NoBody
-        { requires: ImageDelete, success: 204, manifest: "images" }
+        { requires: ImageDelete, success: 204, removes: Image }
 
     /// Upload an image
     IMAGE_IMPORT: "image.import" Post "/v1/images/{image}/content"
