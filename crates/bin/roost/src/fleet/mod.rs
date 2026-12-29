@@ -103,22 +103,18 @@ pub fn bindings() -> Vec<crate::bindings::Binding> {
     use crate::bindings::{bind, under};
     let relays = RELAYS.bindings();
     let mut bindings = vec![
-        bind("init", &ops::FLEET_CLAIM)
-            .needs(&ops::FLEET_GET)
-            .needs(&ops::ROSTER_GET),
-        bind("status", &ops::FLEET_GET).needs(&ops::ROSTER_GET),
-        bind("address", &ops::FLEET_GET).needs(&ops::ROSTER_GET),
+        bind("init", &ops::FLEET_CLAIM),
+        bind("status", &ops::FLEET_GET),
+        bind("address", &ops::FLEET_GET),
         bind("join", &ops::FLEET_JOIN),
         bind("revoke", &ops::ROSTER_APPEND)
             .and(&ops::KEY_REVOKE)
-            .needs(&ops::ROSTER_GET)
-            .needs(&ops::FLEET_GET)
             .note(
                 "with the authority key it signs the removal and tells every node, and without it \
                  the home node decides about a key",
             ),
         settings::fleet_binding(),
-        bind("home.set", &ops::ROSTER_APPEND).needs(&ops::ROSTER_GET),
+        bind("home.set", &ops::ROSTER_APPEND),
     ];
     bindings.extend(under("invite", invite::bindings()));
     bindings.extend(under("relay", relays));

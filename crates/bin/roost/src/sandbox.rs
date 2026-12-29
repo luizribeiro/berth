@@ -46,8 +46,6 @@ pub fn binding() -> crate::bindings::Binding {
     use roost_api::ops;
 
     crate::bindings::bind("run", &ops::VM_CREATE)
-        .needs(&ops::PLACEMENT_PLAN)
-        .needs(&ops::VM_GET)
 }
 
 fn short_lived(spec: &mut VmSpec, delete_after: Option<Duration>) {

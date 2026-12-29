@@ -65,8 +65,8 @@ pub fn bindings() -> [crate::bindings::Binding; 5] {
         bind("audit", &ops::AUDIT_LIST),
         bind("events", &ops::EVENT_WATCH),
         bind("op.list", &ops::OPERATION_LIST),
-        bind("op.show", &ops::OPERATION_GET).needs(&ops::OPERATION_LIST),
-        bind("op.wait", &ops::OPERATION_GET).needs(&ops::OPERATION_LIST),
+        bind("op.show", &ops::OPERATION_GET),
+        bind("op.wait", &ops::OPERATION_GET),
     ]
 }
 

@@ -64,9 +64,9 @@ pub async fn listening() -> (Arc<Home>, Node, u16) {
     (home, node, port)
 }
 
-/// A device without a socket of any node, for the fleet of this one.
-pub fn away(node: &Node) -> Node {
-    Node::start(|_| panic!("a context goes before the socket of this machine")).away_from(node)
+/// A device without a socket of any node.
+pub fn away() -> Node {
+    Node::start(|_| panic!("a context goes before the socket of this machine"))
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -75,7 +75,7 @@ async fn an_invite_lets_a_device_in_until_it_logs_out() {
     node.ok(INIT).await;
     let invite = ["fleet", "invite", "device", "--user", "ana"];
     let token = node.ok(&invite).await;
-    let tablet = away(&node);
+    let tablet = away();
     let login = ["login", "-", "--device", "tablet"];
     let output = tablet.roost_with(&login, token.as_bytes()).await;
     let (stdout, stderr) = (output.stdout, output.stderr);
@@ -102,7 +102,7 @@ async fn a_key_that_the_fleet_has_needs_no_invite() {
     let done = node.json(INIT).await;
     let key = done["device"]["file"].as_str().unwrap();
     let address = node.ok(&["fleet", "address"]).await;
-    let laptop = away(&node);
+    let laptop = away();
     let direct = format!("127.0.0.1:{port}");
     let login = |user| {
         let args = ["login", "--at", address.trim(), "--user", user];
@@ -124,7 +124,7 @@ async fn a_key_that_the_fleet_has_needs_no_invite() {
 pub async fn laptop(node: &Node) -> Node {
     let invite = ["fleet", "invite", "device", "--user", "ana"];
     let token = node.ok(&invite).await;
-    let laptop = Node::start(everything).away_from(node);
+    let laptop = Node::start(everything);
     let login = ["login", "-", "--device", "tablet"];
     let output = laptop.roost_with(&login, token.as_bytes()).await;
     assert!(output.status.success());
@@ -144,7 +144,7 @@ async fn a_device_does_not_remove_itself_with_the_one_that_let_it_in() {
     let mut token: InviteToken = token.trim().parse().unwrap();
     let grant = token.grant.peek_unverified().unwrap();
     token.grant = Signed::sign(&grant, &key(51)).unwrap();
-    let tablet = Node::start(everything).away_from(&node);
+    let tablet = Node::start(everything);
     let login = ["login", "-", "--device", "tablet"];
     let output = tablet.roost_with(&login, token.to_text().as_bytes()).await;
     assert!(output.status.success(), "{output:?}");

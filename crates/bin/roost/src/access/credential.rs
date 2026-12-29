@@ -119,10 +119,7 @@ pub enum DeviceCommand {
 pub fn bindings() -> Vec<crate::bindings::Binding> {
     use crate::bindings::{Binding, under};
     let with_create = |[list, show, set, delete]: [Binding; 4]| {
-        let create = set
-            .clone()
-            .named("create")
-            .needs(&roost_api::ops::ROSTER_GET);
+        let create = set.clone().named("create");
         [list, show, create, set, delete]
     };
     let tokens = under("token", with_create(TOKENS.bindings()));

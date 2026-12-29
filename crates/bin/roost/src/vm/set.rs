@@ -67,8 +67,6 @@ pub struct Set {
 #[cfg(test)]
 pub fn binding() -> crate::bindings::Binding {
     crate::bindings::bind("set", &ops::VM_PATCH)
-        .needs(&ops::VM_GET)
-        .needs(&ops::IMAGE_LIST)
 }
 
 impl Set {

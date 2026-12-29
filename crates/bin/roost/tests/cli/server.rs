@@ -77,13 +77,9 @@ where
 
 type Script = Arc<dyn Fn(&Seen) -> Answer + Send + Sync>;
 
-type Log = Arc<Mutex<Vec<Seen>>>;
-
 pub struct Node {
     dir: TempDir,
-    log: Log,
-    /// What a node elsewhere hears, if the program here has a context for it.
-    elsewhere: Option<Log>,
+    log: Arc<Mutex<Vec<Seen>>>,
 }
 
 impl Node {
@@ -96,19 +92,9 @@ impl Node {
         std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
         let listener = UnixTransport::bind(&socket, 0o600).unwrap();
         let log = Arc::new(Mutex::new(Vec::new()));
-        let node = Self {
-            dir,
-            log,
-            elsewhere: None,
-        };
+        let node = Self { dir, log };
         node.serve(listener, script);
         node
-    }
-
-    /// Has the program here ask this other node too.
-    pub fn away_from(mut self, other: &Self) -> Self {
-        self.elsewhere = Some(other.log.clone());
-        self
     }
 
     /// Answers what arrives here too.
@@ -166,8 +152,7 @@ impl Node {
     }
 
     pub async fn roost_with(&self, args: &[&str], stdin: &[u8]) -> Output {
-        let logs = || std::iter::once(&self.log).chain(&self.elsewhere);
-        let before: Vec<_> = logs().map(|log| log.lock().unwrap().len()).collect();
+        let before = self.seen().len();
         let mut child = self
             .command(args)
             .stdin(Stdio::piped())
@@ -178,12 +163,8 @@ impl Node {
         // A program that ends early does not read it.
         let _ = child.stdin.take().unwrap().write_all(stdin).await;
         let output = child.wait_with_output().await.unwrap();
-        for (log, before) in logs().zip(before) {
-            let seen = log.lock().unwrap()[before..].to_vec();
-            let undeclared = seen.iter().find(|seen| !may_ask(args, seen.op.id));
-            let undeclared = undeclared.map(|seen| seen.op.id);
-            assert_eq!(undeclared, None, "the binding of {args:?} lacks it");
-        }
+        let asked: Vec<_> = self.seen()[before..].iter().map(|seen| seen.op).collect();
+        assert_eq!(misuse(args, &asked, output.status.success()), None);
         output
     }
 
@@ -214,25 +195,14 @@ impl Node {
 pub struct Declared {
     pub path: String,
     #[serde(default)]
-    operations: BTreeSet<String>,
-    #[serde(default)]
-    needs: BTreeSet<String>,
-    #[serde(default)]
-    waits: bool,
-}
-
-impl Declared {
-    pub fn asks(&self) -> BTreeSet<&str> {
-        let all = self.operations.iter().chain(&self.needs);
-        all.map(String::as_str).collect()
-    }
+    pub operations: BTreeSet<String>,
 }
 
 /// The command in these arguments, wherever it begins.
 pub fn declared(args: &[&str]) -> Option<&'static Declared> {
     static COMMANDS: LazyLock<Vec<Declared>> = LazyLock::new(|| {
-        let file: Value = serde_json::from_str(include_str!("../../commands.json")).unwrap();
-        serde_json::from_value(file["commands"].clone()).unwrap()
+        let mut file: Value = serde_json::from_str(include_str!("../../commands.json")).unwrap();
+        serde_json::from_value(file["commands"].take()).unwrap()
     });
     let mut parts = (0..args.len()).flat_map(|start| {
         // The longest first, because `apply` has a command below it.
@@ -242,36 +212,48 @@ pub fn declared(args: &[&str]) -> Option<&'static Declared> {
     parts.find_map(|path| COMMANDS.iter().find(|command| command.path == path))
 }
 
-fn may_ask(args: &[&str], op: &str) -> bool {
+/// How the requests of a command do not fit what it is for.
+fn misuse(args: &[&str], asked: &[&OpSpec], is_done: bool) -> Option<String> {
     let command = declared(args);
-    // The client library asks for these itself to find the node of a VM in a fleet.
-    let finds = ["placement.plan", "roster.get", "vm.locate"].contains(&op);
-    let finds = finds && args.contains(&"--context");
-    let waits = op == "operation.get" && command.is_some_and(|command| command.waits);
-    finds || waits || command.is_some_and(|command| command.asks().contains(op))
+    let is_own = |op: &OpSpec| command.is_some_and(|command| command.operations.contains(op.id));
+    // They send something, but change nothing.
+    let is_harmless = |op: &OpSpec| ["placement.plan", "backup.open"].contains(&op.id);
+    let changes = |op: &OpSpec| op.method != Method::Get && !is_harmless(op);
+    if let Some(op) = asked.iter().find(|op| changes(op) && !is_own(op)) {
+        return Some(format!("{args:?} is not for {}", op.id));
+    }
+    let only_says_it = args.contains(&"--dry-run") || args.contains(&"--print");
+    // It may find the fleet that it made before.
+    let is_init = command.is_some_and(|command| command.path == "fleet.init");
+    // Without any request it is about this device, or a context leads to another node.
+    let may_do_nothing = only_says_it || is_init || asked.is_empty();
+    (is_done && !may_do_nothing && !asked.iter().any(|op| is_own(op)))
+        .then(|| format!("{args:?} asks for nothing that it is for"))
 }
 
 #[test]
-fn a_command_is_matched_to_what_it_declares() {
-    let path = |args| declared(args).map(|command| command.path.as_str());
-    assert_eq!(
-        path(&["-o", "json", "vm", "start", "web"]),
-        Some("vm.start")
-    );
-    assert_eq!(path(&["apply", "diff", "all.json"]), Some("apply.diff"));
-    assert_eq!(path(&["vm", "lst"]), None);
+fn a_command_does_only_what_it_is_for() {
+    use roost_api::ops::{PLACEMENT_PLAN, VM_CREATE, VM_GET, VM_START, VM_UNLOCK};
+    let fits = |line: &str, asked: &[&OpSpec], is_done| {
+        let args: Vec<_> = line.split(' ').collect();
+        misuse(&args, asked, is_done).is_none()
+    };
+    let (get, start) = (VM_GET.spec, VM_START.spec);
+    assert!(fits("-o json vm start web", &[get, start], true));
+    assert!(!fits("vm show web", &[get, VM_UNLOCK.spec], true));
+    assert!(!fits("vm show web", &[VM_UNLOCK.spec], false));
 
-    let start = ["vm", "start", "web"];
-    for op in ["vm.start", "vm.get", "operation.get"] {
-        assert!(may_ask(&start, op), "{op}");
-    }
-    assert!(!may_ask(&start, "vm.stop"));
-    assert!(!may_ask(&["vm", "show", "web"], "operation.get"));
-    assert!(!may_ask(&start, "roster.get"));
-    assert!(may_ask(
-        &[&["--context", "home"], &start[..]].concat(),
-        "roster.get"
-    ));
+    assert!(!fits("vm start web", &[get], true));
+    assert!(fits("vm start web", &[get], false));
+    assert!(fits("--context home vm start web", &[], true));
+
+    let plan = PLACEMENT_PLAN.spec;
+    assert!(fits("vm create web", &[plan, VM_CREATE.spec], true));
+    assert!(fits("vm create web --dry-run", &[plan], true));
+    assert!(!fits("vm create web", &[plan], true));
+
+    let below = declared(&["apply", "diff", "all.json"]).unwrap();
+    assert_eq!(below.path, "apply.diff");
 }
 
 /// The program without anything from the environment of whoever runs the tests.

@@ -63,8 +63,8 @@ pub struct Options {
 pub fn bindings() -> [crate::bindings::Binding; 4] {
     use crate::bindings::bind;
     [
-        bind("node", &ops::INVITE_CREATE).needs(&ops::ROSTER_GET),
-        bind("device", &ops::INVITE_CREATE).needs(&ops::ROSTER_GET),
+        bind("node", &ops::INVITE_CREATE),
+        bind("device", &ops::INVITE_CREATE),
         bind("list", &ops::INVITE_LIST),
         bind("revoke", &ops::INVITE_DELETE),
     ]

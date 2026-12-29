@@ -1,8 +1,9 @@
-//! Which operations each command uses.
+//! Which operations each command is for.
 //!
 //! Every command module says so in `bindings`, beside the Clap definitions that it is about. A test
 //! writes that to `commands.json`, from which `just features` knows what a command is for. The tests
-//! with a fake node compare it with what the commands ask for.
+//! with a fake node fail for a command that changes anything else, or that ends well without any of
+//! its operations.
 
 use std::{collections::BTreeMap, fmt::Display};
 
@@ -16,12 +17,7 @@ use crate::object::Kind;
 pub struct Binding {
     /// Below the parent command, with a dot between levels.
     name: String,
-    /// What the command is for.
     pub operations: Vec<&'static str>,
-    /// What it also asks for on the way. This leaves out what the client library asks for to find a
-    /// node, such as `placement.plan` and `roster.get`, and `operation.get` if the command has
-    /// `--no-wait`.
-    pub needs: Vec<&'static str>,
     reason: Option<&'static str>,
 }
 
@@ -47,7 +43,7 @@ impl<R: Collection> Kind<R> {
         [
             bind("list", &R::LIST),
             bind("show", &R::GET),
-            bind("set", &R::PUT).needs(&R::GET),
+            bind("set", &R::PUT),
             bind("delete", &R::DELETE),
         ]
     }
@@ -61,11 +57,6 @@ impl Binding {
 
     pub fn and<P, Q, B, R>(mut self, op: &Op<P, Q, B, R>) -> Self {
         self.operations.push(op.spec.id);
-        self
-    }
-
-    pub fn needs<P, Q, B, R>(mut self, op: &Op<P, Q, B, R>) -> Self {
-        self.needs.push(op.spec.id);
         self
     }
 
@@ -126,20 +117,17 @@ pub fn inventory(root: &Command, bindings: &[Binding]) -> Result<String, String>
     let mut entries = Vec::new();
     for (name, command) in &commands {
         let binding = bound.get(name);
-        let binding = binding.ok_or(format!("{name}: say in `bindings` what it uses"))?;
+        let binding = binding.ok_or(format!("{name}: say in `bindings` what it is for"))?;
         // The catalogue would take the command and the operation for one feature.
         let is_other = !binding.operations.contains(&name.as_str());
         if is_other && OPS.iter().any(|op| op.id == name) {
             return Err(format!("{name}: it is not for the operation of its name"));
         }
         let aliases: Vec<_> = command.get_all_aliases().collect();
-        let waits = (command.get_arguments()).any(|arg| arg.get_id() == "no_wait");
         entries.push(object(&[
             ("path", &json!(name)),
             ("aliases", &json!(aliases)),
             ("operations", &json!(binding.operations)),
-            ("needs", &json!(binding.needs)),
-            ("waits", &json!(waits)),
             ("reason", &json!(binding.reason)),
             ("args", &json!(arguments(command))),
         ]));
@@ -157,7 +145,7 @@ fn object(members: &[(&str, &dyn Display)]) -> String {
     let mut said = Vec::new();
     for (name, value) in members {
         let value = value.to_string();
-        if !["null", "false", "[]"].contains(&value.as_str()) {
+        if !["null", "[]"].contains(&value.as_str()) {
             said.push(format!("\"{name}\":{value}"));
         }
     }
@@ -178,8 +166,8 @@ mod tests {
     }
 
     #[test]
-    fn a_command_has_to_say_what_it_uses() {
-        assert_eq!(problem(&[]), "vm.try: say in `bindings` what it uses");
+    fn a_command_has_to_say_what_it_is_for() {
+        assert_eq!(problem(&[]), "vm.try: say in `bindings` what it is for");
         assert_eq!(problem(&[bind("vm.try", &VM_GET)]), "");
         assert_eq!(problem(&[local("vm.try", "why")]), "");
     }
@@ -197,7 +185,7 @@ mod tests {
     fn a_command_with_the_name_of_an_operation_is_for_it() {
         let root = Command::new("roost").subcommand(Command::new("vm.start"));
         let problem = |binding| inventory(&root, &[binding]).err().unwrap_or_default();
-        let other = bind("vm.start", &VM_GET).needs(&VM_START);
+        let other = bind("vm.start", &VM_GET);
         assert_eq!(
             problem(other),
             "vm.start: it is not for the operation of its name"
@@ -212,15 +200,12 @@ mod tests {
         let start = start.arg(clap::arg!(<to> "").value_parser(["on", "off"]));
         let vm = Command::new("vm").subcommand_required(true);
         let vm = vm.subcommands([start, Command::new("help"), Command::new("old").hide(true)]);
-        let bindings = [
-            bind("start", &VM_START).needs(&VM_GET),
-            local("help", "why"),
-        ];
+        let bindings = [bind("start", &VM_START), local("help", "why")];
         let expected = r#"{
 "args": [],
 "commands": [
 {"path":"vm.help","reason":"why"},
-{"path":"vm.start","aliases":["boot"],"operations":["vm.start"],"needs":["vm.get"],"waits":true,"args":["--no-wait -n","<to> on|off"]}
+{"path":"vm.start","aliases":["boot"],"operations":["vm.start"],"args":["--no-wait -n","<to> on|off"]}
 ]
 }
 "#;

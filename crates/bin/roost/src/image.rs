@@ -98,8 +98,8 @@ pub fn bindings() -> [crate::bindings::Binding; 7] {
         show,
         set.named("pull"),
         delete,
-        bind("export", &ops::IMAGE_EXPORT).needs(&ops::IMAGE_GET),
-        bind("convert", &ops::IMAGE_CONVERT).needs(&ops::IMAGE_GET),
+        bind("export", &ops::IMAGE_EXPORT),
+        bind("convert", &ops::IMAGE_CONVERT),
         bind("import", &ops::IMAGE_IMPORT),
     ]
 }

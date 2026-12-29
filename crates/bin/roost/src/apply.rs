@@ -62,38 +62,19 @@ pub fn bindings() -> [crate::bindings::Binding; 2] {
         ops::DEVICE_DELETE.spec.id,
         ops::VM_DELETE.spec.id,
     ];
-    let declared = OPS.iter().filter(|op| op.manifest_kind().is_some());
-    let declared: Vec<_> = declared
-        .filter_map(|op| op.id.strip_suffix(".put"))
-        .collect();
-    let objects = OPS.iter().map(|op| op.id).filter(|id| {
-        let (kind, action) = id.rsplit_once('.').unwrap();
-        let is_used = matches!(action, "list" | "put" | "delete") && !unused.contains(id);
-        is_used && declared.contains(&kind)
-    });
-    let (mut lists, mut writes): (Vec<_>, Vec<_>) = objects.partition(|id| id.ends_with(".list"));
+    let writes = OPS.iter().filter(|op| op.manifest_kind().is_some());
+    let writes = writes.map(|op| op.id).filter(|id| !unused.contains(id));
+    let mut writes: Vec<_> = writes.collect();
     // Which module declares an operation makes no difference to the command.
-    lists.sort_unstable();
     writes.sort_unstable();
-    let mut diff = bind("apply.diff", &ops::KEY_REVOKE)
-        .needs(&ops::FLEET_GET)
-        .needs(&ops::WHOAMI_GET)
-        .needs(&ops::ROSTER_GET)
-        .needs(&ops::FLEET_SETTINGS_GET)
-        .needs(&ops::NODE_SETTINGS_GET)
-        .needs(&ops::NODE_GET)
-        .needs(&ops::IMAGE_GET)
-        .needs(&ops::VOLUME_GET)
-        .needs(&ops::VM_GET);
+    let mut diff = bind("apply.diff", &ops::KEY_REVOKE);
     diff.operations.extend(writes);
-    diff.needs.extend(lists);
     let apply = (diff.clone().named("apply"))
         .and(&ops::ROSTER_APPEND)
         .and(&ops::IMAGE_IMPORT)
         .and(&ops::VM_CREATE)
         .and(&ops::VM_RESTART)
-        .and(&ops::VM_DELETE)
-        .needs(&ops::OPERATION_GET);
+        .and(&ops::VM_DELETE);
     [apply, diff]
 }
 

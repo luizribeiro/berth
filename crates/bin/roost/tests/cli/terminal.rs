@@ -330,7 +330,7 @@ async fn an_invite_is_one_line_at_a_terminal() {
     node.ok(INIT).await;
     let invite = ["fleet", "invite", "device", "--user", "ana"];
     let token = node.ok(&invite).await;
-    let tablet = away(&node);
+    let tablet = away();
     let mut terminal = Terminal::start(&tablet, &["login", "-", "--device", "tablet"]);
     terminal.expect("Paste the invite and press Enter: ");
     terminal.type_in(token.trim().as_bytes());

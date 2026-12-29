@@ -30,11 +30,11 @@ Move {
 },
 ```
 
-`flatten` brings in [the shared VM arguments](../crates/bin/roost/src/vm/mod.rs#L255-L274), here `web` and `--project demo`. `to: NodeRef` requires a value. The Boolean `dry_run` becomes the flag `--dry-run`. Clap rejects it together with `--cancel`.
+`flatten` brings in [the shared VM arguments](../crates/bin/roost/src/vm/mod.rs#L251-L270), here `web` and `--project demo`. `to: NodeRef` requires a value. The Boolean `dry_run` becomes the flag `--dry-run`. Clap rejects it together with `--cancel`.
 
 ### 2. Turn the arguments into a request
 
-[The command handler](../crates/bin/roost/src/vm/mod.rs#L359-L385) builds a `MoveVm` and [passes it to the client](../crates/bin/roost/src/vm/mod.rs#L507-L518) alongside the path and query. The request looks like this.
+[The command handler](../crates/bin/roost/src/vm/mod.rs#L355-L381) builds a `MoveVm` and [passes it to the client](../crates/bin/roost/src/vm/mod.rs#L503-L514) alongside the path and query. The request looks like this.
 
 ```http
 POST /v1/vms/web/move?project=demo
@@ -77,7 +77,7 @@ routes.add(&ops::VM_MOVE, move_vm);
 `switch_backend` is an option that takes a permission of its own. `cancel` is a mode that needs fewer. A new one goes to the same places.
 
 1. Add the field to [`MoveVm`](../crates/portable/api/src/resources/vm/moving.rs#L64-L75). `#[serde(default)]` lets older clients omit it.
-2. Expose it in [the command](../crates/bin/roost/src/vm/mod.rs#L122-L140) and pass it on in [the command handler](../crates/bin/roost/src/vm/mod.rs#L359-L383). The CLI doesn't compile until it says what it sends.
+2. Expose it in [the command](../crates/bin/roost/src/vm/mod.rs#L122-L140) and pass it on in [the command handler](../crates/bin/roost/src/vm/mod.rs#L355-L379). The CLI doesn't compile until it says what it sends.
 3. If it takes another permission, add a variant to [`MoveObject`](../crates/portable/api/src/resources/vm/moving.rs#L42-L58) and a line to `uses`. The daemon compiles again once [`touched`](../crates/bin/roostd/src/api/move_auth.rs#L100-L126) says what the variant stands for in a request. A mode with other permissions, like `cancel`, is also a variant of [`MoveFacts`](../crates/bin/roostd/src/api/move_auth.rs#L49-L53). `just test roost-api` fails until you change [the reviewed facts](../crates/portable/api/tests/baseline) by hand. Skip this step for an option like `dry_run`, which changes no permission.
 4. Refuse combinations that make no sense in [`validate`](../crates/bin/roostd/src/api/move_auth.rs#L151-L166), and implement the behavior in [`run`](../crates/bin/roostd/src/api/moving.rs#L238).
 5. Test the permissions [next to the rules](../crates/bin/roostd/src/api/move_auth.rs#L416-L468) and [at the destination](../crates/bin/roostd/tests/route_walk/moving.rs#L332-L355), and the behavior [with two daemons](../crates/tests/e2e/tests/moving.rs#L252-L302).
@@ -86,13 +86,13 @@ routes.add(&ops::VM_MOVE, move_vm);
 
 ## What reaches the catalogue?
 
-[`just features`](../xtask/src/features/mod.rs#L204-L254) merges entries by exact key. A command contributes its own name and the operations that it is for, so the command and the operation both contribute `vm.move`. Names can also differ. `roost vm show` [calls `vm.get`](../crates/bin/roost/src/vm/mod.rs#L729-L732), so the catalogue lists `vm.show` and `vm.get` separately, and `vm.get` with `cli` among its sources.
+[`just features`](../xtask/src/features/mod.rs#L204-L254) merges entries by exact key. A command contributes its own name and the operations that it is for, so the command and the operation both contribute `vm.move`. Names can also differ. `roost vm show` [calls `vm.get`](../crates/bin/roost/src/vm/mod.rs#L725-L728), so the catalogue lists `vm.show` and `vm.get` separately, and `vm.get` with `cli` among its sources.
 
 Which arguments deserve their own key? The destination `--to` supplies data. Checking a move and cancelling one are independently testable outcomes, so we also track `vm.move.preflight` and `vm.move.cancel`.
 
 | Where a change starts | How it gets a key |
 | --- | --- |
-| New runnable `roost` command | Its module says in `bindings` [which operations it is for, and which it needs on the way](../crates/bin/roost/src/vm/mod.rs#L216-L253). [A test](../crates/bin/roost/src/main.rs#L268-L278) fails for a command without a binding, and checks [commands.json](../crates/bin/roost/commands.json). |
+| New runnable `roost` command | Its module says in `bindings` [which operations it is for](../crates/bin/roost/src/vm/mod.rs#L216-L249). [A test](../crates/bin/roost/src/main.rs#L268-L274) fails for a command without a binding, and checks [commands.json](../crates/bin/roost/commands.json). |
 | API operation | The catalogue reads IDs directly from `OPS`, excluding node-only operations. |
 | Backend capability | [`caps!`](../crates/portable/caps/src/catalogue.rs#L38-L48) generates `Cap::ALL` from entries like [`Pause => "lifecycle.pause"`](../crates/portable/caps/src/catalogue.rs#L149-L150). Each backend [declares what it offers](../crates/backends/vz/src/lib.rs#L60-L66) on a given host. |
 | Storage operation | [`StorageCapability::ALL`](../crates/portable/types/src/platform.rs#L50-L72) includes `storage.snapshot`. [Pools advertise it](../crates/daemon/storage/src/pools.rs#L105-L126) separately from the user action `vm.snapshot.restore`. |

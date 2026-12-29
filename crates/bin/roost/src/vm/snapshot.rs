@@ -49,9 +49,9 @@ pub fn bindings() -> [crate::bindings::Binding; 4] {
     use crate::bindings::bind;
     [
         bind("list", &ops::VM_SNAPSHOT_LIST),
-        bind("create", &ops::VM_SNAPSHOT_CREATE).needs(&ops::VM_SNAPSHOT_LIST),
-        bind("restore", &ops::VM_SNAPSHOT_RESTORE).needs(&ops::VM_SNAPSHOT_LIST),
-        bind("delete", &ops::VM_SNAPSHOT_DELETE).needs(&ops::VM_SNAPSHOT_LIST),
+        bind("create", &ops::VM_SNAPSHOT_CREATE),
+        bind("restore", &ops::VM_SNAPSHOT_RESTORE),
+        bind("delete", &ops::VM_SNAPSHOT_DELETE),
     ]
 }
 

@@ -162,9 +162,7 @@ pub struct OfFleet {
 
 #[cfg(test)]
 pub fn fleet_binding() -> crate::bindings::Binding {
-    crate::bindings::bind("settings", &ops::FLEET_SETTINGS_PUT)
-        .and(&ops::FLEET_SETTINGS_GET)
-        .needs(&ops::PROJECT_GET)
+    crate::bindings::bind("settings", &ops::FLEET_SETTINGS_PUT).and(&ops::FLEET_SETTINGS_GET)
 }
 
 /// Settings that always exist, so they are only shown and changed.

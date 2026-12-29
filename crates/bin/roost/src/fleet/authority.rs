@@ -60,13 +60,10 @@ struct Signing {
 
 #[cfg(test)]
 pub fn bindings() -> [crate::bindings::Binding; 2] {
-    use roost_api::ops::{ROSTER_APPEND, ROSTER_GET};
+    use roost_api::ops::ROSTER_APPEND;
 
     use crate::bindings::bind;
-    [
-        bind("add", &ROSTER_APPEND).needs(&ROSTER_GET),
-        bind("remove", &ROSTER_APPEND).needs(&ROSTER_GET),
-    ]
+    [bind("add", &ROSTER_APPEND), bind("remove", &ROSTER_APPEND)]
 }
 
 pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {

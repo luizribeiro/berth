@@ -182,7 +182,7 @@ async fn every_command_works_and_its_json_parses() {
         "operation.get" if seen.query("node").is_none() => problem(ProblemCode::NotFound),
         _ => everything(seen),
     });
-    let mut asked = BTreeMap::<_, (_, BTreeSet<_>)>::new();
+    let mut unasked = BTreeMap::new();
     for (args, op) in commands(&node) {
         let args: Vec<_> = args.iter().map(String::as_str).collect();
         let before = node.seen().len();
@@ -196,16 +196,18 @@ async fn every_command_works_and_its_json_parses() {
             "{table}"
         );
         let command = declared(&args).unwrap();
-        let (_, asked) = (asked.entry(&command.path)).or_insert((command, BTreeSet::new()));
-        asked.extend(node.seen()[before..].iter().map(|seen| seen.op.id));
+        let unasked = unasked.entry(&command.path);
+        let unasked = unasked.or_insert_with(|| command.operations.clone());
+        for seen in &node.seen()[before..] {
+            unasked.remove(seen.op.id);
+        }
     }
-    // Whatever one asks for and does not declare has failed already.
-    let unused = asked.iter().map(|(path, (command, asked))| {
-        let unused: Vec<_> = command.asks().difference(asked).copied().collect();
-        (path.as_str(), unused)
-    });
-    let unused: Vec<_> = unused.filter(|(_, unused)| !unused.is_empty()).collect();
-    assert_eq!(unused, [], "their bindings have more than they ask for");
+    unasked.retain(|_, operations| !operations.is_empty());
+    assert_eq!(
+        unasked,
+        BTreeMap::new(),
+        "they are for more than they ask for"
+    );
 }
 
 /// Operations that are not in [`commands`], and why.

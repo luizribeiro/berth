@@ -208,15 +208,11 @@ pub fn bindings() -> [crate::bindings::Binding; 8] {
         list,
         show,
         set,
-        delete.named("remove").needs(&ops::VM_LIST),
+        delete.named("remove"),
         bind("capabilities", &ops::NODE_LIST),
         bind("settings", &ops::NODE_SETTINGS_PUT).and(&ops::NODE_SETTINGS_GET),
-        bind("update", &ops::NODE_SYSTEM)
-            .needs(&ops::IMAGE_IMPORT)
-            .needs(&ops::NODE_LIST)
-            .needs(&ops::ROSTER_GET)
-            .needs(&ops::IMAGE_GET),
-        bind("rollback", &ops::NODE_SYSTEM).needs(&ops::NODE_LIST),
+        bind("update", &ops::NODE_SYSTEM).and(&ops::IMAGE_IMPORT),
+        bind("rollback", &ops::NODE_SYSTEM),
     ]
 }
 
