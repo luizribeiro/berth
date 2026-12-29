@@ -25,15 +25,13 @@ With [Nix](https://nixos.org/download/) and [flakes](https://wiki.nixos.org/wiki
 enabled, open a shell from the repository root. The first build can take a while.
 
 ```sh
-nix shell .#roost .#roost-node
+nix shell .
 ```
 
-In that shell, start a local node and list its VMs.
+Your first command there offers to start Roost under your own account. Press
+Enter to accept.
 
 ```sh
-unset ROOST_CONTEXT
-export ROOST_INSTANCE=default
-roostd user up
 roost vm list
 ```
 
@@ -511,7 +509,7 @@ bootloader. Keep a recovery copy.
 Nodes form a fleet, and whoever is logged in to it reaches all of it from anywhere, also
 from a laptop that runs no VMs. Begin on one node, and tell it where others reach it: a
 free UDP port in `~/.local/state/roost/default/node.toml`, or
-`services.roost.node.listen.iroh` on NixOS. `roostd user up` makes it read that file again.
+`services.roost.node.listen.iroh` on NixOS. `roost local start` makes it read that file again.
 
 ```toml
 listen.iroh = "192.0.2.10:7845"
@@ -519,10 +517,13 @@ listen.iroh = "192.0.2.10:7845"
 
 Then become the administrator of a new fleet there, and let another node and a
 laptop in. An invite works once, and whoever has it can use it, so treat it like a
-password. With `-` in its place, the command asks for it.
+password. With `-` in its place, the command asks for it. On the
+first node, commands keep going to that node directly and list only its own VMs.
+Select `home` there to go through your fleet login.
 
 ```sh
 roost fleet init            # on the first node
+roost context use home      # on the first node
 roost fleet invite node     # there too; prints an invite for the other node
 roost fleet join -          # on the other node
 roost fleet invite device   # on the first node again
@@ -538,7 +539,7 @@ of images mean.
 
 On the laptop it does not matter from now on where a VM is. The other node still knows
 nobody but its own administrator, who sees the VMs of that node alone, until somebody there
-runs `roost login -` too.
+runs `roost login -` too, and then `roost context use home`.
 
 ```sh
 roost node list
@@ -628,8 +629,8 @@ an unlock or start a VM from the old disks.
 
 ### When a machine is gone
 
-- After a reboot, a node that you run yourself is off until `roostd user up`. The VMs that ran
-  before then start again.
+- After a reboot, a node that you run yourself is off until `roost local start`. With `local`
+  selected, a command at a terminal offers to run it. The VMs that ran before then start again.
 - `roost fleet revoke` shuts a lost laptop or a stolen node out of all nodes at once.
   Whoever has a laptop can approve more devices with it. The command names those, and
   `--with-approved` shuts them out too.

@@ -10,16 +10,18 @@ description: Start and inspect a named user instance or run the node service in 
 Each instance has its own configuration, socket and state directory. Pick an unused name such as `trial`. Use the same name for the service and client.
 
 ```sh
-roostd user up --instance trial
-roostd user status --instance trial
+roost local start --instance trial
+roost local status --instance trial
 roost --instance trial vm list
 ```
 
-`ROOST_INSTANCE` supplies the name when you omit `--instance`. The `user` commands fall back to `default`. The CLI has [additional rules for choosing a connection](/docs/connections/#switch-destinations).
+`roost local` runs the matching `roostd user` command. A named instance never becomes your saved context.
+
+Both `roost local` and `roostd user` use `--instance`, then `ROOST_INSTANCE`, then `default`. They always manage a service on this computer, even when a fleet is selected. Other commands follow the [connection settings](/docs/connections/#switch-destinations).
 
 ## Stop it
 
-`roostd user down --instance trial` stops the service. Existing VMs keep running. Add `--stop-vms` to shut them down too.
+`roost local stop --instance trial` stops the service. Existing VMs keep running. Add `--stop-vms` to shut them down too.
 
 **On Linux, adding `--purge` deletes the instance's state and disks.** macOS doesn't support this option. Storage pools with their own paths keep their files. Check [where your disks live](/docs/storage-pools/) first.
 

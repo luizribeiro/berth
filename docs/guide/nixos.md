@@ -34,14 +34,14 @@ For [fleet access](/docs/fleet/), set `services.roost.node.listen.iroh` to a sta
 
 To join, put the invite outside the Nix store in a file readable by the `roost` user. Set `services.roost.node.fleet.joinTokenFile` to that runtime path as a string. Use `node.fleet.hostHints` for relay addresses when public DNS isn't available. See [NixOS options](/docs/reference/nixos/) for the full list.
 
-Switch your NixOS configuration as usual. On the host, check which [connection](/docs/connections/#switch-destinations) the CLI will use.
+Switch your NixOS configuration as usual. On the host, select the system service for this shell and check the node. This leaves your saved [context](/docs/connections/#switch-destinations) unchanged. Run the host commands in this guide in the same shell.
 
 ```sh
-unset ROOST_INSTANCE ROOST_CONTEXT
+unset ROOST_INSTANCE
+export ROOST_CONTEXT=system
 roost context list
+roost node list
 ```
-
-With no star next to a saved fleet, run `roost node list` to check the system daemon. If a fleet is selected, open a separate shell for this guide, repeat the `unset` command and set `export XDG_CONFIG_HOME="$(mktemp -d)"` before running `roost node list`. This keeps your usual fleet settings intact. Close that shell when you're done.
 
 ## Declare a VM
 

@@ -18,8 +18,8 @@ directory. Start with the route that fits your disk.
 | A bootable EFI volume in Roost | Use the [existing volume](guide/macos.md#use-an-existing-efi-volume). This needs no image pull, import or conversion. |
 | A trusted ARM64 kernel and initramfs | [Boot a temporary shell](#boot-a-disposable-guest) on VZ. |
 
-On a fresh login the Debian walkthrough uses `roostd user up` without a
-custom bundle, XDG settings or boot files. The [optional boot check](guide/mac-debian.md) verifies disk
+On a fresh login the Debian walkthrough's first command offers to start the
+node, without a custom bundle, XDG settings or boot files. The [optional boot check](guide/mac-debian.md) verifies disk
 persistence in the boot log. VZ also supports offline SSH with a separately installed guest agent.
 The Mac package does not install that agent. QEMU/HVF needs a custom runtime
 and has no agent channel. See the [hardware results](experiments/macos-rc2.md#debian-cloud-image-on-efi).
@@ -71,16 +71,16 @@ node’s persistent state in `~/.local/state/roost/default`.
     echo "Use a disposable login without an existing default instance" >&2
     exit 1
   fi
-  roostd user up
-  trap 'roostd user down' EXIT
+  roost local start
+  trap 'roost local stop' EXIT
   roost node capabilities
   roostop --once
 )
 ```
 
 Expect the local VZ offer to include EFI boot. On an account with a saved
-context, `roost --instance default node capabilities` and
-`roostop --instance default --once` select the local default instance.
+context, `roost --context local node capabilities` and
+`roostop --context local --once` select the local default instance.
 The daemon puts sockets in a private directory under `/tmp`.
 Explicit `XDG_RUNTIME_DIR`, `XDG_STATE_HOME` and `ROOST_BUNDLE` settings
 take precedence. Direct Linux boot and QEMU/HVF still require a custom bundle.
@@ -125,8 +125,8 @@ packages above. Use this instance only for the disposable experiment.
 unset ROOST_CONTEXT ROOST_RELAY_ONLY ROOST_NODE_CONFIG
 export ROOST_INSTANCE=lab XDG_STATE_HOME="$base/state"
 export XDG_RUNTIME_DIR="$base/run" XDG_CONFIG_HOME="$base/config"
-roostd user up --backend vz
-roostd user status
+roost local start --instance lab --backend vz
+roost local status --instance lab
 roost node capabilities
 roost storage capabilities
 ```
@@ -171,11 +171,11 @@ separate launchd jobs. Stopping just the daemon leaves running VMs alone.
 ```sh
 roost vm stop arm --grace 10s
 roost vm delete arm
-roostd user down
-roostd user status
+roost local stop --instance lab
+roost local status --instance lab
 ```
 
-Use `roostd user down --stop-vms` to stop all VMs in this instance too.
+Use `roost local stop --instance lab --stop-vms` to stop all VMs in this instance too.
 Mac user mode has no `--purge`. Check the printed status and keep the
 instance directory if troubleshooting. Under
 `$XDG_STATE_HOME/roost/$ROOST_INSTANCE`, look for `node.log` and
@@ -186,7 +186,7 @@ use `roostd --backend vz`.
 
 * **Backend selection.** To enable both engines, follow the
   [EFI bundle instructions](experiments/macos-lab.md#test-both-efi-backends)
-  and start a fresh instance with `roostd user up --backend vz,qemu`.
+  and start a fresh instance with `roost local start --instance NAME --backend vz,qemu`.
   Earlier backends win ties. At creation use `--backend` for a requirement
   or `--prefer-backend` for a preference. An existing VM keeps its pin.
   Use `roost vm compatibility NAME` to inspect possible targets.

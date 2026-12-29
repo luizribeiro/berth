@@ -11,7 +11,7 @@ These examples use Linux. On a [Mac](/docs/backends/), VZ supports `vm connect` 
 
 Start with [`web`](/docs/start/#boot-and-log-in) running locally. Its [guest agent](/docs/guest-agent/) can reach services on the guest's loopback interface even when the VM has no network card.
 
-In the [host shell with `default` selected](/docs/start/#start-a-node), start a web server inside the guest. Serve an empty directory so you won't expose any files.
+In the [host shell from the first guide](/docs/start/#open-a-shell), start a web server inside the guest. Serve an empty directory so you won't expose any files.
 
 ```sh
 roost vm exec web --user me -- sh -c 'cd "$(mktemp -d)" && python3 -m http.server 8080 --bind 127.0.0.1'
@@ -20,7 +20,7 @@ roost vm exec web --user me -- sh -c 'cd "$(mktemp -d)" && python3 -m http.serve
 In a second terminal, [open a shell with the CLI](/docs/start/#open-a-shell) and connect to guest port 8080.
 
 ```sh
-roost --instance default vm connect web 8080
+roost --context local vm connect web 8080
 ```
 
 The command listens on a free local port and prints the address. Use that address while the command runs. To choose a local port yourself, add `--listen 127.0.0.1:9000` to the command.

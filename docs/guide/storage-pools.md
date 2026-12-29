@@ -7,7 +7,7 @@ Every node stores images and disks in a built-in `default` pool under its state 
 
 ## Find the right node
 
-Run these commands on the [local user instance](/docs/start/#start-a-node). From the [fleet laptop](/docs/fleet/#choose-a-connection), replace `roost` with `roost --context home --via attic` throughout to work on `attic`. Make configuration changes on the host itself.
+Run these commands on the [local user instance](/docs/start/#start-a-node). From the [fleet laptop](/docs/fleet/#choose-a-connection), replace `roost` with `roost --context home --via attic` throughout to work on `attic`. Make configuration changes, and run `roost local` commands, on the host itself.
 
 ```sh
 roost -o json node list
@@ -31,7 +31,7 @@ Edit `~/.local/state/roost/default/node.toml` on the host, creating it if needed
 storageRoots = ["/srv/vms"]
 ```
 
-Run `roostd user up` again to load the change. For a [NixOS system service](/docs/nixos/), add the directory to `services.roost.node.storageRoots` in the system configuration and switch to it. Only root may own or write to the storage root and its ancestors. The `roost` service account needs permission to traverse every directory along that path.
+Run `roost local start` again to load the change. For a [NixOS system service](/docs/nixos/), add the directory to `services.roost.node.storageRoots` in the system configuration and switch to it. Only root may own or write to the storage root and its ancestors. The `roost` service account needs permission to traverse every directory along that path.
 
 Create the pool in a fresh subdirectory of the storage root.
 

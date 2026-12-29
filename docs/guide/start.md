@@ -14,28 +14,17 @@ Install [Nix](https://nixos.org/download/) with [flakes enabled](https://wiki.ni
 
 ## Open a shell
 
-Open a fresh terminal without custom Roost settings. From the root of your [Roost checkout](/releases/), run this command and stay in the new shell. The first build can take a while.
+<span id="start-a-node"></span>From the root of your [Roost checkout](/releases/), run this command and stay in the new shell. The first build can take a while.
 
 ```sh
-nix shell .#roost .#roost-node
+nix shell .
 ```
 
-## Start a node
-
-Start the local service and point the CLI at it. Roost picks the backend for you.
-
-```sh
-unset ROOST_CONTEXT
-export ROOST_INSTANCE=default
-roostd user up
-roost vm list
-```
-
-On a fresh node the list is empty.
+Already using Roost? [Check where commands will run and avoid name conflicts](/docs/installation/#if-you-already-use-roost) before continuing.
 
 ## Get a Debian image
 
-If you've used Roost before, also run `roost image list`. If a VM named `web` or an image named `debian-13` already exists, [start a node](#start-a-node) with an unused instance name and use it in place of `default` throughout.
+Your first command offers to start Roost under your own account. Press **Enter** to accept, and the download carries on.
 
 Choose your host below to download Debian and boot `web`. Roost verifies the download against its SHA-256 digest. If the command times out, check `roost image show debian-13` and wait for `ready` before creating the VM.
 
@@ -114,7 +103,7 @@ Look for `running`. Debian still needs time to boot before you can use it or shu
 
 Keep `web` for [Roostop](/docs/roostop/) or the [image guide](/docs/images/). The [next VM exercise](/docs/virtual-machines/) uses the Linux host and SSH key.
 
-When you return, [open a shell](#open-a-shell), [start the same node](#start-a-node) and run `roost vm start web` if it's stopped.
+When you return, [open a shell](#open-a-shell) and run `roost vm list`. After a reboot the node is off, so the command offers to start it. Press **Enter**, or start it directly with `roost local start`. Then run `roost vm start web` if it's stopped.
 
 ### Optional cleanup
 

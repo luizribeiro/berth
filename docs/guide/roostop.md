@@ -16,10 +16,10 @@ The demo simulates a busy fleet. As on a real Mac, VZ leaves per-VM usage blank.
 To inspect [your Debian VM](/docs/start/), open the dashboard in the same shell you use for `roost`.
 
 ```sh
-roostop --instance default --view vms
+roostop --context local --view vms
 ```
 
-Press **/**, type `web` and press **Enter** to filter the list. If several machines share a name, quit and use `roostop --instance default --vm VM_ID --view vms` with the ID from `roost vm show`. Press **Space** to freeze the display while you compare readings. Press it again to resume.
+Press **/**, type `web` and press **Enter** to filter the list. If several machines share a name, quit and use `roostop --context local --vm VM_ID --view vms` with the ID from `roost vm show`. Press **Space** to freeze the display while you compare readings. Press it again to resume.
 
 | Key | View |
 | --- | --- |
@@ -30,7 +30,7 @@ Press **/**, type `web` and press **Enter** to filter the list. If several machi
 | **5** | Storage pools |
 | **6** | Recent [operations](/docs/operations/) |
 
-Press **?** for shortcuts. To print one snapshot, run `roostop --instance default --once`. Redirecting output to a file also selects this mode.
+Press **?** for shortcuts. To print one snapshot, run `roostop --context local --once`. Redirecting output to a file also selects this mode.
 
 ## Read the numbers
 

@@ -23,11 +23,43 @@ These guides cover Roost 0.1.0-rc.2. Compare `roost --version` and `roostd --ver
 
 ## Run as your own user
 
-On Linux and macOS, [open a shell and start your node](/docs/start/#open-a-shell). Nix makes the programs available for the lifetime of the shell. Your VM data lives outside it, under `~/.local/state/roost/default` by default. Set `ROOST_INSTANCE` in each shell where you'll manage this instance. After reboot, run `roostd user up` again.
+On Linux and macOS, [follow the first VM guide](/docs/start/#open-a-shell). `nix shell .` provides the client and the node for the lifetime of the shell. Your VM data lives outside it, under `~/.local/state/roost/default` by default. Roost remembers the node as the `local` [context](/docs/connections/), so new shells need no settings. After a reboot, the next command offers to start it, or run `roost local start`.
 
 On Linux your account needs read and write access to `/dev/kvm` and a working systemd user session. VMs normally stop when your last session ends. Enable systemd lingering to keep user services alive after logout. Roost can resume VMs according to their [power settings](/docs/virtual-machines/#decide-when-it-runs).
 
 On macOS the service runs under launchd. [Check the Mac requirements](/docs/macos/#check-your-mac) if you're bringing your own boot disk or kernel.
+
+### If you already use Roost
+
+With a saved fleet, a system service or `ROOST_CONTEXT` or `ROOST_INSTANCE` set, commands keep going there and nothing offers to start a node. Run `roost context list` to see where that is. To use a node of your own instead, start it and select it.
+
+```sh
+unset ROOST_CONTEXT ROOST_INSTANCE ROOST_RELAY_ONLY
+roost local start
+roost context use @local
+```
+
+Before you follow the first VM guide, check `roost image list` and `roost vm list`. If an image named `debian-13` or a VM named `web` exists, choose an unused instance name such as `trial`. Run these commands in the shell you opened for the guide.
+
+```sh
+unset ROOST_CONTEXT ROOST_RELAY_ONLY
+export ROOST_INSTANCE=trial
+roost local start
+roost context show
+```
+
+Stay in this shell through cleanup. In a new shell, repeat the commands above and check the instance name before deleting anything. In later guides, keep `ROOST_INSTANCE=trial`, omit `--context local` and replace `roost/default/` in paths with `roost/trial/`.
+
+### In scripts and CI
+
+Roost only asks questions at a terminal. Start the node first, then name it in each command or once for the whole job.
+
+```sh
+unset ROOST_CONTEXT ROOST_RELAY_ONLY
+export ROOST_INSTANCE=default
+roost local start
+roost vm list
+```
 
 ## Manage an existing fleet
 
@@ -39,19 +71,18 @@ nix shell .#roost
 
 ### Log in with the CLI
 
-Ask [a fleet administrator](/docs/fleet/#log-in-on-a-laptop) to send you a single-use device invite privately. Run `roost login -` and paste the invite at the prompt. On a fresh device, login saves the connection as `home`. Run `roost --context home node list` to check your access. See [Fleets](/docs/fleets/) to add hosts and devices.
+Ask [a fleet administrator](/docs/fleet/#log-in-on-a-laptop) to send you a single-use device invite privately. Run `roost login -` and paste the invite at the prompt. On a fresh device, login saves the connection as `home` and selects it. Run `roost --context home node list` to check your access. See [Fleets](/docs/fleets/) to add hosts and devices.
 
 ## Check the local service
 
-On the host, run `roostd user status` to check the default user instance. On Linux its socket is at `$XDG_RUNTIME_DIR/roost/default/api.sock`. On [macOS](/docs/macos/#use-an-existing-efi-volume) the service and CLI discover a private runtime directory automatically. The system service uses `/run/roost/api.sock`. See [daemon commands](/docs/daemon/) for other instances and foreground use.
+On the host, run `roost local status` to check the default user instance. On Linux its socket is at `$XDG_RUNTIME_DIR/roost/default/api.sock`. On [macOS](/docs/macos/#use-an-existing-efi-volume) the service and CLI discover a private runtime directory automatically. The system service uses `/run/roost/api.sock`. See [daemon commands](/docs/daemon/) for other instances and foreground use.
 
 ## Shut down a user instance
 
-Leave the service running for the next guides. When you're done, `roostd user down` stops the service and leaves running VMs alone. To stop the VMs too, run these commands in the shell where you selected the instance.
+Leave the service running for the next guides. When you're done, `roost local stop` stops the service and leaves running VMs alone. To stop the VMs too, run this instead. Add `--instance NAME` for a named instance.
 
 ```sh
-roostd user down --stop-vms
-unset ROOST_INSTANCE
+roost local stop --stop-vms
 ```
 
 On Linux, **adding `--purge` deletes the instance's state and disks**. This option is unavailable on macOS. Disks stored in separately configured directories on the host remain. Check [storage pools](/docs/storage-pools/) before deciding what to keep.

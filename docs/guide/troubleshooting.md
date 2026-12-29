@@ -19,21 +19,21 @@ Look for `x86_64`, a readable and writable `/dev/kvm` and a working systemd sess
 Once these checks pass, [open a shell with the node tools](/docs/start/#open-a-shell). Check the default instance, try starting it and read the service log.
 
 ```sh
-roostd user status
-roostd user up
+roost local status --instance default
+roost local start --instance default
 journalctl --user -u roostd-default.service -b
 ```
 
 ## My VM list is empty
 
-Check the local instance explicitly. The system daemon and your user instance have separate VM lists.
+Check your own node explicitly. The system daemon and your user instance have separate VM lists.
 
 ```sh
-roost --instance default vm list
 roost context list
+roost --context local vm list
 ```
 
-If that instance has your VM, set `export ROOST_INSTANCE=default` and run `unset ROOST_CONTEXT` in that shell. For a fleet, select the [saved connection](/docs/connections/) explicitly with `roost --context home vm list`.
+If that list has your VM, run `unset ROOST_CONTEXT ROOST_INSTANCE` and `roost context use local` in that shell. For the system service, use `system` in place of `local`. For a fleet, select the [saved connection](/docs/connections/) explicitly with `roost --context home vm list`.
 
 If the right fleet still looks empty, check `roost whoami` and your [permissions](/docs/access/). Check `roost node list` for unreachable hosts. Test [the relay path](/docs/architecture/#how-machines-find-each-other) if direct connections fail.
 

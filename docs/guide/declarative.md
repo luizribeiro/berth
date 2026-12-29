@@ -7,12 +7,12 @@ Keep the configuration for a build VM in a JSON manifest. With `roost apply diff
 
 ## Describe one VM
 
-On Linux, use [the same local instance](/docs/start/#start-a-node) as `web`. Check that it has the [Debian image](/docs/start/#get-a-debian-image) and the name `builder` is free.
+On Linux, use [the same local node](/docs/start/#open-a-shell) as `web`. Check that it has the [Debian image](/docs/start/#get-a-debian-image) and the name `builder` is free.
 
 ```sh
-roost --instance default node list
-roost --instance default image show debian-13
-roost --instance default vm list --project default
+roost --context local node list
+roost --context local image show debian-13
+roost --context local vm list --project default
 ```
 
 Save this as `build.json`. It puts `builder` in the built-in `default` project and gives it two vCPUs, 2 GiB of memory and a 10 GiB root disk. Only `builder` is managed by this file. The image stays available independently.
@@ -41,14 +41,14 @@ For a one-off VM, `roost vm create --file` accepts just the [`spec`](/docs/refer
 Give this file its own manager name, `build-config`. Roost uses it to track which objects belong to the file. If two files share a manager, [pruning one](#remove-an-entry) can delete objects declared in the other.
 
 ```sh
-roost --instance default apply diff --file build.json --manager build-config
+roost --context local apply diff --file build.json --manager build-config
 ```
 
 Expect one new VM. If the name is taken, pick another one. When the plan looks right, apply it and inspect the result.
 
 ```sh
-roost --instance default apply --file build.json --manager build-config
-roost --instance default vm show builder --project default
+roost --context local apply --file build.json --manager build-config
+roost --context local vm show builder --project default
 ```
 
 Run the diff again. Once the objects match, applying the same file won't recreate them. Edit `memory.mib` to `4096` and preview the change again. If Roost reports a pending restart, schedule it when the guest can be interrupted.
@@ -70,12 +70,12 @@ Run the preview from the same account and computer. The CLI records VM and volum
 Save a copy of `build.json`, then replace its contents with `{"vms": {}}` and preview the removal.
 
 ```sh
-roost --instance default apply diff --file build.json --manager build-config --prune
+roost --context local apply diff --file build.json --manager build-config --prune
 ```
 
 Expect the preview to fail with a deletion protection error. The VM stays in place. Restore the file from your copy to keep managing it. If you intend to remove it, first apply its declaration with `protected` set to `false` inside `spec`. Then omit it again and repeat the preview. Review every affected object before removing `diff` from the command. **Applying the pruned file can delete the VM.**
 
-After removal, check `roost --instance default volume list --project default` for retained disks. Separately declared volumes remain unless their previous entry requested `onRemove = "deleteData"`. Review [NixOS removal behavior](/docs/nixos/#review-removals) separately if the module manages your objects.
+After removal, check `roost --context local volume list --project default` for retained disks. Separately declared volumes remain unless their previous entry requested `onRemove = "deleteData"`. Review [NixOS removal behavior](/docs/nixos/#review-removals) separately if the module manages your objects.
 
 ## Decide what belongs together
 

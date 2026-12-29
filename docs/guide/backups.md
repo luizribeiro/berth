@@ -14,8 +14,8 @@ Mount a separate drive on the node. Check that it's mounted **before** creating 
 If you already have backups, reuse the directory in `backupRoots.usb.path`. Skip `mkdir` and substitute your existing path for `/mnt/usb/roost` throughout, including during [offline recovery](#recover-a-disk-without-a-fleet).
 
 ```sh
-unset ROOST_CONTEXT
-export ROOST_INSTANCE=default
+unset ROOST_INSTANCE
+export ROOST_CONTEXT=local
 mkdir -m 700 /mnt/usb/roost
 ```
 
@@ -28,8 +28,8 @@ backupRoots.usb.path = "/mnt/usb/roost"
 Restart the user service and check that you're looking at the right VM.
 
 ```sh
-roostd user down
-roostd user up
+roost local stop
+roost local start
 roost vm show web
 ```
 

@@ -3,7 +3,7 @@ title: Working with VMs
 description: Plan a VM, find its host, adjust its resources, and decide which disks to keep when you remove it.
 ---
 
-On your Linux host, leave `web` running. Use the [same local instance](/docs/start/#start-a-node) and [Debian image](/docs/start/#get-a-debian-image) to create a second VM, `builds`. You'll adjust its resources, try a clone and keep the system disk when you delete the VM.
+On your Linux host, leave `web` running. Use the [same local node](/docs/start/#open-a-shell) and [Debian image](/docs/start/#get-a-debian-image) to create a second VM, `builds`. You'll adjust its resources, try a clone and keep the system disk when you delete the VM.
 
 ## Preview placement
 
@@ -93,7 +93,7 @@ The `arm64-linux-v1` profile defaults to `manual`. Set `--run-strategy` on `vm c
 | `manual` | Stopped | Wait for `vm start`. |
 | `halted` | Stopped | Refuse `vm start` until you change the strategy. |
 
-On a [user instance](/docs/installation/#run-as-your-own-user), run `roostd user up` after reboot. The daemon uses the run strategy to recover VMs that were running.
+On a [user instance](/docs/installation/#run-as-your-own-user), the node is off after a reboot until you run `roost local start` or accept the next command's offer to start it. The daemon uses the run strategy to recover VMs that were running.
 
 **Host autostart requires the system service.** On a [NixOS host](/docs/nixos/), `autostart.enabled` in the VM spec lets the host start a VM without waiting for the daemon. `autostart.order` sets the order, lowest first. Autostart is off by default and incompatible with `halted`.
 

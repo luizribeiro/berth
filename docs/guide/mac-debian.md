@@ -103,7 +103,7 @@ Use a signed `qemu-system-aarch64` with the `com.apple.security.hypervisor` enti
 
 ```sh
 qemu=/absolute/path/to/qemu
-bin=$(cd "$(dirname "$(command -v roostd)")" && pwd -P)
+bin=$(dirname "$(realpath "$(command -v roostd)")")
 runtime=$(mktemp -d "$HOME/roost-hvf.XXXXXXXX")
 export ROOST_BUNDLE="$runtime/bundle.toml"
 cat > "$ROOST_BUNDLE" <<EOF
@@ -118,7 +118,7 @@ EOF
 Keep the bundle and its files in place for future starts. Save the [Debian ARM64 image](https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-arm64-20261217-2695.qcow2) as `$HOME/Downloads/debian-arm64.qcow2`. The CLI checks the digest before uploading it.
 
 ```sh
-roostd user up --backend qemu
+roost local start --instance mac-import --backend qemu
 roost --timeout 180s image import debian-13 "$HOME/Downloads/debian-arm64.qcow2" \
   --sha256 8027754de5a5838fbc511e142a4f9727e9477e77e61c531e52e29d6276c34ea9 \
   --arch aarch64
@@ -128,7 +128,7 @@ roost --timeout 180s image import debian-13 "$HOME/Downloads/debian-arm64.qcow2"
 
 ```sh
 roost image delete debian-13
-roostd user down
+roost local stop --instance mac-import
 ```
 
 The file in Downloads stays on your Mac.

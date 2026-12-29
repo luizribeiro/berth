@@ -18,7 +18,7 @@ The steps below boot disks and kernels you already have. Image pull, import and 
 Use macOS 13 or later with Command Line Tools and [Nix](https://nixos.org/download/) with [flakes enabled](https://wiki.nixos.org/wiki/Flakes). Open a terminal in your login session. From the root of the [matching source checkout](/docs/installation/#check-your-version), run
 
 ```sh
-nix shell .#roost .#roost-node
+nix shell .
 ```
 
 In that shell, check the processor, hardware virtualization support and the signed VZ helper.
@@ -33,12 +33,12 @@ Look for `arm64`, hardware support of `1` and a successful probe with CPU and me
 
 ### Use an existing EFI volume
 
-The Mac package includes a runtime bundle for Apple's Virtualization framework (VZ). In a fresh shell, select the instance that owns your volume. For an instance named `default` using the standard paths, run
+The Mac package includes a runtime bundle for Apple's Virtualization framework (VZ). In a fresh shell, start the node that owns your volume and select it. For an instance named `default` using the standard paths, run
 
 ```sh
-unset ROOST_CONTEXT
-export ROOST_INSTANCE=default
-roostd user up
+unset ROOST_CONTEXT ROOST_INSTANCE
+roost local start
+roost context use local
 roost volume list
 ```
 
@@ -63,7 +63,7 @@ unset ROOST_CONTEXT ROOST_RELAY_ONLY ROOST_NODE_CONFIG ROOST_INSTANCE XDG_RUNTIM
 export ROOST_INSTANCE=mac-lab
 mkdir -p "$HOME/.config/roost/mac-lab"
 export ROOST_BUNDLE="$HOME/.config/roost/mac-lab/bundle.toml"
-bin=$(cd "$(dirname "$(command -v roostd)")" && pwd -P)
+bin=$(dirname "$(realpath "$(command -v roostd)")")
 ```
 
 Point Roost at the runtime helpers and boot files. **This command overwrites `$ROOST_BUNDLE`**, so check that the path is unused. Keep the files it names available and unchanged while your VMs use them.
@@ -82,8 +82,8 @@ EOF
 Start the service in the same shell. macOS runs it and each VM as separate launchd jobs in your login session.
 
 ```sh
-roostd user up --backend vz
-roostd user status
+roost local start --instance mac-lab --backend vz
+roost local status --instance mac-lab
 roost node capabilities
 ```
 
@@ -113,9 +113,9 @@ In the guest, run `uname -m` and look for `aarch64`. Press **Ctrl+]** and then *
 
 ## Choose a backend for other guests
 
-The bundle above enables VZ only. To also run guests with QEMU and Apple's Hypervisor framework (HVF), stop your guests and run `roostd user down`. Copy the original bundle to a fresh path and set `ROOST_BUNDLE` to the new file.
+The bundle above enables VZ only. To also run guests with QEMU and Apple's Hypervisor framework (HVF), stop your guests and run `roost local stop --instance mac-lab`. Copy the original bundle to a fresh path and set `ROOST_BUNDLE` to the new file.
 
-Supply a signed `qemu-system-aarch64` with HVF support and its matching ARM64 firmware. Set `qemu`, `ovmf-code` and `ovmf-vars` in the new bundle to their absolute paths. Each firmware file must be 64 MiB. Start the node with `roostd user up --backend vz,qemu`. Check `roost node capabilities` for the features available on your Mac.
+Supply a signed `qemu-system-aarch64` with HVF support and its matching ARM64 firmware. Set `qemu`, `ovmf-code` and `ovmf-vars` in the new bundle to their absolute paths. Each firmware file must be 64 MiB. Start the node with `roost local start --instance mac-lab --backend vz,qemu`. Check `roost node capabilities` for the features available on your Mac.
 
 Use `--backend qemu` at VM creation to require QEMU or `--prefer-backend qemu` to allow a fallback. Changing the service's backend order leaves existing VMs on their original backend.
 
@@ -131,7 +131,7 @@ To prepare one, you'll need an ARM64 installer that runs entirely from an initra
 roost volume set bootdisk --size 10G
 ```
 
-Use the installer's kernel and initramfs for direct boot. To change boot files, stop your guests and run `roostd user down`. Copy the current bundle to an unused path and point `ROOST_BUNDLE` at the copy. Update only `kernel` and `initrd` there. Leave the original files intact. Restart the same instance with `roostd user up --backend vz` or your previous backend order if you enabled both.
+Use the installer's kernel and initramfs for direct boot. To change boot files, stop your guests and run `roost local stop --instance mac-lab`. Copy the current bundle to an unused path and point `ROOST_BUNDLE` at the copy. Update only `kernel` and `initrd` there. Leave the original files intact. Restart the same instance with `roost local start --instance mac-lab --backend vz` or your previous backend order if you enabled both.
 
 Attach the blank volume to a disposable VZ guest.
 
@@ -200,7 +200,7 @@ To return to VZ, stop the VM and repeat the preview and switch with `--to vz`. T
 
 ## Run with nix-darwin
 
-The `darwinModules.roost` module generates the bundle and applies [declared resources](/docs/declarative/) as the primary user. Set `services.roost.stateHome` to a private directory owned by that user and leave `node.localAdmins` empty. The runtime directory is automatic. If you override `services.roost.runtimeDir`, use a short, separate path and set `XDG_RUNTIME_DIR` to match in the client shell. Use a different instance from any you start with `roostd user up`.
+The `darwinModules.roost` module generates the bundle and applies [declared resources](/docs/declarative/) as the primary user. Set `services.roost.stateHome` to a private directory owned by that user and leave `node.localAdmins` empty. The runtime directory is automatic. If you override `services.roost.runtimeDir`, use a short, separate path and set `XDG_RUNTIME_DIR` to match in the client shell. Use a different instance from any you start with `roost local start`.
 
 ## Clean up
 
@@ -210,7 +210,7 @@ To **delete the temporary `lab` VM and its disk**, check its name and turn off d
 roost vm stop lab
 roost vm set lab --protected off
 roost vm delete lab
-roostd user down
+roost local stop --instance mac-lab
 ```
 
 This leaves your kernel, initramfs and bundle in place. Exit the shell to clear the instance and runtime settings. The remaining single-host exercises use the [Debian VM on Linux](/docs/start/).

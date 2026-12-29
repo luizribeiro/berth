@@ -71,7 +71,7 @@ nix eval --offline --option builders '' --option post-build-hook '' \
 
 The module defines two LaunchAgents in the primary user’s session. The first runs
 `roostd --backend vz` by default. nix-darwin owns this job. Reserve
-`roostd user up` and `roostd user down` for separately managed instances.
+`roost local start` and `roost local stop` for separately managed instances.
 To address this agent from the client once it is running, use
 
 ```sh

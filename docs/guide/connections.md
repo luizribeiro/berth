@@ -1,9 +1,19 @@
 ---
 title: Connections
-description: Choose a local instance or a fleet context, log in with a registered key and set up a relay.
+description: Choose your own node, the system service or a fleet, log in with a registered key and set up a relay.
 ---
 
-The `home` context on [your laptop](/docs/fleet/#log-in-on-a-laptop) records your user, a reference to your signing key and how to reach the nodes. On a host, you can also connect to its local daemon over a Unix socket.
+A context says where the CLI connects and as whom.
+
+| Context | Connects to |
+| --- | --- |
+| `local` | The node you run under your own account on this computer |
+| `system` | The Roost system service on this computer. Linux only |
+| A saved fleet, such as `home` | The fleet's nodes, as the user and key from your login |
+
+The `home` context on [your laptop](/docs/fleet/#log-in-on-a-laptop) records your user, a reference to your signing key and how to reach the nodes. `local` and `system` use a daemon's Unix socket on this computer.
+
+If you already have a saved fleet called `local` or `system`, that name means the fleet. Write `@local` or `@system` to mean this computer. New logins and `fleet init` can't take either name.
 
 ## Switch destinations
 
@@ -13,18 +23,25 @@ In a new terminal, [open a CLI shell](/docs/installation/#manage-an-existing-fle
 unset ROOST_CONTEXT ROOST_INSTANCE ROOST_RELAY_ONLY
 roost context list
 roost context use home
+roost context show home
 roost whoami
 roost fleet status
 ```
 
-The star marks the current context. Run `roost context use NAME` to switch fleets. Keep `home` for these guides.
+`roost context list` marks the destination your next command will use and says how it was chosen, including by a flag or variable. It doesn't contact a node. Run `roost context use NAME` to switch. Keep `home` for these guides.
 
-On `attic`, compare the identities you get through the local socket and through your fleet login.
+The first destination you set up becomes the default, whether you start your own node, log in or run `fleet init`. A system service that you already use on this computer counts too. After that, login and `init` keep your selection and only `roost context use` switches it. If you log out of the current fleet, commands fail until you select another context. They don't fall back to a different one.
+
+A context picks who you are and where you connect. In a fleet, `--via` picks the node you enter through. `--on`, or [placement](/docs/placement/), picks where a VM runs.
+
+On `attic`, compare the identities you get through your own node and through your fleet login.
 
 ```sh
-roost --instance default whoami
+roost --context local whoami
 roost --context home whoami
 ```
+
+As `local` you're that node's local administrator. On the home node, changes made this way can affect the whole fleet, so check the selection before you make any.
 
 An explicit `--context` or `--instance` overrides the environment. Without either flag, the CLI uses the first available destination in this order.
 
@@ -32,9 +49,9 @@ An explicit `--context` or `--instance` overrides the environment. Without eithe
 2. Inside a guest, the host's [restricted connection](/docs/grants/), if present.
 3. The local user instance named by `ROOST_INSTANCE`.
 4. The current saved context.
-5. The local system daemon.
+5. The system service on Linux, or your `default` user instance on macOS.
 
-The CLI and [Roostop](/docs/roostop/) read `ROOST_CONTEXT` and `ROOST_INSTANCE` only when neither is set. For example, setting `ROOST_INSTANCE=default` selects the local default instance. Relay settings are independent; `ROOST_RELAY_ONLY` selects relay-only connections.
+The CLI and [Roostop](/docs/roostop/) read `ROOST_CONTEXT` and `ROOST_INSTANCE` only when neither flag is given. For example, setting `ROOST_INSTANCE=default` selects the local default instance. Relay settings are independent; `ROOST_RELAY_ONLY` selects relay-only connections.
 
 ## Log in with a registered key
 

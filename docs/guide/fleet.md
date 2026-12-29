@@ -3,7 +3,7 @@ title: Your first fleet
 description: Connect two Linux hosts and control their VMs from a laptop using single-use invites.
 ---
 
-Start a [user instance named `default`](/docs/installation/#run-as-your-own-user) on two fresh x86_64 Linux hosts named `attic` and `cellar`. If the hosts have different names, check `roost node list` on each one and substitute the names throughout. Keep both sessions open. You'll manage them from a laptop with the [CLI](/docs/installation/#manage-an-existing-fleet).
+Take two fresh x86_64 Linux hosts named `attic` and `cellar`. On each, [open a shell](/docs/start/#open-a-shell) and run `roost local start` to start [your own node](/docs/installation/#run-as-your-own-user) and select it as `local`. If the hosts have different names, check `roost node list` on each one and substitute the names throughout. Keep both sessions open. You'll manage them from a laptop with the [CLI](/docs/installation/#manage-an-existing-fleet).
 
 ## Give each node an address
 
@@ -15,7 +15,7 @@ On `attic`, add this top-level setting to `~/.local/state/roost/default/node.tom
 listen.iroh = "192.0.2.10:7845"
 ```
 
-Repeat on `cellar` with its own address. Run `roostd user up` again on both hosts to reload the configuration. On NixOS, set `services.roost.node.listen.iroh`.
+Repeat on `cellar` with its own address. Run `roost local start` again on both hosts to reload the configuration. On NixOS, set `services.roost.node.listen.iroh`.
 
 ## Create the fleet on attic
 
@@ -23,10 +23,10 @@ Claim `attic` as the fleet's first administrator, `alice`. As home node, `attic`
 
 `fleet init` creates two keys. The device key stays on `attic` to sign everyday requests. Store the authority key for adding nodes and recovering the fleet on a protected removable drive that supports mode `600`. Substitute an unused path on that drive for `/media/primary/authority.pem`.
 
-Initialize the local instance, then check the fleet through the saved `home` connection. If `roost context list` already shows `home` on `attic`, pass `--name` with an unused name to `fleet init` and use it for `--context` on that host.
+Initialize the local instance, then check the fleet through the saved `home` connection. `init` leaves `local` selected on `attic`, so commands there stay local until you run `roost context use home`. These steps name the fleet connection when they need it. If `roost context list` already shows `home` on `attic`, pass `--name` with an unused name to `fleet init` and use it for `--context` on that host.
 
 ```sh
-roost --instance default fleet init --user alice --authority-file /media/primary/authority.pem
+roost --context local fleet init --user alice --authority-file /media/primary/authority.pem
 roost --context home fleet status
 ```
 
@@ -45,7 +45,7 @@ roost --context home fleet invite node --authority-key /media/primary/authority.
 Return the authority key to offline storage. Transfer the invite privately and paste it at the prompt on `cellar`.
 
 ```sh
-roost --instance default fleet join -
+roost --context local fleet join -
 ```
 
 On `attic`, verify that both nodes are online and `attic` is still the home node.
@@ -73,7 +73,7 @@ Compare the fleet ID and authority key with your records from `attic`. You shoul
 
 ## Choose a connection
 
-On the laptop, make `home` the current context and verify that you're signed in as `alice`.
+Logging in on a fresh laptop selects `home` at once. A laptop that already had a current context keeps it until you switch. Make sure `home` is current and that you're signed in as `alice`.
 
 ```sh
 roost context list
