@@ -6,14 +6,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+use http::HeaderValue;
 use roost_api::{
-    CreateVm, Method, NodeSpec, PlanRequest, Problem, ProblemCode, PutRequest, Verdict, VmCreated,
+    CreateVm, MANAGER_HEADER, Method, NodeSpec, PlanRequest, Problem, ProblemCode, PutRequest,
+    Verdict, VmCreated,
 };
 use roost_auth::{
-    AccessRequest, AclSpec, CONVERGER, Ceilings, ChannelPrincipal, DenyCode, GrantResolved,
-    GrantSpec, GuestExposure, Lease, NodeCeiling, NodeRef, OwnerChain, Permit, PolicyKind,
-    PolicyObject, PolicySpec, Principal, Privilege, RequestTarget, RoleSpec, ScopePath, Signed,
-    Subject, Target, Use, UserSpec, UserVia, WorkloadId, authorize,
+    AccessRequest, AclSpec, CONVERGER, Ceilings, ChannelPrincipal, DelegateSpec, DenyCode,
+    GrantResolved, GrantSpec, GuestExposure, Lease, NodeCeiling, NodeRef, OwnerChain, Permit,
+    PolicyKind, PolicyObject, PolicySpec, Principal, Privilege, RequestTarget, RoleSpec, ScopePath,
+    Signed, Subject, Target, Use, UserSpec, UserVia, WorkloadId, authorize,
 };
 use roost_fleet_core::{
     CallerEvidence, ImageFacts, QUOTE_DEADLINE, REPLY_DEADLINE, RESERVATION_TTL, RefusalClass,
@@ -1018,9 +1020,20 @@ async fn maker(world: &World) -> Principal {
 
 /// What the first node, which bob has asked for the VM, asks the others.
 fn for_bob(world: &World, create: &CreateVm) -> ReserveRequest {
+    for_bob_as(world, create, None)
+}
+
+/// Bob says that `manager` will look after the VM.
+fn for_bob_as(world: &World, create: &CreateVm, manager: Option<Manager>) -> ReserveRequest {
     let home = &world.nodes[0];
     let body = serde_json::to_vec(create).unwrap();
     let mut request = request(Method::Post, "/v1/vms", body.clone().into()).unwrap();
+    let mut headers = vec![("content-type".into(), "application/json".into())];
+    if let Some(manager) = &manager {
+        let value = HeaderValue::from_str(manager.name.as_str()).unwrap();
+        request.headers_mut().insert(MANAGER_HEADER, value);
+        headers.push((MANAGER_HEADER.into(), manager.name.to_string()));
+    }
     let target = RequestTarget::Place {
         via: home.id(),
         nodes: world.nodes.iter().map(|node| node.id()).collect(),
@@ -1031,15 +1044,24 @@ fn for_bob(world: &World, create: &CreateVm) -> ReserveRequest {
     });
     let evidence = CallerEvidence {
         proof: world.sign(&home.signer(), &mut request, target, &body, on_behalf),
-        headers: vec![("content-type".into(), "application/json".into())],
+        headers,
         lease: None,
     };
     ReserveRequest {
         vm: create.id.unwrap(),
         create: Bytes64(body),
         evidence,
-        manager: None,
+        manager,
     }
+}
+
+/// What the second node says to such a request, and writes down.
+async fn answer(world: &World, request: ReserveRequest) -> (ReserveReply, Verdict) {
+    let node = &world.nodes[1];
+    let permit = asked_by_home(world, 1, "noderpc.reserve");
+    let reply = node.fleet.fleet.answer_reserve(&permit, request).await;
+    let verdict = node.fake.state().audit.last().unwrap().verdict.clone();
+    (reply.unwrap(), verdict)
 }
 
 fn asked_by_home(world: &World, at: usize, op: &'static str) -> Permit {
@@ -1108,6 +1130,25 @@ async fn each_node_decides_by_itself_who_may_create_a_vm() {
     let reason = "it does not know everything that the VM needs".to_owned();
     assert_eq!(refused(reply), (RefusalClass::Policy, reason));
     assert!(matches!(verdict, Verdict::Refused { .. }), "{verdict:?}");
+}
+
+/// The home node asks for bob, and what a service declares is changed as root of its node wrote it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_gives_nobody_a_vm_in_the_name_of_a_service() {
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
+    maker(&world).await;
+    give_bob(&world, "network", Privilege::NetworkUse, ScopePath::Root).await;
+    let service = Manager::on(name(CONVERGER), world.nodes[0].id());
+    let managed = for_bob_as(&world, &vm("declared", 1024), Some(service));
+    let (reply, verdict) = answer(&world, managed).await;
+    assert!(matches!(reply, ReserveReply::Refuse(_)), "{reply:?}");
+    let code = DenyCode::NoRole;
+    assert_eq!(verdict, Verdict::Deny { code });
+    // Everybody else is only a tag.
+    let managed = for_bob_as(&world, &vm("tagged", 1024), Some(name("tofu").into()));
+    let (reply, verdict) = answer(&world, managed).await;
+    assert!(matches!(reply, ReserveReply::Reserved(_)), "{reply:?}");
+    assert!(matches!(verdict, Verdict::Allow { .. }), "{verdict:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1182,48 +1223,52 @@ async fn a_vm_is_near_another_only_for_whoever_may_see_that() {
 /// A guest of the first node that may create VMs anywhere.
 async fn parent(world: &World) -> WorkloadId {
     let (vm, node) = (VmId::new(UnixMillis(7), [7; 10]), world.nodes[0].id());
-    let creator = world.nodes[0].creator("alice");
-    let project = name("default");
+    let who = WorkloadId {
+        vm,
+        node,
+        incarnation: Incarnation::new(UnixMillis(8), [8; 10]),
+        project: world.nodes[0].project("default"),
+        chain: OwnerChain::new(world.nodes[0].creator("alice"), vm, node),
+    };
+    grant_to(world, "ci", roomy(), &who).await;
+    who
+}
+
+fn roomy() -> Ceilings {
+    Ceilings {
+        max_vms: 10,
+        total_vcpus: 64,
+        total_memory: MiB(65536),
+        total_disk: GiB(100),
+        vm_vcpus: 4,
+        vm_memory: MiB(4096),
+        vm_disk: GiB(10),
+        persistent: true,
+        networks: ["user".parse().unwrap()].into(),
+        nodes: NodeCeiling::Any,
+        max_depth: 1,
+        ..Ceilings::default_deny()
+    }
+}
+
+async fn grant_to(world: &World, called: &str, ceilings: Ceilings, who: &WorkloadId) {
     let spec = GrantSpec {
-        project: project.clone(),
-        bind: [VmRef::Id(vm)].into(),
+        project: name("default"),
+        bind: [VmRef::Id(who.vm)].into(),
         privileges: [Privilege::VmCreate].into(),
-        ceilings: Ceilings {
-            max_vms: 10,
-            total_vcpus: 64,
-            total_memory: MiB(65536),
-            total_disk: GiB(100),
-            vm_vcpus: 4,
-            vm_memory: MiB(4096),
-            vm_disk: GiB(10),
-            persistent: true,
-            networks: ["user".parse().unwrap()].into(),
-            nodes: NodeCeiling::Any,
-            max_depth: 1,
-            ..Ceilings::default_deny()
-        },
+        ceilings,
         expires_at: None,
     };
     let resolved = GrantResolved {
-        creator: creator.clone(),
-        bound: [(vm, node)].into(),
+        creator: world.nodes[0].creator("alice"),
+        bound: [(who.vm, who.node)].into(),
         images: BTreeMap::new(),
     };
     let spec = PolicySpec::Grant {
         spec: Box::new(spec),
         resolved,
     };
-    let grant = PolicyObject::new(name("ci"), Labels::default(), None, &spec).unwrap();
-    let grant = RosterOp::PutPolicy(Box::new(grant));
-    submit(&world.nodes[0], grant).await.unwrap();
-    world.agree().await;
-    WorkloadId {
-        vm,
-        node,
-        incarnation: Incarnation::new(UnixMillis(8), [8; 10]),
-        project: world.nodes[0].project("default"),
-        chain: OwnerChain::new(creator, vm, node),
-    }
+    put(world, called, spec).await;
 }
 
 /// The guest asks its own node, which has a lease of the home node for this VM.
@@ -1237,12 +1282,14 @@ async fn create_by(
     create_with(world, who, create, RequestTarget::Place { via, nodes }).await
 }
 
-async fn create_with(
+/// What the VM needs, and what a node hears about the guest that wants it. The lease has room for all
+/// of it.
+fn asked_by(
     world: &World,
     who: &WorkloadId,
     create: &CreateVm,
     target: RequestTarget,
-) -> Result<VmCreated, Problem> {
+) -> Result<(Needs, CallerEvidence), Problem> {
     let node = &world.nodes[0];
     let (me, roster, now) = (node.id(), node.roster(), world.clock.now());
     let nodes: Vec<_> = world.nodes.iter().map(|node| node.id()).collect();
@@ -1279,6 +1326,20 @@ async fn create_with(
         headers: vec![("content-type".into(), "application/json".into())],
         lease: Some(Signed::sign(&lease, &*node.deps.node.signer).unwrap()),
     };
+    Ok((needs, evidence))
+}
+
+async fn create_with(
+    world: &World,
+    who: &WorkloadId,
+    create: &CreateVm,
+    target: RequestTarget,
+) -> Result<VmCreated, Problem> {
+    let (needs, evidence) = asked_by(world, who, create, target)?;
+    let body = serde_json::to_vec(create).unwrap();
+    let node = &world.nodes[0];
+    let (me, roster, now) = (node.id(), node.roster(), world.clock.now());
+    let guest = Principal::Workload(who.clone());
     let uses: Vec<_> = (needs.uses.iter())
         .map(|(used, target)| Use {
             privilege: used.privilege(),
@@ -1301,6 +1362,109 @@ async fn create_with(
     placement
         .create(&permit, create.clone(), body, evidence, None)
         .await
+}
+
+/// What the first node, which runs the guest, asks the others.
+fn for_guest(world: &World, who: &WorkloadId, create: &CreateVm) -> ReserveRequest {
+    let nodes = world.nodes.iter().map(|node| node.id()).collect();
+    let via = world.nodes[0].id();
+    let target = RequestTarget::Place { via, nodes };
+    let (_, evidence) = asked_by(world, who, create, target).unwrap();
+    ReserveRequest {
+        vm: create.id.unwrap(),
+        create: Bytes64(serde_json::to_vec(create).unwrap()),
+        evidence,
+        manager: None,
+    }
+}
+
+/// A guest cannot say which of them it uses, but its lease does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_goes_by_the_grant_that_the_lease_of_a_guest_names() {
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
+    let who = parent(&world).await;
+    let request = for_guest(&world, &who, &vm("child", 1024));
+    let narrow = Ceilings {
+        vm_memory: MiB(128),
+        ..roomy()
+    };
+    grant_to(&world, "narrow", narrow, &who).await;
+    let (reply, verdict) = answer(&world, request).await;
+    assert!(matches!(reply, ReserveReply::Reserved(_)), "{reply:?}");
+    assert!(matches!(verdict, Verdict::Allow { .. }), "{verdict:?}");
+}
+
+/// The home node counts what the lease says, so that is all that the guest may get for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_makes_no_vm_that_is_larger_than_its_lease() {
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
+    with_memory(&world, &[65536, 65536]);
+    let who = parent(&world).await;
+    let small = vm("child", 1024);
+    let mut large = small.clone();
+    large.spec.memory.mib = Some(MiB(2048));
+    let mut request = for_guest(&world, &who, &large);
+    request.evidence.lease = for_guest(&world, &who, &small).evidence.lease;
+    let (reply, verdict) = answer(&world, request).await;
+    assert!(matches!(reply, ReserveReply::Refuse(_)), "{reply:?}");
+    let field = "memory".to_owned();
+    let code = DenyCode::CeilingExceeded { field };
+    assert_eq!(verdict, Verdict::Deny { code });
+}
+
+/// Bob may choose this node, and has no say about the others.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_asks_whether_it_may_be_chosen_and_not_the_others() {
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
+    maker(&world).await;
+    give_bob(&world, "network", Privilege::NetworkUse, ScopePath::Root).await;
+    let on_the_second = |called: &str| {
+        let mut create = vm(called, 1024);
+        create.spec.placement.target = PlacementTarget::Node(name("roost-2"));
+        create
+    };
+    let refused = for_bob(&world, &on_the_second("web"));
+    let (reply, verdict) = answer(&world, refused).await;
+    assert!(matches!(reply, ReserveReply::Refuse(_)), "{reply:?}");
+    let code = DenyCode::UseDenied { index: 1 };
+    assert_eq!(verdict, Verdict::Deny { code });
+    let node = ScopePath::Node(NodeRef::Name(name("roost-2")));
+    give_bob(&world, "chooser", Privilege::NodeTarget, node).await;
+    let allowed = for_bob(&world, &on_the_second("db"));
+    let (reply, verdict) = answer(&world, allowed).await;
+    assert!(matches!(reply, ReserveReply::Reserved(_)), "{reply:?}");
+    assert!(matches!(verdict, Verdict::Allow { .. }), "{verdict:?}");
+}
+
+/// The node that took the request refuses these as well. A hostile one sends them on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_takes_no_vm_that_is_more_than_its_caller_may_have() {
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
+    with_memory(&world, &[65536, 65536]);
+    maker(&world).await;
+    give_bob(&world, "network", Privilege::NetworkUse, ScopePath::Root).await;
+    let who = parent(&world).await;
+    let by_guest = |create: &CreateVm| for_guest(&world, &who, create);
+    let mut passes_on = vm("passes-on", 1024);
+    passes_on.spec.delegate = Some(DelegateSpec::default());
+    let too_large = vm("too-large", 4097);
+    let field = "vmMemory".to_owned();
+    for (refused, code) in [
+        (for_bob(&world, &passes_on), DenyCode::Escalation),
+        (by_guest(&too_large), DenyCode::CeilingExceeded { field }),
+    ] {
+        let (reply, verdict) = answer(&world, refused).await;
+        assert!(matches!(reply, ReserveReply::Refuse(_)), "{reply:?}");
+        assert_eq!(verdict, Verdict::Deny { code });
+    }
+    for allowed in [
+        for_bob(&world, &vm("of-bob", 4097)),
+        by_guest(&vm("just-fits", 4096)),
+    ] {
+        let (reply, verdict) = answer(&world, allowed).await;
+        assert!(matches!(reply, ReserveReply::Reserved(_)), "{reply:?}");
+        assert!(matches!(verdict, Verdict::Allow { .. }), "{verdict:?}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
