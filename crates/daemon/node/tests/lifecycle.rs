@@ -924,6 +924,39 @@ async fn a_clone_has_the_disks_and_nothing_that_identifies_the_guest() {
 }
 
 #[tokio::test]
+async fn the_id_of_a_copy_serves_one_request_of_one_caller() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({})).await);
+    node.power(vm, PowerVerb::Stop).await;
+    let old = CloneVm {
+        id: Some(node.old_id()),
+        ..node.a_clone("copy")
+    };
+    let refused = node.try_clone(vm, old).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::Invalid);
+
+    let ask = node.a_clone("copy");
+    let copy = id(&node.try_clone(vm, ask.clone()).await.unwrap());
+    let target = node.vms.target(&VmRef::Id(vm), &name("default")).await;
+    let target = target.unwrap();
+    let uses = [(Privilege::VmCredentials, target.clone())];
+    let roster = node.deps.late.fleet().unwrap().roster();
+    let context = roster.auth(node.me(), node.deps.clock.now());
+    let by = node.another_admin();
+    let permit = node.permit_for(&context, &by, "vm.clone", &target, &uses, None);
+    let refused = node.copy(&permit, vm, ask.clone()).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::AlreadyExists);
+    let again = node.try_clone(vm, ask.clone()).await.unwrap();
+    assert_eq!(id(&again), copy);
+    assert_eq!(node.vms.list(&node.admin()).await.unwrap().len(), 2);
+
+    node.delete(copy).await;
+    let refused = node.try_clone(vm, ask).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::AlreadyExists);
+}
+
+#[tokio::test]
 async fn a_clone_needs_room_in_each_pool_for_the_disks_at_their_known_size() {
     let world = World::new();
     let node = world.boot().await;

@@ -71,7 +71,7 @@ pub struct NewVm {
     pub body: Blake3,
 }
 
-pub const STALE_ID: &str = "the id of a new VM has to be made at the time of the request";
+const STALE_ID: &str = "the id of a new VM has to be made at the time of the request";
 
 pub fn sign<T: roost_auth::SignedPayload>(node: &Node, payload: &T) -> Result<Signed<T>, Problem> {
     Signed::sign(payload, &*node.deps.node.signer).map_err(|error| internal(error.to_string()))
@@ -167,6 +167,17 @@ impl Node {
             })
         });
         Ok(state.await?)
+    }
+
+    /// Whether the same caller already made this VM with the same request. Any other use of a known
+    /// id is refused, and so is a new id that was not made just now.
+    pub async fn is_retry(&self, vm: VmId, asked_by: &str, body: Blake3) -> Result<bool, Problem> {
+        match self.id_state(vm).await? {
+            IdState::Known(row) if row.asked_by == asked_by && row.body == body => Ok(true),
+            IdState::Known(_) | IdState::Buried => Err(StoreError::Exists.into()),
+            IdState::New if self.is_fresh(vm) => Ok(false),
+            IdState::New => Err(Problem::new(ProblemCode::Invalid, STALE_ID)),
+        }
     }
 
     pub fn is_fresh(&self, vm: VmId) -> bool {

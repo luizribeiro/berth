@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Node,
-    admission::{IdState, NewVm, STALE_ID, sign, store_new},
+    admission::{NewVm, sign, store_new},
     asked_by,
     backups::how_left,
     definition::{no_capacity, unprocessable},
@@ -789,15 +789,8 @@ impl Node {
         let asked_by = asked_by(principal)?;
         let body = serde_json::to_vec(&(source, &clone));
         let body = Blake3::of(&body.map_err(|error| internal(error.to_string()))?);
-        match self.id_state(vm).await? {
-            IdState::Known(row) if (&row.asked_by, row.body) == (&asked_by, body) => {
-                return self.created(vm).await;
-            }
-            IdState::New if !self.is_fresh(vm) => {
-                return Err(Problem::new(ProblemCode::Invalid, STALE_ID));
-            }
-            IdState::New => {}
-            IdState::Known(_) | IdState::Buried => return Err(StoreError::Exists.into()),
+        if self.is_retry(vm, &asked_by, body).await? {
+            return self.created(vm).await;
         }
         let stored = self.row(source).await?;
         if let Some(lock) = &stored.record.lock {

@@ -675,8 +675,23 @@ impl Node {
         }
     }
 
+    /// Somebody else with the same rights.
+    pub fn another_admin(&self) -> Principal {
+        Principal::LocalAdmin {
+            node: self.me(),
+            uid: 1,
+            manifest: None,
+        }
+    }
+
     pub fn new_id(&self) -> VmId {
         VmId::new(self.deps.clock.now(), rand::random())
+    }
+
+    /// Too old for a VM that is asked for now.
+    pub fn old_id(&self) -> VmId {
+        let made = self.deps.clock.now().0 - 11 * 60 * 1_000;
+        VmId::new(UnixMillis(made), rand::random())
     }
 
     pub fn permit(&self, op: &str, target: &Target) -> Permit {

@@ -17,7 +17,7 @@ use roost_api::{
     Backup, BackupAccess, BackupKeySpec, BackupVm, DesiredPower, OpKind, OpState, Operation,
     Problem, ProblemCode, PutRequest, RestoreBackup, Vm, VmCreated,
 };
-use roost_auth::{Permit, Privilege, Target};
+use roost_auth::{Permit, Principal, Privilege, Target};
 use roost_backup_core::BackedUpVm;
 use roost_host::HostEffects as _;
 use roost_privd_proto::{CoreRequest, HostRefusal, HostRequest, PoolId, RefusalKind, UnitVerb};
@@ -146,13 +146,17 @@ async fn backups(node: &Node) -> Vec<Backup> {
 }
 
 async fn on_backup(node: &Node, op: &str, backup: BackupId) -> Permit {
+    on_backup_as(node, &node.admin(), op, backup).await
+}
+
+async fn on_backup_as(node: &Node, who: &Principal, op: &str, backup: BackupId) -> Permit {
     let service = node.deps.late.backups().unwrap();
     let target = service.target(backup).await.unwrap();
     let uses = [Privilege::VmConfigure, Privilege::VmCredentials];
     let uses = uses.map(|privilege| (privilege, target.clone()));
     let roster = node.deps.late.fleet().unwrap().roster();
     let context = roster.auth(node.me(), node.deps.clock.now());
-    node.permit_for(&context, &node.admin(), op, &target, &uses, None)
+    node.permit_for(&context, who, op, &target, &uses, None)
 }
 
 /// What the computer of the owner does with the recovery key.
@@ -421,6 +425,34 @@ fn a_restore_that_is_asked_for_twice_makes_one_vm() {
         let created = send(&node, backup, asked).await.unwrap();
         assert_eq!(id(&restored(&node, created).await), copy);
         assert_eq!(node.vms.list(&node.admin()).await.unwrap().len(), 2);
+    });
+}
+
+#[test]
+fn the_id_of_a_restored_vm_serves_one_request_of_one_caller() {
+    let world = world();
+    roostd(async {
+        let node = world.boot().await;
+        let vm = a_vm(&world, &node).await;
+        let backup = back_up(&node, vm).await;
+        let asked = request(&node, backup, "web-old", |_| {}).await;
+        let mut old = asked.clone();
+        old.id = Some(node.old_id());
+        let refused = send(&node, backup, old).await.unwrap_err();
+        assert_eq!(refused.code, ProblemCode::Invalid);
+
+        let created = send(&node, backup, asked.clone()).await.unwrap();
+        let copy = id(&restored(&node, created).await);
+        let permit = on_backup_as(&node, &node.another_admin(), "backup.restore", backup).await;
+        let refused = node.vms.restore_beside(&permit, asked.clone()).await;
+        assert_eq!(refused.unwrap_err().code, ProblemCode::AlreadyExists);
+        assert_eq!(node.vms.list(&node.admin()).await.unwrap().len(), 2);
+
+        let permit = node.on("vm.delete", copy).await;
+        let deleted = node.vms.delete(&permit, Default::default()).await;
+        assert_eq!(node.finished(&deleted.unwrap()).await.error, None);
+        let refused = send(&node, backup, asked).await.unwrap_err();
+        assert_eq!(refused.code, ProblemCode::AlreadyExists);
     });
 }
 
