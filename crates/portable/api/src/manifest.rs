@@ -18,10 +18,11 @@ use crate::{
 };
 
 /// A complete set of declared objects: what `roost apply` reads and the Nix module writes.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct Manifest {
-    pub version: u32,
+    #[schemars(with = "u32")]
+    pub version: ManifestVersion,
     /// All defaults and limits that the fleet has for its VMs, also for those of single projects.
     /// They replace what somebody has set by hand, so a limit that is not in here is lifted.
     pub fleet_settings: Option<FleetSettings>,
@@ -52,7 +53,7 @@ pub struct Manifest {
 
 validate! {
     Manifest: |manifest, issues| {
-        if manifest.version != Manifest::VERSION {
+        if manifest.version.0 != Manifest::VERSION {
             issues.add(
                 "version",
                 code::UNSUPPORTED,
@@ -93,30 +94,13 @@ validate! {
     }
 }
 
-impl Default for Manifest {
+/// A file that names none is for this release.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManifestVersion(pub u32);
+
+impl Default for ManifestVersion {
     fn default() -> Self {
-        Self {
-            version: Self::VERSION,
-            fleet_settings: None,
-            projects: BTreeMap::new(),
-            users: BTreeMap::new(),
-            groups: BTreeMap::new(),
-            roles: BTreeMap::new(),
-            acl: BTreeMap::new(),
-            tokens: BTreeMap::new(),
-            devices: BTreeMap::new(),
-            relays: BTreeMap::new(),
-            backup_keys: BTreeMap::new(),
-            nodes: BTreeMap::new(),
-            grants: BTreeMap::new(),
-            node_settings: None,
-            storage_pools: BTreeMap::new(),
-            images: BTreeMap::new(),
-            volumes: BTreeMap::new(),
-            vms: BTreeMap::new(),
-            revoked_keys: BTreeSet::new(),
-            signed_changes: Vec::new(),
-        }
+        Self(Manifest::VERSION)
     }
 }
 
