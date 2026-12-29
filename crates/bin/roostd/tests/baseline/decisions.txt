@@ -357,6 +357,22 @@ event.watch Has root: storage.read on storage /storage/fast -> yes
 event.watch Has root: vm.read on vm /projects/lab -> yes
 event.watch Has root: volume.read on volume /volumes/fast in lab -> yes
 
+# events::whoever_holds_one_right_hears_exactly_about_the_kinds_that_it_shows
+event.watch Has vera on a socket: access.read on access /access -> no; yes; no
+event.watch Has vera on a socket: fleet.modify on fleet /fleet -> no; yes; no
+event.watch Has vera on a socket: fleet.read on fleet /fleet -> no; yes; no
+event.watch Has vera on a socket: fleet.read on fleet /fleet settings fleet -> no; yes; no
+event.watch Has vera on a socket: grant.read on grant /projects/lab grant fast in lab -> no; yes; no
+event.watch Has vera on a socket: image.read on image /images/fast -> no; yes; no
+event.watch Has vera on a socket: key.read on key /access device fast -> no; yes; no
+event.watch Has vera on a socket: key.read on key /access token fast -> no; yes; no
+event.watch Has vera on a socket: node.read on node /nodes/home -> no; yes; no
+event.watch Has vera on a socket: project.read on project /projects/lab project lab in lab -> no; yes; no
+event.watch Has vera on a socket: relay.read on relay /fleet relay fast -> no; yes; no
+event.watch Has vera on a socket: storage.read on storage /storage/fast -> no; yes; no
+event.watch Has vera on a socket: vm.read on vm /projects/lab -> yes; no
+event.watch Has vera on a socket: volume.read on volume /volumes/fast in lab -> no; yes; no
+
 # events::whoever_is_slow_to_read_events_misses_none
 event.watch Has root: storage.read on storage /storage/fast -> yes
 
