@@ -11,13 +11,14 @@ use schemars::{Schema, schema_for};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::options;
+use crate::{options, permissions};
 
 /// Holds nothing but generated files, so others in it are deleted.
 const SCHEMA_DIR: &str = "crates/portable/api/schema";
 pub const OPENAPI: &str = "crates/portable/api/openapi.json";
 pub const MANIFEST: &str = "crates/portable/api/schema/manifest.json";
 const OPTIONS: &str = "nix/generated/options.nix";
+const PERMISSIONS: &str = "docs/permissions.md";
 
 /// Contents by path, relative to the repository.
 pub type Files = BTreeMap<PathBuf, String>;
@@ -79,6 +80,7 @@ pub fn generated() -> anyhow::Result<Files> {
     let options = options::options(manifest.as_value(), &fleet_wide)?;
     files.insert(OPTIONS.into(), options);
     files.insert(OPENAPI.into(), json(roost_api::openapi())?);
+    files.insert(PERMISSIONS.into(), permissions::page());
     Ok(files)
 }
 

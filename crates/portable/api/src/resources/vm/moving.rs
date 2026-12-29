@@ -33,7 +33,7 @@ object_family! {
     /// Cancelling a move touches none of these. It gives the destination nothing, and has to work after
     /// that node has left the fleet.
     MoveObject {
-        /// the VM that the destination gets, in the same project, unless the move is cancelled
+        /// the project of the VM, unless the move is cancelled
         Any NewVm: [VmCreate],
         /// the destination, unless the move is cancelled
         Any Destination: [NodeTarget],

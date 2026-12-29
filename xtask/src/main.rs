@@ -1,6 +1,7 @@
 mod deps;
 mod features;
 mod options;
+mod permissions;
 mod schema;
 
 use std::path::Path;

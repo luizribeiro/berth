@@ -103,6 +103,7 @@
           src = sourceWith [
             (lib.fileset.fileFilter (file: file.hasExt "nix") ../nix)
             ../docs/feature-index.json
+            ../docs/permissions.md
           ];
           buildPhaseCargoCommand = ''
             cargo xtask deps

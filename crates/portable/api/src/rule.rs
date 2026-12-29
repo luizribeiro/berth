@@ -156,7 +156,7 @@ object_family! {
         /// the network of the project, when the guest reaches services of the host or a port is open on
         /// more than the loopback address
         Any OpenNetwork: [NetworkExpose],
-        /// the project, when the VM may run VMs of its own
+        /// the project of the VM, when it may run VMs of its own
         Any Nested: [VmNest],
         /// each node that may run the VM, when the spec says where it should
         Any Node: [NodeTarget],
