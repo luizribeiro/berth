@@ -957,7 +957,7 @@ mod tests {
     }
 
     #[test]
-    fn the_index_has_every_feature_and_input() -> Result<()> {
+    fn schemas_and_feature_index_are_current() -> Result<()> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         // The inputs come from these files, so a new one is missing until they are written.
         schema::check(&root, &schema::generated()?)?;

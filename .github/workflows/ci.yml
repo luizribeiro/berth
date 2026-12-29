@@ -103,7 +103,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cargo-cache: test
-      - run: .github/each just test deps schema-check
+      - run: .github/each just test deps
       - if: matrix.os == 'ubuntu-26.04'
         run: ROOST_DOCS_RELEASE=1 just docs-check
 
@@ -117,7 +117,19 @@ jobs:
         with:
           store: true
           cargo-cache: e2e
-      - run: .github/each 'just e2e' $(basename --suffix .rs crates/tests/e2e/tests/*.rs)
+      - run: |
+          files=(crates/tests/e2e/tests/*.rs)
+          files=("${files[@]##*/}")
+          suites=("${files[@]%.rs}")
+          mkdir -p target
+          products=$(mktemp -d "$PWD/target/e2e-bin.XXXXXXXX")
+          trap 'rm -rf "$products"' EXIT
+          if just e2e-prepare "$products" "${suites[@]}"; then
+            export ROOST_E2E_PRODUCTS="$products"
+          else
+            echo "::warning::Shared setup failed. Retrying per suite to isolate fixture failures."
+          fi
+          .github/each 'just e2e' "${suites[@]}"
 
   # Two targets of a backend can need different runners and have cases of the same name.
   conformance:

@@ -1,7 +1,7 @@
 //! Who may do what, on two real nodes of one fleet. Every rule is tried on the home node, on the
 //! other one, through lists that ask both, through placement and through requests that one node
 //! passes on to another.
-//! fixtures: none
+//! fixtures: roost-bundle
 #![allow(clippy::unwrap_used)]
 
 use std::{

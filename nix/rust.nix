@@ -108,7 +108,6 @@
           ];
           buildPhaseCargoCommand = ''
             cargo xtask deps
-            cargo xtask schema --check
             cargo test --package xtask features::
           ''
           # The tests for macOS are in no list, and a list from there lacks those for Linux.
