@@ -670,7 +670,7 @@ impl FleetService for TestFleet {
 }
 
 /// Says that a VM fits on every node that its spec allows, and puts it on this one after it
-/// has checked the evidence like another node would. It remembers no manager.
+/// has checked the evidence like another node would. A manager gets the VM again that it has here.
 pub struct TestPlacement(pub Deps);
 
 #[async_trait]
@@ -731,6 +731,16 @@ impl PlacementService for TestPlacement {
         }
         let vm = request.id.ok_or_else(|| refused("the VM has no id"))?;
         let admission = self.0.late.admission()?;
+        if manager.is_some() {
+            let called = VmRef::Name(request.name.clone());
+            let known = self.0.late.vms()?.target(&called, &request.project).await;
+            if let Ok(known) = known
+                && known.managed_by == manager
+                && let Some(known) = known.vm
+            {
+                return admission.created(known).await;
+            }
+        }
         let is_leased = evidence.lease.is_some();
         let reserve = ReserveRequest {
             vm,

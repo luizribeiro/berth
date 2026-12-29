@@ -3384,6 +3384,55 @@ vm.patch Permit kay with kay-laptop: vm.configure on vm /vms/web in lab [vm.read
 vm.patch Screen alice with alice-laptop: vm.configure on vm /vms/web in lab [vm.read] -> allow
 vm.patch Screen kay with kay-laptop: vm.configure on vm /vms/web in lab [vm.read] -> allow
 
+# refusals::nobody_but_a_guest_passes_a_grant_on
+audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+vm.patch Deny alice with alice-laptop: vm /vms/web in lab -> Escalation
+vm.patch Screen alice with alice-laptop: vm.configure on vm /vms/web in lab [vm.read] -> allow
+
+# refusals::only_a_person_or_a_token_moves_a_vm
+audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+vm.move Deny service nix: vm /vms/web in lab -> NoRole
+vm.move Screen service nix: vm.configure on vm /vms/web in lab [] -> allow
+
+# refusals::the_vm_that_a_manager_has_is_shown_only_to_whoever_may_read_it
+audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
+vm.create Deny oscar with oscar-laptop: vm /projects/lab -> NoRole
+vm.create Has alice with alice-laptop: vm.credentials on vm /projects/lab -> yes
+vm.create Has alice with alice-laptop: vm.read on vm /projects/lab -> yes
+vm.create Has oscar with oscar-laptop: vm.credentials on vm /projects/lab -> no
+vm.create Has oscar with oscar-laptop: vm.read on vm /projects/lab -> no; yes
+vm.create Permit alice with alice-laptop: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=2048 networks=[user] nodes=[home] reach=lan vcpus=2 as tofu -> allow by acl alice
+vm.create Permit oscar with oscar-laptop: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=2048 networks=[user] nodes=[home] reach=lan vcpus=2 as tofu -> allow by acl oscar-lab
+vm.create Screen alice with alice-laptop: vm.create on vm /projects/lab [] as tofu -> allow
+vm.create Screen oscar with oscar-laptop: vm.create on vm /projects/lab [] as tofu -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab of tofu -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab of tofu [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab of tofu [] -> allow
+
+# refusals::whoever_cannot_read_the_policy_asks_only_about_themselves
+access.effective Deny oscar with oscar-laptop: access /access -> NoRole
+access.effective Has alice with alice-laptop: access.read on access /access -> yes
+access.effective Has oscar with oscar-laptop: access.read on access /access -> no
+access.effective Permit alice with alice-laptop: nothing on access /access [] -> allow by AnyPrincipal
+access.effective Permit oscar with oscar-laptop: nothing on access /access [] -> allow by AnyPrincipal
+audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
+
 # route_walk::manifest::a_manifest_that_others_can_change_gives_nothing
 project.put Permit root for nix: project.modify on project /projects/shop project shop in shop [project.read] as nix -> allow by LocalAdmin
 project.put Permit service nix: project.modify on project /projects/shop project shop in shop [project.read] as nix -> NoRole

@@ -1,0 +1,107 @@
+//! What a handler refuses by itself, although the caller has every right that the operation asks for.
+//! The audit log has it like any other decision.
+
+use http::StatusCode;
+use roost_api::{AuditRecord, MANAGER_HEADER, OpSpec, Verdict, VmCreated, ops};
+use roost_auth::{DenyCode, PolicySpec, Privilege, RoleSpec, Subject};
+use roost_types::VmId;
+use serde_json::{Value, json};
+
+use crate::world::{Answer, Caller, World, acl, name, request, user};
+
+async fn is_refused(world: &World, op: &OpSpec, answer: &Answer, code: DenyCode, why: &str) {
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+    let detail = answer.body["detail"].as_str().unwrap();
+    assert!(detail.contains(why), "{detail}");
+    // Equal refusals in quick succession share a record, which has the id of the first request.
+    let expected = Verdict::Deny { code };
+    let log = world.audit().await;
+    let is_there = |record: &AuditRecord| record.op == op.id && record.verdict == expected;
+    assert!(log.iter().any(is_there), "{log:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_but_a_guest_passes_a_grant_on() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let delegate = json!({ "delegate": { "privileges": ["vm.create"] } });
+    let answer = world.change_as(Caller::Admin, &web, &delegate).await;
+    let (op, why) = (ops::VM_PATCH.spec, "only a guest can pass a grant on");
+    is_refused(&world, op, &answer, DenyCode::Escalation, why).await;
+    assert_eq!(world.idle(&web).await.spec, web.spec);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_person_or_a_token_moves_a_vm() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let nix = Subject::Service {
+        name: name("nix"),
+        node: name("home"),
+    };
+    world.fleet.put("nix-admin", &acl("/", nix, "admin"));
+    let path = format!("/v1/vms/{}/move", web.metadata.id);
+    for cancel in [false, true] {
+        let body = json!({ "to": world.attic, "cancel": cancel });
+        let (op, ask) = (ops::VM_MOVE.spec, request("POST", &path, &body));
+        let answer = world.ask(Caller::Service, op, ask).await;
+        let why = "only a person or a token";
+        is_refused(&world, op, &answer, DenyCode::NoRole, why).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_cannot_read_the_policy_asks_only_about_themselves() {
+    let world = World::new().await;
+    let op = ops::ACCESS_EFFECTIVE.spec;
+    let ask = |query: &str| {
+        let path = format!("/v1/access/effective?path=/projects/lab{query}");
+        request("GET", &path, &Value::Null)
+    };
+    let oscar = Caller::ForeignOperator;
+    let own = world.ask(oscar, op, ask("")).await;
+    assert_eq!(own.status, StatusCode::OK, "{}", own.body);
+    let answer = world.ask(oscar, op, ask("&user=alice")).await;
+    let why = "only somebody who may read the policy";
+    is_refused(&world, op, &answer, DenyCode::NoRole, why).await;
+    let answer = world.ask(Caller::Admin, op, ask("&user=oscar")).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+}
+
+/// Whoever creates a VM for a manager gets the one that the manager has by this name.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_vm_that_a_manager_has_is_shown_only_to_whoever_may_read_it() {
+    let world = World::new().await;
+    let op = ops::VM_CREATE.spec;
+    let maker = |more: &[Privilege]| {
+        let privileges = [Privilege::VmCreate, Privilege::NetworkUse];
+        let role = RoleSpec {
+            privileges: privileges.iter().chain(more).copied().collect(),
+            ..RoleSpec::default()
+        };
+        world.fleet.put("maker", &PolicySpec::Role(role));
+    };
+    maker(&[]);
+    let entry = acl("/projects/lab", user("oscar"), "maker");
+    world.fleet.put("oscar-lab", &entry);
+    let make = async |caller: Caller| {
+        let id = VmId::new(world.deps.clock.now(), rand::random());
+        let body = json!({ "id": id, "name": "web", "project": "lab", "spec": {} });
+        let mut ask = request("POST", "/v1/vms", &body);
+        let headers = ask.headers_mut();
+        headers.insert(MANAGER_HEADER, "tofu".parse().unwrap());
+        world.ask(caller, op, ask).await
+    };
+    let first = make(Caller::Admin).await;
+    assert_eq!(first.status, StatusCode::ACCEPTED, "{}", first.body);
+    let first: VmCreated = serde_json::from_value(first.body).unwrap();
+    world.idle(&first.vm).await;
+    let answer = make(Caller::ForeignOperator).await;
+    let why = "the manager has a VM of this name";
+    is_refused(&world, op, &answer, DenyCode::NoRole, why).await;
+    maker(&[Privilege::VmRead]);
+    let answer = make(Caller::ForeignOperator).await;
+    assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+    let seen: VmCreated = serde_json::from_value(answer.body).unwrap();
+    assert_eq!(seen.vm.metadata.id, first.vm.metadata.id);
+}
