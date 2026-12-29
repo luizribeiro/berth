@@ -22,7 +22,7 @@ use roost_client::{Client, ClientError, ConnectOptions, Context, RequestSigner};
 use roost_fleet_core::NodeAddr;
 use roost_spec::PlacementTarget;
 use roost_transport::{Connection, DialError, Dialer, MemoryTransport, PathInfo};
-use roost_types::{Blake3, Name, Sha256};
+use roost_types::{Blake3, Sha256};
 
 use crate::{
     fleet::{Answer, Fleet, addr, misdirected, name, node, now, ok, problem, status},
@@ -322,17 +322,9 @@ async fn a_list_asks_every_node_unless_only_one_is_wanted() {
 }
 
 fn create(pins: &[(&str, Sha256)]) -> CreateVm {
-    CreateVm {
-        id: None,
-        name: name("web"),
-        project: Name::default_project(),
-        labels: Default::default(),
-        spec: Default::default(),
-        pins: pins
-            .iter()
-            .map(|(image, pin)| (name(image), *pin))
-            .collect(),
-    }
+    let pins: std::collections::BTreeMap<_, _> = pins.iter().copied().collect();
+    let create = serde_json::json!({ "name": "web", "spec": {}, "pins": pins });
+    serde_json::from_value(create).unwrap()
 }
 
 #[tokio::test]

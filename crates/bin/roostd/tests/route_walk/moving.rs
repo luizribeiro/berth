@@ -51,12 +51,7 @@ fn let_oscar_move(world: &World) {
 
 /// Only on paper, which takes the same rights.
 fn to(node: NodeId) -> MoveVm {
-    MoveVm {
-        to: NodeRef::Id(node),
-        switch_backend: None,
-        dry_run: true,
-        cancel: false,
-    }
+    serde_json::from_value(json!({ "to": node, "dryRun": true })).unwrap()
 }
 
 /// `web` with a disk, so that a move also needs a pool.

@@ -5,14 +5,14 @@
 use std::{path::Path, process::Stdio, time::Duration};
 
 use roost_api::{
-    ConsoleQuery, CreateVm, ImagePath, ImportQuery, NoBody, NoPath, NoQuery, OpState, PlanRequest,
-    ProjectQuery, StreamChannel, Vm, VmPath, ops,
+    ConsoleQuery, ImagePath, ImportQuery, NoBody, NoPath, NoQuery, OpState, ProjectQuery,
+    StreamChannel, Vm, VmPath, ops,
 };
 use roost_client::{Client, Upload};
 use roost_e2e::{Instance, InstanceOptions, bin, fixture};
-use roost_spec::{VmPhase, VmSpec};
+use roost_spec::VmPhase;
 use roost_transport::ApiStream;
-use roost_types::{ImageFormat, Labels, Name, VmId, VmRef};
+use roost_types::{ImageFormat, Name, VmId, VmRef};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::json;
 use tokio::{
@@ -216,7 +216,7 @@ impl Guest {
         let image = client.upload(&ops::IMAGE_IMPORT, path, query, upload).await;
         image.unwrap();
 
-        let spec: VmSpec = serde_json::from_value(json!({
+        let spec = json!({
             "cpu": { "vcpus": 2 },
             "memory": { "mib": 1024 },
             "disks": { "root": { "source": { "image": "debian" }, "bootOrder": 1 } },
@@ -226,22 +226,12 @@ impl Guest {
             // Its ports are for the program in the user data.
             "agent": { "install": "off" },
             "protected": false,
-        }))
-        .unwrap();
-        let request = PlanRequest {
-            id: None,
-            project: Name::default_project(),
-            spec: spec.clone(),
-        };
+        });
+        let request = serde_json::from_value(json!({ "spec": spec })).unwrap();
         let plan = client.call(&ops::PLACEMENT_PLAN, NoPath {}, NoQuery {}, request);
-        let create = CreateVm {
-            id: None,
-            name: name("web"),
-            project: Name::default_project(),
-            labels: Labels::default(),
-            spec,
-            pins: plan.await.unwrap().pins,
-        };
+        let pins = plan.await.unwrap().pins;
+        let create = json!({ "name": "web", "spec": spec, "pins": pins });
+        let create = serde_json::from_value(create).unwrap();
         let created = client.call(&ops::VM_CREATE, NoPath {}, NoQuery {}, create);
         let created = created.await.unwrap();
         let done = client.wait(&created.operation, PATIENCE).await.unwrap();

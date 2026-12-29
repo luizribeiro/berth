@@ -21,7 +21,7 @@ use roost_api::{
 use roost_client::ClientError;
 use roost_e2e::{Instance, Target, fixture};
 use roost_spec::VmPhase;
-use roost_types::{Labels, Name, UnixMillis, VmId, VmRef};
+use roost_types::{UnixMillis, VmId, VmRef};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 
@@ -39,14 +39,7 @@ fn new_id() -> VmId {
 }
 
 fn create(id: VmId, name: &str, spec: Value) -> CreateVm {
-    CreateVm {
-        id: Some(id),
-        name: name.parse().unwrap(),
-        project: Name::default_project(),
-        labels: Labels::default(),
-        spec: serde_json::from_value(spec).unwrap(),
-        pins: Default::default(),
-    }
+    serde_json::from_value(json!({ "id": id, "name": name, "spec": spec })).unwrap()
 }
 
 const CREATE_WEB: [&str; 7] = [

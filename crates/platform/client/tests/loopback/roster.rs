@@ -12,7 +12,7 @@ use roost_fleet_core::{
     Assurance, Genesis, KeyEvidence, NodeRecord, Origin, RelayRecord, Removed, Roster, RosterOp,
     Tombstone,
 };
-use roost_types::{Arch, Epoch, InviteId, Labels, Name, UnixMillis};
+use roost_types::{Arch, Epoch, InviteId, Labels, UnixMillis};
 
 use crate::{
     fleet::{Fleet, addr, member, name, node, node_key, ok, problem, status},
@@ -134,14 +134,8 @@ async fn a_plan_is_judged_by_the_newest_roster() {
     let mut context = fleet.context([3, 1]);
     context.members.remove(1);
     let client = fleet.client_of(context, ConnectOptions::default());
-    let create = CreateVm {
-        id: None,
-        name: name("web"),
-        project: Name::default_project(),
-        labels: Labels::default(),
-        spec: Default::default(),
-        pins: Default::default(),
-    };
+    let create = serde_json::json!({ "name": "web", "spec": {} });
+    let create: CreateVm = serde_json::from_value(create).unwrap();
     for _ in 0..2 {
         let made = client.call(&VM_CREATE, NoPath {}, NoQuery {}, create.clone());
         made.await.unwrap();

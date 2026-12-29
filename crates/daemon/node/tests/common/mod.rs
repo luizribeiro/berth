@@ -49,7 +49,7 @@ use roost_store::{Expect, Record, Store, StoreError, Tx};
 use roost_transport::{BoxIo, MemoryTransport};
 use roost_types::{
     AgentHello, Arch, Blake3, Bytes64, Epoch, GiB, GuestMetadata, GuestReport, ImageFormat,
-    Incarnation, Labels, Mac, MiB, Millis, Name, NicReport, NodeId, OperationId, RuntimeId, Sha256,
+    Incarnation, Mac, MiB, Millis, Name, NicReport, NodeId, OperationId, RuntimeId, Sha256,
     UniqueName, UnixMillis, VmId, VmRef, VolumeId,
 };
 use roost_vmm_proto::{
@@ -922,12 +922,7 @@ impl Node {
     }
 
     pub fn a_clone(&self, called: &str) -> CloneVm {
-        CloneVm {
-            id: Some(self.new_id()),
-            name: name(called),
-            project: None,
-            labels: Labels::default(),
-        }
+        serde_json::from_value(json!({ "id": self.new_id(), "name": called })).unwrap()
     }
 
     /// Waits until the VM is in the phase, and nothing works on it.

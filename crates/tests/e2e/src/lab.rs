@@ -1,10 +1,9 @@
 use anyhow::{Context as _, ensure};
-use roost_api::{
-    DesiredPower, MoveReply, MoveVm, NoBody, Node, NodePath, NodeRef, ProjectQuery, Vm, VmPath, ops,
-};
+use roost_api::{DesiredPower, MoveReply, NoBody, Node, NodePath, ProjectQuery, Vm, VmPath, ops};
 use roost_client::{Client, ConnectOptions, ContextStore, Selection};
 use roost_spec::VmPhase;
 use roost_types::{Name, NodeId, VmId, VmRef};
+use serde_json::json;
 
 use crate::{Instance, assert_vm_identity};
 
@@ -94,12 +93,7 @@ impl VmHandle {
     }
 
     async fn request(&self, to: NodeId, dry_run: bool) -> anyhow::Result<MoveReply> {
-        let body = MoveVm {
-            to: NodeRef::Id(to),
-            switch_backend: None,
-            dry_run,
-            cancel: false,
-        };
+        let body = serde_json::from_value(json!({ "to": to, "dryRun": dry_run }))?;
         let query = ProjectQuery { project: None };
         Ok(self.client.move_vm(self.path(), query, body).await?)
     }

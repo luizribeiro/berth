@@ -13,12 +13,12 @@ use std::{
 
 use roost_api::{
     ConvertImage, CreateVm, DeleteQuery, DeleteVmQuery, Image, ImagePath, ImageState, ImportQuery,
-    List, ListQuery, NoBody, NoPath, NoQuery, OpState, Operation, PlanReply, PlanRequest, Problem,
-    ProblemCode, ProjectQuery, Vm, VmPath, Volume, ops,
+    List, ListQuery, NoBody, NoPath, NoQuery, OpState, Operation, PlanReply, Problem, ProblemCode,
+    ProjectQuery, Vm, VmPath, Volume, ops,
 };
 use roost_client::{Client, ClientError, Upload};
 use roost_e2e::{Instance, InstanceOptions, Target, bin, fixture};
-use roost_types::{ImageFormat, Labels, Name, Sha256, VmId, VmRef};
+use roost_types::{ImageFormat, Name, Sha256, VmId, VmRef};
 use serde_json::json;
 use tokio::time::sleep;
 
@@ -299,22 +299,11 @@ async fn a_sparse_raw_image_round_trips_through_qcow2() {
 fn create(vm: &str, mut spec: serde_json::Value, plan: &PlanReply) -> CreateVm {
     // Every test here deletes what it made.
     spec["protected"] = false.into();
-    CreateVm {
-        id: None,
-        name: name(vm),
-        project: Name::default_project(),
-        labels: Labels::default(),
-        spec: serde_json::from_value(spec).unwrap(),
-        pins: plan.pins.clone(),
-    }
+    serde_json::from_value(json!({ "name": vm, "spec": spec, "pins": plan.pins })).unwrap()
 }
 
 async fn plan(client: &Client, spec: &serde_json::Value) -> PlanReply {
-    let request = PlanRequest {
-        id: None,
-        project: Name::default_project(),
-        spec: serde_json::from_value(spec.clone()).unwrap(),
-    };
+    let request = serde_json::from_value(json!({ "spec": spec })).unwrap();
     client
         .call(&ops::PLACEMENT_PLAN, NoPath {}, NoQuery {}, request)
         .await
