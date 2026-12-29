@@ -265,21 +265,13 @@ fn declares_create(manifest: &Manifest, create: &CreateVm) -> bool {
     })
 }
 
-/// A VM or a volume whose data goes with its entry. Once the entry is gone, the manifest cannot say
+/// An object whose data goes with its entry. Once the entry is gone, the manifest cannot say
 /// it any more.
 #[derive(Serialize, Deserialize)]
 pub struct Disposable {
     kind: Kind,
     project: Name,
     name: Name,
-}
-
-fn disposable(kind: Kind, project: &Name, name: &Name) -> Disposable {
-    Disposable {
-        kind,
-        project: project.clone(),
-        name: name.clone(),
-    }
 }
 
 impl Record for Disposable {
@@ -293,13 +285,12 @@ impl Record for Disposable {
 
 /// Remembers which data may be deleted.
 fn remember(tx: &mut Tx<'_>, manifest: &Manifest) -> Result<(), StoreError> {
-    let vms = (manifest.vms.iter())
-        .map(|(name, vm)| (disposable(Kind::Vm, &vm.project, name), vm.on_remove));
-    let volumes = manifest.volumes.iter().map(|(name, volume)| {
-        let data = disposable(Kind::Volume, &volume.project, name);
-        (data, volume.on_remove)
-    });
-    for (data, on_remove) in vms.chain(volumes) {
+    for ((kind, project, name), on_remove) in manifest.data() {
+        let data = Disposable {
+            kind,
+            project,
+            name,
+        };
         let key = data.key();
         let known = tx.get::<Disposable>(&key)?.is_some();
         match (on_remove == OnRemove::DeleteData, known) {
@@ -537,7 +528,12 @@ impl Call {
         else {
             return Ok(false);
         };
-        let key = disposable(*kind, project, name).key();
+        let data = Disposable {
+            kind: *kind,
+            project: project.clone(),
+            name: name.clone(),
+        };
+        let key = data.key();
         let store = &self.deps().store;
         let known = store.read(move |tx| tx.get::<Disposable>(&key)).await?;
         Ok(known.is_some())

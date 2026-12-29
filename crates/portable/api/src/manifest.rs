@@ -334,6 +334,9 @@ impl VmEntry {
     }
 }
 
+/// What should happen to data, by the kind, the project and the name of the object that has it.
+pub(crate) type Data = BTreeMap<(Kind, Name, Name), OnRemove>;
+
 /// Whether a manifest says the same as a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Declaration<'a> {
@@ -397,6 +400,17 @@ impl Manifest {
     pub fn adopts(&self, kind: Kind, name: &Name) -> bool {
         let entry = collection(kind).and_then(|collection| (collection.entry)(self, name));
         entry.is_some_and(|entry| entry.adopt)
+    }
+
+    /// What the entries say about data. Whoever deletes objects has to remember it, because the entry
+    /// is gone by then.
+    pub fn data(&self) -> Data {
+        let vms = self.vms.iter().map(|(name, vm)| {
+            let object = (Kind::Vm, vm.project.clone(), name.clone());
+            (object, vm.on_remove)
+        });
+        let others = COLLECTIONS.iter().flat_map(|found| (found.data)(self));
+        vms.chain(others).collect()
     }
 
     /// The declared [`PutRequest`] as JSON.

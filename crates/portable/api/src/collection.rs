@@ -10,7 +10,8 @@ use serde_json::Value;
 
 use crate::{
     Applied, COLLECTIONS, DeleteQuery, Entry, Kind, List, ListQuery, Manifest, NoBody, NoPath, Op,
-    OpSpec, PathParams, PutKey, PutQuery, PutRequest, Validate, ops, validate::prefixed,
+    OpSpec, PathParams, PutKey, PutQuery, PutRequest, Validate, manifest::Data, ops,
+    validate::prefixed,
 };
 
 /// A resource that the CLI, the daemon and manifests treat like all others.
@@ -65,6 +66,7 @@ pub struct CollectionSpec {
     pub delete: &'static OpSpec,
     pub spec_schema: fn() -> Schema,
     pub(crate) entry: fn(&Manifest, &Name) -> Option<PlainEntry>,
+    pub(crate) data: fn(&Manifest) -> Data,
     /// Checks what a PUT of each entry would send.
     pub(crate) check: fn(&Manifest, &mut Issues),
     /// What the body of a PUT asks for, as [`PlainEntry::put`].
@@ -91,6 +93,11 @@ impl CollectionSpec {
             C::IN_PROJECT || !C::HAS_DATA,
             "whoever remembers which data may go knows it by its project and its name"
         );
+        assert!(
+            matches!(C::KIND, Kind::Volume) || !C::HAS_DATA,
+            "only volumes have a place in the ledger of the converger, which remembers whether the \
+             data of an object may go"
+        );
         Self {
             kind: C::KIND,
             property: C::PROPERTY,
@@ -108,6 +115,13 @@ impl CollectionSpec {
                     adopt: entry.adopt(),
                     put: plain::<C::Spec>(entry.put()).ok()?,
                 })
+            },
+            data: |manifest| {
+                let data = C::entries(manifest).iter().filter_map(|(name, entry)| {
+                    let object = (C::KIND, entry.project()?.clone(), name.clone());
+                    Some((object, entry.on_remove()?))
+                });
+                data.collect()
             },
             check: |manifest, issues| {
                 for (name, entry) in C::entries(manifest) {
