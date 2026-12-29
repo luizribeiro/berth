@@ -20,6 +20,7 @@ pub const MAX_LEN: u64 = 64 << 10;
 
 /// The file `node.toml`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct NodeConfig {
     /// The host's name when absent. Has no effect after the first start.
@@ -35,6 +36,7 @@ pub struct NodeConfig {
     pub manifest: Option<PathBuf>,
     /// For every VM on this node, whatever the fleet allows. Whoever owns the machine has the last
     /// word about it, so no API changes them.
+    #[doc(alias = "node.limits")]
     pub limits: SettingLimits,
     /// What roostd says about itself. `info` when absent.
     pub log: Option<LogLevel>,
@@ -42,6 +44,7 @@ pub struct NodeConfig {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct ListenConfig {
     /// For other nodes and for clients. Without it the node only dials out. It is then reached
@@ -51,6 +54,7 @@ pub struct ListenConfig {
 
 /// How the node gets into a fleet. A node that is in one already ignores this.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct FleetConfig {
     /// Make these users the administrators of a new fleet.
@@ -62,6 +66,7 @@ pub struct FleetConfig {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AdminKeys {
     /// Signs changes of the roster.
@@ -264,6 +269,20 @@ mod tests {
 
     fn error(result: Result<impl fmt::Debug, ConfigError>) -> String {
         result.unwrap_err().to_string()
+    }
+
+    #[test]
+    fn catalogue_settings() {
+        let schema = schemars::schema_for!(NodeConfig);
+        let expected = serde_json::to_string_pretty(&schema).unwrap() + "\n";
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/config.schema.json");
+        if std::env::var("ROOST_UPDATE_MATRIX").as_deref() == Ok("1") {
+            fs::write(file, &expected).unwrap();
+        }
+        assert!(
+            fs::read_to_string(file).unwrap() == expected,
+            "run `just schema`"
+        );
     }
 
     #[test]

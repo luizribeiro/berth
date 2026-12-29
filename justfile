@@ -135,6 +135,7 @@ features *args:
 matrix:
     ROOST_UPDATE_MATRIX=1 {{ build_slot }} cargo test -p roost-conformance --test matrix
     ROOST_UPDATE_MATRIX=1 {{ build_slot }} cargo test -p roost --bin roost catalogue_commands
+    ROOST_UPDATE_MATRIX=1 {{ build_slot }} cargo test -p roost-service --lib catalogue_settings
 
 # Run VMM cases on fake or qemu. Pass --list to inspect cases without a host.
 [positional-arguments]

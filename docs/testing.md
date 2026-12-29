@@ -95,7 +95,7 @@ The scan reads source text, so it cannot follow an alias into a macro and report
 
 ### The index of features and inputs
 
-[The index](feature-index.json) names each feature and each input: the parameters and fields of each operation and the fields of the manifest. `just schema` writes it. Nothing asks whether a new input needs a key, so look for it in the difference of the index and decide.
+[The index](feature-index.json) names each feature and each input: the parameters and fields of each operation and the fields of the manifest and `node.toml`. `just schema` writes it. Nothing asks whether a new input needs a key, so look for it in the difference of the index and decide.
 
 ### Linking a test
 

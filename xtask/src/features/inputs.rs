@@ -16,6 +16,8 @@ pub(super) fn read(root: &Path) -> Result<BTreeSet<String>> {
     let mut found = BTreeSet::new();
     operations(&read(OPENAPI)?, &mut found)?;
     document("manifest", &read(MANIFEST)?, &mut found)?;
+    let config = read("crates/daemon/service/config.schema.json")?;
+    document("node.toml", &config, &mut found)?;
     Ok(found)
 }
 

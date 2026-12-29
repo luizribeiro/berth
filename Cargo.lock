@@ -4209,6 +4209,7 @@ dependencies = [
  "roost-transport",
  "roost-types",
  "roost-vmm-proto",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",

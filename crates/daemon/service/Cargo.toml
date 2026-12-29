@@ -35,6 +35,7 @@ roost-forms.workspace = true
 roost-hostfx.workspace = true
 roost-spec = { workspace = true, features = ["testing"] }
 proptest.workspace = true
+schemars.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "time"] }
 

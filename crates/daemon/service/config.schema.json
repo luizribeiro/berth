@@ -1,0 +1,348 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "NodeConfig",
+  "description": "The file `node.toml`.",
+  "type": "object",
+  "properties": {
+    "backupRoots": {
+      "description": "Where this node may keep backups, by the name that commands use.",
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "patternProperties": {
+        "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+          "$ref": "#/$defs/BackupRoot"
+        }
+      }
+    },
+    "fleet": {
+      "$ref": "#/$defs/FleetConfig"
+    },
+    "limits": {
+      "description": "For every VM on this node, whatever the fleet allows. Whoever owns the machine has the last\nword about it, so no API changes them.",
+      "$ref": "#/$defs/SettingLimits",
+      "default": {}
+    },
+    "listen": {
+      "$ref": "#/$defs/ListenConfig"
+    },
+    "localAdmins": {
+      "description": "Unix user ids that may do everything on this node.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 0
+      },
+      "uniqueItems": true
+    },
+    "log": {
+      "description": "What roostd says about itself. `info` when absent.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LogLevel"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "manifest": {
+      "description": "Objects that this file declares may be written by the converger.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "name": {
+      "description": "The host's name when absent. Has no effect after the first start.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Name"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "storageRoots": {
+      "description": "Storage pools may only be in these directories.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "AdminKeys": {
+      "type": "object",
+      "properties": {
+        "authority": {
+          "description": "Signs changes of the roster.",
+          "$ref": "#/$defs/PublicKey"
+        },
+        "devices": {
+          "description": "Sign the user's requests.",
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "patternProperties": {
+            "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+              "$ref": "#/$defs/PublicKey"
+            }
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "authority"
+      ]
+    },
+    "AgentInstall": {
+      "type": "string",
+      "enum": [
+        "off",
+        "on"
+      ]
+    },
+    "AgentLimits": {
+      "description": "What new VMs may have about the guest agent.",
+      "type": "object",
+      "properties": {
+        "install": {
+          "description": "The values of `agent.install` that are allowed. A VM that exists keeps its agent.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/AgentInstall"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "BackupRoot": {
+      "description": "A directory of a node in which it keeps backups. Whoever owns the machine says how much of it they\nmay take, and for how long nobody deletes one.",
+      "type": "object",
+      "properties": {
+        "minAgeDays": {
+          "description": "Nobody can delete a younger backup over the API.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 14,
+          "minimum": 0
+        },
+        "path": {
+          "type": "string"
+        },
+        "perVm": {
+          "description": "How much the backups of one VM may take: this many times the size of its disks. So no guest\ntakes the room of the others.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 3,
+          "minimum": 0
+        },
+        "sizeGib": {
+          "description": "How much all backups in it may take together. When it is full, there are no new ones, and\nnothing is deleted for them.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ]
+    },
+    "FleetConfig": {
+      "description": "How the node gets into a fleet. A node that is in one already ignores this.",
+      "type": "object",
+      "properties": {
+        "admins": {
+          "description": "Make these users the administrators of a new fleet.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$": {
+              "$ref": "#/$defs/AdminKeys"
+            }
+          }
+        },
+        "hostHints": {
+          "description": "Addresses of relays, by host name, so that no public DNS is needed to reach them.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "ip"
+            }
+          },
+          "default": {}
+        },
+        "joinTokenFile": {
+          "description": "Join the fleet that issued the invite in this file.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "ListenConfig": {
+      "type": "object",
+      "properties": {
+        "iroh": {
+          "description": "For other nodes and for clients. Without it the node only dials out. It is then reached\nthrough a relay, and by the nodes that it is connected to.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "LogLevel": {
+      "type": "string",
+      "enum": [
+        "error",
+        "warn",
+        "info",
+        "debug",
+        "trace"
+      ]
+    },
+    "Name": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    "PerNodeLimits": {
+      "description": "The most that all VMs of one project may have together on one node. Every VM that exists there\ncounts, also one that is off. A node counts only its own VMs, so on two nodes a project can have\ntwice as much.",
+      "type": "object",
+      "properties": {
+        "diskGib": {
+          "description": "For all disks of these VMs, volumes included. A volume that no VM uses does not count.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "memoryMib": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "vcpus": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "vms": {
+          "description": "How many VMs.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "PublicKey": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{44}$"
+    },
+    "SettingLimits": {
+      "description": "What nobody may go beyond, administrators included. What is absent has no limit.",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentLimits"
+        },
+        "perNode": {
+          "description": "The most that all VMs of one project may have together on each node.",
+          "$ref": "#/$defs/PerNodeLimits"
+        },
+        "vm": {
+          "$ref": "#/$defs/VmLimits"
+        }
+      },
+      "additionalProperties": false
+    },
+    "VmLimits": {
+      "description": "The most that one VM may have.",
+      "type": "object",
+      "properties": {
+        "cpuWeight": {
+          "description": "A VM that says nothing has 100, and less if this is less.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "diskGib": {
+          "description": "For all disks of the VM together, volumes included.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "memoryMib": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "ttlSeconds": {
+          "description": "Counted from when the VM is made. With this, every new VM needs an end.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "vcpus": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
