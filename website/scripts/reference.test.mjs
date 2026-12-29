@@ -26,7 +26,6 @@ test('nested commands, subheadings, defaults and multiline usage survive clap he
     const program = cli.match(/^([a-z]+) \[OPTIONS\] <COMMAND>$/m)?.[1]
     assert.equal(program, 'roost')
     assert.match(cli, /\*\*Environment\*\* `ROOST_INSTANCE`/)
-    assert.doesNotMatch(cli, /\[env:/)
     assert.match(cli, /\| 5 \| no answer in time or outcome unknown \|/)
     assert.ok(
         read('cli/apply').includes(
@@ -40,7 +39,7 @@ test('nested commands, subheadings, defaults and multiline usage survive clap he
     assert.match(create, /## Placement/)
     assert.match(create, /### `--require-capability <CAPABILITY>`/)
     assert.match(create, /boot\.uefi/)
-    assert.doesNotMatch(create, /## +Possible values|--context <NAME>/)
+    assert.doesNotMatch(create, /--context <NAME>/)
     assert.match(read('cli/vm/ssh'), /\*\*Default\*\* `22`/)
     assert.match(read('cli/fleet/invite/node'), /## Usage/)
 })

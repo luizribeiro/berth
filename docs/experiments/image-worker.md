@@ -68,12 +68,12 @@ covered Linux 5.10. Physical ARM64 Linux remains unverified.
 On macOS 27.0.1 the local owner used `.#roost` and `.#roost-node-wasmi-images`
 from the same checkout with a disposable home and instance. Roost discovered
 VZ automatically. Use a clean shell with no saved fleet context.
-Set `PUBLIC_KEY` to a `.pub` path and use `DEBIAN_URL` and
-`QCOW_SHA` from the [Debian 13 ARM64 test](../../crates/tests/e2e/tests/macos/image_worker.rs).
+Set `PUBLIC_KEY` to a `.pub` path and use `URL` and
+`QCOW_SHA` from the [Debian 13 ARM64 test](../../crates/portable/image-codec/tests/fixtures/debian.rs).
 
 ```sh
 roostd user up
-roost --timeout 180s image pull debian-13 "$DEBIAN_URL" --sha256 "$QCOW_SHA" --arch aarch64
+roost --timeout 180s image pull debian-13 "$URL" --sha256 "$QCOW_SHA" --arch aarch64
 roost --timeout 180s vm create web --image debian-13 --profile arm64-linux-v1 --ssh-key "$PUBLIC_KEY"
 roost vm start web
 ```

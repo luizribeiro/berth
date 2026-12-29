@@ -55,7 +55,7 @@ nix shell nixpkgs#sqlite --command sqlite3 :memory: "SELECT feature.value, test.
 
 The runner groups exact selectors and prepares the Linux binaries and fixture union once. A fake-only selection usually needs no Nix images. For repeated local runs with trusted matching binaries, set absolute `ROOST_BIN_DIR` and `ROOST_FIXTURES` paths and point `ROOST_BUNDLE` at the corresponding bundle. Linux daemon and CLI tests require the failpoints build. On macOS the archive worker must sit beside both the daemon and proxy. The VZ agent proxy test requires a bundle with the agent initramfs. The EFI proxy tests also need `ROOST_EFI_DISK`. The old-proxy tests need a matching protocol 2.0 fixture.
 
-For the [image worker probes](experiments/image-worker.md#reproduce-the-checks), set `ROOST_IMAGE_WORKER_GUEST` to the compiled Wasm module, `ROOST_WASMI_PACKAGED_DAEMON` to the packaged daemon beside its worker and `ROOST_CODEC_DEBIAN_QCOW2` to the [pinned ARM64 image](../crates/tests/e2e/tests/macos/image_worker.rs). The Linux backup recovery script needs age 1.3 or later, OpenSSL, jq, zstd and GNU coreutils.
+For the [image worker probes](experiments/image-worker.md#reproduce-the-checks), set `ROOST_IMAGE_WORKER_GUEST` to the compiled Wasm module, `ROOST_WASMI_PACKAGED_DAEMON` to the packaged daemon beside its worker and `ROOST_CODEC_DEBIAN_QCOW2` to the [pinned ARM64 image](../crates/portable/image-codec/tests/fixtures/debian.rs). The Linux backup recovery script needs age 1.3 or later, OpenSSL, jq, zstd and GNU coreutils.
 
 ## Adding a feature or backend
 

@@ -4,14 +4,9 @@ use super::*;
 use roost_api::{Image, ImageState, Vm};
 use roost_types::{Arch, ImageFormat, Sha256};
 
-const DEBIAN_URL: &str = concat!(
-    "https://cloud.debian.org/images/cloud/trixie/20261217-2695/",
-    "debian-13-genericcloud-arm64-20261217-2695.qcow2"
-);
-const QCOW_SHA: &str = "8027754de5a5838fbc511e142a4f9727e9477e77e61c531e52e29d6276c34ea9";
-const QCOW_BYTES: u64 = 339_214_336;
-const RAW_SHA: &str = "9a712e9b7dd21f8346583fa1fbf45ddfaecd9d97524b3b1c26db3e9bd876d138";
-const RAW_BYTES: u64 = 3_221_225_472;
+#[path = "../../../../portable/image-codec/tests/fixtures/debian.rs"]
+mod pinned;
+use pinned::{QCOW_BYTES, QCOW_SHA, RAW_BYTES, RAW_SHA};
 
 // Cloud-init installs the probe once. Each boot reports the result directly to the attached console.
 fn cloud_config(token: &str) -> String {
@@ -93,7 +88,7 @@ fn debian(backend: &str, pull: bool) {
         assert_eq!(file.metadata().unwrap().len(), QCOW_BYTES);
         input.to_str().unwrap()
     } else {
-        DEBIAN_URL
+        pinned::URL
     };
     image_cli(
         &lab,

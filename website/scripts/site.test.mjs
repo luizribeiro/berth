@@ -11,16 +11,39 @@ const output = new URL('../dist/', import.meta.url)
 const source = process.env.ROOST_SOURCE || resolve(import.meta.dirname, '../..')
 
 if (process.env.ROOST_DOCS_RELEASE === '1') {
+    test('all Debian x86 examples use the Nix test image', () => {
+        const fixture = readFileSync(resolve(source, 'nix/fixtures.nix'), 'utf8')
+        const url = fixture.match(/url = "(https:\/\/cloud\.debian\.org\/[^"]+)"/)[1]
+        const sha = fixture.match(/debian-cloud-image = [^}]*sha256 = "([a-f0-9]{64})"/)[1]
+        for (const file of [
+            new URL('../../README.md', import.meta.url),
+            ...globSync('*.md', { cwd: guides }).map((file) => new URL(file, guides)),
+        ]) {
+            const guide = readFileSync(file, 'utf8')
+            for (const match of guide.matchAll(
+                /https:\/\/cloud\.debian\.org\/[^"\s]*amd64[^"\s]*\.qcow2/g,
+            )) {
+                assert.equal(match[0], url, file.pathname)
+                const next = guide.slice(match.index + url.length).split('\n')[1]
+                assert.ok(next.includes(sha), file.pathname)
+            }
+        }
+    })
+
     test('Mac instructions pin the Debian download tested on both backends', () => {
         const guide = readFileSync(new URL('mac-debian.md', guides), 'utf8')
         const fixture = readFileSync(
-            resolve(source, 'crates/tests/e2e/tests/macos/image_worker.rs'),
+            resolve(source, 'crates/portable/image-codec/tests/fixtures/debian.rs'),
             'utf8',
         )
-        const url = guide.match(/^url=(https:\S+)$/m)?.[1]
-        const sha = guide.match(/^sha=([0-9a-f]{64})$/m)?.[1]
-        assert.ok(url && fixture.replace(/",\s*"/g, '').includes('"' + url + '"'))
-        assert.ok(sha && fixture.includes('QCOW_SHA: &str = "' + sha + '"'))
+        const url = fixture.match(/const URL: &str = "([^"]+)"/)[1]
+        const sha = fixture.match(/const QCOW_SHA: &str = "([a-f0-9]{64})"/)[1]
+        assert.equal(guide.match(/^url=(https:\S+)$/m)?.[1], url)
+        assert.equal(guide.match(/^sha=([0-9a-f]{64})$/m)?.[1], sha)
+        for (const field of ['QCOW_BYTES', 'RAW_BYTES']) {
+            const bytes = fixture.match(new RegExp(field + ': u64 = ([0-9_]+)'))[1]
+            assert.ok(guide.includes(bytes.replaceAll('_', ',')), field)
+        }
         const commands = guide.replaceAll('\\\n', ' ')
         assert.match(commands, /image pull debian-13 "\$url" .*--sha256 "\$sha"/)
         assert.match(commands, /image import debian-13 .*--sha256 "\$sha"/)
