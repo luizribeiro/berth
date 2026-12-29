@@ -1,11 +1,12 @@
 //! Whoever follows events hears each of them once, in time and as long as it listens.
 
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 
 use http::{Response, StatusCode};
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::Incoming;
 use roost_api::{Event, EventAction, Kind};
+use roost_auth::PolicyKind;
 use roost_types::UnixMillis;
 use serde_json::Value;
 use tokio::{sync::mpsc, time::timeout};
@@ -41,12 +42,10 @@ async fn watch(world: &World) -> Response<Incoming> {
     reply
 }
 
-fn numbers(text: &[u8]) -> Vec<u64> {
+fn events(text: &[u8]) -> impl Iterator<Item = Event> {
     let lines = text.split(|byte| *byte == b'\n');
     let events = lines.filter(|line| line.starts_with(b"{"));
-    events
-        .map(|line| serde_json::from_slice::<Event>(line).unwrap().seq)
-        .collect()
+    events.map(|line| serde_json::from_slice(line).unwrap())
 }
 
 #[tokio::test]
@@ -92,7 +91,8 @@ async fn whoever_is_slow_to_read_events_misses_none() {
     drop(news);
     let heard = timeout(PATIENCE, reply.into_body().collect()).await;
     let heard = heard.expect("the answer does not end").unwrap().to_bytes();
-    assert!(numbers(&heard).into_iter().eq(1..=said), "of {said}");
+    let numbers = events(&heard).map(|event| event.seq);
+    assert!(numbers.eq(1..=said), "of {said}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -103,4 +103,30 @@ async fn nobody_collects_events_for_whoever_is_gone() {
     drop(reply);
     let ended = timeout(PATIENCE, news.closed()).await;
     ended.expect("somebody still listens");
+}
+
+/// An event that roostd cannot judge is left out, and nobody would notice.
+#[tokio::test(flavor = "multi_thread")]
+async fn root_hears_about_every_kind_of_object() {
+    let world = World::new().await;
+    let news = news(&world);
+    let reply = watch(&world).await;
+    let lab = world.fleet.unique(PolicyKind::Project, "lab");
+    let known = Kind::ALL.iter().filter(|kind| **kind != Kind::Unknown);
+    let kinds: BTreeSet<_> = known.copied().collect();
+    for (seq, kind) in (1..).zip(&kinds) {
+        let event = Event {
+            kind: *kind,
+            id: "01900000-0000-7000-8000-00000000abcd".to_owned(),
+            project: Some(lab.name.clone()),
+            project_id: Some(lab.id),
+            ..event(seq)
+        };
+        news.send(event).await.unwrap();
+    }
+    drop(news);
+    let heard = timeout(PATIENCE, reply.into_body().collect()).await;
+    let heard = heard.expect("the answer does not end").unwrap().to_bytes();
+    let heard: BTreeSet<_> = events(&heard).map(|event| event.kind).collect();
+    assert_eq!(heard, kinds);
 }

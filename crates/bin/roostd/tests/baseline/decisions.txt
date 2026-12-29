@@ -278,6 +278,22 @@ vm.put Screen kay with kay-laptop: vm.configure on vm /vms/web in lab [vm.read] 
 # events::events_that_come_together_are_lines_of_their_own
 event.watch Has root: storage.read on storage /storage/fast -> yes
 
+# events::root_hears_about_every_kind_of_object
+event.watch Has root: access.read on access /access -> yes
+event.watch Has root: fleet.modify on fleet /fleet -> yes
+event.watch Has root: fleet.read on fleet /fleet -> yes
+event.watch Has root: fleet.read on fleet /fleet settings fleet -> yes
+event.watch Has root: grant.read on grant /projects/lab grant fast in lab -> yes
+event.watch Has root: image.read on image /images/fast -> yes
+event.watch Has root: key.read on key /access device fast -> yes
+event.watch Has root: key.read on key /access token fast -> yes
+event.watch Has root: node.read on node /nodes/home -> yes
+event.watch Has root: project.read on project /projects/lab project lab in lab -> yes
+event.watch Has root: relay.read on relay /fleet relay fast -> yes
+event.watch Has root: storage.read on storage /storage/fast -> yes
+event.watch Has root: vm.read on vm /projects/lab -> yes
+event.watch Has root: volume.read on volume /volumes/fast in lab -> yes
+
 # events::whoever_is_slow_to_read_events_misses_none
 event.watch Has root: storage.read on storage /storage/fast -> yes
 
