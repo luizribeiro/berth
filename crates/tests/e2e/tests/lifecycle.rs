@@ -1,5 +1,5 @@
 //! Native UEFI guests on Linux, using the same pause probe as the Apple guests.
-//! fixtures: guest-image
+//! fixtures: roost-guest-image
 #![allow(clippy::unwrap_used)]
 
 mod common;
@@ -22,7 +22,7 @@ async fn boot(node: &Instance) -> Vm {
             && offer.arch == host.arch
             && offer.accelerator.as_deref() == Some("kvm")
     }));
-    let image = fixture("guest-image").canonicalize().unwrap();
+    let image = fixture("roost-guest-image").canonicalize().unwrap();
     let import = ["image", "import", "guest", image.to_str().unwrap()];
     ok(
         node,

@@ -31,7 +31,7 @@ and without root. It needs an x86_64 machine with systemd, access to `/dev/kvm`,
 source, which takes a while the first time. Run these commands from the repository root.
 
 ```sh
-nix shell .#roost-dist .#roost-node-dist
+nix shell .#roost .#roost-node
 unset ROOST_CONTEXT
 export ROOST_INSTANCE=default
 roostd user up
@@ -215,7 +215,7 @@ the security of a guest, and has packages for guests that exist already.
 The image of a small NixOS has the agent built in:
 
 ```sh
-nix build .#guest-image --out-link nixos.qcow2
+nix build .#roost-guest-image --out-link nixos.qcow2
 roost image import nixos nixos.qcow2
 roost vm create box --image nixos --cpus 1 --memory 1G --disk 8G \
   --ssh-key ~/.ssh/id_ed25519.pub
@@ -729,12 +729,12 @@ Roost will be managed through a web UI, an HTTP API, a CLI and Nix.
 
 ## Packages
 
-The flake builds the programs in two ways:
+On Linux and Apple Silicon, install `roost` (the CLI and Roostop) and
+`roost-node` (everything a node runs). `roost-dist`, `roost-node-dist` and the
+guest outputs without the `roost-` prefix are temporary aliases.
 
-- `roost-dist` (the CLI and Roostop) and `roost-node-dist` (everything a node runs) are the
-  ones to install.
-- `roost` and `roost-node` are for tests.
-  They build faster, but still contain the addresses of public relays that Roost never uses.
+Faster builds for tests are under `.#testPackages`. They still contain the
+addresses of public relays that Roost never uses.
 
 For the [experimental image workflow](docs/experiments/image-worker.md), pair
 `roost` with `roost-node-wasmi-images` from the same checkout. Linux normally
@@ -742,7 +742,7 @@ uses the native worker. Stock Mac packages decline image intake.
 
 `roost-bundle` is the Linux runtime bundle.
 
-`guest-agent-packages` are packages of the agent for virtual machines with
+`roost-guest-agent-packages` are packages of the agent for virtual machines with
 Debian, Fedora, openSUSE, Arch, Alpine and their relatives, see
 [docs/guest-agent.md](docs/guest-agent.md).
 

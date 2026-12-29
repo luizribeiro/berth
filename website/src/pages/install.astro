@@ -5,7 +5,7 @@ const options = [
         title: 'Linux',
         description:
             'Run VMs under your own account. You’ll need Nix with flakes enabled, systemd, and access to /dev/kvm on x86_64 Linux.',
-        command: 'nix shell .#roost-dist .#roost-node-dist',
+        command: 'nix shell .#roost .#roost-node',
         next: 'Start the service and boot Debian',
         href: '/docs/start/#start-a-node',
     },
@@ -13,7 +13,7 @@ const options = [
         title: 'macOS',
         description:
             'Boot an existing ARM64 disk or a temporary Linux shell. To download Debian, choose the optional image worker below.',
-        command: 'nix shell .#roost-dist .#roost-node-dist',
+        command: 'nix shell .#roost .#roost-node',
         next: 'Set up your Mac',
         href: '/docs/macos/',
     },
@@ -37,7 +37,7 @@ const options = [
         title: 'CLI only',
         description:
             'Manage a fleet of hosts from x86_64 or ARM64 Linux or an Apple silicon Mac. Open a Nix shell and log in with a one-time invite from the administrator.',
-        command: 'nix shell .#roost-dist',
+        command: 'nix shell .#roost',
         next: 'Join an existing fleet',
         href: '/docs/installation/#log-in-with-the-cli',
     },

@@ -3,11 +3,11 @@
 pkgs.runCommand "roost-release-binaries"
   {
     # It knows both words, or the search would find nothing whatever it looked at.
-    forTests = roost.packages.roost-failpoints;
+    forTests = roost.testPackages.roost-failpoints;
     programs = [
-      roost.packages.roost
+      roost.testPackages.roost
       roost.packages.roost-agent
-      roost.packages.roost-node
+      roost.testPackages.roost-node
     ];
   }
   ''

@@ -1,4 +1,4 @@
-{ roost-node-dist, roost-dist }:
+{ roost-node, roost }:
 {
   config,
   lib,
@@ -113,8 +113,8 @@ in
     ];
 
     services.roost = {
-      package = lib.mkDefault roost-node-dist;
-      clientPackage = lib.mkDefault roost-dist;
+      package = lib.mkDefault roost-node;
+      clientPackage = lib.mkDefault roost;
       bundle = lib.mkDefault bundle;
       node.manifest = toString manifestFile;
     };

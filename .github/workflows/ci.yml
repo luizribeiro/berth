@@ -23,7 +23,7 @@ env:
   NEXTEST_PROFILE: ci
   # What the job "packages" builds on main. The job "nix" evaluates it before that.
   PACKAGES_ARM: >-
-    .#packages.aarch64-linux.roost .#packages.aarch64-linux.roost-node .#packages.aarch64-linux.roost-bundle
+    .#legacyPackages.aarch64-linux.testPackages.roost .#legacyPackages.aarch64-linux.testPackages.roost-node .#packages.aarch64-linux.roost-bundle
     .#checks.aarch64-linux.node-closure .#checks.aarch64-linux.qemu-parts
   PACKAGES_MACOS: .#packages.aarch64-darwin.roost
 
@@ -166,7 +166,7 @@ jobs:
           store: true
           save-store: true
       # The last one is for the VM tests, which get it from the cache of this job.
-      - run: nix build $NIXFLAGS --no-link .#roost .#roost-node .#roost-bundle .#roost-qemu-tcg
+      - run: nix build $NIXFLAGS --no-link .#testPackages.roost .#testPackages.roost-node .#roost-bundle .#testPackages.roost-qemu-tcg
       - run: nix flake check $NIXFLAGS
       # On main it is too late to learn that they do not evaluate.
       - run: nix build $NIXFLAGS --dry-run $PACKAGES_ARM $PACKAGES_MACOS

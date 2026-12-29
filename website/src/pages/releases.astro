@@ -21,7 +21,7 @@ import FieldGuide from '../layouts/FieldGuide.astro'
         and run <code>git switch --detach REVISION</code> in the new checkout, replacing{' '}
         <code>REVISION</code> with that commit ID. Check for both packages before opening the shell.
     </p>
-    <pre><code>{'nix flake show .\nnix shell .#roost-dist .#roost-node-dist'}</code></pre>
+    <pre><code>{'nix flake show .\nnix shell .#roost .#roost-node'}</code></pre>
     <p>
         For a Git checkout, record the full revision with <code>git rev-parse HEAD</code>. Use that
         same revision on each host.

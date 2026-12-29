@@ -39,7 +39,6 @@
       });
       only = pkgs.callPackage ./bundle/only.nix { };
       qemu = pkgs.callPackage ./bundle/qemu.nix { };
-      emulator = qemu.override { tcg = true; };
       # One copy of each flash bank suffices, with the full 64 MiB required by ARM virt.
       firmware =
         part: file:
@@ -53,7 +52,6 @@
     {
       packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux rec {
         roost-qemu = only "roost-qemu" qemu [ qemu.meta.mainProgram ];
-        roost-qemu-tcg = only "roost-qemu-tcg" emulator [ emulator.meta.mainProgram ];
 
         roost-vmm-proxy = only "vmm-proxy" (roostBuild { crates = [ "roost-vmm-proxy" ]; }) [
           "roost-vmm-proxy"

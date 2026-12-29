@@ -1,6 +1,6 @@
 //! Process inspection on a booted Linux guest.
 //!
-//! fixtures: guest-image
+//! fixtures: roost-guest-image
 #![allow(clippy::unwrap_used)]
 
 mod common;
@@ -79,7 +79,7 @@ async fn only_an_authorized_observer_can_follow_a_busy_guest_process() -> anyhow
     node.add_user("vera", Some("viewer")).await?;
     let device = node.add_device("vera", "laptop", None).await?;
     let viewer = device.client(None).await?;
-    let image = fixture("guest-image").canonicalize()?;
+    let image = fixture("roost-guest-image").canonicalize()?;
     ok(
         &node,
         &[

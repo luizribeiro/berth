@@ -18,7 +18,7 @@ The steps below use the standard Mac package. It can boot disks but can't inspec
 Use macOS 13 or later with Command Line Tools and [Nix](https://nixos.org/download/) with [flakes enabled](https://wiki.nixos.org/wiki/Flakes). Open a terminal in your login session. From the root of the [matching source checkout](/docs/installation/#check-your-version), run
 
 ```sh
-nix shell .#roost-dist .#roost-node-dist
+nix shell .#roost .#roost-node
 ```
 
 In that shell, check the processor, hardware virtualization support and the signed VZ helper.

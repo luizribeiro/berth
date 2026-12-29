@@ -14,7 +14,7 @@
 { pkgs, roost }:
 let
   inherit (pkgs) lib;
-  packages = roost.packages.guest-agent-packages;
+  packages = roost.packages.roost-guest-agent-packages;
   keys = import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs;
 in
 {
@@ -31,8 +31,8 @@ in
           installed
           ;
         bundle = roost.packages.roost-bundle;
-        setup = roost.packages.guest-agent-setup;
-        release = roost.packages.guest-agent-release;
+        setup = roost.packages.roost-guest-agent-setup;
+        release = roost.packages.roost-guest-agent-release;
         # Another program, or nobody could see that it runs.
         newer = packages.override {
           version = "99.0.0";

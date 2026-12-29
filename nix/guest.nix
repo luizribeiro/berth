@@ -24,7 +24,7 @@
       ...
     }:
     {
-      packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux rec {
+      packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         # Static, so that it can be copied into a guest of any distribution.
         roost-agent = roostBuild {
           crates = [ "roost-agent" ];
@@ -52,7 +52,6 @@
         };
 
         roost-guest-image = self.lib.mkGuestImage { inherit (pkgs.stdenv.hostPlatform) system; };
-        guest-image = roost-guest-image;
       };
     };
 }

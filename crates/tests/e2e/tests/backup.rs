@@ -1,7 +1,7 @@
 //! Backups that outlive their VM, their node, and a roostd that is killed while it makes them.
 //!
 //! The tests named `guest_*` boot real guests.
-//! fixtures: guest-image
+//! fixtures: roost-guest-image
 #![allow(clippy::unwrap_used)]
 
 mod common;
@@ -363,7 +363,7 @@ async fn guest_comes_back_as_it_was() {
     let store = store_of(&node);
     keep_backups_in(&mut node, &store).await;
     let sheet = make_key(&node).await;
-    let file = fixture("guest-image");
+    let file = fixture("roost-guest-image");
     let import = ["image", "import", "guest", file.to_str().unwrap()];
     ok(&node, &[&import[..], &["--format", "qcow2"]].concat()).await;
     let options = ["--image", "guest", "--memory", "1G", "--protected", "off"];

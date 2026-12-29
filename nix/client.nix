@@ -2,6 +2,7 @@
 {
   perSystem =
     {
+      config,
       lib,
       pkgs,
       roostBuild,
@@ -52,8 +53,8 @@
           '';
           meta.mainProgram = "roost";
         };
-      # The packages for people to install choose another profile.
-      roost = lib.makeOverridable build { profile = "release"; };
+      # Tests override the profile, because this one takes much longer to build.
+      roost = lib.makeOverridable build { profile = "dist"; };
     in
     {
       packages = {
@@ -65,6 +66,6 @@
         meta.description = "Monitor Roost nodes and virtual machines in the terminal";
         program = lib.getExe' roost "roostop";
       };
-      checks.roost = roost;
+      checks.roost = config.legacyPackages.testPackages.roost;
     };
 }

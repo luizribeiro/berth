@@ -2,7 +2,7 @@
 {
   flake.darwinModules = {
     roost = import ./darwin/module.nix {
-      inherit (self.packages.aarch64-darwin) roost-node-dist roost-dist;
+      inherit (self.packages.aarch64-darwin) roost-node roost;
     };
   };
 
@@ -18,6 +18,7 @@
       helper = pkgs.callPackage ./darwin/vz.nix { };
       node = roostBuild {
         pname = "roost-node";
+        profile = "dist";
         crates = [
           "roostd"
           "roost-vmm-proxy"

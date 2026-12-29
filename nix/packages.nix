@@ -20,6 +20,7 @@
             "roost-relay"
           ];
           pname = "roost-node";
+          profile = "dist";
           nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
           # A quarter of them would be the names of functions, for backtraces that nobody asks for. The
           # message of a panic has its file and line without them.
@@ -41,17 +42,11 @@
             '';
           meta.mainProgram = "roostd";
         };
-        # The client for tests, which can be made to end at a certain step.
-        roost-failpoints = roostBuild {
-          crates = [ "roost" ];
-          features = [ "roost/failpoints" ];
-          pname = "roost-failpoints";
-          meta.mainProgram = "roost";
-        };
         # What the scripts of the appliance leave to a program.
         roost-os = roostBuild {
           crates = [ "roost-os" ];
           pname = "roost-os";
+          profile = "dist";
           meta.mainProgram = "roost-os";
         };
       };

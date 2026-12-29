@@ -1,9 +1,9 @@
 # Roost on Apple Silicon with Nix
 
-The Darwin `roost-node-dist` package includes `roostd`, `roost-vmm-proxy`,
+The Darwin `roost-node` package includes `roostd`, `roost-vmm-proxy`,
 `roost-archive` and `roost-vz`. Only `roost-vz` needs the
 virtualization entitlement. The build signs it ad hoc with `rcodesign`
-after stripping it. The client is the separate `roost-dist` package. The
+after stripping it. The client is the separate `roost` package. The
 module defaults to both distribution builds.
 
 Keep the archive worker beside the proxy. The node still checks whether
@@ -17,7 +17,7 @@ commands assume the dependencies are cached locally. They leave services alone.
 
 ```sh
 nix build --offline --option builders '' --option post-build-hook '' \
-  --no-write-lock-file --dry-run .#roost-dist .#roost-node-dist
+  --no-write-lock-file --dry-run .#roost .#roost-node
 nix build --offline --option builders '' --option post-build-hook '' \
   --no-write-lock-file --no-link .#checks.aarch64-darwin.roost-darwin-module
 NIXFLAGS='--offline --option builders "" --option post-build-hook ""' just dist-check

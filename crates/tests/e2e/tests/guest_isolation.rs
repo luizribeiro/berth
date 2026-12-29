@@ -1,6 +1,6 @@
 //! What a guest cannot do, tried from inside a guest that holds a grant.
 //!
-//! fixtures: guest-image
+//! fixtures: roost-guest-image
 #![allow(clippy::unwrap_used)]
 
 mod common;
@@ -64,7 +64,7 @@ struct Lab {
 impl Lab {
     async fn start() -> Self {
         let node = listening("attic").await;
-        let image = fixture("guest-image").canonicalize().unwrap();
+        let image = fixture("roost-guest-image").canonicalize().unwrap();
         let image = image.to_str().unwrap();
         ok(
             &node,

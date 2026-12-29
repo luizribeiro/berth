@@ -25,7 +25,7 @@ Look for `x86_64` and `KVM is accessible`. The systemd check should finish quiet
 From the root of the [Roost source checkout](/releases/), use Nix to get the `roost` CLI and the `roostd` service. The first build can take a while. Stay in this shell for the rest of the guide.
 
 ```sh
-nix shell .#roost-dist .#roost-node-dist
+nix shell .#roost .#roost-node
 ```
 
 ## Start a node

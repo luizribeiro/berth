@@ -11,8 +11,8 @@
         key = "roost#nixosModules.roost";
         imports = [ ./module ];
         services.roost = {
-          package = lib.mkDefault packages.roost-node-dist;
-          clientPackage = lib.mkDefault packages.roost-dist;
+          package = lib.mkDefault packages.roost-node;
+          clientPackage = lib.mkDefault packages.roost;
           bundle = lib.mkDefault packages.roost-bundle;
         };
       };

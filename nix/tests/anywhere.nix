@@ -58,7 +58,7 @@ in
     };
     laptop = {
       environment = {
-        systemPackages = [ roost.packages.roost ];
+        systemPackages = [ roost.testPackages.roost ];
         etc."guest.qcow2".source = import ./lib/guest.nix { inherit pkgs; };
       };
       networking.nftables = {

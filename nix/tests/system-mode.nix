@@ -11,13 +11,13 @@ let
 
   # Stands for the next release: the same programs under other paths.
   nextNode = pkgs.runCommand "roost-node-next" { nativeBuildInputs = [ pkgs.makeBinaryWrapper ]; } ''
-    cp --recursive ${roost.packages.roost-node} $out
+    cp --recursive ${roost.testPackages.roost-node} $out
     chmod --recursive u+w $out
     rm $out/bin/roostd
     makeWrapper $out/bin/.roostd-wrapped $out/bin/roostd
   '';
   nextPrograms = pkgs.runCommand "roost-programs-next" { } ''
-    cp --recursive ${roost.packages.roost-qemu-tcg} $out
+    cp --recursive ${roost.testPackages.roost-qemu-tcg} $out
   '';
 
   bundle = import ./lib/bundle.nix { inherit pkgs roost; };

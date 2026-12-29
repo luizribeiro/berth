@@ -29,8 +29,8 @@ let
     ovmfVars = "/images/vars";
   };
   packages = {
-    roost-node-dist = pkgs.emptyDirectory;
-    roost-dist = pkgs.writeShellScriptBin "roost" "exit 1";
+    roost-node = pkgs.emptyDirectory;
+    roost = pkgs.writeShellScriptBin "roost" "exit 1";
   };
   darwinModules =
     (import ../darwin.nix { self.packages.aarch64-darwin = packages; }).flake.darwinModules;
@@ -126,9 +126,9 @@ assert !(automatic.launchd.user.agents.roost.environment ? XDG_RUNTIME_DIR);
 assert !(automatic.launchd.user.agents.roost-converge.environment ? XDG_RUNTIME_DIR);
 assert direct.launchd.user.agents.roost.environment.XDG_RUNTIME_DIR == settings.runtimeDir;
 assert direct.launchd.user.agents.roost-converge.environment.XDG_RUNTIME_DIR == settings.runtimeDir;
-assert lib.head (args declared) == "${packages.roost-node-dist}/bin/roostd";
-assert lib.head apply == "${packages.roost-dist}/bin/roost";
-assert declared.environment.systemPackages == [ packages.roost-dist ];
+assert lib.head (args declared) == "${packages.roost-node}/bin/roostd";
+assert lib.head apply == "${packages.roost}/bin/roost";
+assert declared.environment.systemPackages == [ packages.roost ];
 assert builtins.elem "--prune" (converge direct).ProgramArguments;
 assert (converge direct).Umask == 63 && (agent direct).serviceConfig.Umask == 63;
 assert

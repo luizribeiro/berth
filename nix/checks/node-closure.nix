@@ -1,7 +1,7 @@
 # A node brings along only what it runs.
 { pkgs, roost }:
 let
-  node = roost.packages.roost-node;
+  node = roost.testPackages.roost-node;
   closure = pkgs.closureInfo { rootPaths = [ node ]; };
   expected = [
     "bundle.toml"

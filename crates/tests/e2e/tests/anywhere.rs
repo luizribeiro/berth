@@ -1,5 +1,5 @@
 //! A laptop that has the CLI and nothing else uses a fleet through its relay.
-//! fixtures: guest-image
+//! fixtures: roost-guest-image
 #![allow(clippy::unwrap_used)]
 
 use std::{
@@ -121,7 +121,7 @@ async fn a_laptop_runs_a_vm_through_the_relay() {
     let who = laptop.ok(&["whoami"]).await;
     assert!(who.contains("alice"), "{who}");
 
-    let image = fixture("guest-image");
+    let image = fixture("roost-guest-image");
     let image = image.to_str().unwrap();
     let args = ["image", "import", "nixos", image, "--format", "qcow2"];
     laptop.ok(&args).await;

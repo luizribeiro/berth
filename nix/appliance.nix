@@ -12,9 +12,7 @@
           ./appliance
         ];
         roost.appliance = {
-          package = lib.mkDefault (
-            self.packages.${pkgs.stdenv.hostPlatform.system}.roost-os.override { profile = "dist"; }
-          );
+          package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.roost-os;
           sources = {
             roost = lib.mkDefault self.lastModified;
             nixpkgs = lib.mkDefault inputs.nixpkgs.lastModified;
@@ -61,23 +59,6 @@
         in
         built;
 
-      programsForTests = {
-        imports = [
-          (import ./tests/lib/programs.nix {
-            inherit pkgs;
-            roost = config;
-          })
-        ];
-        roost.appliance = {
-          package = config.packages.roost-os;
-          # The same for every commit, so that only what changes an image builds it again.
-          sources = {
-            roost = 2;
-            nixpkgs = 2;
-          };
-        };
-      };
-
       programs =
         pkgs.runCommand "roost-demo"
           {
@@ -120,25 +101,20 @@
       checks = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         appliance-seed = import ./appliance/seed-check.nix {
           inherit pkgs;
-          inherit (config.packages) roost roost-os;
+          inherit (config.legacyPackages.testPackages) roost roost-os;
         };
         appliance-own-disk = import ./appliance/own-disk-check.nix { inherit pkgs; };
       };
 
       packages = lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
         appliance-image = build [ ];
-        # Lets the driver of NixOS tests run commands in it.
-        appliance-image-test = build [
-          ./appliance/test-image.nix
-          programsForTests
-        ];
         appliance-update = config.packages.appliance-image.update;
         appliance-vm = program "appliance-vm" [ pkgs.openssl ] {
           ROOST_APPLIANCE_IMAGE = config.packages.appliance-image.file;
         };
         fleet-demo = program "fleet-demo" [ config.packages.roost-node ] {
           ROOST_APPLIANCE_IMAGE = config.packages.appliance-image.file;
-          ROOST_DEBIAN_IMAGE = config.packages.debian-cloud-image;
+          ROOST_DEBIAN_IMAGE = config.legacyPackages.testPackages.debian-cloud-image;
         };
       };
     };

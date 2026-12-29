@@ -6,7 +6,7 @@
 { pkgs, roost }:
 let
   inherit (pkgs) lib;
-  image = roost.packages.appliance-image-test;
+  image = roost.testPackages.appliance-image-test;
   version =
     version: modules: (image.variant ([ { system.image.version = version; } ] ++ modules)).update;
   stuckBefore = target: sleep: {

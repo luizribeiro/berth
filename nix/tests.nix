@@ -1,12 +1,16 @@
 # Files in nix/tests/ and nix/checks/ need no registration. Each is a function of `pkgs` and
-# `roost`, this flake's own outputs for the system.
+# `roost`, this flake's own outputs for the system. Programs come from `roost.testPackages` if it has
+# them, because those in `roost.packages` take much longer to build.
 { self, ... }:
 {
   perSystem =
     { lib, pkgs, ... }:
     let
+      inherit (pkgs.stdenv.hostPlatform) system;
       roost = {
-        packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+        packages = self.packages.${system};
+        apps = self.apps.${system};
+        inherit (self.legacyPackages.${system}) testPackages;
         inherit (self) lib nixosModules;
       };
       discover =

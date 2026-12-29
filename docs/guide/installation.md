@@ -29,7 +29,7 @@ These guides cover Roost 0.1.0-rc.2. Compare `roost --version` and `roostd --ver
 On x86_64 Linux with systemd, install [Nix](https://nixos.org/download/) and [enable flakes](https://wiki.nixos.org/wiki/Flakes). Your user account needs read and write access to `/dev/kvm`. This path works on distributions that meet those requirements, including Debian and Fedora.
 
 ```sh
-nix shell .#roost-dist .#roost-node-dist
+nix shell .#roost .#roost-node
 ```
 
 [Check the tool versions](#check-your-version) in the new shell. Then clear any saved connection selected through `ROOST_CONTEXT` and use your local instance named `default`.
@@ -52,7 +52,7 @@ Check that the OpenSSH client is installed with `ssh -V`, then [download Debian]
 On the computer you'll use to manage the fleet, open a shell with just the CLI. The Nix package supports x86_64 and ARM64 Linux and Apple silicon Macs.
 
 ```sh
-nix shell .#roost-dist
+nix shell .#roost
 ```
 
 ### Log in with the CLI

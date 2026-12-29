@@ -39,13 +39,13 @@ version. Run outside a sandbox that hides virtualization support.
 sysctl kern.hv_support
 umask 077
 base=$(mktemp -d /tmp/br.XXXXXXXX)
-nix build --option builders '' --option post-build-hook '' --out-link "$base/client" '.#roost-dist'
-nix build --option builders '' --option post-build-hook '' --out-link "$base/node" '.#roost-node-dist'
+nix build --option builders '' --option post-build-hook '' --out-link "$base/client" '.#roost'
+nix build --option builders '' --option post-build-hook '' --out-link "$base/node" '.#roost-node'
 scripts/check-macos-dist "$base/client" "$base/node" 0.1.0-rc.2
 ```
 
 Only for a pristine unpacked kit without Git metadata, use
-`path:.#roost-dist` and `path:.#roost-node-dist` in those commands.
+`path:.#roost` and `path:.#roost-node` in those commands.
 The `path:.` form copies the directory into the Nix store, including
 private files, build output and guest data if present.
 

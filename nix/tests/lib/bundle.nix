@@ -4,7 +4,7 @@
 {
   pkgs,
   roost,
-  emulator ? roost.packages.roost-qemu-tcg,
+  emulator ? roost.testPackages.roost-qemu-tcg,
 }:
 let
   inherit (pkgs) lib;
@@ -19,7 +19,7 @@ let
       esac
       set -- "$@" "$arg"
     done
-    exec ${emulator}/bin/${roost.packages.roost-qemu-tcg.meta.mainProgram} "$@"
+    exec ${emulator}/bin/${roost.testPackages.roost-qemu-tcg.meta.mainProgram} "$@"
   '';
 in
 pkgs.runCommand "bundle.toml" { } ''

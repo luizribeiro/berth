@@ -114,7 +114,7 @@ in
     services.roost = {
       enable = true;
       # Can be made to end at a certain step.
-      clientPackage = lib.mkForce roost.packages.roost-failpoints;
+      clientPackage = lib.mkForce roost.testPackages.roost-failpoints;
       node.storageRoots = [ "/srv/disks" ];
       images.guest = {
         source.file = "${guest}";

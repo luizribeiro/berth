@@ -1,6 +1,6 @@
 //! The agent of the NixOS guest image, spoken to as the host's proxy does.
 //!
-//! fixtures: guest-image
+//! fixtures: roost-guest-image
 #![allow(clippy::unwrap_used)]
 
 use std::{
@@ -88,7 +88,7 @@ impl Guest {
         let file = |name: &str| root.path().join(name).display().to_string();
         let log = |name: &str| File::create(root.path().join(name)).unwrap();
 
-        let image = fixture("guest-image").canonicalize().unwrap();
+        let image = fixture("roost-guest-image").canonicalize().unwrap();
         let created = Command::new("qemu-img")
             .args(["create", "-q", "-f", "qcow2", "-F", "qcow2", "-b"])
             .arg(image)
@@ -749,7 +749,7 @@ async fn roost_shows_when_a_guest_is_ready() {
     }
 
     let mut node = Instance::start(InstanceOptions::default()).await.unwrap();
-    let image: PathBuf = fixture("guest-image").canonicalize().unwrap();
+    let image: PathBuf = fixture("roost-guest-image").canonicalize().unwrap();
     let image: &Path = &image;
     let import = ["image", "import", "nixos", image.to_str().unwrap()];
     roost(&node, &[&import[..], &["--format", "qcow2"]].concat()).await;

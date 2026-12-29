@@ -5,7 +5,7 @@
 { pkgs, roost }:
 let
   inherit (pkgs) lib;
-  image = roost.packages.appliance-image-test;
+  image = roost.testPackages.appliance-image-test;
   inherit ((image.variant [ { system.image.version = "0.2.0"; } ])) update;
   relayPort = 3340;
   settings = pkgs.writeText "settings.json" (
@@ -70,7 +70,7 @@ in
     };
 
     laptop = {
-      environment.systemPackages = [ roost.packages.roost ];
+      environment.systemPackages = [ roost.testPackages.roost ];
       virtualisation.memorySize = 512;
     };
 

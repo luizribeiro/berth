@@ -4,8 +4,8 @@
 {
   imports = [ ./emulator.nix ];
   services.roost = {
-    package = roost.packages.roost-node;
-    clientPackage = roost.packages.roost;
+    package = roost.testPackages.roost-node;
+    clientPackage = roost.testPackages.roost;
     bundle = import ./bundle.nix { inherit pkgs roost; };
   };
 }

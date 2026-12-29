@@ -2,7 +2,7 @@
 //!
 //! The tests named `guest_*` boot real guests. The others run without any, so they show what roostd
 //! does with its records and its host, and not that a VMM works.
-//! fixtures: debian-cloud-image guest-image
+//! fixtures: debian-cloud-image roost-guest-image
 #![allow(clippy::unwrap_used)]
 
 mod common;
@@ -315,7 +315,7 @@ async fn guest_debian_boots_stops_and_outlives_roostd() {
 #[tokio::test]
 #[ignore = "e2e; shows lifecycle.readopt vm.stop vm.start on kvm-x86_64"]
 async fn guest_with_an_agent_boots_stops_and_outlives_roostd() {
-    boots_stops_and_outlives_roostd("guest-image", json!({})).await;
+    boots_stops_and_outlives_roostd("roost-guest-image", json!({})).await;
 }
 
 #[tokio::test]
@@ -324,7 +324,7 @@ async fn guest_with_an_agent_lets_the_keys_of_its_spec_in() {
     let node = start(Target::Qemu).await;
     let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIRoostTestKeyThatNobodyHasTheOtherHalfOf";
     let extra = json!({ "cloudInit": { "sshAuthorizedKeys": [key] } });
-    let vm = boot(&node, "guest-image", extra).await;
+    let vm = boot(&node, "roost-guest-image", extra).await;
     node.wait_console(&vm, "login:").await.unwrap();
     let look = "until test -e /run/roost-guest/ssh/root; do sleep 0.1; done; cat /run/roost-guest/ssh/root";
     let look = ["vm", "exec", "web", "--", "timeout", "30", "sh", "-c", look];

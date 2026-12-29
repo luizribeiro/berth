@@ -1,6 +1,6 @@
 //! A guest that creates, uses and deletes a VM on another node, without a secret of its own.
 //!
-//! fixtures: guest-image
+//! fixtures: roost-guest-image
 #![allow(clippy::unwrap_used)]
 
 mod common;
@@ -35,7 +35,7 @@ async fn a_guest_runs_a_vm_on_another_node() {
     let token = invite["token"].as_str().unwrap();
     ok(&attic, &["fleet", "join", token, "--name", "attic"]).await;
 
-    let image = fixture("guest-image").canonicalize().unwrap();
+    let image = fixture("roost-guest-image").canonicalize().unwrap();
     let image = image.to_str().unwrap();
     ok(
         &home,

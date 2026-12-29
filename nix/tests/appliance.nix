@@ -5,19 +5,9 @@
 { pkgs, roost }:
 let
   inherit (pkgs) lib;
-  image = roost.packages.appliance-image-test;
+  image = roost.testPackages.appliance-image-test;
   shipped = roost.packages.appliance-image.variant [
-    (import ./lib/programs.nix { inherit pkgs roost; })
-    {
-      roost.appliance = {
-        package = roost.packages.roost-os;
-        # The same for every commit, so that only what changes an image builds it again.
-        sources = {
-          roost = 2;
-          nixpkgs = 2;
-        };
-      };
-    }
+    (import ./lib/appliance-programs.nix { inherit pkgs roost; })
   ];
   closure =
     image: "${pkgs.closureInfo { rootPaths = [ image.config.system.build.toplevel ]; }}/store-paths";

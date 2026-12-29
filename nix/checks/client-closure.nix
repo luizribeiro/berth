@@ -1,7 +1,7 @@
 # The client can be installed without anything that runs VMs.
 { pkgs, roost }:
 let
-  client = roost.packages.roost;
+  client = roost.testPackages.roost;
   closure = pkgs.closureInfo { rootPaths = [ client ]; };
 in
 pkgs.runCommand "roost-client-closure" { } ''

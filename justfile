@@ -120,7 +120,7 @@ fixtures +names:
             *-image) slot='{{ image_slot }}' ;;
             *) slot='{{ build_slot }}' ;;
         esac
-        $slot {{ nix }} build --out-link "{{ fixture_dir }}/$name" ".#$name"
+        $slot {{ nix }} build --out-link "{{ fixture_dir }}/$name" ".#testPackages.$name"
     done
 
 # Inspect features, reference offers and behavioral tests without starting guests.

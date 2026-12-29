@@ -146,8 +146,8 @@ There is one static binary, and a package of it for each family:
 For NixOS, import `nixosModules.roost-guest` and set
 `services.roost-guest.enable = true`.
 
-Nothing is published yet, so build them. `nix build .#guest-agent-packages`
-makes those for the architecture of your machine, and `.#guest-agent-release`
+Nothing is published yet, so build them. `nix build .#roost-guest-agent-packages`
+makes those for the architecture of your machine, and `.#roost-guest-agent-release`
 those for x86_64 and aarch64 with their checksums and an installer. They have no
 signature. Copy the one that fits into the guest and install it as root:
 
@@ -159,7 +159,7 @@ pacman -U roost-agent-x86_64.pkg.tar.zst                          # Arch
 apk add --allow-untrusted ./roost-agent-x86_64.apk                # Alpine
 ```
 
-Or copy all of `.#guest-agent-release` and run `sh install-agent.sh`. It finds
+Or copy all of `.#roost-guest-agent-release` and run `sh install-agent.sh`. It finds
 out which package fits, takes it from its own directory or else from the
 published release, compares the checksum, and installs it if the machine has
 none or an older one. `ROOST_RELEASES` names another place to download from.

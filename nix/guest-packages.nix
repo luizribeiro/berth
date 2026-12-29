@@ -46,16 +46,13 @@
     {
       packages = lib.optionalAttrs isLinux rec {
         roost-guest-agent-packages = packagesFor hostArch;
-        guest-agent-packages = roost-guest-agent-packages;
         roost-guest-agent-setup = installer.setup roost-guest-agent-packages;
-        guest-agent-setup = roost-guest-agent-setup;
         roost-guest-agent-release = installer.release (
           map packagesFor [
             "aarch64"
             "x86_64"
           ]
         );
-        guest-agent-release = roost-guest-agent-release;
       };
     };
 }
