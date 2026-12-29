@@ -138,6 +138,20 @@ async fn a_guest_cannot_leave_disks_behind() {
     assert!(deleted.await.status.is_success());
 }
 
+/// Its node asks for it, with the grant that covers the VM and room for that VM alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_does_not_ask_for_capacity_itself() {
+    let world = World::with_ledger().await;
+    let web = world.vm("web").await;
+    grant(&world, &web, json!("any")).await;
+    let guest = world.guest_is(&web).await;
+    let op = ops::NODERPC_LEASE.spec;
+    let refused = world.send(guest, world.call(op, &web)).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    let expected = (op.id.to_owned(), DenyCode::GuestNever);
+    assert_eq!(refusals(&world).await, [expected]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_guest_does_with_its_child_what_its_grant_gives() {
     let world = World::with_ledger().await;

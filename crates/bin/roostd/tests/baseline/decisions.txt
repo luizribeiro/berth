@@ -2466,6 +2466,18 @@ vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
 vm.get Screen root: vm.read on vm /vms/first in lab under web for a time [] -> allow
 vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
 
+# guests::a_guest_does_not_ask_for_capacity_itself
+audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
+grant.put Permit root: grant.modify on grant /projects/lab grant agents in lab [grant.read] -> allow by LocalAdmin
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+
 # guests::a_guest_does_with_its_child_what_its_grant_gives
 audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
 grant.put Permit root: grant.modify on grant /projects/lab grant agents in lab [grant.read] -> allow by LocalAdmin
