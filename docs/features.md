@@ -93,6 +93,7 @@ Nothing asks for the rest.
 
 - **A test that somebody is refused**, for every rule but `Outside`. The tests that go over all operations take much of what they expect from the declaration, so they follow a wrong one. Show the order of the rights in [order.rs](../crates/bin/roostd/tests/route_walk/order.rs), and beside `facts` when an object counts.
 - **A rule that a handler has besides**, such as that only people, tokens and root can move a VM. The head of [what each operation asks for](permissions.md) names those, and it is written by hand in `HEAD` in [permissions.rs](../xtask/src/permissions.rs).
+- **A question of your own.** `call.has(..)` ignores who manages the object and leaves no audit record, and no check finds it. It is for a hint, or for what an answer leaves out, and never decides whether somebody may do something.
 
 ## A new operation
 
