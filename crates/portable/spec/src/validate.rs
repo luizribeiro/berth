@@ -6,7 +6,9 @@ use std::{
 
 use roost_auth::GUEST_GRANTABLE;
 use roost_caps::Cap;
-use roost_types::{Blake3, GiB, MAX_GRACEFUL_SECONDS, MiB, Name, NetworkName, OnExpire};
+use roost_types::{
+    Blake3, GiB, MAX_GRACEFUL_SECONDS, MIN_MEMORY, MiB, Name, NetworkName, OnExpire,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,7 +26,6 @@ pub const MAX_SSH_KEYS: usize = 64;
 pub const MAX_CLOUD_INIT_TEXT: usize = 64 << 10;
 /// A hundred years, so that the end is a time that every program can show.
 pub const MAX_TTL_SECONDS: u64 = 100 * 366 * 24 * 60 * 60;
-pub(crate) const MIN_MEMORY: MiB = MiB(128);
 const MAX_MEMORY: MiB = MiB(16 << 20);
 /// What systemd takes for a unit.
 const CPU_WEIGHTS: std::ops::RangeInclusive<u16> = 1..=10_000;

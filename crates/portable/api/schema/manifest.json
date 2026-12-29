@@ -267,6 +267,7 @@
           "items": {
             "$ref": "#/$defs/AgentInstall"
           },
+          "minItems": 1,
           "uniqueItems": true
         }
       },
@@ -1676,7 +1677,7 @@
             "null"
           ],
           "format": "uint64",
-          "minimum": 0
+          "minimum": 1
         },
         "memoryMib": {
           "type": [
@@ -1684,7 +1685,7 @@
             "null"
           ],
           "format": "uint64",
-          "minimum": 0
+          "minimum": 128
         },
         "vcpus": {
           "type": [
@@ -1692,7 +1693,7 @@
             "null"
           ],
           "format": "uint32",
-          "minimum": 0
+          "minimum": 1
         },
         "vms": {
           "description": "How many VMs.",
@@ -1701,7 +1702,7 @@
             "null"
           ],
           "format": "uint32",
-          "minimum": 0
+          "minimum": 1
         }
       },
       "additionalProperties": false
@@ -2481,7 +2482,7 @@
           ],
           "format": "uint16",
           "maximum": 65535,
-          "minimum": 0
+          "minimum": 1
         },
         "diskGib": {
           "description": "For all disks of the VM together, volumes included.",
@@ -2490,7 +2491,7 @@
             "null"
           ],
           "format": "uint64",
-          "minimum": 0
+          "minimum": 1
         },
         "memoryMib": {
           "type": [
@@ -2498,7 +2499,7 @@
             "null"
           ],
           "format": "uint64",
-          "minimum": 0
+          "minimum": 128
         },
         "ttlSeconds": {
           "description": "Counted from when the VM is made. With this, every new VM needs an end.",
@@ -2507,7 +2508,7 @@
             "null"
           ],
           "format": "uint64",
-          "minimum": 0
+          "minimum": 1
         },
         "vcpus": {
           "type": [
@@ -2516,7 +2517,7 @@
           ],
           "format": "uint16",
           "maximum": 65535,
-          "minimum": 0
+          "minimum": 1
         }
       },
       "additionalProperties": false

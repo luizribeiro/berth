@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{GiB, MiB};
 
+/// The least memory that a VM can have.
+pub const MIN_MEMORY: MiB = MiB(128);
+
 /// The longest that a guest may take to shut down, whoever asks for it and in whatever way.
 pub const MAX_GRACEFUL_SECONDS: u32 = 60 * 60;
 
@@ -188,6 +191,7 @@ pub struct SettingLimits {
 pub struct AgentLimits {
     /// The values of `agent.install` that are allowed. A VM that exists keeps its agent.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub install: Option<BTreeSet<AgentInstall>>,
 }
 
@@ -203,17 +207,22 @@ impl AgentLimits {
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct VmLimits {
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub vcpus: Option<u16>,
     /// A VM that says nothing has 100, and less if this is less.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub cpu_weight: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(range(min = MIN_MEMORY.0)))]
     pub memory_mib: Option<MiB>,
     /// For all disks of the VM together, volumes included.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub disk_gib: Option<GiB>,
     /// Counted from when the VM is made. With this, every new VM needs an end.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub ttl_seconds: Option<u64>,
 }
 
@@ -226,13 +235,17 @@ pub struct VmLimits {
 pub struct PerNodeLimits {
     /// How many VMs.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub vms: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub vcpus: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(range(min = MIN_MEMORY.0)))]
     pub memory_mib: Option<MiB>,
     /// For all disks of these VMs, volumes included. A volume that no VM uses does not count.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub disk_gib: Option<GiB>,
 }
 

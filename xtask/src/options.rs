@@ -19,6 +19,7 @@ let
     enum
     ints
     listOf
+    nonEmptyListOf
     nullOr
     numbers
     optionDescriptionPhrase
@@ -26,6 +27,13 @@ let
     strMatching
     submodule
     ;
+
+  atLeast =
+    least:
+    addCheck ints.unsigned (value: value >= least)
+    // {
+      description = "integer of at least ${toString least}";
+    };
 
   # The names of the attributes are names of objects, so the API checks them too.
   mapOf =
@@ -69,7 +77,10 @@ enum Type {
     Matching(String),
     Enum(Vec<String>),
     NullOr(Box<Type>),
-    List(Box<Type>),
+    List {
+        items: Box<Type>,
+        non_empty: bool,
+    },
     Map {
         names: String,
         values: Box<Type>,
@@ -264,9 +275,18 @@ fn plain(ty: &str, keys: &mut Keywords<'_>) -> anyhow::Result<Type> {
         "array" => {
             // A list with duplicates means the same set.
             keys.take("uniqueItems");
+            let non_empty = match keys.take("minItems") {
+                None => false,
+                Some(min) if min == 0 => false,
+                Some(min) if min == 1 => true,
+                Some(min) => bail!("{at}: no Nix type for minItems {min}"),
+            };
             let items = keys.take("items");
             let items = items.with_context(|| format!("{at}: items of any kind"))?;
-            Type::List(Box::new(parse(&items, &format!("{at}[]"))?))
+            Type::List {
+                items: Box::new(parse(&items, &format!("{at}[]"))?),
+                non_empty,
+            }
         }
         "object" => object(keys)?,
         other => bail!("{at}: no Nix type for {other}"),
@@ -447,11 +467,17 @@ impl Writer<'_> {
     /// Writes a type between `before` and `after`, on one line if it has no parts.
     fn ty(&mut self, before: &str, ty: &Type, after: &str) -> anyhow::Result<()> {
         // An argument of a function needs parentheses unless it is one word.
-        let nested = |function: &str, inner: &Type| match inner {
-            Type::Ref(_) | Type::Bool | Type::Str | Type::Int { max: None, .. } => {
+        let nested = |function: &str, inner: &Type| {
+            let is_word = match inner {
+                Type::Ref(_) | Type::Bool | Type::Str => true,
+                Type::Int { min, max: None } => *min <= 1,
+                _ => false,
+            };
+            if is_word {
                 (format!("{before}{function} "), after.to_owned())
+            } else {
+                (format!("{before}{function} ("), format!("){after}"))
             }
-            _ => (format!("{before}{function} ("), format!("){after}")),
         };
         let text = match ty {
             Type::Ref(name) => format!("types.{name}"),
@@ -463,6 +489,7 @@ impl Writer<'_> {
                 min,
                 max: Some(max),
             } => format!("ints.between {min} {max}"),
+            Type::Int { min, max: None } if *min > 1 => format!("atLeast {min}"),
             Type::Int { min, max: None } => bail!("no Nix type for integers from {min}"),
             Type::Number { min, max } => format!("numbers.between {min} {max}"),
             Type::Matching(pattern) => format!("strMatching {}", string(pattern)),
@@ -473,9 +500,14 @@ impl Writer<'_> {
                 let (before, after) = nested("nullOr", inner);
                 return self.ty(&before, inner, &after);
             }
-            Type::List(inner) => {
-                let (before, after) = nested("listOf", inner);
-                return self.ty(&before, inner, &after);
+            Type::List { items, non_empty } => {
+                let function = if *non_empty {
+                    "nonEmptyListOf"
+                } else {
+                    "listOf"
+                };
+                let (before, after) = nested(function, items);
+                return self.ty(&before, items, &after);
             }
             Type::Map { names, values } => {
                 return self.block(&format!("{before}mapOf {{"), &format!("}}{after}"), |w| {
@@ -662,6 +694,27 @@ mod tests {
                 "type = nullOr ints.unsigned; default = null;",
             ),
             (
+                json!({ "type": ["integer", "null"], "format": "uint64", "minimum": 128 }),
+                "type = nullOr (atLeast 128); default = null;",
+            ),
+            (
+                json!({ "type": ["integer", "null"], "format": "uint64", "minimum": 1 }),
+                "type = nullOr ints.positive; default = null;",
+            ),
+            (
+                json!({ "type": ["integer", "null"], "format": "uint32", "minimum": 1 }),
+                "type = nullOr (ints.between 1 4294967295); default = null;",
+            ),
+            (
+                json!({
+                    "type": ["array", "null"],
+                    "items": { "$ref": "#/$defs/Name" },
+                    "minItems": 1,
+                    "uniqueItems": true,
+                }),
+                "type = nullOr (nonEmptyListOf types.Name); default = null;",
+            ),
+            (
                 json!({ "$ref": "#/$defs/Name", "default": "a\"${b}" }),
                 r#"type = types.Name; default = "a\"\${b}"; description = "A name.";"#,
             ),
@@ -800,6 +853,24 @@ mod tests {
             (
                 json!({ "type": "array", "default": [] }),
                 "items of any kind",
+            ),
+            (
+                json!({
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "minItems": 2,
+                    "default": [],
+                }),
+                "no Nix type for minItems 2",
+            ),
+            (
+                json!({
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "maxItems": 2,
+                    "default": [],
+                }),
+                "no Nix type for maxItems",
             ),
             (
                 json!({ "type": "object", "additionalProperties": { "type": "string" }, "default": {} }),

@@ -11,6 +11,7 @@ let
     enum
     ints
     listOf
+    nonEmptyListOf
     nullOr
     numbers
     optionDescriptionPhrase
@@ -18,6 +19,13 @@ let
     strMatching
     submodule
     ;
+
+  atLeast =
+    least:
+    addCheck ints.unsigned (value: value >= least)
+    // {
+      description = "integer of at least ${toString least}";
+    };
 
   # The names of the attributes are names of objects, so the API checks them too.
   mapOf =
@@ -76,7 +84,7 @@ let
     AgentLimits = submodule {
       options = {
         install = mkOption {
-          type = nullOr (listOf types.AgentInstall);
+          type = nullOr (nonEmptyListOf types.AgentInstall);
           default = null;
           description = "The values of `agent.install` that are allowed. A VM that exists keeps its agent.";
         };
@@ -889,20 +897,20 @@ let
     PerNodeLimits = submodule {
       options = {
         diskGib = mkOption {
-          type = nullOr ints.unsigned;
+          type = nullOr ints.positive;
           default = null;
           description = "For all disks of these VMs, volumes included. A volume that no VM uses does not count.";
         };
         memoryMib = mkOption {
-          type = nullOr ints.unsigned;
+          type = nullOr (atLeast 128);
           default = null;
         };
         vcpus = mkOption {
-          type = nullOr (ints.between 0 4294967295);
+          type = nullOr (ints.between 1 4294967295);
           default = null;
         };
         vms = mkOption {
-          type = nullOr (ints.between 0 4294967295);
+          type = nullOr (ints.between 1 4294967295);
           default = null;
           description = "How many VMs.";
         };
@@ -1370,26 +1378,26 @@ let
     VmLimits = submodule {
       options = {
         cpuWeight = mkOption {
-          type = nullOr (ints.between 0 65535);
+          type = nullOr (ints.between 1 65535);
           default = null;
           description = "A VM that says nothing has 100, and less if this is less.";
         };
         diskGib = mkOption {
-          type = nullOr ints.unsigned;
+          type = nullOr ints.positive;
           default = null;
           description = "For all disks of the VM together, volumes included.";
         };
         memoryMib = mkOption {
-          type = nullOr ints.unsigned;
+          type = nullOr (atLeast 128);
           default = null;
         };
         ttlSeconds = mkOption {
-          type = nullOr ints.unsigned;
+          type = nullOr ints.positive;
           default = null;
           description = "Counted from when the VM is made. With this, every new VM needs an end.";
         };
         vcpus = mkOption {
-          type = nullOr (ints.between 0 65535);
+          type = nullOr (ints.between 1 65535);
           default = null;
         };
       };

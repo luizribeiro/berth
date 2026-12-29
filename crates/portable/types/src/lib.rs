@@ -56,9 +56,9 @@ pub use platform::{
 };
 pub use settings::{
     AgentDefaults, AgentInstall, AgentLimits, BackupRoot, CutBy, FieldOrigin, HowTaken, LogLevel,
-    MAX_GRACEFUL_SECONDS, MAX_SHUTDOWN_SECONDS, OnExpire, Origins, PerNodeLimits, Reach,
-    SHUTDOWN_SECONDS, SettingLimits, SettingOrigin, StopDefaults, USUAL_CPU_WEIGHT, VmDefaults,
-    VmLimits,
+    MAX_GRACEFUL_SECONDS, MAX_SHUTDOWN_SECONDS, MIN_MEMORY, OnExpire, Origins, PerNodeLimits,
+    Reach, SHUTDOWN_SECONDS, SettingLimits, SettingOrigin, StopDefaults, USUAL_CPU_WEIGHT,
+    VmDefaults, VmLimits,
 };
 pub use units::{Epoch, Generation, GiB, MiB, Millis, UnixMillis, time_text};
 

@@ -4,19 +4,14 @@ let
   # Without `..`, which Roost refuses, and characters that mean something to systemd.
   plainPath = types.strMatching "(/[.]?[A-Za-z0-9_+@-][A-Za-z0-9._+@-]*)+";
 
-  atLeast =
-    least:
-    types.addCheck types.ints.positive (most: most >= least)
-    // {
-      description = "integer of at least ${toString least}";
-    };
-  limit =
-    type: description:
-    mkOption {
-      type = types.nullOr type;
-      default = null;
-      inherit description;
-    };
+  generated = import ../generated/options.nix { inherit lib; };
+  # The generated texts do not say what a limit means on a node, so each one needs its own here.
+  limitsOf =
+    struct:
+    let
+      options = struct.getSubOptions [ ];
+    in
+    lib.mapAttrs (name: about: mkOption (about // { inherit (options.${name}) type default; }));
 
 in
 {
@@ -123,46 +118,37 @@ in
         default = null;
         description = "The file with the objects that are declared in Nix.";
       };
-      limits.agent.install = mkOption {
-        type = types.nullOr (
-          types.nonEmptyListOf (
-            types.enum [
-              "off"
-              "on"
-            ]
-          )
-        );
-        default = null;
-        example = [ "off" ];
-        description = ''
+      limits.agent = limitsOf generated.types.AgentLimits {
+        install.example = [ "off" ];
+        install.description = ''
           The values of `agent.install` that new VMs on this node may have. With `off` alone, none of
           them gets Roost's agent, and with `on` alone, nobody may turn it off.
         '';
       };
-      limits.vm = {
-        vcpus = limit (types.ints.between 1 65535) ''
+      limits.vm = limitsOf generated.types.VmLimits {
+        vcpus.description = ''
           The most vCPUs that one VM on this node may have. The limits here hold for everybody, root
           and administrators of the fleet included, and only this option changes them. The fleet can
           be stricter, but not more generous. VMs that have more already keep it.
         '';
-        cpuWeight = limit (types.ints.between 1 65535) ''
+        cpuWeight.description = ''
           The largest part of busy CPUs that one VM on this node may have beside others. Every VM
           has 100 unless somebody says otherwise.
         '';
-        memoryMib = limit (atLeast 128) "The most memory that one VM on this node may have, in MiB.";
-        diskGib = limit types.ints.positive "The most that all disks of one VM on this node may have together, in GiB.";
-        ttlSeconds = limit types.ints.positive ''
+        memoryMib.description = "The most memory that one VM on this node may have, in MiB.";
+        diskGib.description = "The most that all disks of one VM on this node may have together, in GiB.";
+        ttlSeconds.description = ''
           How long a VM may exist on this node, in seconds. A new VM without an end is refused then.
         '';
       };
-      limits.perNode = {
-        vms = limit types.ints.positive ''
+      limits.perNode = limitsOf generated.types.PerNodeLimits {
+        vms.description = ''
           How many VMs one project may have on this node, those that are off included. As with every
           limit here, a project that has more already keeps them.
         '';
-        vcpus = limit types.ints.positive "The most vCPUs that all VMs of one project may have together on this node.";
-        memoryMib = limit (atLeast 128) "The most memory that all VMs of one project may have together on this node, in MiB.";
-        diskGib = limit types.ints.positive ''
+        vcpus.description = "The most vCPUs that all VMs of one project may have together on this node.";
+        memoryMib.description = "The most memory that all VMs of one project may have together on this node, in MiB.";
+        diskGib.description = ''
           The most that the disks of all VMs of one project may have together on this node, in GiB,
           volumes included. A volume that no VM uses does not count.
         '';

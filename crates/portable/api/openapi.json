@@ -179,6 +179,7 @@
             "items": {
               "$ref": "#/components/schemas/AgentInstall"
             },
+            "minItems": 1,
             "type": [
               "array",
               "null"
@@ -5039,7 +5040,7 @@
           "diskGib": {
             "description": "For all disks of these VMs, volumes included. A volume that no VM uses does not count.",
             "format": "uint64",
-            "minimum": 0,
+            "minimum": 1,
             "type": [
               "integer",
               "null"
@@ -5047,7 +5048,7 @@
           },
           "memoryMib": {
             "format": "uint64",
-            "minimum": 0,
+            "minimum": 128,
             "type": [
               "integer",
               "null"
@@ -5055,7 +5056,7 @@
           },
           "vcpus": {
             "format": "uint32",
-            "minimum": 0,
+            "minimum": 1,
             "type": [
               "integer",
               "null"
@@ -5064,7 +5065,7 @@
           "vms": {
             "description": "How many VMs.",
             "format": "uint32",
-            "minimum": 0,
+            "minimum": 1,
             "type": [
               "integer",
               "null"
@@ -8252,7 +8253,7 @@
             "description": "A VM that says nothing has 100, and less if this is less.",
             "format": "uint16",
             "maximum": 65535,
-            "minimum": 0,
+            "minimum": 1,
             "type": [
               "integer",
               "null"
@@ -8261,7 +8262,7 @@
           "diskGib": {
             "description": "For all disks of the VM together, volumes included.",
             "format": "uint64",
-            "minimum": 0,
+            "minimum": 1,
             "type": [
               "integer",
               "null"
@@ -8269,7 +8270,7 @@
           },
           "memoryMib": {
             "format": "uint64",
-            "minimum": 0,
+            "minimum": 128,
             "type": [
               "integer",
               "null"
@@ -8278,7 +8279,7 @@
           "ttlSeconds": {
             "description": "Counted from when the VM is made. With this, every new VM needs an end.",
             "format": "uint64",
-            "minimum": 0,
+            "minimum": 1,
             "type": [
               "integer",
               "null"
@@ -8287,7 +8288,7 @@
           "vcpus": {
             "format": "uint16",
             "maximum": 65535,
-            "minimum": 0,
+            "minimum": 1,
             "type": [
               "integer",
               "null"

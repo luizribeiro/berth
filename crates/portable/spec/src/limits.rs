@@ -3,12 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use roost_types::{
-    AgentInstall, AgentLimits, CutBy, GiB, MiB, Name, Origins, PerNodeLimits, SettingLimits,
-    SettingOrigin, VmLimits, time_text,
+    AgentInstall, AgentLimits, CutBy, GiB, MIN_MEMORY, MiB, Name, Origins, PerNodeLimits,
+    SettingLimits, SettingOrigin, VmLimits, time_text,
 };
 use serde_json::{Value, json};
 
-use crate::{CompleteSpec, FieldError, Issues, Level, MIN_MEMORY, code, path};
+use crate::{CompleteSpec, FieldError, Issues, Level, code, path};
 
 /// How much a VM has of what can have a limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

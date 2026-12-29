@@ -234,19 +234,59 @@ fn disks_are_compared_together_once_somebody_knows_them() {
 
 #[test]
 fn limits_leave_room_for_a_vm() {
-    let least = json!({ "vcpus": 1, "memoryMib": 128, "diskGib": 1, "ttlSeconds": 1 });
-    validate_limits(&limits_of(least)).unwrap();
+    let least = json!({
+        "vm": { "vcpus": 1, "cpuWeight": 1, "memoryMib": 128, "diskGib": 1, "ttlSeconds": 1 },
+        "perNode": { "vms": 1, "vcpus": 1, "memoryMib": 128, "diskGib": 1 },
+    });
+    validate_limits(&serde_json::from_value(least).unwrap()).unwrap();
     validate_limits(&SettingLimits::default()).unwrap();
-    let nothing = json!({ "vcpus": 0, "memoryMib": 127, "diskGib": 0, "ttlSeconds": 0 });
-    let errors = validate_limits(&limits_of(nothing)).unwrap_err();
+    let nothing = json!({
+        "vm": { "vcpus": 0, "cpuWeight": 0, "memoryMib": 127, "diskGib": 0, "ttlSeconds": 0 },
+        "perNode": { "vms": 0, "vcpus": 0, "memoryMib": 127, "diskGib": 0 },
+    });
+    let errors = validate_limits(&serde_json::from_value(nothing).unwrap()).unwrap_err();
     let paths: Vec<_> = errors.iter().map(|error| &*error.path).collect();
     assert_eq!(
         paths,
-        ["vm.vcpus", "vm.memoryMib", "vm.diskGib", "vm.ttlSeconds"]
+        [
+            "vm.vcpus",
+            "vm.cpuWeight",
+            "vm.memoryMib",
+            "vm.diskGib",
+            "vm.ttlSeconds",
+            "perNode.vms",
+            "perNode.vcpus",
+            "perNode.memoryMib",
+            "perNode.diskGib",
+        ]
     );
     let nothing = json!({ "agent": { "install": [] } });
     let errors = validate_limits(&serde_json::from_value(nothing).unwrap()).unwrap_err();
     assert_eq!(errors[0].path, "agent.install");
+}
+
+#[test]
+fn the_schema_of_limits_has_the_minimums_that_are_enforced() {
+    let schema = schemars::schema_for!(SettingLimits);
+    let definitions = &schema.as_value()["$defs"];
+    let properties = |name: &str| definitions[name]["properties"].as_object().unwrap();
+    for (key, name) in [("vm", "VmLimits"), ("perNode", "PerNodeLimits")] {
+        for (field, property) in properties(name) {
+            let path = format!("{key}.{field}");
+            let least = property["minimum"].as_u64().filter(|least| *least > 0);
+            let Some(least) = least else {
+                panic!("the schema has no minimum above 0 for {path}");
+            };
+            let limits = |most: u64| -> SettingLimits {
+                serde_json::from_value(json!({ key: { field: most } })).unwrap()
+            };
+            validate_limits(&limits(least)).unwrap();
+            let errors = validate_limits(&limits(least - 1)).unwrap_err();
+            let paths: Vec<_> = errors.iter().map(|error| &*error.path).collect();
+            assert_eq!(paths, [&*path]);
+        }
+    }
+    assert_eq!(properties("AgentLimits")["install"]["minItems"], 1);
 }
 
 #[test]

@@ -74,6 +74,7 @@ let
       };
       "a limit under which there is no VM".node.limits.vm.memoryMib = 64;
       "a limit that allows nothing".node.limits.agent.install = [ ];
+      "a limit with an unknown word".node.limits.agent.install = [ "maybe" ];
       "a directory for backups that roost does not see" = {
         node.backupRoots.usb.path = "/home/ana/backups";
       };
@@ -94,6 +95,8 @@ let
         fleetSettings.limits.vm.vcpus = 8;
       };
       "an unknown limit for the fleet".fleetSettings.limits.vm.floppies = 1;
+      "a fleet limit under which there is no VM".fleetSettings.limits.vm.memoryMib = 64;
+      "a project limit that allows nothing".fleetSettings.projectLimits.lab.agent.install = [ ];
     }
     // {
       "no room for the accounts of VMs" = withUsers 13;
@@ -124,10 +127,63 @@ let
       "an appliance" = appliance;
     };
 
+  atLeast = least: {
+    takes = [
+      null
+      least
+    ];
+    refuses = [ (least - 1) ];
+  };
+  between = least: most: {
+    takes = [
+      null
+      least
+      most
+    ];
+    refuses = [
+      (least - 1)
+      (most + 1)
+    ];
+  };
+  # The check of a list does not look at its elements, so `refused` has the unknown word.
+  edges = {
+    "agent.install" = {
+      takes = [
+        null
+        [ "off" ]
+        [
+          "off"
+          "on"
+        ]
+      ];
+      refuses = [ [ ] ];
+    };
+    "perNode.diskGib" = atLeast 1;
+    "perNode.memoryMib" = atLeast 128;
+    "perNode.vcpus" = between 1 4294967295;
+    "perNode.vms" = between 1 4294967295;
+    "vm.cpuWeight" = between 1 65535;
+    "vm.diskGib" = atLeast 1;
+    "vm.memoryMib" = atLeast 128;
+    "vm.ttlSeconds" = atLeast 1;
+    "vm.vcpus" = between 1 65535;
+  };
+  nodeLimits = (nixosSystem { modules = [ minimal ]; }).options.services.roost.node.limits;
+  wrongAtEdges =
+    name:
+    { takes, refuses }:
+    let
+      inherit (lib.getAttrFromPath (lib.splitString "." name) nodeLimits) type;
+      shown = value: "node.limits.${name} = ${builtins.toJSON value}";
+    in
+    map (value: "not refused: ${shown value}") (lib.filter type.check refuses)
+    ++ map (value: "refused: ${shown value}") (lib.filter (value: !type.check value) takes);
+
   names = wanted: cases: lib.attrNames (lib.filterAttrs (_: module: works module != wanted) cases);
   wrong =
     map (name: "not refused: ${name}") (names false refused)
-    ++ map (name: "refused: ${name}") (names true accepted);
+    ++ map (name: "refused: ${name}") (names true accepted)
+    ++ lib.concatLists (lib.mapAttrsToList wrongAtEdges edges);
 in
 lib.throwIfNot (wrong == [ ]) (lib.concatStringsSep "\n" wrong) (
   pkgs.runCommand "roost-module-eval"
