@@ -1,8 +1,10 @@
 //! A service does only what its permit is for, whatever the pipeline hands it.
 
-use roost_api::{OpSpec, RevokeQuery, Vm, ops};
+use http::StatusCode;
+use roost_api::{OPS, OpSpec, Owner, RevokeQuery, Rule, Verdict, Vm, ops};
 use roost_auth::{
-    AccessRequest, GuestExposure, Permit, PolicyKind, PolicySpec, Principal, Target, Use, authorize,
+    AccessRequest, BuiltinRole, GuestExposure, Permit, PolicyKind, PolicySpec, Principal,
+    Privilege, RoleSpec, Target, Use, authorize,
 };
 use roost_service::{FleetService as _, ImportImage, PowerVerb, StreamRequest, WriteOptions};
 use roost_types::{ImageFormat, Labels, Sha256, VmRef};
@@ -10,7 +12,7 @@ use serde_json::json;
 
 use crate::{
     json,
-    world::{World, name},
+    world::{Caller, World, acl, name, request, user},
 };
 
 /// As if root had asked for the operation, which root may do to everything.
@@ -130,4 +132,58 @@ async fn no_service_takes_the_permit_of_another_operation() {
         storage.delete_pool(get, options()),
         placement.plan(get, plan),
     );
+}
+
+/// No permit has a right that is checked in a service, so its owner has to refuse whoever has all others.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_owner_of_a_check_refuses_whoever_lacks_only_that_right() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let role = |lacks: Option<Privilege>| {
+        let all = BuiltinRole::Admin.privileges().into_iter();
+        PolicySpec::Role(RoleSpec {
+            description: String::new(),
+            privileges: all.filter(|held| Some(*held) != lacks).collect(),
+        })
+    };
+    let mut asked = Vec::new();
+    for op in OPS {
+        for rule in op.rules {
+            let Rule::InService(right, owner) = rule else {
+                continue;
+            };
+            world.fleet.put("nearly", &role(Some(*right)));
+            world
+                .fleet
+                .put("oscar-nearly", &acl("/", user("oscar"), "nearly"));
+            let ask = async || {
+                let request = match owner {
+                    Owner::Handout => {
+                        let grant = json!({ "project": "lab", "bind": [web.metadata.id] });
+                        let path = op.path.replace("{name}", "agents");
+                        request(op.method.key(), &path, &json!({ "spec": grant }))
+                    }
+                };
+                world.ask(Caller::ForeignOperator, op, request).await
+            };
+            let refused = ask().await;
+            assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+            // `Refused` is what a service says about a request that had its permit.
+            let log = world.audit().await;
+            let verdicts = (log.iter().filter(|record| record.op == op.id))
+                .filter(|record| !record.is_allowed())
+                .map(|record| &record.verdict);
+            let verdicts: Vec<_> = verdicts.collect();
+            let [Verdict::Refused { reason }] = verdicts[..] else {
+                panic!("{op:?}: {verdicts:?}");
+            };
+            assert!(reason.contains(right.key()), "{op:?}: {reason}");
+
+            world.fleet.put("nearly", &role(None));
+            let allowed = ask().await;
+            assert!(allowed.status.is_success(), "{op:?}: {}", allowed.body);
+            asked.push(op.id);
+        }
+    }
+    assert_eq!(asked, ["grant.put"]);
 }
