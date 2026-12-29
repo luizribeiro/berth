@@ -276,13 +276,7 @@ mod tests {
         let schema = schemars::schema_for!(NodeConfig);
         let expected = serde_json::to_string_pretty(&schema).unwrap() + "\n";
         let file = concat!(env!("CARGO_MANIFEST_DIR"), "/config.schema.json");
-        if std::env::var("ROOST_UPDATE_MATRIX").as_deref() == Ok("1") {
-            fs::write(file, &expected).unwrap();
-        }
-        assert!(
-            fs::read_to_string(file).unwrap() == expected,
-            "run `just schema`"
-        );
+        roost_forms::check_generated(file, &expected);
     }
 
     #[test]

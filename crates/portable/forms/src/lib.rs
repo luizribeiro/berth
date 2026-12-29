@@ -1,9 +1,9 @@
 //! Retained fixtures catch accidental changes to stored rows and wire formats.
-//! See docs/adr/0055-what-may-grow.md.
+//! See docs/adr/0055-what-may-grow.md. This crate also writes and checks generated files.
 
 use std::{
     collections::BTreeMap,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -57,6 +57,31 @@ fn text(value: &Value) -> String {
         }
         value => value.to_string(),
     }
+}
+
+/// Writes a generated file, but not one that already says the same. Cargo goes by the time of the
+/// last change and would compile again whatever includes the file.
+pub fn write(path: &Path, text: &str) -> io::Result<()> {
+    if fs::read_to_string(path).is_ok_and(|current| current == text) {
+        return Ok(());
+    }
+    fs::write(path, text)
+}
+
+/// Checks a file that a test generates. `just schema` has the test write it first.
+///
+/// # Panics
+/// If there is no such file, or it says something else.
+pub fn check_generated(path: impl AsRef<Path>, expected: &str) {
+    let path = path.as_ref();
+    let show = path.display();
+    if std::env::var("ROOST_UPDATE_MATRIX").is_ok_and(|update| update == "1") {
+        write(path, expected).unwrap_or_else(|error| panic!("{show}: {error}"));
+    }
+    assert!(
+        fs::read_to_string(path).ok().as_deref() == Some(expected),
+        "{show}: run `just schema`"
+    );
 }
 
 /// The files of one name in the calling crate.
@@ -157,7 +182,7 @@ impl Forms {
             let mut text = serde_json::to_string_pretty(samples).unwrap_or_default();
             text.push('\n');
             fs::create_dir_all(&self.directory).unwrap_or_else(|error| panic!("{error}"));
-            fs::write(&path, text).unwrap_or_else(|error| panic!("{error}"));
+            write(&path, &text).unwrap_or_else(|error| panic!("{error}"));
             return;
         }
         let known = if path.exists() {
@@ -336,7 +361,10 @@ fn lost(old: &Value, new: &Value, at: String) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::{
+        panic::{AssertUnwindSafe, catch_unwind},
+        time::{Duration, SystemTime},
+    };
 
     use tempfile::TempDir;
 
@@ -353,6 +381,35 @@ mod tests {
 
     fn same(sample: &Sample) -> Result<Value, String> {
         Ok(sample.value.clone())
+    }
+
+    #[test]
+    fn a_file_that_says_the_same_keeps_the_time_of_its_change() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("schema.json");
+        write(&file, "{}").unwrap();
+        let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(1);
+        let open = fs::File::options().write(true).open(&file).unwrap();
+        open.set_modified(long_ago).unwrap();
+        let changed = || fs::metadata(&file).unwrap().modified().unwrap();
+        write(&file, "{}").unwrap();
+        assert_eq!(changed(), long_ago);
+        write(&file, "[]").unwrap();
+        assert_ne!(changed(), long_ago);
+    }
+
+    #[test]
+    fn whatever_is_wrong_with_a_generated_file_the_error_says_how_to_write_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("schema.json");
+        let error = || says(|| check_generated(&file, "{}"));
+        assert!(error().contains("run `just schema`"));
+        for wrong in [&b"[]"[..], b"\xff"] {
+            fs::write(&file, wrong).unwrap();
+            assert!(error().contains("run `just schema`"));
+        }
+        fs::write(&file, "{}").unwrap();
+        check_generated(&file, "{}");
     }
 
     #[test]

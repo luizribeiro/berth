@@ -29,6 +29,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 roost-backend-vz.workspace = true
+roost-forms.workspace = true
 
 [lints]
 workspace = true

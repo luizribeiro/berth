@@ -269,11 +269,7 @@ mod tests {
         let expected = bindings::inventory(&Cli::command(), &bindings());
         let expected = expected.map_err(anyhow::Error::msg)?;
         let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("commands.json");
-        if std::env::var("ROOST_UPDATE_MATRIX").as_deref() == Ok("1") {
-            std::fs::write(&file, &expected)?;
-        }
-        let current = std::fs::read_to_string(file)?;
-        assert!(current == expected, "run `just schema`");
+        roost_forms::check_generated(file, &expected);
         Ok(())
     }
 

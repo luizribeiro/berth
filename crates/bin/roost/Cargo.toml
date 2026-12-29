@@ -54,6 +54,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
+roost-forms.workspace = true
 roost-transport.workspace = true
 roost-transport-iroh.workspace = true
 http.workspace = true

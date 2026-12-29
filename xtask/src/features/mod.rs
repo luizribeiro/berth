@@ -577,7 +577,7 @@ pub(super) fn index(root: &Path, check: bool) -> Result<()> {
     let index = json!({ "features": features, "inputs": inputs::read(root)? });
     let (file, text) = (root.join(INDEX), format!("{index:#}\n"));
     if !check {
-        return Ok(fs::write(&file, &text)?);
+        return Ok(roost_forms::write(&file, &text)?);
     }
     ensure!(
         fs::read_to_string(file)? == text,

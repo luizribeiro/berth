@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Regression tests for Roost storage and wire formats"
+description = "Regression tests for Roost storage and wire formats, and writing and checking generated files"
 
 [dependencies]
 serde.workspace = true

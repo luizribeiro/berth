@@ -4,7 +4,6 @@ use std::{
     collections::BTreeMap,
     env,
     fmt::Write,
-    fs,
     path::Path,
     process::{Command, Output},
 };
@@ -407,13 +406,6 @@ A blocked backend offers nothing. The table excludes blocked configurations.
         ("catalogue.json", catalogue),
     ] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
-        if env::var("ROOST_UPDATE_MATRIX").as_deref() == Ok("1") {
-            fs::write(&path, &expected).unwrap();
-        }
-        assert_eq!(
-            fs::read_to_string(path).unwrap(),
-            expected,
-            "{file}: run `just schema`"
-        );
+        roost_forms::check_generated(path, &expected);
     }
 }

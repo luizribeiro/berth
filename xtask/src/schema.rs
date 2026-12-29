@@ -104,7 +104,8 @@ pub fn write(root: &Path, files: &Files) -> anyhow::Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(&path, content).with_context(|| format!("writing {}", path.display()))?;
+        roost_forms::write(&path, content)
+            .with_context(|| format!("writing {}", path.display()))?;
     }
     Ok(())
 }
