@@ -318,6 +318,23 @@ async fn partial_snapshot_deletion_is_unusable_and_can_be_retried() {
 }
 
 #[tokio::test]
+async fn a_snapshot_can_be_deleted_after_its_pool_lost_the_capability() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = machine(&world, &node).await;
+    let files = world.leftovers().len();
+    perform(&node, vm, CREATE).await;
+    world.storage.lose_capabilities();
+    for action in [CREATE, RESTORE] {
+        let refused = begin(&node, vm, action).await.unwrap_err();
+        assert_eq!(refused.code, ProblemCode::Unsupported, "{action}");
+    }
+    perform(&node, vm, DELETE).await;
+    assert_eq!(world.leftovers().len(), files);
+    assert!(list(&node, vm).await.snapshots.is_empty());
+}
+
+#[tokio::test]
 async fn a_snapshot_keeps_the_original_overlay_backing_and_size() {
     let world = World::new();
     let node = world.boot().await;

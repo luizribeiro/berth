@@ -1087,6 +1087,13 @@ impl Storage {
         pool
     }
 
+    /// What the pools hold stays.
+    pub fn lose_capabilities(&self) {
+        for pool in self.pools.lock().unwrap().iter_mut() {
+            pool.status.capabilities.clear();
+        }
+    }
+
     /// The VMs that have disks of them keep those.
     pub fn forget_images(&self) {
         self.images.lock().unwrap().clear();
