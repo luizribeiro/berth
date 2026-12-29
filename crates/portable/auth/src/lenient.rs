@@ -18,6 +18,7 @@ pub struct Read<T> {
 
 /// Reads a value whose type refuses unknown fields. Those, and unknown values of enums, are left
 /// out and named. It fails on values that are wrong, and where something unknown is required.
+#[doc(alias = "cli.compatibility")]
 pub fn read<T: DeserializeOwned + JsonSchema>(value: Value) -> serde_json::Result<Read<T>> {
     if let Ok(value) = T::deserialize(&value) {
         let unknown = BTreeSet::new();

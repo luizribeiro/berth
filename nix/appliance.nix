@@ -1,4 +1,6 @@
 # The appliance as disk images, and programs that run it in QEMU.
+#
+# feature node.appliance: A machine that is nothing but a node, as an image to start from.
 { inputs, self, ... }:
 {
   flake.nixosModules = {

@@ -48,6 +48,7 @@ pub struct Rules {
 }
 
 impl Rules {
+    #[doc(alias = "net.isolation")]
     pub fn judge(
         &self,
         frame: &[u8],

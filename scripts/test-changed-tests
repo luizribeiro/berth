@@ -39,6 +39,7 @@ check_fixture() {
 check_fixture crates/tests/e2e/tests/rollback.rs 'package(=roost-e2e) | package(=xtask)'
 check_fixture crates/tests/conformance/catalogue.json 'package(=roost-conformance) | package(=xtask)'
 check_fixture nix/tests/moving.nix 'package(=xtask)'
+check_fixture nix/guest/package/default.nix 'package(=xtask)'
 check_fixture docs/guide/backend-support.md 'package(=roost-conformance)'
 check_fixture crates/tests/checks/src/lifecycle.rs 'package(=roost-checks) | package(=roost-conformance) | package(=roost-e2e) | package(=xtask)'
 for probe in probe-1.0.0 probe-virt-1.0.0; do

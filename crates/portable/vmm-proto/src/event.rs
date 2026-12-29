@@ -123,6 +123,8 @@ pub enum Hint {
         #[serde(default, deserialize_with = "wire::optional_text")]
         reason: Option<String>,
     },
+    /// The machine started again in the same VMM.
+    #[doc(alias = "lifecycle.guest-reset")]
     Reset {
         guest_initiated: bool,
     },
@@ -139,7 +141,8 @@ pub enum Hint {
         #[serde(default, deserialize_with = "wire::optional_text")]
         detail: Option<String>,
     },
-    /// The VM goes on without it.
+    /// A helper process of the VMM ended, and the VM goes on without it.
+    #[doc(alias = "guest-channel.recovery")]
     SidecarExited {
         #[serde(deserialize_with = "wire::text")]
         role: String,

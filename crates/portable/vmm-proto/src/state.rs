@@ -229,6 +229,7 @@ pub enum StopCause {
     HostRequested {
         mode: StopMode,
     },
+    #[doc(alias = "stop.cause.killed")]
     Killed {
         signal: i32,
     },

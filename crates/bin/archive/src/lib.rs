@@ -24,7 +24,8 @@ use roost_backup_core::wire::{self, FromArchive, ToArchive};
 pub use disk::{DiskFiles, Format};
 pub use keys::KeyTask;
 
-/// What to do with the disks.
+/// Whether the disks of a VM go into a backup archive or come out of one.
+#[doc(alias = "backup.archive")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Work {
     Read,

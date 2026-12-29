@@ -3,11 +3,15 @@ use std::{collections::BTreeMap, fs, path::Path, thread};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use cargo_metadata::{MetadataCommand, TargetKind};
 use proc_macro2::{LineColumn, TokenStream, TokenTree};
-use syn::{Attribute, Item, ItemFn, Lit, spanned::Spanned as _};
+use syn::{Attribute, Fields, ImplItem, Item, Lit, Type, spanned::Spanned as _};
 
-use super::{Links, STRAY, claims, files, is_claim, module::Module, resembles_link, strays};
+use super::{
+    Anchor, Links, STRAY, claims, files, is_claim, is_key,
+    module::{Module, value},
+    resembles_link, strays,
+};
 
-/// Each `ignore` and claim in an attribute, with the word in front of the text.
+/// Each `ignore`, claim and feature key in an attribute, with the word in front of the text.
 type Marks = BTreeMap<LineColumn, (String, String)>;
 
 /// Finds the marks in all tokens of a file, also those that only a macro gets. `word` is the last one
@@ -35,6 +39,7 @@ fn marks(tokens: TokenStream, mut word: Option<String>, found: &mut Marks) {
                 {
                     let text = text.value();
                     if match word.as_str() {
+                        "alias" => is_key(&text),
                         "doc" => is_claim(&text),
                         word => word == "ignore",
                     } {
@@ -85,6 +90,58 @@ fn read_tokens(root: &Path, path: &Path) -> Result<(TokenStream, Marks)> {
     Ok((tokens, found))
 }
 
+/// The parts of an item that can have a mark, with their names.
+fn parts(item: &Item) -> Vec<(String, &[Attribute])> {
+    fn fields<'a>(name: &str, fields: &'a Fields) -> Vec<(String, &'a [Attribute])> {
+        let named = fields.iter().filter_map(|field| {
+            let part = field.ident.as_ref()?;
+            Some((format!("{name}::{part}"), &*field.attrs))
+        });
+        named.collect()
+    }
+    let mut parts = Vec::new();
+    match item {
+        Item::Const(item) => parts.push((item.ident.to_string(), &*item.attrs)),
+        Item::Fn(item) => parts.push((item.sig.ident.to_string(), &item.attrs)),
+        Item::Struct(item) => {
+            let name = item.ident.to_string();
+            parts = fields(&name, &item.fields);
+            parts.push((name, &item.attrs));
+        }
+        Item::Enum(item) => {
+            parts.push((item.ident.to_string(), &item.attrs));
+            for variant in &item.variants {
+                let name = format!("{}::{}", item.ident, variant.ident);
+                parts.extend(fields(&name, &variant.fields));
+                parts.push((name, &variant.attrs));
+            }
+        }
+        Item::Impl(item) => {
+            let owner = match &*item.self_ty {
+                Type::Path(owner) => owner.path.segments.last().map(|s| s.ident.to_string()),
+                _ => None,
+            };
+            for part in &item.items {
+                if let (Some(owner), ImplItem::Fn(function)) = (&owner, part) {
+                    let name = format!("{owner}::{}", function.sig.ident);
+                    parts.push((name, &function.attrs));
+                }
+            }
+        }
+        _ => {}
+    }
+    parts
+}
+
+/// The first sentence of the documentation.
+fn sentence(attributes: &[Attribute]) -> Option<String> {
+    let lines = attributes.iter().filter_map(|a| value(&a.meta, "doc"));
+    let lines = lines.map(|line| line.trim().to_owned());
+    let text = Vec::from_iter(lines.take_while(|line| !line.is_empty())).join(" ");
+    let end = text.find(". ").map_or(text.len(), |end| end + 1);
+    (!text.is_empty()).then(|| text[..end].to_owned())
+}
+
 /// The files of one Cargo target.
 struct Scan<'a> {
     root: &'a Path,
@@ -124,47 +181,63 @@ impl Scan<'_> {
 
     fn module(&mut self, module: &Module, items: &[Item], marks: &mut Marks) -> Result<()> {
         for item in items {
-            match item {
-                Item::Fn(function) => self.function(module, function, marks)?,
-                Item::Mod(item) => {
-                    for module in module.module(item)? {
-                        match &item.content {
-                            Some((_, items)) => self.module(&module, items, marks)?,
-                            None => self.files.push(module),
-                        }
+            for (name, attributes) in parts(item) {
+                self.part(module, &name, attributes, marks)?;
+            }
+            if let Item::Mod(item) = item {
+                for module in module.module(item)? {
+                    match &item.content {
+                        Some((_, items)) => self.module(&module, items, marks)?,
+                        None => self.files.push(module),
                     }
                 }
-                _ => {}
             }
         }
         Ok(())
     }
 
-    fn function(&mut self, module: &Module, function: &ItemFn, marks: &mut Marks) -> Result<()> {
+    /// Takes the marks of an item.
+    fn part(
+        &mut self,
+        module: &Module,
+        name: &str,
+        attributes: &[Attribute],
+        marks: &mut Marks,
+    ) -> Result<()> {
         let is_test = |a: &Attribute| a.path().segments.last().is_some_and(|s| s.ident == "test");
-        if !function.attrs.iter().any(is_test) {
-            return Ok(());
-        }
-        let name = function.sig.ident.to_string();
+        let is_test = attributes.iter().any(is_test);
         let mut place = None;
         let mut clauses = Vec::new();
         let (mut is_slow, mut is_helper) = (false, false);
-        for attribute in &function.attrs {
+        for attribute in attributes {
             // `cfg_attr` can leave out what it has.
             if !attribute.path().is_ident("doc") && !attribute.path().is_ident("ignore") {
                 continue;
             }
             let span = attribute.span();
-            for (at, (word, text)) in marks.extract_if(span.start()..span.end(), |_, _| true) {
-                if word == "doc" {
-                    clauses.push(text);
-                } else {
-                    is_slow = true;
-                    // Another test starts it by name, and alone it shows nothing.
-                    is_helper |= text.starts_with("only started ");
-                    clauses.extend(text.split_once(';').map(|(_, clauses)| clauses.into()));
+            let own = |_: &_, (word, _): &mut (String, _)| is_test || word == "alias";
+            for (at, (word, text)) in marks.extract_if(span.start()..span.end(), own) {
+                let at = module.place(at);
+                match word.as_str() {
+                    "alias" => {
+                        let anchor = Anchor {
+                            place: at,
+                            file: module.path.clone(),
+                            item: Some(name.into()),
+                            description: sentence(attributes),
+                        };
+                        self.links.keys.push((text, anchor));
+                        continue;
+                    }
+                    "doc" => clauses.push(text),
+                    _ => {
+                        is_slow = true;
+                        // Another test starts it by name, and alone it shows nothing.
+                        is_helper |= text.starts_with("only started ");
+                        clauses.extend(text.split_once(';').map(|(_, clauses)| clauses.into()));
+                    }
                 }
-                place.get_or_insert(module.place(at));
+                place.get_or_insert(at);
             }
         }
         let suite = module.e2e.as_ref().unwrap_or(&module.package);
@@ -180,7 +253,7 @@ impl Scan<'_> {
         }
         let place = place.unwrap_or_default();
         ensure!(!is_helper, "{place}: a helper process is not a scenario");
-        let case = module.case(&name, &function.attrs, is_slow);
+        let case = module.case(name, attributes, is_slow);
         let found = case.and_then(|mut case| {
             case.place.clone_from(&place);
             claims(&case, &clauses.join(";"))
@@ -206,6 +279,7 @@ fn scan(root: &Path, targets: Vec<Module>) -> Result<Links> {
             links.cases.extend(found.cases);
             links.unmapped.extend(found.unmapped);
             links.ignored.extend(found.ignored);
+            links.keys.extend(found.keys);
             links.files.extend(found.files);
         }
         anyhow::Ok(())
@@ -367,6 +441,84 @@ mod tests {
             [("host::native", "proxy"), ("host::plain", "package")]
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_key_belongs_to_the_item_with_its_alias() -> Result<()> {
+        let found = links(&[
+            ("src/lib.rs", "mod wire;\n#[path = \"wire.rs\"]\nmod again;"),
+            (
+                "src/wire.rs",
+                r#"
+                /// Ends the VMM, whatever
+                /// the guest does. It may take long.
+                #[doc(alias = "lifecycle.quit")]
+                #[doc(alias = "SIGKILL")]
+                pub struct Quit {
+                    #[doc(alias = "stop.timeout")]
+                    after: u32,
+                }
+                enum Ask {
+                    #[doc(alias = "agent.shutdown")]
+                    Shutdown {
+                        #[doc(alias = "agent.reboot")]
+                        reboot: bool,
+                    },
+                }
+                #[doc(hidden, alias = "net.address", alias = "www.example.org.")]
+                const GUEST: u8 = 1;
+                impl Ask {
+                    #[doc(alias("net.dns", "resolver"))]
+                    fn names() {}
+                }
+                "#,
+            ),
+        ])?;
+        // Two modules have the file.
+        assert_eq!(found.keys.len(), 12);
+        let keys = BTreeMap::from_iter(found.keys);
+        let items: Vec<_> = keys
+            .iter()
+            .map(|(key, anchor)| (key.as_str(), anchor.item.as_deref().unwrap_or_default()))
+            .collect();
+        assert_eq!(
+            items,
+            [
+                ("agent.reboot", "Ask::Shutdown::reboot"),
+                ("agent.shutdown", "Ask::Shutdown"),
+                ("lifecycle.quit", "Quit"),
+                ("net.address", "GUEST"),
+                ("net.dns", "Ask::names"),
+                ("stop.timeout", "Quit::after"),
+            ]
+        );
+        let quit = &keys["lifecycle.quit"];
+        assert_eq!(quit.file, Path::new("crates/worker/src/wire.rs"));
+        assert_eq!(
+            quit.description.as_deref(),
+            Some("Ends the VMM, whatever the guest does.")
+        );
+        assert_eq!(keys["agent.reboot"].description, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_key_needs_an_item_that_the_scan_can_see() {
+        let key = "#[doc(alias = \"vm.expiration\")]\n";
+        let declared = format!("{key}fn a() {{}}");
+        for hidden in [
+            format!("keys! {{\n{key}A => \"a\" }}"),
+            format!("fn a() {{\n{key}fn b() {{}} }}"),
+            "\n#[cfg_attr(test, doc(alias = \"vm.expiration\"))]\nfn a() {}".to_owned(),
+        ] {
+            let found = error(&[("src/lib.rs", &hidden)]);
+            assert!(
+                found.contains("lib.rs:2: cannot tell what this alias"),
+                "{found}"
+            );
+        }
+        let lost = error(&[("src/lib.rs", ""), ("src/lost.rs", &declared)]);
+        assert!(lost.contains("src/lost.rs has links"), "{lost}");
     }
 
     #[test]

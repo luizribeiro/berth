@@ -35,6 +35,7 @@ pub struct VmSpec {
     pub autostart: AutostartSpec,
     /// How long the VM may exist, counted from its creation. Forever when absent, or an hour if
     /// `onExpire` is `delete`.
+    #[doc(alias = "vm.expiration")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ttl_seconds: Option<u64>,
     /// What happens then. The VM is stopped when absent, and keeps its disks.
@@ -42,10 +43,12 @@ pub struct VmSpec {
     pub on_expire: Option<OnExpire>,
     /// Refuse to delete the VM until this is false. True when absent, except for a VM that is
     /// deleted at its end or that a guest made.
+    #[doc(alias = "vm.protection")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub protected: Option<bool>,
     pub placement: PlacementSpec,
     /// What the new VM may create itself. Only a creator that holds as much may give it.
+    #[doc(alias = "vm.delegation")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delegate: Option<DelegateSpec>,
 }
@@ -151,6 +154,7 @@ impl VmSpec {
 pub struct AutostartSpec {
     /// Whether the host starts the VM when it boots, without roostd. When absent, roostd starts a
     /// VM that was running before, as `runStrategy` says.
+    #[doc(alias = "vm.autostart")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
     /// Lower numbers start first.
@@ -215,6 +219,7 @@ pub struct DiskSpec {
     pub read_only: bool,
     /// Lower numbers are tried first. Then come the disks without one: `root`, and the others in the
     /// order in which the guest finds them.
+    #[doc(alias = "boot.default-order")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boot_order: Option<u8>,
     /// The storage pool that holds the disk.
@@ -321,6 +326,7 @@ pub struct PortForward {
     #[schemars(with = "String")]
     pub host_address: Ipv4Addr,
     /// A free port is chosen when absent.
+    #[doc(alias = "net.port-auto")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_port: Option<u16>,
     pub guest_port: u16,
@@ -352,6 +358,7 @@ pub struct AgentSpec {
     pub install: Option<AgentInstall>,
 }
 
+#[doc(alias = "vm.run-strategy")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum RunStrategy {
@@ -369,6 +376,7 @@ pub enum RunStrategy {
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct StopSpec {
     /// How long the guest may take to shut down before it is powered off. 90 when absent.
+    #[doc(alias = "vm.stop.timeout")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub graceful_timeout_seconds: Option<u32>,
 }

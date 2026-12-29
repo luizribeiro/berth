@@ -258,6 +258,7 @@ const REVOKE_KEY: &[&str] = &["device.delete", "key.revoke", "token.delete"];
 /// Decides whether a request may proceed. Anything not explicitly allowed is denied.
 ///
 /// The steps and their order: live principal, guest, root on a node, roles, uses, manager.
+#[doc(alias = "access.authorization")]
 pub fn authorize(cx: &AuthContext<'_>, req: &AccessRequest<'_>) -> Result<Permit, Denied> {
     let targets = [req.target]
         .into_iter()

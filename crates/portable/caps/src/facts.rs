@@ -52,6 +52,7 @@ impl CpuFacts {
 /// What one VM can have at most, as its spec counts it: the disk with what cloud-init should do comes
 /// on top. A limit that an older node does not state reads as 0, so nobody counts on what it never
 /// said.
+#[doc(alias = "abi.limits")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", default)]

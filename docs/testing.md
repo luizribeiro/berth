@@ -50,10 +50,28 @@ For the [image worker probes](experiments/image-worker.md#reproduce-the-checks),
 
 ## Adding a feature or backend
 
-1. Define the capability, storage operation, public API operation or CLI action where Roost implements it. The inventory reads `Cap::ALL`, `StorageCapability::ALL`, public `OPS` and Clap commands. Add a key for a cross-cutting workflow in [the inventory](../xtask/src/features/mod.rs) if none of these describes it. Untested keys are visible immediately.
+1. Define the capability, storage operation, public API operation or CLI action where Roost implements it. The inventory reads `Cap::ALL`, `StorageCapability::ALL`, public `OPS` and Clap commands. If none of these describes a behavior, [name it where it is](#naming-a-behavior). Untested keys are visible immediately.
 2. Put the assertion at the lowest level that can observe the behavior. Keep product-specific unit tests with their crates. Put reusable guest assertions in [checks](../crates/tests/checks/src) and real daemon scenarios in [e2e](../crates/tests/e2e). For example, the [snapshot helper](../crates/tests/e2e/src/snapshot.rs) checks the same typed VM and snapshot records on Linux and macOS. Each test supplies its own CLI invocation and verifies its own disk and firmware changes.
 3. For a new backend or accelerator, add a reference column in [matrix.rs](../crates/tests/conformance/tests/matrix.rs) using the backend's own offers. Include blocked and limited hosts. Register which runner can actually execute it. Check host eligibility in [run.rs](../xtask/src/features/run.rs). An emulated probe or a reference offer never enables a hardware pass. The small conformance boot guest uses x86 instructions. Native ARM Linux and Apple tests use their own guests with the shared lifecycle assertions.
 4. Regenerate changed reference data with `just matrix`. Run `just test xtask features::` and the affected tests. The workspace checks selectors, unknown keys, missing links and generated file drift. Use `just lint`, `just test` and `just check` before handoff.
+
+### Naming a behavior
+
+Some behaviors are more than a command, an operation or a capability, such as one option of a request. Put a key on the field, variant, constant, type or function that decides about it.
+
+```rust
+/// How long the VM may exist, counted from its creation.
+#[doc(alias = "vm.expiration")]
+pub ttl_seconds: Option<u64>,
+```
+
+An alias in lower case with a dot is a feature key. Rustdoc finds the item by it, and any other alias means nothing to the catalogue. `just features --json` shows the file, the item and the first sentence of the documentation. If several items contribute to a behavior, name it on the main one. A second declaration of a key is an error, and so is a test that names an unknown key.
+
+The scan reads source text, so it cannot follow an alias into a macro and reports it as an error. Use the type or function around the macro. A key that a macro takes as an argument or that `concat!` builds is out of its reach. A behavior that only Nix has gets a line in the comment at the top of its file, and nowhere else.
+
+```nix
+# feature agent.install: Installing the package starts the agent.
+```
 
 ### Linking a test
 

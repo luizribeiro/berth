@@ -37,6 +37,7 @@ impl<W: Write> Write for HashOutput<W> {
     }
 }
 
+#[doc(alias = "image.expand")]
 pub fn expand(
     mut image: &File,
     length: u64,

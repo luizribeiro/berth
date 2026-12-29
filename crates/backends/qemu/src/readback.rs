@@ -33,7 +33,8 @@ const SWITCHES: [&str; 3] = ["-S", "-no-user-config", "-nodefaults"];
 /// Nothing that the guest sees.
 const HOST_OPTIONS: [&str; 5] = ["-add-fd", "-chardev", "-display", "-name", "-sandbox"];
 
-/// Every device and object used by the KVM conformance suite.
+/// Every QEMU device and object that a VM can have under KVM.
+#[doc(alias = "abi.devices")]
 pub fn parts() -> impl Iterator<Item = &'static str> {
     [PORT]
         .into_iter()

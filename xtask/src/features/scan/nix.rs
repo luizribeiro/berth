@@ -2,9 +2,10 @@ use std::{collections::BTreeSet, fs, path::Path};
 
 use anyhow::{Context as _, Result, bail, ensure};
 
-use super::{Case, Links, STRAY, claims, files, is_claim, strays};
+use super::{Anchor, Case, Links, STRAY, claims, files, is_claim, is_key, strays};
 
-/// Reads the comment at the top of each Nix file, where a NixOS test links itself.
+/// Reads the comment at the top of each Nix file. A NixOS test links itself there, and a file can
+/// name a behavior that no Rust item has.
 pub(super) fn read(root: &Path, links: &mut Links) -> Result<()> {
     let tests = Path::new("nix/tests");
     for path in files(root, "nix", "nix")? {
@@ -22,15 +23,27 @@ pub(super) fn read(root: &Path, links: &mut Links) -> Result<()> {
         let header = text.lines().take_while(|line| line.starts_with('#'));
         for (index, line) in header.enumerate() {
             let line = line.trim_start_matches('#').trim();
-            if !is_claim(line) {
+            let place = format!("{}:{}", path.display(), index + 1);
+            if is_claim(line) {
+                ensure!(is_test, "{place}: only a test in {} runs", tests.display());
+                if clauses.is_empty() {
+                    case.place = place;
+                }
+                clauses.push(line);
+            } else if let Some(feature) = line.strip_prefix("feature ") {
+                let named = feature.split_once(": ").filter(|(key, _)| is_key(key));
+                let (key, description) =
+                    named.with_context(|| format!("{place}: expected 'feature <key>: <text>'"))?;
+                let anchor = Anchor {
+                    place,
+                    file: path.clone(),
+                    item: None,
+                    description: Some(description.into()),
+                };
+                links.keys.push((key.into(), anchor));
+            } else {
                 continue;
             }
-            let place = format!("{}:{}", path.display(), index + 1);
-            ensure!(is_test, "{place}: only a test in {} runs", tests.display());
-            if clauses.is_empty() {
-                case.place = place;
-            }
-            clauses.push(line);
             links_at.insert(index + 1);
         }
         if let Some(line) = strays(&text, "#", &links_at).first() {
@@ -98,6 +111,8 @@ mod tests {
             "\n# shows vm.stop at any",
             "\n/* shows vm.stop on any */",
             "\n{ a = 1; # shows vm.stop on any",
+            "\n# feature vm.late: Too late.",
+            "# Feature vm.late: Not one.",
         ] {
             let text = format!("# shows vm.move on any\n{line}\n");
             let place = format!("nix/tests/late.nix:{}: ", text.lines().count());
@@ -106,6 +121,20 @@ mod tests {
         }
         let tight = links(&[("tests/tight.nix", "#shows vm.move on any\n#\n# Text.\n")])?;
         assert_eq!(tight.cases[0].shows, ["vm.move"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_names_a_behavior_that_only_nix_has() -> Result<()> {
+        let package = "# The agent.\n#\n#  feature agent.install: Installing starts it.\n{ }\n";
+        let test = ("tests/moving.nix", MOVING);
+        let found = links(&[test, ("guest/package.nix", package)])?;
+        let (key, anchor) = found.keys.first().context("no key")?;
+        assert_eq!(key, "agent.install");
+        assert_eq!(anchor.file, Path::new("nix/guest/package.nix"));
+        assert_eq!(anchor.description.as_deref(), Some("Installing starts it."));
+        let bare = error(&[test, ("a.nix", "# feature agent.install\n{ }\n")]);
+        assert!(bare.starts_with("nix/a.nix:1: expected"), "{bare}");
         Ok(())
     }
 }

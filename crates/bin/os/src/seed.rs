@@ -19,6 +19,7 @@ struct Parts {
 
 /// Writes `node.toml` and, if there is an invite, `join-token` into `directory`. The node finds the
 /// invite in `$SEED_STATE`.
+#[doc(alias = "node.seed")]
 pub fn split(file: &Path, directory: &Path) -> anyhow::Result<()> {
     let state = std::env::var("SEED_STATE").context("SEED_STATE is not set")?;
     // Checks the length too.

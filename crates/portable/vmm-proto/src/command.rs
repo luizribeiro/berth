@@ -33,8 +33,10 @@ pub struct StreamId(pub u32);
 #[non_exhaustive]
 pub enum VmmCommand {
     /// Makes the guest of a freshly started VMM run.
+    #[doc(alias = "lifecycle.bringup")]
     Bringup,
-    /// Answered by an `Observed` event, then `Ack::Done`.
+    /// Asks for the state of the VM. An `Observed` event answers it, then `Ack::Done`.
+    #[doc(alias = "lifecycle.probe")]
     Probe,
     Pause,
     Resume,
@@ -58,6 +60,7 @@ pub enum VmmCommand {
     CloseStream {
         stream: StreamId,
     },
+    #[doc(alias = "lifecycle.stats")]
     QueryStats,
     /// Lets a disk have at least this size. No disk ever gets smaller.
     GrowDisk {
@@ -97,6 +100,7 @@ pub enum StopMode {
     /// Presses the power button. `Ack::Done` means pressed, and a guest may ignore it.
     Acpi,
     /// Ends the VMM, whatever the guest does.
+    #[doc(alias = "lifecycle.quit")]
     Quit,
     #[serde(other)]
     Unknown,

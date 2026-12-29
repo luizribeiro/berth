@@ -32,11 +32,14 @@ pub enum ToAgent {
         /// For the agent and nobody else in the guest. It replaces the one before.
         api_key: ApiKey,
     },
+    #[doc(alias = "agent.shutdown")]
     Shutdown {
+        #[doc(alias = "agent.reboot")]
         reboot: bool,
     },
     Report,
     Processes,
+    #[doc(alias = "agent.metadata")]
     Metadata(GuestMetadata),
     #[serde(other, deserialize_with = "ignored")]
     Unknown,
@@ -84,11 +87,11 @@ pub enum AgentErrorCode {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", content = "c", rename_all = "snake_case")]
 pub enum StreamOpen {
+    #[doc(alias = "agent.exec")]
     Exec(ExecRequest),
-    /// To 127.0.0.1 inside the guest.
-    Connect {
-        port: u16,
-    },
+    /// Connects to a port of 127.0.0.1 inside the guest.
+    #[doc(alias = "agent.connect")]
+    Connect { port: u16 },
     #[serde(other, deserialize_with = "ignored")]
     Unknown,
 }

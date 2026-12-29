@@ -13,8 +13,10 @@ pub enum Place {
     /// The host itself, what only it reaches (containers, other VMs, whoever is behind a VPN, also one
     /// that carries everything), and addresses that mean
     /// something else to everybody who uses them.
+    #[doc(alias = "net.reach-host")]
     Host,
-    /// The host does not know a way there now.
+    /// The host knows no way there now, and a connection goes on once it does.
+    #[doc(alias = "net.reconnect")]
     Nowhere,
     /// Services of the host listen there that trust everybody on the machine.
     Loopback,

@@ -34,6 +34,7 @@ use crate::{
 
 /// What the guest is told about its network is the same on every host. passt would give it the address
 /// of the host, and none at all on a host that has no default route yet.
+#[doc(alias = "net.address")]
 const GUEST: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
 const NETMASK: Ipv4Addr = Ipv4Addr::new(255, 255, 255, 0);
 const GATEWAY: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);

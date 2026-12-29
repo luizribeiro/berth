@@ -143,7 +143,45 @@ struct Scenario {
 #[derive(Serialize, Default)]
 struct Feature {
     sources: BTreeSet<&'static str>,
-    description: Option<&'static str>,
+    description: Option<String>,
+    /// Where the source names a behavior that no command, operation or capability stands for.
+    anchor: Option<scan::Anchor>,
+}
+
+/// TEMPORARY: keys without an anchor, because their crates change in parallel right now. A key
+/// leaves this list in the commit that puts its alias on the item.
+const UNANCHORED: [&str; 7] = [
+    "cli.exit-codes",
+    "cli.json",
+    "fleet.relay",
+    "net.ssh",
+    "roostd.run",
+    "vm.move.cancel",
+    "vm.move.preflight",
+];
+
+/// Adds the behaviors that only their source names.
+fn name(features: &mut BTreeMap<String, Feature>, keys: Vec<(String, scan::Anchor)>) -> Result<()> {
+    for (key, mut anchor) in keys {
+        if let Some(other) = features.get(&key) {
+            let other = other.anchor.as_ref().map(|other| other.place.as_str());
+            // The same file can be part of several crates.
+            ensure!(
+                other == Some(&anchor.place),
+                "{}: {key} already names what {} declares",
+                anchor.place,
+                other.unwrap_or("another source")
+            );
+            continue;
+        }
+        let feature = Feature {
+            sources: ["workflow"].into(),
+            description: anchor.description.take(),
+            anchor: Some(anchor),
+        };
+        features.insert(key, feature);
+    }
+    Ok(())
 }
 
 struct Catalogue {
@@ -155,10 +193,12 @@ struct Catalogue {
 impl Catalogue {
     fn read(root: &Path) -> Result<Self> {
         let mut features = BTreeMap::<String, Feature>::new();
-        let mut add = |key: &str, source, doc| {
+        let mut add = |key: &str, source, doc: Option<&str>| {
             let feature = features.entry(key.to_owned()).or_default();
             feature.sources.insert(source);
-            feature.description = feature.description.or(doc);
+            if feature.description.is_none() {
+                feature.description = doc.map(str::to_owned);
+            }
         };
         for cap in Cap::ALL {
             add(cap.key(), "backend", Some(cap.meta().doc));
@@ -176,69 +216,11 @@ impl Catalogue {
                 add(key, "cli", None);
             }
         }
-        for key in [
-            "fleet.relay",
-            "fleet.transport",
-            "image.inspect",
-            "image.expand",
-            "cli.json",
-            "cli.exit-codes",
-            "cli.compatibility",
-            "access.authorization",
-            "node.system-mode",
-            "roostd.run",
-            "roostop.overview",
-            "roostop.nodes",
-            "roostop.vms",
-            "roostop.storage",
-            "roostop.activity",
-            "vm.expiration",
-            "vm.run-strategy",
-            "vm.delegation",
-            "vm.move.cancel",
-            "vm.stop.timeout",
-            "net.reach-host",
-            "net.port-auto",
-            "net.ssh",
-            "node.seed",
-            "lifecycle.bringup",
-            "lifecycle.probe",
-            "lifecycle.quit",
-            "lifecycle.guest-reset",
-            "lifecycle.control",
-            "lifecycle.stats",
-            "stop.cause.killed",
-            "abi.limits",
-            "abi.devices",
-            "boot.default-order",
-            "isolation.account",
-            "guest-channel.recovery",
-            "net.isolation",
-            "net.dns",
-            "net.address",
-            "net.reconnect",
-            "backup.archive",
-            "vm.move.preflight",
-            "vm.autostart",
-            "vm.protection",
-            "roostd.user.up",
-            "roostd.user.down",
-            "roostd.user.status",
-            "roostop.processes",
-            "agent.exec",
-            "agent.connect",
-            "agent.metadata",
-            "agent.shutdown",
-            "agent.reboot",
-            "agent.recovery",
-            "agent.install",
-            "agent.update",
-            "agent.uninstall",
-            "fleet.declarative",
-            "node.appliance",
-        ] {
+        let mut tests = scan::Links::read(root)?;
+        for key in UNANCHORED {
             add(key, "workflow", None);
         }
+        name(&mut features, std::mem::take(&mut tests.keys))?;
         let matrix = "crates/tests/conformance/catalogue.json";
         let Matrix { mut targets } = serde_json::from_slice(&fs::read(root.join(matrix))?)?;
         // NixOS replaces KVM with TCG for one-vCPU guests. The emulator has no Roost offer.
@@ -251,7 +233,6 @@ impl Catalogue {
             external: vec![],
             cases: vec![],
         });
-        let mut tests = scan::Links::read(root)?;
         for target in &mut targets {
             for scenario in target.cases.drain(..) {
                 tests.cases.push(Case {
@@ -587,8 +568,10 @@ impl Selection<'_> {
 pub(super) fn catalogue(root: &Path, opts: Options) -> Result<()> {
     let catalogue = Catalogue::read(root)?;
     if let Some(path) = &opts.compiled {
-        let compiled = serde_json::from_slice(&fs::read(path)?)?;
-        catalogue.tests.compare(&compiled)?;
+        let compiled = serde_json::from_slice(&fs::read(path)?);
+        catalogue
+            .tests
+            .compare(&compiled.context("not a list of tests")?)?;
     }
     let mut selection = catalogue.select(&opts)?;
     let failed = if opts.run {
@@ -661,6 +644,35 @@ mod tests {
         assert_eq!(selection.results.len(), 2);
         assert_eq!(selection.results[0].status, "skipped");
         assert_eq!(selection.results[1].status, "passed");
+        Ok(())
+    }
+
+    #[test]
+    fn a_claim_needs_a_key_and_a_key_one_meaning() -> Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut catalogue = Catalogue::read(&root)?;
+        let anchor = catalogue
+            .features
+            .remove("agent.exec")
+            .and_then(|feature| feature.anchor)
+            .context("agent.exec has no anchor")?;
+        let omitted = catalogue.validate().unwrap_err().to_string();
+        let (place, error) = omitted.split_once(": ").context("no place")?;
+        let (file, line) = place.split_once(':').context("no line")?;
+        assert!(root.join(file).is_file() && line.parse::<usize>()? > 1);
+        assert!(error.ends_with("names the unknown feature agent.exec"));
+
+        let mut declare = |key: &str, place: &str| {
+            let mut anchor = anchor.clone();
+            anchor.place = place.into();
+            name(&mut catalogue.features, vec![(key.into(), anchor)]).map_err(|e| e.to_string())
+        };
+        assert_eq!(declare("vm.late", "a.rs:1"), Ok(()));
+        assert_eq!(declare("vm.late", "a.rs:1"), Ok(()));
+        let twice = "b.nix:2: vm.late already names what a.rs:1 declares";
+        assert_eq!(declare("vm.late", "b.nix:2"), Err(twice.into()));
+        let taken = "a.rs:2: vm.move already names what another source declares";
+        assert_eq!(declare("vm.move", "a.rs:2"), Err(taken.into()));
         Ok(())
     }
 

@@ -25,10 +25,10 @@ esac
         elif . == "crates/platform/transport/tests/fleet/mod.rs"
         then ["roost-relay", "roost-transport-iroh", "roost-e2e"]
         else [] end;
-    # The feature catalogue finds tests in every source file.
+    # The feature catalogue finds tests and features in every source file.
     def in_catalogue:
         (startswith("crates/") and (endswith(".rs") or endswith("/Cargo.toml")))
-        or startswith("nix/tests/")
+        or (startswith("nix/") and endswith(".nix"))
         or . == "crates/tests/conformance/catalogue.json" or . == "crates/bin/roost/commands.json";
 
     .[0] as $workspace | .[1] as $paths |

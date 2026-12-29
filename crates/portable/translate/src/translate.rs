@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChannelId {
+    /// Carries commands, and the VM runs on while it is cut.
+    #[doc(alias = "lifecycle.control")]
     Control,
     Events,
 }

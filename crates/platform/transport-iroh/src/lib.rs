@@ -56,7 +56,10 @@ pub enum PathPolicy {
     RelayOnly,
 }
 
+/// Connects nodes and clients to each other by their keys, directly or through a relay.
+///
 /// Dropping it ends everything at once. [`close`](Self::close) tells the peers first.
+#[doc(alias = "fleet.transport")]
 pub struct IrohTransport {
     links: Arc<Links>,
     pool: Arc<Pool>,

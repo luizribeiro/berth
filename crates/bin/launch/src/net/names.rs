@@ -17,6 +17,7 @@ pub struct Resolver {
     pub host: IpAddr,
 }
 
+#[doc(alias = "net.dns")]
 pub struct Names {
     /// `resolv.conf` of the host.
     file: PathBuf,

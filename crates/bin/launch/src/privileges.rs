@@ -18,6 +18,7 @@ const FIRST_VM_UID: u32 = 1 << 16;
 
 /// From here on, this program can do no more than the VMM it is about to become. In user mode that
 /// is the user's own account. There is one thread, so what applies to it applies to everything.
+#[doc(alias = "isolation.account")]
 pub fn drop_to_vm(paths: &Paths, vm: &VmId) -> anyhow::Result<()> {
     if paths.mode() == HostMode::System {
         let uid = vm_uid(paths, vm)?.context("the VM has no account")?;

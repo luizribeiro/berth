@@ -1,4 +1,8 @@
 # The guest agent as a package for the families of Debian, Fedora, Arch and Alpine.
+#
+# feature agent.install: Installing the package starts the agent.
+# feature agent.update: An update lets the agent finish its work and then runs the new one.
+# feature agent.uninstall: Removing the package ends the agent.
 {
   lib,
   runCommand,

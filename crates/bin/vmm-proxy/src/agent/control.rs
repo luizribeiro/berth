@@ -64,6 +64,7 @@ impl Agent {
 }
 
 /// Keeps a connection to the agent for as long as the VM runs, whether roostd is there or not.
+#[doc(alias = "agent.recovery")]
 pub async fn run(
     port: VsockPort,
     incarnation: Incarnation,

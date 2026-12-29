@@ -34,6 +34,7 @@ pub struct ConsoleLog {
 }
 
 /// Whether roost runs as one user, or as a system service with accounts of its own.
+#[doc(alias = "node.system-mode")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HostMode {

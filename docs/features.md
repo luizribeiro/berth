@@ -74,7 +74,7 @@ routes.add(&ops::VM_MOVE, super::move_auth::move_vm);
 
 ## What reaches the catalogue?
 
-[`just features`](../xtask/src/features/mod.rs#L148-L233) merges entries by exact key. A command contributes its own name and the operations that it is for, so the command and the operation both contribute `vm.move`. Names can also differ. `roost vm show` [calls `vm.get`](../crates/bin/roost/src/vm/mod.rs#L729-L732), so the catalogue lists `vm.show` and `vm.get` separately, and `vm.get` with `cli` among its sources.
+[`just features`](../xtask/src/features/mod.rs#L194-L258) merges entries by exact key. A command contributes its own name and the operations that it is for, so the command and the operation both contribute `vm.move`. Names can also differ. `roost vm show` [calls `vm.get`](../crates/bin/roost/src/vm/mod.rs#L729-L732), so the catalogue lists `vm.show` and `vm.get` separately, and `vm.get` with `cli` among its sources.
 
 Which arguments deserve their own key? The destination `--to` supplies data. Checking a move and cancelling one are independently testable outcomes, so we also track `vm.move.preflight` and `vm.move.cancel`.
 
@@ -84,9 +84,9 @@ Which arguments deserve their own key? The destination `--to` supplies data. Che
 | API operation | The catalogue reads IDs directly from `OPS`, excluding node-only operations. |
 | Backend capability | [`caps!`](../crates/portable/caps/src/catalogue.rs#L38-L48) generates `Cap::ALL` from entries like [`Pause => "lifecycle.pause"`](../crates/portable/caps/src/catalogue.rs#L149-L150). Each backend [declares what it offers](../crates/backends/vz/src/lib.rs#L60-L66) on a given host. |
 | Storage operation | [`StorageCapability::ALL`](../crates/portable/types/src/platform.rs#L50-L72) includes `storage.snapshot`. [Pools advertise it](../crates/daemon/storage/src/pools.rs#L105-L126) separately from the user action `vm.snapshot.restore`. |
-| Flags, request fields, configuration, agent actions or UI pages | Add a [workflow key](../xtask/src/features/mod.rs#L171-L233) when these expose a distinct behavior. Examples include `vm.move.preflight`, `agent.exec` and [`roostop.overview`](../crates/bin/roostop/src/rows.rs#L8-L31). |
+| Flags, request fields, configuration, agent actions or UI pages | [Put a key on the item](testing.md#naming-a-behavior) when these expose a distinct behavior. A documentation alias in lower case with a dot is a feature, such as `#[doc(alias = "vm.expiration")]`. Other examples are `agent.exec` and [`roostop.overview`](../crates/bin/roostop/src/rows.rs#L7-L22). |
 
-Two [`VmSpec` fields](../crates/portable/spec/src/vm.rs#L17-L47), `ttl_seconds` and `on_expire`, share one workflow key, `vm.expiration`. [`CompleteSpec::needs()`](../crates/portable/spec/src/needs.rs#L14-L44) names every field so a new one forces a decision about backend requirements. **A new field or flag can still go uncatalogued.** The compiler doesn't require a feature key for it.
+Two [`VmSpec` fields](../crates/portable/spec/src/vm.rs#L17-L54), `ttl_seconds` and `on_expire`, share one workflow key, `vm.expiration`. [`CompleteSpec::needs()`](../crates/portable/spec/src/needs.rs#L14-L44) names every field so a new one forces a decision about backend requirements. **A new field or flag can still go uncatalogued.** The compiler doesn't require a feature key for it.
 
 ## When adding a behavior
 

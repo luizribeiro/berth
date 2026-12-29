@@ -45,6 +45,7 @@ impl CodecError {
     }
 }
 
+#[doc(alias = "image.inspect")]
 pub fn inspect(input: &impl ReadAt, format: ImageFormat) -> Result<u64, CodecError> {
     let length = input.len();
     let mut start = vec![0; length.min(MAX_HEADER as u64) as usize];

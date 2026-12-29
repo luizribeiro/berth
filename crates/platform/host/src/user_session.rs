@@ -33,6 +33,7 @@ pub struct UserArgs {
 #[derive(Debug, clap::Subcommand)]
 pub enum UserCommand {
     /// Start roostd as a user unit.
+    #[doc(alias = "roostd.user.up")]
     Up {
         #[arg(long, env = roost_hostfx::INSTANCE_VAR, default_value = "default")]
         instance: InstanceName,
@@ -41,6 +42,7 @@ pub enum UserCommand {
         backend: crate::BackendArgs<true>,
     },
     /// Stop roostd. VMs keep running unless asked otherwise.
+    #[doc(alias = "roostd.user.down")]
     Down {
         #[arg(long, env = roost_hostfx::INSTANCE_VAR, default_value = "default")]
         instance: InstanceName,
@@ -51,6 +53,7 @@ pub enum UserCommand {
         #[arg(long)]
         purge: bool,
     },
+    #[doc(alias = "roostd.user.status")]
     Status {
         #[arg(long, env = roost_hostfx::INSTANCE_VAR, default_value = "default")]
         instance: InstanceName,

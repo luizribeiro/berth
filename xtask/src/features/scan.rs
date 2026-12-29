@@ -1,4 +1,4 @@
-//! Finds which tests say that they show a feature.
+//! Finds what the sources say about features: which tests show one, and which items name one.
 
 mod module;
 mod nix;
@@ -11,9 +11,24 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, ensure};
+use serde::Serialize;
 use serde_json::Value;
 
 use super::Case;
+
+/// Where a behavior has its name.
+#[derive(Clone, Debug, Serialize)]
+pub(super) struct Anchor {
+    /// The file and line, for errors.
+    #[serde(skip)]
+    pub place: String,
+    file: PathBuf,
+    /// Nothing for a whole Nix file.
+    item: Option<String>,
+    /// The first sentence about it.
+    #[serde(skip)]
+    pub description: Option<String>,
+}
 
 #[derive(Default)]
 pub(super) struct Links {
@@ -22,6 +37,7 @@ pub(super) struct Links {
     pub unmapped: Vec<String>,
     /// All ignored tests, also those that only another test starts.
     ignored: BTreeSet<String>,
+    pub keys: Vec<(String, Anchor)>,
     /// What Cargo compiles.
     files: BTreeSet<PathBuf>,
 }
@@ -132,16 +148,27 @@ fn is_claim(clause: &str) -> bool {
 /// Whether somebody could take a line for a link, also if it has a mistake.
 fn resembles_link(line: &str) -> bool {
     // Few lines of the sources get past this.
-    if !line.contains("how") && !line.contains("efuse") {
+    if !["how", "efuse", "eature "]
+        .iter()
+        .any(|part| line.contains(part))
+    {
         return false;
     }
     let line = line.to_lowercase();
     let words = line.split(|c: char| c.is_whitespace() || ",;*/".contains(c));
     let words = words.map(|word| word.trim_end_matches('.'));
     let words = words.filter(|word| !word.is_empty());
-    let mut words = words.skip_while(|word| !["show", "shows", "refuse", "refuses"].contains(word));
-    words.next();
     let words = Vec::from_iter(words);
+    let is_named = |word: &str| word.strip_suffix(':').is_some_and(is_key);
+    if words
+        .windows(2)
+        .any(|pair| pair[0] == "feature" && is_named(pair[1]))
+    {
+        return true;
+    }
+    let verb = |word: &&str| ["show", "shows", "refuse", "refuses"].contains(word);
+    let words = words.into_iter().skip_while(|word| !verb(word));
+    let words = Vec::from_iter(words.skip(1));
     let is_target =
         |word: &str| word == "any" || word.ends_with("-arm64") || word.ends_with("-x86_64");
     let has_key = words.first().is_some_and(|word| word.contains('.'));
@@ -167,6 +194,13 @@ fn strays(text: &str, start: &str, links: &BTreeSet<usize>) -> Vec<usize> {
         is_after = is_similar && comment.is_some();
     }
     found
+}
+
+/// Only these aliases are feature keys. The others are for readers of the documentation.
+fn is_key(text: &str) -> bool {
+    let known = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    let mut parts = text.split('.');
+    text.contains('.') && parts.all(|part| !part.is_empty() && part.chars().all(known))
 }
 
 /// The files of a kind, relative to `root`.

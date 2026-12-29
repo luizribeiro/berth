@@ -6,12 +6,18 @@ use crate::{metrics::fresh, model::*, style::*};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum Page {
+    #[doc(alias = "roostop.overview")]
     #[default]
     Overview,
+    #[doc(alias = "roostop.nodes")]
     Nodes,
+    #[doc(alias = "roostop.vms")]
     Vms,
+    #[doc(alias = "roostop.processes")]
     Processes,
+    #[doc(alias = "roostop.storage")]
     Storage,
+    #[doc(alias = "roostop.activity")]
     Activity,
 }
 

@@ -79,7 +79,7 @@
         });
         nextest = craneLib.cargoNextest (withArtifacts {
           src = sourceWith [ ../docs/guide/backend-support.md ];
-          # Those read the NixOS tests. `checks.xtask` runs them, so that a change there does not run
+          # Those read the Nix files. `checks.xtask` runs them, so that a change there does not run
           # every test again.
           cargoNextestExtraArgs = "-E 'not (package(xtask) and test(/^features::/))'";
           postCheck = ''
@@ -100,7 +100,7 @@
         # Dependency rules, generated files and the feature catalogue.
         xtask = craneLib.mkCargoDerivation (withArtifacts {
           pnameSuffix = "-xtask";
-          src = sourceWith [ ../nix/tests ];
+          src = sourceWith [ (lib.fileset.fileFilter (file: file.hasExt "nix") ../nix) ];
           buildPhaseCargoCommand = ''
             cargo xtask deps
             cargo xtask schema --check

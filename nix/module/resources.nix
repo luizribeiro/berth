@@ -1,3 +1,4 @@
+# feature fleet.declarative: A service applies what a NixOS configuration declares for the fleet.
 {
   config,
   lib,
