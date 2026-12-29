@@ -1,4 +1,7 @@
 # A node in system mode with guests of its own: its privileges, and what VMs live through.
+#
+# shows node.system-mode lifecycle.readopt vm.autostart on tcg-x86_64
+# refuses vm.start on tcg-x86_64
 { pkgs, roost }:
 let
   inherit (pkgs) lib;

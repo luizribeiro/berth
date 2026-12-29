@@ -1,5 +1,7 @@
 # How long a guest may take to shut down, for one VM and for the whole host, with what systemd does
 # about it.
+#
+# shows vm.stop vm.stop.timeout on tcg-x86_64
 { pkgs, roost }:
 let
   keys = import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs;

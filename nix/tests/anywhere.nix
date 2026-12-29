@@ -1,5 +1,7 @@
 # A laptop with nothing but the CLI, on a network that lets it out to port 443 and nowhere else, uses
 # a fleet of two nodes through their relay.
+#
+# shows fleet.relay fleet.join login vm.create vm.console key.revoke audit.list on tcg-x86_64
 { pkgs, roost }:
 let
   relayPort = 443;

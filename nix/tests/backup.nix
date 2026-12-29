@@ -1,5 +1,8 @@
 # Backups of a node in system mode, and what becomes of them and of the VM when a disk is full, is torn
 # out in the middle, or roostd is killed.
+#
+# shows vm.backup backup.restore vm.restore on tcg-x86_64
+# refuses vm.backup backup.restore on tcg-x86_64
 { pkgs, roost }:
 let
   keys = import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs;

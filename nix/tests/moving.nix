@@ -1,4 +1,6 @@
 # A host starts VMs before its daemon can tell it who owns them.
+#
+# shows vm.move vm.autostart on tcg-x86_64>tcg-x86_64
 { pkgs, roost }:
 let
   keys = import "${pkgs.path}/nixos/tests/ssh-keys.nix" pkgs;

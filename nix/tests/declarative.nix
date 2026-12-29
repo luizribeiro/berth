@@ -1,6 +1,8 @@
 # What a NixOS configuration declares is there after a switch, on one node without internet: a VM
 # with its network, disks and image, and who may do what. Also updates, drift, removal, and how
 # little the service that does all this may do itself.
+#
+# shows fleet.declarative image.import vm.create access.authorization on tcg-x86_64
 { pkgs, roost }:
 let
   inherit (pkgs) lib;

@@ -1,5 +1,7 @@
 # The image of the appliance on one machine: what it checks and refuses at boot, what its first
 # start keeps, and who may configure it.
+#
+# shows node.appliance node.seed node.show on any
 { pkgs, roost }:
 let
   inherit (pkgs) lib;

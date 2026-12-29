@@ -1,5 +1,8 @@
 # The appliance takes a new version of itself, goes back to the one before, and does so on its own
 # when a new one does not work.
+#
+# shows node.update node.rollback on any
+# refuses node.update on any
 { pkgs, roost }:
 let
   inherit (pkgs) lib;

@@ -85,7 +85,14 @@ The [scanner](../xtask/src/features/scan.rs) follows the modules of every crate,
 
 The scan has to tell what an attribute belongs to, so an ignored test or a claim inside a macro call, a function body or a `cfg_attr` is an error. A test with claims can depend on `target_os = "macos"` or `target_os = "linux"`. Any other condition on `target_os` is an error, because the runner could not tell where the test exists.
 
-[NixOS links](../nix/tests/evidence.toml) use the same clauses and are checked against test filenames. Link only unconditional assertions in a NixOS build.
+A [NixOS test](../nix/tests) has the same clauses in the comment at the top of its file, each on a line of its own. The file name is the test name, and a file without a clause is reported as unmapped. A clause anywhere else is an error. Link only unconditional assertions in a NixOS build.
+
+```nix
+# A host starts VMs before its daemon can tell it who owns them.
+#
+# shows vm.move vm.autostart on tcg-x86_64>tcg-x86_64
+{ pkgs, roost }:
+```
 
 A VMM conformance scenario lists prerequisite capabilities in brackets. For example, `pause_stops_the_guest [SerialConsole, Pause] shows [Pause]` needs the console to observe pause. It proves pause. The focused `--cap` command selects the primary witnesses. Additional assertions and refusals are searchable through `just features`. Runtime offers narrow the claims in a result. Keep `just conformance qemu --list` for the raw VMM catalogue and `just e2e snapshots` to run a whole integration suite directly.
 

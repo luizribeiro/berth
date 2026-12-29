@@ -1,4 +1,6 @@
 # How far guests get in system mode: a host behind a router, and VMs that differ in what they may reach.
+#
+# shows net.reach-internet net.reach-lan net.forward on tcg-x86_64
 { pkgs, roost }:
 let
   inherit (pkgs) lib;

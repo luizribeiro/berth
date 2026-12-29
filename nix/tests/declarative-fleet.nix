@@ -1,5 +1,7 @@
 # The home node of a fleet of two declares objects for all of it: a VM that belongs on the other
 # node, what happens while that one is down, and keys that others made.
+#
+# shows fleet.declarative placement.plan key.revoke on tcg-x86_64>tcg-x86_64
 { pkgs, roost }:
 let
   inherit (pkgs) lib;

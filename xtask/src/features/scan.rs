@@ -1,6 +1,7 @@
 //! Finds which tests say that they show a feature.
 
 mod module;
+mod nix;
 mod rust;
 
 use std::{
@@ -17,6 +18,7 @@ use super::Case;
 #[derive(Default)]
 pub(super) struct Links {
     pub cases: Vec<Case>,
+    /// Ignored tests and NixOS tests that do not say what they show.
     pub unmapped: Vec<String>,
     /// All ignored tests, also those that only another test starts.
     ignored: BTreeSet<String>,
@@ -27,34 +29,7 @@ pub(super) struct Links {
 impl Links {
     pub(super) fn read(root: &Path) -> Result<Self> {
         let mut links = rust::read(root)?;
-        let dir = root.join("nix/tests");
-        let table = "nix/tests/evidence.toml";
-        let mut nix: BTreeMap<String, String> =
-            toml::from_str(&fs::read_to_string(root.join(table))?)?;
-        for entry in fs::read_dir(dir)? {
-            let path = entry?.path();
-            if path.extension().is_some_and(|ext| ext == "nix") {
-                let name = path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .context("invalid Nix test name")?;
-                if let Some(text) = nix.remove(name) {
-                    let base = Case {
-                        name: name.into(),
-                        suite: name.into(),
-                        kind: "nix".into(),
-                        place: table.into(),
-                        ..Case::default()
-                    };
-                    links
-                        .cases
-                        .extend(claims(&base, &text).with_context(|| name.to_owned())?);
-                } else {
-                    links.unmapped.push(format!("nix::{name}"));
-                }
-            }
-        }
-        ensure!(nix.is_empty(), "missing Nix tests {:?}", nix.keys());
+        nix::read(root, &mut links)?;
         links.unmapped.sort();
         Ok(links)
     }

@@ -1,5 +1,7 @@
 # Three appliances that find their fleet with nothing but an invite in their seed, and a laptop that
 # uses them.
+#
+# shows node.appliance fleet.join vm.console vm.stop vm.delete node.update node.rollback on tcg-x86_64
 { pkgs, roost }:
 let
   inherit (pkgs) lib;
