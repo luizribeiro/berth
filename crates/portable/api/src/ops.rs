@@ -37,18 +37,6 @@ macro_rules! ops {
     };
 }
 
-/// What a spec can name: images, volumes, storage pools, networks and nodes. And whether the VM may run
-/// VMs of its own.
-const SPEC_USES: &[Privilege] = &[
-    Privilege::ImageUse,
-    Privilege::VolumeUse,
-    Privilege::StorageUse,
-    Privilege::NetworkUse,
-    Privilege::NetworkExpose,
-    Privilege::VmNest,
-    Privilege::NodeTarget,
-];
-
 /// What a changed spec can name, `vm.credentials` if it changes who gets into the guest, and
 /// `vm.power` or `vm.delete` if it brings the end of the VM closer.
 const CHANGE_USES: &[Privilege] = &[
@@ -82,11 +70,6 @@ const RENAME_USES: &[Privilege] = &[Privilege::VmCreate];
 const RESTORE_USES: &[Privilege] = CLONE_USES;
 
 ops! {
-    VM_CREATE: "vm.create" Post "/v1/vms"
-        (NoPath, NoQuery, CreateVm) -> VmCreated
-        [VmCreate, Vm, Granted, Place] { success: 202, listed: SPEC_USES }
-        "Create a VM on the node that placement chooses";
-
     VM_PUT: "vm.put" Put "/v1/vms/{vm}"
         (VmPath, PutQuery, PutVm) -> Applied<Vm>
         [VmConfigure, Vm, Never, Host] { listed: CHANGE_USES }
@@ -122,11 +105,6 @@ ops! {
             listed: CLONE_USES
         }
         "Copy a stopped VM under a new identity";
-
-    PLACEMENT_PLAN: "placement.plan" Post "/v1/placement/plan"
-        (NoPath, NoQuery, PlanRequest) -> PlanReply
-        [VmCreate, Vm, Granted, Local] { listed: SPEC_USES }
-        "Show where a VM would run, and why";
 
     BACKUP_LIST: "backup.list" Get "/v1/backups"
         (NoPath, BackupQuery, NoBody) -> List<Backup>

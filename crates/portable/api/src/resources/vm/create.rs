@@ -1,0 +1,79 @@
+use std::collections::BTreeMap;
+
+use roost_fleet_core::Decision;
+use roost_spec::VmSpec;
+use roost_types::{Labels, Name, Sha256, VmId};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use super::Vm;
+use crate::{NoPath, NoQuery, Operation, declare::ops, payload::json_payload};
+
+ops! {
+    target: Vm, runs_on: Place, guests: Granted;
+
+    /// Create a VM on the node that placement chooses
+    VM_CREATE: "vm.create" Post "/v1/vms"
+        (NoPath, NoQuery, CreateVm) -> VmCreated
+        { requires: VmCreate, uses: [Spec(Everything)], success: 202, manifest: "vms" }
+
+    /// Show where a VM would run, and why
+    PLACEMENT_PLAN: "placement.plan" Post "/v1/placement/plan"
+        (NoPath, NoQuery, PlanRequest) -> PlanReply
+        {
+            requires: VmCreate,
+            runs_on: Local,
+            uses: [Spec(Everything)],
+            not_in_manifest: "It changes nothing.",
+        }
+}
+
+/// A repeated request with the same id creates one VM. While the first one still runs, only the node
+/// that got it knows of it, so send the second one there or wait for the first to end.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateVm {
+    /// Chosen by the client, or by the node it asks when absent. Guests may not choose one.
+    #[serde(default)]
+    pub id: Option<VmId>,
+    pub name: Name,
+    #[serde(default = "Name::default_project")]
+    pub project: Name,
+    #[serde(default)]
+    pub labels: Labels,
+    pub spec: VmSpec,
+    /// The digest of each image that the spec names. The node that runs the VM refuses a name
+    /// without one, so nobody can change what a signed request means.
+    #[serde(default)]
+    pub pins: BTreeMap<Name, Sha256>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VmCreated {
+    pub vm: Vm,
+    pub operation: Operation,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlanRequest {
+    /// The id for the VM if an earlier request may have made it. Then only the node that has it is
+    /// chosen, and there is no plan while one that could have it does not answer.
+    #[serde(default)]
+    pub id: Option<VmId>,
+    #[serde(default = "Name::default_project")]
+    pub project: Name,
+    pub spec: VmSpec,
+}
+
+/// Where a VM would run, and what its images mean right now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanReply {
+    pub decision: Decision,
+    /// For [`CreateVm::pins`].
+    pub pins: BTreeMap<Name, Sha256>,
+}
+
+json_payload!(CreateVm, PlanReply, PlanRequest, VmCreated);

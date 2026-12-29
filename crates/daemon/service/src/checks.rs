@@ -1,7 +1,9 @@
 //! Turns the rules of an operation into the question that `authorize` answers, so that no handler can
 //! leave out a rule or add one of its own.
 
-use roost_api::{NothingElse, OpSpec, Problem, ProblemCode, Rule, Touched, Touches};
+use roost_api::{
+    Named, NothingElse, OpSpec, Problem, ProblemCode, Rule, SpecUse, Touched, Touches,
+};
 use roost_auth::{
     AccessRequest, AuthContext, Demand, Denied, Permit, Principal, Privilege, Target, Use,
     authorize, authorize_open,
@@ -18,8 +20,13 @@ pub trait Facts: Send + Sync {
     /// fails has to be an error: without objects there is nothing to check.
     fn touched(&self, object: Self::Object) -> Result<Vec<Target>, Problem>;
 
-    /// What the spec of the request names, if it has one.
-    fn needs(&self) -> Option<&Needs> {
+    /// What the spec of the request names, in its order, if it has one.
+    fn named(&self) -> Option<&[(SpecUse, Target)]> {
+        None
+    }
+
+    /// What a new VM takes of its node, which [`Named::Everything`] asks for as well.
+    fn demand(&self) -> Option<&Demand> {
         None
     }
 }
@@ -33,7 +40,7 @@ impl Facts for () {
     }
 }
 
-/// For operations whose other rules are all about a spec.
+/// For a new VM.
 impl Facts for Needs {
     type Object = NothingElse;
 
@@ -41,8 +48,12 @@ impl Facts for Needs {
         match object {}
     }
 
-    fn needs(&self) -> Option<&Needs> {
-        Some(self)
+    fn named(&self) -> Option<&[(SpecUse, Target)]> {
+        Some(&self.uses)
+    }
+
+    fn demand(&self) -> Option<&Demand> {
+        Some(&self.demand)
     }
 }
 
@@ -94,14 +105,15 @@ impl<'a> Checks<'a> {
                     let targets = touched(spec, *object, facts)?.into_iter();
                     uses.extend(targets.map(|target| (*privilege, target)));
                 }
-                Rule::Spec(named) => {
-                    let needs = facts.needs().ok_or_else(|| unanswered(spec))?;
-                    let of_spec = needs.uses.iter().filter(|(used, _)| named.includes(*used));
-                    uses.extend(of_spec.map(|(used, target)| (used.privilege(), target.clone())));
-                    // `authorize` compares it with everything that is asked. The demand of a copy names
-                    // images that no rule asks about, and that of a change a delegate that the VM has.
-                    if spec.privilege == Some(Privilege::VmCreate) {
-                        demand = Some(needs.demand.clone());
+                Rule::Spec(part) => {
+                    let named = facts.named().ok_or_else(|| unanswered(spec))?;
+                    let of_part = named.iter().filter(|(used, _)| part.includes(*used));
+                    uses.extend(of_part.map(|(used, target)| (used.privilege(), target.clone())));
+                    // `authorize` refuses a demand that names more than it is asked about, so only a rule
+                    // about everything can have one.
+                    if *part == Named::Everything {
+                        let all = facts.demand().ok_or_else(|| unanswered(spec))?;
+                        demand = Some(all.clone());
                     }
                 }
                 Rule::InService(..) => {}
@@ -214,7 +226,7 @@ pub fn could(
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
-    use roost_api::{CreateVm, Named, SnapshotObject, ops};
+    use roost_api::{CreateVm, SnapshotObject, ops};
     use roost_auth::{DenyCode, NodeFacts, Nodes, Policy};
     use roost_spec::CompleteSpec;
     use roost_types::{FleetId, GiB, Labels, NodeId, Sha256, UnixMillis};
@@ -395,14 +407,36 @@ mod tests {
         );
         ask(&checks, &ROOT).unwrap();
 
-        let everything: &[Rule] = &[Rule::Spec(Named::Everything)];
         let rights = json!({"nics": {}, "delegate": {"ceilings": {}, "privileges": []}});
         let delegates = needs(rights);
-        let change = ruled(ops::VM_PUT.spec, everything);
-        ask(&Checks::of(change, &vm, &delegates).unwrap(), &ROOT).unwrap();
-        let create = ruled(ops::VM_CREATE.spec, everything);
+        ask(&Checks::of(copy, &vm, &delegates).unwrap(), &ROOT).unwrap();
+        let create = ops::VM_CREATE.spec;
         let denied = ask(&Checks::of(create, &vm, &delegates).unwrap(), &ROOT).unwrap_err();
         assert_eq!(denied.code, DenyCode::Escalation);
+    }
+
+    /// Without its size nothing would keep a guest within its grant.
+    #[test]
+    fn a_new_vm_without_a_size_gets_no_checks() {
+        struct Unsized;
+
+        impl Facts for Unsized {
+            type Object = NothingElse;
+
+            fn touched(&self, object: NothingElse) -> Result<Vec<Target>, Problem> {
+                match object {}
+            }
+
+            fn named(&self) -> Option<&[(SpecUse, Target)]> {
+                Some(&[])
+            }
+        }
+
+        let vm = vm();
+        let problem = Checks::of(ops::VM_CREATE.spec, &vm, &Unsized).unwrap_err();
+        assert_eq!(problem.code, ProblemCode::Internal);
+        let copy = ruled(ops::VM_CLONE.spec, &[Rule::Spec(Named::ByCopy)]);
+        Checks::of(copy, &vm, &Unsized).unwrap();
     }
 
     #[test]

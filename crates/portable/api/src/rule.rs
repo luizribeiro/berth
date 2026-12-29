@@ -162,6 +162,7 @@ impl SpecUse {
 /// Which part of a spec a rule is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Named {
+    /// For a new VM. What it takes of its node is compared with the ceilings of a grant as well.
     Everything,
     /// A copy takes its data and its node from the source, and not from what the source was made of and
     /// how its node was chosen.

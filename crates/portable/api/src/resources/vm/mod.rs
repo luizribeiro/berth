@@ -1,20 +1,21 @@
+mod create;
 mod moving;
 mod snapshot;
 
-use std::{collections::BTreeMap, net::SocketAddrV4};
+use std::net::SocketAddrV4;
 
 use roost_auth::Signed;
 use roost_caps::{BackendId, CpuLabel};
-use roost_fleet_core::Decision;
 use roost_fleet_core::VmRecord;
 use roost_spec::{AbiPin, VmPhase, VmSpec};
 use roost_types::{
     Blake3, Generation, GiB, Incarnation, Labels, LoginName, Mac, Name, NodeId, OperationId,
-    Origins, Protocol, Sha256, UnixMillis, VmId, VolumeId,
+    Origins, Protocol, UnixMillis, VmId, VolumeId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub use create::*;
 pub use moving::*;
 pub use snapshot::*;
 
@@ -27,7 +28,7 @@ use crate::{
 const POWER: &str = "The power of a VM is not part of its spec.";
 
 ops! {
-    with: [moving, snapshot],
+    with: [create, moving, snapshot],
     target: Vm, runs_on: Host, guests: Granted;
 
     /// List the VMs that the caller may see
@@ -376,33 +377,6 @@ pub struct MissingCapability {
     pub message: String,
 }
 
-/// A repeated request with the same id creates one VM. While the first one still runs, only the node
-/// that got it knows of it, so send the second one there or wait for the first to end.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CreateVm {
-    /// Chosen by the client, or by the node it asks when absent. Guests may not choose one.
-    #[serde(default)]
-    pub id: Option<VmId>,
-    pub name: Name,
-    #[serde(default = "Name::default_project")]
-    pub project: Name,
-    #[serde(default)]
-    pub labels: Labels,
-    pub spec: VmSpec,
-    /// The digest of each image that the spec names. The node that runs the VM refuses a name
-    /// without one, so nobody can change what a signed request means.
-    #[serde(default)]
-    pub pins: BTreeMap<Name, Sha256>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct VmCreated {
-    pub vm: Vm,
-    pub operation: Operation,
-}
-
 /// A JSON merge patch (RFC 7396) on the spec.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
@@ -446,35 +420,4 @@ pub struct RenameVm {
     pub name: Name,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PlanRequest {
-    /// The id for the VM if an earlier request may have made it. Then only the node that has it is
-    /// chosen, and there is no plan while one that could have it does not answer.
-    #[serde(default)]
-    pub id: Option<VmId>,
-    #[serde(default = "Name::default_project")]
-    pub project: Name,
-    pub spec: VmSpec,
-}
-
-/// Where a VM would run, and what its images mean right now.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct PlanReply {
-    pub decision: Decision,
-    /// For [`CreateVm::pins`].
-    pub pins: BTreeMap<Name, Sha256>,
-}
-
-json_payload!(
-    CloneVm,
-    CreateVm,
-    PatchVm,
-    PlanReply,
-    PlanRequest,
-    RenameVm,
-    VmCreated,
-    VmLog,
-    VmProcesses,
-);
+json_payload!(CloneVm, PatchVm, RenameVm, VmLog, VmProcesses,);

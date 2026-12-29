@@ -26,6 +26,12 @@ image.import
 image.put
   storage.use on one: the storage pool that is written
 
+placement.plan
+  whatever the spec names: Everything
+
+vm.create
+  whatever the spec names: Everything
+
 vm.move
   vm.power on the target
   vm.create on any number: the VM that the destination gets, in the same project, unless the move is cancelled

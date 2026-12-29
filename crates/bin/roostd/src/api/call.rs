@@ -14,7 +14,7 @@ use roost_auth::{
     authorize_open, effective, effective_on, manager_meant,
 };
 use roost_fleet_core::Roster;
-use roost_service::{Checks, Deps, Facts, Needs, WriteOptions, could};
+use roost_service::{Checks, Deps, Facts, WriteOptions, could};
 use roost_types::{Manager, Name, NodeId};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -77,28 +77,15 @@ impl Trail {
 #[derive(Clone, Copy, Default)]
 pub struct Also<'a> {
     uses: &'a [(Privilege, Target)],
-    needs: Option<&'a Needs>,
 }
 
 impl<'a> Also<'a> {
     pub fn uses(uses: &'a [(Privilege, Target)]) -> Self {
-        Self { uses, needs: None }
-    }
-
-    /// Compares what the VM needs with the grant of a guest as well.
-    pub fn needs(needs: &'a Needs) -> Self {
-        Self {
-            uses: &[],
-            needs: Some(needs),
-        }
+        Self { uses }
     }
 
     fn checks<'t>(self, spec: &'static OpSpec, target: &'t Target) -> Result<Checks<'t>, Problem> {
-        let named = self.needs.iter().flat_map(|needs| &needs.uses);
-        let named = named.map(|(used, target)| (used.privilege(), target.clone()));
-        let uses = self.uses.iter().cloned().chain(named).collect();
-        let demand = self.needs.map(|needs| needs.demand.clone());
-        Checks::by_hand(spec, target, uses, demand)
+        Checks::by_hand(spec, target, self.uses.to_vec(), None)
     }
 }
 
@@ -407,10 +394,9 @@ impl Call {
         }
     }
 
-    /// Like [`Self::screen`], when what the request says is known already. For families without rules,
-    /// until they have some.
-    pub async fn screen_by_hand(&self, target: &Target, also: Also<'_>) -> Result<(), Problem> {
-        let checks = also.checks(self.spec, target)?;
+    /// Like [`Self::screen`], when what the request says is known already.
+    pub async fn screen_with<F: Facts>(&self, target: &Target, facts: &F) -> Result<(), Problem> {
+        let checks = Checks::of(self.spec, target, facts)?;
         match self.judge(Phase::Screen, &checks)? {
             Ok(_) => Ok(()),
             Err(denied) => Err(self.deny(target, denied).await?),

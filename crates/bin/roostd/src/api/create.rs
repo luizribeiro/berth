@@ -15,7 +15,7 @@ use roost_spec::{CompleteSpec, Completed, DiskSource, ImageRef, PlacementTarget,
 use roost_types::{Blake3, GiB, Labels, Name, NodeId, Sha256, UnixMillis, VmId, VolumeRef};
 
 use super::{
-    call::{Also, Call, validated},
+    call::{Call, validated},
     routes::{Routes, invalid},
     vm::{internal, redacted},
 };
@@ -160,7 +160,7 @@ impl Call {
         let needs = self.needs_anywhere(create).await?;
         let target = Target::new_vm(create.project.clone(), self.me());
         let spec = ops::PLACEMENT_PLAN.spec;
-        let permit = (self.permit_by_hand(spec, &target, Also::needs(&needs))).await?;
+        let permit = self.permit_for(spec, &target, &needs).await?;
         let mut request = PlanRequest {
             id: create.id,
             project: create.project.clone(),
@@ -198,7 +198,7 @@ impl Call {
     async fn borrow(&self, create: &CreateVm, who: &WorkloadId) -> Result<Borrowed, Problem> {
         let needs = self.needs_anywhere(create).await?;
         let target = Target::new_vm(create.project.clone(), self.me());
-        self.screen_by_hand(&target, Also::needs(&needs)).await?;
+        self.screen_with(&target, &needs).await?;
         let workload = self.deps().late.workload()?;
         let lease = workload.lease(who, None, &needs.demand).await?;
         let child = lease.peek_unverified()?.child;
@@ -350,9 +350,7 @@ async fn place_signed(
     };
     let completed = call.completed(&create).await?;
     let needs = call.needs(&create, &completed.spec, nodes).await?;
-    let permit = call
-        .permit_by_hand(call.spec, target, Also::needs(&needs))
-        .await?;
+    let permit = call.permit_with(target, &needs).await?;
     let evidence = call.evidence(&call.body, nodes.clone(), None)?;
     call.create(&permit, create, call.body.to_vec(), evidence)
         .await
@@ -404,9 +402,7 @@ async fn signed_here(
     create.id = Some(vm);
     let completed = call.completed(create).await?;
     let needs = call.needs(create, &completed.spec, &candidates).await?;
-    let permit = call
-        .permit_by_hand(call.spec, target, Also::needs(&needs))
-        .await?;
+    let permit = call.permit_with(target, &needs).await?;
     let body = serde_json::to_vec(create).map_err(internal)?;
     let evidence = call.evidence(&body, candidates, lease)?;
     Ok((permit, evidence, body))
