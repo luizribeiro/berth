@@ -3,14 +3,17 @@
 use std::collections::BTreeSet;
 
 use http::StatusCode;
-use roost_api::{List, Method, OPS, OpScope, Operation, Verdict, Vm, VmCreated, ops};
+use roost_api::{COLLECTIONS, List, Method, OPS, OpScope, Operation, Verdict, Vm, VmCreated, ops};
 use roost_auth::{DenyCode, PolicyKind, PolicySpec, Principal, Privilege, RoleSpec};
 use roost_fleet_core::RosterOp;
 use roost_service::FleetService as _;
 use roost_types::VmId;
 use serde_json::{Value, json};
 
-use crate::world::{Caller, SECRET, World, acl, is_unwritten, name, request, root, user};
+use crate::{
+    is_list,
+    world::{Caller, SECRET, World, acl, is_unwritten, name, request, root, user},
+};
 
 /// The answer without what every answer has of its own.
 fn text(mut body: Value) -> String {
@@ -212,6 +215,40 @@ async fn a_list_has_only_what_the_caller_may_read() {
     let request = request("GET", "/v1/vms?project=yard", &Value::Null);
     let answer = world.send(root(), request).await;
     assert_eq!(answer.body["items"], json!([]));
+}
+
+/// Everybody gets an answer from a list, so only what is in it can say too much.
+#[tokio::test(flavor = "multi_thread")]
+#[cfg(target_os = "linux")]
+async fn a_list_shows_whoever_has_no_role_only_their_own_keys() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    world.fill_lists();
+    for found in COLLECTIONS {
+        world.send(root(), world.call(found.put, &web)).await;
+    }
+    world.fleet.apply(RosterOp::DeletePolicy {
+        kind: PolicyKind::Acl,
+        name: name("oscar"),
+    });
+    // They have no items, and tests of their own.
+    let others = [ops::EVENT_WATCH.spec.id, ops::TELEMETRY_LIST.spec.id];
+    for op in (OPS.iter()).filter(|op| is_list(op) && !others.contains(&op.id)) {
+        let names = async |caller| {
+            let answer = world.ask(caller, op, world.call(op, &web)).await;
+            assert_eq!(answer.status, StatusCode::OK, "{op:?}: {}", answer.body);
+            let items = answer.body["items"].as_array().unwrap().iter();
+            let names = items.map(|item| item["metadata"]["name"].clone());
+            names.collect::<Vec<_>>()
+        };
+        let all = names(Caller::Admin).await;
+        assert!(!all.is_empty(), "`fill_lists` has nothing for {op:?}");
+        let own: &[&str] = match op.id {
+            "device.list" => &["oscar-laptop"],
+            _ => &[],
+        };
+        assert_eq!(names(Caller::ForeignOperator).await, own, "{op:?}");
+    }
 }
 
 /// A role can cover one VM, and then nothing else of its project.

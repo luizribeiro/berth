@@ -4984,6 +4984,115 @@ vm.list May service nix: vm.read on vm /vms/web in lab [] -> allow
 vm.list May vera on a socket: vm.read on vm /vms/web in lab [] -> allow
 vm.list May vera with vera-laptop: vm.read on vm /vms/web in lab [] -> allow
 
+# visibility::a_list_shows_whoever_has_no_role_only_their_own_keys
+acl.list May alice with alice-laptop: access.read on access /access acl alice [] -> allow
+acl.list May alice with alice-laptop: access.read on access /access acl kay [] -> allow
+acl.list May alice with alice-laptop: access.read on access /access acl some [] -> allow
+acl.list May alice with alice-laptop: access.read on access /access acl vera [] -> allow
+acl.list May oscar with oscar-laptop: access.read on access /access acl alice [] -> NoRole
+acl.list May oscar with oscar-laptop: access.read on access /access acl kay [] -> NoRole
+acl.list May oscar with oscar-laptop: access.read on access /access acl some [] -> NoRole
+acl.list May oscar with oscar-laptop: access.read on access /access acl vera [] -> NoRole
+acl.put Permit root: access.modify on access /access acl some [access.read] -> allow by LocalAdmin
+backup.key.list May alice with alice-laptop: fleet.read on fleet /fleet [] -> allow
+backup.key.list May oscar with oscar-laptop: fleet.read on fleet /fleet [] -> NoRole
+backup.key.put Permit root: fleet.modify on fleet /fleet [fleet.read] -> allow by LocalAdmin
+backup.list Has alice with alice-laptop: node.read on node /nodes/home -> yes
+backup.list Has oscar with oscar-laptop: node.read on node /nodes/home -> no
+backup.list May alice with alice-laptop: backup.read on backup /vms/former backup in lab [] -> allow
+backup.list May oscar with oscar-laptop: backup.read on backup /vms/former backup in lab [] -> NoRole
+device.list May alice with alice-laptop: key.read on key /access device alice-laptop [] -> allow
+device.list May alice with alice-laptop: key.read on key /access device alice-phone [] -> allow
+device.list May alice with alice-laptop: key.read on key /access device kay-laptop [] -> allow
+device.list May alice with alice-laptop: key.read on key /access device lost [] -> allow
+device.list May alice with alice-laptop: key.read on key /access device oscar-laptop [] -> allow
+device.list May alice with alice-laptop: key.read on key /access device vera-laptop [] -> allow
+device.list May oscar with oscar-laptop: key.read on key /access device alice-laptop [] -> NoRole
+device.list May oscar with oscar-laptop: key.read on key /access device alice-phone [] -> NoRole
+device.list May oscar with oscar-laptop: key.read on key /access device kay-laptop [] -> NoRole
+device.list May oscar with oscar-laptop: key.read on key /access device lost [] -> NoRole
+device.list May oscar with oscar-laptop: key.read on key /access device oscar-laptop [] -> allow
+device.list May oscar with oscar-laptop: key.read on key /access device vera-laptop [] -> NoRole
+device.put Permit root: key.manage on key /access device some [key.read] -> allow by LocalAdmin
+grant.list May alice with alice-laptop: grant.read on grant /projects/lab grant some in lab [] -> allow
+grant.list May oscar with oscar-laptop: grant.read on grant /projects/lab grant some in lab [] -> NoRole
+grant.put Permit root: grant.modify on grant /projects/lab grant some in lab [grant.read] -> allow by LocalAdmin
+group.list May alice with alice-laptop: access.read on access /access group crew [] -> allow
+group.list May alice with alice-laptop: access.read on access /access group some [] -> allow
+group.list May oscar with oscar-laptop: access.read on access /access group crew [] -> NoRole
+group.list May oscar with oscar-laptop: access.read on access /access group some [] -> NoRole
+group.put Permit root: access.modify on access /access group some [access.read] -> allow by LocalAdmin
+image.list May alice with alice-laptop: image.read on image /images/some [] -> allow
+image.list May oscar with oscar-laptop: image.read on image /images/some [] -> NoRole
+image.put Permit root: image.import on image /images/some [storage.use on storage /storage/default, image.read] -> allow by LocalAdmin
+invite.list May alice with alice-laptop: fleet.modify on fleet /fleet [] -> allow
+invite.list May oscar with oscar-laptop: fleet.modify on fleet /fleet [] -> NoRole
+node.list May alice with alice-laptop: node.read on node /nodes/attic at attic [] -> allow
+node.list May alice with alice-laptop: node.read on node /nodes/home [] -> allow
+node.list May oscar with oscar-laptop: node.read on node /nodes/attic at attic [] -> NoRole
+node.list May oscar with oscar-laptop: node.read on node /nodes/home [] -> NoRole
+node.put Permit root: fleet.modify on node /nodes/home [node.read] -> allow by LocalAdmin
+operation.list May alice with alice-laptop: operation.read on operation /vms/web <1> in lab [] -> allow
+operation.list May oscar with oscar-laptop: operation.read on operation /vms/web <1> in lab [] -> NoRole
+placement.plan Permit within vm.create root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+project.list May alice with alice-laptop: project.read on project /projects/default project default in default [] -> allow
+project.list May alice with alice-laptop: project.read on project /projects/lab project lab in lab [] -> allow
+project.list May alice with alice-laptop: project.read on project /projects/some project some in some [] -> allow
+project.list May alice with alice-laptop: project.read on project /projects/yard project yard in yard [] -> allow
+project.list May oscar with oscar-laptop: project.read on project /projects/default project default in default [] -> NoRole
+project.list May oscar with oscar-laptop: project.read on project /projects/lab project lab in lab [] -> NoRole
+project.list May oscar with oscar-laptop: project.read on project /projects/some project some in some [] -> NoRole
+project.list May oscar with oscar-laptop: project.read on project /projects/yard project yard in yard [] -> NoRole
+project.put Permit root: project.modify on project /projects/some project some in some [project.read] -> allow by LocalAdmin
+relay.list May alice with alice-laptop: relay.read on relay /fleet relay some [] -> allow
+relay.list May oscar with oscar-laptop: relay.read on relay /fleet relay some [] -> NoRole
+relay.put Permit root: relay.modify on relay /fleet relay some [relay.read] -> allow by LocalAdmin
+role.list May alice with alice-laptop: access.read on access /access role admin [] -> allow
+role.list May alice with alice-laptop: access.read on access /access role converger [] -> allow
+role.list May alice with alice-laptop: access.read on access /access role keyless [] -> allow
+role.list May alice with alice-laptop: access.read on access /access role operator [] -> allow
+role.list May alice with alice-laptop: access.read on access /access role some [] -> allow
+role.list May alice with alice-laptop: access.read on access /access role tenant [] -> allow
+role.list May alice with alice-laptop: access.read on access /access role viewer [] -> allow
+role.list May oscar with oscar-laptop: access.read on access /access role admin [] -> NoRole
+role.list May oscar with oscar-laptop: access.read on access /access role converger [] -> NoRole
+role.list May oscar with oscar-laptop: access.read on access /access role keyless [] -> NoRole
+role.list May oscar with oscar-laptop: access.read on access /access role operator [] -> NoRole
+role.list May oscar with oscar-laptop: access.read on access /access role some [] -> NoRole
+role.list May oscar with oscar-laptop: access.read on access /access role tenant [] -> NoRole
+role.list May oscar with oscar-laptop: access.read on access /access role viewer [] -> NoRole
+role.put Permit root: access.modify on access /access role some [access.read] -> allow by LocalAdmin
+storage.list May alice with alice-laptop: storage.read on storage /storage/default [] -> allow
+storage.list May oscar with oscar-laptop: storage.read on storage /storage/default [] -> NoRole
+storage.put Permit root: storage.modify on storage /storage/some [storage.read] -> allow by LocalAdmin
+token.list May alice with alice-laptop: key.read on key /access token ci [] -> allow
+token.list May oscar with oscar-laptop: key.read on key /access token ci [] -> NoRole
+token.put Permit root: key.manage on key /access token some [key.read] -> allow by LocalAdmin
+user.list May alice with alice-laptop: access.read on access /access user alice [] -> allow
+user.list May alice with alice-laptop: access.read on access /access user kay [] -> allow
+user.list May alice with alice-laptop: access.read on access /access user oscar [] -> allow
+user.list May alice with alice-laptop: access.read on access /access user some [] -> allow
+user.list May alice with alice-laptop: access.read on access /access user vera [] -> allow
+user.list May oscar with oscar-laptop: access.read on access /access user alice [] -> NoRole
+user.list May oscar with oscar-laptop: access.read on access /access user kay [] -> NoRole
+user.list May oscar with oscar-laptop: access.read on access /access user oscar [] -> NoRole
+user.list May oscar with oscar-laptop: access.read on access /access user some [] -> NoRole
+user.list May oscar with oscar-laptop: access.read on access /access user vera [] -> NoRole
+user.put Permit root: access.modify on access /access user some [access.read] -> allow by LocalAdmin
+vm.create Has root: vm.credentials on vm /projects/lab -> yes
+vm.create Has root: vm.read on vm /projects/lab -> yes
+vm.create Permit root: vm.create on vm /projects/lab [network.use on network /projects/lab] for memory=128 networks=[user] nodes=[attic,home] reach=lan vcpus=2 -> allow by LocalAdmin
+vm.create Screen root: vm.create on vm /projects/lab [] -> allow
+vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
+vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
+vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
+vm.list Has alice with alice-laptop: vm.credentials on vm /vms/web in lab -> yes
+vm.list May alice with alice-laptop: vm.read on vm /vms/web in lab [] -> allow
+vm.list May oscar with oscar-laptop: vm.read on vm /vms/web in lab [] -> NoRole
+volume.list May alice with alice-laptop: volume.read on volume /volumes/some in lab [] -> allow
+volume.list May oscar with oscar-laptop: volume.read on volume /volumes/some in lab [] -> NoRole
+volume.put Permit root: volume.create on volume /volumes/some in lab [storage.use on storage /storage/default, volume.read] -> allow by LocalAdmin
+
 # visibility::a_new_vm_needs_rights_on_all_that_it_uses
 vm.create Has oscar with oscar-laptop: vm.credentials on vm /projects/yard -> yes
 vm.create Has oscar with oscar-laptop: vm.read on vm /projects/yard -> yes
