@@ -36,6 +36,7 @@ ops! {
         {
             requires: FleetModify,
             runs_on: Home,
+            uses: [Outside(Handout)],
             shown_by: FLEET_SETTINGS_GET,
             manifest: "fleetSettings",
         }

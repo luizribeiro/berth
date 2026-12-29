@@ -10,7 +10,7 @@ ops! {
     /// Revoke the key of a device or a token for good
     KEY_REVOKE: "key.revoke" Post "/v1/access/keys/{key}/revoke"
         (KeyPath, RevokeQuery, NoBody) -> Applied<RevokedKey>
-        { requires: KeyManage, manifest: "revokedKeys" }
+        { requires: KeyManage, uses: [Outside(Handout)], manifest: "revokedKeys" }
 }
 
 /// What `key.revoke` did.

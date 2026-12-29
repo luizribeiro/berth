@@ -192,7 +192,7 @@ impl<'a> Checks<'a> {
                         demand = Some(all.clone());
                     }
                 }
-                Rule::InService(..) => {}
+                Rule::Outside(..) => {}
             }
         }
         Ok(Self::with_read(spec, target, uses, demand))

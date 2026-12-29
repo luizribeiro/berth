@@ -141,7 +141,8 @@ impl OpSpec {
         }
     }
 
-    /// Every privilege that a request can need besides [`Self::privilege`] and [`Self::reads`].
+    /// Every privilege that a request can need besides [`Self::privilege`] and [`Self::reads`], without
+    /// those that depend on what it gives to others.
     pub fn uses(&self) -> Vec<Privilege> {
         let of_rules = self.rules.iter().flat_map(Rule::privileges);
         let mut uses = Vec::new();

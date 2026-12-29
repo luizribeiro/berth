@@ -45,7 +45,12 @@ ops! {
     /// Change what the fleet says about a node
     NODE_PUT: "node.put" Put "/v1/nodes/{node}"
         (NodePath, PutQuery, PutRequest<NodeSpec>) -> Applied<Node>
-        { requires: FleetModify, shown_by: NODE_GET, manifest: "nodes" }
+        {
+            requires: FleetModify,
+            uses: [Outside(Handout)],
+            shown_by: NODE_GET,
+            manifest: "nodes",
+        }
 
     /// Remove a node from the fleet
     NODE_DELETE: "node.delete" Delete "/v1/nodes/{node}"

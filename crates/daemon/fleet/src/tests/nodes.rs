@@ -6,14 +6,20 @@ use roost_api::{
     CapacityOverride, NodeSettings, NodeSpec, NodeStatus, ProblemCode, PutRequest, RelayServerSpec,
     RelaySpec, RelayTls,
 };
-use roost_auth::{NodeRef, Principal};
+use roost_auth::{
+    AclSpec, NodeRef, PolicyObject, PolicySpec, Principal, Privilege, RoleSpec, Subject,
+};
+use roost_fleet_core::RosterOp;
 use roost_privd_proto::{CoreRequest, HostRequest};
 use roost_service::WriteOptions;
 use roost_transport::RelayConfig;
 use roost_types::{Arch, Labels, MiB, Millis, Reach};
 use serde_json::json;
 
-use super::world::{TestNode, World, eventually, name};
+use super::{
+    rosters::{put_user, submit},
+    world::{TestNode, World, eventually, name},
+};
 
 fn labels(role: &str) -> Labels {
     serde_json::from_value(serde_json::json!({ "role": role })).unwrap()
@@ -92,6 +98,61 @@ async fn only_a_manager_of_the_fleet_moves_a_node() {
     let permit = permit.unwrap();
     let refused = (away.fleet.fleet).put_node(&permit, put("x", "y"), WriteOptions::default());
     assert_eq!(refused.await.unwrap_err().code, ProblemCode::Misdirected);
+}
+
+/// Eve may use every node of a pool, so whoever puts one there gives her a right on it.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_moves_a_node_to_a_pool_needs_what_others_get_on_it() {
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
+    let home = &world.nodes[0];
+    let mover = Principal::Service {
+        name: name("mover"),
+        node: home.id(),
+    };
+    let service = Subject::Service {
+        name: name("mover"),
+        node: name("roost-1"),
+    };
+    let role = |privilege| {
+        PolicySpec::Role(RoleSpec {
+            description: String::new(),
+            privileges: [privilege].into(),
+        })
+    };
+    let entry = |path: &str, subject, role| {
+        PolicySpec::Acl(AclSpec {
+            path: path.parse().unwrap(),
+            subject,
+            role: name(role),
+            propagate: true,
+        })
+    };
+    submit(home, put_user("eve")).await.unwrap();
+    for (called, spec) in [
+        ("mover", role(Privilege::FleetModify)),
+        ("user", role(Privilege::NodeTarget)),
+        ("mover", entry("/", service, "mover")),
+        (
+            "eve",
+            entry("/pools/lab", Subject::User(name("eve")), "user"),
+        ),
+    ] {
+        let object = PolicyObject::new(name(called), Labels::default(), None, &spec).unwrap();
+        let write = RosterOp::PutPolicy(Box::new(object));
+        submit(home, write).await.unwrap();
+    }
+    let fleet = &home.fleet.fleet;
+    let write = async |pool| {
+        let permit = node_permit(home, "node.put", &mover, "roost-2").await;
+        let put = put(pool, "build");
+        fleet
+            .put_node(&permit.unwrap(), put, WriteOptions::default())
+            .await
+    };
+    let refused = write("lab").await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::Forbidden);
+    assert!(refused.detail.contains("node.target"), "{refused:?}");
+    assert!(write("other").await.unwrap().changed);
 }
 
 #[tokio::test(flavor = "multi_thread")]

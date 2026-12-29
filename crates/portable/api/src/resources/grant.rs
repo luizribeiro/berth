@@ -33,7 +33,7 @@ ops! {
         (NamePath, PutQuery, PutRequest<GrantSpec>) -> Applied<Grant>
         {
             requires: GrantModify,
-            uses: [InService(GrantBind, Handout)],
+            uses: [Outside(GrantBind, Handout)],
             shown_by: GRANT_GET,
             manifest: "grants",
         }
@@ -41,7 +41,12 @@ ops! {
     /// Delete a grant
     GRANT_DELETE: "grant.delete" Delete "/v1/access/grants/{name}"
         (NamePath, DeleteQuery, NoBody) -> NoBody
-        { requires: GrantModify, success: 204, manifest: "grants" }
+        {
+            requires: GrantModify,
+            uses: [Outside(Handout)],
+            success: 204,
+            manifest: "grants",
+        }
 }
 
 validate! {

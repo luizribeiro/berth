@@ -3570,6 +3570,15 @@ vm.get Has root: vm.credentials on vm /vms/web in lab -> yes
 vm.get Permit root: vm.read on vm /vms/web in lab [] -> allow by LocalAdmin
 vm.get Screen root: vm.read on vm /vms/web in lab [] -> allow
 
+# permits::nobody_gives_a_right_that_they_lack_in_any_write_that_can
+acl.put Permit oscar with oscar-laptop: access.modify on access /access acl crew [access.read] -> allow by acl oscar-nearly
+audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
+device.put Permit oscar with oscar-laptop: key.manage on key /access device crew [key.read] -> allow by acl oscar-nearly
+group.put Permit oscar with oscar-laptop: access.modify on access /access group crew [access.read] -> allow by acl oscar-nearly
+role.put Permit oscar with oscar-laptop: access.modify on access /access role crew [access.read] -> allow by acl oscar-nearly
+token.put Permit oscar with oscar-laptop: key.manage on key /access token crew [key.read] -> allow by acl oscar-nearly
+user.put Permit oscar with oscar-laptop: access.modify on access /access user crew [access.read] -> allow by acl oscar-nearly
+
 # projects::a_closed_project_opens_only_after_the_home_node_was_heard
 volume.put Permit root: volume.create on volume /volumes/data in lab [storage.use on storage /storage/default, volume.read] -> allow by LocalAdmin
 volume.put Permit root: volume.create on volume /volumes/late in lab [storage.use on storage /storage/default, volume.read] -> allow by LocalAdmin

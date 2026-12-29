@@ -107,7 +107,10 @@ fn text(rule: &Rule) -> Vec<String> {
         Rule::OnTarget(privilege) => vec![format!("{privilege} on the target")],
         Rule::Objects(all) => all.iter().flat_map(on).collect(),
         Rule::Spec(named) => vec![format!("whatever the spec names: {named:?}")],
-        Rule::InService(privilege, owner) => vec![format!("{privilege} by the service: {owner:?}")],
+        Rule::Outside(privilege, owner) => {
+            let privilege = privilege.map_or("no fixed right", |privilege| privilege.key());
+            vec![format!("{privilege} outside the permit: {owner:?}")]
+        }
     }
 }
 

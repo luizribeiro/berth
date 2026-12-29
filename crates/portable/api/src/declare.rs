@@ -116,9 +116,10 @@ macro_rules! ops {
 }
 
 /// Declares a resource whose objects are listed and shown to whoever may `read` them, and written and
-/// deleted by whoever may `write` them, each with the node that answers. `path` is that of the list,
-/// and an object is below it by its name. `manifest` is the field of [`crate::Manifest`] with its
-/// entries, as Rust and as JSON call it. The operations come last, with their summaries.
+/// deleted by whoever may `write` them, each with the node that answers and with the further checks that
+/// it `uses`. `path` is that of the list, and an object is below it by its name. `manifest` is the field
+/// of [`crate::Manifest`] with its entries, as Rust and as JSON call it. The operations come last, with
+/// their summaries.
 ///
 /// Whatever has another rule, path or condition for one of the four has rows of its own in [`ops!`].
 macro_rules! collection {
@@ -126,7 +127,8 @@ macro_rules! collection {
         $resource:ident($spec:ty, $body:ident),
         id: $id:literal, path: $path:literal, manifest: $entries:ident as $property:literal,
         target: $target:ident, guests: $guest:ident,
-        read: ($read:ident, $reads_on:ident), write: ($write:ident, $writes_on:ident),
+        read: ($read:ident, $reads_on:ident),
+        write: ($write:ident, $writes_on:ident $(, uses: $uses:tt)?),
         $list:ident: $listed:literal,
         $get:ident: $shown:literal,
         $put:ident: $written:literal,
@@ -150,12 +152,12 @@ macro_rules! collection {
             #[doc = $written]
             $put: $id ".put" Put $path "/{name}"
                 ($crate::NamePath, $crate::PutQuery, $crate::$body<$spec>) -> $crate::Applied<$resource>
-                { requires: $write, shown_by: $get, manifest: $property }
+                { requires: $write, $(uses: $uses,)? shown_by: $get, manifest: $property }
 
             #[doc = $deleted]
             $delete: $id ".delete" Delete $path "/{name}"
                 ($crate::NamePath, $crate::DeleteQuery, $crate::NoBody) -> $crate::NoBody
-                { requires: $write, success: 204, manifest: $property }
+                { requires: $write, $(uses: $uses,)? success: 204, manifest: $property }
         }
     };
 }
@@ -231,8 +233,14 @@ macro_rules! rule {
     (Spec ($named:ident)) => {
         $crate::Rule::Spec($crate::Named::$named)
     };
-    (InService ($privilege:ident, $owner:ident)) => {
-        $crate::Rule::InService(::roost_auth::Privilege::$privilege, $crate::Owner::$owner)
+    (Outside ($privilege:ident, $owner:ident)) => {
+        $crate::Rule::Outside(
+            Some(::roost_auth::Privilege::$privilege),
+            $crate::Owner::$owner,
+        )
+    };
+    (Outside ($owner:ident)) => {
+        $crate::Rule::Outside(None, $crate::Owner::$owner)
     };
 }
 
@@ -374,7 +382,7 @@ mod tests {
                 manifest: "vms",
                 uses: [
                     Spec(ByCopy),
-                    InService(GrantBind, Handout),
+                    Outside(GrantBind, Handout),
                     On(SpecUse::Image),
                     OnTarget(VmPower),
                 ],

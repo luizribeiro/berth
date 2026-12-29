@@ -1,12 +1,16 @@
 //! A service does only what its permit is for, whatever the pipeline hands it.
 
+use std::collections::BTreeSet;
+
 use http::StatusCode;
 use roost_api::{OPS, OpSpec, Owner, RevokeQuery, Rule, Verdict, Vm, ops};
 use roost_auth::{
-    AccessRequest, BuiltinRole, GuestExposure, Permit, PolicyKind, PolicySpec, Principal,
-    Privilege, RoleSpec, Target, Use, authorize,
+    AccessRequest, BuiltinRole, GroupSpec, GuestExposure, Permit, PolicyKind, PolicySpec,
+    Principal, Privilege, RoleSpec, Signer as _, Subject, Target, Use, authorize,
 };
-use roost_service::{FleetService as _, ImportImage, PowerVerb, StreamRequest, WriteOptions};
+use roost_service::{
+    FleetService as _, ImportImage, PowerVerb, StreamRequest, WriteOptions, testing::key,
+};
 use roost_types::{ImageFormat, Labels, Sha256, VmRef};
 use serde_json::json;
 
@@ -149,7 +153,7 @@ async fn each_owner_of_a_check_refuses_whoever_lacks_only_that_right() {
     let mut asked = Vec::new();
     for op in OPS {
         for rule in op.rules {
-            let Rule::InService(right, owner) = rule else {
+            let Rule::Outside(Some(right), owner) = rule else {
                 continue;
             };
             world.fleet.put("nearly", &role(Some(*right)));
@@ -186,4 +190,80 @@ async fn each_owner_of_a_check_refuses_whoever_lacks_only_that_right() {
         }
     }
     assert_eq!(asked, ["grant.put"]);
+}
+
+/// Oscar may do everything but `vm.exec`. What a change gives depends on all that is there, so its rule
+/// names no right, and only the service can tell that each of these gives somebody that one.
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_gives_a_right_that_they_lack_in_any_write_that_can() {
+    let world = World::new().await;
+    let mut privileges = BuiltinRole::Admin.privileges();
+    privileges.remove(&Privilege::VmExec);
+    let nearly = RoleSpec {
+        privileges,
+        ..RoleSpec::default()
+    };
+    world.fleet.put("nearly", &PolicySpec::Role(nearly));
+    let crew = PolicySpec::Group(GroupSpec::default());
+    world.fleet.put("crew", &crew);
+    for (entry, path, subject, role) in [
+        ("oscar-nearly", "/", user("oscar"), "nearly"),
+        ("crew", "/", Subject::Group(name("crew")), "admin"),
+    ] {
+        world.fleet.put(entry, &acl(path, subject, role));
+    }
+    let gives = [
+        (
+            "acl.put",
+            json!({ "path": "/", "subject": { "user": "vera" }, "role": "admin" }),
+        ),
+        (
+            "device.put",
+            json!({ "user": "alice", "publicKey": key(51).public() }),
+        ),
+        ("group.put", json!({ "members": ["vera"] })),
+        ("role.put", json!({ "privileges": ["vm.exec"] })),
+        (
+            "token.put",
+            json!({
+                "owner": "alice",
+                "publicKey": key(50).public(),
+                "roles": [{ "path": "/", "role": "admin" }],
+            }),
+        ),
+        ("user.put", json!({ "localUids": { "home": 1001 } })),
+    ];
+    let of_handouts = |op: &&&OpSpec| op.rules.contains(&Rule::Outside(None, Owner::Handout));
+    let mut others: BTreeSet<_> = OPS.iter().filter(of_handouts).map(|op| op.id).collect();
+    for (id, spec) in gives {
+        assert!(others.remove(id), "{id} has no rule about what it gives");
+        let op = OPS.iter().find(|op| op.id == id).unwrap();
+        let path = op.path.replace("{name}", "crew");
+        let request = request(op.method.key(), &path, &json!({ "spec": spec }));
+        let answer = world.ask(Caller::ForeignOperator, op, request).await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+        let log = world.audit().await;
+        let last = log.iter().rfind(|record| record.op == id).unwrap();
+        let Verdict::Refused { reason } = &last.verdict else {
+            panic!("{id}: {:?}", last.verdict);
+        };
+        assert!(reason.contains("vm.exec"), "{id}: {reason}");
+    }
+    // The service asks the same about these, but only `node.put` can give anybody anything, and the
+    // fleet here has no real nodes.
+    let expected = [
+        "acl.delete",
+        "device.delete",
+        "fleet.settings.put",
+        "grant.delete",
+        "group.delete",
+        "key.revoke",
+        "node.put",
+        "project.delete",
+        "project.put",
+        "role.delete",
+        "token.delete",
+        "user.delete",
+    ];
+    assert_eq!(others, expected.into());
 }

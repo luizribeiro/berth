@@ -2,8 +2,9 @@
 # the handler that the rules replace and not from the rules. The operations are in alphabetical order.
 #
 # "on the target" is the object that the operation is about, "on one:" exactly one other object, and "on
-# any number:" all that there are, which can be none. "by the service:" is a right that no permit has.
-# "Handout" is the rule that nobody hands out what they do not hold.
+# any number:" all that there are, which can be none. "outside the permit:" is a right that no permit has.
+# "Handout" is the rule that nobody hands out what they do not hold. That can be any right, so it is there
+# with "no fixed right".
 #
 # "whatever the spec names:" has the rights on what a spec needs, in the order of the spec. "Everything"
 # is images, volumes, pools, networks, open networks, nesting and the nodes that it asks for. "ByCopy"
@@ -12,14 +13,38 @@
 # has the pool of every disk. A VM with a volume cannot move, but the pool of that disk is asked for all
 # the same, so whoever may not use it hears that first.
 
+acl.delete
+  no fixed right outside the permit: Handout
+
+acl.put
+  no fixed right outside the permit: Handout
+
 backup.restore
   whatever the spec names: ByCopy
   vm.configure on the target
   vm.credentials on the target
   vm.create on one: the project that gets the new VM
 
+device.delete
+  no fixed right outside the permit: Handout
+
+device.put
+  no fixed right outside the permit: Handout
+
+fleet.settings.put
+  no fixed right outside the permit: Handout
+
+grant.delete
+  no fixed right outside the permit: Handout
+
 grant.put
-  grant.bind by the service: Handout
+  grant.bind outside the permit: Handout
+
+group.delete
+  no fixed right outside the permit: Handout
+
+group.put
+  no fixed right outside the permit: Handout
 
 image.convert
   image.read on one: the image that is converted
@@ -35,8 +60,38 @@ image.import
 image.put
   storage.use on one: the storage pool that is written
 
+key.revoke
+  no fixed right outside the permit: Handout
+
+node.put
+  no fixed right outside the permit: Handout
+
 placement.plan
   whatever the spec names: Everything
+
+project.delete
+  no fixed right outside the permit: Handout
+
+project.put
+  no fixed right outside the permit: Handout
+
+role.delete
+  no fixed right outside the permit: Handout
+
+role.put
+  no fixed right outside the permit: Handout
+
+token.delete
+  no fixed right outside the permit: Handout
+
+token.put
+  no fixed right outside the permit: Handout
+
+user.delete
+  no fixed right outside the permit: Handout
+
+user.put
+  no fixed right outside the permit: Handout
 
 vm.backup
   vm.power on any number: the VM, when it is to be stopped for the backup

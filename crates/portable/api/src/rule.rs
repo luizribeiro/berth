@@ -12,22 +12,25 @@ pub enum Rule {
     Objects(&'static [ObjectRights]),
     /// On whatever a spec names, in the order in which it names it.
     Spec(Named),
-    /// Not in the permit, because only its owner knows what the request comes down to.
-    InService(Privilege, Owner),
+    /// Not in the permit, because only its owner knows what the request comes down to. That
+    /// can be any privilege, and only one that the owner itself names is here.
+    Outside(Option<Privilege>, Owner),
 }
 
 /// Who checks a right that no permit has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Owner {
-    /// The rule that nobody hands out what they do not hold, see [`roost_auth::check_policy_change`].
+    /// The rule that nobody hands out what they do not hold, see [`roost_auth::check_policy_change`]
+    /// and [`roost_auth::check_node_change`]. It can come down to any right on any object.
     Handout,
 }
 
 impl Rule {
-    /// Every privilege that the rule can ask for.
+    /// Every privilege that the rule names. The owner of a check can ask for any other.
     pub fn privileges(&self) -> Vec<Privilege> {
         match self {
-            Self::OnTarget(privilege) | Self::InService(privilege, _) => vec![*privilege],
+            Self::OnTarget(privilege) => vec![*privilege],
+            Self::Outside(privilege, _) => privilege.iter().copied().collect(),
             Self::Objects(all) => all
                 .iter()
                 .flat_map(|object| object.rights)
