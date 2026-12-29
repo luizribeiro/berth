@@ -1,6 +1,6 @@
 //! Every route of the API. A route that is not here does not exist.
 
-use roost_auth::{FleetSettings, GuestExposure, Privilege, Signed, TargetKind};
+use roost_auth::{GuestExposure, Privilege, Signed, TargetKind};
 use roost_fleet_core::VmRecord;
 
 use crate::{
@@ -209,30 +209,10 @@ ops! {
         [VmCreate, Vm, Granted, Local] { listed: SPEC_USES }
         "Show where a VM would run, and why";
 
-    NODE_SETTINGS_GET: "node.settings.get" Get "/v1/nodes/{node}/settings"
-        (NodePath, NoQuery, NoBody) -> NodeSettingsObject
-        [NodeRead, Node, Never, Host]
-        "Show the settings of a node";
-
-    NODE_SETTINGS_PUT: "node.settings.put" Put "/v1/nodes/{node}/settings"
-        (NodePath, PutQuery, PutRequest<NodeSettings>) -> Applied<NodeSettingsObject>
-        [NodeModify, Node, Never, Host]
-        "Replace the settings of a node";
-
     NODE_SYSTEM: "node.system" Post "/v1/nodes/{node}/system"
         (NodePath, NoQuery, SystemAction) -> NoBody
         [NodeModify, Node, Never, Host] { success: 204 }
         "Begin to update or roll back a node running the Roost appliance";
-
-    FLEET_SETTINGS_GET: "fleet.settings.get" Get "/v1/fleet/settings"
-        (NoPath, NoQuery, NoBody) -> FleetSettingsObject
-        [FleetRead, Fleet, Never, Local]
-        "Show the defaults and limits of the fleet";
-
-    FLEET_SETTINGS_PUT: "fleet.settings.put" Put "/v1/fleet/settings"
-        (NoPath, PutQuery, PutRequest<FleetSettings>) -> Applied<FleetSettingsObject>
-        [FleetModify, Fleet, Never, Home]
-        "Replace the defaults and limits of the fleet";
 
     BACKUP_LIST: "backup.list" Get "/v1/backups"
         (NoPath, BackupQuery, NoBody) -> List<Backup>

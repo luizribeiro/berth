@@ -8,11 +8,7 @@ use anyhow::{Context as _, bail, ensure};
 use roost_api::{AuthKind, InManifest, Method, OpScope, OpSpec, ops::OPS};
 
 /// The calls behind each property of a manifest.
-const DECLARED: &[(&str, &[&str])] = &[
-    ("fleetSettings", &["fleet.settings.put"]),
-    ("nodeSettings", &["node.settings.put"]),
-    ("vms", &["vm.create", "vm.put", "vm.patch", "vm.delete"]),
-];
+const DECLARED: &[(&str, &[&str])] = &[("vms", &["vm.create", "vm.put", "vm.patch", "vm.delete"])];
 
 /// Calls that no manifest makes, by what keeps them out.
 const NOT_DECLARED: &[(&str, &[&str])] = &[

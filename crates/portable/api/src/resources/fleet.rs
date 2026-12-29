@@ -5,7 +5,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    NoBody, NoPath, NoQuery, NoStatus, Resource, RosterQuery, declare::ops, payload::json_payload,
+    Applied, NoBody, NoPath, NoQuery, NoStatus, PutQuery, PutRequest, Resource, RosterQuery,
+    declare::ops, payload::json_payload,
 };
 
 pub type FleetSettingsObject = Resource<FleetSettings, NoStatus>;
@@ -20,6 +21,21 @@ ops! {
     FLEET_GET: "fleet.get" Get "/v1/fleet"
         (NoPath, NoQuery, NoBody) -> Fleet
         { requires: FleetRead }
+
+    /// Show the defaults and limits of the fleet
+    FLEET_SETTINGS_GET: "fleet.settings.get" Get "/v1/fleet/settings"
+        (NoPath, NoQuery, NoBody) -> FleetSettingsObject
+        { requires: FleetRead }
+
+    /// Replace the defaults and limits of the fleet
+    FLEET_SETTINGS_PUT: "fleet.settings.put" Put "/v1/fleet/settings"
+        (NoPath, PutQuery, PutRequest<FleetSettings>) -> Applied<FleetSettingsObject>
+        {
+            requires: FleetModify,
+            runs_on: Home,
+            shown_by: FLEET_SETTINGS_GET,
+            manifest: "fleetSettings",
+        }
 
     /// Show the signed changes of the fleet
     ROSTER_GET: "roster.get" Get "/v1/fleet/roster"

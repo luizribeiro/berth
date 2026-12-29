@@ -16,8 +16,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Applied, DeleteQuery, List, ListQuery, NoBody, NoPath, NoStatus, NodePath, ProjectQuery,
-    PutQuery, PutRequest, Resource, Validate, declare::ops, payload::json_payload,
+    Applied, DeleteQuery, List, ListQuery, NoBody, NoPath, NoQuery, NoStatus, NodePath,
+    ProjectQuery, PutQuery, PutRequest, Resource, Validate, declare::ops, payload::json_payload,
 };
 
 pub type Node = Resource<NodeSpec, NodeStatus>;
@@ -51,6 +51,21 @@ ops! {
             success: 204,
             not_in_manifest: "A node leaves the fleet for good, so a line missing from a file must not \
                 do it.",
+        }
+
+    /// Show the settings of a node
+    NODE_SETTINGS_GET: "node.settings.get" Get "/v1/nodes/{node}/settings"
+        (NodePath, NoQuery, NoBody) -> NodeSettingsObject
+        { requires: NodeRead, runs_on: Host }
+
+    /// Replace the settings of a node
+    NODE_SETTINGS_PUT: "node.settings.put" Put "/v1/nodes/{node}/settings"
+        (NodePath, PutQuery, PutRequest<NodeSettings>) -> Applied<NodeSettingsObject>
+        {
+            requires: NodeModify,
+            runs_on: Host,
+            shown_by: NODE_SETTINGS_GET,
+            manifest: "nodeSettings",
         }
 }
 
