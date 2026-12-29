@@ -19,6 +19,7 @@ pub enum Format {
     #[default]
     Table,
     /// The object as the API returns it.
+    #[doc(alias = "cli.json")]
     Json,
 }
 

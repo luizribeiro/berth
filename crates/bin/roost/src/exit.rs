@@ -121,6 +121,7 @@ fn hint(error: &anyhow::Error) -> Option<String> {
     error.problem()?.hint.clone()
 }
 
+#[doc(alias = "cli.exit-codes")]
 fn code(error: &anyhow::Error) -> u8 {
     if error.is::<Usage>() {
         return USAGE;

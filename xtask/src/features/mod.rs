@@ -152,10 +152,6 @@ struct Feature {
     anchor: Option<scan::Anchor>,
 }
 
-/// TEMPORARY: keys without an anchor, because their crates change in parallel right now. A key
-/// leaves this list in the commit that puts its alias on the item.
-const UNANCHORED: [&str; 3] = ["cli.exit-codes", "cli.json", "net.ssh"];
-
 /// Adds the behaviors that only their source names.
 fn name(features: &mut BTreeMap<String, Feature>, keys: Vec<(String, scan::Anchor)>) -> Result<()> {
     for (key, mut anchor) in keys {
@@ -231,9 +227,6 @@ impl Catalogue {
             }
         }
         let mut tests = scan::Links::read(root)?;
-        for key in UNANCHORED {
-            add(key, "workflow", None);
-        }
         name(&mut features, std::mem::take(&mut tests.keys))?;
         let mut targets = targets(root)?;
         for target in &mut targets {
