@@ -101,12 +101,12 @@ Nothing asks for the rest.
 2. Put each new type of a body or a reply in `json_payload!`. The build says what to do about its checks.
 3. Register a handler in [the daemon](../crates/bin/roostd/src/api/vm/change.rs) with `routes.add`, which checks the body first. [Its variants](../crates/bin/roostd/src/api/routes.rs) are for other cases: `add_releasable` accepts a wrong body when a write releases the object, `add_late` lets the handler find the object and check the caller first, and `add_raw` is for streams.
 4. Add what it does to the trait of [the service](../crates/daemon/service/src/vm.rs), to [its implementation](../crates/daemon/node/src/vms.rs) and to the [fakes](../crates/bin/roostd/tests/route_walk/fakes.rs).
-5. Add an example of the body to `body` in [world.rs](../crates/bin/roostd/tests/route_walk/world.rs). The tests there say "EOF while parsing a value" without it. If guests may call the operation or it has `shown_by`, add it to the list in [op_table.rs](../crates/portable/api/tests/op_table.rs).
-6. Add [a command](#a-new-command), or say in `WITHOUT_COMMAND` in [commands.rs](../crates/bin/roost/tests/cli/commands.rs) why there is none.
+5. Add an example of the body to `body` in [world.rs](../crates/bin/roostd/tests/route_walk/world.rs). The tests there say "EOF while parsing a value" without it.
+6. Say in `NEEDED` in [op_table.rs](../crates/portable/api/tests/op_table.rs) which right it takes. The other tests follow a wrong `requires`. If guests may call the operation or it has `shown_by`, add it to the lists there.
+7. Add [a command](#a-new-command), or say in `WITHOUT_COMMAND` in [commands.rs](../crates/bin/roost/tests/cli/commands.rs) why there is none.
 
 Nothing asks for the rest.
 
-- **The right.** The tests follow a wrong `requires`. Say the right once more in `whoever_does_this_needs_exactly_this_right` in [op_table.rs](../crates/portable/api/tests/op_table.rs).
 - **The permit.** The service begins with a line like `permit.require("vm.unlock")?`, so that no handler can come with the permit of another operation. Add the call to [permits.rs](../crates/bin/roostd/tests/route_walk/permits.rs), which then does ask.
 - **A full disk.** An operation that makes room belongs in `MAKE_ROOM` in [audit.rs](../crates/daemon/access/src/audit.rs). No change begins before its audit record is on disk, and only these may use the reserve for it.
 

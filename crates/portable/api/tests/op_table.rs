@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use roost_api::{
     AuthKind, COLLECTIONS, ImagePath, InManifest, Manifest, Method, OPS, OpScope, OpSpec,
@@ -297,53 +297,74 @@ fn a_collection_is_read_written_and_deleted_with_its_own_rights() {
     }
 }
 
+/// What each operation takes that belongs to no collection.
+const NEEDED: &[(Privilege, &str)] = {
+    use Privilege::*;
+    &[
+        (VmRead, "vm.list vm.get vm.locate vm.clone vm.snapshot.list"),
+        (VmRead, "telemetry.list event.watch"),
+        (VmCreate, "vm.create placement.plan"),
+        (VmConfigure, "vm.put vm.patch vm.rename"),
+        (VmConfigure, "vm.move vm.snapshot.delete"),
+        (VmPower, "vm.start vm.stop vm.restart"),
+        (VmPower, "vm.reset vm.pause vm.resume"),
+        // What a guest writes there can be a secret, as much as what somebody types.
+        (VmConsole, "vm.console vm.log"),
+        (VmExec, "vm.exec"),
+        (VmProcessRead, "vm.processes"),
+        (VmConnect, "vm.connect"),
+        (VmDelete, "vm.delete"),
+        (VmUnlock, "vm.unlock"),
+        (BackupRead, "backup.list"),
+        (BackupCreate, "vm.backup vm.snapshot.create"),
+        (BackupRestore, "backup.open backup.restore"),
+        (BackupRestore, "vm.restore vm.snapshot.restore"),
+        (BackupDelete, "backup.delete"),
+        (ImageRead, "image.export"),
+        (ImageImport, "image.import image.convert"),
+        (NodeRead, "node.settings.get"),
+        (NodeModify, "node.settings.put node.system fleet.join"),
+        (ProjectRead, "settings.show"),
+        (FleetRead, "fleet.get fleet.settings.get roster.get"),
+        (FleetModify, "fleet.claim fleet.settings.put"),
+        // For the device of a user it is `KeyManage`, see the test about that.
+        (FleetModify, "invite.list invite.create invite.delete"),
+        (KeyManage, "key.revoke"),
+        (AuditRead, "audit.list"),
+        (OperationRead, "operation.list operation.get"),
+        (SelfRead, "self.get self.metadata self.quota"),
+        (SelfWrite, "self.ready"),
+        (SelfDelete, "self.delete"),
+        (NodeRpc, "image.content noderpc.roster noderpc.advert"),
+        (NodeRpc, "noderpc.commit noderpc.locate noderpc.created"),
+        (NodeRpc, "noderpc.move noderpc.project noderpc.outcome"),
+        (NodeRpc, "noderpc.lease noderpc.unlease noderpc.quote"),
+        (NodeRpc, "noderpc.reserve noderpc.settle noderpc.release"),
+    ]
+};
+
 /// Most rights belong to a role together with others, so whoever has the role notices no difference
 /// when an operation asks for another one of these.
 #[test]
 fn whoever_does_this_needs_exactly_this_right() {
-    use Privilege::*;
-    let needs: &[(_, &[&str])] = &[
-        (
-            VmRead,
-            &[
-                "vm.list",
-                "vm.locate",
-                "vm.snapshot.list",
-                "telemetry.list",
-                "event.watch",
-            ],
-        ),
-        (
-            VmPower,
-            &[
-                "vm.start",
-                "vm.stop",
-                "vm.restart",
-                "vm.reset",
-                "vm.pause",
-                "vm.resume",
-            ],
-        ),
-        // What a guest writes there can be a secret, as much as what somebody types.
-        (VmConsole, &["vm.console", "vm.log"]),
-        (VmExec, &["vm.exec"]),
-        (VmConnect, &["vm.connect"]),
-        (VmUnlock, &["vm.unlock"]),
-        (ImageImport, &["image.import", "image.convert"]),
-        (BackupRead, &["backup.list"]),
-        (OperationRead, &["operation.list", "operation.get"]),
-        (ProjectRead, &["settings.show"]),
-        (NodeModify, &["node.system", "fleet.join"]),
-        (FleetRead, &["fleet.get"]),
-        (FleetModify, &["fleet.claim"]),
-        (KeyManage, &["key.revoke"]),
-        (AuditRead, &["audit.list"]),
-    ];
-    for &(right, ids) in needs {
-        for id in ids {
-            assert_eq!(find(id).unwrap().privilege, Some(right), "{id}");
+    let mut unsaid: BTreeMap<_, _> = (OPS.iter())
+        .filter_map(|op| Some((op.id, op.privilege?)))
+        .collect();
+    for found in COLLECTIONS.iter() {
+        for op in [found.list, found.get, found.put, found.delete] {
+            unsaid.remove(op.id);
         }
     }
+    for &(right, ids) in NEEDED {
+        for id in ids.split(' ') {
+            assert_eq!(unsaid.remove(id), Some(right), "{id}");
+        }
+    }
+    assert!(
+        unsaid.is_empty(),
+        "say in `NEEDED` which right these take, or in `COLLECTED` if they belong to a collection: \
+         {unsaid:?}"
+    );
 }
 
 #[test]
