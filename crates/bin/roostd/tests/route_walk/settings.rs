@@ -83,6 +83,66 @@ async fn only_whoever_runs_the_fleet_sets_what_counts_in_it() {
     assert_eq!(refused.body["fields"][0]["code"], "over_limit");
 }
 
+/// Without a grant nobody has ceilings, so these are the only limits for people. Copies and backups
+/// can come from before a limit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_limit_holds_for_every_way_to_make_a_vm() {
+    let world = World::new().await;
+    let cpus = |count: u32| json!({ "cpu": { "vcpus": count } });
+    let sizes = [("small", 1), ("large", 2)];
+    for (called, count) in sizes {
+        let vm = world.vm(called).await;
+        let changed = world.change_as(Caller::Root, &vm, &cpus(count)).await;
+        assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+        let stop = format!("/v1/vms/{}/stop?force=true", vm.metadata.id);
+        let stopped = world.send(root(), request("POST", &stop, &Value::Null));
+        assert_eq!(stopped.await.status, StatusCode::ACCEPTED);
+        world.idle(&vm).await;
+    }
+    world.fleet.put(
+        "fleet",
+        &settings(json!({ "limits": { "vm": { "vcpus": 1 } } })),
+    );
+    // The node signs for root, and administrators sign for themselves.
+    for (by, who) in [(Caller::Root, "root"), (Caller::Admin, "admin")] {
+        for (called, count) in sizes {
+            let source = world.vm_named(called).await;
+            let copy = json!({ "name": format!("{called}-copy-{who}") });
+            let path = format!("/v1/vms/{}/clone", source.metadata.id);
+            let copy = request("POST", &path, &copy);
+
+            let restore = world.call(ops::BACKUP_RESTORE.spec, &source);
+            let path = restore.uri().to_string();
+            // A proof names the node by its id.
+            let path = path.replace("/nodes/home/", &format!("/nodes/{}/", world.me()));
+            let mut backup: Value = serde_json::from_slice(restore.body()).unwrap();
+            backup["name"] = json!(format!("{called}-restored-{who}"));
+            backup["spec"]["cpu"] = cpus(count)["cpu"].clone();
+            let restore = request("POST", &path, &backup);
+
+            let new = format!("{called}-new-{who}");
+            for (way, answer) in [
+                ("create", world.create_as(by, &new, &cpus(count)).await),
+                ("clone", world.ask(by, ops::VM_CLONE.spec, copy).await),
+                (
+                    "restore",
+                    world.ask(by, ops::BACKUP_RESTORE.spec, restore).await,
+                ),
+            ] {
+                let Answer { status, body, .. } = answer;
+                if count == 1 {
+                    assert_eq!(status, StatusCode::ACCEPTED, "{who} {way}: {body}");
+                } else {
+                    let refused = StatusCode::UNPROCESSABLE_ENTITY;
+                    assert_eq!(status, refused, "{who} {way}: {body}");
+                    let field = &body["fields"][0];
+                    assert_eq!(field["code"], "over_limit", "{who} {way}: {body}");
+                }
+            }
+        }
+    }
+}
+
 /// Two people who look at the same time do not overwrite each other, also the first time.
 #[tokio::test(flavor = "multi_thread")]
 async fn nobody_overwrites_settings_that_he_has_not_seen() {
