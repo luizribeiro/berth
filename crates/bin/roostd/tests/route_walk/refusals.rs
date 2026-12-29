@@ -3,11 +3,12 @@
 
 use http::StatusCode;
 use roost_api::{AuditRecord, MANAGER_HEADER, OpSpec, Verdict, VmCreated, ops};
-use roost_auth::{DenyCode, PolicySpec, Privilege, RoleSpec, Subject};
-use roost_types::VmId;
+use roost_auth::{DenyCode, PolicyKind, PolicySpec, Privilege, RoleSpec, Subject};
+use roost_fleet_core::InviteKind;
+use roost_types::{Labels, VmId};
 use serde_json::{Value, json};
 
-use crate::world::{Answer, Caller, World, acl, name, request, root, user};
+use crate::world::{Answer, Caller, World, acl, is_unwritten, name, request, root, user};
 
 async fn is_refused(world: &World, op: &OpSpec, answer: &Answer, code: DenyCode, why: &str) {
     assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
@@ -93,6 +94,37 @@ async fn a_grant_leaves_a_project_only_with_the_right_there() {
     let moved = world.ask(oscar, op, put("yard")).await;
     assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
     assert_eq!(project().await, "yard");
+}
+
+/// Devices only act for their user. A node would run the VMs of everybody.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_only_manages_keys_invites_no_node() {
+    let world = World::new().await;
+    let keys = RoleSpec {
+        privileges: [Privilege::KeyManage].into(),
+        ..RoleSpec::default()
+    };
+    world.fleet.put("keys", &PolicySpec::Role(keys));
+    world.fleet.put("oscar", &acl("/", user("oscar"), "keys"));
+    let op = ops::INVITE_CREATE.spec;
+    let invite = async |kind| {
+        let body = json!({ "invite": world.invite(kind) });
+        let asked = request("POST", op.path, &body);
+        world.ask(Caller::ForeignOperator, op, asked).await
+    };
+    let node = InviteKind::Node {
+        labels: Labels::default(),
+        pools: [].into(),
+        explicit_only: false,
+    };
+    let refused = invite(node).await;
+    is_refused(&world, op, &refused, DenyCode::NoRole, "fleet.modify").await;
+    let device = InviteKind::Device {
+        user: world.fleet.unique(PolicyKind::User, "oscar"),
+        roles_ceiling: None,
+    };
+    let invited = invite(device).await;
+    assert!(is_unwritten(&invited), "{}", invited.body);
 }
 
 /// Whoever creates a VM for a manager gets the one that the manager has by this name.

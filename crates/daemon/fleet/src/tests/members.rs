@@ -3,9 +3,9 @@
 use std::sync::atomic::Ordering;
 
 use proptest::prelude::*;
-use roost_api::{InviteState, Method, Problem, ProblemCode, RosterPage};
-use roost_auth::{PolicyKind, RequestTarget, Signed, SignerId, Target};
-use roost_fleet_core::{InviteAccept, InviteToken, Origin, RosterOp};
+use roost_api::{CreateInvite, InviteState, Method, Problem, ProblemCode, RosterPage};
+use roost_auth::{ObjectRef, PolicyKind, RequestTarget, Signed, SignerId, Target};
+use roost_fleet_core::{InviteAccept, InviteGrant, InviteToken, Origin, RosterOp};
 use roost_service::{NodeConfig, WriteOptions};
 use roost_types::{DeviceId, InviteId, Millis};
 
@@ -181,6 +181,27 @@ async fn an_invite_needs_an_authority() {
     };
     let refused = world.nodes[0].fleet.fleet.accept(accept).await;
     assert_eq!(refused.unwrap_err().status, 403);
+}
+
+/// Whoever manages keys gets such a permit. A node would run the VMs of everybody.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_permit_for_a_key_invites_no_node() {
+    let world = World::new(&["roost-1"]).await;
+    world.claim(0).await.unwrap();
+    let home = &world.nodes[0];
+    let announce = async |invite: Signed<InviteGrant>| {
+        let key = ObjectRef::Invite(invite.peek_unverified().unwrap().id);
+        let permit = home.as_root("invite.create", &Target::key(key));
+        let invite = CreateInvite { invite };
+        home.fleet.fleet.create_invite(&permit, invite).await
+    };
+    let (node, _) = world.node_invite();
+    let refused = announce(node).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::Forbidden, "{refused:?}");
+    let (phone, _) = world.invite(world.a_device_of("alice"), HOUR);
+    let invited = announce(phone).await.unwrap();
+    let invites = home.fleet.fleet.invites(&World::alice()).await.unwrap();
+    assert_eq!(invites, [invited]);
 }
 
 const PHONE: u8 = 150;

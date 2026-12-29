@@ -3921,6 +3921,12 @@ access.effective Permit alice with alice-laptop: nothing on access /access [] ->
 access.effective Permit oscar with oscar-laptop: nothing on access /access [] -> allow by AnyPrincipal
 audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
 
+# refusals::whoever_only_manages_keys_invites_no_node
+audit.list Permit root: audit.read on audit / [] -> allow by LocalAdmin
+invite.create May oscar with oscar-laptop: key.manage on key /access <1> [] -> allow
+invite.create Permit oscar with oscar-laptop: fleet.modify on fleet /fleet <1> [] -> NoRole
+invite.create Permit oscar with oscar-laptop: key.manage on key /access <1> [] -> allow by acl oscar
+
 # route_walk::manifest::a_manifest_that_others_can_change_gives_nothing
 project.put Permit root for nix: project.modify on project /projects/shop project shop in shop [project.read] as nix -> allow by LocalAdmin
 project.put Permit service nix: project.modify on project /projects/shop project shop in shop [project.read] as nix -> NoRole
