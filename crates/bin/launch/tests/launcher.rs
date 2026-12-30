@@ -550,6 +550,9 @@ fn the_network_serves_the_forwards_of_the_launch_file() {
     let errors = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), FAILED, "{errors}");
     assert!(errors.contains("passt ended"), "{errors}");
+    // The proxy of the VM reads from it that somebody watches the ports.
+    let port_use = fs::metadata(host.paths().vm_port_use(&VM)).unwrap();
+    assert_eq!(port_use.mode() & 0o777, 0o600);
     let seen = host.seen("passt");
     let args = seen.all("arg ");
     // The guest cannot go past the launcher, which has the socket that the VMM knows.

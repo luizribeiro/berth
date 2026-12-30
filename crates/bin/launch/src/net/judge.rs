@@ -130,20 +130,28 @@ impl Rules {
         places.place(to).is_within(self.reach)
     }
 
-    /// Sees every frame for the guest, which come from passt.
-    pub fn listen(&self, frame: &[u8], callers: &Callers, now: Instant) {
-        if self.udp.is_empty() {
-            return;
+    /// Sees every frame for the guest, which come from passt. Whether somebody uses a forwarded port
+    /// with it.
+    pub fn listen(&self, frame: &[u8], callers: &Callers, now: Instant) -> bool {
+        if self.tcp.is_empty() && self.udp.is_empty() {
+            return false;
         }
-        if let Some(Frame::Packet(packet)) = Frame::read(frame)
-            && let Content::Datagram { from, to } = packet.content
-            && self.udp.contains(&to)
-        {
-            let ends = Ends {
-                caller: SocketAddr::new(packet.from, from),
-                guest: SocketAddr::new(packet.to, to),
-            };
-            callers.call(ends, now);
+        let Some(Frame::Packet(packet)) = Frame::read(frame) else {
+            return false;
+        };
+        match packet.content {
+            // passt keeps asking an open connection in which nothing happens whether it is still there,
+            // so this also is somebody who only waits. A mere call is not, for nobody may answer it.
+            Content::Connected { to, .. } => self.tcp.contains(&to),
+            Content::Datagram { from, to } if self.udp.contains(&to) => {
+                let ends = Ends {
+                    caller: SocketAddr::new(packet.from, from),
+                    guest: SocketAddr::new(packet.to, to),
+                };
+                callers.call(ends, now);
+                !is_group(packet.to)
+            }
+            _ => false,
         }
     }
 }
@@ -491,6 +499,71 @@ mod tests {
             .listen(&call("192.168.7.9", 5353), &bench.callers, bench.now);
         bench.now += Duration::from_secs(30);
         assert_eq!(bench.send("192.168.7.9", UDP, &answer), "refuse");
+    }
+
+    /// shows net.forward-use on any
+    #[test]
+    fn only_what_goes_to_a_forwarded_port_is_use_of_it() {
+        const GUEST: &str = "10.0.2.15";
+        const PSH: u8 = 0x08;
+        const FIN: u8 = 0x01;
+        let bench = Bench::new(Reach::Internet);
+        let tcp = |from, to, flags| (TCP, segment(from, to, flags));
+        let udp = |from, to| (UDP, datagram(from, to));
+        for (to, (number, body), expected) in [
+            // A request on the web or in a web socket, and what else belongs to a connection.
+            (GUEST, tcp(5000, 22, ACK_ONLY), true),
+            (GUEST, tcp(5000, 22, ACK_ONLY | PSH), true),
+            (GUEST, tcp(5000, 22, ACK_ONLY | FIN), true),
+            ("2001:db8:7::77", tcp(5000, 22, ACK_ONLY), true),
+            (GUEST, udp(5000, 5353), true),
+            (GUEST, tcp(5000, 22, SYN_ONLY), false),
+            // What the guest gets where it has called itself.
+            (GUEST, tcp(443, 40_000, ACK_ONLY), false),
+            (GUEST, tcp(22, 40_000, ACK_ONLY), false),
+            (GUEST, udp(53, 40_000), false),
+            // The ports of one protocol are not those of the other.
+            (GUEST, tcp(5000, 5353, ACK_ONLY), false),
+            (GUEST, udp(5000, 22), false),
+            ("255.255.255.255", udp(5000, 5353), false),
+            ("224.0.0.251", udp(5353, 5353), false),
+            ("ff02::fb", udp(5353, 5353), false),
+            (GUEST, ping(address(GUEST)), false),
+        ] {
+            let to = address(to);
+            let from = address(if to.is_ipv4() {
+                "192.168.7.9"
+            } else {
+                "2001:db8:7::9"
+            });
+            let frame = frame(from, to, number, &body);
+            let is_use = bench.rules.listen(&frame, &bench.callers, bench.now);
+            assert_eq!(is_use, expected, "to {to}: {number} {body:?}");
+        }
+        let question = [&[0xff; 12][..], &[8, 6, 0, 1, 8, 0, 6, 4, 0, 1], &[7; 20]].concat();
+        assert!(matches!(Frame::read(&question), Some(Frame::Arp)));
+        assert!(!bench.rules.listen(&question, &bench.callers, bench.now));
+    }
+
+    /// Someone waits for a message in a web socket, and neither end has anything to say.
+    #[test]
+    fn a_connection_in_which_nothing_happens_is_in_use() {
+        // As passt 2026_07_16 sends it once a minute, with an old number so that the guest answers.
+        const STILL_THERE: [u8; 60] = [
+            0x02, 0x00, 0x00, 0x00, 0x00, 0x01, 0x9a, 0x55, 0x9a, 0x55, 0x9a, 0x55, 0x08, 0x00,
+            0x45, 0x00, 0x00, 0x28, 0x00, 0x00, 0x40, 0x00, 0xff, 0x06, 0x63, 0xbf, 0x0a, 0x00,
+            0x02, 0x02, 0x0a, 0x00, 0x02, 0x0f, 0xce, 0x8e, 0x00, 0x16, 0x2a, 0x1a, 0x1d, 0xf0,
+            0x00, 0x00, 0x00, 0x01, 0x50, 0x10, 0x01, 0x00, 0x80, 0x14, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+        ];
+        let mut bench = Bench::new(Reach::Internet);
+        let is_use = |bench: &Bench| bench.rules.listen(&STILL_THERE, &bench.callers, bench.now);
+        assert!(is_use(&bench));
+        // Most VMs forward no UDP port.
+        bench.rules.udp.clear();
+        assert!(is_use(&bench));
+        bench.rules.tcp.clear();
+        assert!(!is_use(&bench));
     }
 
     /// Some hosts forget sooner than others who has talked to whom.

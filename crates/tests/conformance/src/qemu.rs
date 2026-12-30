@@ -158,6 +158,10 @@ impl QemuBench {
         self.host.paths().vm_socket(&self.vm, socket)
     }
 
+    pub fn port_use(&self) -> PathBuf {
+        self.host.paths().vm_port_use(&self.vm)
+    }
+
     pub fn launcher(&self, role: &str) -> anyhow::Result<Command> {
         self.host.launcher(role, &self.vm)
     }

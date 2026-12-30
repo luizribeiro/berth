@@ -19,6 +19,7 @@ use super::{
     RESOLVERS, ROUTERS,
     frames::{Target, pong, refuse},
     judge::{Callers, Limits, Places, Rules, Verdict},
+    mark::Mark,
     names::{Names, Question},
     place::Place,
 };
@@ -116,10 +117,13 @@ impl Shared {
         }
     }
 
-    fn to_guest(&self, mut passt: UnixStream) -> io::Result<()> {
+    fn to_guest(&self, mut passt: UnixStream, mark: &mut Mark) -> io::Result<()> {
         let mut frames = Frames::new();
         while let Some(all) = frames.next(&mut passt, |frame| {
-            self.rules.listen(frame, &self.callers, Instant::now());
+            let now = Instant::now();
+            if self.rules.listen(frame, &self.callers, now) {
+                mark.renew(now);
+            }
             true
         })? {
             self.send(all);
@@ -227,26 +231,36 @@ impl Drop for EndsTogether {
     }
 }
 
+/// A passt that runs, and this program's end of its frames.
+pub struct Passt {
+    pub child: Child,
+    pub stream: UnixStream,
+}
+
 /// Serves one VMM after the other for as long as passt runs and asks the right resolvers.
 pub fn run(
     listener: &UnixListener,
-    mut child: Child,
-    passt: &UnixStream,
+    passt: Passt,
     rules: Rules,
     limits: Limits,
     mut names: Names,
     mut places: impl Places,
+    mut mark: Mark,
 ) -> anyhow::Result<()> {
     let shared = Arc::new(Shared {
         client: Mutex::new(None),
         callers: Callers::new(limits),
         rules,
     });
+    let Passt {
+        mut child,
+        stream: passt,
+    } = passt;
     let (other, from_passt) = (Arc::clone(&shared), passt.try_clone()?);
     let mut refusals = Refusals::default();
     let to_guest = move || {
         let _ends = EndsTogether;
-        let result = other.to_guest(from_passt);
+        let result = other.to_guest(from_passt, &mut mark);
         // It closes its side when it ends.
         eprintln!("roost-launch: passt ended: {result:?}, {:?}", child.wait());
     };
@@ -254,7 +268,7 @@ pub fn run(
     loop {
         let (client, _) = listener.accept().context("waiting for the VMM")?;
         *shared.client() = Some(client.try_clone()?);
-        match shared.to_passt(&client, passt, &mut places, &mut names, &mut refusals) {
+        match shared.to_passt(&client, &passt, &mut places, &mut names, &mut refusals) {
             Ok(End::HungUp) => {}
             // The VMM connects again, and the guest asks again.
             Ok(End::NewResolvers) => {
@@ -268,9 +282,11 @@ pub fn run(
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use proptest::{collection::vec, prelude::*};
 
-    use super::*;
+    use super::{super::frames::testing::*, *};
 
     /// Gives as much at a time as it is told to.
     struct Pieces<'a>(&'a [u8], std::vec::IntoIter<usize>);
@@ -324,6 +340,42 @@ mod tests {
                 .unwrap()
                 .ends_with("More refusals are not in this log")
         );
+    }
+
+    /// shows net.forward-use on any
+    #[test]
+    fn what_somebody_sends_to_a_port_arrives_whether_or_not_it_can_be_noted() {
+        let address = |last| IpAddr::from([10, 0, 2, last]);
+        let segment = segment(5000, 22, ACK_ONLY);
+        let sent = with_length(&frame(address(2), address(15), 6, &segment)).repeat(3);
+        let directory = tempfile::tempdir().unwrap();
+        for parent in [directory.path().to_owned(), directory.path().join("none")] {
+            let (vmm, client) = UnixStream::pair().unwrap();
+            let shared = Shared {
+                client: Mutex::new(Some(client)),
+                callers: Callers::default(),
+                rules: Rules {
+                    reach: Reach::Internet,
+                    tcp: vec![22],
+                    udp: Vec::new(),
+                },
+            };
+            let file = parent.join("mark");
+            let mut mark = Mark::new(file.clone());
+            let made = fs::metadata(&file).and_then(|made| made.modified()).ok();
+            assert_eq!(made.is_some(), parent == directory.path());
+
+            let (passt, mut other) = UnixStream::pair().unwrap();
+            other.write_all(&sent).unwrap();
+            drop(other);
+            shared.to_guest(passt, &mut mark).unwrap();
+            drop(shared);
+            let mut arrived = Vec::new();
+            (&vmm).read_to_end(&mut arrived).unwrap();
+            assert!(arrived == sent);
+            let marked = fs::metadata(&file).and_then(|marked| marked.modified());
+            assert!(made.is_none_or(|made| marked.unwrap() != made));
+        }
     }
 
     proptest! {

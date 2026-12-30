@@ -3,6 +3,7 @@
 
 mod frames;
 mod judge;
+mod mark;
 mod names;
 mod place;
 mod relay;
@@ -24,7 +25,9 @@ use rustix::io::{FdFlags, fcntl_setfd};
 
 use self::{
     judge::{Limits, Rules},
+    mark::Mark,
     names::{Names, Resolver},
+    relay::Passt,
     routes::Routes,
 };
 use crate::{
@@ -76,13 +79,17 @@ pub fn run(launcher: &Launcher) -> anyhow::Result<()> {
     command
         .args(["--fd", &passts.as_raw_fd().to_string()])
         .args(arguments(net, names.known()));
-    let passt = command.spawn().context("starting passt")?;
-    // Otherwise nobody would notice when passt closes it. passt also ends when `ours` is closed.
+    let passt = Passt {
+        child: command.spawn().context("starting passt")?,
+        stream: ours,
+    };
+    // Otherwise nobody would notice when passt closes it. passt also ends when `stream` is closed.
     drop(passts);
 
     let listener =
         UnixListener::bind(&socket).with_context(|| format!("binding {}", socket.display()))?;
-    relay::run(&listener, passt, &ours, rules(net), limits, names, routes)
+    let mark = Mark::new(launcher.paths.vm_port_use(&launcher.vm));
+    relay::run(&listener, passt, rules(net), limits, names, routes, mark)
 }
 
 fn rules(net: &NetProcess) -> Rules {

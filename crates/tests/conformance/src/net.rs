@@ -4,10 +4,11 @@ mod guest;
 mod host;
 
 use std::{
+    fs,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4},
     process::Command,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, ensure};
@@ -495,6 +496,44 @@ pub fn guest_answers_whoever_calls_it() -> anyhow::Result<()> {
     for protocol in [Protocol::Tcp, Protocol::Udp] {
         let open = guest.reaches(protocol, &others)?;
         ensure!(open.is_empty(), "{protocol:?} reaches {open:?}");
+    }
+    Ok(())
+}
+
+/// Also where somebody only waits, which passt has to show about once a minute. What the guest does by
+/// itself is no use of its ports.
+pub fn use_of_a_forwarded_port_is_noted() -> anyhow::Result<()> {
+    const QUIET: Duration = Duration::from_secs(100);
+    let port = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 2222);
+    let forward = ResolvedForward {
+        protocol: roost_types::Protocol::Tcp,
+        host: port,
+        guest_port: 22,
+    };
+    let shape = Shape {
+        forwards: vec![forward],
+        ..Shape::small().reaching(Reach::Internet)
+    };
+    let (bench, mut host, mut guest) = network_of(shape, &Setup::default())?;
+    let file = bench.port_use();
+    let noted = || anyhow::Ok(fs::metadata(&file)?.modified()?);
+    let start = noted()?;
+    guest.lease()?.context("no address")?;
+    guest.router()?.context("no router")?;
+    resolver_answers(&mut guest, RESOLVER.0)?;
+    let mut own = guest.open(SocketAddr::new(host::INTERNET.0.into(), OUTSIDE_SERVICE))?;
+    ensure!(guest.is_heard(&mut own)?, "the internet does not answer");
+    ensure!(noted()? == start, "nobody has called the port");
+
+    host.hold(port.into())?;
+    let caller = guest.answer(Protocol::Tcp, forward.guest_port)?;
+    caller.context("nobody calls")?;
+    let called = noted()?;
+    ensure!(called != start, "a connection to the port is not noted");
+    let since = Instant::now();
+    while noted()? == called {
+        ensure!(since.elapsed() < QUIET, "a quiet connection is not noted");
+        thread::sleep(Duration::from_secs(1));
     }
     Ok(())
 }

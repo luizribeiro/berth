@@ -36,6 +36,7 @@ use crate::{
         guest_keeps_its_connections_when_the_way_is_back, guest_learns_nothing_about_its_host,
         guest_reaches_no_more_when_its_host_changes, guest_reaches_only_what_its_vm_may,
         guest_reaches_the_hosts_resolver, guest_reaches_the_internet_through_a_vpn_of_its_host,
+        use_of_a_forwarded_port_is_noted,
     },
 };
 
@@ -82,6 +83,7 @@ pub fn catalogue() -> Vec<Case> {
         guest_reaches_the_internet_through_a_vpn_of_its_host [] checks ["net.reach-internet"],
         guest_does_not_reach_what_is_behind_a_vpn_of_its_host [] checks ["net.isolation"],
         guest_answers_whoever_calls_it [] checks ["net.forward"],
+        use_of_a_forwarded_port_is_noted [] checks ["net.forward-use"],
         guest_cannot_end_its_network [] checks ["net.isolation"],
     ];
     cases

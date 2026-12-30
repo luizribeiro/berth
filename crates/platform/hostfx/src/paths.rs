@@ -468,6 +468,12 @@ impl Paths {
         self.vm_private(vm).join(socket.file_name())
     }
 
+    /// Changes its time when somebody uses a forwarded port of the VM. It is there if a program sees
+    /// that, and where none does, nobody can tell that the ports are idle.
+    pub fn vm_port_use(&self, vm: &VmId) -> PathBuf {
+        self.vm_private(vm).join("port-use")
+    }
+
     /// roostd may enter this one.
     pub fn vm_shared(&self, vm: &VmId) -> PathBuf {
         self.vm_runtime(vm).join("io")

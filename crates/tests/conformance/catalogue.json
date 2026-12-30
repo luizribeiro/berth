@@ -466,6 +466,14 @@
         },
         {
           "kind": "scenario",
+          "name": "use_of_a_forwarded_port_is_noted",
+          "refuses": [],
+          "shows": [
+            "net.forward-use"
+          ]
+        },
+        {
+          "kind": "scenario",
           "name": "guest_cannot_end_its_network",
           "refuses": [],
           "shows": [

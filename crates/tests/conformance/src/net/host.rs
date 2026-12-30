@@ -103,7 +103,8 @@ done
 "#;
 
 /// Set for a process that is the services of the host, or of everybody outside of it. Its argument is
-/// the file that says that they are there. Or it calls a service itself, once.
+/// the file that says that they are there. Or it calls a service itself, once, or holds a connection
+/// to one.
 const SERVE: &str = "ROOST_CONFORMANCE_SERVE";
 
 /// The addresses outside, with the length of the network's part.
@@ -133,6 +134,17 @@ pub fn serve() -> Option<ExitCode> {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("no answer: {error}");
+                ExitCode::FAILURE
+            }
+        });
+    }
+    if role == "hold" {
+        return Some(match TcpStream::connect(env::args().nth(1)?) {
+            Ok(_connection) => loop {
+                thread::park();
+            },
+            Err(error) => {
+                eprintln!("no connection: {error}");
                 ExitCode::FAILURE
             }
         });
@@ -266,6 +278,11 @@ impl Host {
         let place = if from_outside { "outside" } else { "" };
         let call = format!("{place} env {SERVE}=call \"$self\" {protocol:?} {service}");
         self.change(&call).is_ok()
+    }
+
+    /// Somebody on the host connects to this service, and then only waits.
+    pub fn hold(&mut self, service: SocketAddr) -> anyhow::Result<()> {
+        self.change(&format!("env {SERVE}=hold \"$self\" {service} >&2 &"))
     }
 
     /// Starts the program again, as systemd does when it has failed.
