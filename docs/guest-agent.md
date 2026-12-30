@@ -129,6 +129,12 @@ Guests with an older agent may lack this feature.
 To turn off these requests, set `enable = false` under `[processes]` in
 `/etc/roost/agent.toml`. Disabling `[report]` also prevents these requests.
 
+The host asks every 30 seconds for a report: addresses, host name, kernel, disks and memory. Where
+the guest has systemd-logind, the report also says whether somebody is logged in, other than on the serial
+console, and whether something holds a block inhibitor for `idle` or `shutdown`, as `systemd-inhibit`
+does. It names neither the person nor the program. The host cannot tell either way if the guest has no
+logind, if its agent is older, or if `enable = false` under `[report]` turns off the whole report.
+
 Inside the guest nobody gains anything: the agent answers to nobody but the
 host. The socket in `/run/roost-guest` is for members of the group `roost-guest`,
 which has none at first.

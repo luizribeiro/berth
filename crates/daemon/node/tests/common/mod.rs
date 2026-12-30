@@ -432,6 +432,7 @@ pub fn report(login: &str) -> GuestReport {
         disk_serials: Vec::new(),
         smbios_uuid: None,
         login: Some(login.parse().unwrap()),
+        activity: None,
     }
 }
 

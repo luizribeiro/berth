@@ -68,6 +68,7 @@ Each row counts test cases by target. **Success tests** exclude contract checks 
 
 | Feature | Source | Success tests | Refusal tests | Test files |
 | --- | --- | ---: | ---: | --- |
+| <a name="feature-agent.activity"></a>`agent.activity`<br>Whether somebody needs the guest, as far as its logind knows. | [`GuestActivity`](../crates/portable/types/src/guest.rs) | 3 | 0 | [src/activity.rs](../crates/bin/agent/src/activity.rs), [tests/agent.rs](../crates/tests/e2e/tests/agent.rs) |
 | <a name="feature-agent.connect"></a>`agent.connect`<br>Connects to a port of 127.0.0.1 inside the guest. | [`StreamOpen::Connect`](../crates/portable/agent-proto/src/message.rs) | 1 | 1 | [tests/agent.rs](../crates/tests/e2e/tests/agent.rs) |
 | <a name="feature-agent.exec"></a>`agent.exec` | [`StreamOpen::Exec`](../crates/portable/agent-proto/src/message.rs) | 4 | 0 | [tests/agent.rs](../crates/tests/e2e/tests/agent.rs), [tests/single_node.rs](../crates/tests/e2e/tests/single_node.rs) |
 | <a name="feature-agent.install"></a>`agent.install`<br>Installing the package starts the agent. | [`nix/guest/package/default.nix`](../nix/guest/package/default.nix) | 8 | 0 | [tests/first_boot.rs](../crates/tests/e2e/tests/first_boot.rs), [macos/image_worker.rs](../crates/tests/e2e/tests/macos/image_worker.rs), [tests/guest-package-alpine.nix](../nix/tests/guest-package-alpine.nix), [tests/guest-package-arch.nix](../nix/tests/guest-package-arch.nix), [tests/guest-package-deb.nix](../nix/tests/guest-package-deb.nix), [tests/guest-package-rpm.nix](../nix/tests/guest-package-rpm.nix) |

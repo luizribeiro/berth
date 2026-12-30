@@ -76,8 +76,8 @@ asks how long a VM lives asks that, and it replaces `deleted_after()` and `on_ex
 | An `exec`, `ssh`, `connect` or `cp` is open | `Node::open` in roostd, which all of them go through |
 | Somebody typed on the serial console. An open console alone does not count. | The same |
 | A TCP segment other than a SYN, or a datagram, went to a forwarded port (Linux) | The relay in `roost-launch` |
-| Somebody is logged in: a logind session of class `user` that is `online` or `active`, and not on the serial console | The guest agent |
-| Something in the guest holds a block inhibitor for `idle` or `shutdown` | The guest agent, from logind |
+| Somebody is logged in: a logind session whose class is `user` or begins with `user-`, as that of root does since systemd 256, in any state but `closing`, and not on the serial console | The guest agent |
+| Something in the guest holds a block inhibitor for `idle` or `shutdown`, also a weak one | The guest agent, from logind |
 | The guest made a request under a grant or has a stream open under one, such as a runner that waits for a worker | The guest API in roostd |
 | Somebody changed the VM or its power | The operation |
 

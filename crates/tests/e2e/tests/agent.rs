@@ -14,8 +14,8 @@ use std::{
 use roost_api::{AgentState, StopReason, Vm};
 use roost_e2e::{Instance, InstanceOptions, bundle, fixture};
 use roost_types::{
-    ExecRequest, GuestMetadata, GuestReport, Incarnation, MiB, PtySize, StreamControl, UnixMillis,
-    VmId,
+    ExecRequest, GuestActivity, GuestMetadata, GuestReport, Incarnation, MiB, PtySize,
+    StreamControl, UnixMillis, VmId,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -44,6 +44,10 @@ const MEMORY: MiB = MiB(1024);
 const DISK_GIB: u64 = 6;
 const DISK_SERIAL: &str = "roost-root";
 const SMBIOS_UUID: &str = "0190f5fe-7c00-7a00-8000-0123456789ab";
+const NOBODY: GuestActivity = GuestActivity {
+    logged_in: false,
+    inhibited: false,
+};
 
 /// A VM without a network card. Dropping it kills its processes.
 struct Guest {
@@ -385,6 +389,19 @@ impl Control {
             }
         }
     }
+
+    async fn activity(&mut self) -> Option<GuestActivity> {
+        let answer = self.ask(json!({ "t": "report" })).await;
+        let report: GuestReport = serde_json::from_value(answer["c"].clone()).unwrap();
+        report.activity
+    }
+
+    async fn waits_for(&mut self, expected: GuestActivity) {
+        wait_for(&format!("{expected:?}"), async || {
+            (self.activity().await == Some(expected)).then_some(())
+        })
+        .await;
+    }
 }
 
 #[derive(Debug, Default)]
@@ -661,6 +678,78 @@ async fn the_guest_is_what_the_host_made_it() {
     assert_eq!(control.ask(set(&metadata)).await, done);
     assert_ne!(guest.sh(login).await.code, Some(0), "the key was withdrawn");
     assert_eq!(guest.ok("hostname").await, "web.example.org");
+}
+
+#[tokio::test]
+#[ignore = "e2e; shows agent.activity on kvm-x86_64 when direct-qemu"]
+async fn the_agent_tells_whether_somebody_needs_the_guest() {
+    let guest = Guest::boot().await;
+    let mut control = guest.control().await;
+    control.waits_for(NOBODY).await;
+
+    let inhibit = "systemd-inhibit --what=idle sh -c 'echo holds; sleep 600'";
+    let mut inhibits = guest.exec(&command(inhibit)).await;
+    inhibits.read_until("holds").await;
+    let inhibited = GuestActivity {
+        inhibited: true,
+        ..NOBODY
+    };
+    control.waits_for(inhibited).await;
+    drop(inhibits);
+    control.waits_for(NOBODY).await;
+
+    // A login on the console stays there after the person has gone.
+    guest.ok("systemctl stop serial-getty@ttyS0").await;
+    guest
+        .ok(
+            "systemd-run --unit on-console --property User=root --property PAMName=login \
+             --property StandardInput=tty --property TTYPath=/dev/ttyS0 sleep 600",
+        )
+        .await;
+    let sessions = "loginctl list-sessions --no-legend | while read id rest; do \
+                    loginctl show-session --property TTY --property Class $id; done";
+    let sessions = wait_for("a session on the console", async || {
+        let sessions = guest.ok(sessions).await;
+        sessions.contains("TTY=ttyS0").then_some(sessions)
+    })
+    .await;
+    assert!(sessions.contains("Class=user"), "{sessions}");
+    assert_eq!(control.activity().await, Some(NOBODY));
+    guest.ok("systemctl stop on-console").await;
+
+    // Root, whose sessions are in a class of their own.
+    guest
+        .ok("ssh-keygen -q -t ed25519 -N '' -f /root/key")
+        .await;
+    let metadata = GuestMetadata {
+        vm: VmId::new(UnixMillis(1), [7; 10]),
+        name: "web-1".parse().unwrap(),
+        hostname: None,
+        ssh_authorized_keys: vec![guest.ok("cat /root/key.pub").await],
+        user: None,
+    };
+    let done = control.ask(json!({ "t": "metadata", "c": metadata })).await;
+    assert_eq!(done, json!({ "t": "done" }));
+    let login = "ssh -o StrictHostKeyChecking=no -o LogLevel=ERROR -o BatchMode=yes -i /root/key \
+                 root@127.0.0.1 'echo inside; sleep 600'";
+    let mut person = guest.exec(&command(login)).await;
+    person.read_until("inside").await;
+    let logged_in = GuestActivity {
+        logged_in: true,
+        ..NOBODY
+    };
+    control.waits_for(logged_in).await;
+    drop(person);
+    control.waits_for(NOBODY).await;
+
+    let signal = |signal| format!("systemctl kill --signal {signal} systemd-logind");
+    guest.ok(&signal("STOP")).await;
+    let asked = Instant::now();
+    assert_eq!(control.activity().await, None);
+    // The proxy takes an agent for dead after ten.
+    assert!(asked.elapsed() < Duration::from_secs(8));
+    guest.ok(&signal("CONT")).await;
+    control.waits_for(NOBODY).await;
 }
 
 #[tokio::test]

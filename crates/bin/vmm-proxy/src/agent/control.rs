@@ -553,6 +553,7 @@ mod tests {
             disk_serials: vec!["\0".into(); 100],
             smbios_uuid: Some("u".into()),
             login: None,
+            activity: None,
         }
     }
 

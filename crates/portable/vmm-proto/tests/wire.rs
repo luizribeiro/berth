@@ -4,8 +4,8 @@ use proptest::{collection::vec, prelude::*};
 use roost_caps::Cap;
 use roost_forms::{Sample, again, forms};
 use roost_types::{
-    AgentHello, Arch, Epoch, ExecRequest, Generation, GiB, GuestReport, Incarnation, Mac, MiB,
-    Millis, NicReport, PtySize, SemVer, UnixMillis, VmId,
+    AgentHello, Arch, Epoch, ExecRequest, Generation, GiB, GuestActivity, GuestReport, Incarnation,
+    Mac, MiB, Millis, NicReport, PtySize, SemVer, UnixMillis, VmId,
 };
 use roost_vmm_proto::{
     Ack, AgentCommand, AgentEvent, AgentRefusal, BackendError, ClientRole, CloseReason, CmdId,
@@ -80,6 +80,10 @@ fn report() -> GuestReport {
         disk_serials: vec!["root".into()],
         smbios_uuid: None,
         login: Some("debian".parse().unwrap()),
+        activity: Some(GuestActivity {
+            logged_in: true,
+            inhibited: false,
+        }),
     }
 }
 

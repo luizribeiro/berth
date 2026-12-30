@@ -27,7 +27,9 @@
 #[shutdown]
 #enable = false
 
-# Addresses, host name, kernel, disks and memory.
+# Addresses, host name, kernel, disks and memory, and whether somebody is logged
+# in or something holds an inhibitor of systemd. Without it the host cannot tell
+# whether anybody uses the machine.
 #[report]
 #enable = false
 

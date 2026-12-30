@@ -26,6 +26,10 @@
     "title": "report",
     "value": {
       "c": {
+        "activity": {
+          "inhibited": false,
+          "logged_in": true
+        },
         "agent": {
           "boot_id": "b",
           "proto": 1,

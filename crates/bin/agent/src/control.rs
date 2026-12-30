@@ -60,7 +60,7 @@ async fn answer<E: std::fmt::Display>(
     let done = match request {
         Ok(ToAgent::Hello { .. }) => Ok(()),
         Ok(ToAgent::Report) => match rules.report() {
-            Ok(()) => return FromAgent::Report(Box::new(report::gather())),
+            Ok(()) => return FromAgent::Report(Box::new(report::gather().await)),
             Err(refused) => Err(refused),
         },
         Ok(ToAgent::Processes) => match rules.processes() {

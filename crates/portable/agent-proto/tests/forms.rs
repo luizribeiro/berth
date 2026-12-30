@@ -7,10 +7,11 @@ use roost_agent_proto::{
 };
 use roost_forms::{Sample, again, forms};
 use roost_types::{
-    AgentHello, Arch, ExecRequest, GuestMetadata, GuestReport, Incarnation, Mac, MiB, NicReport,
-    PtySize, StreamControl, UnixMillis, VmId,
+    AgentHello, Arch, ExecRequest, GuestActivity, GuestMetadata, GuestReport, Incarnation, Mac,
+    MiB, NicReport, PtySize, StreamControl, UnixMillis, VmId,
 };
 use serde::{Serialize, de::DeserializeOwned};
+use serde_json::json;
 
 const NOW: UnixMillis = UnixMillis(1_798_160_400_000);
 
@@ -71,6 +72,10 @@ fn what_the_agent_answers() {
         disk_serials: vec!["root".into()],
         smbios_uuid: Some("0190f5fe-7c00-7a00-8000-0123456789ab".into()),
         login: Some("debian".parse().unwrap()),
+        activity: Some(GuestActivity {
+            logged_in: true,
+            inhibited: false,
+        }),
     };
     let codes = [
         AgentErrorCode::Unsupported,
@@ -112,6 +117,22 @@ fn what_the_agent_answers() {
         StreamAnswer::Error(error(AgentErrorCode::NotFound)),
     ];
     check("stream-answer", &answers);
+}
+
+/// A VM is stopped if nobody uses it, so an agent that knows nothing about that must not look like one
+/// that has seen nobody.
+#[test]
+fn an_older_agent_cannot_tell_whether_somebody_uses_the_guest() {
+    let report = json!({
+        "agent": { "proto": PROTO, "version": "0.1.0", "boot_id": "b" }, "arch": "x86_64",
+        "kernel": "6.18", "hostname": "web", "machine_id": "m", "uptime_ms": 12, "cpus": 2,
+        "memory": 2048, "nics": [], "disk_serials": [], "smbios_uuid": null,
+    });
+    let answer = json!({ "t": "report", "c": report });
+    let FromAgent::Report(report) = serde_json::from_value(answer).unwrap() else {
+        panic!("not a report");
+    };
+    assert_eq!(report.activity, None);
 }
 
 #[test]

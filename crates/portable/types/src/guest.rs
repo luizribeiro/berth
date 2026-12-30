@@ -39,6 +39,21 @@ pub struct GuestReport {
     /// Who logs in if the host names nobody. The host's SSH keys are for that user then.
     #[serde(default)]
     pub login: Option<LoginName>,
+    /// `None` if the agent cannot tell, which is not the same as nobody. Older agents never can.
+    #[serde(default)]
+    pub activity: Option<GuestActivity>,
+}
+
+/// Whether somebody needs the guest, as far as its logind knows. The host stops a VM that nobody uses,
+/// and learns no more about people than it takes to decide that.
+#[doc(alias = "agent.activity")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuestActivity {
+    /// The serial console does not count. It may log somebody in by itself, and the host sees whether
+    /// anybody types there.
+    pub logged_in: bool,
+    /// Something asks to put off an idle stop or a shutdown, as `systemd-inhibit` does.
+    pub inhibited: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

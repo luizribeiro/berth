@@ -80,6 +80,7 @@ fn report() -> GuestReport {
         disk_serials: Vec::new(),
         smbios_uuid: None,
         login: None,
+        activity: None,
     }
 }
 

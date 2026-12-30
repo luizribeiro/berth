@@ -6,7 +6,8 @@ mod key;
 mod message;
 
 pub use roost_types::{
-    AgentHello, ExecRequest, GuestMetadata, GuestReport, NicReport, PtySize, StreamControl,
+    AgentHello, ExecRequest, GuestActivity, GuestMetadata, GuestReport, NicReport, PtySize,
+    StreamControl,
 };
 
 pub use filter::{

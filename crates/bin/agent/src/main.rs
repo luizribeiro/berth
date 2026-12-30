@@ -1,6 +1,7 @@
 //! Runs as root in a guest and does what the host asks of it over vsock.
 
 mod accounts;
+mod activity;
 mod connect;
 mod control;
 mod exec;

@@ -4,7 +4,7 @@ use nix::ifaddrs::getifaddrs;
 use roost_agent_proto::{AgentHello, GuestReport, NicReport, PROTO};
 use roost_types::{Arch, MiB};
 
-use crate::login::default_user;
+use crate::{activity, login::default_user};
 
 const ARCH: Arch = if cfg!(target_arch = "aarch64") {
     Arch::Aarch64
@@ -32,7 +32,7 @@ pub fn hello() -> AgentHello {
 }
 
 /// What cannot be read is left empty.
-pub fn gather() -> GuestReport {
+pub async fn gather() -> GuestReport {
     GuestReport {
         agent: hello(),
         arch: ARCH,
@@ -46,6 +46,7 @@ pub fn gather() -> GuestReport {
         disk_serials: disk_serials(Path::new("/sys/block")),
         smbios_uuid: text("/sys/class/dmi/id/product_uuid").map(|uuid| uuid.to_lowercase()),
         login: default_user().and_then(|user| user.parse().ok()),
+        activity: activity::gather().await,
     }
 }
 
