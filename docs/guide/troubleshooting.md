@@ -16,7 +16,7 @@ systemctl --user show-environment > /dev/null
 
 Look for `x86_64`, a readable and writable `/dev/kvm` and a working systemd session. If `/dev/kvm` is missing, check whether virtualization is enabled on the host. Inside another VM, the outer host must expose [nested virtualization](/docs/grants/) so a guest can run VMs of its own.
 
-Once these checks pass, [open a shell with the node tools](/docs/start/#open-a-shell). Check the default instance, try starting it and read the service log.
+Once these checks pass, check the default instance, try starting it and read the service log.
 
 ```sh
 roost local status --instance default
@@ -39,24 +39,24 @@ If the right fleet still looks empty, check `roost whoami` and your [permissions
 
 ## A VM runs but SSH doesn't work
 
-Use the name of your running VM in place of `web`.
+Use the name of your running VM in place of `my-first-vm`.
 
 ```sh
-roost vm show web
-roost vm console web
+roost vm show my-first-vm
+roost vm console my-first-vm
 ```
 
 Look for a line starting with `roost:` during boot. Leave the console with **Ctrl+]** followed by **.**. Check the [agent status](/docs/guest-agent/#check-whether-its-ready). A working agent can reach the guest's SSH server, but you still need a public key authorized for the user you're logging in as.
 
 ## Another version of Roost started my VM
 
-The daemon talks only to a proxy of its own protocol version, and a running VM keeps the proxy it started with. If the `control` condition in `roost vm show web` says that another version of Roost started the VM, the guest may still run well, but console, exec, pause and graceful stop don't work. Shut the guest down from inside, for example over SSH on a forwarded port, then start it again.
+The daemon talks only to a proxy of its own protocol version, and a running VM keeps the proxy it started with. If the `control` condition in `roost vm show my-first-vm` says that another version of Roost started the VM, the guest may still run well, but console, exec, pause and graceful stop don't work. Shut the guest down from inside, for example over SSH on a forwarded port, then start it again.
 
 ```sh
-roost vm start web
+roost vm start my-first-vm
 ```
 
-If you can't reach the guest, `roost vm stop web --force` cuts its power. Unsaved work is lost.
+If you can't reach the guest, `roost vm stop my-first-vm --force` cuts its power. Unsaved work is lost.
 
 ## A guest cannot reach a service
 
@@ -68,7 +68,7 @@ For the default user instance, run this on the host.
 journalctl --user -u 'roost-default-net@*' -b
 ```
 
-For a NixOS system service, run `journalctl -u 'roost-net@*' -b`. If you only need to connect **to** the guest, try `roost vm connect web 8080` before changing what it can reach.
+For a NixOS system service, run `journalctl -u 'roost-net@*' -b`. If you only need to connect **to** the guest, try `roost vm connect my-first-vm 8080` before changing what it can reach.
 
 ## A node won't accept or expand an image
 

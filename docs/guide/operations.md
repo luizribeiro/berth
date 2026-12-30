@@ -9,7 +9,7 @@ For a live view of recent operations, press **6** in [Roostop](/docs/roostop/).
 
 ## See what the node is doing
 
-On the [local instance](/docs/start/#start-a-node), run `roost vm show web`. Match its ID to the `VM` column in `roost op list`. Each start gets a new operation `ID`.
+On the [local instance](/docs/installation/#run-as-your-own-user), run `roost vm show my-first-vm`. Match its ID to the `VM` column in `roost op list`. Each start gets a new operation `ID`.
 
 Replace `OPERATION_ID` with the value from **ID**. The first command shows the individual steps. The second waits for a result and exits with an error if the operation failed.
 
@@ -20,7 +20,7 @@ roost op wait OPERATION_ID
 
 In a [fleet](/docs/fleets/), add `--node` to target a specific host. With `-o json`, you can also see byte counts for steps that report progress and the deadline for a guest to shut down.
 
-When you're ready to stop `web`, `roost vm stop web --no-wait` prints the operation right away. You can follow it with `op wait`. On guest commands such as `vm exec`, `--no-wait` skips waiting for the guest to become ready.
+When you're ready to stop `my-first-vm`, `roost vm stop my-first-vm --no-wait` prints the operation right away. You can follow it with `op wait`. On guest commands such as `vm exec`, `--no-wait` skips waiting for the guest to become ready.
 
 ## Recover from a timeout
 

@@ -17,29 +17,11 @@ hosts. See [current limitations](#what-does-not-work-yet) and the
 
 ## Quick start
 
-[Boot your first Debian VM](docs/guide/start.md) under your own account.
-You'll need an SSH client. On x86_64 Linux you'll also need systemd and access to `/dev/kvm`.
-On an Apple silicon Mac you'll need Darwin 27 and Command Line Tools.
-
-With [Nix](https://nixos.org/download/) and [flakes](https://wiki.nixos.org/wiki/Flakes)
-enabled, open a shell from the repository root. The first build can take a while.
-
-```sh
-nix shell .
-```
-
-Your first command there offers to start Roost under your own account. Press
-Enter to accept.
-
-```sh
-roost vm list
-```
-
-[Download Debian and create `web`](docs/guide/start.md#get-a-debian-image).
-The guide gives the download and checksum for each CPU. Then use the same
-commands to log in over SSH and check a file after a restart on either host.
-On other macOS releases, you can [use an existing disk or
-kernel](docs/guide/macos.md).
+[Install Roost](docs/guide/installation.md) on Linux or macOS to run VMs under
+your own account. Then [create your first VM](docs/guide/start.md). The example
+uses a Debian 13 cloud image. Run a command, log in over SSH and check that
+your files survive a restart. To use another distribution, see
+[Images](docs/guide/images.md).
 
 To explore without a VM, try `roostop --demo`. To browse the [guides and
 command reference](website/README.md) locally, run `just docs-serve` in the

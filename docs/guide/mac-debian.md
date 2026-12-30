@@ -3,7 +3,7 @@ title: Verify a Debian boot on Apple silicon
 description: Have Debian report its boot ID on the serial console, check disk persistence and optionally import a local image for QEMU.
 ---
 
-This optional exercise reuses the `debian-13` image from [your first VM](/docs/start/#apple-silicon). Leave `web` as it is. You'll create a separate VM, `proof`, and use its console to check that the disk survives a cold restart.
+This optional exercise reuses the `debian-13` image from [your first VM](/docs/start/#apple-silicon). Leave `my-first-vm` as it is. You'll create a separate VM, `proof`, and use its console to check that the disk survives a cold restart.
 
 If you already have the ARM64 image file and want to try QEMU/HVF, [import it on a separate node](#import-a-local-file-with-qemuhvf) first.
 
@@ -72,7 +72,7 @@ roost vm log proof --previous | grep 'Roost EFI'
 roost vm log proof | grep 'Roost EFI'
 ```
 
-The `first` ID should be unchanged and `now` should be different. These commands **delete the test VM and its disk** while keeping `web` and the image. Skip the stop command if it's already stopped.
+The `first` ID should be unchanged and `now` should be different. These commands **delete the test VM and its disk** while keeping `my-first-vm` and the image. Skip the stop command if it's already stopped.
 
 ```sh
 roost vm stop proof
@@ -82,13 +82,13 @@ roost vm delete proof
 
 ## Can I SSH in?
 
-For SSH on VZ, use [`web` from the first guide](/docs/start/#boot-and-log-in). The standard package installs the [guest agent](/docs/guest-agent/) on that VM at first boot. The `proof` example sets no SSH key. QEMU/HVF has no agent channel or port forwarding. A serial console still needs a guest configured for console login.
+For SSH on VZ, use [`my-first-vm` from the first guide](/docs/start/#create-the-vm). The standard package installs the [guest agent](/docs/guest-agent/) on that VM at first boot. The `proof` example sets no SSH key. QEMU/HVF has no agent channel or port forwarding. A serial console still needs a guest configured for console login.
 
 ## Import a local file with QEMU/HVF
 
 Image handling runs on the node. Both VZ and QEMU/HVF can use the expanded disk. This example pairs a local import with QEMU on a new instance. The [first VM guide](/docs/start/) uses an HTTPS download with VZ.
 
-[Open a fresh shell](/docs/start/#open-a-shell) and choose an unused instance so that your first VM can stay where it is.
+Open a fresh terminal and choose an unused instance so that your first VM can stay where it is.
 
 ```sh
 unset ROOST_CONTEXT ROOST_BUNDLE ROOST_NODE_CONFIG ROOST_RELAY_ONLY

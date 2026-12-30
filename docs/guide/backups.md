@@ -3,7 +3,7 @@ title: Encrypted backups
 description: Save an encrypted copy on a separate drive, test a restore in isolation and recover a disk offline.
 ---
 
-Back up [your Debian VM](/docs/start/#boot-and-log-in) to a separate drive, then restore a copy with networking disabled and check the `hello` file. These steps use `web` on Linux. On Apple silicon, see [the Mac steps](#back-up-a-linux-guest-on-macos).
+Back up [your first VM](/docs/start/#create-the-vm) to a separate drive, then restore a copy with networking disabled and check the `hello` file. These steps use `my-first-vm` on Linux. On Apple silicon, see [the Mac steps](#back-up-a-linux-guest-on-macos).
 
 Each backup encrypts the VM configuration and disks. Memory and running processes are left out. Run a backup whenever you need a fresh copy. For a local rollback point, see [Snapshots](/docs/snapshots/).
 
@@ -30,7 +30,7 @@ Restart the user service and check that you're looking at the right VM.
 ```sh
 roost local stop
 roost local start
-roost vm show web
+roost vm show my-first-vm
 ```
 
 If Roost reports that the VM and backups could share a disk, check the mount and storage pool. Reserve `--same-disk` for disposable tests. A single drive failure could take both copies.
@@ -54,13 +54,13 @@ sha256sum /trusted/restore.sh
 
 Compare all 64 digits with the SHA-256 on the independent copy of your sheet. Keep the matching pair.
 
-## Back up and inspect web
+## Create and inspect a backup
 
 Choose a time when you can interrupt the guest. On Linux, `--stop` shuts down a running VM, then restarts it once Roost has read the disks. Roost reads back the backup to verify it. Later backups of the same VM can reuse unchanged data.
 
 ```sh
-roost vm backup web --to usb --stop
-roost backup list web
+roost vm backup my-first-vm --to usb --stop
+roost backup list my-first-vm
 ```
 
 Check `TAKEN`, `PLACE` and `STATE`. If the guest failed to shut down in time, expect the same risks as after a power failure. Check the guest and take another backup after a clean shutdown.
@@ -78,8 +78,8 @@ Check the VM, date and disks. Compare `made by` and `its key` with the node ID a
 Choose an unused name. Leave the original running and give the copy no network access so it can't start sending mail or processing jobs from a queue.
 
 ```sh
-roost vm restore web --backup BACKUP_ID --as web-copy --network none
-roost vm show web-copy
+roost vm restore my-first-vm --backup BACKUP_ID --as my-first-vm-copy --network none
+roost vm show my-first-vm-copy
 ```
 
 Check that the copy is stopped and has a new ID. It also gets new disk serial numbers. On first boot, cloud-init can change SSH host keys and account settings. Current fleet permissions apply. The recovery key stays on the client. The node receives a key for the existing series of backups of this VM.
@@ -87,25 +87,25 @@ Check that the copy is stopped and has a new ID. It also gets new disk serial nu
 Boot the copy and use the guest agent to check the file you wrote in the first exercise.
 
 ```sh
-roost vm start web-copy
-roost vm exec web-copy -- cat /home/me/hello
-roost vm stop web-copy
+roost vm start my-first-vm-copy
+roost vm exec my-first-vm-copy -- cat /home/me/hello
+roost vm stop my-first-vm-copy
 ```
 
-Look for `Hello from Debian`. When finished, [delete the practice VM](/docs/start/#optional-cleanup) using `web-copy` as its name.
+Look for `Hello from Debian`. When finished, [delete the practice VM](/docs/start/#optional-cleanup) using `my-first-vm-copy` as its name.
 
 ### Replace the original disks on Linux
 
-Only if you intend to replace the disks, stop `web` and check that the disk names match the backup exactly. If they differ, use `--as` for a separate VM.
+Only if you intend to replace the disks, stop `my-first-vm` and check that the disk names match the backup exactly. If they differ, use `--as` for a separate VM.
 
 ```sh
-roost vm stop web
-roost vm show web
-roost vm restore web --backup BACKUP_ID --over
+roost vm stop my-first-vm
+roost vm show my-first-vm
+roost vm restore my-first-vm --backup BACKUP_ID --over
 roost volume list
 ```
 
-Confirm the VM name when prompted. Roost keeps the previous disks as volumes with names like `web-root-before-…`. Check the result before running `roost vm start web`.
+Confirm the VM name when prompted. Roost keeps the previous disks as volumes with names like `my-first-vm-root-before-…`. Check the result before running `roost vm start my-first-vm`.
 
 ### Restore on another node
 
@@ -126,7 +126,7 @@ To rotate a key, register the replacement under a new name and verify that it op
 
 ## Back up a Linux guest on macOS
 
-Use a VM that boots from EFI, such as [`web` from the first guide](/docs/start/). The [temporary Mac shell](/docs/macos/#boot-linux-and-open-the-console) boots directly from a Linux kernel, so its VM doesn't qualify.
+Use a VM that boots from EFI, such as [`my-first-vm` from the first guide](/docs/start/). The [temporary Mac shell](/docs/macos/#boot-linux-and-open-the-console) boots directly from a Linux kernel, so its VM doesn't qualify.
 
 - Turn off host autostart.
 - Check `roost storage capabilities` for raw storage in the default pool and every pool the VM uses.

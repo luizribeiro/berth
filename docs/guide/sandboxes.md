@@ -45,4 +45,4 @@ roost vm set nightly --keep
 roost vm start nightly
 ```
 
-The VM now runs without an expiry. When you're done, [delete the VM and its disk](/docs/start/#optional-cleanup) using `nightly` in place of `web`.
+The VM now runs without an expiry. When you're done, [delete the VM and its disk](/docs/start/#optional-cleanup) using `nightly` in place of `my-first-vm`.

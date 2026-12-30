@@ -14,7 +14,7 @@ Only one VM can use a volume at a time. Stopping the VM keeps the volume attache
 
 ## Use a local image
 
-On Linux, use the [local instance](/docs/start/#start-a-node) and [Debian image](/docs/start/#get-a-debian-image) from the first guide. You can also [import your own image](/docs/images/#use-a-local-image) and substitute its name for `debian-13`. The guest commands assume Debian with the [guest agent](/docs/guest-agent/).
+On Linux, use the [local instance](/docs/installation/#run-as-your-own-user) and [Debian image](/docs/start/#download-an-image) from the first guide. You can also [import your own image](/docs/images/#use-a-local-image) and substitute its name for `debian-13`. The guest commands assume Debian with the [guest agent](/docs/guest-agent/).
 
 The default boot disk is `root`. With installation media on a disk named `cd`, use [`--boot cd,root`](/docs/reference/cli/vm/create/) to try it before `root`.
 
@@ -126,7 +126,7 @@ roost volume delete growth-test
 
 The preview leaves the size at 1 GiB. The second change doubles it. **You can't shrink it again.**
 
-For a VM-owned disk, preview the new total size with `roost vm set web --disk root=12G --dry-run`. On macOS, stop the VM before applying the change. On Linux, check for `disk.grow` on the VM's backend in `roost node capabilities` before attempting live growth. You may also need to expand the partition and filesystem inside the guest.
+For a VM-owned disk, preview the new total size with `roost vm set my-first-vm --disk root=12G --dry-run`. On macOS, stop the VM before applying the change. On Linux, check for `disk.grow` on the VM's backend in `roost node capabilities` before attempting live growth. You may also need to expand the partition and filesystem inside the guest.
 
 ## Delete a volume
 

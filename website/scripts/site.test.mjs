@@ -159,11 +159,14 @@ test('the first VM guide selects the host download and shares all VM commands', 
         window.dispatchEvent(new Event('hashchange'))
         assert.equal(selected, original)
     }
-    for (const action of ['create', 'ssh', 'exec']) {
-        const steps = commands.filter((cmd) => cmd.text.includes('roost vm ' + action + ' web'))
-        assert.equal(steps.length, 1)
-        assert.ok(!controls.some((control) => control.panel === steps[0].panel))
-    }
+    const steps = commands.filter((cmd) => cmd.text.includes('roost vm '))
+    for (const step of steps) assert.ok(!controls.some((control) => control.panel === step.panel))
+    const blocks = (action) =>
+        steps.filter((step) => step.text.includes('roost vm ' + action + ' my-first-vm'))
+    assert.equal(blocks('create').length, 1)
+    assert.equal(blocks('ssh').length, 1)
+    assert.notEqual(blocks('create')[0], blocks('ssh')[0])
+    assert.equal(blocks('exec').length, 2)
 })
 
 test('internal links, fragments and local assets resolve in the built site', () => {

@@ -212,14 +212,14 @@ forward should be necessary. Each gate needs its own evidence.
    and clean up incomplete downloads. Try a wrong digest under a fresh
    name. It must create no usable image and leave `debian-13` intact.
 3. **Automatic placement and guest access.** Follow the
-   [first VM guide](guide/start.md#boot-and-log-in) with a user and an SSH
+   [first VM guide](guide/start.md#create-the-vm) with a user and an SSH
    public key. Verify that the VM starts on creation and
-   `roost vm ssh web` reaches it. Check the expected account, host identity and
+   `roost vm ssh my-first-vm` reaches it. Check the expected account, host identity and
    `uname -m` output of `aarch64`. Never silently enable unrestricted
    networking to obtain access.
 4. **Persistence.** In the guest, save a unique value to a file in the
    home directory and record `/proc/sys/kernel/random/boot_id`. Exit SSH,
-   run `roost vm stop web`, confirm the stopped state, then run
-   `roost vm start web` and `roost vm ssh web`. Require a changed boot
+   run `roost vm stop my-first-vm`, confirm the stopped state, then run
+   `roost vm start my-first-vm` and `roost vm ssh my-first-vm`. Require a changed boot
    ID, the same SSH host key and the original file contents. Leave the
    guest usable for normal work.

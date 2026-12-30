@@ -13,7 +13,7 @@ Use trusted images and guests. A matching digest identifies the input from the p
 
 ## Check the Debian image
 
-Use the [local user instance](/docs/start/#start-a-node) where you created `web`. If you skipped the download, [pull Debian by URL and digest](/docs/start/#get-a-debian-image) first. The node downloads the file over HTTPS and requires a matching SHA-256 digest. The download uses the node's network connection.
+Use the [local user instance](/docs/installation/#run-as-your-own-user) where you created `my-first-vm`. If you skipped the download, [pull Debian by URL and digest](/docs/start/#download-an-image) first. The node downloads the file over HTTPS and requires a matching SHA-256 digest. The download uses the node's network connection.
 
 ```sh
 roost image list
@@ -45,7 +45,7 @@ To test a changed image, import or pull it under a separate name and check that 
 
 ## Convert and export an image
 
-Export `debian-13` as a standalone raw file to share the original image. To include changes you've made inside `web`, use an [encrypted backup](/docs/backups/).
+Export `debian-13` as a standalone raw file to share the original image. To include changes you've made inside `my-first-vm`, use an [encrypted backup](/docs/backups/).
 
 Check `roost storage capabilities` for `storage.convert` and choose a fresh image name and output path. Check the node's image size limit and leave room for staging and output at the expanded size, plus the export on the computer running the CLI.
 
@@ -73,7 +73,7 @@ roost volume list
 roost image delete debian-13 --dry-run
 ```
 
-Match the IDs in `status.usedBy` to the VM list. You only see VMs you can read. Expect the preview to fail while `web` depends on this image.
+Match the IDs in `status.usedBy` to the VM list. You only see VMs you can read. Expect the preview to fail while `my-first-vm` depends on this image.
 
 A qcow2 overlay stores only changes and reads unchanged blocks from the image. Even after deleting the VM, [retained volumes](/docs/storage/) can block removal of the image's last name. The preview reports what still depends on it.
 

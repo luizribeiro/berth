@@ -3,7 +3,7 @@ title: Your first fleet
 description: Connect two Linux hosts and control their VMs from a laptop using single-use invites.
 ---
 
-Take two fresh x86_64 Linux hosts named `attic` and `cellar`. On each, [open a shell](/docs/start/#open-a-shell) and run `roost local start` to start [your own node](/docs/installation/#run-as-your-own-user) and select it as `local`. If the hosts have different names, check `roost node list` on each one and substitute the names throughout. Keep both sessions open. You'll manage them from a laptop with the [CLI](/docs/connections/#install-just-the-cli).
+Take two fresh x86_64 Linux hosts named `attic` and `cellar`. On each, [install Roost and start your own node](/docs/installation/). If the hosts have different names, check `roost node list` on each one and substitute the names throughout. Keep both sessions open. You'll manage them from a laptop with the [CLI](/docs/connections/#install-just-the-cli).
 
 ## Give each node an address
 

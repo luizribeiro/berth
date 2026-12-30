@@ -9,18 +9,18 @@ The first example works on Linux KVM and Mac VZ. It uses the guest agent and wor
 
 ## Reach a guest service from your laptop
 
-Start with [`web`](/docs/start/#boot-and-log-in) running locally. Its [guest agent](/docs/guest-agent/) can reach services on the guest's loopback interface even when the VM has no network card.
+Start with [`my-first-vm`](/docs/start/#create-the-vm) running locally. Its [guest agent](/docs/guest-agent/) can reach services on the guest's loopback interface even when the VM has no network card.
 
-In the [host shell from the first guide](/docs/start/#open-a-shell), start a web server inside the guest. Serve an empty directory so you won't expose any files.
+From the host, start a web server inside the guest. Serve an empty directory so you won't expose any files.
 
 ```sh
-roost vm exec web --user me -- sh -c 'cd "$(mktemp -d)" && python3 -m http.server 8080 --bind 127.0.0.1'
+roost vm exec my-first-vm --user me -- sh -c 'cd "$(mktemp -d)" && python3 -m http.server 8080 --bind 127.0.0.1'
 ```
 
-In a second terminal, [open a shell with the CLI](/docs/start/#open-a-shell) and connect to guest port 8080.
+In a second terminal, connect to guest port 8080.
 
 ```sh
-roost --context local vm connect web 8080
+roost --context local vm connect my-first-vm 8080
 ```
 
 The command listens on a free local port and prints the address. Use that address while the command runs. To choose a local port yourself, add `--listen 127.0.0.1:9000` to the command.
@@ -77,7 +77,7 @@ ss -ltn 'sport = :8080'
 
 To disconnect the whole card, use `{"nics":{"lan":null}}` as the patch and follow the same steps. That removes its forwards too. To add a card back without publishing a port, use `{"nics":{"lan":{"network":"user","reach":"internet"}}}`.
 
-When you're done with `site`, [remove the test VM and its disk](/docs/start/#optional-cleanup) using `site` in place of `web`. Keep `web` for the next example.
+When you're done with `site`, [remove the test VM and its disk](/docs/start/#optional-cleanup) using `site` in place of `my-first-vm`. Keep `my-first-vm` for the next example.
 
 ## Limit outbound access
 
@@ -97,9 +97,9 @@ Services bound only to the host's `127.0.0.1` or `::1` stay private even with `a
 To restrict an existing VM, change its setting and restart it. This interrupts the guest's work.
 
 ```sh
-roost vm set web --reach internet
-roost vm stop web
-roost vm start web
+roost vm set my-first-vm --reach internet
+roost vm stop my-first-vm
+roost vm start my-first-vm
 ```
 
 The LAN follows the host's route to the internet. A second host interface can require `all`. Public router addresses may still expose services back into a LAN. Address rewriting on a Kubernetes node and VPNs without their own interface can make `lan` broader than expected.

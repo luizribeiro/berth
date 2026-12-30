@@ -3,7 +3,7 @@ title: Working with VMs
 description: Plan a VM, find its host, adjust its resources, and decide which disks to keep when you remove it.
 ---
 
-On your Linux host, leave `web` running. Use the [same local node](/docs/start/#open-a-shell) and [Debian image](/docs/start/#get-a-debian-image) to create a second VM, `builds`. You'll adjust its resources, try a clone and keep the system disk when you delete the VM.
+On Linux, reuse the [image from your first VM](/docs/start/#download-an-image) to create a build machine called `builds`. You'll adjust its resources, try a clone and keep the system disk when you delete the VM.
 
 ## Preview placement
 
@@ -18,7 +18,7 @@ The preview shows where the VM would run. It doesn't reserve capacity.
 
 ## Start a VM
 
-Use the same SSH public key as for `web`.
+Use the same SSH public key as for `my-first-vm`.
 
 ```sh
 roost vm create builds --image debian-13 --cpus 2 --memory 2G --disk 20G \
@@ -154,7 +154,7 @@ roost vm delete copy
 
 ## Stop or delete a VM
 
-For a break, use `roost vm stop builds` and later `roost vm start builds`. Stopping keeps the VM's configuration and disks and still reserves capacity.
+For a break, use `roost vm stop builds` and later `roost vm start builds`. Stopping shuts down the guest and keeps its configuration and disks. Roost still counts its vCPUs, RAM and disk space when [placing other VMs](/docs/placement/#read-a-plan).
 
 To keep the root disk for another VM, use `--keep-volumes` when deleting `builds`. [Remove any local snapshots](/docs/snapshots/#retire-a-snapshot) first. **Deletion discards the VM's settings.**
 

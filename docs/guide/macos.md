@@ -181,7 +181,7 @@ VZ can't provide the default network or restart policy for a VM on an existing v
 
 ## Switch an installed guest between backends
 
-A guest must [meet the requirements](/docs/portability/#change-the-backend) to switch. The options you used for `portable` work on both backends. Check the guest's EFI fallback loader before switching. The direct-kernel `lab` VM can't switch. The `web` VM from the first guide can't switch to HVF because HVF has no channel for its guest agent.
+A guest must [meet the requirements](/docs/portability/#change-the-backend) to switch. The options you used for `portable` work on both backends. Check the guest's EFI fallback loader before switching. The direct-kernel `lab` VM can't switch. `my-first-vm` from the first guide can't switch to HVF because HVF has no channel for its guest agent.
 
 Stop `portable` on VZ before previewing a switch to QEMU on the same Mac. Start and stop it first if it has pending changes. The preview can't check the loader inside the guest.
 

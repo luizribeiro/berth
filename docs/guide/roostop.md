@@ -13,13 +13,13 @@ roostop --demo
 
 The demo simulates a busy fleet. As on a real Mac, VZ leaves per-VM usage blank. Press **3** for VMs, then **c** to sort by CPU. Use the arrow keys to select a VM and press **Enter** to see which processes are using CPU inside it. **Esc** takes you back. Press **q** to quit the demo.
 
-To inspect [your Debian VM](/docs/start/), open the dashboard in the same shell you use for `roost`.
+To inspect [your first VM](/docs/start/), open the dashboard in the same shell you use for `roost`.
 
 ```sh
 roostop --context local --view vms
 ```
 
-Press **/**, type `web` and press **Enter** to filter the list. If several machines share a name, quit and use `roostop --context local --vm VM_ID --view vms` with the ID from `roost vm show`. Press **Space** to freeze the display while you compare readings. Press it again to resume.
+Press **/**, type `my-first-vm` and press **Enter** to filter the list. If several machines share a name, quit and use `roostop --context local --vm VM_ID --view vms` with the ID from `roost vm show`. Press **Space** to freeze the display while you compare readings. Press it again to resume.
 
 | Key | View |
 | --- | --- |
@@ -42,7 +42,7 @@ Press **?** for shortcuts. To print one snapshot, run `roostop --context local -
 
 ### Missing processes
 
-Open the process view to request a sample from the [guest agent](/docs/guest-agent/#check-whether-its-ready). A guest can be running even when its agent is unavailable. Check `roost vm show web` for agent readiness. A truncated list includes only part of the guest's processes. On a Mac, VZ can show guest processes with a compatible agent installed in the guest, even though per-VM usage is unavailable. QEMU/HVF has no agent channel.
+Open the process view to request a sample from the [guest agent](/docs/guest-agent/#check-whether-its-ready). A guest can be running even when its agent is unavailable. Check `roost vm show my-first-vm` for agent readiness. A truncated list includes only part of the guest's processes. On a Mac, VZ can show guest processes with a compatible agent installed in the guest, even though per-VM usage is unavailable. QEMU/HVF has no agent channel.
 
 You need `vm.read` to see the VM and [`vm.process.read`](/docs/access/) to inspect its processes. The agent and VM proxy must support process inspection.
 

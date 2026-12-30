@@ -7,11 +7,11 @@ With the Roost agent running inside the guest, you can run commands, update SSH 
 
 ## Check whether it's ready
 
-Use the [`web` VM](/docs/start/#boot-and-log-in) on Linux or Apple silicon with the local instance selected. Start it with `roost vm start web` if it's stopped. Check the agent line and ask the guest for its kernel version.
+Use [`my-first-vm`](/docs/start/#create-the-vm) on Linux or Apple silicon with the local instance selected. Start it with `roost vm start my-first-vm` if it's stopped. Check the agent line and ask the guest for its kernel version.
 
 ```sh
-roost vm show web
-roost vm exec web -- uname -a
+roost vm show my-first-vm
+roost vm exec my-first-vm -- uname -a
 ```
 
 With the standard Linux KVM or Mac VZ package, cloud-init installs the agent at first boot from a disk Roost attaches to the VM. No download is needed inside the guest. Supported cloud-init images include Debian, Ubuntu, Fedora, AlmaLinux, Amazon Linux, openSUSE, Arch and Alpine.
@@ -22,7 +22,7 @@ On [Apple silicon](/docs/macos/), VZ can carry SSH over the agent channel even w
 | --- | --- |
 | `ready` | Run commands or [connect to a service](/docs/networking/). SSH also needs a server and valid login credentials. |
 | `not there yet` | Wait for boot. Debian and Ubuntu can take two minutes with `--network none`. |
-| `none: the guest has not taken it` | Look for a line beginning with `roost:` in `roost vm console web`. Check whether the image includes cloud-init. |
+| `none: the guest has not taken it` | Look for a line beginning with `roost:` in `roost vm console my-first-vm`. Check whether the image includes cloud-init. |
 | `none: agent.install is off` | Check the [installation setting](#choose-what-to-install). |
 | `none: the node had none to install` | Check whether a custom runtime bundle omitted the guest agent packages. |
 
@@ -31,16 +31,16 @@ On [Apple silicon](/docs/macos/), VZ can carry SSH over the agent channel even w
 `vm exec` normally runs as root. Select the guest's `me` account to read the file from the first guide. If you skipped creating `hello`, use `pwd` in place of `cat hello`.
 
 ```sh
-roost vm exec web --user me --cwd /home/me -- cat hello
+roost vm exec my-first-vm --user me --cwd /home/me -- cat hello
 ```
 
 Arguments after `--` go directly to the program. For shell syntax, run a shell explicitly. Use `--tty` for interactive commands. [`vm exec`](/docs/reference/cli/vm/exec/) returns the command's exit code. Here `--no-wait` means to fail if the guest isn't ready.
 
 ## Change an SSH key
 
-With the guest agent, `roost vm set web --ssh-key eva.pub` can add a trusted public key without a reboot. Substitute your key file. Compare `ssh-keygen -lf eva.pub` with `roost vm exec web -- ssh-keygen -lf /run/roost-guest/ssh/me`. Check `vm show` for a `guestSettings` problem if the new key hasn't arrived.
+With the guest agent, `roost vm set my-first-vm --ssh-key eva.pub` can add a trusted public key without a reboot. Substitute your key file. Compare `ssh-keygen -lf eva.pub` with `roost vm exec my-first-vm -- ssh-keygen -lf /run/roost-guest/ssh/me`. Check `vm show` for a `guestSettings` problem if the new key hasn't arrived.
 
-Use `roost vm set web --remove-ssh-key eva.pub` to withdraw that key. A key present at first boot can also remain in the guest's `~/.ssh/authorized_keys`. Remove it there too if you need to revoke access.
+Use `roost vm set my-first-vm --remove-ssh-key eva.pub` to withdraw that key. A key present at first boot can also remain in the guest's `~/.ssh/authorized_keys`. Remove it there too if you need to revoke access.
 
 ## Supply first-boot instructions
 

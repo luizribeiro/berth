@@ -80,7 +80,7 @@ To keep objects when their declarations disappear, set `services.roost.prune = f
 
 ## Build a guest image
 
-To include the [guest agent](/docs/guest-agent/) in a NixOS guest, import `roost.nixosModules.roost-guest` and set `services.roost-guest.enable = true;`. To try an image with the agent built in, use an x86_64 Linux builder with Nix, your [SSH public key](/docs/start/#boot-and-log-in) and the CLI pointed at the new node. Run these commands in the Roost checkout.
+To include the [guest agent](/docs/guest-agent/) in a NixOS guest, import `roost.nixosModules.roost-guest` and set `services.roost-guest.enable = true;`. To try an image with the agent built in, use an x86_64 Linux builder with Nix, your [SSH public key](/docs/start/#create-the-vm) and the CLI pointed at the new node. Run these commands in the Roost checkout.
 
 ```sh
 nix build .#roost-guest-image --out-link nixos.qcow2
