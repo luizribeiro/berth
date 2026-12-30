@@ -14,7 +14,9 @@ roost vm show my-first-vm
 roost vm exec my-first-vm -- uname -a
 ```
 
-With the standard Linux KVM or Mac VZ package, cloud-init installs the agent at first boot from a disk Roost attaches to the VM. No download is needed inside the guest. Supported cloud-init images include Debian, Ubuntu, Fedora, AlmaLinux, Amazon Linux, openSUSE, Arch and Alpine.
+With the standard Linux KVM or Mac VZ package, cloud-init installs the agent at first boot from a disk Roost attaches to the VM. No download is needed inside the guest.
+
+The installer checks `ID` and `ID_LIKE` in `/etc/os-release` for Debian, Ubuntu, Fedora, RHEL, SUSE, openSUSE, Arch or Alpine. It needs the matching package manager. On OSTree systems, include the agent in the image. Check [image requirements](/docs/images/#choose-an-image) separately.
 
 On [Apple silicon](/docs/macos/), VZ can carry SSH over the agent channel even with no network card. QEMU/HVF can supply cloud-init data but has no agent channel. Use `roost vm log NAME` or attach with `roost vm console NAME` if the guest is configured for serial login.
 

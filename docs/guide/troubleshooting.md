@@ -72,18 +72,11 @@ For a NixOS system service, run `journalctl -u 'roost-net@*' -b`. If you only ne
 
 ## A node won't accept or expand an image
 
-Check the capabilities and image state on the node handling the operation.
+Run `roost image show NAME` for the failure reason and `roost storage capabilities` on the receiving node. Check the pool's `WHY NOT` column.
 
-```sh
-roost storage capabilities
-roost -o json image show debian-13
-```
-
-In a fleet, select the receiving node with `roost --context home --via attic storage capabilities`, substituting your context and node names. Check the receiving pool for `storage.import-raw` or `storage.import-qcow2`, `storage.convert` for named conversions, and `storage.materialize` for independent raw disks.
-
-- If the node reports `image isolation is unavailable on this node`, check the daemon log for an image isolation startup failure. On Linux, check that the daemon can use seccomp and `close_range`. On a Mac, check that it has Apple silicon and that `uname -r` starts with `27.`. Other kernel releases, including newer ones, fail the check. The `roost-image-worker` executable must be a regular file beside the real `roostd`. A symlink to `roostd` is fine, but don't link or move the worker. The check runs at startup, so restart the node after a fix. Blank volumes and existing disks work without the worker. On a Mac, you can also [boot an installed system](/docs/macos/#boot-an-installed-system) or a kernel directly.
-- If a delegated public-only pull fails on macOS, use an authorized local import or an image already ready on that node. The public-only check depends on Linux route data.
-- If conversion or materialization fails, check the [qcow2 requirements](/docs/images/#convert-and-export-an-image), image size limit and space in the pool. On a Mac, `Image exceeds this node's sandbox budget` means the worker reached its resource limits, which can happen with a valid image. A failed expansion leaves the source intact and discards staged output. Try a verified raw image or convert on another capable node.
+- **Image isolation unavailable.** Check the daemon log for a failed startup check. On Linux, the daemon needs seccomp and `close_range`. On Apple silicon, `uname -r` must start with `27.` and `roost-image-worker` must be a regular file beside the real `roostd`. Restart the node after fixing it. You can still use existing disks and blank volumes.
+- **Public-only download refused on macOS.** The node can't verify local routes. Ask the owner to download the image or use an authorized local import.
+- **Expansion to raw failed.** Check the size limit and free space for the expanded disk. Use clean, standalone qcow2 v3 with standard L2 entries and uncompressed or DEFLATE data. Zstandard won't expand. On a Mac, even a valid image can exceed the worker's sandbox budget. Try a verified raw image or convert it on another capable node.
 
 ## A node won't accept another VM
 
