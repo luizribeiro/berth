@@ -3,7 +3,7 @@ title: Roostop
 description: Find a busy VM, inspect guest processes and compare load across hosts in the terminal dashboard.
 ---
 
-Roostop shows your hosts, VMs and recent operations in a read-only terminal dashboard. It comes with the [CLI](/docs/installation/#manage-an-existing-fleet). Try it with a simulated fleet, even if you haven't started a VM yet.
+Roostop shows your hosts, VMs and recent operations in a read-only terminal dashboard. It comes with the [CLI](/docs/connections/#install-just-the-cli). Try it with a simulated fleet, even if you haven't started a VM yet.
 
 ```sh
 roostop --demo

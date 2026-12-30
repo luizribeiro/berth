@@ -5,6 +5,8 @@ description: Manage VMs across hosts, share access with a team and recover from 
 
 With a fleet you can run `roost vm list` on your laptop and see VMs across all your hosts. You can also share a single host with teammates.
 
+To join an existing fleet, [install just the CLI](/docs/connections/#install-just-the-cli) and sign in with an invite.
+
 [Set up your first fleet](/docs/fleet/) with two fresh hosts and a laptop. The examples use `attic` and `cellar` for the hosts and `home` for the [connection saved on the laptop](/docs/connections/). You can leave your [first VM](/docs/start/) running separately.
 
 ## Share access

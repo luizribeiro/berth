@@ -3,7 +3,7 @@ title: A dedicated appliance
 description: Try Roost in QEMU or prepare a dedicated host to join a fleet or start one with your own keys.
 ---
 
-Manage a dedicated host from another computer with the [Roost CLI](/docs/installation/#manage-an-existing-fleet). The appliance has no interactive login, SSH server or package manager.
+Manage a dedicated host from another computer with the [Roost CLI](/docs/connections/#install-just-the-cli). The appliance has no interactive login, SSH server or package manager.
 
 Use x86_64 Linux with [Nix](https://nixos.org/download/) and [flakes enabled](https://wiki.nixos.org/wiki/Flakes) for demos, disk images and update builds. Run the Nix commands from the [Roost source checkout](/releases/).
 

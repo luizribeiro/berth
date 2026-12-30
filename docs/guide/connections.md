@@ -17,9 +17,19 @@ The `home` context on [your laptop](/docs/fleet/#log-in-on-a-laptop) records you
 
 If Roost reports a conflicting file such as `contexts/local.toml`, move it out of the contexts directory. Any saved selection of `local` now points to this computer. Log in under a different name and run `roost context use NAME` to select the fleet.
 
+## Install just the CLI
+
+To manage an existing fleet from x86_64 or ARM64 Linux or an Apple silicon Mac, use [Nix](https://nixos.org/download/) with [flakes enabled](https://wiki.nixos.org/wiki/Flakes). From the [Roost source checkout](/releases/), open a shell with the CLI and Roostop.
+
+```sh
+nix shell .#roost
+```
+
+Ask [a fleet administrator](/docs/fleet/#log-in-on-a-laptop) to send you a single-use device invite privately. Run `roost login -` and paste the invite at the prompt. On a fresh device, login saves the connection as `home` and selects it. Run `roost --context home node list` to check your access.
+
 ## Switch destinations
 
-In a new terminal, [open a CLI shell](/docs/installation/#manage-an-existing-fleet) and check the destination before making changes.
+Check the destination before making changes. To select the saved fleet named `home`, clear any overrides in your terminal first.
 
 ```sh
 unset ROOST_CONTEXT ROOST_INSTANCE ROOST_RELAY_ONLY

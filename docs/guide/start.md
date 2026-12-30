@@ -23,7 +23,7 @@ You'll need an SSH client and [Nix](https://nixos.org/download/) with [flakes en
 nix shell .
 ```
 
-Already using Roost? [Check where commands will run and avoid name conflicts](/docs/installation/#if-you-already-use-roost) before continuing.
+Already using Roost? [Check where commands will run and avoid name conflicts](/docs/local/#select-a-local-instance) before continuing.
 
 ## Get a Debian image
 

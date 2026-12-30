@@ -1,26 +1,26 @@
 ---
 title: Virtual machines
-description: Boot Linux on your own machine, connect to the guest, and keep or discard the results.
+description: Run Linux VMs on your own hardware, from a local development machine to a temporary sandbox for an agent.
 ---
 
-[Boot your first Debian VM](/docs/start/) on x86_64 Linux or an Apple silicon Mac with Darwin 27. Both use the same local service and VM commands.
+Roost runs Linux VMs on your own hardware, whether you work on Linux or macOS. Keep a development VM around between sessions, or give a coding agent a fresh [sandbox](/docs/sandboxes/) on demand. You can run a command as soon as the guest is ready, collect its output and let Roost delete the sandbox on a timer.
 
-[Compare hosts](/docs/backends/) for networking and guest access. On a Mac you can also [boot an existing disk or kernel](/docs/macos/).
+[Install Roost](/docs/installation/), then [create your first VM](/docs/start/). You'll log in over SSH without looking up an IP address and see what survives a restart.
 
-Already have Roost installed? [Check your setup](/docs/installation/) and use `roost vm list` to see your machines.
+## Find your way around
+
+Use the tabs to switch sections. Each has its own sidebar and **Next** links.
+
+- **VMs** covers everyday tasks on one computer. Start with [managing VMs](/docs/virtual-machines/) or jump straight to a task below.
+- **[Fleets](/docs/fleets/)** shows how to manage several hosts from one terminal and share access with other people.
+- **[Reference](/docs/reference/)** lists commands, configuration fields and API endpoints.
 
 ## Work with a VM
 
-- [Resize, clone or delete a VM](/docs/virtual-machines/).
-- [Find a busy VM with Roostop](/docs/roostop/).
-- [Import your own image](/docs/images/) or [keep a data disk between VMs](/docs/storage/).
+- [Choose an image](/docs/images/) or [keep a data disk between VMs](/docs/storage/).
 - [Run a command in the guest](/docs/guest-agent/) or [connect to a web server](/docs/networking/).
-- [Run a build in a temporary sandbox](/docs/sandboxes/) or [save a repeatable setup in JSON](/docs/declarative/).
+- [Find a busy VM with Roostop](/docs/roostop/) or [check a command's progress](/docs/operations/).
+- [Save a repeatable setup in JSON](/docs/declarative/).
+- [Take a snapshot](/docs/snapshots/) before a risky change or [back up a VM](/docs/backups/) to another drive.
 
-## Get back to a working machine
-
-Take a [local snapshot](/docs/snapshots/) before a risky change. To recover even if the host fails, store an [encrypted backup](/docs/backups/) elsewhere.
-
-If a command times out, [check its progress](/docs/operations/) before retrying. For boot, SSH or network problems, start with [Troubleshooting](/docs/troubleshooting/).
-
-Ready to add another host or share access? Continue with [Fleets](/docs/fleets/).
+For boot, SSH or network problems, start with [Troubleshooting](/docs/troubleshooting/).

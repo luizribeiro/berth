@@ -9,13 +9,13 @@ Choose what to boot on your Apple silicon Mac.
 - **An existing EFI volume.** [Start VZ with the packaged defaults](#use-an-existing-efi-volume) and boot the installed guest.
 - **A temporary shell.** [Boot a Linux kernel and initramfs](#prepare-the-guest) to work at the serial console.
 
-To manage a remote server from your Mac, [install just the CLI](/docs/installation/#manage-an-existing-fleet).
+To manage a remote server from your Mac, [install just the CLI](/docs/connections/#install-just-the-cli).
 
 The steps below boot disks and kernels you already have. Image pull, import and conversion have [stricter requirements](/docs/mac-debian/#check-your-mac). A node that doesn't meet them refuses those operations, but the steps here still work. Use a private login and trusted guests.
 
 ## Check your Mac
 
-Use macOS 13 or later with Command Line Tools and [Nix](https://nixos.org/download/) with [flakes enabled](https://wiki.nixos.org/wiki/Flakes). Open a terminal in your login session. From the root of the [matching source checkout](/docs/installation/#check-your-version), run
+Use macOS 13 or later with Command Line Tools and [Nix](https://nixos.org/download/) with [flakes enabled](https://wiki.nixos.org/wiki/Flakes). Open a terminal in your login session. From the root of the [matching source checkout](/releases/), run
 
 ```sh
 nix shell .

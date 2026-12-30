@@ -42,7 +42,7 @@ An agent marked `ready` can accept commands while your application is still star
 roost --context home --via attic events --project default
 ```
 
-In a second terminal on the laptop, [open a CLI shell](/docs/installation/#manage-an-existing-fleet), then [open a shell in the runner](/docs/grants/#ask-for-a-worker-from-inside-the-runner). If the guest has `curl`, run this inside it.
+In a second terminal on the laptop, [open a CLI shell](/docs/connections/#install-just-the-cli), then [open a shell in the runner](/docs/grants/#ask-for-a-worker-from-inside-the-runner). If the guest has `curl`, run this inside it.
 
 ```sh
 curl --unix-socket /run/roost-guest/api.sock -X POST http://roost/v1/self/ready

@@ -3,7 +3,7 @@ title: Your first fleet
 description: Connect two Linux hosts and control their VMs from a laptop using single-use invites.
 ---
 
-Take two fresh x86_64 Linux hosts named `attic` and `cellar`. On each, [open a shell](/docs/start/#open-a-shell) and run `roost local start` to start [your own node](/docs/installation/#run-as-your-own-user) and select it as `local`. If the hosts have different names, check `roost node list` on each one and substitute the names throughout. Keep both sessions open. You'll manage them from a laptop with the [CLI](/docs/installation/#manage-an-existing-fleet).
+Take two fresh x86_64 Linux hosts named `attic` and `cellar`. On each, [open a shell](/docs/start/#open-a-shell) and run `roost local start` to start [your own node](/docs/installation/#run-as-your-own-user) and select it as `local`. If the hosts have different names, check `roost node list` on each one and substitute the names throughout. Keep both sessions open. You'll manage them from a laptop with the [CLI](/docs/connections/#install-just-the-cli).
 
 ## Give each node an address
 
@@ -61,7 +61,7 @@ The administrator of `cellar` needs a separate device login to manage the fleet.
 
 On `attic`, run `roost --context home fleet invite device` and send the invite privately to your laptop. It gives the laptop Alice's administrator access.
 
-On the laptop, open a [CLI shell](/docs/installation/#manage-an-existing-fleet) and paste the invite when prompted. The fleet knows this device as `laptop`. The context name `home` is local to this computer. If it's taken, use another `--name` here and in later commands.
+On the laptop, open a [CLI shell](/docs/connections/#install-just-the-cli) and paste the invite when prompted. The fleet knows this device as `laptop`. The context name `home` is local to this computer. If it's taken, use another `--name` here and in later commands.
 
 ```sh
 unset ROOST_INSTANCE ROOST_CONTEXT ROOST_RELAY_ONLY

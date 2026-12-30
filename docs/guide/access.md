@@ -61,7 +61,7 @@ Alice can invite her own devices directly. For Ana's device, mount the [authorit
 roost --context home fleet invite device --user ana --authority-key /media/primary/authority.pem
 ```
 
-Return the key to offline storage. Send the single-use invite privately to Ana. On her laptop, have her open a [CLI shell](/docs/installation/#manage-an-existing-fleet) and paste the invite when prompted.
+Return the key to offline storage. Send the single-use invite privately to Ana. On her laptop, have her open a [CLI shell](/docs/connections/#install-just-the-cli) and paste the invite when prompted.
 
 ```sh
 roost login - --device ana-laptop --name lab-team

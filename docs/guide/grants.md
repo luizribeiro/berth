@@ -7,7 +7,7 @@ Give a build runner permission to start one temporary Debian worker per job. The
 
 ## Prepare the runner
 
-Use an x86_64 Linux computer with the [CLI from Nix](/docs/installation/#manage-an-existing-fleet) and the [`home` context and Debian image on `attic`](/docs/fleet/#choose-where-a-vm-runs).
+Use an x86_64 Linux computer with the [CLI from Nix](/docs/connections/#install-just-the-cli) and the [`home` context and Debian image on `attic`](/docs/fleet/#choose-where-a-vm-runs).
 
 The [guest agent](/docs/guest-agent/) gives the runner a local socket for limited requests to the host. Check that `spec.guestApi` is enabled on `attic`, as it is by default.
 

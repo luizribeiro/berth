@@ -170,7 +170,7 @@ evidence. Do not use a successful stopped move as proof of live migration.
 
 Older VM or operation records can prevent the node from starting. Finish moves
 and keep independent copies of your data before upgrading. See the
-[upgrade instructions](guide/installation.md#before-you-upgrade) for the
+[upgrade instructions](guide/local.md#before-you-upgrade) for the
 required schemas and changes to VM profiles.
 
 ### First VM on Apple Silicon

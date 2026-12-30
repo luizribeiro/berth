@@ -4,13 +4,13 @@ const options = [
     {
         title: 'Linux or macOS',
         description:
-            'Run Debian under your own account on x86_64 Linux with systemd and access to /dev/kvm, or on an Apple silicon Mac with Command Line Tools and Darwin 27.',
-        command: 'nix shell .',
-        next: 'Boot Debian',
-        href: '/docs/start/#open-a-shell',
+            'Install the CLI and local service together under your account. This works on x86_64 Linux, including Arch, Debian and NixOS, and on Apple silicon Macs.',
+        command: 'nix profile add .',
+        next: 'Start Roost',
+        href: '/docs/installation/#run-as-your-own-user',
     },
     {
-        title: 'NixOS',
+        title: 'NixOS service',
         description:
             'On x86_64 NixOS, substitute the absolute path to your clean checkout, then import the module to run a host service.',
         command: 'inputs.roost.url = "path:/absolute/path/to/roost";',
@@ -31,15 +31,8 @@ const options = [
             'Manage a fleet of hosts from x86_64 or ARM64 Linux or an Apple silicon Mac. Open a Nix shell and log in with a one-time invite from the administrator.',
         command: 'nix shell .#roost',
         next: 'Join an existing fleet',
-        href: '/docs/installation/#log-in-with-the-cli',
+        href: '/docs/connections/#install-just-the-cli',
     },
-]
-const preview = [
-    ['Ubuntu / Debian', 'sudo apt install roost'],
-    ['Fedora / RHEL', 'sudo dnf install roost'],
-    ['Arch Linux', 'sudo pacman -S roost'],
-    ['openSUSE', 'sudo zypper install roost'],
-    ['Nix', 'nix shell nixpkgs#roost'],
 ]
 ---
 
@@ -48,8 +41,10 @@ const preview = [
     description="Try a VM on your own computer, set up an appliance, or manage an existing fleet."
 >
     <p>
-        Choose where to run Roost or <a href="/docs/backends/">compare Linux and Mac hosts</a>. Run
-        the Nix commands from your <a href="/releases/">Roost source checkout</a>.
+        Check the <a href="/docs/installation/">host requirements</a> and use
+        <a href="https://nixos.org/download/">Nix</a> with{' '}
+        <a href="https://wiki.nixos.org/wiki/Flakes">flakes enabled</a>. Run the commands from your{' '}
+        <a href="/releases/">Roost source checkout</a>. The first build can take a while.
     </p>
     <section aria-label="Installation methods">
         {options.map((item, i) => (
@@ -70,31 +65,6 @@ const preview = [
             </Fragment>
         ))}
     </section>
-    <p>
-        For the Debian walkthrough, have an SSH client and public key ready. On a Mac, check that
-        <code>uname -r</code> starts with <code>27.</code> before downloading Debian. On other
-        releases, <a href="/docs/macos/">boot an existing disk or kernel</a>.
-    </p>
-    <h2>Before you start</h2>
-    <p>
-        Check the <a href="/docs/installation/">host requirements</a> and{' '}
-        <a href="https://nixos.org/download/">install Nix</a> with{' '}
-        <a href="https://wiki.nixos.org/wiki/Flakes">flakes enabled</a>. The first build compiles
-        Roost from source and can take a while.
-    </p>
-    <details>
-        <summary>Preview future package commands</summary>
-        <p>
-            These examples show the planned installation experience. The host packages are not
-            available yet.
-        </p>
-        <select aria-label="Distribution">
-            {preview.map(([name, command]) => (
-                <option value={command}>{name}</option>
-            ))}
-        </select>
-        <pre><code aria-live="polite">{preview[0][1]}</code></pre>
-    </details>
 </FieldGuide>
 <script>
     document.querySelectorAll<HTMLButtonElement>('.copy').forEach((button) => {
@@ -118,10 +88,6 @@ const preview = [
             }
             timer = setTimeout(() => (status.textContent = 'Copy'), 2500)
         })
-    })
-    const distro = document.querySelector('select')!
-    distro.addEventListener('change', () => {
-        document.querySelector('details pre code')!.textContent = distro.value
     })
 </script>
 <style>
@@ -188,21 +154,6 @@ const preview = [
     }
     .copy:hover {
         background: #263857;
-    }
-    details {
-        margin-top: 2rem;
-        border-top: 1px solid #cad0db;
-        padding-top: 1.5rem;
-    }
-    summary {
-        cursor: pointer;
-        font-weight: 700;
-        font-size: 1.15rem;
-        margin-bottom: 1rem;
-    }
-    select {
-        font: inherit;
-        padding: 0.6rem;
     }
     @media (max-width: 520px) {
         label {

@@ -57,7 +57,7 @@ roost volume list --project default
 
 You can also select `--storage fast` when importing or pulling an [image](/docs/images/). Identical image contents can share one file in the pool where they first arrived.
 
-**Purging a user instance removes its state directory**, including pools created there. Files on separately configured paths survive, but the instance's records are lost. Back up anything you need before [purging](/docs/installation/#shut-down-a-user-instance).
+**Purging a user instance removes its state directory**, including pools created there. Files on separately configured paths survive, but the instance's records are lost. Back up anything you need before [purging](/docs/local/#shut-down-a-user-instance).
 
 ## Retire a pool
 

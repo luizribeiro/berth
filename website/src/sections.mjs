@@ -10,11 +10,7 @@ export const sections = [
         '/docs/',
         {
             label: 'Getting started',
-            items: [
-                guide('Your first VM', 'start'),
-                guide('Installation', 'installation'),
-                guide('Choose a host', 'backends'),
-            ],
+            items: [guide('Installation', 'installation'), guide('Your first VM', 'start')],
         },
         {
             label: 'Machines and disks',
@@ -39,10 +35,12 @@ export const sections = [
             ],
         },
         {
-            label: 'More on Apple silicon',
+            label: 'Advanced',
             items: [
-                guide('Existing disks and kernels', 'macos'),
-                guide('Verify a Debian boot', 'mac-debian'),
+                guide('Local services and upgrades', 'local'),
+                guide('Choose a host', 'backends'),
+                guide('Apple silicon disks and kernels', 'macos'),
+                guide('Verify a Mac boot', 'mac-debian'),
             ],
         },
     ),
