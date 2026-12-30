@@ -28,6 +28,9 @@ pub struct Create {
     end: EndOptions,
     #[command(flatten)]
     spec: SpecOptions,
+    /// Authorize every public key now in your SSH agent. Access persists after you unload a key.
+    #[arg(long, conflicts_with = "user_data")]
+    authorize_agent_keys: bool,
     #[command(flatten)]
     labels: LabelOptions,
     /// The id that an earlier command said when it did not hear whether it created the VM. Finds
@@ -58,6 +61,16 @@ pub async fn create(app: &App, options: Create) -> anyhow::Result<()> {
     }
     let name = given.clone().map_or_else(|| made_up_name("vm"), Ok)?;
     let mut spec = options.spec.spec(options.image)?;
+    if options.authorize_agent_keys {
+        let cloud = spec.cloud_init.get_or_insert_default();
+        if cloud.user_data.is_some() {
+            return Err(usage(
+                "--authorize-agent-keys conflicts with cloudInit.userData",
+            ));
+        }
+        let keys = super::agent_keys::public_keys().await?;
+        super::parts::append_keys(&mut cloud.ssh_authorized_keys, &keys);
+    }
     options.end.add_to(&mut spec);
     let body = CreateVm {
         id: options.id,

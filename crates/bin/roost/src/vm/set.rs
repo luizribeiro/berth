@@ -29,6 +29,9 @@ pub struct Set {
     compute: ComputeOptions,
     #[command(flatten)]
     parts: PartOptions,
+    /// Authorize every public key now in your SSH agent. Access persists after you unload a key.
+    #[arg(long, conflicts_with = "remove_ssh_key")]
+    authorize_agent_keys: bool,
     #[command(flatten)]
     boot: BootOption,
     /// How far the guest gets.
@@ -215,12 +218,21 @@ fn is_outdated(error: &ClientError) -> bool {
 }
 
 pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
-    let (patch, parts) = (options.patch()?, options.parts.read()?);
+    let (patch, mut parts) = (options.patch()?, options.parts.read()?);
+    if options.authorize_agent_keys {
+        if patch.pointer("/cloudInit/sshAuthorizedKeys").is_some() {
+            return Err(usage(
+                "--authorize-agent-keys cannot replace cloudInit.sshAuthorizedKeys in the same change",
+            ));
+        }
+        parts.keys.extend(super::agent_keys::public_keys().await?);
+    }
     let write = &options.write.options;
     let relabels = !(write.labels.label.is_empty() && options.write.unlabel.is_empty());
     let respecs = patch.as_object().is_some_and(|patch| !patch.is_empty())
         || !options.require_capability.is_empty()
         || options.parts.is_given()
+        || options.authorize_agent_keys
         || options.boot.is_given()
         || options.reach.is_some();
     if !relabels && !respecs && !write.adopt {
@@ -282,7 +294,7 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
     {
         output::note(note);
     }
-    if options.parts.adds_keys() && has_no_agent(&applied.object) {
+    if !parts.keys.is_empty() && has_no_agent(&applied.object) {
         output::note(
             "no agent has answered in the guest, and without one it reads its keys only when it \
              boots for the first time",

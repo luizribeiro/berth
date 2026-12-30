@@ -78,6 +78,7 @@
           cargoClippyExtraArgs = "--all-targets -- --deny warnings";
         });
         nextest = craneLib.cargoNextest (withArtifacts {
+          nativeBuildInputs = [ pkgs.openssh ];
           src = sourceWith [ ../docs/guide/backend-support.md ];
           # Those read the Nix files. `checks.xtask` runs them, so that a change there does not run
           # every test again.

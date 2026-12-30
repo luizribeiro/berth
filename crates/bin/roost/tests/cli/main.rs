@@ -2,6 +2,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+mod agent_keys;
 mod apply;
 mod backups;
 mod commands;
