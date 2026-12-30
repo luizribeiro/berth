@@ -1,0 +1,236 @@
+# ADR-0056: VMs end unless somebody keeps them
+
+Status: accepted.
+
+## Context
+
+A VM exists until somebody deletes it, unless its spec has an end: `ttlSeconds` counts from its creation, and `onExpire` stops or
+deletes it then. `roost sandbox run` is a second way to say the latter. It makes an ordinary VM with `onExpire: delete` and a
+short shutdown, and nothing in the daemon or a backend knows the word sandbox.
+
+Two things are wrong with that.
+
+- Forgotten VMs keep their memory and disks. A fixed time from creation is a poor guess of when somebody is done: too short for
+  the VM that turns out to be useful, too long for the one that was needed for a minute.
+- "Sandbox" promises an isolation that it does not add.
+
+Products that hold people's work, such as GitHub Codespaces and Coder, stop what nobody uses, and delete it much later. Those that
+run code for a program, such as Modal, delete at once. Nearly all count connections from outside as use, and not what runs inside.
+
+## Decision
+
+There is one kind of object, the VM. It is **persistent** or **ephemeral**. An ephemeral VM is stopped when nobody uses it, and
+deleted after it has been stopped for a while. In the end, new VMs are ephemeral unless somebody says otherwise.
+
+Stopping is a guess, so it never costs data and gives way to doubt. Deleting follows only from what is certain: how long a VM has
+been stopped, or a hard end that somebody chose.
+
+### The spec
+
+| Field | Meaning | Default of an ephemeral VM |
+| --- | --- | --- |
+| `persistent` | The VM stays until somebody deletes it. | |
+| `idleTimeoutSeconds` | Stop the VM after nobody has used it for so long. | 3600 |
+| `keepStoppedSeconds` | Delete it after it has been stopped for so long. | 604800 (7 days) |
+| `deleteAfterSeconds` | The hard end: delete it this long after its creation, used or not. | none |
+
+- **An ephemeral VM without a hard end always has the other two timers.** Where one is missing, its default is filled in, cut to
+  the limits. A VM with a hard end gets nothing else but what a limit fills in when it is made, as `--delete-after` does today. So
+  no order of changes leads to an ephemeral VM that nothing would ever delete.
+- `persistent` is `true` by default until step 5, and `false` from then on. Naming one of the three timers without it makes the VM
+  ephemeral, whatever the default is. Naming one together with `persistent: true` is an error.
+- The first two timers are at most 90 days. A hard end is at most 90 days away when a request sets it. Whoever wants more wants a
+  persistent VM. A longer one from a grant, a limit, a backup or the original of a clone is cut to 90 days, and one that a VM has
+  already stays.
+- `ttlSeconds` keeps its meaning: a persistent VM is stopped then and keeps its disks. Naming it alone makes the VM persistent, as
+  today, and it is an error beside a timer or `persistent: false`.
+- `onExpire` is translated: `delete` to `deleteAfterSeconds`, with an hour if there is no `ttlSeconds`, as today, and `stop` to
+  `persistent: true`. The API shows it only beside `ttlSeconds`. From step 5 on, `delete` is refused with the name of the new
+  field.
+
+`CompleteSpec::lifetime()` returns `Persistent { stop_after }` or `Ephemeral { idle, keep_stopped, delete_after }`. Everybody who
+asks how long a VM lives asks that, and it replaces `deleted_after()` and `on_expire()`.
+
+### VMs that exist
+
+- **A change that names no lifetime field, or repeats all that the VM has, leaves `lifetime()` as it is.** Otherwise the next new
+  label would fill in today's defaults. For that, `rewrite` first writes the stored lifetime out in full. The API shows it that
+  way too, so whatever is read can be written back. A PUT or a manifest that says something about the lifetime and leaves out a
+  timer or a stop time takes that away, as today.
+- What a stored spec lacks means what it meant when it was stored. `VmRow::SCHEMA` stays as it is, because a higher one would make
+  every existing VM unreadable.
+- The same holds for the definition in a backup. `BackedUpVm::parse` writes the lifetime out, and a restore refuses a spec that
+  does not say `persistent`.
+- A patch with `persistent: true` removes the timers that the VM has. This is the request that saves a VM, so it works alone.
+- A protected VM is made ephemeral only by a request that also says `protected: false`, as today.
+
+### What counts as use
+
+| Signal | Where it comes from |
+| --- | --- |
+| An `exec`, `ssh`, `connect` or `cp` is open | `Node::open` in roostd, which all of them go through |
+| Somebody typed on the serial console. An open console alone does not count. | The same |
+| A TCP segment other than a SYN, or a datagram, went to a forwarded port (Linux) | The relay in `roost-launch` |
+| Somebody is logged in: a logind session of class `user` that is `online` or `active`, and not on the serial console | The guest agent |
+| Something in the guest holds a block inhibitor for `idle` or `shutdown` | The guest agent, from logind |
+| The guest made a request under a grant or has a stream open under one, such as a runner that waits for a worker | The guest API in roostd |
+| Somebody changed the VM or its power | The operation |
+
+- **The idle counter advances only while roostd knows that nobody uses the VM.** That is so while roostd controls this run, the
+  guest runs and is not paused, the agent is ready, and a recent report told of logins and inhibitors. For a VM with a network
+  card, the relay has to see its traffic as well. It is also so while the VM is down and waits for a restart. Otherwise the
+  counter stands still, and `vm show` says why.
+- So some VMs that run are never stopped as idle: those without an agent or without logind, those on QEMU/HVF, those on VZ with a
+  network card, and those that a former version of Roost started. They run until somebody stops them or their hard end comes.
+  `vm create` says so.
+- CPU time and other traffic do not count. Updates of the guest would keep it up forever, and an agent that waits for a model
+  would look idle. Step 2 records both, to see how often an idle VM was busy.
+- A detached process does not count either, such as an agent in tmux whose user has gone. `systemd-inhibit --what=idle COMMAND`
+  keeps the VM up for as long as the command runs. It needs nothing from Roost in the guest.
+- The agent tells of logins and inhibitors in the `GuestReport` that the proxy asks for every 30 seconds.
+- The relay marks use in a file of the run, at most every 30 seconds. The proxy has the same account, and sends an event when the
+  file changes. Nobody compares times, and `roost-privd` stays as it is.
+- A health check that exchanges data with a forwarded port keeps a VM up. `vm show` names the signal that counted last.
+
+### When a VM counts as stopped
+
+- A VM counts as stopped while it is down and **nothing would start it again**: somebody or an idle stop has stopped it, or its
+  run strategy does not restart it after the way it ended. One that waits for a restart does not count.
+- A `keepStoppedSeconds` below 7 days, 0 included, applies only after a stop that somebody asked for, an idle stop or a shutdown
+  by the guest. After any other end, such as a crash or a reboot of the host, and for a VM that has not run yet, it is 7 days.
+- With 0, stopping the VM deletes it. `vm stop` says so.
+
+### How time is counted
+
+- Only time that roostd has watched counts, for both counters. Every look of the reconciler adds the time since the last look, but
+  never more than a few seconds. So a laptop that slept or was off for a month deletes nothing when it comes back.
+- Every request that changes the VM, its lifetime or its power sets both counters to zero, in the transaction of the change or
+  when its operation ends. So nobody loses a VM to a count from before the change.
+- **The idle counter is only in memory.** A restart of roostd sets it to zero, because nobody saw what happened meanwhile.
+- A start by roostd or by the host is not use and does not reset the idle counter, or a VM in a crash loop would never end. If the
+  counter is over while a VM waits for its restart, the desired power becomes stopped, and the VM counts as ended by the crash.
+- The counter for stopped VMs belongs to the last run, and is zero for any other. It is in a record of its own, `vm_activity`,
+  because each write of `VmRow` changes the ETag of the VM. It is written when the stored value is more than five minutes off, all
+  VMs of a look in one transaction, and at once when a request resets it.
+- The hard end works like `ttlSeconds` with `onExpire: delete` today.
+
+### Stopping and deleting
+
+- An idle stop asks the agent to shut the guest down. **It never cuts the power.** Only a hard end may do that, as today.
+- If the agent refuses, the stop has failed and the VM goes on. The next attempt waits by the same backoff as a restart, as after
+  a deletion that failed.
+- If the agent agrees or does not answer, the guest may be going down, and nobody can bring it back. From then on its desired
+  power is stopped and the reason is `idle`, however long the guest takes. If it still runs after its time to shut down, it keeps
+  its power, and `vm show` names `vm stop --force`.
+- Opening a stream counts itself first and is then refused if an idle stop holds the lock of the VM. The transaction that begins
+  an idle stop refuses if a stream is counted. The operation carries the reason `idle` and what the agent said, so both hold after
+  a restart of roostd.
+- A stop, restart or deletion that somebody asks for takes the place of an idle stop that is under way.
+- A deletion is for the version of the record that the decision was made for, as today. Starting or changing the VM changes it.
+- A VM that was stopped as idle gives its CPUs and memory back to the node, like one whose time is over (`must_claim`), and claims
+  them again when it starts.
+- `vm list` and `vm show` say when a VM would be stopped or deleted, and `vm create` says it once. A day before a deletion there
+  is an event, if the VM is kept for longer than that.
+- **Coming back.** `vm ssh`, `exec`, `cp` and `connect` start a VM that was stopped as idle, and say so. If the idle stop is still
+  under way, they wait for its end first. Without `vm.power`, or if the node has no room by now, they give the reason instead. The
+  API starts nothing by itself.
+
+### What else depends on it
+
+| | Persistent | Ephemeral |
+| --- | --- | --- |
+| Protected from deletion | By default, if a person made it | Never |
+| Reach by default | `lan` | `lan`, or `internet` with `keepStoppedSeconds: 0` or a hard end that somebody chose, as today |
+| Snapshots and moves | Yes. No moves with a stop time, as today | Refused, with a hint to `vm set --persistent` |
+| May delete itself | No | Yes |
+| In a manifest | Yes, also with `ttlSeconds` | Refused, because the next run would make it again without its data |
+
+Reading a `Manifest` gives every VM without `persistent` the value `true`. The client, the converger and roostd all read the file
+through that type. They have to agree, because roostd lets the converger do only what the file says.
+
+### Who may do what
+
+- **A right of its own.** `vm.persist` is needed to make a persistent VM or to make one persistent. A change is judged by
+  comparing `lifetime()` before and after, and a create, a clone or a restored backup by its result. The roles operator and admin
+  have it. A custom role without it can only make ephemeral VMs.
+- `CloneVm` can say `persistent: false`, so such a person can still copy a persistent template. The copy is not protected,
+  whatever the source is.
+- **Limits.** `limits.vm` gets `persistent`, `idleTimeoutSeconds`, `keepStoppedSeconds` and `deleteAfterSeconds`. They hold for
+  everybody. For a new VM they are filled in where nobody chose a value. From a VM that exists they take nothing, and only keep it
+  from getting more, as today. With `persistent: false`, a plain create makes an ephemeral VM, and a request for a persistent one
+  is refused. The other three concern only ephemeral VMs. The limit `ttlSeconds` keeps its meaning: every VM needs an end within
+  that time, and `deleteAfterSeconds` is one.
+- **What this does not do.** Right and limits keep VMs from being forgotten. Somebody who wants to keep an ephemeral VM up can, by
+  using it, by moving its hard end, or by running it where nobody can see whether it is used, such as without an agent. Whoever
+  has to rule that out sets `limits.vm.deleteAfterSeconds`.
+- **Defaults** are for projects and the fleet. A node has only limits, because how long a VM lives must not depend on where it was
+  placed. A change of a default concerns only new VMs.
+- **Shorter lives.** Giving a VM an idle timeout, or a shorter one, takes `vm.power`. Making it ephemeral, or shortening how long
+  it is kept, takes `vm.delete`.
+- **Guests with a grant.** `persistent` in a grant works like `nested`: it answers for `vm.persist` when the guest makes a VM, and
+  writing such a grant takes `vm.persist` in its project. Without it, a VM has a hard end of at most `maxTtlSeconds`, and gets
+  that one if it names none. The home node sets its quota aside for that long. What becomes of the workers when their runner is
+  deleted does not change.
+
+### Commands and settings
+
+`vm create`, `vm set` and `vm clone` get `--persistent` and `--ephemeral`, which take no value and exclude each other. The first two
+also get `--idle-timeout` and `--keep-stopped`. `--delete-after` stays and sets `deleteAfterSeconds`. `--stop-after` stays as it is.
+`vm set --persistent` does what `--keep` does today: it also removes a stop time and protects the VM. `--keep` and `roost sandbox` go
+away in step 5.
+
+| For | Command | Declared |
+| --- | --- | --- |
+| One VM | `vm create`, `vm set` | No ephemeral VMs |
+| Defaults of a project | `access project set NAME` with `--persistent on\|off`, `--idle-timeout`, `--keep-stopped` | `defaults` of the project |
+| Defaults of the fleet | `fleet settings` with the same options | `fleetSettings.defaults` |
+| Limits of the fleet, or of one project with `--project` | `fleet settings` with `--vm-persistent off`, `--max-idle-timeout`, `--max-keep-stopped`, `--max-delete-after` | `fleetSettings.limits.vm`, `fleetSettings.projectLimits.NAME.vm` |
+| Limits of a node | None, as today | `limits.vm` in the configuration of the node |
+
+- The project wins over the fleet, and the fleet over what is built in. Of the limits, the strictest holds. `roost settings show`
+  says what holds in a project and who set it.
+- A hard end has no default. Whoever wants one for all VMs sets the limit, which is filled in.
+
+## Steps
+
+1. The fields, `lifetime()`, and the rules for VMs that exist, for backups and for manifests. `deleteAfterSeconds` works. The
+   other two timers and a plain `persistent: false` are answered with `not_implemented`. The name of the right exists, so that
+   roles can be prepared.
+2. The signals and the idle counter. Roost only shows what it would do, for all VMs.
+3. Idle stops and deletions, with all counters at zero. The right and the limits. The options of the commands, and coming back.
+4. Defaults for projects and the fleet. Whoever wants to can now have ephemeral VMs by default.
+5. The other built-in default. `sandbox` and `--keep` go away, and `onExpire: delete` is refused.
+
+No step changes how long an existing VM lives. Each can wait for as long as the one before it needs.
+
+## Consequences
+
+- VMs that nobody needs give their memory back within an hour or so, and their disks a week later, without anybody thinking of it.
+- Others may have that memory by the time somebody comes back, so starting a VM that was stopped as idle can fail for lack of
+  room.
+- Somebody will lose a VM that they wanted to keep. The week, the event before its end and the output of `vm create` are there to
+  make that rare.
+- Work that is detached needs `systemd-inhibit` or a persistent VM. This will surprise people who run agents in tmux.
+- On a Mac, a VM with a network card is never stopped as idle until the agent can report connections from outside.
+- A guest that agrees to shut down and then hangs keeps its memory until somebody looks at it.
+- From step 3 on, a role with `vm.create` and without `vm.persist` has to say `--ephemeral` until the default changes.
+- A client that makes VMs with the API and wants them to stay has to say `persistent: true` before step 5.
+
+## Alternatives
+
+- **Delete at once when idle.** Simpler, but idleness is a guess, and deleting cannot be undone.
+- **CPU or network traffic as use.** Wrong in both directions, as said above.
+- **`roost keep-awake` in the guest.** Most guests have no `roost`, and their users may not call the guest API.
+- **Read the connections of forwarded ports from the kernel.** It needs no relay, but misses short requests between two looks.
+- **An idle timeout wherever nothing is seen.** It would stop VMs on a Mac while somebody uses them, and every VM that ran during
+  an update of Roost.
+- **Let `ttlSeconds` mean the hard end.** Alone it means a stop today, so old requests would delete.
+- **Take `ttlSeconds` away as well.** An idle timeout covers most of what a stop time is for. But manifests that have one would be
+  refused as a whole, old backups could not be restored as they were, and nothing would be gained but one field less.
+- **Fill in defaults only for a new VM.** Then what a change means depends on its wording, and one that takes the timers back
+  leaves an ephemeral VM that never ends.
+- **Keep the memory of a VM that was stopped as idle.** Coming back would always work, but a node would be full of VMs that nobody
+  uses for a week.
+- **Compare timers with the defaults for `vm.persist`.** Whoever may change the project could raise them.
+- **Limits without a right.** They hold for everybody in a project, so two people in one project could not differ.
+- **A sandbox as an object of its own.** A second API for what is a VM in every other respect.
