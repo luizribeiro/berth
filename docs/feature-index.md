@@ -337,7 +337,7 @@ Each row counts test cases by target. **Success tests** exclude contract checks 
 | <a name="feature-net.reach-internet"></a>`net.reach-internet`<br>The guest reaches public addresses, and neither the local network nor the host. | [Backend](../crates/portable/caps/src/catalogue.rs) | 3 | 1 | [conformance/catalogue.json](../crates/tests/conformance/catalogue.json), [tests/reach.nix](../nix/tests/reach.nix) |
 | <a name="feature-net.reach-lan"></a>`net.reach-lan`<br>The guest reaches the local network, and not the host or what only the host reaches. | [Backend](../crates/portable/caps/src/catalogue.rs) | 4 | 1 | [conformance/catalogue.json](../crates/tests/conformance/catalogue.json), [tests/network.rs](../crates/tests/e2e/tests/network.rs), [tests/single_node.rs](../crates/tests/e2e/tests/single_node.rs), [tests/reach.nix](../nix/tests/reach.nix) |
 | <a name="feature-net.reconnect"></a>`net.reconnect`<br>The host knows no way there now, and a connection goes on once it does. | [`Place::Nowhere`](../crates/bin/launch/src/net/place.rs) | 1 | 0 | [conformance/catalogue.json](../crates/tests/conformance/catalogue.json) |
-| <a name="feature-net.ssh"></a>`net.ssh` | [`CloudInitSpec::ssh_authorized_keys`](../crates/portable/spec/src/vm.rs) | 3 | 0 | [tests/images.rs](../crates/tests/e2e/tests/images.rs) |
+| <a name="feature-net.ssh"></a>`net.ssh` | [`CloudInitSpec::ssh_authorized_keys`](../crates/portable/spec/src/vm.rs) | 4 | 1 | [cli/agent_keys.rs](../crates/bin/roost/tests/cli/agent_keys.rs), [tests/images.rs](../crates/tests/e2e/tests/images.rs) |
 
 ## node
 

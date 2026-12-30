@@ -44,9 +44,31 @@ With the guest agent, `roost vm set my-first-vm --ssh-key eva.pub` can add a tru
 
 Use `roost vm set my-first-vm --remove-ssh-key eva.pub` to withdraw that key. A key present at first boot can also remain in the guest's `~/.ssh/authorized_keys`. Remove it there too if you need to revoke access.
 
+## Authorize keys from your SSH agent
+
+Run `ssh-add -l` to check which keys your SSH agent offers. If you trust **every** key on that list to log in to the guest, choose one of these commands.
+
+To update the VM from the [first guide](/docs/start/#create-the-vm), run
+
+```sh
+roost vm set my-first-vm --authorize-agent-keys
+```
+
+To authorize the keys when creating a new VM, run
+
+```sh
+roost vm create dev --image debian-13 --user me --authorize-agent-keys
+```
+
+Roost asks the agent at `SSH_AUTH_SOCK` on the machine running the CLI for its public keys once. It saves new keys with their SHA256 fingerprints as names and preserves the keys and restrictions already in the VM spec. It never copies private keys or forwards the agent. If the agent is missing, unreachable or empty, the command fails before changing the VM. To authorize just one key, use `--ssh-key FILE.pub`.
+
+On `vm set`, remove keys or replace the list in a JSON patch in a separate command. Without the Roost guest agent, the guest normally reads keys only at first boot.
+
+Unloading a key or closing your agent leaves guest access in place. Loading another key doesn't grant it access until you run the command again. To revoke an imported key, find its fingerprint in `roost vm show my-first-vm` and pass it to `roost vm set my-first-vm --remove-ssh-key FINGERPRINT`. Substitute `dev` if you created a new VM. Check the guest's `~/.ssh/authorized_keys` for a first-boot copy and remove it there too.
+
 ## Supply first-boot instructions
 
-To give cloud-init your own instructions, pass `--user-data FILE` at creation. The file takes over account and login setup. You can't combine it with `--user` or `--ssh-key`. If it disables vendor data, cloud-init also skips the instructions that install the agent.
+To give cloud-init your own instructions, pass `--user-data FILE` at creation. The file takes over account and login setup. You can't combine it with `--user`, `--ssh-key` or `--authorize-agent-keys`. If it disables vendor data, cloud-init also skips the instructions that install the agent.
 
 Keep secrets out of this file. Anyone with [`vm.credentials`](/docs/access/) can see stored user data. A [clone](/docs/virtual-machines/#clone-a-stopped-vm) can run first-boot instructions again, so make them safe to repeat.
 

@@ -1,3 +1,4 @@
+mod agent_keys;
 mod archive;
 mod compatibility;
 mod connect;

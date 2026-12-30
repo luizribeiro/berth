@@ -34,6 +34,7 @@
         ]
         ++ (with pkgs; [
           cargo-nextest
+          openssh
           cargo-deny
           cargo-audit
           bacon

@@ -79,7 +79,7 @@ impl std::fmt::Display for Forwarded {
 #[derive(Debug)]
 pub struct Parts<'a> {
     options: &'a PartOptions,
-    keys: Vec<String>,
+    pub(super) keys: Vec<String>,
     /// A key that is given by its name is found among those that the VM has.
     unwanted_keys: Vec<Unwanted<'a>>,
 }
@@ -106,10 +106,6 @@ impl PartOptions {
             && remove_forward.is_empty()
             && ssh_key.is_empty()
             && remove_ssh_key.is_empty())
-    }
-
-    pub fn adds_keys(&self) -> bool {
-        !self.ssh_key.is_empty()
     }
 
     pub fn removes_keys(&self) -> bool {
@@ -320,11 +316,7 @@ impl Parts<'_> {
                 )));
             }
         }
-        for key in &self.keys {
-            if !keys.iter().any(|known| is_same_key(known, key)) {
-                keys.push(key.clone());
-            }
-        }
+        append_keys(&mut keys, &self.keys);
         put(patch, &["cloudInit", "sshAuthorizedKeys"], json!(keys))
     }
 }
@@ -357,12 +349,40 @@ fn free_name(nic: &NicSpec, port: u16) -> anyhow::Result<Name> {
     Ok(free.context("a name that Roost chose")??)
 }
 
-/// The key itself and its comment. Options can come before both, and every key begins with the
-/// length of its type, which is short.
+pub(super) fn append_keys(keys: &mut Vec<String>, additions: &[String]) {
+    // A second, unrestricted entry for a key would bypass the options on the first.
+    let mut known: BTreeSet<_> = keys.iter().map(|line| split_key(line).0).collect();
+    let new: Vec<_> = additions
+        .iter()
+        .filter(|line| known.insert(split_key(line).0))
+        .cloned()
+        .collect();
+    keys.extend(new);
+}
+
 fn split_key(line: &str) -> (&str, &str) {
-    let start = line.find(" AAAA").map_or(0, |at| at + 1);
-    let rest = &line[start..];
-    let (key, comment) = rest.split_once(' ').unwrap_or((rest, ""));
+    // A forced command in the options can itself contain spaces and even a public key.
+    let mut quoted = false;
+    let mut escaped = false;
+    let boundary = |c: char| {
+        if c == '"' && !escaped {
+            quoted = !quoted;
+        }
+        escaped = c == '\\';
+        !quoted && c.is_ascii_whitespace()
+    };
+    let line = line.trim();
+    let Some((_, rest)) = line.split_once(boundary) else {
+        return (line, "");
+    };
+    let rest = rest.trim_start();
+    let blob = if rest.starts_with("AAAA") {
+        rest
+    } else {
+        rest.split_once(char::is_whitespace)
+            .map_or(rest, |(_, key)| key.trim_start())
+    };
+    let (key, comment) = blob.split_once(char::is_whitespace).unwrap_or((blob, ""));
     (key, comment.trim())
 }
 
