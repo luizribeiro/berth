@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Guests as callers: identity, grants, leases and sandboxes"
+description = "Guests as callers: identity, grants and leases"
 
 [dependencies]
 async-trait.workspace = true

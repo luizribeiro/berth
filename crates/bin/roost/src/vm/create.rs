@@ -49,12 +49,12 @@ pub struct Create {
 }
 
 /// Unlikely to be taken, and easy to type.
-pub fn made_up_name(prefix: &str) -> anyhow::Result<Name> {
+fn made_up_name() -> anyhow::Result<Name> {
     const LETTERS: &[u8] = b"bcdfghjkmnpqrstvwxz23456789";
     let random = rand::random::<[u8; 6]>();
     let suffix = random.map(|byte| char::from(LETTERS[usize::from(byte) % LETTERS.len()]));
     let suffix: String = suffix.iter().collect();
-    (format!("{prefix}-{suffix}").parse()).context("a name that Roost made up")
+    (format!("vm-{suffix}").parse()).context("a name that Roost made up")
 }
 
 pub async fn create(app: &App, options: Create) -> anyhow::Result<()> {
@@ -62,7 +62,7 @@ pub async fn create(app: &App, options: Create) -> anyhow::Result<()> {
     if options.id.is_some() && given.is_none() {
         return Err(usage("--id needs the name of the earlier command too"));
     }
-    let name = given.clone().map_or_else(|| made_up_name("vm"), Ok)?;
+    let name = given.clone().map_or_else(made_up_name, Ok)?;
     let mut spec = options.spec.spec(options.image)?;
     if options.authorize_agent_keys {
         let cloud = spec.cloud_init.get_or_insert_default();
@@ -84,20 +84,9 @@ pub async fn create(app: &App, options: Create) -> anyhow::Result<()> {
         // The client fills them in from the plan that it makes before it signs the request.
         pins: [].into(),
     };
-    send(app, given, body, options.dry_run, !options.no_wait).await
-}
-
-/// Creates the VM, or only shows where it would run. `given` is the name that the person chose.
-pub async fn send(
-    app: &App,
-    given: Option<Name>,
-    body: CreateVm,
-    dry_run: bool,
-    wait: bool,
-) -> anyhow::Result<()> {
     let client = app.client().await?;
     let has_end = has_end(&body.spec);
-    if dry_run {
+    if options.dry_run {
         let request = PlanRequest {
             id: body.id,
             project: body.project,
@@ -118,7 +107,7 @@ pub async fn send(
             error
         }
     })?;
-    created_vm(app, &client, created, wait).await
+    created_vm(app, &client, created, !options.no_wait).await
 }
 
 fn has_end(spec: &VmSpec) -> bool {
@@ -229,6 +218,7 @@ fn offers(plan: &PlanReply) -> Vec<Offer> {
     chosen.chain(rejected).collect()
 }
 
+/// `given` is the name that the person chose.
 async fn plan(
     app: &App,
     client: &Client,
@@ -277,7 +267,7 @@ mod tests {
 
     #[test]
     fn a_made_up_name_is_a_name() {
-        let names = [(); 50].map(|()| made_up_name("vm").unwrap());
+        let names = [(); 50].map(|()| made_up_name().unwrap());
         assert_ne!(names[0], names[1]);
     }
 

@@ -6,6 +6,7 @@ import { sections } from './src/sections.mjs'
 export default defineConfig({
     site: 'https://roostvm.org',
     devToolbar: { enabled: false },
+    redirects: { '/docs/sandboxes': '/docs/lifetimes/' },
     integrations: [
         starlight({
             title: 'Roost',

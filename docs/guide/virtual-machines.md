@@ -99,7 +99,7 @@ On a [user instance](/docs/installation/#run-as-your-own-user), the node is off 
 
 **Host autostart requires the system service.** On a [NixOS host](/docs/nixos/), `autostart.enabled` in the VM spec lets the host start a VM without waiting for the daemon. `autostart.order` sets the order, lowest first. Autostart is off by default and incompatible with `halted`.
 
-To put a time limit on a new VM, choose `--stop-after 8h` to retain its files or `--delete-after 1h` to delete it with its new disks, after 90 days at the latest. Time runs from creation. See [sandboxes](/docs/sandboxes/) for examples. With `--ephemeral`, Roost stops the VM once nobody uses it and deletes it later. [How long VMs live](/docs/lifetimes/) explains what counts as use and what can delete a VM.
+To put a time limit on a new VM, choose `--stop-after 8h` to retain its files or `--delete-after 1h` to delete it with its new disks, after 90 days at the latest. Time runs from creation. See [a job in a VM of its own](/docs/lifetimes/#run-a-job-in-a-vm-of-its-own) for an example. With `--ephemeral`, Roost stops the VM once nobody uses it and deletes it later. [How long VMs live](/docs/lifetimes/) explains what counts as use and what can delete a VM.
 
 ## Pause without shutting down
 

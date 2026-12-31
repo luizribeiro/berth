@@ -71,7 +71,7 @@ roost --context home --via attic vm create probe --project lab --on attic \
 
 Roost reduces the built-in default of two CPUs to one, so the second request can fit if the node has capacity. Neither command creates a VM. A tighter limit leaves existing VMs at their current size and blocks further increases beyond the limit. Use `vm show` with an existing VM's name and project to check its values and their sources.
 
-[Other fleet limits](/docs/reference/cli/fleet/settings/) cover memory, total disk size per VM, CPU weight, agent installation and lifetime. With `--max-ttl`, new VMs need a [stop or deletion timer](/docs/sandboxes/) within that duration.
+[Other fleet limits](/docs/reference/cli/fleet/settings/) cover memory, total disk size per VM, CPU weight, agent installation and lifetime. With `--max-ttl`, new VMs need a [stop time or a hard end](/docs/lifetimes/#create-a-vm-that-ends-by-itself) within that duration.
 
 Some limits decide how long VMs stay. `--vm-persistent off` allows no new VM that stays until somebody deletes it. With `--max-delete-after 30d`, a new ephemeral VM is deleted after 30 days unless it asks for less. Set both to give every new VM an end, including one whose request says nothing about it. VMs that you declare in a manifest are persistent, so `--vm-persistent off` refuses new ones. A persistent VM that exists can still move to another node, unless that node's own configuration has this limit.
 

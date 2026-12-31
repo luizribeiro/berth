@@ -1,9 +1,9 @@
 ---
 title: Virtual machines
-description: Run Linux VMs on your own hardware, from a local development machine to a temporary sandbox for an agent.
+description: Run Linux VMs on your own hardware, from a local development machine to a short-lived one for an agent.
 ---
 
-Roost runs Linux VMs on your own hardware, whether you work on Linux or macOS. Keep a development VM around between sessions, or give a coding agent a fresh [sandbox](/docs/sandboxes/) on demand. You can run a command as soon as the guest is ready, collect its output and let Roost delete the sandbox on a timer.
+Roost runs Linux VMs on your own hardware, whether you work on Linux or macOS. Keep a development VM around between sessions, or give a coding agent a [fresh one for each job](/docs/lifetimes/#run-a-job-in-a-vm-of-its-own). You can run a command as soon as the guest is ready, collect its output and let Roost delete the VM on a timer.
 
 [Install Roost](/docs/installation/), then [create your first VM](/docs/start/). You'll log in over SSH without looking up an IP address and see what survives a restart.
 

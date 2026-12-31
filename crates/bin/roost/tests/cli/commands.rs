@@ -44,9 +44,7 @@ fn commands(node: &Node) -> Vec<(Vec<String>, &'static str)> {
         ("vm clone web copy", "vm.clone"),
         ("vm unlock web", "vm.unlock"),
         ("vm log web --previous", "vm.log"),
-        ("sandbox run debian-13 --delete-after 5m", "vm.create"),
         ("vm create web --delete-after 5m", "vm.create"),
-        ("sandbox run debian-13 --dry-run", "placement.plan"),
         ("image list", "image.list"),
         ("image show debian-13", "image.get"),
         (
@@ -648,10 +646,6 @@ async fn a_dry_run_shows_the_decision_and_creates_nothing() {
     let args = ["vm", "create", "web", "--image", "debian-13", "--dry-run"];
     let taken = Node::start(everything).fails(&args, 1).await;
     let said = "there already is a VM web in the project default";
-    assert!(taken.contains(said), "{taken}");
-
-    let args = ["sandbox", "run", "debian-13", "--name", "web", "--dry-run"];
-    let taken = Node::start(everything).fails(&args, 1).await;
     assert!(taken.contains(said), "{taken}");
 
     let node = Node::start(|seen| match seen.op.id {

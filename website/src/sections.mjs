@@ -28,7 +28,6 @@ export const sections = [
             items: [
                 guide('Guest agent', 'guest-agent'),
                 guide('Networking', 'networking'),
-                guide('Sandboxes', 'sandboxes'),
                 guide('Roostop', 'roostop'),
                 guide('Tracking operations', 'operations'),
                 guide('Applying a manifest', 'declarative'),

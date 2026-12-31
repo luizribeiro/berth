@@ -166,7 +166,7 @@ mod tests {
             ..Feature::default()
         };
         let mut features = BTreeMap::from([("vm.create".into(), api)]);
-        for path in ["sandbox.run", "vm.create"] {
+        for path in ["job.run", "vm.create"] {
             let command = Cmd {
                 path: path.into(),
                 about: "Start an instance".into(),
@@ -175,11 +175,11 @@ mod tests {
             command.link(&mut features)?;
         }
         let shared = &features["vm.create"];
-        assert_eq!(shared.commands, ["sandbox.run", "vm.create"]);
+        assert_eq!(shared.commands, ["job.run", "vm.create"]);
         assert_eq!(shared.description.as_deref(), Some("Create a VM"));
         assert_eq!(
             shared.related("vm.create", str::to_owned),
-            ["Used by sandbox.run"]
+            ["Used by job.run"]
         );
         Ok(())
     }

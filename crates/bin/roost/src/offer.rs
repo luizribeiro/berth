@@ -189,7 +189,6 @@ mod tests {
             "vm list",
             "vm create web --image debian-13",
             "image list",
-            "sandbox run debian-13",
             "fleet init",
             "whoami",
         ] {

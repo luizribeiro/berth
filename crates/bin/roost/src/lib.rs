@@ -20,7 +20,6 @@ mod object;
 mod offer;
 mod output;
 mod parse;
-mod sandbox;
 mod settings;
 mod storage;
 mod system;
@@ -32,7 +31,8 @@ use std::{ffi::OsString, process::ExitCode, time::Duration};
 
 use anyhow::Context as _;
 use clap::{
-    ArgMatches, CommandFactory, FromArgMatches as _, Parser, Subcommand, error::ErrorKind,
+    ArgMatches, CommandFactory, FromArgMatches as _, Parser, Subcommand,
+    error::{ContextKind, ContextValue, ErrorKind},
     parser::ValueSource,
 };
 use clap_complete::Shell;
@@ -104,9 +104,6 @@ enum Command {
     /// Create, control and delete VMs.
     #[command(subcommand)]
     Vm(vm::Command),
-    /// Run disposable VMs.
-    #[command(subcommand)]
-    Sandbox(sandbox::Command),
     /// Manage the images that disks start from.
     #[command(subcommand)]
     Image(image::Command),
@@ -169,7 +166,9 @@ impl Cli {
         args: impl IntoIterator<Item = impl Into<OsString> + Clone>,
     ) -> Result<Self, clap::Error> {
         let mut command = command();
-        let matches = command.try_get_matches_from_mut(args)?;
+        let matches = command
+            .try_get_matches_from_mut(args)
+            .map_err(name_replacement)?;
         let mut cli = Self::from_arg_matches(&matches)?;
         let is_typed = |name| matches.value_source(name) == Some(ValueSource::CommandLine);
         let (context_typed, instance_typed) = (is_typed("context"), is_typed("instance"));
@@ -212,6 +211,21 @@ impl Cli {
     }
 }
 
+/// Scripts, notes and the pages of others go on naming what an older version had.
+fn name_replacement(mut error: clap::Error) -> clap::Error {
+    let names = |kind, former: &str| match error.get(kind) {
+        Some(ContextValue::String(name)) => name == former,
+        _ => false,
+    };
+    if names(ContextKind::InvalidSubcommand, "sandbox") {
+        let tip = "`roost vm create --image IMAGE --delete-after 1h` makes a VM that is deleted \
+                   after that time";
+        let tip = ContextValue::StyledStrs(vec![tip.into()]);
+        error.insert(ContextKind::Suggested, tip);
+    }
+    error
+}
+
 fn reads_input(matches: &ArgMatches) -> bool {
     let mut values = (matches.ids())
         .filter_map(|id| matches.try_get_raw(id.as_str()).ok().flatten())
@@ -248,7 +262,6 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
     let app = App::new(cli.global, may_offer)?;
     let result = match cli.command {
         Command::Vm(command) => vm::run(&app, command).await,
-        Command::Sandbox(command) => sandbox::run(&app, command).await,
         Command::Image(command) => image::run(&app, command).await,
         Command::Volume(command) => volume::run(&app, command).await,
         Command::Backup(command) => backup::run(&app, command).await,
@@ -303,7 +316,6 @@ mod tests {
         [
             rows,
             vm::bindings(),
-            sandbox::bindings(),
             image::bindings(),
             volume::bindings(),
             backup::bindings(),
@@ -332,6 +344,19 @@ mod tests {
     #[test]
     fn the_arguments_are_consistent() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn whoever_types_a_former_command_hears_what_does_the_same() {
+        let said = |line: &str| {
+            let args = ["roost"].into_iter().chain(line.split(' '));
+            let error = Cli::from_args(args).err().unwrap();
+            assert_eq!(error.exit_code(), 2, "{line}");
+            error.to_string()
+        };
+        let now = "`roost vm create --image IMAGE --delete-after 1h`";
+        assert!(said("sandbox run debian-13 --cpus 2").contains(now));
+        assert!(!said("sandboxes").contains(now));
     }
 
     #[test]

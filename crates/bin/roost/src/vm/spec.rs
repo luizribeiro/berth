@@ -285,14 +285,6 @@ impl LifetimeOptions {
     }
 }
 
-/// Without whatever says that the VM stays.
-pub fn delete_after(spec: &mut VmSpec, seconds: u64) {
-    spec.persistent = None;
-    spec.ttl_seconds = None;
-    spec.on_expire = None;
-    spec.delete_after_seconds = Some(seconds);
-}
-
 #[derive(Debug, Default, clap::Args)]
 #[command(next_help_heading = "Placement")]
 struct PlacementOptions {

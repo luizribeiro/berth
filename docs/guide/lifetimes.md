@@ -46,6 +46,35 @@ Check the `NEXT` column of `roost vm list` for what comes next, such as `stopped
 
 The first two timers count only time during which Roost has been watching. A laptop that was asleep or switched off for a month deletes nothing because of them when it comes back. The hard end counts from creation, whether the host is on or not.
 
+## Run a job in a VM of its own
+
+Give a build or an experiment a fresh VM with a hard end. Use trusted images and workloads, and keep mutually untrusted tenants on separate hosts.
+
+```sh
+roost vm create job --image debian-13 --delete-after 10m --stop-timeout 10s \
+  --cpus 2 --memory 2G --disk 10G
+roost vm exec job -- uname -a > job-kernel.txt
+```
+
+The file is on your computer, so it's still there after the VM has gone with its disk. Time runs from creation, whether or not your terminal stays open. Ten seconds are enough for the guest to shut down at the end, because nothing on its disk is worth a longer wait. You don't have to wait for the end either, and can run `roost vm delete job` as soon as you have the result.
+
+On Linux KVM, such a VM reaches the internet and [not your local network](/docs/networking/). To work offline, pass `--network none`. The [guest agent](/docs/guest-agent/) still works, though Debian may spend two minutes waiting for a network card during boot.
+
+## Stop a VM at a set time and keep its disks
+
+With `--stop-after`, a VM is persistent and stops once, this long after its creation.
+
+```sh
+roost vm create nightly --image debian-13 --stop-after 8h --reach internet
+```
+
+Once that time has passed, remove it before you start the VM again.
+
+```sh
+roost vm set nightly --persistent
+roost vm start nightly
+```
+
 ## What counts as use
 
 - An open `roost vm ssh`, `exec` or `cp`, until it ends
