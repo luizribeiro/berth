@@ -151,6 +151,7 @@ impl Vm {
             restart_at: None,
             idle: None,
             delete_at: None,
+            kept_longer: None,
             lock: None,
             conditions: Vec::new(),
             missing: Vec::new(),
@@ -214,6 +215,10 @@ pub struct VmStatus {
     /// later while the node or its host is down. `expiresAt` may come sooner.
     #[serde(default)]
     pub delete_at: Option<UnixMillis>,
+    /// For how long the node keeps a VM that is stopped, and why, if that is longer than
+    /// `keepStoppedSeconds`.
+    #[serde(default)]
+    pub kept_longer: Option<String>,
     pub lock: Option<LockInfo>,
     pub conditions: Vec<Condition>,
     /// What VMs usually have, and this one does without. It is no fault, and the VM runs.

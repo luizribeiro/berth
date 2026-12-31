@@ -19,7 +19,7 @@ use roost_store::{Record, Tx};
 use roost_types::{
     Autostart, Blake3, Generation, GiB, HowTaken, ImageFormat, Incarnation, Labels, LoginName,
     Manager, MiB, Millis, Name, NodeId, OperationId, Origins, RuntimeId, Sha256, UniqueName,
-    UnixMillis, VmId, VolumeId,
+    UnixMillis, VmId, VolumeId, time_text,
 };
 use serde::{Deserialize, Serialize};
 
@@ -824,6 +824,20 @@ impl VmRow {
             built_in::KEEP_STOPPED_SECONDS
         };
         Some(Millis(seconds.max(least).saturating_mul(1_000)))
+    }
+
+    /// That in words, with the reason, if the spec says less.
+    pub fn kept_longer(&self, stopped: &StoppedCounter) -> Option<String> {
+        let own = self.spec().lifetime().keep_stopped()?.saturating_mul(1_000);
+        let least = time_text(built_in::KEEP_STOPPED_SECONDS);
+        let why = if self.last_run.is_none() {
+            "it has not run yet"
+        } else if !stopped.end_was_wanted() {
+            "somebody may still have needed it when it went down"
+        } else {
+            "a time below 1h holds only from its next stop on"
+        };
+        (self.kept_for(stopped)? > Millis(own)).then(|| format!("for {least}, because {why}"))
     }
 
     /// Whether others may have the CPUs and the memory of the VM while it is down.

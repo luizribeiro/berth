@@ -156,6 +156,13 @@ impl Node {
         Some(wall.after(watch.not_before_retry(left_at).saturating_sub(now)))
     }
 
+    /// For how long a VM that is down is kept, and why, if its spec says less.
+    pub fn kept_longer(&self, row: &VmRow) -> Option<String> {
+        let is_so = |now: &VmActivity| now.run == row.last_run && row.lock.is_none();
+        let now = self.activity(row.id).filter(is_so)?;
+        row.kept_longer(&now.counter())
+    }
+
     /// What an earlier look or an earlier roostd wrote down.
     pub async fn activities(&self) -> Result<BTreeMap<VmId, VmActivity>, Problem> {
         let known = self.readable::<VmActivity>().await?.into_iter();

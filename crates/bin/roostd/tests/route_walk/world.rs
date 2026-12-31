@@ -271,6 +271,7 @@ pub struct Answer {
 pub fn apart_from_idle(mut vm: Vm) -> Vm {
     vm.status.idle = None;
     vm.status.delete_at = None;
+    vm.status.kept_longer = None;
     vm
 }
 

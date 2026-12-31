@@ -235,6 +235,7 @@ impl Node {
             restart_at: restarts_in.map(|time| self.deps.clock.now().after(time)),
             idle: self.idle(&row),
             delete_at: self.delete_at(&row),
+            kept_longer: (running.is_none().then(|| self.kept_longer(&row))).flatten(),
             lock: row.lock,
             conditions,
             missing: self.missing(definition, earlier),

@@ -8909,6 +8909,14 @@
               }
             ]
           },
+          "keptLonger": {
+            "default": null,
+            "description": "For how long the node keeps a VM that is stopped, and why, if that is longer than\n`keepStoppedSeconds`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "lastStop": {
             "anyOf": [
               {

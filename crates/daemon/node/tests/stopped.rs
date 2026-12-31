@@ -225,6 +225,11 @@ fn whoever_changes_a_stopped_vm_while_roostd_starts_has_the_whole_time_again() {
     }
 }
 
+/// Why a VM is kept for longer than its spec says.
+const NEVER_RAN: &str = "for 7d, because it has not run yet";
+const NEEDED: &str = "for 7d, because somebody may still have needed it when it went down";
+const SHORTENED_LATER: &str = "for 7d, because a time below 1h holds only from its next stop on";
+
 /// With 0, stopping the VM deletes it. Whoever stopped it before that was set has not done so.
 #[tokio::test]
 async fn whoever_lets_a_stopped_vm_go_at_once_has_a_week_to_think_again() {
@@ -269,6 +274,8 @@ async fn whoever_lets_a_stopped_vm_go_at_once_has_a_week_to_think_again() {
         assert_eq!(node.vm(*vm).await.spec.keep_stopped_seconds, Some(0));
         let left = goes_in(&world, &node, *vm).await;
         assert!(left.abs_diff(WEEK) < 60, "{way}: {left}");
+        let why = node.vm(*vm).await.status.kept_longer;
+        assert_eq!(why.as_deref(), Some(SHORTENED_LATER), "{way}");
     }
 }
 
@@ -296,6 +303,9 @@ async fn whoever_stops_a_vm_has_to_know_that_it_goes_within_the_hour() {
         }
         let left = goes_in(&world, &node, vm).await;
         assert!(left.abs_diff(kept) < 60, "{before} {after:?}: {left}");
+        let why = node.vm(vm).await.status.kept_longer;
+        let is_news = (kept == WEEK).then_some(SHORTENED_LATER);
+        assert_eq!(why.as_deref(), is_news, "{before} {after:?}");
     }
 }
 
@@ -372,9 +382,13 @@ async fn an_ephemeral_vm_goes_once_it_was_stopped_for_as_long_as_its_spec_says()
     let world = World::new();
     let node = world.boot().await;
     let vm = runs(&node, "web", 600).await;
+    assert_eq!(node.vm(vm).await.status.kept_longer, None, "it runs");
     node.power(vm, PowerVerb::Stop).await;
     passes(&world, Millis(9 * MINUTE.0)).await;
     assert_eq!(there(&node).await, named(["web"]));
+    let status = node.vm(vm).await.status;
+    assert!(status.delete_at.is_some());
+    assert_eq!(status.kept_longer, None);
     // The host slept. Nobody could do anything meanwhile.
     world.clock.pass(Millis(8 * 24 * 60 * MINUTE.0));
     world.host.looked().await;
@@ -666,6 +680,17 @@ fn goes(end: End, at_once: bool) {
         } else {
             let left = goes_in(&world, &node, vm).await;
             assert!(left.abs_diff(WEEK) < 60, "{left}");
+            let whys: &[_] = match end {
+                End::NeverRan | End::GivenUpBeforeItRan => &[NEVER_RAN],
+                End::StopThenZero | End::StopThenTwoChanges | End::PoweroffThenZero => {
+                    &[SHORTENED_LATER]
+                }
+                // The change can come before the end of the stop or after it.
+                End::IdleStopThenZero => &[NEEDED, SHORTENED_LATER],
+                _ => &[NEEDED],
+            };
+            let why = node.vm(vm).await.status.kept_longer.unwrap();
+            assert!(whys.contains(&why.as_str()), "{why}");
         }
     });
     if !at_once {
