@@ -14,6 +14,14 @@ let
   joined = cfg.node.fleet.joinTokenFile != null;
   isEmpty = value: value == null || value == { } || value == [ ];
   misplaced = lib.filter (name: !isEmpty cfg.${name}) generated.fleetWide;
+  # A node shares the type of its defaults with the project and the fleet.
+  lifetimes = lib.optionals (cfg.nodeSettings != null) (
+    lib.filter (name: cfg.nodeSettings.defaults.${name} != null) [
+      "persistent"
+      "idleTimeoutSeconds"
+      "keepStoppedSeconds"
+    ]
+  );
 in
 {
   imports = [ ./settings.nix ];
@@ -68,6 +76,15 @@ in
           This node joins another node's fleet, so ${
             lib.concatMapStringsSep ", " (name: "services.roost.${name}") misplaced
           } must be set on the home node of that fleet.
+        '';
+      }
+      {
+        assertion = lifetimes == [ ];
+        message = ''
+          How long a VM lives must not depend on where it was placed, so ${
+            lib.concatMapStringsSep ", " (name: "services.roost.nodeSettings.defaults.${name}") lifetimes
+          } must be a default of a project or of the fleet. A node can only limit it, in
+          services.roost.node.limits.vm.
         '';
       }
     ];

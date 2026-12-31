@@ -61,7 +61,8 @@ The module does not open the firewall for the ports of VMs. A port that others s
 
 `projects`, `users`, `groups`, `roles`, `acl`, `tokens`, `devices`, `relays`,
 `backupKeys`, `nodes`, `grants`, `storagePools`, `images`, `volumes` and `vms`, each by name;
-`nodeSettings` for the node itself; `revokedKeys`; and `fleet.signedChanges`.
+`fleetSettings` with the defaults and limits for all VMs; `nodeSettings` for the
+node itself; `revokedKeys`; and `fleet.signedChanges`.
 All of them are options of `services.roost`. Next to `spec`, every entry can
 have `labels`. `volumes` and `vms` are in the project `default` unless they have
 a `project`.
@@ -111,6 +112,11 @@ $ journalctl -u roost-converge     # what it did
   it with `roost vm show`, and start or stop it.
 - **A node that is down** is reported. Its VMs are never made a second time
   elsewhere.
+- **`persistent`, `idleTimeoutSeconds` and `keepStoppedSeconds`** in the
+  `defaults` of a project or in `fleetSettings.defaults` say how long new VMs
+  live that somebody makes in another way. `nodeSettings.defaults` refuses them,
+  because how long a VM lives must not depend on where it was placed. A hard end
+  has no default, only the limit `fleetSettings.limits.vm.deleteAfterSeconds`.
 - **A declared VM is persistent**, whatever the default of its project is. With
   `spec.ttlSeconds` it is stopped at a time and keeps its disks. It cannot have
   `persistent = false` or one of the timers of ephemeral VMs, because the next

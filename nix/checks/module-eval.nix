@@ -37,6 +37,7 @@ let
     }).config;
   works = module: (builtins.tryEval (configOf module).system.build.toplevel.drvPath).success;
   withSettings = lib.mapAttrs (_: settings: { services.roost = settings; });
+  days = count: count * 24 * 60 * 60;
   withUsers = count: {
     users.users = lib.genAttrs' (lib.range 1 count) (
       number: lib.nameValuePair "user${toString number}" { isNormalUser = true; }
@@ -98,6 +99,14 @@ let
       "an unknown limit for the fleet".fleetSettings.limits.vm.floppies = 1;
       "a fleet limit under which there is no VM".fleetSettings.limits.vm.memoryMib = 64;
       "a project limit that allows nothing".fleetSettings.projectLimits.lab.agent.install = [ ];
+      "new VMs of a node that end by themselves".nodeSettings.defaults.persistent = false;
+      "new VMs of a node that stay".nodeSettings.defaults.persistent = true;
+      "an idle timeout for a node".nodeSettings.defaults.idleTimeoutSeconds = 3600;
+      "a time for which a node keeps stopped VMs".nodeSettings.defaults.keepStoppedSeconds = 0;
+      "an idle timeout that is too short".fleetSettings.defaults.idleTimeoutSeconds = 299;
+      "an idle timeout that is too long".fleetSettings.defaults.idleTimeoutSeconds = days 91;
+      "a stopped VM that is kept for too long".projects.lab.spec.defaults.keepStoppedSeconds = days 91;
+      "a hard end for a project".projects.lab.spec.defaults.deleteAfterSeconds = 3600;
     }
     // {
       "no room for the accounts of VMs" = withUsers 13;
@@ -114,6 +123,19 @@ let
         limits.vm.vcpus = 8;
         projectLimits.lab.vm.ttlSeconds = 3600;
       };
+      "new VMs that end by themselves, but not in one project" = {
+        fleetSettings.defaults = {
+          persistent = false;
+          idleTimeoutSeconds = 300;
+          keepStoppedSeconds = 0;
+        };
+        projects.lab.spec.defaults.persistent = true;
+      };
+      "new VMs that live as long as they can by default".projects.lab.spec.defaults = {
+        idleTimeoutSeconds = days 90;
+        keepStoppedSeconds = days 90;
+      };
+      "other defaults for a node".nodeSettings.defaults.stop.gracefulTimeoutSeconds = 60;
       "backups on another disk and somebody who can open them" = {
         node.backupRoots.usb.path = "/mnt/usb/roost";
         backupKeys.owner.spec.recipient = "age1pq1example";
@@ -228,10 +250,17 @@ lib.throwIfNot (wrong == [ ]) (lib.concatStringsSep "\n" wrong) (
             vm.memoryMib = 4096;
           };
         }).environment.etc."roost/node.toml".source;
+      reasons = pkgs.writeText "reasons" (
+        lib.concatMapStrings (test: test.message) (
+          lib.filter (test: !test.assertion)
+            (configOf { services.roost.nodeSettings.defaults.keepStoppedSeconds = 0; }).assertions
+        )
+      );
     }
     ''
       check-jsonschema --schemafile $manifestSchema $manifests
       check-jsonschema --schemafile $vmSchema $vm
+      grep --quiet "nodeSettings.defaults.keepStoppedSeconds must be a default of a project" $reasons
       grep --quiet "memoryMib = 4096" $limited
       grep --quiet 'install = \["off"\]' $limited
       echo $evaluated > $out
