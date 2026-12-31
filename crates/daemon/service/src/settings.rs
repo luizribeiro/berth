@@ -13,7 +13,9 @@ use roost_spec::{
     Asker, CompleteSpec, Completed, FieldError, Level, Lifetime, SpecChange, VmSpec, code, resolve,
     rewrite,
 };
-use roost_types::{Millis, Name, Reach, SettingOrigin, USUAL_CPU_WEIGHT, UniqueName, UnixMillis};
+use roost_types::{
+    Manager, Millis, Name, Reach, SettingOrigin, USUAL_CPU_WEIGHT, UniqueName, UnixMillis,
+};
 
 use crate::{Deps, NodeConfig, WriteOptions};
 
@@ -117,10 +119,11 @@ fn with_defaults<'a>(
 pub fn complete_for(
     context: &AuthContext<'_>,
     by: &Principal,
+    manager: Option<&Manager>,
     asked: &VmSpec,
     project: &Name,
 ) -> Result<Completed, Problem> {
-    complete_within(context, by, asked, project, |levels| levels)
+    complete_within(context, by, manager, asked, project, |levels| levels)
 }
 
 /// The same for a request that may have made its VM before. A limit that came later says nothing about
@@ -129,19 +132,20 @@ pub fn complete_for(
 pub async fn complete_or_find(
     context: &AuthContext<'_>,
     by: &Principal,
+    manager: Option<&Manager>,
     asked: &VmSpec,
     project: &Name,
     is_made: impl Future<Output = Result<bool, Problem>>,
 ) -> Result<Completed, Problem> {
     let is_limit = |field: &FieldError| field.code == code::OVER_LIMIT;
-    let refused = match complete_for(context, by, asked, project) {
+    let refused = match complete_for(context, by, manager, asked, project) {
         Err(problem) if !problem.fields.is_empty() && problem.fields.iter().all(is_limit) => {
             problem
         }
         done => return done,
     };
     match is_made.await {
-        Ok(true) => complete_made(context, by, asked, project),
+        Ok(true) => complete_made(context, by, manager, asked, project),
         Ok(false) => Err(refused),
         // Most requests are new, so the limit is what the caller has to hear.
         Err(unknown) => Err(refused.with_hint(unknown.detail)),
@@ -152,10 +156,11 @@ pub async fn complete_or_find(
 fn complete_made(
     context: &AuthContext<'_>,
     by: &Principal,
+    manager: Option<&Manager>,
     asked: &VmSpec,
     project: &Name,
 ) -> Result<Completed, Problem> {
-    complete_within(context, by, asked, project, |levels| {
+    complete_within(context, by, manager, asked, project, |levels| {
         let defaults = levels.into_iter();
         let defaults = defaults.map(|level| Level::new(level.origin, Some(level.defaults), None));
         defaults.collect()
@@ -165,13 +170,14 @@ fn complete_made(
 fn complete_within<'a>(
     context: &AuthContext<'a>,
     by: &Principal,
+    manager: Option<&Manager>,
     asked: &VmSpec,
     project: &Name,
     count: impl FnOnce(Vec<Level<'a>>) -> Vec<Level<'a>>,
 ) -> Result<Completed, Problem> {
     let policy = context.policy;
     let Principal::Workload(who) = by else {
-        return complete(asked, Asker::Person, &count(levels(policy, project)));
+        return complete(asked, for_whom(manager), &count(levels(policy, project)));
     };
     let guest = |most: &Ceilings| Asker::Guest {
         persistent: most.persistent,
@@ -198,15 +204,23 @@ fn complete_within<'a>(
     )
 }
 
+/// A guest is never a manager.
+fn for_whom(manager: Option<&Manager>) -> Asker {
+    manager.map_or(Asker::Person, |_| Asker::Manager)
+}
+
 /// Who asks the node that will run the VM. The home node cut what nobody said to the grant, and the
 /// lease has the result.
-pub fn asker(lease: Option<&Lease>) -> Asker {
-    lease.map_or(Asker::Person, |lease| Asker::Guest {
-        persistent: lease.demand.ttl_seconds.is_none(),
-        max_ttl_seconds: lease.demand.ttl_seconds.unwrap_or(u64::MAX),
-        reach: lease.demand.reach,
-        cpu_weight: lease.demand.cpu_weight,
-    })
+pub fn asker(lease: Option<&Lease>, manager: Option<&Manager>) -> Asker {
+    lease.map_or_else(
+        || for_whom(manager),
+        |lease| Asker::Guest {
+            persistent: lease.demand.ttl_seconds.is_none(),
+            max_ttl_seconds: lease.demand.ttl_seconds.unwrap_or(u64::MAX),
+            reach: lease.demand.reach,
+            cpu_weight: lease.demand.cpu_weight,
+        },
+    )
 }
 
 /// How a change brings the end of a VM closer.
@@ -433,7 +447,7 @@ mod tests {
             let spec = json!({ "cpu": { "vcpus": vcpus } });
             let spec = serde_json::from_value(spec).unwrap();
             // The project of the request says nothing for a guest.
-            complete_for(&context, &guest, &spec, &name("other"))
+            complete_for(&context, &guest, None, &spec, &name("other"))
         };
         // Whoever has no grant is refused for that, and not for a limit.
         assert!(ask(&policy, Some(64)).is_ok());
@@ -479,6 +493,27 @@ mod tests {
             spec.ceilings.persistent = persistent;
             grant(&mut policy, spec);
             assert_eq!(end(&policy), expected);
+        }
+
+        // The project of the grant says how long the VM lives, where the grant leaves that open.
+        let of_lab = json!({ "defaults": { "persistent": false, "idleTimeoutSeconds": 900 } });
+        let of_lab = serde_json::from_value(of_lab).unwrap();
+        put(&mut policy, "lab", PolicySpec::Project(of_lab));
+        for (persistent, expected) in [
+            (true, (Some(900), Some(604_800), None)),
+            (false, (Some(900), None, Some(600))),
+        ] {
+            let mut spec = to(Privilege::VmCreate);
+            spec.ceilings.max_ttl_seconds = 600;
+            spec.ceilings.persistent = persistent;
+            grant(&mut policy, spec);
+            let lifetime = ask(&policy, None).unwrap().spec.lifetime();
+            let found = (
+                lifetime.idle(),
+                lifetime.keep_stopped(),
+                lifetime.delete_after(),
+            );
+            assert_eq!(found, expected);
         }
     }
 

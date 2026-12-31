@@ -15,7 +15,7 @@ use roost_api::{
     NodeSettings, OpKind, OpState, Operation, PatchVm, Problem, ProblemCode, PutVm, StopReason, Vm,
     VmLog,
 };
-use roost_auth::{ChannelPrincipal, Permit, Principal, Privilege, Target, WorkloadId};
+use roost_auth::{ChannelPrincipal, Permit, PolicySpec, Principal, Privilege, Target, WorkloadId};
 use roost_fleet_core::{RefusalClass, ReserveReply, ReserveRequest};
 use roost_host::HostEffects as _;
 use roost_hostfx::{Ring, UnitKind, UnitManager as _, find_volume};
@@ -174,12 +174,13 @@ async fn a_vm_gets_nesting_only_from_a_permit_that_includes_it() {
     assert_eq!(nest(&[], true).await, Err(ProblemCode::Forbidden));
 }
 
-/// Between the decision and this, a limit could have been taken back that made such VMs ephemeral.
+/// Between the decision and this, a limit or a default could have been taken back that made such VMs
+/// ephemeral.
 #[tokio::test]
 async fn a_new_vm_is_persistent_only_from_a_permit_that_includes_it() {
     let world = World::new();
-    let node = world.boot().await;
-    let ask = async |called: &str, spec: Value| {
+    let (node, fleet) = world.boot_in_fleet().await;
+    let ask_for = async |manager: Option<&str>, called: &str, spec: Value| {
         let vm = node.new_id();
         let body = create(called, spec).to_string().into_bytes();
         let who = ChannelPrincipal::LocalAdmin {
@@ -190,12 +191,13 @@ async fn a_new_vm_is_persistent_only_from_a_permit_that_includes_it() {
             vm,
             evidence: node.evidence(who, &body, "/v1/vms"),
             create: Bytes64(body),
-            manager: None,
+            manager: manager.map(|manager| name(manager).into()),
         };
         let target = Target::new_vm(name("default"), node.me());
         let permit = node.permit("vm.create", &target);
         node.admission.reserve(&permit, request).await.unwrap()
     };
+    let ask = async |called: &str, spec: Value| ask_for(None, called, spec).await;
     // As an error, it would look like something that went wrong on the node.
     let ReserveReply::Refuse(refusal) = ask("web", json!({})).await else {
         panic!("nobody may keep this VM");
@@ -205,6 +207,20 @@ async fn a_new_vm_is_persistent_only_from_a_permit_that_includes_it() {
     let ends = json!({ "deleteAfterSeconds": 3600 });
     let reply = ask("job", ends).await;
     assert!(matches!(reply, ReserveReply::Reserved(_)), "{reply:?}");
+
+    let by_default = |persistent| {
+        let settings = json!({ "defaults": { "persistent": persistent } });
+        let settings = PolicySpec::Settings(serde_json::from_value(settings).unwrap());
+        fleet.put("fleet", &settings);
+    };
+    by_default(false);
+    let reply = ask("plain", json!({})).await;
+    assert!(matches!(reply, ReserveReply::Reserved(_)), "{reply:?}");
+    let reply = ask_for(Some("tofu"), "declared", json!({})).await;
+    assert!(matches!(reply, ReserveReply::Refuse(_)), "{reply:?}");
+    by_default(true);
+    let reply = ask("web", json!({})).await;
+    assert!(matches!(reply, ReserveReply::Refuse(_)), "{reply:?}");
 }
 
 #[tokio::test]

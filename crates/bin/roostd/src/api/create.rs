@@ -133,14 +133,14 @@ impl Call {
     pub(super) async fn completed(&self, create: &CreateVm) -> Result<Completed, Problem> {
         let (roster, by) = (self.roster()?, self.principal()?);
         let (context, spec, project) = (self.context(&roster), &create.spec, &create.project);
-        let placement = self.deps().late.placement()?;
+        let (placement, manager) = (self.deps().late.placement()?, self.manager()?);
         let is_made = async {
             match create.id {
                 Some(vm) => placement.may_have_made(vm, project).await,
                 None => Ok(false),
             }
         };
-        settings::complete_or_find(&context, by, spec, project, is_made).await
+        settings::complete_or_find(&context, by, manager.as_ref(), spec, project, is_made).await
     }
 
     /// The same for a request to make the VM. Whoever repeats one wants to know what became of it, and
@@ -192,7 +192,7 @@ impl Call {
         };
         let placement = self.deps().late.placement()?;
         if self.guest()?.is_none() {
-            return placement.plan(&permit, request).await;
+            return placement.plan(&permit, request, self.manager()?).await;
         }
         // Placement knows nothing of grants, and what it says must not tell a guest of other nodes.
         let eligible = self.eligible(&create.spec)?;
@@ -206,7 +206,7 @@ impl Call {
         let others = roster.nodes().filter(|node| !eligible.contains(&node.id));
         let not_on = &mut request.spec.placement.require.not_on;
         not_on.extend(others.map(|node| node.name.clone()));
-        let plan = placement.plan(&permit, request).await;
+        let plan = placement.plan(&permit, request, None).await;
         let mut plan = plan.map_err(|problem| Problem {
             hint: None,
             ..problem

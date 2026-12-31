@@ -880,6 +880,43 @@ async fn a_manager_gets_its_vm_again_and_nobody_elses() {
     assert_eq!(two.unwrap_err().code, ProblemCode::AlreadyExists);
 }
 
+/// An older manager does not say that its VM stays. A node that keeps none would refuse it, so whoever
+/// chooses the node has to know that the VM has a manager.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_vm_with_a_manager_goes_where_one_may_stay() {
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
+    // So much more is free on the second one that a slow answer does not outweigh it.
+    with_memory(&world, &[1200, 65536]);
+    world.nodes[1].fake.state().speaks =
+        Some(|facts| facts["limits"] = json!({ "vm": { "persistent": false } }));
+    let goes = json!({ "defaults": { "persistent": false } });
+    let goes = PolicySpec::Settings(serde_json::from_value(goes).unwrap());
+    put(&world, "fleet", goes).await;
+    let [first, second] = [0, 1].map(|at| world.nodes[at].id());
+    for (called, manager, may_run_on) in [
+        ("plain", None, &[second, first][..]),
+        ("declared", Some("tofu"), &[first]),
+    ] {
+        let create = vm(called, 1024);
+        let home = &world.nodes[0];
+        let target = Target::new_vm(name("default"), home.id());
+        let permit = home.permit("placement.plan", &World::alice(), &target);
+        let permit = permit.unwrap();
+        let request = PlanRequest {
+            id: None,
+            project: name("default"),
+            spec: create.spec.clone(),
+        };
+        let by = manager.map(|manager| name(manager).into());
+        let plan = home.fleet.placement.plan(&permit, request, by);
+        let chosen = plan.await.unwrap().decision.chosen;
+        let chosen: Vec<_> = chosen.iter().map(|scored| scored.node).collect();
+        assert_eq!(chosen, may_run_on, "{called}");
+        let created = world.create_managed(0, &create, manager).await.unwrap();
+        assert_eq!(place_of(&created), may_run_on[0], "{called}");
+    }
+}
+
 /// Both have a service that is called nix.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_name_that_two_nodes_declare_belongs_to_the_first() {
@@ -984,7 +1021,8 @@ async fn a_plan_says_why_a_node_was_not_chosen() {
         project: name("default"),
         spec: vm("web", 1024).spec,
     };
-    let plan = node.fleet.placement.plan(&permit, request).await.unwrap();
+    let plan = node.fleet.placement.plan(&permit, request, None);
+    let plan = plan.await.unwrap();
     let decision = plan.decision;
     assert_eq!(decision.chosen[0].node, world.nodes[1].id());
     let rejected: BTreeSet<_> = decision
@@ -1218,6 +1256,7 @@ async fn a_vm_is_near_another_only_for_whoever_may_see_that() {
                 project,
                 spec,
             },
+            None,
         );
         let chosen = plan.await.unwrap().decision.chosen;
         chosen
@@ -1318,7 +1357,7 @@ fn asked_by(
     let nodes: Vec<_> = world.nodes.iter().map(|node| node.id()).collect();
     let guest = Principal::Workload(who.clone());
     let auth = roster.auth(me, now);
-    let completed = settings::complete_for(&auth, &guest, &create.spec, &create.project)?;
+    let completed = settings::complete_for(&auth, &guest, None, &create.spec, &create.project)?;
     let needs = Needs::of(&Ask {
         create,
         spec: &completed.spec,
@@ -1508,6 +1547,18 @@ async fn a_node_keeps_no_vm_for_somebody_who_may_only_have_ephemeral_ones() {
     job.spec.delete_after_seconds = Some(3600);
     let (reply, _) = answer(&world, for_bob(&world, &job)).await;
     assert!(matches!(reply, ReserveReply::Reserved(_)), "{reply:?}");
+
+    let goes = json!({ "defaults": { "persistent": false } });
+    let goes = PolicySpec::Settings(serde_json::from_value(goes).unwrap());
+    put(&world, "fleet", goes).await;
+    let (reply, _) = answer(&world, for_bob(&world, &vm("plain", 1024))).await;
+    assert!(matches!(reply, ReserveReply::Reserved(_)), "{reply:?}");
+    // An older one does not say that the VM stays.
+    let declared = for_bob_as(&world, &vm("declared", 1024), Some(name("tofu").into()));
+    let (reply, verdict) = answer(&world, declared).await;
+    assert!(matches!(reply, ReserveReply::Refuse(_)), "{reply:?}");
+    let code = DenyCode::UseDenied { index: 1 };
+    assert_eq!(verdict, Verdict::Deny { code });
 }
 
 #[tokio::test(flavor = "multi_thread")]

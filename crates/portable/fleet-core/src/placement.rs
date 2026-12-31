@@ -497,7 +497,7 @@ mod tests {
     };
     use roost_caps::Cap;
     use roost_spec::{Asker, VmSpec, code, resolve};
-    use roost_types::SettingLimits;
+    use roost_types::{SettingLimits, VmDefaults};
     use serde_json::json;
 
     use super::*;
@@ -987,6 +987,13 @@ mod tests {
         let limits: Vec<SettingLimits> = (of_nodes.iter())
             .map(|vm| serde_json::from_value(json!({ "vm": vm })).unwrap())
             .collect();
+        let goes = json!({ "persistent": false, "idleTimeoutSeconds": 900 });
+        let goes: VmDefaults = serde_json::from_value(goes).unwrap();
+        let askers = [
+            (Asker::Person, VmDefaults::default()),
+            (Asker::Person, goes),
+            (Asker::Manager, goes),
+        ];
         let lab = lab();
         let mut compared = [0, 0];
         for asked in [
@@ -1000,22 +1007,28 @@ mod tests {
         ] {
             let asked: VmSpec = serde_json::from_value(asked).unwrap();
             // Those of the fleet come from the same list.
-            for of_fleet in &limits {
-                let fleet = Level::new(SettingOrigin::Fleet, None, Some(of_fleet));
-                let Ok(completed) = resolve(&asked, Asker::Person, &[fleet]) else {
+            let of_fleet = limits.iter();
+            for (of_fleet, (asker, defaults)) in
+                of_fleet.flat_map(|limits| askers.iter().map(move |asker| (limits, asker)))
+            {
+                let fleet = Level::new(SettingOrigin::Fleet, Some(defaults), Some(of_fleet));
+                let Ok(completed) = resolve(&asked, *asker, &[fleet]) else {
                     continue;
                 };
                 let needs = requirements(&completed.spec, &BTreeMap::new());
                 let needs = needs.with_defaults(&completed, &[fleet]);
                 for of_node in &limits {
                     let node = Level::new(SettingOrigin::Node, None, Some(of_node));
-                    let takes = resolve(&asked, Asker::Person, &[node, fleet]).is_ok();
+                    let takes = resolve(&asked, *asker, &[node, fleet]).is_ok();
                     let mut attic = candidate(ATTIC);
                     attic.facts.as_mut().unwrap().limits = of_node.clone();
                     let decision = decide(&needs, &placement(json!({})), &[attic], lab.roster());
                     let is_chosen = !decision.chosen.is_empty();
                     let (fleet, node) = (&of_fleet.vm, &of_node.vm);
-                    assert_eq!(is_chosen, takes, "{asked:?} under {fleet:?} and {node:?}");
+                    assert_eq!(
+                        is_chosen, takes,
+                        "{asker:?}: {asked:?} under {fleet:?} and {node:?}"
+                    );
                     compared[usize::from(takes)] += 1;
                 }
             }

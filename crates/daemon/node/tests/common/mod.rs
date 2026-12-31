@@ -606,7 +606,7 @@ impl World {
     pub async fn boot_in_fleet(&self) -> (Node, Arc<TestFleet>) {
         let deps = self.deps();
         let fleet = TestFleet::new(&deps);
-        let placement = Arc::new(TestPlacement(deps.clone(), Arc::default()));
+        let placement = Arc::new(TestPlacement(deps.clone(), Arc::default(), Arc::default()));
         (self.start(deps, fleet.clone(), placement).await, fleet)
     }
 

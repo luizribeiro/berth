@@ -34,9 +34,9 @@ pub struct VmSpec {
     pub stop: StopSpec,
     pub autostart: AutostartSpec,
     /// The VM stays until somebody deletes it. When absent, that is so unless one of the three
-    /// timers below says otherwise. A VM that does not stay is an ephemeral one: it is stopped when
-    /// nobody uses it, and deleted later. To keep a VM, change this to `true`. A whole new spec
-    /// without a word about the lifetime leaves the VM the one that it has.
+    /// timers below or a default says otherwise. A VM that does not stay is an ephemeral one: it is
+    /// stopped when nobody uses it, and deleted later. To keep a VM, change this to `true`. A whole
+    /// new spec without a word about the lifetime leaves the VM the one that it has.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub persistent: Option<bool>,
     /// Stop an ephemeral VM after nobody has used it for this long, 5 minutes to 90 days. An hour

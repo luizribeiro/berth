@@ -700,13 +700,23 @@ impl FleetService for TestFleet {
 /// has checked the evidence like another node would. A manager gets the VM again that it has here.
 ///
 /// While the second is true, every request may have made its VM before, as after a commit whose answer
-/// was lost.
-pub struct TestPlacement(pub Deps, pub Arc<AtomicBool>);
+/// was lost. The third says whose VM the last plan was for.
+pub struct TestPlacement(
+    pub Deps,
+    pub Arc<AtomicBool>,
+    pub Arc<Mutex<Option<Manager>>>,
+);
 
 #[async_trait]
 impl PlacementService for TestPlacement {
-    async fn plan(&self, permit: &Permit, request: PlanRequest) -> Result<PlanReply, Problem> {
+    async fn plan(
+        &self,
+        permit: &Permit,
+        request: PlanRequest,
+        manager: Option<Manager>,
+    ) -> Result<PlanReply, Problem> {
         permit.require("placement.plan")?;
+        *lock(&self.2) = manager;
         let roster = self.0.late.fleet()?.roster();
         let reasons = |node: &NodeRecord| unsuitable(&request.spec.placement, node);
         let (fitting, others): (Vec<_>, Vec<_>) =

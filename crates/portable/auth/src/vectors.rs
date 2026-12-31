@@ -182,6 +182,7 @@ fn policies() {
     whole::<SettingLimits>(&limits);
     let defaults = json!({
         "agent": { "install": "off" }, "stop": { "gracefulTimeoutSeconds": 600 },
+        "persistent": false, "idleTimeoutSeconds": 7200, "keepStoppedSeconds": 86400,
     });
     whole::<VmDefaults>(&defaults);
     let agents = &World::new().policy.grants[&name("agents")];

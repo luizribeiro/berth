@@ -31,7 +31,12 @@ pub trait Admission: Send + Sync {
 
 #[async_trait]
 pub trait PlacementService: Send + Sync {
-    async fn plan(&self, permit: &Permit, request: PlanRequest) -> Result<PlanReply, Problem>;
+    async fn plan(
+        &self,
+        permit: &Permit,
+        request: PlanRequest,
+        manager: Option<Manager>,
+    ) -> Result<PlanReply, Problem>;
     /// `request` has an id. `body` is the exact request body, which the evidence covers. With a
     /// manager, a repeated create returns the VM of the first one, see [`ManagedBinding`].
     async fn create(

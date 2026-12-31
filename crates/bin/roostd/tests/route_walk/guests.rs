@@ -148,7 +148,7 @@ async fn a_guest_keeps_a_vm_only_if_its_grant_says_so() {
         assert_eq!(last, Some(("vm.create".to_owned(), code)), "{words}");
     }
     let some = json!({
-        "maxVms": 10, "totalVcpus": 10, "totalMemory": 9999, "networks": ["user"],
+        "maxVms": 12, "totalVcpus": 12, "totalMemory": 9999, "networks": ["user"],
     });
     grant_with(&world, &web, &[], some.clone()).await;
     for (called, words) in [
@@ -202,6 +202,23 @@ async fn a_guest_keeps_a_vm_only_if_its_grant_says_so() {
         assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
         assert_eq!(made.body["vm"]["spec"]["persistent"], true, "{words}");
     }
+
+    // The grant only allows a VM that stays, and what the guest leaves open the project says.
+    let defaults = json!({ "defaults": { "persistent": false, "idleTimeoutSeconds": 900 } });
+    let of_lab = serde_json::from_value(defaults).unwrap();
+    world.fleet.put("lab", &PolicySpec::Project(of_lab));
+    let made = create(&world, guest, &with("by-default", &json!({}))).await;
+    assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
+    let spec = &made.body["vm"]["spec"];
+    assert_eq!(
+        (&spec["persistent"], &spec["idleTimeoutSeconds"]),
+        (&json!(false), &json!(900))
+    );
+    assert_eq!(spec["deleteAfterSeconds"], Value::Null);
+    let stays = with("still-stays", &json!({ "persistent": true }));
+    let made = create(&world, guest, &stays).await;
+    assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
+    assert_eq!(made.body["vm"]["spec"]["persistent"], true);
 
     // A grant gives nothing that a limit takes from everybody.
     let limits = json!({ "limits": { "vm": { "persistent": false, "deleteAfterSeconds": 30 } } });

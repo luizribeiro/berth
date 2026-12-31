@@ -459,7 +459,7 @@ impl Node {
         };
         hear_of_project(&self.deps, &project.name).await?;
         let (here, now) = (settings::Here::now(&self.deps)?, self.deps.clock.now());
-        let asker = settings::asker(lease.as_ref());
+        let asker = settings::asker(lease.as_ref(), request.manager.as_ref());
         // Once, so that the VM is the one that was compared with the lease.
         let levels = here.levels(&project.name);
         let completed = settings::complete_to_run(&create.spec, asker, &levels)?;

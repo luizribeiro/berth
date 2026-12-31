@@ -2,7 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{Error as _, IgnoredAny},
+};
 
 use crate::{GiB, MiB};
 
@@ -12,6 +15,9 @@ pub const MIN_MEMORY: MiB = MiB(128);
 /// The guest reports every 30 seconds, and a connection that is open and quiet may show a sign of life
 /// only every 90. So a shorter timeout could stop a VM that somebody uses.
 pub const MIN_IDLE_TIMEOUT_SECONDS: u64 = 5 * 60;
+
+/// Whoever wants a VM for longer wants a persistent one. Holds for each of the three timers.
+pub const MAX_EPHEMERAL_SECONDS: u64 = 90 * 24 * 60 * 60;
 
 /// The longest that a guest may take to shut down, whoever asks for it and in whatever way.
 pub const MAX_GRACEFUL_SECONDS: u32 = 60 * 60;
@@ -90,6 +96,44 @@ pub struct VmDefaults {
     pub agent: AgentDefaults,
     #[serde(skip_serializing_if = "StopDefaults::is_empty")]
     pub stop: StopDefaults,
+    /// Whether a new VM stays until somebody deletes it. With `false`, it is stopped when nobody uses
+    /// it, and deleted after it has been stopped for a while. A VM in a manifest stays in any case.
+    /// Only a project and the fleet can say this and the two others, because how long a VM lives must
+    /// not depend on where it was placed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persistent: Option<bool>,
+    /// How long nobody may use an ephemeral VM before it is stopped. This holds also without
+    /// `persistent`, for each VM that is ephemeral for another reason, as `keepStoppedSeconds` does.
+    /// Neither holds for a VM whose request names a hard end.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(range(min = MIN_IDLE_TIMEOUT_SECONDS, max = MAX_EPHEMERAL_SECONDS))
+    )]
+    pub idle_timeout_seconds: Option<u64>,
+    /// How long an ephemeral VM is kept after it has been stopped. With 0, stopping it deletes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_EPHEMERAL_SECONDS)))]
+    pub keep_stopped_seconds: Option<u64>,
+    #[serde(skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub delete_after_seconds: NoHardEnd,
+}
+
+/// There is no default for a hard end, and whoever looks for one hears what to use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NoHardEnd;
+
+impl<'de> Deserialize<'de> for NoHardEnd {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match Option::<IgnoredAny>::deserialize(deserializer)? {
+            None => Ok(Self),
+            Some(_) => Err(D::Error::custom(
+                "a hard end has no default; the limit `deleteAfterSeconds` gives one to every new \
+                 ephemeral VM that names none",
+            )),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -368,10 +412,13 @@ mod tests {
     #[test]
     fn a_setting_that_nobody_made_is_not_sent() {
         assert_eq!(serde_json::to_string(&VmDefaults::default()).unwrap(), "{}");
-        let text = r#"{"agent":{"install":"off"},"stop":{"gracefulTimeoutSeconds":600}}"#;
+        let text = r#"{"agent":{"install":"off"},"stop":{"gracefulTimeoutSeconds":600},"persistent":false,"idleTimeoutSeconds":7200,"keepStoppedSeconds":0}"#;
         let set: VmDefaults = serde_json::from_str(text).unwrap();
         assert_eq!(set.stop.graceful_timeout_seconds, Some(600));
         assert_eq!(set.agent.install, Some(AgentInstall::Off));
+        assert_eq!(set.persistent, Some(false));
+        assert_eq!(set.idle_timeout_seconds, Some(7200));
+        assert_eq!(set.keep_stopped_seconds, Some(0));
         assert_eq!(serde_json::to_string(&set).unwrap(), text);
 
         assert_eq!(
@@ -390,5 +437,15 @@ mod tests {
         assert!(serde_json::from_str::<VmDefaults>(r#"{"screen":{}}"#).is_err());
         assert!(serde_json::from_str::<OnExpire>(r#""archive""#).is_err());
         assert!(serde_json::from_str::<SettingLimits>(r#"{"vm":{"gpus":1}}"#).is_err());
+    }
+
+    #[test]
+    fn whoever_wants_a_hard_end_by_default_hears_of_the_limit() {
+        let read = serde_json::from_str::<VmDefaults>;
+        let refused = read(r#"{"deleteAfterSeconds":86400}"#).unwrap_err();
+        assert!(refused.to_string().contains("the limit"), "{refused}");
+        // Nobody asks for anything with this.
+        let nothing = read(r#"{"deleteAfterSeconds":null}"#).unwrap();
+        assert_eq!(nothing, VmDefaults::default());
     }
 }

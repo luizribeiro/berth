@@ -34,8 +34,8 @@ use roost_service::{
 use roost_store::Store;
 use roost_transport::{Incoming, MemoryTransport, PeerIdentity, ServerLimits, send, serve_stream};
 use roost_types::{
-    BackupId, Blake3, DeviceId, Epoch, InviteId, Millis, Name, NodeId, ReservationId, Sha256,
-    TokenId, UnixMillis, VmId, VmRef,
+    BackupId, Blake3, DeviceId, Epoch, InviteId, Manager, Millis, Name, NodeId, ReservationId,
+    Sha256, TokenId, UnixMillis, VmId, VmRef,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -95,6 +95,8 @@ pub struct World {
     pub asking: Asking,
     /// Nobody can say of any create whether it made its VM before.
     pub is_unsure: Arc<AtomicBool>,
+    /// The manager in the last plan.
+    pub planned_for: Arc<Mutex<Option<Manager>>>,
     backed_up: BackedUp,
 }
 
@@ -334,6 +336,7 @@ impl World {
         let news = News::default();
         let asking = Asking::default();
         let is_unsure = Arc::<AtomicBool>::default();
+        let planned_for = Arc::<Mutex<_>>::default();
         services.vms = Arc::new(Echo {
             vms: services.vms,
             open: streams.clone(),
@@ -344,7 +347,8 @@ impl World {
             asking: asking.clone(),
         });
         services.fleet = fleet.clone();
-        services.placement = Arc::new(TestPlacement(deps.clone(), is_unsure.clone()));
+        let placement = TestPlacement(deps.clone(), is_unsure.clone(), planned_for.clone());
+        services.placement = Arc::new(placement);
         services.access = roost_access::with_converger(deps.clone(), CONVERGER);
         if !with_ledger {
             services.workload = guest.clone();
@@ -373,6 +377,7 @@ impl World {
             news,
             asking,
             is_unsure,
+            planned_for,
             backed_up,
         };
         world.populate();

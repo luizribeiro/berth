@@ -9,7 +9,7 @@ use std::{
 use roost_caps::Offer;
 use roost_types::{
     AgentDefaults, AgentInstall, AgentLimits, Autostart, CutBy, FieldOrigin, GiB, MiB, Millis,
-    Name, Origins, PerNodeLimits, Reach, SettingLimits, SettingOrigin, StopDefaults,
+    Name, NoHardEnd, Origins, PerNodeLimits, Reach, SettingLimits, SettingOrigin, StopDefaults,
     USUAL_CPU_WEIGHT, VmDefaults, VmLimits,
 };
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
@@ -72,7 +72,7 @@ pub mod built_in {
 
     /// A guest could not take the protection away again.
     pub fn protected(asker: Asker, lifetime: Lifetime) -> bool {
-        asker == Asker::Person && !lifetime.is_ephemeral()
+        !matches!(asker, Asker::Guest { .. }) && !lifetime.is_ephemeral()
     }
 }
 
@@ -273,6 +273,10 @@ impl CompleteSpec {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asker {
     Person,
+    /// Whatever keeps its VMs as somebody has declared them. It would make a VM that ends by itself
+    /// again, without its data. So a new VM that says nothing of its lifetime stays, whatever the
+    /// defaults are, and is refused where none may.
+    Manager,
     /// A guest that has a grant with these ceilings. What it does not say is at most that. What it
     /// says is not changed, and refused if it is more.
     Guest {
@@ -318,6 +322,10 @@ impl<'a> Level<'a> {
         stop: StopDefaults {
             graceful_timeout_seconds: None,
         },
+        persistent: None,
+        idle_timeout_seconds: None,
+        keep_stopped_seconds: None,
+        delete_after_seconds: NoHardEnd,
     };
 
     pub fn new(
@@ -629,7 +637,12 @@ impl Completed {
 /// Checks values that no VM has yet by the rules for those of a VM.
 pub fn validate_defaults(defaults: &VmDefaults) -> Result<(), Vec<FieldError>> {
     let level = Level::new(SettingOrigin::Unknown, Some(defaults), None);
-    resolve(&VmSpec::default(), Asker::Person, &[level]).map(drop)
+    // Only an ephemeral VM gets the timers, and it can be one whatever the defaults say about that.
+    let ephemeral = VmSpec {
+        persistent: Some(false),
+        ..VmSpec::default()
+    };
+    resolve(&ephemeral, Asker::Person, &[level]).map(drop)
 }
 
 /// Takes out the defaults that no VM of this version may have, and names them. Otherwise whoever
@@ -673,14 +686,22 @@ fn checked(completed: Completed) -> Result<Completed, Vec<FieldError>> {
         return Ok(completed);
     };
     // Whoever asked for the protection said nothing of an ephemeral VM.
-    let persistent = completed.origins.get(path::PERSISTENT);
-    if let Some(by) = persistent.and_then(|origin| origin.cut_by) {
+    if let Some(origin) = completed.origins.get(path::PERSISTENT) {
         let of_protection = |error: &&mut FieldError| error.path == path::PROTECTED;
         for error in errors.iter_mut().filter(of_protection) {
-            error.message = format!(
-                "{} allow no VM that stays until somebody deletes it, and an ephemeral one cannot be \
-                 protected; leave this out",
-                limits_of(by)
+            error.message = origin.cut_by.map_or_else(
+                || {
+                    "by default, a new VM is ephemeral here, and an ephemeral one cannot be protected; \
+                     say `persistent: true` as well"
+                        .to_owned()
+                },
+                |by| {
+                    format!(
+                        "{} allow no VM that stays until somebody deletes it, and an ephemeral one \
+                         cannot be protected; leave this out",
+                        limits_of(by)
+                    )
+                },
             );
         }
     }
@@ -957,13 +978,23 @@ impl Fill<'_> {
         &mut self,
         path: &str,
         field: &mut Option<T>,
+        of: impl Fn(&VmDefaults) -> Option<T>,
         built_in: T,
         limit: impl Fn(&VmLimits) -> Option<T>,
     ) {
         if field.is_some() {
             return;
         }
-        self.field(path, field, |_| None, built_in);
+        self.field(path, field, of, built_in);
+        self.cut_to(path, field, limit);
+    }
+
+    fn cut_to<T: Ord + Copy>(
+        &mut self,
+        path: &str,
+        field: &mut Option<T>,
+        limit: impl Fn(&VmLimits) -> Option<T>,
+    ) {
         if let Some((by, most)) = strictest(self.levels, limit) {
             self.cut(path, field, by.into(), most);
         }
@@ -976,15 +1007,25 @@ impl Fill<'_> {
         of: impl Fn(&VmDefaults) -> Option<T>,
         built_in: T,
     ) {
+        self.set(path, field, of);
+        if field.is_none() {
+            *field = Some(built_in);
+            let origin = SettingOrigin::BuiltIn.into();
+            self.origins.insert(path.to_owned(), origin);
+        }
+    }
+
+    /// Only what somebody has set as a default.
+    fn set<T>(&mut self, path: &str, field: &mut Option<T>, of: impl Fn(&VmDefaults) -> Option<T>) {
         if field.is_some() {
             return;
         }
         let mut levels = self.levels.iter();
         let set = levels.find_map(|level| Some((level.origin, of(level.defaults)?)));
-        let (from, value) = set.unwrap_or((SettingOrigin::BuiltIn, built_in));
-        *field = Some(value);
-        let origin = FieldOrigin { from, cut_by: None };
-        self.origins.insert(path.to_owned(), origin);
+        if let Some((from, value)) = set {
+            *field = Some(value);
+            self.origins.insert(path.to_owned(), from.into());
+        }
     }
 
     /// Before everything else, because other defaults depend on it.
@@ -997,15 +1038,24 @@ impl Fill<'_> {
                 max_ttl_seconds,
                 ..
             } => Some(max_ttl_seconds),
-            Asker::Guest { .. } | Asker::Person => None,
+            Asker::Guest { .. } | Asker::Person | Asker::Manager => None,
         };
+        if asker == Asker::Manager && self.lived.is_none() {
+            words.persistent.get_or_insert(true);
+        }
         if words.persistent.is_none() {
             let (path, persistent) = (path::PERSISTENT, &mut words.persistent);
-            self.field(path, persistent, |_| None, built_in::PERSISTENT);
-            if self.lived.is_none_or(Lifetime::is_ephemeral)
-                && let Some((by, may)) = strictest(self.levels, |most| most.persistent)
-            {
-                self.cut(path, persistent, by.into(), may);
+            let of = |defaults: &VmDefaults| defaults.persistent;
+            self.field(path, persistent, of, built_in::PERSISTENT);
+            if self.lived.is_none_or(Lifetime::is_ephemeral) {
+                if let Some((by, may)) = strictest(self.levels, |most| most.persistent) {
+                    self.cut(path, persistent, by.into(), may);
+                }
+            } else if *persistent == Some(false) {
+                // A default is for new VMs. Whoever takes back that this one stays has not said that
+                // it may be deleted, so that remains a choice.
+                *persistent = Some(true);
+                self.origins.remove(path);
             }
             if must_end.is_some() {
                 self.cut(path, persistent, CutBy::Grant, false);
@@ -1015,7 +1065,7 @@ impl Fill<'_> {
             if words.on_expire.take().is_some() {
                 let (path, hour) = (path::DELETE_AFTER, built_in::DELETE_AFTER_SECONDS);
                 let end = &mut words.delete_after;
-                self.limited(path, end, hour, hard_end);
+                self.limited(path, end, |_| None, hour, hard_end);
                 if let Asker::Guest {
                     max_ttl_seconds, ..
                 } = asker
@@ -1025,6 +1075,12 @@ impl Fill<'_> {
             }
             // A hard end counts from when the VM was made, so for one that is there it could be over.
             let is_new = self.lived.is_none();
+            // Whoever names a hard end has said how the VM ends. One that a limit fills in only makes
+            // sure that it does, and the VM may be one that nobody uses long before that.
+            let is_end_chosen = words.delete_after.is_some();
+            // A guest gives its VMs work that may not look like use. So beside a hard end they get only
+            // timers that somebody has set, whoever fills that end in.
+            let is_for_guest = matches!(asker, Asker::Guest { .. });
             if is_new {
                 let of_limits = strictest(self.levels, |most| most.delete_after_seconds);
                 let of_limits = of_limits.map(|(by, most)| (by.into(), most));
@@ -1041,28 +1097,42 @@ impl Fill<'_> {
                 }
             }
             let is_open = words.delete_after.is_none();
-            let mut timer = |path, timer: &mut _, usual, limit: fn(&VmLimits) -> Option<u64>| {
-                if is_open {
-                    // Otherwise nothing would ever delete it.
-                    self.limited(path, timer, usual, limit);
+            let mut timer = |path,
+                             timer: &mut _,
+                             of: fn(&VmDefaults) -> Option<u64>,
+                             usual,
+                             limit: fn(&VmLimits) -> Option<u64>| {
+                if is_open || is_new && !is_end_chosen && !is_for_guest {
+                    // Without a hard end, nothing else would ever delete it.
+                    self.limited(path, timer, of, usual, limit);
                 } else if is_new {
+                    if timer.is_none() && !is_end_chosen {
+                        self.set(path, timer, of);
+                        self.cut_to(path, timer, limit);
+                    }
                     let most = strictest(self.levels, limit);
                     self.most(path, timer, most.map(|(by, most)| (by.into(), most)));
                 }
             };
-            let (path, hour) = (path::IDLE_TIMEOUT, built_in::IDLE_TIMEOUT_SECONDS);
-            timer(path, &mut words.idle, hour, |most| {
-                most.idle_timeout_seconds
-            });
-            let (path, week) = (path::KEEP_STOPPED, built_in::KEEP_STOPPED_SECONDS);
-            timer(path, &mut words.keep_stopped, week, |most| {
-                most.keep_stopped_seconds
-            });
+            timer(
+                path::IDLE_TIMEOUT,
+                &mut words.idle,
+                |defaults| defaults.idle_timeout_seconds,
+                built_in::IDLE_TIMEOUT_SECONDS,
+                |most| most.idle_timeout_seconds,
+            );
+            timer(
+                path::KEEP_STOPPED,
+                &mut words.keep_stopped,
+                |defaults| defaults.keep_stopped_seconds,
+                built_in::KEEP_STOPPED_SECONDS,
+                |most| most.keep_stopped_seconds,
+            );
         }
         words.write_to(spec);
     }
 
-    /// For a timer that has a limit and no default.
+    /// For a timer that has a limit and that nobody has set.
     fn most(&mut self, path: &str, timer: &mut Option<u64>, most: Option<(CutBy, u64)>) {
         if timer.is_none()
             && let Some((by, most)) = most
@@ -1162,19 +1232,35 @@ pub(crate) fn fill(
         disks: _,
         placement: _,
     } = &mut spec;
-    fill.limited(path::VCPUS, vcpus, built_in::VCPUS, |most| most.vcpus);
+    fill.limited(
+        path::VCPUS,
+        vcpus,
+        |_| None,
+        built_in::VCPUS,
+        |most| most.vcpus,
+    );
     fill.field(path::CPU_MODEL, model, |_| None, built_in::CPU_MODEL);
     fill.field(path::NESTED, nested, |_| None, built_in::NESTED);
     let is_kept = weight.is_some();
-    fill.limited(path::CPU_WEIGHT, weight, USUAL_CPU_WEIGHT, |most| {
-        most.cpu_weight
-    });
+    fill.limited(
+        path::CPU_WEIGHT,
+        weight,
+        |_| None,
+        USUAL_CPU_WEIGHT,
+        |most| most.cpu_weight,
+    );
     if let Asker::Guest { cpu_weight, .. } = asker
         && !is_kept
     {
         fill.cut(path::CPU_WEIGHT, weight, CutBy::Grant, cpu_weight);
     }
-    fill.limited(path::MEMORY, mib, built_in::MEMORY, |most| most.memory_mib);
+    fill.limited(
+        path::MEMORY,
+        mib,
+        |_| None,
+        built_in::MEMORY,
+        |most| most.memory_mib,
+    );
     fill.field(path::NICS, nics, |_| None, built_in::nics());
     fill.agent(install);
     fill.field(

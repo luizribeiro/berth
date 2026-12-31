@@ -2,12 +2,9 @@
 //! before the three timers use only `ttlSeconds` and `onExpire`. Everybody else asks for its
 //! [`Lifetime`].
 
-use roost_types::{FieldOrigin, Millis, OnExpire, Origins};
+use roost_types::{FieldOrigin, MAX_EPHEMERAL_SECONDS, Millis, OnExpire, Origins};
 
 use crate::{FieldError, SpecChange, VmSpec, built_in, code, path};
-
-/// Whoever wants a VM for longer wants a persistent one. Holds for each of the three timers.
-pub const MAX_EPHEMERAL_SECONDS: u64 = 90 * 24 * 60 * 60;
 
 /// Whoever moves a hard end counts from his own clock, and thinks about it before he sends it.
 const LATE_SECONDS: u64 = 5 * 60;

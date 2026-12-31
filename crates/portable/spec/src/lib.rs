@@ -16,7 +16,7 @@ mod vm;
 pub use abi::{AbiPin, FirmwareAbi, GuestAbi, PciDevice};
 pub use cpu::{CpuModel, CpuModelName};
 pub use in_force::{InForce, in_force};
-pub use lifetime::{Lifetime, MAX_EPHEMERAL_SECONDS, write_out};
+pub use lifetime::{Lifetime, write_out};
 pub use limits::{
     Share, ShareLimit, VmSize, grown_over_limit, if_not_persistent, lifetime_within, limits_of,
     limits_of_move, over_limit, strictest, validate_limits,
@@ -33,6 +33,7 @@ pub use resolved::{
     mint_copy, mint_with_cards,
 };
 pub use roost_auth::DelegateSpec;
+pub use roost_types::MAX_EPHEMERAL_SECONDS;
 use validate::canonical_json;
 pub use validate::{
     FieldError, Issues, MAX_CLOUD_INIT_TEXT, MAX_TTL_SECONDS, code, spec_hash, validate,

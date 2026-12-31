@@ -73,8 +73,8 @@ pub fn in_force(levels: &[Level<'_>]) -> Vec<InForce> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use roost_types::{
-        AgentDefaults, AgentInstall, AgentLimits, CutBy, GiB, MiB, PerNodeLimits, SettingLimits,
-        StopDefaults, VmDefaults, VmLimits,
+        AgentDefaults, AgentInstall, AgentLimits, CutBy, GiB, MiB, NoHardEnd, PerNodeLimits,
+        SettingLimits, StopDefaults, VmDefaults, VmLimits,
     };
     use serde_json::json;
 
@@ -95,6 +95,10 @@ mod tests {
         stop: StopDefaults {
             graceful_timeout_seconds: Some(600),
         },
+        persistent: Some(false),
+        idle_timeout_seconds: Some(1200),
+        keep_stopped_seconds: Some(60),
+        delete_after_seconds: NoHardEnd,
     };
     fn limits() -> SettingLimits {
         SettingLimits {
@@ -181,13 +185,7 @@ mod tests {
             ),
             (
                 "persistent",
-                Some((
-                    json!(false),
-                    FieldOrigin {
-                        cut_by: Some(CutBy::Node),
-                        ..built_in
-                    },
-                )),
+                Some((json!(false), SettingOrigin::Fleet.into())),
                 Some((json!(false), SettingOrigin::Node)),
             ),
             (
@@ -209,7 +207,7 @@ mod tests {
         }
         // Nobody says anything about these.
         for setting in in_force(&[]) {
-            assert!(!["ttlSeconds", "disks"].contains(&setting.path));
+            assert!(!["ttlSeconds", "disks", "deleteAfterSeconds"].contains(&setting.path));
         }
     }
 }

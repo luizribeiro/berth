@@ -4246,7 +4246,7 @@
           },
           "defaults": {
             "$ref": "#/components/schemas/VmDefaults",
-            "description": "For new VMs on this node, before those of the fleet and after those of the project."
+            "description": "For new VMs on this node, before those of the fleet and after those of the project. How long a\nVM lives must not depend on where it was placed, so `persistent`, `idleTimeoutSeconds` and\n`keepStoppedSeconds` are refused here."
           },
           "forwardPorts": {
             "anyOf": [
@@ -8261,6 +8261,33 @@
           "agent": {
             "$ref": "#/components/schemas/AgentDefaults"
           },
+          "idleTimeoutSeconds": {
+            "description": "How long nobody may use an ephemeral VM before it is stopped. This holds also without\n`persistent`, for each VM that is ephemeral for another reason, as `keepStoppedSeconds` does.\nNeither holds for a VM whose request names a hard end.",
+            "format": "uint64",
+            "maximum": 7776000,
+            "minimum": 300,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "keepStoppedSeconds": {
+            "description": "How long an ephemeral VM is kept after it has been stopped. With 0, stopping it deletes it.",
+            "format": "uint64",
+            "maximum": 7776000,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "persistent": {
+            "description": "Whether a new VM stays until somebody deletes it. With `false`, it is stopped when nobody uses\nit, and deleted after it has been stopped for a while. A VM in a manifest stays in any case.\nOnly a project and the fleet can say this and the two others, because how long a VM lives must\nnot depend on where it was placed.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "stop": {
             "$ref": "#/components/schemas/StopDefaults"
           }
@@ -8662,7 +8689,7 @@
             "description": "The former way to say what happens to the VM after `ttlSeconds`. `delete` means the same as\n`deleteAfterSeconds`, with an hour if there is no `ttlSeconds`, and `stop` the same as\n`persistent`. An answer has it only beside `ttlSeconds`."
           },
           "persistent": {
-            "description": "The VM stays until somebody deletes it. When absent, that is so unless one of the three\ntimers below says otherwise. A VM that does not stay is an ephemeral one: it is stopped when\nnobody uses it, and deleted later. To keep a VM, change this to `true`. A whole new spec\nwithout a word about the lifetime leaves the VM the one that it has.",
+            "description": "The VM stays until somebody deletes it. When absent, that is so unless one of the three\ntimers below or a default says otherwise. A VM that does not stay is an ephemeral one: it is\nstopped when nobody uses it, and deleted later. To keep a VM, change this to `true`. A whole\nnew spec without a word about the lifetime leaves the VM the one that it has.",
             "type": [
               "boolean",
               "null"
@@ -14776,7 +14803,16 @@
     "/v1/placement/plan": {
       "post": {
         "operationId": "placement.plan",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Whoever will manage the VM, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one. The VM is persistent if nothing else is said about its lifetime, whatever the defaults are.",
+            "in": "header",
+            "name": "roost-manager",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -15385,7 +15421,7 @@
         "operationId": "vm.create",
         "parameters": [
           {
-            "description": "Whoever will manage the VM, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one.",
+            "description": "Whoever will manage the VM, such as `tofu`. `nix` is the configuration of the node on whose socket the request comes, and `nix@<id>` that of another one. The VM is persistent if nothing else is said about its lifetime, whatever the defaults are.",
             "in": "header",
             "name": "roost-manager",
             "schema": {

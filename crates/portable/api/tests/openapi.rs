@@ -138,3 +138,18 @@ fn parameters_come_from_the_path_and_the_query_type() {
     );
     assert_eq!(put["x-roost-privilege"], "vm.configure");
 }
+
+/// Where the VM may run depends on whether it stays.
+#[test]
+fn a_plan_takes_the_same_manager_as_the_create() {
+    let document = openapi();
+    let [create, plan] = ["/v1/vms", "/v1/placement/plan"].map(|path| {
+        let parameters = document["paths"][path]["post"]["parameters"].as_array();
+        let mut parameters = parameters.unwrap().iter();
+        let manager = parameters.find(|parameter| parameter["name"] == "roost-manager");
+        manager.unwrap()
+    });
+    assert_eq!(plan, create);
+    let text = create["description"].as_str().unwrap();
+    assert!(text.contains("persistent"), "{text}");
+}

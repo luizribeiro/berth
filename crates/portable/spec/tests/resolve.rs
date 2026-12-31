@@ -1077,8 +1077,35 @@ fn asked() -> impl Strategy<Value = Value> {
 }
 
 fn defaults() -> impl Strategy<Value = VmDefaults> {
-    prop::option::of(0..=3600u32)
-        .prop_map(|seconds| seconds.map_or_else(VmDefaults::default, stops_after))
+    let defaults = (
+        prop::option::of(0..=3600u32),
+        prop::option::of(any::<bool>()),
+        prop::option::of(300..=7200u64),
+        prop::option::of(0..=7200u64),
+    );
+    defaults.prop_map(|(graceful, persistent, idle, keep_stopped)| VmDefaults {
+        persistent,
+        idle_timeout_seconds: idle,
+        keep_stopped_seconds: keep_stopped,
+        ..graceful.map_or_else(VmDefaults::default, stops_after)
+    })
+}
+
+/// Nobody may protect a VM that a default makes ephemeral.
+fn unless_protected(
+    vm: Result<Completed, Vec<FieldError>>,
+    asked: &Value,
+    defaults: &VmDefaults,
+) -> Option<Completed> {
+    let errors = match vm {
+        Ok(vm) => return Some(vm),
+        Err(errors) => errors,
+    };
+    let paths: Vec<_> = errors.iter().map(|error| &*error.path).collect();
+    assert_eq!(paths, ["protected"], "{errors:?}");
+    assert_eq!(asked["protected"], true);
+    assert_eq!(defaults.persistent, Some(false));
+    None
 }
 
 fn limits() -> impl Strategy<Value = SettingLimits> {
@@ -1200,7 +1227,10 @@ proptest! {
     #[test]
     fn a_resolved_spec_is_complete(asked in asked(), of_project in defaults()) {
         let levels = project(&of_project);
-        let vm = resolve(&parse(asked.clone()), &levels).unwrap();
+        let vm = resolve(&parse(asked.clone()), &levels);
+        let Some(vm) = unless_protected(vm, &asked, &of_project) else {
+            return Ok(());
+        };
         let complete = serde_json::to_value(&vm.spec).unwrap();
         let mut merged = complete.clone();
         let asked = in_todays_words(asked);
@@ -1231,7 +1261,10 @@ proptest! {
     ) {
         let guest = Asker::Guest { persistent: true, max_ttl_seconds: u64::MAX, reach: Reach::Internet, cpu_weight: 100 };
         let asker = if of_a_guest { guest } else { Asker::Person };
-        let vm = roost_spec::resolve(&parse(first), asker, &project(&then)).unwrap();
+        let vm = roost_spec::resolve(&parse(first.clone()), asker, &project(&then));
+        let Some(vm) = unless_protected(vm, &first, &then) else {
+            return Ok(());
+        };
         let mut read = serde_json::to_value(&vm.spec).unwrap();
         merge(&mut read, second.clone());
         let (spec, edited) = (parse(second.clone()), parse(read));

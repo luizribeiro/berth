@@ -11,7 +11,8 @@ use roost_fleet_core::{Capacity, Machine};
 use roost_spec::{Issues, code, validate_defaults};
 use roost_types::{
     AgentDefaults, Arch, BackupRoot, GiB, LogLevel, MAX_SHUTDOWN_SECONDS, MiB, Millis, Name,
-    NodeId, Overcommit, Reach, SettingLimits, Sha256, StopDefaults, UnixMillis, VmDefaults,
+    NoHardEnd, NodeId, Overcommit, Reach, SettingLimits, Sha256, StopDefaults, UnixMillis,
+    VmDefaults,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -302,7 +303,23 @@ validate! {
         let VmDefaults {
             agent: AgentDefaults { install: _ },
             stop: StopDefaults { graceful_timeout_seconds: _ },
-        } = &settings.defaults;
+            persistent,
+            idle_timeout_seconds,
+            keep_stopped_seconds,
+            delete_after_seconds: NoHardEnd,
+        } = settings.defaults;
+        for (path, is_set) in [
+            ("defaults.persistent", persistent.is_some()),
+            ("defaults.idleTimeoutSeconds", idle_timeout_seconds.is_some()),
+            ("defaults.keepStoppedSeconds", keep_stopped_seconds.is_some()),
+        ] {
+            if is_set {
+                let message = "how long a VM lives must not depend on where it was placed, so only a \
+                               project and the fleet can have a default for this; the configuration \
+                               of a node can limit it";
+                issues.add(path, code::INVALID, message);
+            }
+        }
         prefixed(issues, "defaults", validate_defaults(&settings.defaults));
     }
 }
@@ -347,7 +364,9 @@ pub struct NodeSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub forward_ports: Option<PortRange>,
     pub images: ImageSettings,
-    /// For new VMs on this node, before those of the fleet and after those of the project.
+    /// For new VMs on this node, before those of the fleet and after those of the project. How long a
+    /// VM lives must not depend on where it was placed, so `persistent`, `idleTimeoutSeconds` and
+    /// `keepStoppedSeconds` are refused here.
     #[serde(skip_serializing_if = "VmDefaults::is_empty")]
     pub defaults: VmDefaults,
 }

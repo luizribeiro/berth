@@ -441,6 +441,52 @@ mod tests {
     }
 
     #[test]
+    fn a_node_has_no_say_in_how_long_a_vm_lives() {
+        let defaults = json!({ "defaults": {
+            "persistent": true, "idleTimeoutSeconds": 600, "keepStoppedSeconds": 0,
+        } });
+        assert_eq!(problems::<ProjectSpec>(defaults.clone()), NONE);
+        assert_eq!(problems::<FleetSettings>(defaults.clone()), NONE);
+        assert_eq!(
+            problems::<NodeSettings>(defaults.clone()),
+            [
+                "defaults.persistent invalid",
+                "defaults.idleTimeoutSeconds invalid",
+                "defaults.keepStoppedSeconds invalid",
+            ]
+        );
+        let manifest = json!({ "version": 1, "nodeSettings": defaults });
+        let manifest: Manifest = serde_json::from_value(manifest).unwrap();
+        let errors = manifest.validate().unwrap_err();
+        assert_eq!(errors.len(), 3, "{errors:?}");
+        for error in errors {
+            assert!(error.path.starts_with("nodeSettings.defaults."), "{error}");
+            assert!(error.message.contains("where it was placed"), "{error}");
+        }
+    }
+
+    #[test]
+    fn no_default_of_a_lifetime_is_one_that_no_vm_may_have() {
+        for (defaults, expected) in [
+            (
+                json!({ "idleTimeoutSeconds": 299 }),
+                "defaults.idleTimeoutSeconds out_of_range",
+            ),
+            (
+                json!({ "keepStoppedSeconds": 91 * 24 * 60 * 60 }),
+                "defaults.keepStoppedSeconds out_of_range",
+            ),
+        ] {
+            let settings = json!({ "defaults": defaults });
+            assert_eq!(problems::<ProjectSpec>(settings.clone()), [expected]);
+            assert_eq!(problems::<FleetSettings>(settings), [expected]);
+        }
+        let hard_end = json!({ "defaults": { "deleteAfterSeconds": 60 } });
+        let refused = serde_json::from_value::<ProjectSpec>(hard_end).unwrap_err();
+        assert!(refused.to_string().contains("the limit"), "{refused}");
+    }
+
+    #[test]
     fn a_limit_that_allows_no_vm_is_refused() {
         let settings = json!({
             "defaults": { "stop": { "gracefulTimeoutSeconds": 3601 } },

@@ -6,6 +6,9 @@
         "agent": {
           "install": "off"
         },
+        "idleTimeoutSeconds": 7200,
+        "keepStoppedSeconds": 86400,
+        "persistent": false,
         "stop": {
           "gracefulTimeoutSeconds": 600
         }
@@ -236,6 +239,9 @@
         "agent": {
           "install": "off"
         },
+        "idleTimeoutSeconds": 7200,
+        "keepStoppedSeconds": 86400,
+        "persistent": false,
         "stop": {
           "gracefulTimeoutSeconds": 600
         }

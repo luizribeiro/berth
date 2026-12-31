@@ -134,7 +134,7 @@ async fn no_service_takes_the_permit_of_another_operation() {
         storage.pool(get),
         storage.put_pool(get, json(json!({ "spec": {} })), options()),
         storage.delete_pool(get, options()),
-        placement.plan(get, plan),
+        placement.plan(get, plan, None),
     );
 }
 

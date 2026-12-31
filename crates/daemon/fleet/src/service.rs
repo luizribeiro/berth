@@ -314,9 +314,14 @@ impl FleetService for Handle {
 
 #[async_trait]
 impl PlacementService for Handle {
-    async fn plan(&self, permit: &Permit, request: PlanRequest) -> Result<PlanReply, Problem> {
+    async fn plan(
+        &self,
+        permit: &Permit,
+        request: PlanRequest,
+        manager: Option<Manager>,
+    ) -> Result<PlanReply, Problem> {
         permit.require(ops::PLACEMENT_PLAN.spec.id)?;
-        self.explain(permit, request).await
+        self.explain(permit, request, manager.as_ref()).await
     }
 
     async fn create(

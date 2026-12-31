@@ -12,7 +12,7 @@ use roost_privd_proto::{CoreRequest, HostRefusal, HostRequest, RefusalKind};
 use roost_service::{
     DeleteOptions, Growth, NodeConfig, PowerOptions, PowerVerb, WriteOptions, testing::TestFleet,
 };
-use roost_spec::VmPhase;
+use roost_spec::{CompleteSpec, Lifetime, VmPhase};
 use roost_types::{GiB, Millis, SettingOrigin, Sha256, VmId};
 use serde_json::{Value, json};
 
@@ -321,6 +321,44 @@ async fn the_file_of_a_node_can_limit_how_long_a_vm_waits_for_somebody() {
     }
 }
 
+/// Otherwise it would depend on the placement how long a VM runs that nobody uses.
+///
+/// shows node.limits on any
+#[tokio::test]
+async fn an_end_that_one_node_wants_changes_no_other_timer() {
+    for (limits, end) in [
+        ("", None),
+        (
+            "limits.vm = { deleteAfterSeconds = 2592000 }",
+            Some(2_592_000),
+        ),
+    ] {
+        let mut world = World::new();
+        world.config = NodeConfig::parse(limits).unwrap();
+        let (node, fleet) = world.boot_in_fleet().await;
+        for (called, idle, keep_stopped) in [
+            ("plain", None, None),
+            ("idle", Some(7200), None),
+            ("both", Some(7200), Some(86400)),
+        ] {
+            let defaults = json!({
+                "persistent": false, "idleTimeoutSeconds": idle,
+                "keepStoppedSeconds": keep_stopped,
+            });
+            settings(&fleet, json!({ "defaults": defaults }));
+            let vm = node.made(json!({ "name": called, "spec": {} })).await;
+            let made = CompleteSpec::try_from(node.vm(vm).await.spec).unwrap();
+            let expected = Lifetime::Ephemeral {
+                // What is built in.
+                idle: idle.or(Some(3600)),
+                keep_stopped: keep_stopped.or(Some(604_800)),
+                delete_after: end,
+            };
+            assert_eq!(made.lifetime(), expected, "{defaults} under {limits:?}");
+        }
+    }
+}
+
 /// One project cannot fill a node, however small each of its VMs is.
 #[tokio::test]
 async fn all_vms_of_a_project_count_together() {
@@ -578,6 +616,75 @@ async fn a_node_has_defaults_between_the_project_and_the_fleet() {
         let vm = node.vm(vm).await;
         assert_eq!(vm.spec.stop.graceful_timeout_seconds, Some(seconds));
         assert_eq!(vm.status.origins["stop.gracefulTimeoutSeconds"].from, from);
+    }
+}
+
+/// Whoever sets one thinks of new VMs, and somebody would lose an old one.
+#[test]
+fn no_default_reaches_a_vm_that_is_there() {
+    let world = World::new();
+    let lifetime = |vm: &Vm| {
+        let origins = vm.status.origins.iter();
+        let origins = origins.filter(|(path, _)| Lifetime::has(path));
+        let origins: Vec<_> = origins
+            .map(|(path, origin)| (path.clone(), *origin))
+            .collect();
+        let spec = CompleteSpec::try_from(vm.spec.clone()).unwrap();
+        (spec.lifetime(), spec.protected(), spec.reach(), origins)
+    };
+    let short = json!({ "persistent": false, "idleTimeoutSeconds": 300, "keepStoppedSeconds": 0 });
+    let vms = roostd(async {
+        let (node, fleet) = world.boot_in_fleet().await;
+        let mut vms = Vec::new();
+        for (called, spec, defaults) in [
+            ("plain", json!({}), json!({})),
+            ("kept", json!({}), json!({ "persistent": true })),
+            ("chosen", json!({ "persistent": true }), short.clone()),
+            (
+                "job",
+                json!({}),
+                json!({ "persistent": false, "keepStoppedSeconds": 86400 }),
+            ),
+            ("own", json!({ "idleTimeoutSeconds": 900 }), json!({})),
+            (
+                "ends",
+                json!({ "deleteAfterSeconds": 86400 }),
+                short.clone(),
+            ),
+        ] {
+            settings(&fleet, json!({ "defaults": defaults }));
+            let vm = node.made(json!({ "name": called, "spec": spec })).await;
+            vms.push((vm, lifetime(&node.vm(vm).await)));
+        }
+        vms
+    });
+    let is_ephemeral: Vec<_> = (vms.iter())
+        .map(|(_, (lifetime, ..))| lifetime.is_ephemeral())
+        .collect();
+    assert_eq!(is_ephemeral, [false, false, false, true, true, true]);
+    for (n, defaults) in [short, json!({ "persistent": true }), json!({})]
+        .into_iter()
+        .enumerate()
+    {
+        roostd(async {
+            let (node, fleet) = world.boot_in_fleet().await;
+            settings(&fleet, json!({ "defaults": defaults }));
+            for (vm, before) in &vms {
+                assert_eq!(
+                    lifetime(&node.vm(*vm).await),
+                    *before,
+                    "a restart, {defaults}"
+                );
+                for verb in [PowerVerb::Stop, PowerVerb::Start] {
+                    node.power(*vm, verb).await;
+                }
+                node.label(*vm, &format!("round-{n}")).await.unwrap();
+                node.change(*vm, json!({ "memory": { "mib": 512 + n } }))
+                    .await
+                    .unwrap();
+                assert_eq!(lifetime(&node.vm(*vm).await), *before, "{defaults}");
+            }
+        });
     }
 }
 

@@ -5,7 +5,7 @@ use schemars::{Schema, SchemaGenerator, generate::SchemaSettings};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    AuthKind, MANAGER_HEADER, OPS, OpScope, OpSpec, PROOF_HEADER, PayloadKind, Problem,
+    AuthKind, MANAGER_HEADER, OPS, OpScope, OpSpec, PROOF_HEADER, PayloadKind, Problem, ops,
     payload::json_schema,
 };
 
@@ -168,8 +168,11 @@ fn parameters(op: &OpSpec, generator: &mut SchemaGenerator) -> Vec<Value> {
     } else if op.guards_manager() {
         let text = format!("Whoever manages the object, such as `tofu`. {nix}");
         parameters.push(header(MANAGER_HEADER, &text));
-    } else if op.scope == OpScope::Place {
-        let text = format!("Whoever will manage the VM, such as `tofu`. {nix}");
+    } else if [ops::VM_CREATE.spec.id, ops::PLACEMENT_PLAN.spec.id].contains(&op.id) {
+        let text = format!(
+            "Whoever will manage the VM, such as `tofu`. {nix} The VM is persistent if nothing \
+             else is said about its lifetime, whatever the defaults are."
+        );
         parameters.push(header(MANAGER_HEADER, &text));
     }
     if op.takes_version() {

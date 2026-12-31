@@ -118,6 +118,7 @@ impl FleetNode {
         &self,
         permit: &Permit,
         request: PlanRequest,
+        manager: Option<&Manager>,
     ) -> Result<PlanReply, Problem> {
         let spec = &request.spec;
         let caller = permit.principal();
@@ -135,7 +136,7 @@ impl FleetNode {
                 _ => Ok(holder.is_some()),
             }
         };
-        let completed = self.completed(caller, spec, &request.project, is_made);
+        let completed = self.completed(caller, manager, spec, &request.project, is_made);
         let completed = completed.await?;
         let requirements = self.requirements(&completed, &images, &request.project);
         let placement = &completed.spec.placement;
@@ -279,13 +280,14 @@ impl FleetNode {
     async fn completed(
         &self,
         caller: &Principal,
+        manager: Option<&Manager>,
         spec: &VmSpec,
         project: &Name,
         is_made: impl Future<Output = Result<bool, Problem>>,
     ) -> Result<Completed, Problem> {
         let roster = self.replica.roster();
         let context = roster.auth(self.deps.node.id, self.deps.clock.now());
-        settings::complete_or_find(&context, caller, spec, project, is_made).await
+        settings::complete_or_find(&context, caller, manager, spec, project, is_made).await
     }
 
     fn requirements(
@@ -387,7 +389,8 @@ impl FleetNode {
         let create = Blake3::of(&body);
         let facts = (self.image_facts(&request.spec, &request.pins, caller)).await?;
         let is_made = self.has_made(vm, &request.project);
-        let completed = self.completed(caller, &request.spec, &request.project, is_made);
+        let (spec, project) = (&request.spec, &request.project);
+        let completed = self.completed(caller, manager.as_ref(), spec, project, is_made);
         let completed = completed.await?;
         let requirements = self.requirements(&completed, &facts, &request.project);
         let placement = completed.spec.placement.clone();

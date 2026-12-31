@@ -1,6 +1,8 @@
 //! How long a VM lives, whoever says it, however he says it and whatever becomes of the VM.
 #![allow(clippy::unwrap_used)]
 
+use std::collections::BTreeSet;
+
 use proptest::prelude::*;
 use roost_spec::{
     Asker, CompleteSpec, Completed, FieldError, Level, Lifetime, MAX_EPHEMERAL_SECONDS, NicSpec,
@@ -40,6 +42,18 @@ const fn unused(idle: u64, keep_stopped: u64) -> Lifetime {
         idle: Some(idle),
         keep_stopped: Some(keep_stopped),
         delete_after: None,
+    }
+}
+
+const fn any_of(
+    idle: Option<u64>,
+    keep_stopped: Option<u64>,
+    delete_after: Option<u64>,
+) -> Lifetime {
+    Lifetime::Ephemeral {
+        idle,
+        keep_stopped,
+        delete_after,
     }
 }
 
@@ -685,11 +699,7 @@ fn a_copy_can_have_a_lifetime_of_its_own() {
     let limits = json!({ "vm": { "deleteAfterSeconds": DAY, "idleTimeoutSeconds": 600 } });
     let limits: SettingLimits = serde_json::from_value(limits).unwrap();
     let level = [Level::new(SettingOrigin::Fleet, None, Some(&limits))];
-    let limited = Lifetime::Ephemeral {
-        idle: Some(600),
-        keep_stopped: None,
-        delete_after: Some(DAY),
-    };
+    let limited = any_of(Some(600), Some(WEEK), Some(DAY));
     let reach = |vm: &Completed| vm.spec.nics().values().map(NicSpec::reach).max();
     for (vm, _) in vms() {
         for (persistent, levels, lifetime) in [
@@ -995,11 +1005,7 @@ const ALL: [&str; 4] = [
 
 #[test]
 fn a_limit_is_what_a_new_vm_gets_that_does_not_say_it() {
-    let all = |idle, keep_stopped, delete_after| Lifetime::Ephemeral {
-        idle,
-        keep_stopped,
-        delete_after,
-    };
+    let built_in = |delete_after| any_of(Some(HOUR), Some(WEEK), Some(delete_after));
     let (never, soon) = (
         json!({ "persistent": false }),
         json!({ "deleteAfterSeconds": 600 }),
@@ -1010,20 +1016,20 @@ fn a_limit_is_what_a_new_vm_gets_that_does_not_say_it() {
         (
             json!({ "persistent": false, "deleteAfterSeconds": DAY }),
             json!({}),
-            until(DAY),
+            built_in(DAY),
             &["deleteAfterSeconds"],
         ),
         // For a grant, a limit can be longer than any ephemeral VM lives.
         (
             json!({ "deleteAfterSeconds": 1000 * DAY }),
             never.clone(),
-            until(90 * DAY),
+            built_in(90 * DAY),
             &["deleteAfterSeconds"],
         ),
         (
             json!({ "deleteAfterSeconds": DAY, "ttlSeconds": HOUR }),
             never.clone(),
-            until(HOUR),
+            built_in(HOUR),
             &["deleteAfterSeconds"],
         ),
         (
@@ -1053,13 +1059,13 @@ fn a_limit_is_what_a_new_vm_gets_that_does_not_say_it() {
         (
             json!({ "idleTimeoutSeconds": DAY, "keepStoppedSeconds": 0 }),
             soon,
-            all(Some(DAY), Some(0), Some(600)),
+            any_of(Some(DAY), Some(0), Some(600)),
             &["idleTimeoutSeconds", "keepStoppedSeconds"],
         ),
         (
             json!({ "deleteAfterSeconds": DAY }),
             json!({ "idleTimeoutSeconds": 600 }),
-            all(Some(600), None, Some(DAY)),
+            any_of(Some(600), Some(WEEK), Some(DAY)),
             &["deleteAfterSeconds"],
         ),
         (
@@ -1260,4 +1266,530 @@ fn a_limit_for_the_life_of_a_vm_takes_nothing_from_one_that_exists() {
     let errors = roost_spec::rewrite(&vm, put, Asker::Person, &levels, Millis(0)).unwrap_err();
     let errors: Vec<_> = errors.iter().map(|error| &*error.path).collect();
     assert_eq!(errors, ["idleTimeoutSeconds", "keepStoppedSeconds"]);
+}
+
+fn vm_defaults(defaults: Value) -> VmDefaults {
+    serde_json::from_value(defaults).unwrap()
+}
+
+fn from(origin: SettingOrigin, cut_by: Option<CutBy>) -> FieldOrigin {
+    FieldOrigin {
+        from: origin,
+        cut_by,
+    }
+}
+
+/// The project goes before the fleet, and the fleet before what is built in.
+#[test]
+fn a_new_vm_lives_as_the_first_says_who_says_anything() {
+    let nothing = || json!({});
+    let ephemeral = || json!({ "persistent": false });
+    let both =
+        || json!({ "persistent": false, "idleTimeoutSeconds": 900, "keepStoppedSeconds": 60 });
+    let (project, fleet) = (Some(SettingOrigin::Project), Some(SettingOrigin::Fleet));
+    for (of_project, of_fleet, asked, lifetime, origins) in [
+        (
+            ephemeral(),
+            nothing(),
+            nothing(),
+            unused(HOUR, WEEK),
+            [project, BUILT_IN, BUILT_IN],
+        ),
+        (nothing(), both(), nothing(), unused(900, 60), [fleet; 3]),
+        (
+            json!({ "keepStoppedSeconds": 90 }),
+            both(),
+            nothing(),
+            unused(900, 90),
+            [fleet, fleet, project],
+        ),
+        (
+            json!({ "persistent": true }),
+            both(),
+            nothing(),
+            stays(None),
+            [project, None, None],
+        ),
+        (
+            ephemeral(),
+            json!({ "persistent": true }),
+            nothing(),
+            unused(HOUR, WEEK),
+            [project, BUILT_IN, BUILT_IN],
+        ),
+        // What the VM says goes before all of them.
+        (
+            both(),
+            both(),
+            json!({ "persistent": true }),
+            stays(None),
+            [None; 3],
+        ),
+        (
+            both(),
+            both(),
+            json!({ "ttlSeconds": 60 }),
+            stays(Some(60)),
+            [None; 3],
+        ),
+        (
+            both(),
+            nothing(),
+            json!({ "idleTimeoutSeconds": 300 }),
+            unused(300, 60),
+            [None, None, project],
+        ),
+        // The timers are there for whoever is ephemeral, whatever is the reason for that.
+        (
+            json!({ "idleTimeoutSeconds": 900 }),
+            nothing(),
+            nothing(),
+            stays(None),
+            [BUILT_IN, None, None],
+        ),
+        (
+            json!({ "idleTimeoutSeconds": 900 }),
+            nothing(),
+            ephemeral(),
+            unused(900, WEEK),
+            [None, project, BUILT_IN],
+        ),
+        (
+            json!({ "idleTimeoutSeconds": 900 }),
+            nothing(),
+            json!({ "keepStoppedSeconds": 0 }),
+            unused(900, 0),
+            [None, project, None],
+        ),
+        // A hard end stands alone, as without any default.
+        (
+            both(),
+            nothing(),
+            json!({ "deleteAfterSeconds": DAY }),
+            until(DAY),
+            [None; 3],
+        ),
+        (
+            both(),
+            nothing(),
+            json!({ "onExpire": "delete" }),
+            until(HOUR),
+            [None; 3],
+        ),
+    ] {
+        let (of_project, of_fleet) = (vm_defaults(of_project), vm_defaults(of_fleet));
+        let levels = [
+            Level::new(SettingOrigin::Project, Some(&of_project), None),
+            Level::new(SettingOrigin::Fleet, Some(&of_fleet), None),
+        ];
+        let vm = roost_spec::resolve(&parse(asked.clone()), Asker::Person, &levels).unwrap();
+        assert_eq!(
+            vm.spec.lifetime(),
+            lifetime,
+            "{of_project:?} {of_fleet:?} {asked}"
+        );
+        assert_eq!(vm.spec.protected(), !lifetime.is_ephemeral());
+        let found = [ALL[0], ALL[1], ALL[2]].map(|path| origin(&vm, path));
+        assert_eq!(found, origins, "{of_project:?} {of_fleet:?} {asked}");
+    }
+}
+
+#[test]
+fn a_limit_cuts_the_default_of_a_lifetime_and_says_so() {
+    let defaults = vm_defaults(json!({ "idleTimeoutSeconds": 7200, "keepStoppedSeconds": 60 }));
+    let stays_here = vm_defaults(json!({ "persistent": true }));
+    let vm = |of_project: &VmDefaults, asked, asker, limits| {
+        let limits: SettingLimits = serde_json::from_value(json!({ "vm": limits })).unwrap();
+        let levels = [
+            Level::new(SettingOrigin::Project, Some(of_project), None),
+            Level::new(SettingOrigin::Fleet, Some(&defaults), Some(&limits)),
+        ];
+        roost_spec::resolve(&parse(asked), asker, &levels).unwrap()
+    };
+    let (project, fleet) = (SettingOrigin::Project, SettingOrigin::Fleet);
+    let limits = json!({ "persistent": false, "idleTimeoutSeconds": 600 });
+    let cut = vm(&stays_here, json!({}), Asker::Person, limits.clone());
+    assert_eq!(cut.spec.lifetime(), unused(600, 60));
+    let by = Some(CutBy::Fleet);
+    assert_eq!(cut.origins["persistent"], from(project, by));
+    assert_eq!(cut.origins["idleTimeoutSeconds"], from(fleet, by));
+    assert_eq!(cut.origins["keepStoppedSeconds"], from(fleet, None));
+
+    let guest = vm(&stays_here, json!({}), GUEST, json!({}));
+    assert_eq!(
+        guest.spec.lifetime(),
+        any_of(Some(7200), Some(60), Some(600))
+    );
+    let by = Some(CutBy::Grant);
+    assert_eq!(guest.origins["persistent"], from(project, by));
+}
+
+/// Otherwise a limit that shall end VMs would let one run for weeks that nobody uses.
+#[test]
+fn an_end_that_a_limit_fills_in_switches_no_timer_off() {
+    let of_project = vm_defaults(json!({ "persistent": false, "idleTimeoutSeconds": 7200 }));
+    let of_fleet = vm_defaults(json!({ "idleTimeoutSeconds": 900, "keepStoppedSeconds": 60 }));
+    let nothing = vm_defaults(json!({}));
+    let resolve = |[project, fleet]: [&VmDefaults; 2], asked: &Value, limits: &Value| {
+        let limits: SettingLimits = serde_json::from_value(json!({ "vm": limits })).unwrap();
+        let levels = [
+            Level::new(SettingOrigin::Project, Some(project), None),
+            Level::new(SettingOrigin::Fleet, Some(fleet), Some(&limits)),
+        ];
+        roost_spec::resolve(&parse(asked.clone()), Asker::Person, &levels).unwrap()
+    };
+    let both = [&of_project, &of_fleet];
+    let goes = json!({ "persistent": false });
+    let month = json!({ "deleteAfterSeconds": 30 * DAY });
+    for (limit_idle, limit_keep, idle, keep_stopped) in [
+        (None, None, 7200, 60),
+        (Some(36000), None, 7200, 60),
+        (Some(600), Some(30), 600, 30),
+    ] {
+        let limits = json!({
+            "deleteAfterSeconds": 30 * DAY, "idleTimeoutSeconds": limit_idle,
+            "keepStoppedSeconds": limit_keep,
+        });
+        for asked in [&json!({}), &goes] {
+            let vm = resolve(both, asked, &limits);
+            let expected = any_of(Some(idle), Some(keep_stopped), Some(30 * DAY));
+            assert_eq!(vm.spec.lifetime(), expected, "{asked} under {limits}");
+        }
+        // Whoever names the end has said how the VM ends.
+        for named in [
+            json!({ "deleteAfterSeconds": 500 }),
+            json!({ "ttlSeconds": 500, "onExpire": "delete" }),
+        ] {
+            let vm = resolve(both, &named, &limits);
+            let expected = any_of(limit_idle, limit_keep, Some(500));
+            assert_eq!(vm.spec.lifetime(), expected, "{named} under {limits}");
+        }
+    }
+    let vm = resolve(both, &json!({}), &month);
+    let of_limit = from(SettingOrigin::Limit, Some(CutBy::Fleet));
+    assert_eq!(vm.origins[ALL[1]], from(SettingOrigin::Project, None));
+    assert_eq!(vm.origins[ALL[2]], from(SettingOrigin::Fleet, None));
+    assert_eq!(vm.origins[ALL[3]], of_limit);
+
+    let built_in = resolve([&nothing, &nothing], &goes, &month);
+    let expected = any_of(Some(HOUR), Some(WEEK), Some(30 * DAY));
+    assert_eq!(built_in.spec.lifetime(), expected);
+    for path in [ALL[1], ALL[2]] {
+        assert_eq!(built_in.origins[path], from(SettingOrigin::BuiltIn, None));
+    }
+    let one = resolve([&of_project, &nothing], &json!({}), &month);
+    let expected = any_of(Some(7200), Some(WEEK), Some(30 * DAY));
+    assert_eq!(one.spec.lifetime(), expected);
+}
+
+/// The work of a guest may not look like use. The node that runs its VM hears only of the end that the
+/// home node decided on, and each node can have a limit of its own.
+#[test]
+fn a_guest_gets_no_built_in_timer_beside_a_hard_end() {
+    let guest = |end: Option<u64>| Asker::Guest {
+        persistent: end.is_none(),
+        max_ttl_seconds: end.unwrap_or(u64::MAX),
+        reach: Reach::All,
+        cpu_weight: 100,
+    };
+    let limits = |end: Option<u64>, ttl: Option<u64>| -> SettingLimits {
+        let limits = json!({ "deleteAfterSeconds": end, "ttlSeconds": ttl });
+        serde_json::from_value(json!({ "vm": limits })).unwrap()
+    };
+    let asked = VmSpec::default();
+    let ends = [None, Some(HOUR), Some(DAY), Some(100 * DAY)];
+    let (mut shared, mut askers) = (Vec::new(), vec![Asker::Person]);
+    for end in ends {
+        shared.extend(ends.map(|ttl| limits(end, ttl)));
+    }
+    askers.extend(ends.map(guest));
+    let mut seen = BTreeSet::new();
+    for idle in [None, Some(900)] {
+        let defaults = vm_defaults(json!({ "persistent": false, "idleTimeoutSeconds": idle }));
+        for (asker, of_fleet) in askers
+            .iter()
+            .flat_map(|asker| shared.iter().map(move |limits| (*asker, limits)))
+        {
+            let fleet = Level::new(SettingOrigin::Fleet, Some(&defaults), Some(of_fleet));
+            // Where every VM needs an end, one without it is refused.
+            let Ok(at_home) = roost_spec::resolve(&asked, asker, &[fleet]) else {
+                continue;
+            };
+            let there = match asker {
+                Asker::Guest { .. } => guest(at_home.spec.lifetime().delete_after()),
+                other => other,
+            };
+            let of_nodes = ends.map(|end| limits(end, None));
+            let on_nodes = of_nodes.iter().map(|limits| {
+                let node = Level::new(SettingOrigin::Node, None, Some(limits));
+                roost_spec::resolve(&asked, there, &[node, fleet]).unwrap()
+            });
+            for vm in on_nodes.chain([at_home]) {
+                let end = vm.spec.lifetime().delete_after();
+                let has_built_in = asker == Asker::Person || end.is_none();
+                let [hour, week] = [HOUR, WEEK].map(|usual| has_built_in.then_some(usual));
+                let expected = any_of(idle.or(hour), week, end);
+                let what = format!("{asker:?} under {:?}", of_fleet.vm);
+                assert_eq!(vm.spec.lifetime(), expected, "{what}");
+                seen.insert((asker == Asker::Person, end.is_some()));
+            }
+        }
+    }
+    assert_eq!(seen.len(), 4);
+}
+
+/// So no default that somebody sets later stops a worker that is there.
+#[test]
+fn a_vm_with_an_end_gets_no_timer_from_a_later_default() {
+    let before = roost_spec::resolve(&VmSpec::default(), GUEST, &[]).unwrap();
+    assert_eq!(before.spec.lifetime(), until(600));
+    let later = vm_defaults(json!({ "idleTimeoutSeconds": 7200, "keepStoppedSeconds": 60 }));
+    let levels = [Level::new(SettingOrigin::Fleet, Some(&later), None)];
+    let more = SpecChange::Patch(&json!({ "memory": { "mib": 512 } }));
+    let after = roost_spec::rewrite(&before, more, Asker::Person, &levels, Millis(0));
+    assert_eq!(after.unwrap().spec.lifetime(), until(600));
+}
+
+/// What declares its VMs would make one that ended again, without its data.
+#[test]
+fn a_manager_that_says_nothing_wants_a_vm_that_stays() {
+    let goes = vm_defaults(json!({ "persistent": false, "idleTimeoutSeconds": 900 }));
+    let nothing = vm_defaults(json!({}));
+    for defaults in [&nothing, &goes] {
+        let levels = [Level::new(SettingOrigin::Fleet, Some(defaults), None)];
+        let made = |asked| roost_spec::resolve(&parse(asked), Asker::Manager, &levels).unwrap();
+        let web = made(json!({}));
+        assert_eq!(web.spec.lifetime(), stays(None));
+        assert!(web.spec.protected());
+        // As if the request had said it, which is what a manifest does.
+        assert_eq!(origin(&web, "persistent"), None);
+        assert_eq!(web, made(json!({ "persistent": true })));
+        for said in [
+            json!({ "persistent": false }),
+            json!({ "keepStoppedSeconds": 60 }),
+            json!({ "deleteAfterSeconds": 60 }),
+            json!({ "ttlSeconds": 60, "onExpire": "delete" }),
+            json!({ "ttlSeconds": 60 }),
+        ] {
+            let by_person = roost_spec::resolve(&parse(said.clone()), Asker::Person, &levels);
+            assert_eq!(made(said), by_person.unwrap());
+        }
+        let silent = SpecChange::Put(&VmSpec::default());
+        let again = roost_spec::rewrite(&web, silent, Asker::Person, &levels, Millis(0));
+        assert_eq!(again, Ok(web));
+    }
+    let limits = json!({ "vm": { "persistent": false } });
+    let limits: SettingLimits = serde_json::from_value(limits).unwrap();
+    let levels = [Level::new(SettingOrigin::Fleet, Some(&goes), Some(&limits))];
+    let refused = roost_spec::resolve(&VmSpec::default(), Asker::Manager, &levels);
+    assert_eq!(problems(refused), ["persistent over_limit"]);
+}
+
+#[test]
+fn whoever_protects_a_vm_hears_that_a_default_makes_it_ephemeral() {
+    let ephemeral = vm_defaults(json!({ "persistent": false }));
+    let levels = [Level::new(SettingOrigin::Project, Some(&ephemeral), None)];
+    let resolve = |asked| roost_spec::resolve(&parse(asked), Asker::Person, &levels);
+    let errors = resolve(json!({ "protected": true })).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(
+        (&*errors[0].path, &*errors[0].code),
+        ("protected", "conflict")
+    );
+    assert!(
+        errors[0].message.contains("`persistent: true`"),
+        "{errors:?}"
+    );
+    let kept = resolve(json!({ "protected": true, "persistent": true })).unwrap();
+    assert!(kept.spec.protected());
+}
+
+/// Nobody can trust what is thrown away as soon as it stops, whoever says that it is.
+#[test]
+fn a_vm_that_is_deleted_when_it_stops_reaches_the_internet_only() {
+    let defaults = vm_defaults(json!({ "keepStoppedSeconds": 0 }));
+    let levels = [Level::new(SettingOrigin::Fleet, Some(&defaults), None)];
+    for (asked, reach) in [
+        (json!({ "persistent": false }), Reach::Internet),
+        (json!({ "keepStoppedSeconds": 60 }), Reach::Lan),
+        (json!({}), Reach::Lan),
+    ] {
+        let vm = roost_spec::resolve(&parse(asked), Asker::Person, &levels).unwrap();
+        assert_eq!(vm.spec.reach(), Some(reach));
+    }
+}
+
+/// As a node reads what it or another one has stored: before a VM moves, or when a backup comes back.
+#[test]
+fn no_default_says_anything_about_a_spec_that_is_complete() {
+    let defaults =
+        json!({ "persistent": false, "idleTimeoutSeconds": 900, "keepStoppedSeconds": 60 });
+    let defaults = vm_defaults(defaults);
+    let levels = [Level::new(SettingOrigin::Project, Some(&defaults), None)];
+    for (vm, lifetime) in vms() {
+        if lifetime == until(YEARS) {
+            continue;
+        }
+        let again = roost_spec::resolve(&vm.spec, Asker::Person, &levels).unwrap();
+        assert_eq!(again.spec.lifetime(), lifetime, "{vm:?}");
+    }
+}
+
+#[test]
+fn a_copy_gets_todays_defaults_only_for_a_lifetime_of_its_own() {
+    let defaults =
+        json!({ "persistent": false, "idleTimeoutSeconds": 900, "keepStoppedSeconds": 60 });
+    let defaults = vm_defaults(defaults);
+    let levels = [Level::new(SettingOrigin::Project, Some(&defaults), None)];
+    for (vm, _) in vms() {
+        assert_eq!(vm.copied(None, &levels), vm.for_clone());
+        let kept = vm.copied(Some(true), &levels);
+        assert_eq!(kept.spec.lifetime(), stays(None));
+        let ends = vm.copied(Some(false), &levels);
+        assert_eq!(ends.spec.lifetime(), unused(900, 60));
+        assert_eq!(origin(&ends, "persistent"), None);
+        let project = Some(SettingOrigin::Project);
+        assert_eq!(origin(&ends, "idleTimeoutSeconds"), project);
+    }
+}
+
+#[test]
+fn a_default_that_no_vm_may_have_is_refused() {
+    for (defaults, path) in [
+        (json!({ "idleTimeoutSeconds": 299 }), "idleTimeoutSeconds"),
+        // Also where it only holds for a VM that says itself that it is ephemeral.
+        (
+            json!({ "persistent": true, "idleTimeoutSeconds": 299 }),
+            "idleTimeoutSeconds",
+        ),
+        (
+            json!({ "persistent": false, "keepStoppedSeconds": 91 * DAY }),
+            "keepStoppedSeconds",
+        ),
+    ] {
+        let mut defaults = vm_defaults(defaults);
+        let errors = roost_spec::validate_defaults(&defaults).unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!((&*errors[0].path, &*errors[0].code), (path, "out_of_range"));
+        // A later version may allow it. Whoever creates a VM here must not be refused for that.
+        let persistent = defaults.persistent;
+        assert_eq!(roost_spec::drop_unusable(&mut defaults), [path]);
+        assert_eq!(
+            defaults,
+            VmDefaults {
+                persistent,
+                ..VmDefaults::default()
+            }
+        );
+    }
+    for defaults in [
+        json!({ "persistent": true }),
+        json!({ "persistent": false, "idleTimeoutSeconds": 300, "keepStoppedSeconds": 0 }),
+        json!({ "idleTimeoutSeconds": MAX_EPHEMERAL_SECONDS, "keepStoppedSeconds": MAX_EPHEMERAL_SECONDS }),
+    ] {
+        roost_spec::validate_defaults(&vm_defaults(defaults)).unwrap();
+    }
+}
+
+fn any_defaults() -> impl Strategy<Value = VmDefaults> {
+    let seconds = || prop::option::of(prop_oneof![Just(300_u64), Just(900), Just(DAY)]);
+    let defaults = (prop::option::of(any::<bool>()), seconds(), seconds());
+    defaults.prop_map(|(persistent, idle, keep)| {
+        vm_defaults(json!({
+            "persistent": persistent, "idleTimeoutSeconds": idle, "keepStoppedSeconds": keep,
+        }))
+    })
+}
+
+proptest! {
+    /// Somebody may have set, changed or removed any default since the VM was made.
+    #[test]
+    fn no_default_changes_how_long_a_vm_lives_that_exists(
+        kind in 0..13usize,
+        then in any_defaults(),
+        changes in prop::collection::vec((words(), 0..3, any_defaults(), any_limits(), any::<bool>()), 1..5),
+    ) {
+        let levels = [Level::new(SettingOrigin::Project, Some(&then), None)];
+        let made = roost_spec::resolve(&parse(json!({})), Asker::Person, &levels).unwrap();
+        let mut all = vms();
+        all.push((made, stays(None)));
+        let (mut vm, _) = all.swap_remove(kind);
+        for (words, how, now, limits, is_limited) in changes {
+            let limits = is_limited.then_some(&limits);
+            let levels = [Level::new(SettingOrigin::Fleet, Some(&now), limits)];
+            let spec = parse(words.clone());
+            let change = match how {
+                0 => SpecChange::Patch(&words),
+                1 => SpecChange::Put(&spec),
+                _ => SpecChange::Declared(&spec),
+            };
+            let write = |vm: &Completed, levels: &[Level<'_>]| {
+                roost_spec::rewrite(vm, change, Asker::Person, levels, Millis(HOUR * 1000))
+            };
+            let Ok(after) = write(&vm, &levels) else {
+                continue;
+            };
+            let (had, has) = (vm.spec.lifetime(), after.spec.lifetime());
+            let is_said = |word: &&str| words.get(*word).is_some_and(|said| !said.is_null());
+            let (ends, says) = (
+                spec.persistent == Some(false) || ALL[1..].iter().any(is_said),
+                ALL.iter().chain(&["ttlSeconds", "onExpire"]).any(|word| words.get(word).is_some()),
+            );
+            if !says {
+                prop_assert_eq!(had, has);
+            }
+            if !had.is_ephemeral() && has.is_ephemeral() {
+                prop_assert!(ends || words["onExpire"] == "delete", "{now:?} {change:?}");
+            }
+            // Only what the VM lacks or somebody took back comes from the default of today.
+            for (path, had, has) in [
+                (ALL[1], had.idle(), has.idle()),
+                (ALL[2], had.keep_stopped(), has.keep_stopped()),
+            ] {
+                let is_new = had != has && origin(&after, path) == Some(SettingOrigin::Fleet);
+                let was_chosen = had.is_none() || origin(&vm, path).is_none();
+                let is_taken_back = words.get(path).is_some_and(Value::is_null);
+                prop_assert!(!is_new || was_chosen || is_taken_back, "{path} {now:?} {change:?}");
+            }
+            // Another default later is no reason to change it either.
+            prop_assert_eq!(write(&after, &levels), Ok(after.clone()));
+            vm = after;
+        }
+    }
+}
+
+/// A form that somebody sends with an empty field says nothing against the VM.
+#[test]
+fn no_default_makes_a_vm_ephemeral_that_stays() {
+    let now = vm_defaults(json!({ "persistent": false }));
+    let levels = [Level::new(SettingOrigin::Fleet, Some(&now), None)];
+    let nothing = json!({ "persistent": null, "protected": false });
+    for asked in [json!({}), json!({ "persistent": true })] {
+        let vm = resolve(asked);
+        let change = SpecChange::Patch(&nothing);
+        let write = |vm: &Completed| {
+            roost_spec::rewrite(vm, change, Asker::Person, &levels, Millis(0)).unwrap()
+        };
+        let after = write(&vm);
+        assert_eq!(after.spec.lifetime(), stays(None));
+        // It is not from the default, and so it is the VM that says it.
+        assert_eq!(origin(&after, "persistent"), None);
+        assert_eq!(write(&after), after);
+    }
+    // One that is ephemeral already gets what a new one would get.
+    let vm = resolve(json!({ "idleTimeoutSeconds": 600 }));
+    let all = json!({ "persistent": null, "idleTimeoutSeconds": null, "keepStoppedSeconds": null });
+    let change = SpecChange::Patch(&all);
+    for (now, lifetime) in [
+        (
+            json!({ "persistent": false, "keepStoppedSeconds": 60 }),
+            unused(HOUR, 60),
+        ),
+        (json!({ "persistent": true }), stays(None)),
+    ] {
+        let now = vm_defaults(now);
+        let levels = [Level::new(SettingOrigin::Fleet, Some(&now), None)];
+        let after = roost_spec::rewrite(&vm, change, Asker::Person, &levels, Millis(0)).unwrap();
+        assert_eq!(after.spec.lifetime(), lifetime);
+    }
 }

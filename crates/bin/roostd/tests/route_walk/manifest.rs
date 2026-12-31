@@ -464,8 +464,19 @@ async fn the_converger_keeps_the_vms_that_root_declared() {
         let outcomes = report.objects.into_iter().map(|object| object.outcome);
         outcomes.collect::<Vec<_>>()
     };
+    // What new VMs get by default says nothing about one that is declared, before it is made and after.
+    let by_default = |persistent| {
+        let settings = json!({ "defaults": { "persistent": persistent } });
+        let settings = PolicySpec::Settings(serde_json::from_value(settings).unwrap());
+        nix.world.fleet.put("fleet", &settings);
+    };
+    by_default(false);
     assert_eq!(outcomes().await, [Outcome::Created, Outcome::Created]);
-    assert_eq!(outcomes().await, [Outcome::Unchanged, Outcome::Unchanged]);
+    for persistent in [false, true] {
+        by_default(persistent);
+        assert_eq!(outcomes().await, [Outcome::Unchanged, Outcome::Unchanged]);
+    }
+    by_default(false);
 
     // Somebody else has given it an end in the meantime.
     let web = nix.world.vm_named("web").await;

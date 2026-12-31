@@ -876,7 +876,7 @@ impl World {
             project: create.project.clone(),
             spec: create.spec.clone(),
         };
-        node.fleet.placement.plan(&permit, request).await
+        node.fleet.placement.plan(&permit, request, None).await
     }
 
     pub async fn create_managed(

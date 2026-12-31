@@ -3,12 +3,12 @@
 use std::sync::atomic::Ordering;
 
 use http::StatusCode;
-use roost_api::{ProblemCode, Vm, ops};
+use roost_api::{MANAGER_HEADER, OpSpec, ProblemCode, Vm, ops};
 use roost_auth::{BuiltinRole, FleetSettings, PolicySpec, Privilege, RoleSpec};
 use roost_types::VmId;
 use serde_json::{Value, json};
 
-use crate::world::{Answer, Caller, World, acl, code, request, root, user};
+use crate::world::{Answer, Caller, World, acl, code, name, request, root, user};
 
 /// Operates everything, and has no `vm.persist`.
 const TEMPORARY: Caller = Caller::Keyless;
@@ -32,6 +32,14 @@ fn limit(world: &World, vm: &Value) {
     let limits = json!({ "limits": { "vm": vm } });
     let settings: FleetSettings = serde_json::from_value(limits).unwrap();
     world.fleet.put("fleet", &PolicySpec::Settings(settings));
+}
+
+/// Of the fleet, and of the project `lab` in which the VMs are.
+fn by_default(world: &World, of_fleet: &Value, of_lab: &Value) {
+    let settings = serde_json::from_value(json!({ "defaults": of_fleet })).unwrap();
+    world.fleet.put("fleet", &PolicySpec::Settings(settings));
+    let lab = serde_json::from_value(json!({ "defaults": of_lab })).unwrap();
+    world.fleet.put("lab", &PolicySpec::Project(lab));
 }
 
 fn ends(seconds: u32) -> Value {
@@ -306,7 +314,14 @@ async fn nobody_keeps_a_new_vm_beyond_a_limit() {
                 spec[word] = words[word].clone();
             }
             // These go with the lifetime that the VM has.
-            (spec["protected"], spec["nics"]) = (Value::Null, Value::Null);
+            for path in [
+                "protected",
+                "nics",
+                "idleTimeoutSeconds",
+                "keepStoppedSeconds",
+            ] {
+                spec[path] = Value::Null;
+            }
             let put = request("PUT", &job_path, &json!({ "spec": spec }));
             assert_over(&world.ask(by, ops::VM_PUT.spec, put).await, "persistent");
         }
@@ -348,6 +363,242 @@ async fn nobody_keeps_a_new_vm_beyond_a_limit() {
         &world.change_as(Caller::Admin, &old, &stays).await,
         "persistent",
     );
+}
+
+/// A plain create is judged by what comes out of it, so whoever may change the project gives nobody a
+/// right.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_default_decides_what_a_plain_create_takes() {
+    let world = world().await;
+    let plan = async |spec: &Value| {
+        let plan = json!({ "project": "lab", "spec": spec });
+        let plan = request("POST", "/v1/placement/plan", &plan);
+        world.ask(TEMPORARY, ops::PLACEMENT_PLAN.spec, plan).await
+    };
+    let goes = json!({ "persistent": false, "idleTimeoutSeconds": 900 });
+    let stays = json!({ "persistent": true });
+    let plain = json!({});
+    for (n, (of_fleet, of_lab, from)) in [
+        (&goes, &plain, "fleet"),
+        (&plain, &goes, "project"),
+        (&stays, &goes, "project"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        by_default(&world, of_fleet, of_lab);
+        assert_done(&plan(&plain).await);
+        let made = world
+            .create_as(TEMPORARY, &format!("job-{n}"), &plain)
+            .await;
+        assert_done(&made);
+        let (spec, origins) = (
+            &made.body["vm"]["spec"],
+            &made.body["vm"]["status"]["origins"],
+        );
+        assert_eq!(spec["persistent"], false);
+        assert_eq!(spec["protected"], false);
+        assert_eq!(spec["idleTimeoutSeconds"], 900);
+        assert_eq!(spec["keepStoppedSeconds"], 604_800);
+        assert_eq!(origins["persistent"], json!({ "from": from }));
+        assert_eq!(origins["idleTimeoutSeconds"], json!({ "from": from }));
+        assert_eq!(origins["keepStoppedSeconds"], json!({ "from": "builtIn" }));
+        for (m, words) in lasting()[1..].iter().enumerate() {
+            assert_refused(&plan(words).await);
+            assert_refused(&world.create_as(TEMPORARY, "no", words).await);
+            let called = format!("kept-{n}-{m}");
+            let kept = world.create_as(Caller::Admin, &called, words).await;
+            assert_done(&kept);
+            assert_eq!(kept.body["vm"]["spec"]["persistent"], true);
+        }
+    }
+    // The project may say so against the fleet, and then its plain VMs take the right again.
+    by_default(&world, &goes, &stays);
+    assert_refused(&plan(&plain).await);
+    assert_refused(&world.create_as(TEMPORARY, "no", &plain).await);
+    assert_done(
+        &world
+            .create_as(TEMPORARY, "goes", &json!({ "persistent": false }))
+            .await,
+    );
+    let made = world.create_as(Caller::Admin, "stays", &plain).await;
+    assert_done(&made);
+    let origin = &made.body["vm"]["status"]["origins"]["persistent"];
+    assert_eq!(*origin, json!({ "from": "project" }));
+    // No default gets past a limit.
+    let settings = json!({ "defaults": goes, "limits": { "vm": { "persistent": false } } });
+    let settings = serde_json::from_value(settings).unwrap();
+    world.fleet.put("fleet", &PolicySpec::Settings(settings));
+    let made = world.create_as(TEMPORARY, "cut", &plain).await;
+    assert_done(&made);
+    let origin = &made.body["vm"]["status"]["origins"]["persistent"];
+    assert_eq!(*origin, json!({ "from": "project", "cutBy": "fleet" }));
+}
+
+/// An older `roost apply` leaves out what today's says, and would make a VM that has ended again, without
+/// its data. This has to hold for whatever is built in, too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_vm_that_somebody_declares_stays_although_its_manager_does_not_say_so() {
+    let world = world().await;
+    let ask = async |by: Caller, op: &OpSpec, path: &str, body: &Value| {
+        let mut request = request(op.method.key(), path, body);
+        let headers = request.headers_mut();
+        headers.insert(MANAGER_HEADER, "tofu".parse().unwrap());
+        world.ask(by, op, request).await
+    };
+    let plan = async |by: Caller, spec: &Value| {
+        let plan = json!({ "project": "lab", "spec": spec });
+        ask(by, ops::PLACEMENT_PLAN.spec, "/v1/placement/plan", &plan).await
+    };
+    let create = async |by: Caller, called: &str, spec: &Value| {
+        let id = VmId::new(world.deps.clock.now(), rand::random());
+        let vm = json!({ "id": id, "name": called, "project": "lab", "spec": spec });
+        ask(by, ops::VM_CREATE.spec, "/v1/vms", &vm).await
+    };
+    let silent = json!({ "memory": { "mib": 128 } });
+    let goes = json!({ "persistent": false, "idleTimeoutSeconds": 900 });
+    let (stays, nothing) = (json!({ "persistent": true }), json!({}));
+    for (n, (of_fleet, of_lab)) in [
+        (&nothing, &nothing),
+        (&goes, &nothing),
+        (&nothing, &goes),
+        (&stays, &goes),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        by_default(&world, of_fleet, of_lab);
+        for (called, by) in [("signed", Caller::Admin), ("unsigned", Caller::Root)] {
+            let planned_for = || world.planned_for.lock().unwrap().take();
+            let tofu = Some(name("tofu").into());
+            assert_done(&plan(by, &silent).await);
+            assert_eq!(planned_for(), tofu);
+            let called = format!("{called}-{n}");
+            let made = create(by, &called, &silent).await;
+            assert_done(&made);
+            // Whoever signs a create has made a plan before.
+            assert_eq!(planned_for(), tofu.filter(|_| by == Caller::Root));
+            let vm = &made.body["vm"];
+            assert_eq!(vm["metadata"]["managedBy"], "tofu");
+            assert_eq!(vm["spec"]["persistent"], true);
+            assert_eq!(vm["spec"]["idleTimeoutSeconds"], Value::Null);
+            assert_eq!(vm["spec"]["protected"], true);
+            // The manager says it, and no default does.
+            assert_eq!(vm["status"]["origins"]["persistent"], Value::Null);
+            world.idle(&world.vm_named(&called).await).await;
+            for query in ["&dryRun=true", ""] {
+                let path = format!("/v1/vms/{called}?project=lab{query}");
+                let again = ask(by, ops::VM_PUT.spec, &path, &json!({ "spec": silent })).await;
+                assert_done(&again);
+                assert_eq!(again.body["changed"], false, "{}", again.body);
+            }
+        }
+        assert_refused(&plan(TEMPORARY, &silent).await);
+        assert_refused(&create(TEMPORARY, "no", &silent).await);
+        for (m, said) in [
+            goes.clone(),
+            json!({ "keepStoppedSeconds": 60 }),
+            ends(3600),
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert_done(&plan(TEMPORARY, said).await);
+            let made = create(TEMPORARY, &format!("job-{n}-{m}"), said).await;
+            assert_done(&made);
+            assert_eq!(made.body["vm"]["spec"]["persistent"], false);
+        }
+    }
+    limit(&world, &json!({ "persistent": false }));
+    for refused in [
+        plan(Caller::Admin, &silent).await,
+        create(Caller::Admin, "no", &silent).await,
+        create(Caller::Root, "no", &silent).await,
+    ] {
+        let status = StatusCode::UNPROCESSABLE_ENTITY;
+        assert_eq!(refused.status, status, "{}", refused.body);
+        assert_eq!(refused.body["fields"][0]["path"], "persistent");
+    }
+}
+
+/// Whoever sets one thinks of new VMs, and somebody would lose an old one.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_change_of_a_default_reaches_a_vm_that_is_there() {
+    let world = world().await;
+    let short = json!({ "persistent": false, "idleTimeoutSeconds": 300, "keepStoppedSeconds": 0 });
+    let long =
+        json!({ "persistent": false, "idleTimeoutSeconds": 7200, "keepStoppedSeconds": 86400 });
+    let (stays, nothing) = (json!({ "persistent": true }), json!({}));
+    let mut vms = Vec::new();
+    for (called, spec, defaults) in [
+        ("plain", json!({}), &nothing),
+        ("by-default", json!({}), &stays),
+        ("chosen", json!({ "persistent": true }), &short),
+        ("clock", json!({ "ttlSeconds": 90_000 }), &short),
+        ("job", json!({}), &long),
+        ("own", json!({ "keepStoppedSeconds": 90_000 }), &nothing),
+        ("ends", ends(90_000), &short),
+    ] {
+        by_default(&world, defaults, &nothing);
+        assert_done(&world.create_as(Caller::Admin, called, &spec).await);
+        let vm = world.vm_named(called).await;
+        vms.push(world.idle(&vm).await);
+    }
+    // What the VM may do for as long as it lives, too.
+    let lives = |vm: &Vm| {
+        let mut spec = serde_json::to_value(&vm.spec).unwrap();
+        for other in ["memory", "cpu"] {
+            spec.as_object_mut().unwrap().remove(other);
+        }
+        let origins = serde_json::to_value(&vm.status.origins).unwrap();
+        (spec, origins["persistent"].clone(), vm.status.expires_at)
+    };
+    let mut mib = 128;
+    for (of_fleet, of_lab) in [(&short, &nothing), (&stays, &short), (&nothing, &nothing)] {
+        by_default(&world, of_fleet, of_lab);
+        for vm in &vms {
+            let path = format!("/v1/vms/{}", vm.metadata.id);
+            let what = format!("{} under {of_fleet} and {of_lab}", vm.metadata.name);
+            let read = serde_json::to_value(&world.idle(vm).await.spec).unwrap();
+            mib += 1;
+            let mut edited = read.clone();
+            edited["memory"] = json!({ "mib": mib });
+            // As from a client that knows nothing of a lifetime.
+            let mut silent = edited.clone();
+            for word in ["idleTimeoutSeconds", "keepStoppedSeconds", "protected"]
+                .iter()
+                .chain(&WORDS)
+            {
+                silent.as_object_mut().unwrap().remove(*word);
+            }
+            let label = json!({ "labels": { "round": mib.to_string() } });
+            let memory = json!({ "spec": { "memory": { "mib": mib + 1 } } });
+            for (way, query, body) in [
+                ("PATCH", "", label),
+                ("PATCH", "", memory),
+                ("PUT", "", json!({ "spec": read })),
+                ("PUT", "", json!({ "spec": edited })),
+                ("PUT", "", json!({ "spec": silent })),
+                // A manager has written down all that it wants.
+                ("PUT", "?adopt=true", json!({ "spec": silent })),
+                ("PUT", "?release=true", json!({ "spec": silent })),
+            ] {
+                world.idle(vm).await;
+                let mut change = request(way, &format!("{path}{query}"), &body);
+                if !query.is_empty() {
+                    let headers = change.headers_mut();
+                    headers.insert(MANAGER_HEADER, "tofu".parse().unwrap());
+                }
+                let changed = world.send(root(), change).await;
+                assert_done(&changed);
+                assert_eq!(
+                    lives(&world.idle(vm).await),
+                    lives(vm),
+                    "{way}{query} {body}, {what}"
+                );
+            }
+        }
+    }
 }
 
 /// Without a hard end in the limits, the VM lives for as long as somebody uses it.
@@ -507,6 +758,23 @@ async fn a_copy_of_a_vm_that_stays_takes_the_right() {
         (&json!(false), &json!(false))
     );
     assert_eq!(spec["deleteAfterSeconds"], 3600);
+
+    // What new VMs get counts only for a lifetime of its own, and there only for the timers.
+    let short = json!({ "persistent": false, "idleTimeoutSeconds": 900, "keepStoppedSeconds": 60 });
+    by_default(&world, &json!({}), &short);
+    assert_refused(&copy(&web, TEMPORARY, "no", None).await);
+    let kept = copy(&web, Caller::Admin, "web-4", None).await;
+    let own = copy(&web, TEMPORARY, "web-5", Some(false)).await;
+    for (copied, idle, keep_stopped) in [
+        (kept, Value::Null, Value::Null),
+        (own, json!(900), json!(60)),
+    ] {
+        assert_done(&copied);
+        let spec = &copied.body["vm"]["spec"];
+        assert_eq!(spec["persistent"], idle.is_null());
+        assert_eq!(spec["idleTimeoutSeconds"], idle);
+        assert_eq!(spec["keepStoppedSeconds"], keep_stopped);
+    }
 }
 
 /// Whoever restores a backup sends the spec, so what the backup says decides nothing.

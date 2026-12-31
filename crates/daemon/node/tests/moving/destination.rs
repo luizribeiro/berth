@@ -408,6 +408,7 @@ async fn a_vm_that_stays_can_move_unless_the_destination_itself_wants_none() {
         let (plan, row) = site.plan();
         assert!(!row.spec().lifetime().is_ephemeral());
         let settings = serde_json::json!({
+            "defaults": { "persistent": false },
             "limits": of_fleet, "projectLimits": { row.project.name.as_str(): of_project },
         });
         let settings = PolicySpec::Settings(serde_json::from_value(settings).unwrap());
