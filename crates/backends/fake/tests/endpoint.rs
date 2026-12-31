@@ -411,10 +411,52 @@ fn quitting_works_while_another_command_hangs() {
     let busy = failure(&rig.command(VmmCommand::Reset));
     assert!(matches!(busy.kind, ErrorKind::Busy { .. }));
     let quit = rig.command(VmmCommand::Stop(StopMode::Quit));
-    let recorded = Hint::HostStop {
-        mode: StopMode::Quit,
-    };
-    assert_eq!(quit, [EndpointOut::RecordHint(recorded)]);
+    assert_eq!(replies(&quit), []);
+    assert_eq!(events(&quit), [host_stop(StopMode::Quit)]);
+}
+
+fn host_stop(mode: StopMode) -> VmmEvent {
+    VmmEvent::Hint(Hint::HostStop { mode })
+}
+
+/// The guest shuts down in the same way as when it does that by itself.
+#[test]
+fn roostd_hears_that_the_host_asks_the_guest_to_shut_down() {
+    let agent = |command| VmmCommand::Agent(command);
+    let acpi = Some(StopMode::Acpi);
+    for (command, asks) in [
+        (agent(AgentCommand::Shutdown { reboot: false }), acpi),
+        (VmmCommand::Stop(StopMode::Acpi), acpi),
+        (VmmCommand::Stop(StopMode::Quit), Some(StopMode::Quit)),
+        // Only roostd does that, and it knows.
+        (agent(AgentCommand::ShutdownIfUnused), None),
+        (agent(AgentCommand::Shutdown { reboot: true }), None),
+    ] {
+        let told: Vec<_> = asks.map(host_stop).into_iter().collect();
+        let of_host = |out: &[Output]| {
+            let mut events = events(out);
+            events.retain(|event| matches!(event, VmmEvent::Hint(Hint::HostStop { .. })));
+            events
+        };
+        let mut rig = Rig::running();
+        rig.attach(VMCTL, ClientRole::Vmctl);
+        let out = rig.command(command);
+        let recorded = out.iter().filter_map(|output| match output {
+            EndpointOut::RecordHint(hint @ Hint::HostStop { .. }) => {
+                Some(VmmEvent::Hint(hint.clone()))
+            }
+            _ => None,
+        });
+        assert_eq!(recorded.collect::<Vec<_>>(), told);
+        assert_eq!(of_host(&out), [&told[..], &told].concat());
+
+        // It may have been away, also when the VMM ended.
+        for _ in 0..2 {
+            rig.put(EndpointIn::Detached(ROOSTD));
+            assert_eq!(of_host(&rig.attach(ROOSTD, ClientRole::Controller)), told);
+            rig.put(EndpointIn::Exited(ExitInfo::default()));
+        }
+    }
 }
 
 #[test]
@@ -520,7 +562,7 @@ fn the_agent_answers_through_the_shell() {
     let mut rig = Rig::running();
     let shutdown = AgentCommand::Shutdown { reboot: false };
     let out = rig.command(VmmCommand::Agent(shutdown.clone()));
-    let [EndpointOut::AgentCommand(call, command)] = &out[..] else {
+    let [.., EndpointOut::AgentCommand(call, command)] = &out[..] else {
         panic!("{out:?}");
     };
     assert_eq!(*command, shutdown);

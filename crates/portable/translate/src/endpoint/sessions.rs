@@ -182,10 +182,13 @@ impl<T: Translate> Endpoint<T> {
             } => self.disk_error(slot),
             _ => None,
         };
-        let failed = failed.cloned();
+        // Whoever was away would take the end for the guest's own.
+        let is_stop = |hint: &&Hint| matches!(hint, Hint::HostStop { .. });
+        let stops = self.hints.iter().rfind(is_stop);
+        let hints: Vec<_> = failed.into_iter().chain(stops).cloned().collect();
         let informed = self.is_informed(session);
         self.notify(session, VmmEvent::Observed(observed), out);
-        if let Some(hint) = failed {
+        for hint in hints {
             self.notify(session, VmmEvent::Hint(hint), out);
         }
         if !informed {

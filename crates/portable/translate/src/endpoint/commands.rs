@@ -192,6 +192,10 @@ impl<T: Translate> Endpoint<T> {
             }
             VmmCommand::OpenStream { stream, kind } => self.open(key, *stream, kind, out),
             VmmCommand::Agent(command) => {
+                if *command == (AgentCommand::Shutdown { reboot: false }) {
+                    let mode = StopMode::Acpi;
+                    self.hint(Hint::HostStop { mode }, out);
+                }
                 let run = self.run(key);
                 out.push(EndpointOut::AgentCommand(AgentCall(run), command.clone()));
             }
@@ -205,7 +209,7 @@ impl<T: Translate> Endpoint<T> {
             _ => {
                 if let VmmCommand::Stop(mode) = command {
                     // Without it, nobody could tell later why the VMM ended.
-                    self.record(Hint::HostStop { mode: *mode }, out);
+                    self.hint(Hint::HostStop { mode: *mode }, out);
                 }
                 let run = self.run(key);
                 if command.is_lifecycle() {

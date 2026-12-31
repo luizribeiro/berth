@@ -169,7 +169,8 @@ pub enum Hint {
         role: String,
         code: Option<i32>,
     },
-    /// The endpoint told the VMM to stop.
+    /// The endpoint told the VMM to stop. For a guest whose agent was asked to shut it down, this says
+    /// that its power button was pressed. The node needs it to tell the guest's own shutdown from that.
     HostStop {
         mode: StopMode,
     },

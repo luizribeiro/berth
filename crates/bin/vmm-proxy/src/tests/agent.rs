@@ -7,7 +7,7 @@ use roost_host::ctl::CtlStream;
 use roost_types::{ExecRequest, GuestReport, MiB, PtySize};
 use roost_vmm_proto::{
     Ack, AgentCommand, AgentEvent, AgentRefusal, BackendError, ErrorKind, ExecDecoder, ExecFrame,
-    Hint, MAX_AGENT_TEXT, StreamKind, VmmCommand, encode_exec,
+    Hint, MAX_AGENT_TEXT, StopMode, StreamKind, VmmCommand, encode_exec,
 };
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -285,7 +285,7 @@ async fn the_agent_is_asked_and_its_answers_are_cleaned() {
     .await;
 }
 
-/// The stop ladder asks the agent also when roostd is down.
+/// The stop ladder asks the agent also when roostd is down. If roostd is there, it hears of that.
 #[tokio::test]
 async fn roost_vmctl_reaches_the_agent_alone() {
     local(async {
@@ -299,6 +299,14 @@ async fn roost_vmctl_reaches_the_agent_alone() {
             guest.say(&FromAgent::Done).await;
         };
         assert_eq!(tokio::join!(asked, answered).0, Ok(Ack::Done));
+        // It hears later how the VMM ended, and that would look like the guest's own shutdown.
+        let hint = event(&mut scene.events, |event| match event {
+            CtlEvent::Event(VmmEvent::Hint(hint)) => Some(hint),
+            _ => None,
+        })
+        .await;
+        let mode = StopMode::Acpi;
+        assert_eq!(hint, Hint::HostStop { mode });
     })
     .await;
 }

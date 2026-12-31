@@ -10,8 +10,8 @@ use roost_caps::{Cap, CapReport, Relaxation};
 use roost_types::Epoch;
 
 use crate::{
-    Ack, AgentCommand, AgentEvent, BackendError, CmdId, ErrorKind, MAX_PENDING, Observed, Retry,
-    RunClass, RunState, StopCause, StopCauseKind, StopMode, StreamId, StreamKind, Verdict,
+    Ack, AgentCommand, AgentEvent, BackendError, CmdId, ErrorKind, Hint, MAX_PENDING, Observed,
+    Retry, RunClass, RunState, StopCause, StopCauseKind, StopMode, StreamId, StreamKind, Verdict,
     VmmCommand, VmmEvent,
 };
 
@@ -528,6 +528,8 @@ impl Checker {
             }
             match event {
                 VmmEvent::Observed(observed) => self.observed(state, observed),
+                // Whoever comes after the end is told that the host had asked for it.
+                VmmEvent::Hint(Hint::HostStop { .. }) if state.has_exited() => Some(state),
                 VmmEvent::State(_) | VmmEvent::Hint(_) if state.lost || state.has_exited() => None,
                 VmmEvent::Hint(_) => Some(state),
                 VmmEvent::State(run) => {
