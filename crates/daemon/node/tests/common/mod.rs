@@ -302,7 +302,12 @@ impl TestHost {
             stop: None,
         };
         write_exit(paths, &vm, &exit).unwrap();
-        let unit = UnitKind::Vmm.name(paths, &vm);
+        self.vanishes(vm);
+    }
+
+    /// The VMM is gone, and nobody wrote down how it ended.
+    pub fn vanishes(&self, vm: VmId) {
+        let unit = UnitKind::Vmm.name(self.fake.paths(), &vm);
         self.fake.executor().units().set(&unit, ActiveState::Failed);
     }
 

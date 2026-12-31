@@ -17,7 +17,7 @@ pub struct DesiredVm {
     pub restart_at: Millis,
     /// The end of its time to live, and what happens then. See [`rearm`].
     pub ends: Option<(Millis, OnExpire)>,
-    /// It runs, and nobody has used it for as long as its spec says.
+    /// It runs or waits for its restart, and nobody has used it for as long as its spec says.
     pub is_unused: bool,
     /// It is down, and has been for as long as it is kept then.
     pub is_left: bool,
@@ -42,7 +42,7 @@ pub enum ReconcileAction {
     Start(VmId),
     /// The VM is still up when its time is over, and keeps its disks.
     Stop(VmId),
-    /// Nobody uses the VM, so its guest may shut down.
+    /// Nobody uses the VM, so its guest may shut down, or it stays down if it is that already.
     StopIdle(VmId),
     /// The VM is not to stay when its time is over.
     Reap(VmId),
@@ -91,7 +91,12 @@ fn plan_vm(vm: &DesiredVm, state: ActiveState, now: Millis) -> Option<ReconcileA
         // Settles by itself.
         ActiveState::Activating | ActiveState::Deactivating => None,
         ActiveState::Inactive | ActiveState::Failed if vm.comes_back(now) => {
-            (vm.restart_at <= now).then_some(ReconcileAction::Start(vm.vm))
+            // A VM that crashes over and over would never end if starts by roostd came first.
+            if vm.is_unused {
+                Some(ReconcileAction::StopIdle(vm.vm))
+            } else {
+                (vm.restart_at <= now).then_some(ReconcileAction::Start(vm.vm))
+            }
         }
         ActiveState::Inactive | ActiveState::Failed => {
             vm.is_left.then_some(ReconcileAction::ReapStopped(vm.vm))
@@ -303,6 +308,22 @@ mod tests {
                 ..unused.clone()
             };
             assert_eq!(plan(&over, ActiveState::Active), [expected]);
+        }
+    }
+
+    #[test]
+    fn a_vm_that_crashed_and_that_nobody_uses_is_not_started_again() {
+        for restart_at in [Millis(0), Millis(11)] {
+            let waits = DesiredVm {
+                is_unused: true,
+                restart_at,
+                ..desired(1)
+            };
+            let units = [unit(1, ActiveState::Failed)];
+            assert_eq!(
+                plan_reconcile(&[waits], &units, Millis(10)),
+                [ReconcileAction::StopIdle(vm(1))]
+            );
         }
     }
 

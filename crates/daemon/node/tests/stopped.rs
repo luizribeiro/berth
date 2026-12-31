@@ -5,7 +5,9 @@ mod common;
 
 use std::{collections::BTreeSet, panic::resume_unwind, sync::Mutex, thread};
 
-use roost_api::{EventQuery, OpKind, OpState, ProblemCode, SnapshotVm, Step, Verdict};
+use roost_api::{
+    DesiredPower, EventQuery, OpKind, OpState, ProblemCode, SnapshotVm, Step, Verdict,
+};
 use roost_auth::{AllowReason, SystemTask};
 use roost_caps::Cap;
 use roost_host::HostEffects;
@@ -20,7 +22,7 @@ use serde_json::{Value, json};
 
 use common::{
     Node, World,
-    guest::{Guest, connected, exec, poweroff},
+    guest::{Guest, IDLE_TIMEOUT, connected, exec, poweroff},
     id, is_look, killed_everywhere, name, roostd_alone,
 };
 
@@ -271,7 +273,7 @@ async fn a_start_by_the_host_leaves_no_note_about_the_run_before() {
 
 /// How the last run of a VM can end, and whether the VM goes at once if its spec says that nobody
 /// wants it once it is stopped. In every other case somebody has a week to notice.
-const ENDS: [(End, bool); 54] = {
+const ENDS: [(End, bool); 61] = {
     use End::*;
     [
         (Stop, true),
@@ -314,6 +316,13 @@ const ENDS: [(End, bool); 54] = {
         (RefusedStart, false),
         (RefusedStartAfterPoweroff, false),
         (KillAfterAStartByTheHost, false),
+        (NothingWrittenDown, false),
+        (NothingWrittenDownAfterAStartByTheHost, false),
+        (GivenUpBeforeItRan, false),
+        (GivenUpAfterPoweroff, false),
+        (GivenUpAfterUnit, false),
+        (GivenUpAfterReboot, false),
+        (GivenUpAfterStarts, false),
         (IdleStopWithUse, false),
         (IdleStopWithUseUnseen, false),
         (IdleStopWithUseThenRefusal, false),
@@ -392,6 +401,18 @@ enum End {
     /// The node has not noted the end yet when somebody is told that there is no room for the VM.
     RefusedStartAfterPoweroff,
     KillAfterAStartByTheHost,
+    /// The host has only the record of the run before.
+    NothingWrittenDown,
+    /// That one ended as somebody wanted.
+    NothingWrittenDownAfterAStartByTheHost,
+    /// Nobody uses the VM while it waits for a start, and the node stops trying.
+    GivenUpBeforeItRan,
+    GivenUpAfterPoweroff,
+    GivenUpAfterUnit,
+    /// After the boot, there is no room for it.
+    GivenUpAfterReboot,
+    /// Somebody wants it up again, and its unit cannot be started.
+    GivenUpAfterStarts,
     IdleStopWithUse,
     /// The guest goes down long after that, and tells the next roostd.
     IdleStopWithUseUnseen,
@@ -418,7 +439,8 @@ enum End {
 fn a_vm_goes_at_once_only_if_somebody_wanted_its_end() {
     let next = Mutex::new(ENDS.into_iter());
     thread::scope(|scope| {
-        for _ in 0..4 {
+        // Most of the time they wait for the disk or for a restart.
+        for _ in 0..8 {
             scope.spawn(|| {
                 while let Some((end, at_once)) = { next.lock().unwrap().next() } {
                     // Whatever panics in there names its thread, and so the case.
@@ -520,7 +542,20 @@ impl End {
                 node.lives(vm, now).await;
                 return vm;
             }
-            Self::IdleStop
+            Self::GivenUpBeforeItRan => {
+                let vm = id(&node.create("web", json!({ "runStrategy": "manual" })).await);
+                world.host.refuses_to_start(STARTS);
+                start_fails(node, vm).await;
+                node.lives(vm, comes_back()).await;
+                self.is_given_up(world, node, vm).await;
+                return vm;
+            }
+            Self::NothingWrittenDown
+            | Self::GivenUpAfterPoweroff
+            | Self::GivenUpAfterUnit
+            | Self::GivenUpAfterReboot
+            | Self::GivenUpAfterStarts
+            | Self::IdleStop
             | Self::IdleStopLater
             | Self::IdleStopAfterAStart
             | Self::IdleStopWithoutHints
@@ -747,7 +782,7 @@ impl End {
                 let restart = node.finished(&restart.unwrap()).await;
                 assert!(restart.error.is_some());
             }
-            Self::KillAfterAStartByTheHost => {
+            Self::KillAfterAStartByTheHost | Self::NothingWrittenDownAfterAStartByTheHost => {
                 node.lives(vm, json!({ "keepStoppedSeconds": 3600 })).await;
                 node.power(vm, PowerVerb::Stop).await;
             }
@@ -757,11 +792,61 @@ impl End {
         vm
     }
 
+    /// Nobody uses a VM that waits for its next start, for as long as its spec says.
+    async fn is_given_up(self, world: &World, node: &Node, vm: VmId) {
+        // The count stands still during each start.
+        for _ in 0..2 * IDLE_TIMEOUT.0 / STEP.0 {
+            if node.vm(vm).await.status.desired_power == DesiredPower::Stopped {
+                return;
+            }
+            world.clock.pass(STEP);
+            world.host.looked().await;
+        }
+        panic!("the node goes on with it: {self:?}");
+    }
+
     /// Once nobody has used the VM for its idle timeout.
     async fn happens_unused(self, world: &World, node: &Node) -> VmId {
         let spec = json!({ "runStrategy": "always" });
         let mut guest = Guest::unused_with(world, node, spec).await;
         let vm = guest.vm;
+        match self {
+            Self::GivenUpAfterReboot => {
+                world.host.stops(vm).await;
+                node.eventually("the end is noted", async || {
+                    node.vm(vm).await.status.last_stop
+                })
+                .await;
+                node.rewrite(vm, needs_too_much).await;
+                return vm;
+            }
+            Self::GivenUpAfterStarts => {
+                node.power(vm, PowerVerb::Stop).await;
+                world.host.refuses_to_start(STARTS);
+                start_fails(node, vm).await;
+                node.lives(vm, comes_back()).await;
+                self.is_given_up(world, node, vm).await;
+                return vm;
+            }
+            Self::NothingWrittenDown | Self::GivenUpAfterPoweroff | Self::GivenUpAfterUnit => {
+                node.lives(vm, comes_back()).await;
+                guest.crashes().await;
+                guest.tell_all().await;
+                guest.is_nearly_left().await;
+                match self {
+                    Self::GivenUpAfterUnit => world.host.stops(vm).await,
+                    Self::GivenUpAfterPoweroff => {
+                        let cause = StopCause::GuestPoweroff;
+                        guest.proxy.tell(VmmEvent::Exited { cause }).await;
+                        guest.goes_down().await;
+                    }
+                    _ => world.host.vanishes(vm),
+                }
+                self.is_given_up(world, node, vm).await;
+                return vm;
+            }
+            _ => {}
+        }
         let manual = json!({ "keepStoppedSeconds": 0, "runStrategy": "manual" });
         node.lives(vm, manual).await;
         if self == Self::IdleStopAfterAStart {
@@ -855,7 +940,13 @@ impl End {
                 })
                 .await;
             }
-            Self::KillAfterAStartByTheHost => {
+            Self::GivenUpAfterReboot => {
+                world.host.reboot(&[vm]);
+                let node = world.boot().await;
+                node.lives(vm, comes_back()).await;
+                self.is_given_up(world, &node, vm).await;
+            }
+            Self::KillAfterAStartByTheHost | Self::NothingWrittenDownAfterAStartByTheHost => {
                 let verb = UnitVerb::Start;
                 let start = CoreRequest::Unit { vm, verb };
                 world.host.call(start.into()).await.unwrap();
@@ -863,11 +954,28 @@ impl End {
                 node.settled(vm, VmPhase::Running).await;
                 node.lives(vm, json!({ "keepStoppedSeconds": 0 })).await;
                 passes(world, STEP).await;
-                world.host.kills(vm, false);
+                if self == Self::KillAfterAStartByTheHost {
+                    world.host.kills(vm, false);
+                } else {
+                    world.host.vanishes(vm);
+                    passes(world, STEP).await;
+                }
             }
             _ => {}
         }
     }
+}
+
+/// How many starts the node can try before it gives a VM up.
+const STARTS: usize = 100;
+
+/// The node starts it again whatever its end was, until nobody has used it for long enough.
+fn comes_back() -> Value {
+    json!({
+        "keepStoppedSeconds": 0,
+        "idleTimeoutSeconds": IDLE_TIMEOUT.0 / 1_000,
+        "runStrategy": "always",
+    })
 }
 
 async fn start_fails(node: &Node, vm: VmId) {

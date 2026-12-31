@@ -119,7 +119,7 @@ impl Node {
     }
 
     /// Part of every step after which somebody would miss the VM, however its last run ended: it is to
-    /// run again, or gets the disks of another time.
+    /// run again, or would have if the node had not given it up, or gets the disks of another time.
     pub fn is_wanted(&self, tx: &mut Tx<'_>, vm: VmId) -> Result<(), StoreError> {
         self.note(tx, vm, StoppedCounter::is_missed)
     }

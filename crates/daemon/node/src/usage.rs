@@ -165,7 +165,8 @@ impl Node {
         usage.map(|usage| usage.is_asked(run)).is_some()
     }
 
-    /// `seen` is the version that this was decided for.
+    /// The guest of a VM that nobody uses is asked to shut down. If the VM waits for its restart, it
+    /// stays down. `seen` is the version that this was decided for.
     pub async fn stop_unused(
         self: &Arc<Self>,
         permit: &Permit,
@@ -173,6 +174,9 @@ impl Node {
     ) -> Result<(), Problem> {
         permit.require(ops::VM_STOP.spec.id)?;
         let vm = permit.vm_id()?;
+        if self.unit(vm).await?.is_none() {
+            return self.leave_down(vm, seen).await;
+        }
         let node = self.clone();
         let change = move |row: &mut VmRow| {
             // A stream counts itself before it looks for the lock that this takes, so one of the two
@@ -195,6 +199,29 @@ impl Node {
             })
         };
         self.begin(vm, Some(seen), change).await.map(drop)
+    }
+
+    /// There is no guest to ask and nothing to wait for, so no operation holds the VM.
+    async fn leave_down(self: &Arc<Self>, vm: VmId, seen: Version) -> Result<(), Problem> {
+        let mut row = self.row(vm).await?.record;
+        self.forget_autostart(&row).await?;
+        let (node, now) = (self.clone(), self.deps.clock.now());
+        let write = self.deps.store.write(move |tx| {
+            // Whoever has tried to use the VM since then waits for it.
+            let watch = |state: &State| Some(state.watches.get(&vm)?.usage.is_unused(&row));
+            if watch(&node.state()) != Some(true) {
+                return Err(StoreError::Stale);
+            }
+            (row.desired_power, row.idled) = (DesiredPower::Stopped, row.last_run);
+            // Here, because one that has never run looks like any new VM after this.
+            row.must_claim = true;
+            tx.put(&row, Expect::Version(seen))?;
+            node.is_wanted(tx, vm)?;
+            node.hold_as_in(tx, &row);
+            let message = "stays down, because nobody uses it";
+            tx.append_event(event(&row, now, EventAction::Status, message))
+        });
+        Ok(write.await.map(drop)?)
     }
 
     /// Whether a guest that ended its run did what somebody wanted. If an idle stop asked it to, the node

@@ -143,6 +143,9 @@ asks how long a VM lives asks that, and it replaces `deleted_after()` and `on_ex
   before shows itself about every 90 seconds.
 - A start by roostd or by the host is not use and does not reset the idle counter, or a VM in a crash loop would never end. If the
   counter is over while a VM waits for its restart, the desired power becomes stopped, and the VM counts as ended by the crash.
+  The same goes for a VM that has no room after its host has booted, and for one whose starts fail, also if somebody asked for the
+  first of them. **Nobody wanted that, so the note about the end goes, and the VM is kept for 7 days at least.** Its CPUs and
+  memory go back at once.
 - The counter for stopped VMs belongs to the last run, and is zero for any other. It is in a record of its own, `vm_activity`,
   with the note on how that run ended, because each write of `VmRow` changes the ETag of the VM. It is written when the stored
   value is more than five minutes off, all VMs of a look in one transaction, and at once when a request resets it.

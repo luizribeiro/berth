@@ -16,7 +16,7 @@ use roost_types::{GuestActivity, Millis, VmId, VmUse};
 use roost_vmm_proto::{
     Ack, AgentEvent, AgentRefusal, BackendError, PortEvent, ToBackend, VmmEvent,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use common::{
     Node, World, create,
@@ -37,6 +37,14 @@ fn cuts(world: &World) -> usize {
         )
     });
     cuts.count()
+}
+
+/// How often the node decided that nobody uses a VM.
+async fn decided(node: &Node) -> usize {
+    let reason = AllowReason::System(SystemTask::IdleStop);
+    let own = Verdict::Allow { reason };
+    let audit = node.audit().await;
+    audit.iter().filter(|record| record.verdict == own).count()
 }
 
 /// Waits until the node waits for a guest that it has asked.
@@ -104,11 +112,7 @@ async fn a_guest_that_nobody_uses_is_asked_to_shut_down() {
     guest.passes(IDLE_TIMEOUT).await;
     assert_eq!(node.vm(vm).await.status.phase, VmPhase::Stopped);
     assert_eq!(cuts(&world), 0);
-    let reason = AllowReason::System(SystemTask::IdleStop);
-    let own = Verdict::Allow { reason };
-    let audit = node.audit().await;
-    let own = audit.iter().filter(|record| record.verdict == own);
-    assert_eq!(own.count(), 1);
+    assert_eq!(decided(&node).await, 1);
 }
 
 #[tokio::test]
@@ -645,4 +649,171 @@ fn a_vm_that_was_stopped_as_idle_leaves_its_memory_to_others_until_it_starts() {
         assert_eq!(status.last_stop.unwrap().reason, StopReason::Idle);
         assert!(!world.host.starts_with_host(vm));
     });
+}
+
+/// shows vm.idle on any
+#[tokio::test]
+async fn a_vm_that_crashes_and_that_nobody_uses_stays_down() {
+    for wants_it in [false, true] {
+        let world = World::new();
+        world.host.has_autostart();
+        let node = world.boot().await;
+        let with_host = json!({
+            "autostart": { "enabled": true },
+            "cloudInit": { "userData": "#!/bin/sh" },
+        });
+        let mut guest = Guest::unused_with(&world, &node, with_host).await;
+        let vm = guest.vm;
+        // Nobody asked for the end of its last run, so it is kept for a week all the same.
+        node.lives(vm, json!({ "keepStoppedSeconds": 0 })).await;
+        if !wants_it {
+            // A start by roostd is no use.
+            guest.goes_unused(Millis(60_000)).await;
+            guest.crashes().await;
+            guest.tell_all().await;
+            assert!(guest.shown().await.unused_seconds >= 60);
+        }
+        guest.is_nearly_left().await;
+        let run = guest.run().await;
+        world.host.fake.exit(&vm, 1).unwrap();
+        node.eventually("it waits for its restart", async || {
+            node.vm(vm).await.status.restart_at.map(drop)
+        })
+        .await;
+        let mut gate = world.host.hold_a_look().await;
+        while decided(&node).await == 0 {
+            world.clock.pass(STEP);
+            let next = world.host.hold_next(is_look);
+            gate.open.notify_one();
+            next.reached.notified().await;
+            gate = next;
+        }
+        if wants_it {
+            // There is nothing to connect to yet, but somebody waits for the VM.
+            let permit = node.on(exec().op(), vm).await;
+            assert!(node.vms.stream(&permit, exec()).await.is_err());
+        }
+        gate.open.notify_one();
+        if wants_it {
+            node.eventually("the VM is up again", async || {
+                let status = node.vm(vm).await.status;
+                (status.incarnation.is_some_and(|now| now != run)).then_some(())
+            })
+            .await;
+            continue;
+        }
+        node.eventually("the VM stays down", async || {
+            let wanted = node.vm(vm).await.status.desired_power;
+            (wanted == DesiredPower::Stopped).then_some(())
+        })
+        .await;
+        for _ in 0..5 {
+            world.clock.pass(STEP);
+            world.host.looked().await;
+        }
+        let status = node.vm(vm).await.status;
+        assert_eq!(status.phase, VmPhase::Stopped);
+        assert_eq!((status.restart_at, status.lock), (None, None));
+        let stop = status.last_stop.unwrap();
+        assert_eq!((stop.reason, stop.incarnation), (StopReason::Crashed, run));
+        let all = node.vms.operations(&node.admin()).await.unwrap();
+        assert!(all.iter().all(|op| op.kind != OpKind::Stop));
+        let permit = node.on("vm.rename", vm).await;
+        node.vms.rename(&permit, name("shop")).await.unwrap();
+        world.host.looked().await;
+        assert!(!world.host.starts_with_host(vm), "a change claims nothing");
+        node.power(vm, PowerVerb::Start).await;
+        node.settled(vm, VmPhase::Running).await;
+    }
+}
+
+/// The host has only the record of the run before, so the node never learns how this one ended. The
+/// decision must not wait for that.
+#[tokio::test]
+async fn a_vm_that_nobody_uses_stays_down_also_if_nobody_wrote_down_how_it_ended() {
+    let world = World::new();
+    let node = world.boot().await;
+    let mut guest = Guest::unused(&world, &node).await;
+    let vm = guest.vm;
+    guest.crashes().await;
+    guest.tell_all().await;
+    guest.is_nearly_left().await;
+    world.host.vanishes(vm);
+    for _ in 0..10 {
+        world.clock.pass(STEP);
+        world.host.looked().await;
+    }
+    let status = node.vm(vm).await.status;
+    assert_eq!(status.desired_power, DesiredPower::Stopped);
+    assert_eq!(decided(&node).await, 1);
+}
+
+/// A VM that never got as far as a run holds memory like any other that is to run.
+#[tokio::test]
+async fn a_vm_whose_starts_fail_gives_its_memory_back_once_nobody_wants_it() {
+    let world = World::new();
+    let node = world.boot().await;
+    let advert = node.admission.advert().await.unwrap();
+    let facts = advert.peek_unverified().unwrap().facts().unwrap();
+    let memory = json!({ "mib": facts.capacity.memory.0 / 2 + 1 });
+    let spec = json!({
+        "memory": memory,
+        "runStrategy": "manual",
+        "autostart": { "enabled": true },
+    });
+    world.host.has_autostart();
+    let vm = id(&node.create("web", spec).await);
+    world.host.refuses_to_start(100);
+    let permit = node.on("vm.start", vm).await;
+    let start = (node.vms).power(&permit, PowerVerb::Start, PowerOptions::default());
+    let start = node.finished(&start.await.unwrap()).await;
+    assert!(start.error.is_some());
+    let timers = json!({
+        "idleTimeoutSeconds": IDLE_TIMEOUT.0 / 1_000,
+        "keepStoppedSeconds": 3_600,
+        "runStrategy": "always",
+    });
+    node.lives(vm, timers).await;
+    world.host.looked().await;
+    assert!(world.host.starts_with_host(vm));
+    let fits = async || {
+        let another = create("other", json!({ "memory": memory }));
+        let reply = node.reserve(node.new_id(), &another).await.unwrap();
+        matches!(reply, ReserveReply::Reserved(_))
+    };
+    assert!(!fits().await);
+    let gate = world.host.hold_next(|request| {
+        let HostRequest::Core(CoreRequest::SetAutostart { autostart, .. }) = request else {
+            return false;
+        };
+        autostart.is_none()
+    });
+    let passes = async {
+        // The count stands still during each start.
+        for _ in 0..2 * IDLE_TIMEOUT.0 / STEP.0 {
+            world.clock.pass(STEP);
+            world.host.looked().await;
+        }
+    };
+    tokio::select! {
+        () = gate.reached.notified() => {}
+        () = passes => panic!("the node goes on with it"),
+    }
+    // A host that boots now asks nobody, so others may have the memory only after this.
+    let power = async || node.vm(vm).await.status.desired_power;
+    assert_eq!(power().await, DesiredPower::Running);
+    let other = "rerunOnFailure";
+    let change = move |row: &mut Value| {
+        row["definition"]["spec"]["runStrategy"] = json!(other);
+    };
+    node.rewrite(vm, change).await;
+    gate.open.notify_one();
+    node.eventually("the VM stays down", async || {
+        (power().await == DesiredPower::Stopped).then_some(())
+    })
+    .await;
+    assert!(fits().await);
+    assert!(!world.host.starts_with_host(vm));
+    let spec = node.definition(vm).await["spec"].take();
+    assert_eq!(spec["runStrategy"], other, "what changed meanwhile stays");
 }

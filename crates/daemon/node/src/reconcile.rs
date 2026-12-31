@@ -438,6 +438,14 @@ impl Node {
         }
     }
 
+    /// Before others may have the memory of a VM, or a host that boots right then starts it all the same.
+    pub async fn forget_autostart(&self, row: &VmRow) -> Result<(), Problem> {
+        match row.starts_with_host() {
+            Some(_) => self.set_autostart(row, None).await,
+            None => Ok(()),
+        }
+    }
+
     /// Whether the host went down after the last run of a VM. It forgets then how that ended.
     async fn host_has_booted_since(&self, row: &VmRow) -> bool {
         let request = CoreRequest::ExitRecord { vm: row.id };
@@ -452,10 +460,7 @@ impl Node {
         if row.must_claim || !row.leaves_room(self.deps.clock.now()) {
             return Ok(());
         }
-        if row.starts_with_host().is_some() {
-            // First, or a host that boots right now starts a VM whose memory others have.
-            self.set_autostart(&row, None).await?;
-        }
+        self.forget_autostart(&row).await?;
         row.must_claim = true;
         // Whoever started it since the look at the host changed its record. So did this look, if it
         // wrote down why the VM ended.
