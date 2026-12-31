@@ -2,7 +2,9 @@
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
-use roost_api::{Applied, CloneVm, DesiredPower, EventAction, Problem, ProblemCode, Vm, VmCreated};
+use roost_api::{
+    Applied, CloneVm, DesiredPower, EventAction, LockInfo, Problem, ProblemCode, Vm, VmCreated,
+};
 use roost_auth::{OwnerChain, Permit, Privilege, Signed};
 use roost_caps::{Cap, CapSet, Granted};
 use roost_fleet_core::{Roster, VmRecord};
@@ -35,6 +37,7 @@ use crate::{
         AgentSetup, Before, Definition, DiskRow, Inherited, Made, RunningAs, VmRow, addresses,
         grown, needs, recorded_hash,
     },
+    usage::IDLE,
 };
 
 /// A version that was never given out cannot be the current one.
@@ -233,6 +236,14 @@ pub struct New {
     pub agent_user: Option<LoginName>,
 }
 
+/// Whether a change concerns only how the VM ends and whether it is protected from that.
+fn only_ends_otherwise(old: &VmRow, new: &VmRow) -> bool {
+    let (mut old, new) = (old.definition.completed(), new.definition.completed());
+    old.take_lifetime(&new);
+    old.take_protection(&new);
+    old == new
+}
+
 impl Node {
     /// Changes labels, manager and spec. Returns once the host has the new launch file, or after a
     /// while with the operation as the VM's lock.
@@ -344,11 +355,14 @@ impl Node {
         // Whoever wants to delete the VM on a full disk has to do this first.
         let unprotects = old.spec().protected() && !row.spec().protected();
         let has_new_keys = row.spec().ssh_keys() != old.spec().ssh_keys();
-        if let Some(lock) = old
-            .lock
-            .as_ref()
-            .filter(|lock| redefined || lock.reason == crate::depart::REASON)
-        {
+        let is_in_the_way = |lock: &&LockInfo| match &*lock.reason {
+            crate::depart::REASON => true,
+            // This may be the last moment to keep the VM, and an idle stop needs nothing of the
+            // definition.
+            IDLE => redefined && !only_ends_otherwise(old, &row),
+            _ => redefined,
+        };
+        if let Some(lock) = old.lock.as_ref().filter(is_in_the_way) {
             return Err(self.held(vm, lock));
         }
         let system = |row: &VmRow| Some(row.definition.system()?.volume);
@@ -367,7 +381,10 @@ impl Node {
 
         // A definition that this host cannot run reaches it with the next start that works.
         let runs_here = self.keeps_hardware(&row, &row.definition);
-        let op = if redefined && !row.definition.applied && runs_here {
+        let op = if old.lock.is_some() {
+            // Another operation holds the VM, and what may change meanwhile does not concern the host.
+            None
+        } else if redefined && !row.definition.applied && runs_here {
             let is_down = unit.is_none();
             let define = Define {
                 undo: is_down && old.definition.applied,

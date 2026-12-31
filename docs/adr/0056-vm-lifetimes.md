@@ -167,7 +167,8 @@ asks how long a VM lives asks that, and it replaces `deleted_after()` and `on_ex
 - Opening a stream counts itself first and is then refused if an idle stop holds the lock of the VM. The transaction that begins
   an idle stop refuses if a stream is counted. The operation carries the reason `idle` and what the agent said, so both hold after
   a restart of roostd.
-- A stop, restart or deletion that somebody asks for takes the place of an idle stop that is under way. A start and other changes
+- A stop, restart or deletion that somebody asks for takes the place of an idle stop that is under way. A change of only the
+  lifetime or the protection is taken meanwhile, because this may be the last moment to keep the VM. A start and all other changes
   are refused until it is over, and count as use, so a VM with `keepStoppedSeconds: 0` then stays for 7 days. A console can still
   be opened, because its last words say why a guest does not go down.
 - A deletion is for the version of the record that the decision was made for, as today. Starting or changing the VM changes it.

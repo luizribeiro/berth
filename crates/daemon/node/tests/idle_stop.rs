@@ -10,7 +10,7 @@ use roost_api::{
 use roost_auth::{AllowReason, SystemTask};
 use roost_fleet_core::ReserveReply;
 use roost_privd_proto::{CoreRequest, HostRequest, UnitVerb};
-use roost_service::{Clock, DeleteOptions, PowerOptions, PowerVerb, StreamRequest};
+use roost_service::{Clock, DeleteOptions, PowerOptions, PowerVerb, StreamRequest, WriteOptions};
 use roost_spec::VmPhase;
 use roost_types::{GuestActivity, Millis, UnixMillis, VmId, VmUse};
 use roost_vmm_proto::{
@@ -478,6 +478,48 @@ async fn while_a_guest_shuts_down_nobody_gets_a_stream_or_starts_or_changes_its_
     node.power(vm, PowerVerb::Start).await;
     let now = node.settled(vm, VmPhase::Running).await;
     assert_eq!(now.status.desired_power, DesiredPower::Running);
+}
+
+/// It would go as soon as it is down, so this cannot wait for the end of the idle stop.
+#[tokio::test]
+async fn a_vm_can_be_kept_while_it_shuts_down() {
+    for (has_answered, is_applied) in [(false, true), (true, true), (true, false)] {
+        let world = World::new();
+        let node = world.boot().await;
+        let mut guest = Guest::unused(&world, &node).await;
+        let vm = guest.vm;
+        node.lives(vm, json!({ "keepStoppedSeconds": 0 })).await;
+        let id = guest.is_asked().await;
+        let operation = guest.idle_stop().await;
+        if has_answered {
+            guest.answers(id, Ok(Ack::Done)).await;
+            waits(&node, &operation).await;
+        }
+        // The host may have refused an earlier change of the hardware.
+        node.rewrite(vm, move |row| {
+            row["definition"]["applied"] = json!(is_applied);
+        })
+        .await;
+        let change = async |change| node.patch(vm, change, WriteOptions::default()).await;
+        let more = json!({ "persistent": true, "memory": { "mib": 512 } });
+        assert_eq!(change(more).await.unwrap_err().code, ProblemCode::Locked);
+        change(json!({ "persistent": true })).await.unwrap();
+        if !has_answered {
+            guest.answers(id, Ok(Ack::Done)).await;
+        }
+        waits(&node, &operation).await;
+        guest.goes_down().await;
+        assert_eq!(node.finished(&operation).await.error, None);
+        for _ in 0..3 {
+            world.host.looked().await;
+        }
+        let now = node.settled(vm, VmPhase::Stopped).await;
+        assert_eq!(now.spec.persistent, Some(true));
+        assert_eq!(now.status.last_stop.unwrap().reason, StopReason::Idle);
+        assert_eq!(now.status.delete_at, None);
+        node.power(vm, PowerVerb::Start).await;
+        node.settled(vm, VmPhase::Running).await;
+    }
 }
 
 /// Where roostd ends in the middle of an idle stop.
