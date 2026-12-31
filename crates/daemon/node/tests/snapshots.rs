@@ -165,7 +165,7 @@ async fn an_ephemeral_vm_has_no_snapshots() {
     node.patch(vm, end.clone(), options()).await.unwrap();
     let refused = begin(&node, vm, CREATE).await.unwrap_err();
     assert_eq!(refused.code, ProblemCode::Conflict);
-    assert!(refused.detail.contains("--keep"), "{refused:?}");
+    assert!(refused.detail.contains("--persistent"), "{refused:?}");
 
     let stays = json!({ "persistent": true });
     node.patch(vm, stays, options()).await.unwrap();

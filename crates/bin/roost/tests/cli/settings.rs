@@ -1,7 +1,8 @@
 //! Defaults and limits: what the options write, and what counts in the end.
 
 use roost_api::{Problem, ProblemCode};
-use roost_spec::{FieldError, code};
+use roost_spec::{Asker, FieldError, Level, code, resolve};
+use roost_types::{SettingLimits, SettingOrigin, VmDefaults};
 use serde_json::{Value, json};
 
 use crate::{
@@ -311,7 +312,7 @@ async fn whoever_has_to_say_an_end_hears_how() {
         ("ttlSeconds", &["--stop-after", "8d"], &[]),
         ("deleteAfterSeconds", &[], &["--delete-after"]),
         ("deleteAfterSeconds", &["--delete-after", "8d"], &[]),
-        ("persistent", &["--stop-after", "8d"], &["--delete-after"]),
+        ("persistent", &["--stop-after", "8d"], &["--ephemeral"]),
     ] {
         let node = Node::start(move |_| {
             let end = FieldError {
@@ -323,10 +324,31 @@ async fn whoever_has_to_say_an_end_hears_how() {
         });
         let create = ["vm", "create", "web", "--no-wait"];
         let told = node.fails(&[&create, more].concat(), 1).await;
-        for option in ["--stop-after", "--delete-after"] {
+        for option in ["--stop-after", "--delete-after", "--ephemeral"] {
             let is_told = options.contains(&option);
             assert_eq!(told.contains(option), is_told, "{path} {more:?}: {told}");
         }
+    }
+}
+
+/// With the words of the server itself, because only they tell a default from a limit.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_protects_a_vm_that_would_be_ephemeral_hears_how_it_stays() {
+    let goes: SettingLimits =
+        serde_json::from_value(json!({ "vm": { "persistent": false } })).unwrap();
+    let by_default = VmDefaults {
+        persistent: Some(false),
+        ..VmDefaults::default()
+    };
+    let default = Level::new(SettingOrigin::Project, Some(&by_default), None);
+    let limit = Level::new(SettingOrigin::Fleet, None, Some(&goes));
+    for (level, is_told) in [(default, true), (limit, false)] {
+        let asked = serde_json::from_value(json!({ "protected": true })).unwrap();
+        let errors = resolve(&asked, Asker::Person, &[level]).unwrap_err();
+        let node = Node::start(move |_| status(422, &Problem::unprocessable(errors.clone())));
+        let create = ["vm", "create", "web", "--no-wait", "--protected", "on"];
+        let told = node.fails(&create, 1).await;
+        assert_eq!(told.contains("`--persistent`"), is_told, "{told}");
     }
 }
 

@@ -107,8 +107,7 @@ fn way_out(checks: &Checks<'_>, denied: &Denied) -> Option<&'static str> {
     };
     let (missing, _) = checks.uses().get(index)?;
     (*missing == Privilege::VmPersist).then_some(
-        "a VM that is deleted after a time does not need this right, such as one from `roost vm \
-         create --delete-after 8h`",
+        "an ephemeral VM does not need this right, such as one from `roost vm create --ephemeral`",
     )
 }
 

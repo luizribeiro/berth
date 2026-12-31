@@ -63,7 +63,7 @@ fn assert_refused(answer: &Answer) {
     let detail = answer.body["detail"].as_str().unwrap();
     assert!(detail.contains("vm.persist"), "{detail}");
     let hint = answer.body["hint"].as_str().unwrap();
-    assert!(hint.contains("--delete-after"), "{hint}");
+    assert!(hint.contains("--ephemeral"), "{hint}");
 }
 
 fn assert_done(answer: &Answer) {

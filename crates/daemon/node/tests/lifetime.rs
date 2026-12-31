@@ -260,7 +260,7 @@ async fn an_ephemeral_vm_says_how_it_could_be_moved() {
         (
             "goes",
             json!({ "deleteAfterSeconds": 7200 }),
-            Some("--keep"),
+            Some("--persistent"),
         ),
     ] {
         let vm = id(&node.create(called, spec).await);

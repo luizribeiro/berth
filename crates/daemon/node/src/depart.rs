@@ -85,7 +85,7 @@ fn restrictions(
     let lifetime = row.spec().lifetime();
     reject(
         lifetime.is_ephemeral(),
-        "an ephemeral VM cannot move; `roost vm set --keep` makes it persistent",
+        "an ephemeral VM cannot move; `roost vm set --persistent` makes it persistent",
     );
     let has_stop_time = matches!(
         lifetime,

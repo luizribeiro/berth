@@ -122,19 +122,26 @@ fn has_end(spec: &VmSpec) -> bool {
     spec.ttl_seconds.is_some() || spec.delete_after_seconds.is_some()
 }
 
-/// Names the options that give the VM an end, if a limit asks for one.
+/// Names the options for what the API asks for in its own words.
 fn explain(error: ClientError, has_end: bool) -> ClientError {
-    let hint = |field: &FieldError| match &*field.path {
-        "ttlSeconds" if !has_end => Some("`--stop-after` or `--delete-after` gives the VM an end"),
-        "deleteAfterSeconds" if !has_end => Some("`--delete-after` gives the VM an end"),
-        "persistent" => Some("one with `--delete-after` does not stay"),
+    let hint = |field: &FieldError| match (&*field.path, &*field.code) {
+        ("ttlSeconds", code::OVER_LIMIT) if !has_end => {
+            Some("`--stop-after` or `--delete-after` gives the VM an end")
+        }
+        ("deleteAfterSeconds", code::OVER_LIMIT) if !has_end => {
+            Some("`--delete-after` gives the VM an end")
+        }
+        ("persistent", code::OVER_LIMIT) => Some("`--ephemeral` makes one that does not stay"),
+        // It says so only if that is allowed, and not under a limit.
+        ("protected", _) if field.message.contains("`persistent: true`") => {
+            Some("`--persistent` makes one that stays and can be protected")
+        }
         _ => None,
     };
     let ClientError::Api(problem) = error else {
         return error;
     };
-    let mut over = (problem.fields.iter()).filter(|field| field.code == code::OVER_LIMIT);
-    match over.find_map(hint) {
+    match problem.fields.iter().find_map(hint) {
         Some(hint) => problem.with_hint(hint).into(),
         None => ClientError::Api(problem),
     }

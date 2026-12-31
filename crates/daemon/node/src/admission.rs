@@ -427,8 +427,8 @@ impl Node {
         permit
             .require_use(Privilege::VmPersist, &vm)
             .map_err(|denied| {
-                let detail = "a VM that stays until somebody deletes it takes vm.persist, and one that \
-                              is deleted after a time does not";
+                let detail = "a VM that stays until somebody deletes it takes vm.persist, and an \
+                              ephemeral one does not";
                 Denied::new(denied.code, detail)
             })
     }

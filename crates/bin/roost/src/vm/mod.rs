@@ -177,7 +177,7 @@ pub enum Command {
     },
     /// Manage local snapshots of a stopped VM's disks and EFI variables.
     ///
-    /// Use an independent, unmanaged VM with its own disks. Disable autostart and automatic deletion.
+    /// Use a persistent, independent, unmanaged VM with its own disks. Disable autostart.
     /// A snapshot stays on this node. Use `roost vm backup` for encrypted backups.
     #[command(subcommand)]
     Snapshot(snapshot::Command),

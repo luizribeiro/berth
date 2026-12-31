@@ -846,11 +846,11 @@ impl VmRow {
         match self.spec().lifetime() {
             Lifetime::Persistent { .. } => {
                 "the time of the VM is over; `roost vm set` gives it more with --stop-after, or no \
-                 end with --keep (a longer ttlSeconds, or none)"
+                 end with --persistent (a longer ttlSeconds, or none)"
             }
             Lifetime::Ephemeral { .. } => {
                 "the time of the VM is over; `roost vm set` gives it more with --delete-after, or no \
-                 end with --keep (a longer deleteAfterSeconds, or persistent)"
+                 end with --persistent (a longer deleteAfterSeconds, or persistent)"
             }
         }
     }

@@ -1040,7 +1040,7 @@ async fn a_vm_whose_time_is_over_says_how_to_keep_it() {
     let refused = node.patch(vm, default, WriteOptions::default()).await;
     let field = refused.unwrap_err().fields.remove(0);
     assert_eq!(field.path, "deleteAfterSeconds");
-    for way in ["--delete-after", "--keep", "persistent"] {
+    for way in ["--delete-after", "--persistent", "(a longer"] {
         assert!(field.message.contains(way), "{field:?}");
     }
     let stop = json!({ "ttlSeconds": null, "onExpire": "stop" });

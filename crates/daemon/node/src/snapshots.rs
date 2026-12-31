@@ -100,7 +100,8 @@ impl Node {
         }
         if row.spec().lifetime().is_ephemeral() {
             return Err(conflict(
-                "an ephemeral VM cannot use snapshots; `roost vm set --keep` makes it persistent",
+                "an ephemeral VM cannot use snapshots; `roost vm set --persistent` makes it \
+                 persistent",
             ));
         }
         if row.manager.is_some() || row.chain.is_child() {
