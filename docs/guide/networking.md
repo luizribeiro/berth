@@ -88,9 +88,11 @@ On Linux KVM the VM gets a virtual network card (`--network user`) by default. `
 | Choice | What the guest can reach |
 | --- | --- |
 | `--network none` | No network card. The guest agent uses a separate channel. |
-| `--reach internet` | Public addresses and DNS through the host's resolver. Default for VMs that delete themselves at expiry. |
-| `--reach lan` | Internet plus the local network and private networks behind the router. Default for persistent VMs. |
+| `--reach internet` | Public addresses and DNS through the host's resolver. Default for VMs with a deletion time that you choose, and for those deleted as soon as they stop. |
+| `--reach lan` | Internet plus the local network and private networks behind the router. Default for all other VMs. |
 | `--reach all` | Addresses the host can reach, including the host itself, VPNs and containers. Requires `network.expose`. |
+
+These defaults are for new VMs. If you change when an ephemeral VM ends, it keeps its reach. Only a persistent VM that becomes ephemeral can go from `lan` to `internet`.
 
 Services bound only to the host's `127.0.0.1` or `::1` stay private even with `all`.
 

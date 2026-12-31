@@ -147,11 +147,16 @@ async fn a_guest_keeps_a_vm_only_if_its_grant_says_so() {
         let last = refusals(&world).await.pop();
         assert_eq!(last, Some(("vm.create".to_owned(), code)), "{words}");
     }
-    let some = json!({ "maxVms": 9, "totalVcpus": 9, "totalMemory": 9999 });
+    let some = json!({
+        "maxVms": 9, "totalVcpus": 9, "totalMemory": 9999, "networks": ["user"],
+    });
     grant_with(&world, &web, &[], some.clone()).await;
     for (called, words) in [
-        ("plain", json!({})),
-        ("ephemeral", json!({ "persistent": false })),
+        ("plain", json!({ "nics": { "lan": {} } })),
+        (
+            "ephemeral",
+            json!({ "persistent": false, "nics": { "lan": {} } }),
+        ),
     ] {
         let made = create(&world, guest, &with(called, &words)).await;
         assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
@@ -159,8 +164,25 @@ async fn a_guest_keeps_a_vm_only_if_its_grant_says_so() {
         assert_eq!(vm["spec"]["persistent"], false);
         assert_eq!(vm["spec"]["deleteAfterSeconds"], 60);
         assert_eq!(vm["spec"]["protected"], false);
+        assert_eq!(vm["spec"]["nics"]["lan"]["reach"], "internet");
         let origin = &vm["status"]["origins"]["deleteAfterSeconds"];
         assert_eq!(*origin, json!({ "from": "limit", "cutBy": "grant" }));
+    }
+
+    let mut open = some.clone();
+    open["reach"] = json!("lan");
+    grant_with(&world, &web, &[], open).await;
+    for (called, words, reach) in [
+        ("open", json!({ "nics": { "lan": {} } }), "lan"),
+        (
+            "short",
+            json!({ "deleteAfterSeconds": 60, "nics": { "lan": {} } }),
+            "internet",
+        ),
+    ] {
+        let made = create(&world, guest, &with(called, &words)).await;
+        assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
+        assert_eq!(made.body["vm"]["spec"]["nics"]["lan"]["reach"], reach);
     }
 
     let mut staying = some;

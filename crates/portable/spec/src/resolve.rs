@@ -28,9 +28,9 @@ use crate::{
 pub mod built_in {
     use std::collections::BTreeMap;
 
-    use roost_types::{AgentInstall, MiB, Name, Reach};
+    use roost_types::{AgentInstall, FieldOrigin, MiB, Name, Origins, Reach, SettingOrigin};
 
-    use super::Asker;
+    use super::{Asker, path};
     use crate::{CpuModel, Lifetime, NicSpec, RunStrategy};
 
     pub const VCPUS: u16 = 2;
@@ -52,15 +52,17 @@ pub mod built_in {
         [(Name::default_nic(), NicSpec::default())].into()
     }
 
-    /// What is gone soon for certain is there to try something, which may be hostile to the rest of
-    /// the network.
-    pub fn reach(lifetime: Lifetime) -> Reach {
+    /// A VM that somebody gives a short life runs what nobody trusts. One that a limit or a grant
+    /// ends is a VM like any other.
+    pub fn reach(lifetime: Lifetime, origins: &Origins) -> Reach {
+        let is_filled_in = |origin: &FieldOrigin| origin.from == SettingOrigin::Limit;
+        let is_chosen = !(origins.get(path::DELETE_AFTER)).is_some_and(is_filled_in);
         match lifetime {
             Lifetime::Ephemeral {
                 delete_after: Some(_),
                 ..
-            }
-            | Lifetime::Ephemeral {
+            } if is_chosen => Reach::Internet,
+            Lifetime::Ephemeral {
                 keep_stopped: Some(0),
                 ..
             } => Reach::Internet,
@@ -610,7 +612,7 @@ impl Completed {
                 fill.field(path::PROTECTED, &mut spec.protected, |_| None, by_default);
             }
             // Never further than the original, because nobody said that the copy may.
-            let most = built_in::reach(lifetime);
+            let most = built_in::reach(lifetime, &fill.origins);
             for (name, nic) in spec.nics.iter_mut().flatten() {
                 if fill.origins.contains_key(&path::reach(name)) {
                     nic.reach = nic.reach.min(Some(most));
@@ -822,14 +824,18 @@ impl Keep<'_> {
         silent.map(|(name, _)| name.clone()).collect()
     }
 
-    /// With another lifetime, a VM can come to reach less by itself, and never more: whoever keeps one
-    /// that was only there to try something has not said that it may see the neighbours.
+    /// A VM that becomes ephemeral can come to reach less by itself. Whoever only moves the end of one
+    /// has said nothing about the network, and no VM ever reaches more by itself: whoever keeps one that
+    /// was only there to try something has not said that it may see the neighbours.
     fn keep_reaches(&mut self, silent: &[Name]) {
-        let by_default = |spec| built_in::reach(Words::of(spec).lifetime());
-        let after = by_default(&self.asked);
-        let most = (by_default(&self.stored) != after).then_some(after);
+        let by_default = |spec, origins| built_in::reach(Words::of(spec).lifetime(), origins);
+        let after = by_default(&self.asked, &self.kept);
+        let is_ephemeral = |spec| Words::of(spec).lifetime().is_ephemeral();
+        let is_no_longer_kept = is_ephemeral(&self.asked) && !is_ephemeral(&self.stored);
+        let most = is_no_longer_kept.then_some(after);
         if self.asked.nics.is_none() && !matches!(self.change, SpecChange::Patch(_)) {
-            return self.replace_nics(silent, by_default(&self.stored), after, most);
+            let before = by_default(&self.stored, self.origins);
+            return self.replace_nics(silent, before, after, most);
         }
         let (stored, asked) = (&self.stored.nics, &mut self.asked.nics);
         for name in silent {
@@ -1197,7 +1203,8 @@ pub(crate) fn fill(
         } = nic;
         let path = path::reach(name);
         let is_kept = reach.is_some();
-        fill.field(&path, reach, |_| None, built_in::reach(lifetime));
+        let by_default = built_in::reach(lifetime, &fill.origins);
+        fill.field(&path, reach, |_| None, by_default);
         // What a VM has by default, its grant allowed when it came.
         if let Asker::Guest { reach: most, .. } = asker
             && !is_kept

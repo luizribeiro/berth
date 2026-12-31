@@ -286,6 +286,9 @@ async fn nobody_keeps_a_new_vm_beyond_a_limit() {
             vm["spec"]["deleteAfterSeconds"],
             *end.unwrap_or(&json!(3600))
         );
+        // Nobody said of this VM that it has a short life.
+        let reach = if end.is_some() { "internet" } else { "lan" };
+        assert_eq!(vm["spec"]["nics"]["lan"]["reach"], reach);
         assert_eq!(
             vm["status"]["origins"].get("deleteAfterSeconds"),
             end.is_none().then_some(&of_limit)

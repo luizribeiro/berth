@@ -167,6 +167,10 @@ asks how long a VM lives asks that, and it replaces `deleted_after()` and `on_ex
 Reading a `Manifest` gives every VM without `persistent` the value `true`. The client, the converger and roostd all read the file
 through that type. They have to agree, because roostd lets the converger do only what the file says.
 
+A VM that exists reaches less by itself only when it becomes ephemeral, and never more. Whoever moves the end of an ephemeral VM, or
+keeps it, has said nothing about the network. A PUT that names an interface and leaves out its reach, although somebody chose that,
+goes back to the default, as with any other field, and that can be more.
+
 A PUT or a manifest that names no interface says nothing about the network. The VM gets the default interface, whatever the others
 were called, and it reaches no further than the widest of them. If the VM had none, it is the default reach of a VM like it.
 

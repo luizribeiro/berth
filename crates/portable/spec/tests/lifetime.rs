@@ -535,14 +535,90 @@ fn a_vm_that_is_gone_soon_reaches_the_internet_only() {
     ] {
         let vm = resolve(asked.clone());
         assert_eq!(vm.spec.reach(), Some(reach), "{asked}");
-        // Another lifetime takes from it, and gives nothing.
         let mut asked = asked;
         asked["protected"] = json!(false);
-        let had = resolve(json!({}));
-        assert_eq!(patch(&had, &asked).spec.reach(), Some(reach), "{asked}");
-        let had = resolve(json!({ "deleteAfterSeconds": HOUR }));
-        let after = patch(&had, &asked);
-        assert_eq!(after.spec.reach(), Some(Reach::Internet), "{asked}");
+        // Only a VM that was there to stay loses something, and none gets more.
+        for (had, reach) in [
+            (json!({}), reach),
+            (json!({ "persistent": false }), Reach::Lan),
+            (json!({ "keepStoppedSeconds": 0 }), Reach::Internet),
+            (json!({ "deleteAfterSeconds": HOUR }), Reach::Internet),
+        ] {
+            let after = patch(&resolve(had.clone()), &asked);
+            assert_eq!(after.spec.reach(), Some(reach), "{had} and then {asked}");
+        }
+    }
+    // A whole spec that names no interface replaces the one that the VM had, whatever that was called.
+    for name in ["lan", "wan"] {
+        let had = resolve(json!({ "persistent": false, "nics": { name: {} } }));
+        let ends = parse(json!({ "deleteAfterSeconds": 60 }));
+        let after = rewrite(&had, SpecChange::Put(&ends)).unwrap();
+        assert_eq!(after.spec.reach(), Some(Reach::Lan), "{name}");
+        let stays = parse(json!({ "persistent": true }));
+        let had = resolve(json!({ "deleteAfterSeconds": 60, "nics": { name: {} } }));
+        let after = rewrite(&had, SpecChange::Put(&stays)).unwrap();
+        assert_eq!(after.spec.reach(), Some(Reach::Internet), "{name}");
+    }
+}
+
+#[test]
+fn an_end_that_nobody_chose_takes_no_reach() {
+    let lan = |vm: &Completed| {
+        (
+            vm.spec.reach().unwrap(),
+            vm.origins["nics.lan.reach"].cut_by,
+        )
+    };
+    let limits = json!({ "vm": { "persistent": false, "deleteAfterSeconds": HOUR } });
+    let limits: SettingLimits = serde_json::from_value(limits).unwrap();
+    let levels = [Level::new(SettingOrigin::Fleet, None, Some(&limits))];
+    let resolve = |asked: &Value, asker, levels: &[Level<'_>]| {
+        roost_spec::resolve(&parse(asked.clone()), asker, levels).unwrap()
+    };
+    for (asked, reach) in [
+        (json!({}), Reach::Lan),
+        (json!({ "keepStoppedSeconds": 60 }), Reach::Lan),
+        (json!({ "keepStoppedSeconds": 0 }), Reach::Internet),
+        (json!({ "deleteAfterSeconds": HOUR }), Reach::Internet),
+        (json!({ "onExpire": "delete" }), Reach::Internet),
+    ] {
+        let vm = resolve(&asked, Asker::Person, &levels);
+        assert_eq!(lan(&vm), (reach, None), "{asked}");
+        // Whatever the end is, the grant allows no more than this.
+        for most in [Reach::Internet, Reach::Lan, Reach::All] {
+            let guest = Asker::Guest {
+                persistent: false,
+                max_ttl_seconds: HOUR,
+                reach: most,
+                cpu_weight: 100,
+            };
+            let cut = (most < reach).then_some(CutBy::Grant);
+            for levels in [&[][..], &levels] {
+                let vm = resolve(&asked, guest, levels);
+                assert_eq!(lan(&vm), (reach.min(most), cut), "{asked}");
+            }
+        }
+    }
+
+    let vm = resolve(&json!({}), Asker::Person, &levels);
+    let read = parse(serde_json::to_value(&vm.spec).unwrap());
+    assert_eq!(rewrite(&vm, SpecChange::Put(&read)).unwrap(), vm);
+    // Whoever moves the end chooses it, and still says nothing about the network.
+    for change in [
+        json!({ "cpu": { "vcpus": 1 } }),
+        json!({ "persistent": true }),
+        json!({ "deleteAfterSeconds": 60 }),
+        json!({ "deleteAfterSeconds": null, "idleTimeoutSeconds": 600 }),
+        json!({ "keepStoppedSeconds": 0 }),
+    ] {
+        let reach = Reach::Lan;
+        let changed = patch(&vm, &change);
+        assert_eq!(changed.spec.reach(), Some(reach), "{change}");
+        let copies = [None, Some(true), Some(false)].map(|own| changed.copied(own, &levels));
+        assert!(
+            copies.iter().all(|copy| copy.spec.reach() <= Some(reach)),
+            "{change}"
+        );
     }
 }
 
@@ -768,7 +844,7 @@ fn any_limits() -> impl Strategy<Value = SettingLimits> {
 
 proptest! {
     /// Whatever somebody does to a VM, there is an end to it if it is not persistent, and it is
-    /// never protected from that.
+    /// never protected from that. Only a VM that stops being persistent reaches less, and none more.
     #[test]
     fn no_change_leaves_a_vm_that_nothing_would_ever_delete(
         kind in 0..12usize,
@@ -800,6 +876,10 @@ proptest! {
                 }
             }
             prop_assert_eq!(rewrite(&after, change), Ok(after.clone()));
+            let is_ephemeral = |vm: &Completed| vm.spec.lifetime().is_ephemeral();
+            let (had, reach) = (vm.spec.reach(), after.spec.reach());
+            let may_lose = !is_ephemeral(&vm) && is_ephemeral(&after);
+            prop_assert!(reach == had || may_lose && reach < had, "{had:?} and then {reach:?}");
             for path in after.written_out().origins.keys() {
                 prop_assert!(!["onExpire", "ttlSeconds"].contains(&&**path));
             }
