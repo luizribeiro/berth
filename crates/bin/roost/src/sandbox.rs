@@ -54,11 +54,16 @@ pub fn bindings() -> Vec<crate::bindings::Binding> {
 }
 
 fn short_lived(spec: &mut VmSpec, delete_after: Option<Duration>) {
-    spec.on_expire = Some(OnExpire::Delete);
-    // Without a word about it the server knows better: the grant of a guest may allow less.
-    spec.ttl_seconds = delete_after
-        .map(|after| after.as_secs())
-        .or(spec.ttl_seconds);
+    let seconds = delete_after.map(|after| after.as_secs());
+    match (seconds.or(spec.delete_after_seconds)).or(spec.ttl_seconds) {
+        Some(seconds) => vm::delete_after(spec, seconds),
+        // Without a word about the time the server knows better: the grant of a guest may allow less.
+        // This is the only way to ask for that.
+        None => {
+            spec.persistent = None;
+            spec.on_expire = Some(OnExpire::Delete);
+        }
+    }
     // Nothing on its disks is worth a long wait.
     (spec.stop.graceful_timeout_seconds).get_or_insert(10);
 }
@@ -87,22 +92,40 @@ mod tests {
 
     #[test]
     fn only_what_nobody_said_is_filled_in() {
-        let mut plain = VmSpec::default();
-        short_lived(&mut plain, None);
-        assert_eq!(plain.on_expire, Some(OnExpire::Delete));
-        assert_eq!(plain.ttl_seconds, None);
-        assert_eq!(plain.stop.graceful_timeout_seconds, Some(10));
-
-        let mut own = VmSpec {
-            ttl_seconds: Some(60),
+        let mut plain = VmSpec {
+            persistent: Some(true),
             ..VmSpec::default()
         };
-        own.stop.graceful_timeout_seconds = Some(90);
-        let mut expected = own.clone();
-        expected.on_expire = Some(OnExpire::Delete);
-        short_lived(&mut own, None);
-        assert_eq!(own, expected);
-        short_lived(&mut own, Some(Duration::from_secs(5)));
-        assert_eq!(own.ttl_seconds, Some(5));
+        short_lived(&mut plain, None);
+        let mut expected = VmSpec {
+            on_expire: Some(OnExpire::Delete),
+            ..VmSpec::default()
+        };
+        expected.stop.graceful_timeout_seconds = Some(10);
+        assert_eq!(plain, expected);
+
+        for said in [
+            VmSpec {
+                ttl_seconds: Some(60),
+                on_expire: Some(OnExpire::Stop),
+                ..VmSpec::default()
+            },
+            VmSpec {
+                delete_after_seconds: Some(60),
+                ..VmSpec::default()
+            },
+        ] {
+            let mut own = said;
+            own.stop.graceful_timeout_seconds = Some(90);
+            short_lived(&mut own, None);
+            let mut expected = VmSpec {
+                delete_after_seconds: Some(60),
+                ..VmSpec::default()
+            };
+            expected.stop.graceful_timeout_seconds = Some(90);
+            assert_eq!(own, expected);
+            short_lived(&mut own, Some(Duration::from_secs(5)));
+            assert_eq!(own.delete_after_seconds, Some(5));
+        }
     }
 }

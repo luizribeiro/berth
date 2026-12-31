@@ -102,19 +102,34 @@ impl Set {
                 time.as_secs().into(),
             )?;
         }
-        if self.keep {
-            field(spec, &["onExpire"], serde_json::to_value(OnExpire::Stop)?)?;
-            field(spec, &["ttlSeconds"], Value::Null)?;
-            field(spec, &["protected"], true.into())?;
-        }
-        if let Some((after, end)) = self.end.end() {
-            field(spec, &["onExpire"], serde_json::to_value(end)?)?;
-            field(spec, &["ttlSeconds"], after.as_secs().into())?;
-        }
+        self.set_lifetime(spec);
         if let Some(switch) = self.protected {
             field(spec, &["protected"], (switch == Switch::On).into())?;
         }
         Ok(patch)
+    }
+
+    /// The options win over the file, which may answer the same question in other words.
+    fn set_lifetime(&self, spec: &mut Map<String, Value>) {
+        let said = if self.keep {
+            json!({ "persistent": true, "ttlSeconds": null, "protected": true })
+        } else {
+            match self.end.time() {
+                Some((field @ "ttlSeconds", after)) => {
+                    json!({ field: after.as_secs(), "onExpire": OnExpire::Stop })
+                }
+                Some((field, after)) => json!({ field: after.as_secs() }),
+                None => return,
+            }
+        };
+        let is_deleted = said.get("deleteAfterSeconds").is_some();
+        spec.retain(|field, _| match &**field {
+            "persistent" | "ttlSeconds" | "onExpire" => false,
+            "idleTimeoutSeconds" | "keepStoppedSeconds" | "deleteAfterSeconds" => is_deleted,
+            _ => true,
+        });
+        let said = said.as_object().into_iter().flatten();
+        spec.extend(said.map(|(field, value)| (field.clone(), value.clone())));
     }
 
     /// A patch replaces a whole set, so it has to name what the VM requires already.
@@ -182,8 +197,8 @@ impl Set {
 
     /// What a person says counts from now, and the lifetime of a VM from its creation.
     fn add_age(&self, patch: &mut Value, age: Duration) {
-        if let Some((after, _)) = self.end.end() {
-            patch["ttlSeconds"] = age.saturating_add(after).as_secs().into();
+        if let Some((path, after)) = self.end.time() {
+            patch[path] = age.saturating_add(after).as_secs().into();
         }
     }
 }
@@ -477,22 +492,54 @@ mod tests {
 
     #[test]
     fn an_end_counts_from_now() {
-        let end = |on_expire: &str, ttl_seconds: u64| {
-            let patch = json!({ "onExpire": on_expire, "ttlSeconds": ttl_seconds });
-            Some(patch)
-        };
         let day = DAY.as_secs();
         let ok = |args: &[&str]| patch(args).ok();
-        assert_eq!(ok(&["--stop-after", "1h"]), end("stop", day + 3600));
-        assert_eq!(ok(&["--delete-after", "2h"]), end("delete", day + 7200));
-        let kept = json!({ "onExpire": "stop", "ttlSeconds": null, "protected": true });
-        assert_eq!(ok(&["--keep"]), Some(kept));
+        let stopped = json!({ "onExpire": "stop", "ttlSeconds": day + 3600 });
+        assert_eq!(ok(&["--stop-after", "1h"]), Some(stopped.clone()));
+        let deleted = json!({ "deleteAfterSeconds": day + 7200 });
+        assert_eq!(ok(&["--delete-after", "2h"]), Some(deleted.clone()));
+        let kept = json!({ "persistent": true, "ttlSeconds": null, "protected": true });
+        assert_eq!(ok(&["--keep"]), Some(kept.clone()));
+
         for both in [
             &["--keep", "--stop-after", "1h"][..],
             &["--stop-after", "1h", "--delete-after", "1h"],
         ] {
             assert_eq!(ok(both), None);
         }
+    }
+
+    /// In whatever words it does.
+    #[test]
+    fn an_end_replaces_the_one_in_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("patch.json");
+        let day = DAY.as_secs();
+        let stopped = json!({ "onExpire": "stop", "ttlSeconds": day + 3600 });
+        let deleted = json!({ "deleteAfterSeconds": day + 3600 });
+        let kept = json!({ "persistent": true, "ttlSeconds": null, "protected": true });
+        for text in [
+            json!({ "persistent": false, "deleteAfterSeconds": 60 }),
+            json!({ "persistent": true, "ttlSeconds": 60, "onExpire": "stop" }),
+            json!({ "onExpire": "delete", "ttlSeconds": 60 }),
+        ] {
+            std::fs::write(&path, text.to_string()).unwrap();
+            for (option, said) in [
+                (&["--stop-after", "1h"][..], &stopped),
+                (&["--delete-after", "1h"], &deleted),
+                (&["--keep"], &kept),
+            ] {
+                let args = [&["--file", path.to_str().unwrap()], option].concat();
+                assert_eq!(patch(&args).unwrap(), *said, "{option:?} {text}");
+            }
+        }
+        // This says something else besides.
+        std::fs::write(&path, r#"{ "keepStoppedSeconds": 0, "protected": false }"#).unwrap();
+        let args = ["--file", path.to_str().unwrap(), "--delete-after", "1h"];
+        let both = json!({
+            "keepStoppedSeconds": 0, "protected": false, "deleteAfterSeconds": day + 3600,
+        });
+        assert_eq!(patch(&args).unwrap(), both);
     }
 
     #[test]

@@ -99,7 +99,7 @@ On a [user instance](/docs/installation/#run-as-your-own-user), the node is off 
 
 **Host autostart requires the system service.** On a [NixOS host](/docs/nixos/), `autostart.enabled` in the VM spec lets the host start a VM without waiting for the daemon. `autostart.order` sets the order, lowest first. Autostart is off by default and incompatible with `halted`.
 
-To put a time limit on a new VM, choose `--stop-after 8h` to retain its files or `--delete-after 1h` to delete it with its new disks. Time runs from creation. See [sandboxes](/docs/sandboxes/) for examples.
+To put a time limit on a new VM, choose `--stop-after 8h` to retain its files or `--delete-after 1h` to delete it with its new disks, after 90 days at the latest. Time runs from creation. See [sandboxes](/docs/sandboxes/) for examples.
 
 ## Pause without shutting down
 

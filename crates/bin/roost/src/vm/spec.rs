@@ -52,7 +52,7 @@ pub struct SpecOptions {
     /// reaches nothing.
     #[arg(long)]
     network: Option<NetworkName>,
-    /// How far the guest gets. Unless you choose, a VM that is deleted at its end reaches `internet`
+    /// How far the guest gets. Unless you choose, a VM that is deleted after a time reaches `internet`
     /// and any other `lan`.
     #[arg(long, value_parser = parse::reach())]
     reach: Option<Reach>,
@@ -162,23 +162,40 @@ pub struct EndOptions {
     /// Stop the VM after this time, such as 8h. It keeps its disks.
     #[arg(long, value_name = "TIME", value_parser = parse::duration, group = "end")]
     stop_after: Option<Duration>,
-    /// Delete the VM with its disks after this time, such as 2h.
+    /// Delete the VM with its disks after this time, such as 2h. At most 90d.
     #[arg(long, value_name = "TIME", value_parser = parse::duration, group = "end")]
     delete_after: Option<Duration>,
 }
 
 impl EndOptions {
-    pub fn end(&self) -> Option<(Duration, OnExpire)> {
-        let stop = self.stop_after.map(|after| (after, OnExpire::Stop));
-        stop.or_else(|| Some((self.delete_after?, OnExpire::Delete)))
+    /// The time that somebody gave, and the field that says it.
+    pub fn time(&self) -> Option<(&'static str, Duration)> {
+        let stop = self.stop_after.map(|after| ("ttlSeconds", after));
+        stop.or_else(|| Some(("deleteAfterSeconds", self.delete_after?)))
     }
 
+    /// The options win over what a file says.
     pub fn add_to(&self, spec: &mut VmSpec) {
-        if let Some((after, end)) = self.end() {
+        if let Some(after) = self.stop_after {
+            spec.persistent = None;
+            spec.idle_timeout_seconds = None;
+            spec.keep_stopped_seconds = None;
+            spec.delete_after_seconds = None;
             spec.ttl_seconds = Some(after.as_secs());
-            spec.on_expire = Some(end);
+            spec.on_expire = Some(OnExpire::Stop);
+        }
+        if let Some(after) = self.delete_after {
+            delete_after(spec, after.as_secs());
         }
     }
+}
+
+/// Without whatever says that the VM stays.
+pub fn delete_after(spec: &mut VmSpec, seconds: u64) {
+    spec.persistent = None;
+    spec.ttl_seconds = None;
+    spec.on_expire = None;
+    spec.delete_after_seconds = Some(seconds);
 }
 
 #[derive(Debug, Default, clap::Args)]
@@ -472,7 +489,7 @@ mod tests {
     use clap::Parser;
     use roost_caps::Cap;
     use roost_spec::validate;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -497,6 +514,40 @@ mod tests {
     #[test]
     fn a_vm_without_options_is_the_default() {
         assert_eq!(spec(None, &[]), VmSpec::default());
+    }
+
+    /// The options win over a file, and the two together must not contradict each other.
+    #[test]
+    fn a_vm_has_the_end_that_somebody_typed() {
+        let hour = Duration::from_secs(3600);
+        let (stop, delete) = (
+            EndOptions {
+                stop_after: Some(hour),
+                delete_after: None,
+            },
+            EndOptions {
+                stop_after: None,
+                delete_after: Some(hour),
+            },
+        );
+        for file in [
+            json!({}),
+            json!({ "persistent": true, "ttlSeconds": 60 }),
+            json!({ "onExpire": "delete", "ttlSeconds": 60 }),
+            json!({ "persistent": false, "deleteAfterSeconds": 60 }),
+        ] {
+            let end = |options: &EndOptions| {
+                let mut spec = serde_json::from_value(file.clone()).unwrap();
+                options.add_to(&mut spec);
+                assert_eq!(validate(&spec), Ok(()));
+                spec
+            };
+            let expected = |spec: Value| serde_json::from_value::<VmSpec>(spec).unwrap();
+            let stopped = json!({ "ttlSeconds": 3600, "onExpire": "stop" });
+            assert_eq!(end(&stop), expected(stopped));
+            let deleted = json!({ "deleteAfterSeconds": 3600 });
+            assert_eq!(end(&delete), expected(deleted));
+        }
     }
 
     #[test]

@@ -37,7 +37,7 @@ use crate::{
 };
 
 pub use create::{created_vm, made_up_name, send};
-pub use spec::{SpecOptions, Switch};
+pub use spec::{SpecOptions, Switch, delete_after};
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {
