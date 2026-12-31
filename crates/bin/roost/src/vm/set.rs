@@ -57,19 +57,6 @@ pub struct Set {
     protected: Option<Switch>,
     #[command(flatten)]
     lifetime: LifetimeOptions,
-    /// The former word for --persistent.
-    #[arg(
-        long,
-        conflicts_with_all = [
-            "persistent",
-            "ephemeral",
-            "idle_timeout",
-            "keep_stopped",
-            "stop_after",
-            "delete_after",
-        ]
-    )]
-    keep: bool,
     /// Give the VM this of its backend too, such as identity.vmgenid. It keeps what it has.
     #[arg(long, value_name = "CAPABILITY", value_parser = parse::capability())]
     require_capability: Vec<CapKey>,
@@ -126,13 +113,12 @@ impl Set {
     /// The options win over the file, which may answer the same question in other words.
     fn set_lifetime(&self, spec: &mut Map<String, Value>) {
         let options = &self.lifetime;
-        let persistent = options.persistent().or(self.keep.then_some(true));
-        let Some(stays) = persistent.or(options.stays()) else {
+        let Some(stays) = options.stays() else {
             return;
         };
         let on_expire = spec.get("onExpire");
         let on_expire = on_expire.and_then(|end| OnExpire::deserialize(end).ok());
-        let replaces_end = self.keep || options.replace_end(on_expire);
+        let replaces_end = options.replace_end(on_expire);
         spec.retain(|field, _| match &**field {
             "persistent" => false,
             "ttlSeconds" | "onExpire" => !replaces_end,
@@ -140,10 +126,10 @@ impl Set {
             _ => true,
         });
         let mut say = |field: &str, value: Value| spec.insert(field.to_owned(), value);
-        if let Some(persistent) = persistent {
+        if let Some(persistent) = options.persistent() {
             say("persistent", persistent.into());
         }
-        if persistent == Some(true) {
+        if options.persistent() == Some(true) {
             say("ttlSeconds", Value::Null);
             say("protected", true.into());
         }
@@ -545,15 +531,8 @@ mod tests {
         assert_eq!(ok(&["--stop-after", "1h"]), Some(stopped.clone()));
         let deleted = json!({ "deleteAfterSeconds": day + 7200 });
         assert_eq!(ok(&["--delete-after", "2h"]), Some(deleted.clone()));
-        for both in [
-            &["--keep", "--stop-after", "1h"][..],
-            &["--keep", "--persistent"],
-            &["--keep", "--ephemeral"],
-            &["--keep", "--idle-timeout", "1h"],
-            &["--stop-after", "1h", "--delete-after", "1h"],
-        ] {
-            assert_eq!(ok(both), None);
-        }
+        let both = ["--stop-after", "1h", "--delete-after", "1h"];
+        assert_eq!(ok(&both), None);
     }
 
     #[test]
@@ -561,8 +540,7 @@ mod tests {
         let day = DAY.as_secs();
         let kept = json!({ "persistent": true, "ttlSeconds": null, "protected": true });
         for (args, said) in [
-            (&["--keep"][..], kept.clone()),
-            (&["--persistent"], kept),
+            (&["--persistent"][..], kept),
             (
                 &["--persistent", "--stop-after", "1h", "--protected", "off"],
                 json!({
@@ -599,7 +577,6 @@ mod tests {
             for (option, said) in [
                 (&["--stop-after", "1h"][..], &stopped),
                 (&["--delete-after", "1h"], &deleted),
-                (&["--keep"], &kept),
                 (&["--persistent"], &kept),
             ] {
                 let args = [&["--file", path.to_str().unwrap()], option].concat();

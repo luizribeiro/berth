@@ -217,12 +217,23 @@ fn name_replacement(mut error: clap::Error) -> clap::Error {
         Some(ContextValue::String(name)) => name == former,
         _ => false,
     };
-    if names(ContextKind::InvalidSubcommand, "sandbox") {
-        let tip = "`roost vm create --image IMAGE --delete-after 1h` makes a VM that is deleted \
-                   after that time";
-        let tip = ContextValue::StyledStrs(vec![tip.into()]);
-        error.insert(ContextKind::Suggested, tip);
-    }
+    let tip = if names(ContextKind::InvalidSubcommand, "sandbox") {
+        "`roost vm create --image IMAGE --delete-after 1h` makes a VM that is deleted after that time"
+    } else if names(ContextKind::InvalidArg, "--keep")
+        && names(ContextKind::SuggestedArg, "--keep-stopped")
+    {
+        // Both name the similar option, which deletes the VM of somebody who wants to keep it.
+        for kind in [ContextKind::SuggestedArg, ContextKind::Usage] {
+            error.remove(kind);
+        }
+        "`--persistent` keeps the VM"
+    } else {
+        return error;
+    };
+    error.insert(
+        ContextKind::Suggested,
+        ContextValue::StyledStrs(vec![tip.into()]),
+    );
     error
 }
 
@@ -357,6 +368,12 @@ mod tests {
         let now = "`roost vm create --image IMAGE --delete-after 1h`";
         assert!(said("sandbox run debian-13 --cpus 2").contains(now));
         assert!(!said("sandboxes").contains(now));
+        for line in ["vm set web --keep", "vm set web --keep --protected off"] {
+            let said = said(line);
+            assert!(said.contains("tip: `--persistent` keeps the VM"), "{said}");
+            assert!(!said.contains("--keep-stopped"), "{said}");
+        }
+        assert!(!said("vm delete web --keep").contains("--persistent"));
     }
 
     #[test]

@@ -3240,7 +3240,6 @@
     "roost vm set --force",
     "roost vm set --forward",
     "roost vm set --idle-timeout",
-    "roost vm set --keep",
     "roost vm set --keep-stopped",
     "roost vm set --label",
     "roost vm set --memory",
