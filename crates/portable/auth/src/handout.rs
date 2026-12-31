@@ -719,6 +719,8 @@ fn check_grant(
     let networks = (ceilings.networks.iter())
         .map(|_| (Privilege::NetworkUse, Target::within([project.clone()])));
     let nesting = (ceilings.nested).then(|| (Privilege::VmNest, Target::within([project.clone()])));
+    let staying =
+        (ceilings.persistent).then(|| (Privilege::VmPersist, Target::within([project.clone()])));
     let opening = (ceilings.reach == Reach::All)
         .then(|| (Privilege::NetworkExpose, Target::within([project.clone()])));
     let bound = resolved.bound.keys().map(|vm| {
@@ -734,6 +736,7 @@ fn check_grant(
         .chain(images)
         .chain(networks)
         .chain(nesting)
+        .chain(staying)
         .chain(opening)
         .chain(storage)
         .chain(targets)
@@ -1095,6 +1098,13 @@ mod tests {
         let without = all_but(Some(Privilege::VmNest));
         assert_eq!(by_bob(&without, |_, _| {}), Ok(()));
         assert_eq!(by_bob(&without, nested), Err(DenyCode::Escalation));
+
+        let staying: fn(&mut GrantSpec, &mut GrantResolved) =
+            |spec, _| spec.ceilings.persistent = true;
+        assert_eq!(by_bob(&all_but(None), staying), Ok(()));
+        let without = all_but(Some(Privilege::VmPersist));
+        assert_eq!(by_bob(&without, |_, _| {}), Ok(()));
+        assert_eq!(by_bob(&without, staying), Err(DenyCode::Escalation));
 
         let open: fn(&mut GrantSpec, &mut GrantResolved) =
             |spec, _| spec.ceilings.reach = Reach::All;

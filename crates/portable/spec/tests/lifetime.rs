@@ -17,6 +17,7 @@ const WEEK: u64 = 7 * DAY;
 const YEARS: u64 = 10 * 365 * DAY;
 
 const GUEST: Asker = Asker::Guest {
+    persistent: false,
     max_ttl_seconds: 600,
     reach: Reach::All,
     cpu_weight: 100,

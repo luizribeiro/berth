@@ -118,6 +118,61 @@ async fn a_guest_creates_vms_until_its_grant_is_used_up() {
     }
 }
 
+/// With `persistent` in its grant, the guest needs no other right to keep a VM.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_keeps_a_vm_only_if_its_grant_says_so() {
+    let world = World::with_ledger().await;
+    let web = world.vm("web").await;
+    let guest = world.guest_is(&web).await;
+    let with = |called: &str, words: &Value| {
+        let mut child = child(called);
+        let spec = child["spec"].as_object_mut().unwrap();
+        spec.retain(|word, _| !["onExpire", "ttlSeconds"].contains(&word.as_str()));
+        spec.extend(words.as_object().unwrap().clone());
+        child
+    };
+    let lasting = [
+        json!({ "persistent": true }),
+        json!({ "ttlSeconds": 30 }),
+        json!({ "onExpire": "stop" }),
+    ];
+    grant_with(&world, &web, &[], json!({})).await;
+    for (words, field) in (lasting.iter().map(|words| (words.clone(), "persistent")))
+        .chain([(json!({ "deleteAfterSeconds": 61 }), "maxTtlSeconds")])
+    {
+        let refused = create(&world, guest, &with("no", &words)).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+        let field = field.to_owned();
+        let code = DenyCode::CeilingExceeded { field };
+        let last = refusals(&world).await.pop();
+        assert_eq!(last, Some(("vm.create".to_owned(), code)), "{words}");
+    }
+    let some = json!({ "maxVms": 9, "totalVcpus": 9, "totalMemory": 9999 });
+    grant_with(&world, &web, &[], some.clone()).await;
+    for (called, words) in [
+        ("plain", json!({})),
+        ("ephemeral", json!({ "persistent": false })),
+    ] {
+        let made = create(&world, guest, &with(called, &words)).await;
+        assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
+        let vm = &made.body["vm"];
+        assert_eq!(vm["spec"]["persistent"], false);
+        assert_eq!(vm["spec"]["deleteAfterSeconds"], 60);
+        assert_eq!(vm["spec"]["protected"], false);
+        let origin = &vm["status"]["origins"]["deleteAfterSeconds"];
+        assert_eq!(*origin, json!({ "from": "limit", "cutBy": "grant" }));
+    }
+
+    let mut staying = some;
+    staying["persistent"] = json!(true);
+    grant_with(&world, &web, &[], staying).await;
+    for (n, words) in [json!({})].iter().chain(&lasting).enumerate() {
+        let made = create(&world, guest, &with(&format!("stays-{n}"), words)).await;
+        assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
+        assert_eq!(made.body["vm"]["spec"]["persistent"], true, "{words}");
+    }
+}
+
 /// It would belong to the project and count against no grant, so a guest could fill the pool one VM
 /// after the other.
 #[tokio::test(flavor = "multi_thread")]

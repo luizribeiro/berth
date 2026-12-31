@@ -402,7 +402,6 @@ async fn a_grant_has_no_way_around_its_ceilings() {
                 --memory 512M --disk 6G";
     for (from, to, ceiling) in [
         ("--delete-after 5m", "--delete-after 11m", "maxTtlSeconds"),
-        ("--delete-after 5m", "", "persistent"),
         ("--delete-after 5m", "--stop-after 5m", "persistent"),
         ("--cpus 1", "--cpus 2", "vmVcpus"),
         ("--cpus 1", "--cpus 1 --nested", "nested"),
@@ -427,6 +426,14 @@ async fn a_grant_has_no_way_around_its_ceilings() {
     let command = format!("roost {fits} --project other");
     lab.is_denied(&lab.granted, &command, DenyCode::NoGrant)
         .await;
+    // Whoever does not say when the VM ends gets all the time that the grant allows, and no more.
+    let silent = fits.replace("--delete-after 5m", "--no-wait");
+    lab.inside(&format!("roost {silent}")).await;
+    let child: Vm = read(node, &["vm", "show", "child"]).await;
+    assert_eq!(child.spec.persistent, Some(false));
+    assert_eq!(child.spec.delete_after_seconds, Some(600));
+    settled(node, "child", VmPhase::Running).await;
+    ok(node, &["vm", "delete", "child", "--force"]).await;
     let user = &["--network", "user"][..];
     for (grant, ceiling) in [
         (&[][..], "networks"),

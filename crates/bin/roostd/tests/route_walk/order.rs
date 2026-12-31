@@ -889,6 +889,7 @@ async fn a_grant_needs_every_right_that_it_gives() {
         "ceilings": {
             "networks": ["user"],
             "nested": true,
+            "persistent": true,
             "nodes": { "named": ["home"] },
             "reach": "all",
             "storage": ["default"],
@@ -937,6 +938,7 @@ async fn a_grant_needs_every_right_that_it_gives() {
             "vm.exec /projects/lab",
             "network.use /projects/lab",
             "vm.nest /projects/lab",
+            "vm.persist /projects/lab",
             "network.expose /projects/lab",
             "storage.use /storage/default",
             "node.target /nodes/home",

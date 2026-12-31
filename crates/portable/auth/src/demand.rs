@@ -27,8 +27,8 @@ pub struct Demand {
     pub vcpus: u16,
     pub memory: MiB,
     pub disk: GiB,
-    /// When the VM will be deleted. None if it stays, also if it is stopped at its end, because its
-    /// disks stay as well.
+    /// When the VM will be deleted. None if nobody can say that: it stays, also if it is stopped at
+    /// its end, or it is deleted some time after nobody uses it any more.
     pub ttl_seconds: Option<u64>,
     /// The digest that each named image had when the request was made.
     pub images: BTreeMap<Name, Sha256>,
@@ -95,8 +95,8 @@ impl Demand {
                 let field = "persistent".to_owned();
                 return Err(Denied::new(
                     DenyCode::CeilingExceeded { field },
-                    "this grant only allows VMs that have an end; say when with \
-                     deleteAfterSeconds",
+                    "this grant only allows VMs that are deleted after a time; say when with \
+                     deleteAfterSeconds, or nothing about it for the longest",
                 ));
             }
             None => {}

@@ -388,6 +388,8 @@ fn author_can(cx: &AuthContext<'_>, grant: &GrantEntry, demand: &Demand) -> Resu
     });
     let nesting =
         (demand.nested).then(|| (Privilege::VmNest, Target::new_vm(project.clone(), cx.me)));
+    let staying = (demand.ttl_seconds.is_none())
+        .then(|| (Privilege::VmPersist, Target::new_vm(project.clone(), cx.me)));
     let opening = (demand.reach == Reach::All).then(|| {
         (
             Privilege::NetworkExpose,
@@ -404,6 +406,7 @@ fn author_can(cx: &AuthContext<'_>, grant: &GrantEntry, demand: &Demand) -> Resu
     });
     let mut needed = (on_nodes.chain(images).chain(networks))
         .chain(nesting)
+        .chain(staying)
         .chain(opening);
     let missing = needed.find(|(privilege, on)| !rights.on(cx, on).contains(privilege));
     missing.map_or(Ok(()), |(privilege, on)| {
@@ -745,6 +748,41 @@ mod tests {
         assert!(try_reserve(&mut book, &world, &parent, &demand(), 3).is_ok());
         assert_eq!(
             try_reserve(&mut book, &world, &parent, &nested, 4),
+            Err(DenyCode::CreatorLost)
+        );
+    }
+
+    #[test]
+    fn a_guest_keeps_vms_only_as_long_as_the_author_may() {
+        let stays = Demand {
+            ttl_seconds: None,
+            ..demand()
+        };
+        let mut world = World::new();
+        let mut book = LeaseBook::default();
+        let parent = guest(&[(1, 1)]);
+        assert!(matches!(
+            try_reserve(&mut book, &world, &parent, &stays, 2),
+            Err(DenyCode::CeilingExceeded { field }) if field == "persistent"
+        ));
+        let grant = world.policy.grants.get_mut(&name("agents")).unwrap();
+        grant.entry.spec.ceilings.persistent = true;
+        grant.resolved.creator = creator(user("bob"));
+        world.allow("bob", "/", user("bob"), "operator");
+        assert!(try_reserve(&mut book, &world, &parent, &stays, 2).is_ok());
+
+        let most = crate::BuiltinRole::Operator.privileges().into_iter();
+        let most: Vec<_> = most
+            .filter(|right| *right != Privilege::VmPersist)
+            .collect();
+        world.role("temporary", &most);
+        world
+            .policy
+            .delete(crate::PolicyKind::Acl, &name("lab-bob"));
+        world.allow("bob", "/", user("bob"), "temporary");
+        assert!(try_reserve(&mut book, &world, &parent, &demand(), 3).is_ok());
+        assert_eq!(
+            try_reserve(&mut book, &world, &parent, &stays, 4),
             Err(DenyCode::CreatorLost)
         );
     }

@@ -1166,11 +1166,12 @@ async fn values_that_nobody_chose_say_where_they_come_from() {
         vm["status"]["origins"] = json!({
             "cpu.vcpus": { "from": "builtIn", "cutBy": "node" }, "cpu.model": { "from": "builtIn" },
             "memory.mib": { "from": "builtIn", "cutBy": "fleet" },
-            "nics": { "from": "builtIn" }, "nics.lan.reach": { "from": "builtIn" },
+            "nics": { "from": "builtIn" },
+            "nics.lan.reach": { "from": "builtIn", "cutBy": "grant" },
             "runStrategy": { "from": "node" },
             "autostart.enabled": { "from": "fleet" }, "protected": { "from": "a new place" },
             "stop.gracefulTimeoutSeconds": { "from": "project" },
-            "deleteAfterSeconds": { "from": "builtIn", "cutBy": "grant" },
+            "deleteAfterSeconds": { "from": "limit", "cutBy": "grant" },
             "persistent": { "from": "project" },
         });
         ok(&vm)
@@ -1187,14 +1188,17 @@ async fn values_that_nobody_chose_say_where_they_come_from() {
             "2048 MiB (default of Roost, cut to the limit of the fleet)",
         ),
         ("network", "user (lan) (default of Roost)"),
-        ("reaches", "the internet (default of Roost)"),
+        (
+            "reaches",
+            "the internet (default of Roost, cut to what the grant allows)",
+        ),
         ("run strategy", "rerun-on-failure (default of node attic)"),
         ("autostart", "no (default of the fleet)"),
         ("stop timeout", "600 s (default of project lab)"),
         ("protected", "no (default)"),
         (
             "is deleted at",
-            "2023-11-14T22:13:20Z (default of Roost, cut to what the grant allows)",
+            "2023-11-14T22:13:20Z (what the grant allows)",
         ),
         ("persistent", "no (default of project lab)"),
     ] {

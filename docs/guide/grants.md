@@ -96,5 +96,5 @@ Keep `runner` for [the guest API exercise](/docs/api/#requests-from-inside-a-gue
 
 - `grant bind` can give more runners the same grant. They share its VM count and total budgets for vCPUs, memory and disk. The per-VM limits still apply, including a separate CPU weight limit.
 - `--node` names permitted nodes. `--any-node` allows the whole fleet. The usual [placement rules](/docs/placement/) still apply.
-- `--persistent` allows workers with a stop timer or no timer. Without it, use a deletion timer.
+- `--persistent` allows workers with a stop timer or no timer. You need `vm.persist` in the project to give that out. Without it, Roost deletes a worker that names no time after `--max-ttl`, or after 90 days if that's sooner.
 - `--max-depth` limits how many generations can follow. The default is one. A larger value allows a parent to pass on a subset of its permissions and limits when creating a child. The separate `--nested` option allows nested virtualization.

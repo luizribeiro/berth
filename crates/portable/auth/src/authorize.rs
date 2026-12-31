@@ -782,7 +782,8 @@ mod tests {
 
     use super::*;
     use crate::{
-        CONVERGER, Ceilings, DelegateSpec, NodeCeiling, PolicySpec, SignerId, Subject,
+        BuiltinRole, CONVERGER, Ceilings, DelegateSpec, NodeCeiling, PolicyKind, PolicySpec,
+        SignerId, Subject,
         testing::{
             NOW, World, chain, creator, demand, device_id, grant, guest, incarnation, link, name,
             node, on_device, project, root_on, token_id, user, vm,
@@ -1481,6 +1482,35 @@ mod tests {
                         .push((Privilege::VmNest, Target::new_vm(name("lab"), node(1))));
                 }),
                 DenyCode::CreatorLost,
+            ),
+            (
+                "no end, of an author who may not keep a VM",
+                {
+                    let mut world = edit_grant(&|grant| {
+                        grant.entry.spec.ceilings.persistent = true;
+                        grant.resolved.creator = creator(user("bob"));
+                    });
+                    let privileges = BuiltinRole::Operator.privileges().into_iter();
+                    let most = privileges.filter(|right| *right != Privilege::VmPersist);
+                    world.role("temporary", &most.collect::<Vec<_>>());
+                    world.policy.delete(PolicyKind::Acl, &name("lab-bob"));
+                    world.allow("bob", "/", user("bob"), "temporary");
+                    world
+                },
+                with(needs(&|d| d.ttl_seconds = None), &|ask| {
+                    ask.uses
+                        .push((Privilege::VmPersist, Target::new_vm(name("lab"), node(1))));
+                }),
+                DenyCode::CreatorLost,
+            ),
+            (
+                "to keep a VM that has an end, as somebody asked for it all the same",
+                world.clone(),
+                with(needs(&|_| {}), &|ask| {
+                    ask.uses
+                        .push((Privilege::VmPersist, Target::new_vm(name("lab"), node(1))));
+                }),
+                DenyCode::UseDenied { index: 4 },
             ),
             (
                 "a guest of its own in the local network",

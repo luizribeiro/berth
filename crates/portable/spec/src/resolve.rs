@@ -16,8 +16,9 @@ use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::Value;
 
 use crate::{
-    AgentSpec, AutostartSpec, CpuModel, CpuSpec, DiskSource, FieldError, Lifetime, MemorySpec,
-    NicSpec, PlacementSpec, RunStrategy, StopSpec, VmSize, VmSpec, code, grown_over_limit,
+    AgentSpec, AutostartSpec, CpuModel, CpuSpec, DiskSource, FieldError, Lifetime,
+    MAX_EPHEMERAL_SECONDS, MemorySpec, NicSpec, PlacementSpec, RunStrategy, StopSpec, VmSize,
+    VmSpec, code, grown_over_limit,
     lifetime::{WITH_DEFAULT, Words, check_hard_end, write_out},
     limits::who_forbids,
     merge, strictest, validate,
@@ -273,6 +274,8 @@ pub enum Asker {
     /// A guest that has a grant with these ceilings. What it does not say is at most that. What it
     /// says is not changed, and refused if it is more.
     Guest {
+        /// Whether the VM may be there without a hard end.
+        persistent: bool,
         max_ttl_seconds: u64,
         reach: Reach,
         cpu_weight: u16,
@@ -871,8 +874,22 @@ impl Fill<'_> {
     /// Before everything else, because other defaults depend on it.
     fn lifetime(&mut self, spec: &mut VmSpec, asker: Asker) {
         let mut words = Words::of(spec).translated();
-        let persistent = &mut words.persistent;
-        self.field(path::PERSISTENT, persistent, |_| None, built_in::PERSISTENT);
+        // Only for whoever may not have more, the longest that its grant allows.
+        let must_end = match asker {
+            Asker::Guest {
+                persistent: false,
+                max_ttl_seconds,
+                ..
+            } => Some(max_ttl_seconds),
+            Asker::Guest { .. } | Asker::Person => None,
+        };
+        if words.persistent.is_none() {
+            let (path, persistent) = (path::PERSISTENT, &mut words.persistent);
+            self.field(path, persistent, |_| None, built_in::PERSISTENT);
+            if must_end.is_some() {
+                self.cut(path, persistent, CutBy::Grant, false);
+            }
+        }
         if words.persistent == Some(false) {
             if words.on_expire.take().is_some() {
                 let (path, hour) = (path::DELETE_AFTER, built_in::DELETE_AFTER_SECONDS);
@@ -883,6 +900,21 @@ impl Fill<'_> {
                 } = asker
                 {
                     self.cut(path, end, CutBy::Grant, max_ttl_seconds);
+                }
+            }
+            if let Some(most) = must_end
+                && words.delete_after.is_none()
+            {
+                // None at all is for the grant to refuse, which says why.
+                words.delete_after = Some(most.clamp(1, MAX_EPHEMERAL_SECONDS));
+                let origin = FieldOrigin {
+                    from: SettingOrigin::Limit,
+                    cut_by: Some(CutBy::Grant),
+                };
+                (self.origins).insert(path::DELETE_AFTER.to_owned(), origin);
+                if let Some((by, most)) = strictest(self.levels, |most| most.ttl_seconds) {
+                    let end = &mut words.delete_after;
+                    self.cut(path::DELETE_AFTER, end, by.into(), most);
                 }
             }
             // Otherwise nothing would ever delete it.

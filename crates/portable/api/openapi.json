@@ -1425,6 +1425,7 @@
           },
           "maxTtlSeconds": {
             "default": 0,
+            "description": "When a child has to be deleted, counted from when it is made. One that says nothing about it\nis deleted then, or after 90 days.",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
@@ -1454,7 +1455,7 @@
           },
           "persistent": {
             "default": false,
-            "description": "Whether a child may live without a time to live.",
+            "description": "Whether a child may be there without such an end.",
             "type": "boolean"
           },
           "reach": {
@@ -2115,7 +2116,7 @@
             "uniqueItems": true
           },
           "ttlSeconds": {
-            "description": "When the VM will be deleted. None if it stays, also if it is stopped at its end, because its\ndisks stay as well.",
+            "description": "When the VM will be deleted. None if nobody can say that: it stays, also if it is stopped at\nits end, or it is deleted some time after nobody uses it any more.",
             "format": "uint64",
             "minimum": 0,
             "type": [
@@ -7184,6 +7185,7 @@
               "node",
               "fleet",
               "builtIn",
+              "limit",
               "unknown"
             ],
             "type": "string"

@@ -327,6 +327,7 @@ fn whose(origin: SettingOrigin, project: &Name, node: Option<&NodeSummary>) -> S
         (SettingOrigin::Node, None) => "the node".to_owned(),
         (SettingOrigin::Fleet, _) => "the fleet".to_owned(),
         (SettingOrigin::BuiltIn, _) => "Roost".to_owned(),
+        (SettingOrigin::Limit, _) => "the limit".to_owned(),
         // A newer node knows more places.
         (SettingOrigin::Unknown, _) => "something else".to_owned(),
     }

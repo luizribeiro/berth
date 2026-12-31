@@ -168,6 +168,7 @@ fn a_default_is_cut_to_the_strictest_limit() {
     let weight = |vm: &Completed| (vm.spec.cpu_weight(), cut(vm, "cpu.weight"));
     assert_eq!(weight(&vm), (80, Some(CutBy::Project)));
     let light = Asker::Guest {
+        persistent: true,
         max_ttl_seconds: 600,
         reach: Reach::All,
         cpu_weight: 10,
@@ -177,6 +178,7 @@ fn a_default_is_cut_to_the_strictest_limit() {
 
     let guest = |max_ttl_seconds| {
         let asker = Asker::Guest {
+            persistent: true,
             max_ttl_seconds,
             reach: Reach::All,
             cpu_weight: 100,
@@ -661,6 +663,7 @@ fn a_clone_has_its_values_from_where_the_original_has_them() {
 fn a_grant_cuts_only_what_its_guest_does_not_say() {
     let guest = |max_ttl_seconds, spec| {
         let asker = Asker::Guest {
+            persistent: false,
             max_ttl_seconds,
             reach: Reach::Lan,
             cpu_weight: 100,
@@ -684,13 +687,84 @@ fn a_grant_cuts_only_what_its_guest_does_not_say() {
         (end(&vm), from(&vm, "deleteAfterSeconds")),
         (Some(900), None)
     );
-    assert_eq!(guest(600, json!({})).spec.lifetime().end(), None);
+}
+
+#[test]
+fn a_guest_that_may_keep_no_vm_gets_one_that_is_deleted() {
+    const DAY: u64 = 24 * 60 * 60;
+    let guest = |max_ttl_seconds, spec: Value, levels: &[Level<'_>]| {
+        let asker = Asker::Guest {
+            persistent: false,
+            max_ttl_seconds,
+            reach: Reach::Lan,
+            cpu_weight: 100,
+        };
+        roost_spec::resolve(&parse(spec), asker, levels)
+    };
+    let get = |most, spec| guest(most, spec, &[]).unwrap();
+    let end = |vm: &Completed| vm.spec.lifetime().delete_after();
+    let origin = |from, cut_by| Some(FieldOrigin { from, cut_by });
+    let plain = get(600, json!({}));
+    assert_eq!(end(&plain), Some(600));
+    assert_eq!(
+        plain.origins.get("persistent").copied(),
+        origin(SettingOrigin::BuiltIn, Some(CutBy::Grant))
+    );
+    let by_grant = origin(SettingOrigin::Limit, Some(CutBy::Grant));
+    assert_eq!(plain.origins.get("deleteAfterSeconds").copied(), by_grant);
+    assert!(!plain.spec.protected());
+    // A grant can name any time, and an ephemeral VM lives for at most 90 days.
+    assert_eq!(end(&get(1000 * DAY, json!({}))), Some(90 * DAY));
+
+    // The end that it has to have is all that it gets.
+    for said in [
+        json!({ "persistent": false }),
+        json!({ "idleTimeoutSeconds": 600 }),
+        json!({ "keepStoppedSeconds": 0 }),
+    ] {
+        let vm = get(3600, said.clone());
+        assert_eq!(vm.origins.get("persistent"), None, "{said}");
+        assert_eq!(vm.origins.get("deleteAfterSeconds").copied(), by_grant);
+        let mut expected = json!({ "persistent": false, "deleteAfterSeconds": 3600 });
+        merge(&mut expected, said);
+        let spec = serde_json::to_value(&vm.spec).unwrap();
+        for word in [
+            "persistent",
+            "idleTimeoutSeconds",
+            "keepStoppedSeconds",
+            "deleteAfterSeconds",
+        ] {
+            assert_eq!(spec.get(word), expected.get(word), "{word}");
+        }
+    }
+    // What it says is for the grant to refuse.
+    for said in [
+        json!({ "persistent": true }),
+        json!({ "ttlSeconds": 60 }),
+        json!({ "onExpire": "stop" }),
+    ] {
+        assert_eq!(end(&get(600, said.clone())), None, "{said}");
+        assert!(!get(600, said).spec.lifetime().is_ephemeral());
+    }
+    // So is what it cannot have at all.
+    assert_eq!(end(&get(0, json!({}))), Some(1));
+
+    let short = json!({ "vm": { "ttlSeconds": 300 } });
+    let short: SettingLimits = serde_json::from_value(short).unwrap();
+    let levels = [Level::new(SettingOrigin::Fleet, None, Some(&short))];
+    let vm = guest(600, json!({}), &levels).unwrap();
+    assert_eq!(end(&vm), Some(300));
+    assert_eq!(
+        vm.origins.get("deleteAfterSeconds").copied(),
+        origin(SettingOrigin::Limit, Some(CutBy::Fleet))
+    );
 }
 
 #[test]
 fn a_guest_gets_no_more_of_a_network_by_default_than_its_grant_allows() {
     let guest = |reach, spec| {
         let asker = Asker::Guest {
+            persistent: true,
             max_ttl_seconds: u64::MAX,
             reach,
             cpu_weight: 100,
@@ -707,6 +781,7 @@ fn a_guest_gets_no_more_of_a_network_by_default_than_its_grant_allows() {
     }
     // Another change takes nothing from a VM. An interface that comes with it gets the least.
     let least = Asker::Guest {
+        persistent: true,
         max_ttl_seconds: u64::MAX,
         reach: Reach::Internet,
         cpu_weight: 100,
@@ -760,6 +835,7 @@ fn a_put_does_not_take_what_a_former_end_brought_to_another_one() {
 
     // A child is not protected with any end, so to repeat that is no question.
     let guest = Asker::Guest {
+        persistent: true,
         max_ttl_seconds: u64::MAX,
         reach: Reach::All,
         cpu_weight: 100,
@@ -782,6 +858,7 @@ fn only_a_vm_of_a_person_that_stays_is_protected() {
         (vm.spec.protected(), from(&vm, "protected"))
     };
     let guest = Asker::Guest {
+        persistent: true,
         max_ttl_seconds: 60,
         reach: Reach::All,
         cpu_weight: 100,
@@ -1050,7 +1127,7 @@ proptest! {
         of_a_guest in any::<bool>(),
         how in 0..4,
     ) {
-        let guest = Asker::Guest { max_ttl_seconds: u64::MAX, reach: Reach::Internet, cpu_weight: 100 };
+        let guest = Asker::Guest { persistent: true, max_ttl_seconds: u64::MAX, reach: Reach::Internet, cpu_weight: 100 };
         let asker = if of_a_guest { guest } else { Asker::Person };
         let vm = roost_spec::resolve(&parse(first), asker, &project(&then)).unwrap();
         let mut read = serde_json::to_value(&vm.spec).unwrap();

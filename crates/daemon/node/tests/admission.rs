@@ -686,12 +686,11 @@ async fn a_guest_gets_what_was_set_aside_for_it_and_no_more() {
     assert_eq!(refused.code, ProblemCode::Forbidden);
     assert!(refused.detail.contains("was deleted"), "{refused:?}");
 
-    let reply = ask(
-        child,
-        job(Some(child), 256),
-        Some(lease(&node, &who, child, 256)),
-    )
-    .await;
+    // The home node has filled in when it ends, and set capacity aside until then.
+    let mut silent = job(Some(child), 256);
+    let spec = silent["spec"].as_object_mut().unwrap();
+    spec.retain(|word, _| !["onExpire", "ttlSeconds"].contains(&word.as_str()));
+    let reply = ask(child, silent, Some(lease(&node, &who, child, 256))).await;
     let ReserveReply::Reserved(reservation) = reply.unwrap() else {
         panic!("not reserved");
     };

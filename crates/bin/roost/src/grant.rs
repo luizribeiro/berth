@@ -96,10 +96,12 @@ struct Limits {
     total_memory: Option<MiB>,
     #[arg(long, value_name = "SIZE", value_parser = parse::disk)]
     total_disk: Option<GiB>,
-    /// How long a VM may live. 1d when absent.
+    /// How long a VM may live. 1d when absent. One that does not say when it is to be deleted lives
+    /// for that long, and at most 90d.
     #[arg(long, value_name = "DURATION", value_parser = parse::duration)]
     max_ttl: Option<Duration>,
-    /// Allow VMs that live until somebody deletes them.
+    /// Allow VMs that live until somebody deletes them. Without it, a VM is deleted after --max-ttl at
+    /// the latest.
     #[arg(long)]
     persistent: bool,
     /// Allow VMs that can run VMs of their own. They can use much more of the host's kernel.

@@ -775,24 +775,28 @@ fn with_origin(vm: &Vm, path: &str, value: String) -> String {
     let Some(origin) = vm.status.origins.get(path) else {
         return value;
     };
+    let limit = match origin.cut_by {
+        Some(CutBy::Grant) => "what the grant allows",
+        Some(CutBy::Project) => "the limit that the fleet has for the project",
+        Some(CutBy::Node) => "the limit of the node",
+        Some(CutBy::Fleet) => "the limit of the fleet",
+        Some(CutBy::Unknown) | None => "what is allowed",
+    };
     let whose = match (origin.from, &vm.metadata.project) {
         (SettingOrigin::Project, Some(project)) => format!("default of project {project}"),
         (SettingOrigin::Project, None) => "default of its project".to_owned(),
         (SettingOrigin::Node, _) => format!("default of node {}", vm.status.node.name),
         (SettingOrigin::Fleet, _) => "default of the fleet".to_owned(),
         (SettingOrigin::BuiltIn, _) => "default of Roost".to_owned(),
+        (SettingOrigin::Limit, _) => return format!("{value} ({limit})"),
         // A newer node knows more places.
         (SettingOrigin::Unknown, _) => "default".to_owned(),
     };
-    let cut = match origin.cut_by {
-        Some(CutBy::Grant) => ", cut to what the grant allows",
-        Some(CutBy::Project) => ", cut to the limit that the fleet has for the project",
-        Some(CutBy::Node) => ", cut to the limit of the node",
-        Some(CutBy::Fleet) => ", cut to the limit of the fleet",
-        Some(CutBy::Unknown) => ", cut to what is allowed",
-        None => "",
-    };
-    format!("{value} ({whose}{cut})")
+    if origin.cut_by.is_some() {
+        format!("{value} ({whose}, cut to {limit})")
+    } else {
+        format!("{value} ({whose})")
+    }
 }
 
 fn lines(vm: &Vm) -> Vec<(&'static str, String)> {

@@ -196,6 +196,7 @@ fn complete_within<'a>(
         return complete(asked, Asker::Person, &count(levels(policy, project)));
     };
     let guest = |most: &Ceilings| Asker::Guest {
+        persistent: most.persistent,
         max_ttl_seconds: most.max_ttl_seconds,
         reach: most.reach,
         cpu_weight: most.vm_cpu_weight,
@@ -205,6 +206,7 @@ fn complete_within<'a>(
     let Some(grant) = grant.filter(|grant| grant.privileges.contains(&Privilege::VmCreate)) else {
         // The guest may make no VM. The create is refused for that, and the guest hears of no limit.
         let uncut = Asker::Guest {
+            persistent: true,
             max_ttl_seconds: u64::MAX,
             reach: Reach::All,
             cpu_weight: u16::MAX,
@@ -222,6 +224,7 @@ fn complete_within<'a>(
 /// lease has the result.
 pub fn asker(lease: Option<&Lease>) -> Asker {
     lease.map_or(Asker::Person, |lease| Asker::Guest {
+        persistent: lease.demand.ttl_seconds.is_none(),
         max_ttl_seconds: lease.demand.ttl_seconds.unwrap_or(u64::MAX),
         reach: lease.demand.reach,
         cpu_weight: lease.demand.cpu_weight,
@@ -310,7 +313,8 @@ pub fn changed(
     let is_child = owner.is_some_and(|owner| owner.links().len() > 1);
     let asker = if is_child {
         Asker::Guest {
-            // Whoever gives a child another end has to say when it comes, so nothing is cut.
+            // Whoever changes a child is a person, and gives it any lifetime that they may.
+            persistent: true,
             max_ttl_seconds: u64::MAX,
             // Its grant may allow more. Whoever knows that can say it.
             reach: Reach::Internet,
@@ -351,7 +355,8 @@ mod tests {
         PolicySpec, ProjectSpec, WorkloadId,
     };
     use roost_types::{
-        CutBy, FieldOrigin, FleetId, Incarnation, Labels, NodeId, ObjectId, UnixMillis, VmId, VmRef,
+        CutBy, FieldOrigin, FleetId, Incarnation, Labels, NodeId, ObjectId, OnExpire, UnixMillis,
+        VmId, VmRef,
     };
     use serde_json::{Value, json};
 
@@ -487,6 +492,18 @@ mod tests {
             cut_by: Some(CutBy::Project),
         };
         assert_eq!(ask(&policy, None).unwrap().origins["cpu.vcpus"], cut);
+
+        let end = |policy: &Policy| {
+            let vm = ask(policy, None).unwrap();
+            vm.spec.lifetime().end()
+        };
+        for (persistent, expected) in [(false, Some((600, OnExpire::Delete))), (true, None)] {
+            let mut spec = to(Privilege::VmCreate);
+            spec.ceilings.max_ttl_seconds = 600;
+            spec.ceilings.persistent = persistent;
+            grant(&mut policy, spec);
+            assert_eq!(end(&policy), expected);
+        }
     }
 
     /// Every end that somebody can choose, with every protection that goes with it.

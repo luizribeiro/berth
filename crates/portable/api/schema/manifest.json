@@ -506,6 +506,7 @@
           "minimum": 0
         },
         "maxTtlSeconds": {
+          "description": "When a child has to be deleted, counted from when it is made. One that says nothing about it\nis deleted then, or after 90 days.",
           "type": "integer",
           "format": "uint64",
           "default": 0,
@@ -535,7 +536,7 @@
           "default": "host"
         },
         "persistent": {
-          "description": "Whether a child may live without a time to live.",
+          "description": "Whether a child may be there without such an end.",
           "type": "boolean",
           "default": false
         },

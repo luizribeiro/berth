@@ -17,8 +17,10 @@ pub struct Ceilings {
     pub vm_cpu_weight: u16,
     pub vm_memory: MiB,
     pub vm_disk: GiB,
+    /// When a child has to be deleted, counted from when it is made. One that says nothing about it
+    /// is deleted then, or after 90 days.
     pub max_ttl_seconds: u64,
-    /// Whether a child may live without a time to live.
+    /// Whether a child may be there without such an end.
     pub persistent: bool,
     /// Whether a child may run VMs of its own.
     pub nested: bool,

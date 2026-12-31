@@ -222,6 +222,7 @@ let
         maxTtlSeconds = mkOption {
           type = ints.unsigned;
           default = 0;
+          description = "When a child has to be deleted, counted from when it is made. One that says nothing about it\nis deleted then, or after 90 days.";
         };
         maxVms = mkOption {
           type = ints.between 0 4294967295;
@@ -244,7 +245,7 @@ let
         persistent = mkOption {
           type = bool;
           default = false;
-          description = "Whether a child may live without a time to live.";
+          description = "Whether a child may be there without such an end.";
         };
         reach = mkOption {
           type = types.Reach;

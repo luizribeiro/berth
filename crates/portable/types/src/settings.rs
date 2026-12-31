@@ -26,6 +26,9 @@ crate::keyed_enum!(
         Node => "node",
         Fleet => "fleet",
         BuiltIn => "builtIn",
+        /// Nothing says a value, and there has to be one: it is as much as whoever is in `cutBy`
+        /// allows.
+        Limit => "limit",
         Unknown => "unknown",
     } else Unknown
 );
@@ -50,7 +53,7 @@ impl From<SettingOrigin> for CutBy {
             SettingOrigin::Project => Self::Project,
             SettingOrigin::Node => Self::Node,
             SettingOrigin::Fleet => Self::Fleet,
-            SettingOrigin::BuiltIn | SettingOrigin::Unknown => Self::Unknown,
+            SettingOrigin::BuiltIn | SettingOrigin::Limit | SettingOrigin::Unknown => Self::Unknown,
         }
     }
 }
