@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use roost_types::Millis;
 use roost_vmm_proto::{
     BackendError, ClientRole, CloseReason, EndpointHello, FromBackend, Hint, Observed, PROTO,
-    PauseReason, RunState, ToBackend, VmmEvent,
+    PauseReason, PortEvent, RunState, ToBackend, VmmEvent,
 };
 
 use super::{Endpoint, EndpointOut, GREETING_TIMEOUT, MAX_SESSIONS, Outs, Session, SessionId};
@@ -191,6 +191,12 @@ impl<T: Translate> Endpoint<T> {
         if !informed {
             for event in self.agent.clone() {
                 self.notify(session, VmmEvent::Agent(event), out);
+            }
+            if self.watches_ports {
+                self.notify(session, VmmEvent::Ports(PortEvent::Watched), out);
+            }
+            if self.used_ports {
+                self.notify(session, VmmEvent::Ports(PortEvent::UsedBefore), out);
             }
         }
     }

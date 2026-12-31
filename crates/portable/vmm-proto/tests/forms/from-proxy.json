@@ -14,7 +14,7 @@
         "incarnation": "01a2aab6-3e80-7202-8202-020202020202",
         "proto": {
           "major": 2,
-          "minor": 2
+          "minor": 3
         },
         "vm": "01a2aab6-3e80-7101-8101-010101010101"
       },
@@ -367,6 +367,57 @@
             "t": "lost"
           },
           "t": "agent"
+        },
+        "seq": 9,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "event"
+    }
+  },
+  {
+    "title": "event ports",
+    "value": {
+      "c": {
+        "epoch": 3,
+        "event": {
+          "c": {
+            "t": "watched"
+          },
+          "t": "ports"
+        },
+        "seq": 9,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "event"
+    }
+  },
+  {
+    "title": "event ports",
+    "value": {
+      "c": {
+        "epoch": 3,
+        "event": {
+          "c": {
+            "t": "used"
+          },
+          "t": "ports"
+        },
+        "seq": 9,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "event"
+    }
+  },
+  {
+    "title": "event ports",
+    "value": {
+      "c": {
+        "epoch": 3,
+        "event": {
+          "c": {
+            "t": "used_before"
+          },
+          "t": "ports"
         },
         "seq": 9,
         "vm": "01a2aab6-3e80-7101-8101-010101010101"

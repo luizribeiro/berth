@@ -560,6 +560,7 @@ impl Checker {
                         && (!state.has_exited() || matches!(agent, AgentEvent::Lost { .. }));
                     possible.then_some(state)
                 }
+                VmmEvent::Ports(_) => (!state.has_exited()).then_some(state),
                 VmmEvent::StreamClosed { .. } | VmmEvent::Unknown => Some(state),
             }
         })

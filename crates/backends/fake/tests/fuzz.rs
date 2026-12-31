@@ -12,8 +12,8 @@ use roost_translate::{ChannelId, EndpointIn, EndpointOut, FdToken, NativeIn, Ses
 use roost_types::{Millis, SemVer, UnixMillis, VmId};
 use roost_vmm_proto::{
     Ack, AgentCommand, AgentEvent, BackendError, ClientRole, CloseReason, CmdId, ExitInfo,
-    FromBackend, GuestBudget, GuestPolicy, GuestRefusal, GuestRefused, Hint, PROTO, StopMode,
-    StreamId, StreamKind, ToBackend, VmmCommand, VmmEvent, encode,
+    FromBackend, GuestBudget, GuestPolicy, GuestRefusal, GuestRefused, Hint, PROTO, PortEvent,
+    StopMode, StreamId, StreamKind, ToBackend, VmmCommand, VmmEvent, encode,
 };
 
 #[derive(Clone, Debug)]
@@ -33,6 +33,7 @@ enum Input {
     Refused,
     Hint,
     Agent,
+    Ports(PortEvent),
     Exited,
     Wait(u64),
 }
@@ -158,6 +159,7 @@ fn inputs() -> impl Strategy<Value = Input> {
         1 => Just(Input::Refused),
         1 => Just(Input::Hint),
         1 => Just(Input::Agent),
+        1 => select(vec![PortEvent::Watched, PortEvent::Used]).prop_map(Input::Ports),
         1 => prop_oneof![9 => Just(Input::Hint), 1 => Just(Input::Exited)],
         3 => (0u64..20_000).prop_map(Input::Wait),
     ]
@@ -250,6 +252,7 @@ proptest! {
                 }
                 Input::Hint => EndpointIn::Hint(Hint::Watchdog),
                 Input::Agent => EndpointIn::Agent(AgentEvent::lost("x")),
+                Input::Ports(event) => EndpointIn::Ports(event),
                 Input::Exited => EndpointIn::Exited(ExitInfo::default()),
                 Input::Wait(time) => {
                     now.0 += time;

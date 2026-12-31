@@ -12,8 +12,8 @@ use roost_types::{GuestReport, Incarnation, Millis, UnixMillis, VmId};
 use roost_vmm_proto::{
     Ack, AgentCommand, AgentEvent, BackendError, ClientRole, CloseReason, CmdId, ErrorKind,
     ExitInfo, FromBackend, GuestBudget, GuestPolicy, GuestRefusal, GuestRefused, Hint, MAX_PENDING,
-    PROTO, Phase, ProtoVersion, Retry, RunClass, StopCause, StopCauseKind, StopMode, StreamId,
-    StreamKind, ToBackend, VmmCommand, VmmEvent,
+    PROTO, Phase, PortEvent, ProtoVersion, Retry, RunClass, StopCause, StopCauseKind, StopMode,
+    StreamId, StreamKind, ToBackend, VmmCommand, VmmEvent,
 };
 
 use serde_json::json;
@@ -547,6 +547,37 @@ fn the_agent_answers_through_the_shell() {
     }
     let lost = AgentEvent::lost("it hung up");
     assert_eq!(hears(lost.clone()), [VmmEvent::Agent(lost)]);
+}
+
+/// shows net.forward-use on any
+#[test]
+fn a_client_hears_whether_somebody_would_see_the_use_of_a_port() {
+    let mut rig = Rig::running();
+    let ports = |out: &[Output]| {
+        let mut events = events(out);
+        events.retain(|event| matches!(event, VmmEvent::Ports(_)));
+        events
+    };
+    let events = [PortEvent::Watched, PortEvent::Used, PortEvent::UsedBefore];
+    let [watched, used, used_before] = events.map(VmmEvent::Ports);
+    // Nobody has said so yet.
+    assert_eq!(ports(&rig.attach(VMCTL, ClientRole::Vmctl)), []);
+    let both = [watched.clone(), watched.clone()];
+    assert_eq!(ports(&rig.put(EndpointIn::Ports(PortEvent::Watched))), both);
+    rig.put(EndpointIn::Detached(VMCTL));
+    let nothing_else = [watched.clone()];
+    assert_eq!(ports(&rig.attach(VMCTL, ClientRole::Vmctl)), nothing_else);
+    let both = [used.clone(), used];
+    assert_eq!(ports(&rig.put(EndpointIn::Ports(PortEvent::Used))), both);
+
+    // It was not there then, and cannot take it for something that happens now.
+    rig.put(EndpointIn::Detached(VMCTL));
+    let both = [watched, used_before];
+    assert_eq!(ports(&rig.attach(VMCTL, ClientRole::Vmctl)), both);
+    rig.put(EndpointIn::Exited(ExitInfo::default()));
+    assert_eq!(ports(&rig.put(EndpointIn::Ports(PortEvent::Used))), []);
+    rig.put(EndpointIn::Detached(VMCTL));
+    assert_eq!(ports(&rig.attach(VMCTL, ClientRole::Vmctl)), []);
 }
 
 #[test]

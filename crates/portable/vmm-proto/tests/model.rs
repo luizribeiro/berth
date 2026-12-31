@@ -7,7 +7,7 @@ use roost_caps::{Cap, CapReport, Limits, Relaxation};
 use roost_types::{Epoch, Incarnation, MiB, UnixMillis};
 use roost_vmm_proto::{
     Ack, BackendError, CloseReason, CmdId, ErrorKind, NativeError, Observed, PauseReason, Phase,
-    Retry, RunClass, RunState, StopCause, StopCauseKind, StopMode, StreamId, StreamKind,
+    PortEvent, Retry, RunClass, RunState, StopCause, StopCauseKind, StopMode, StreamId, StreamKind,
     VmmCommand, VmmEvent,
     model::{Checker, FaultClass, GuestAction, Input, Observation, Violation, validate},
 };
@@ -144,6 +144,20 @@ fn owes(steps: impl IntoIterator<Item = Step>) {
         matches!(settled, Err(Violation::Undischarged { .. })),
         "{settled:?} after {steps:?}"
     );
+}
+
+#[test]
+fn nobody_uses_the_ports_of_a_vm_that_has_ended() {
+    let used = || event(VmmEvent::Ports(PortEvent::Used));
+    passes(
+        &caps(),
+        [event(VmmEvent::Ports(PortEvent::Watched)), used()],
+    );
+    let ended = [
+        guest(GuestAction::Poweroff),
+        exited(StopCause::GuestPoweroff),
+    ];
+    rejects(&caps(), ended.into_iter().chain([used()]));
 }
 
 #[test]

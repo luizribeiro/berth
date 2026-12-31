@@ -12,8 +12,8 @@ use roost_vmm_proto::{
     CmdIds, Decoded, EndpointHello, ErrorKind, Fetch, FrameDecoder, FrameError, FrameKind,
     FromBackend, GuestBudget, GuestPolicy, GuestRefusal, GuestRefused, HEADER_LEN, Hint, Hosting,
     MAX_AGENT_ITEMS, MAX_AGENT_TEXT, MAX_BODY, MAX_ITEMS, MAX_TEXT, Message, NativeError, Observed,
-    PROTO, PauseReason, Phase, Retry, RunState, StopCause, StopCauseKind, StopMode, StreamId,
-    StreamKind, ToBackend, VmStats, VmmCommand, VmmEvent, encode,
+    PROTO, PauseReason, Phase, PortEvent, Retry, RunState, StopCause, StopCauseKind, StopMode,
+    StreamId, StreamKind, ToBackend, VmStats, VmmCommand, VmmEvent, encode,
 };
 use serde_json::{Value, json};
 
@@ -229,6 +229,9 @@ fn from_backend() -> Vec<FromBackend> {
         }),
         event(VmmEvent::Agent(AgentEvent::report(report()))),
         event(VmmEvent::Agent(AgentEvent::lost("sidecar"))),
+        event(VmmEvent::Ports(PortEvent::Watched)),
+        event(VmmEvent::Ports(PortEvent::Used)),
+        event(VmmEvent::Ports(PortEvent::UsedBefore)),
         FromBackend::GuestRequest { conn: 3 },
         FromBackend::GuestRefused(GuestRefused::new(
             GuestRefusal::OverBudget,

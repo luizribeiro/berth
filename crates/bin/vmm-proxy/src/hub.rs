@@ -3,10 +3,11 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
-    io,
+    fs, io,
+    path::Path,
     pin::Pin,
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use roost_agent_proto::{AGENT_CONTROL_PORT, AGENT_STREAM_PORT};
@@ -20,7 +21,7 @@ use roost_translate::{
 use roost_types::{Millis, VmId};
 use roost_vmm_proto::{
     Ack, AgentEvent, BackendError, ClientRole, CloseReason, ExitInfo, Fetch, GuestPolicy,
-    GuestRefused, Hint, Hosting, StreamId, StreamKind, ToBackend, encode,
+    GuestRefused, Hint, Hosting, PortEvent, StreamId, StreamKind, ToBackend, encode,
 };
 use rustix::process::geteuid;
 use tokio::{
@@ -108,6 +109,7 @@ enum Input<N> {
     Agent(AgentEvent),
     GuestConnection(Offer),
     GuestRefused(GuestRefused),
+    Ports(PortEvent),
     Hint(Hint),
     Exited(ExitInfo),
     Tick,
@@ -151,6 +153,8 @@ pub struct Hub<'a, T: Translate> {
     /// The agent's client starts with the VMM, whose sidecar is up by then.
     agent_requests: Option<mpsc::Receiver<agent::Request>>,
     hints: HintLog,
+    /// When somebody last used a forwarded port. `None` until there is a file that says so.
+    port_use: Option<SystemTime>,
     policy: watch::Sender<Option<GuestPolicy>>,
     door: Arc<Door>,
 
@@ -212,6 +216,7 @@ where
             next_sample: Millis(0),
             agent_requests: Some(agent_requests),
             hints,
+            port_use: None,
             policy,
             door: Arc::new(door),
             sessions: BTreeMap::new(),
@@ -354,6 +359,7 @@ where
             }
         }
         self.report_exit();
+        self.look_at_ports();
         match read_start(paths, vm) {
             Ok(Some(start)) => start.incarnation != self.start.incarnation,
             Ok(None) => false,
@@ -361,6 +367,18 @@ where
                 tracing::warn!(%error, "cannot read which run of the VM this is");
                 false
             }
+        }
+    }
+
+    fn look_at_ports(&mut self) {
+        let Some(time) = last_use(&self.site.paths.vm_port_use(&self.site.vm)) else {
+            return;
+        };
+        match self.port_use.replace(time) {
+            None => self.feed(Input::Ports(PortEvent::Watched)),
+            // Not only a later one, because the clock of the host can be set back.
+            Some(before) if before != time => self.feed(Input::Ports(PortEvent::Used)),
+            Some(_) => {}
         }
     }
 
@@ -637,6 +655,7 @@ where
             Input::Agent(event) => EndpointIn::Agent(event),
             Input::GuestConnection(offer) => EndpointIn::GuestConnection(self.keep(offer)),
             Input::GuestRefused(refused) => EndpointIn::GuestRefused(refused),
+            Input::Ports(event) => EndpointIn::Ports(event),
             Input::Hint(hint) => EndpointIn::Hint(hint),
             Input::Exited(exit) => EndpointIn::Exited(exit),
             Input::Tick => EndpointIn::Tick,
@@ -795,6 +814,13 @@ where
         };
         self.streams.insert(stream, stream_task);
     }
+}
+
+/// By the time of a file. The program that notes it there takes nothing else for one, so where there is
+/// a link or a FIFO, nobody watches.
+pub fn last_use(file: &Path) -> Option<SystemTime> {
+    let file = fs::symlink_metadata(file).ok()?;
+    file.is_file().then(|| file.modified().ok())?
 }
 
 async fn until(alarm: Option<Instant>) {

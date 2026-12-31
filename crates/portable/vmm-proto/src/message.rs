@@ -10,7 +10,7 @@ use crate::{
 };
 
 /// Both ends of a control socket speak exactly this version.
-pub const PROTO: ProtoVersion = ProtoVersion { major: 2, minor: 2 };
+pub const PROTO: ProtoVersion = ProtoVersion { major: 2, minor: 3 };
 
 /// Commands that may wait for an answer at the same time.
 pub const MAX_PENDING: usize = 64;

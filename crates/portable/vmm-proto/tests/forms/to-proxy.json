@@ -6,7 +6,7 @@
         "client": "controller",
         "proto": {
           "major": 2,
-          "minor": 2
+          "minor": 3
         }
       },
       "t": "hello"

@@ -17,7 +17,7 @@ pub use command::{
     Ack, AgentCommand, CmdId, CmdIds, StopMode, StreamId, StreamKind, VmStats, VmmCommand,
 };
 pub use error::{AgentRefusal, BackendError, ErrorKind, NativeError, Phase, Retry};
-pub use event::{AgentEvent, CloseReason, Hint, Observed, VmmEvent};
+pub use event::{AgentEvent, CloseReason, Hint, Observed, PortEvent, VmmEvent};
 pub use exec::{ExecDecoder, ExecFrame, ExecFrameError, MAX_EXEC_PAYLOAD, encode_exec};
 pub use frame::{
     Decoded, FrameDecoder, FrameError, FrameKind, HEADER_LEN, Header, MAX_BODY, Message, encode,

@@ -9,8 +9,8 @@ use roost_lower::{Lower, NativePlan, RuntimeView};
 use roost_types::{Blake3, Epoch, Millis};
 use roost_vmm_proto::{
     Ack, AgentCommand, AgentEvent, BackendError, ClientRole, CloseReason, CmdId, ExitInfo,
-    FromBackend, GuestPolicy, GuestRefusal, GuestRefused, Hint, Hosting, Observed, RunState,
-    StreamId, StreamKind, ToBackend, VmmCommand, VmmEvent,
+    FromBackend, GuestPolicy, GuestRefusal, GuestRefused, Hint, Hosting, Observed, PortEvent,
+    RunState, StreamId, StreamKind, ToBackend, VmmCommand, VmmEvent,
 };
 
 use commands::quits;
@@ -53,6 +53,7 @@ pub enum EndpointIn<'a, N> {
     },
     AgentReply(AgentCall, Result<Ack, BackendError>),
     Agent(AgentEvent),
+    Ports(PortEvent),
     /// A connection from the guest that passed the filter.
     GuestConnection(FdToken),
     GuestRefused(GuestRefused),
@@ -156,6 +157,10 @@ pub struct Endpoint<T: Translate> {
     hints: VecDeque<Hint>,
     /// What a new session hears about the agent: its state, and what it reported in it.
     agent: Vec<AgentEvent>,
+    /// Whether somebody does, which a new session hears as well.
+    watches_ports: bool,
+    /// Whether somebody has used one. Only a new session hears of what was before it.
+    used_ports: bool,
     policy: Option<GuestPolicy>,
     next_guest: u64,
     refusals: BTreeMap<GuestRefusal, Refusals>,
@@ -244,6 +249,8 @@ impl<T: Translate> Endpoint<T> {
             streams: BTreeMap::new(),
             hints: hints.into_iter().collect(),
             agent: Vec::new(),
+            watches_ports: false,
+            used_ports: false,
             policy: None,
             next_guest: 0,
             refusals: BTreeMap::new(),
@@ -307,6 +314,7 @@ impl<T: Translate> Endpoint<T> {
             }
             EndpointIn::AgentReply(AgentCall(run), result) => self.finish(run, result, out),
             EndpointIn::Agent(event) => self.agent(event, out),
+            EndpointIn::Ports(event) => self.ports(event, out),
             EndpointIn::GuestConnection(fd) => self.guest_connection(fd, out),
             EndpointIn::GuestRefused(refused) => self.guest_refused(now, refused, out),
             EndpointIn::Hint(hint) => self.hint(hint, out),
@@ -433,12 +441,22 @@ impl<T: Translate> Endpoint<T> {
         self.broadcast(&VmmEvent::Agent(event), out);
     }
 
+    fn ports(&mut self, event: PortEvent, out: &mut Outs<T>) {
+        if self.exit.is_none() {
+            self.watches_ports |= event == PortEvent::Watched;
+            self.used_ports |= event == PortEvent::Used;
+            self.broadcast(&VmmEvent::Ports(event), out);
+        }
+    }
+
     fn exited(&mut self, exit: ExitInfo, out: &mut Outs<T>) {
         if self.exit.is_some() {
             return;
         }
         self.exit = Some(exit);
         self.agent.clear();
+        self.watches_ports = false;
+        self.used_ports = false;
         self.timers.clear();
         self.changing.clear();
         if self.policy.take().is_some() {

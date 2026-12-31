@@ -26,6 +26,7 @@ pub enum VmmEvent {
         reason: CloseReason,
     },
     Agent(AgentEvent),
+    Ports(PortEvent),
     #[serde(other, deserialize_with = "wire::ignored")]
     Unknown,
 }
@@ -81,6 +82,26 @@ impl AgentEvent {
             reason: clean(reason, MAX_AGENT_TEXT),
         }
     }
+}
+
+/// What is known about the ports that the host forwards to the guest. It says no time, because the
+/// clock of the host can be set. Somebody uses them when a client hears so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", content = "c", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum PortEvent {
+    /// The program between the VM and its network would see it if somebody used them. A client that
+    /// connects later hears this as well, and until then has to take them for used.
+    Watched,
+    /// Use within 30 seconds after another is not told. passt probes a connection once it has been quiet
+    /// for 30 to 60 seconds, which is use as well. So while one is open, two of these can be about 90
+    /// seconds apart.
+    Used,
+    /// Somebody used them before the client was there, since this proxy began to watch. The client may
+    /// have heard of it on an earlier connection.
+    UsedBefore,
+    #[serde(other, deserialize_with = "wire::ignored")]
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

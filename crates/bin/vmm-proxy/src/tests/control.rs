@@ -1,8 +1,12 @@
+use std::{os::unix::fs::symlink, time::SystemTime};
+
 use roost_vmm_proto::{
-    Ack, CloseReason, ErrorKind, Hint, StopCause, StopMode, ToBackend, VmmCommand,
+    Ack, CloseReason, ErrorKind, Hint, PortEvent, StopCause, StopMode, ToBackend, VmmCommand,
 };
+use rustix::fs::{CWD, Mode, mkfifoat};
 
 use super::*;
+use crate::hub::last_use;
 
 const POWEROFF: VmmCommand = VmmCommand::Stop(StopMode::Acpi);
 
@@ -75,6 +79,65 @@ async fn a_lost_control_connection_comes_back() {
         assert_eq!(paused, Ok(Ack::Done));
     })
     .await;
+}
+
+/// shows net.forward-use on any
+#[tokio::test]
+async fn clients_hear_that_somebody_uses_a_port() {
+    async fn next(events: &mut CtlEvents) -> PortEvent {
+        event(events, |event| match event {
+            CtlEvent::Event(VmmEvent::Ports(event)) => Some(event),
+            _ => None,
+        })
+        .await
+    }
+    local(async {
+        let (rig, proxy) = Rig::started().await;
+        let (client, mut events) = rig.connect().await;
+        observed(&mut events).await;
+        // As the network of the VM does, which may start later than the proxy.
+        let file = rig.paths().vm_port_use(&rig.vm);
+        let file = std::fs::File::create_new(file).unwrap();
+        let used_at = |time| file.set_modified(time).unwrap();
+        assert_eq!(next(&mut events).await, PortEvent::Watched);
+        let now = SystemTime::now();
+        // The second one is after somebody has set the clock back.
+        for time in [now, now - Duration::from_secs(3600)] {
+            used_at(time);
+            assert_eq!(next(&mut events).await, PortEvent::Used);
+        }
+        let (second, mut late) = rig.connect_as(ClientRole::Vmctl).await;
+        for known in [PortEvent::Watched, PortEvent::UsedBefore] {
+            assert_eq!(next(&mut late).await, known);
+        }
+
+        // For a new proxy, what is in the file is not news.
+        drop((client, events, second, late));
+        proxy.stop().await;
+        let _proxy = rig.start_proxy().await;
+        let (_client, mut events) = rig.connect().await;
+        assert_eq!(next(&mut events).await, PortEvent::Watched);
+        let quiet = timeout(Duration::from_millis(2500), next(&mut events)).await;
+        assert!(quiet.is_err(), "{quiet:?}");
+        used_at(now);
+        assert_eq!(next(&mut events).await, PortEvent::Used);
+    })
+    .await;
+}
+
+/// The network of the VM cannot note there that somebody uses a port.
+#[test]
+fn a_link_or_a_fifo_does_not_say_that_somebody_watches_the_ports() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = |name| directory.path().join(name);
+    std::fs::write(path("file"), "").unwrap();
+    symlink(path("file"), path("link")).unwrap();
+    symlink(path("nothing"), path("dangling")).unwrap();
+    mkfifoat(CWD, path("fifo"), Mode::RUSR | Mode::WUSR).unwrap();
+    assert!(last_use(&path("file")).is_some());
+    for name in ["link", "dangling", "fifo", "nothing"] {
+        assert_eq!(last_use(&path(name)), None, "{name}");
+    }
 }
 
 /// What an earlier proxy saw still explains why the VMM ended.
