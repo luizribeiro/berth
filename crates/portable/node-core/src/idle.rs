@@ -5,7 +5,7 @@ use roost_types::{GuestActivity, Millis, UnixMillis, VmUse};
 
 /// Looks are about two seconds apart. What one sees holds for a moment before it, and says little about
 /// a longer time in which the node or the host hung.
-const MOST_PER_LOOK: Millis = Millis(5_000);
+pub const MOST_PER_LOOK: Millis = Millis(5_000);
 /// The proxy asks the agent every 30 seconds. An agent that hangs keeps its last report, which says
 /// nothing about now.
 const REPORT_HOLDS: Millis = Millis(90_000);

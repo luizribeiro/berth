@@ -45,6 +45,14 @@ impl Lifetime {
         }
     }
 
+    /// Deleted after it has been stopped for so long.
+    pub fn keep_stopped(self) -> Option<u64> {
+        match self {
+            Self::Persistent { .. } => None,
+            Self::Ephemeral { keep_stopped, .. } => keep_stopped,
+        }
+    }
+
     /// The hard end.
     pub fn delete_after(self) -> Option<u64> {
         match self {

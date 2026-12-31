@@ -23,6 +23,7 @@ use crate::{
     platform::{ask, remove_volume},
     reconfigure::version,
     records::{Made, VmRow},
+    stopped::forget,
 };
 
 pub const REASON: &str = "move";
@@ -358,6 +359,7 @@ impl Source for Handle {
             tx.use_reserve();
             moves.surrender(tx, operation, content, ready, now)?;
             tx.delete::<VmRow>(&key, Expect::Version(stored.version))?;
+            forget(tx, vm)?;
             tx.append_event(event(&row, now, EventAction::Updated, "handed over"))?;
             Ok(())
         })

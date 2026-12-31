@@ -1039,6 +1039,7 @@ mod tests {
 
     #[test]
     fn stored_rows_round_trip() {
-        roost_forms::check_rows!(VmRow, OperationRow, Tombstone, crate::moving::Incoming);
+        use crate::{moving::Incoming, stopped::VmActivity};
+        roost_forms::check_rows!(VmRow, OperationRow, Tombstone, Incoming, VmActivity);
     }
 }

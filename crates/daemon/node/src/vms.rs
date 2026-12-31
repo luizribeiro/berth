@@ -461,7 +461,9 @@ impl VmService for Handle {
         permit.require(ops::VM_UNLOCK.spec.id)?;
         let vm = permit.vm_id()?;
         let row = self.0.unlock(vm).await?;
-        self.saw_use(vm, VmUse::Change);
+        let node = self.0.clone();
+        let write = self.deps.store.write(move |tx| node.saw_change(tx, vm));
+        write.await?;
         self.view(row, &self.units().await?).await
     }
 

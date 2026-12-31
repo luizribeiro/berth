@@ -567,6 +567,21 @@ impl World {
         }
     }
 
+    /// The next roostd finds that the one before has seen the VMs stopped for so long. No roostd may
+    /// run meanwhile, because it would know better.
+    pub async fn were_stopped_for(&self, vms: &[VmId], time: Millis) {
+        let vms = vms.to_vec();
+        let write = self.store.write(move |tx| {
+            for vm in vms {
+                let row = tx.get::<RawVm>(&vm.to_string())?.unwrap().record.0;
+                let activity = json!({ "vm": vm, "run": row["lastRun"], "stopped": time });
+                tx.put(&RawActivity(activity), Expect::Any)?;
+            }
+            Ok(())
+        });
+        write.await.unwrap();
+    }
+
     /// Roostd lost its database.
     pub fn forget_records(&mut self) {
         self.store = Store::in_memory().unwrap();
@@ -588,6 +603,12 @@ impl World {
         .filter(|path| !path.ends_with(".slice") && !path.ends_with(".target"))
         .collect()
     }
+}
+
+/// The same as [`roostd`] with one thread, so that [`TestHost::looked`] takes no time.
+pub fn roostd_alone<T>(life: impl Future<Output = T>) -> T {
+    let mut runtime = tokio::runtime::Builder::new_current_thread();
+    runtime.enable_all().build().unwrap().block_on(life)
 }
 
 /// One life of roostd. Everything that it does ends with it.
@@ -968,6 +989,26 @@ impl Node {
         write.await.unwrap();
     }
 
+    /// Gives a VM a lifetime that nobody can ask for yet.
+    pub async fn lives(&self, vm: VmId, lifetime: Value) {
+        self.rewrite(vm, |row| {
+            let spec = row["definition"]["spec"].as_object_mut().unwrap();
+            spec.insert("persistent".into(), json!(false));
+            let Value::Object(lifetime) = lifetime else {
+                panic!("{lifetime}");
+            };
+            spec.extend(lifetime);
+        })
+        .await;
+    }
+
+    /// For how long the VM has been stopped according to what the node wrote down.
+    pub async fn stopped_for(&self, vm: VmId) -> Option<Millis> {
+        let row = (self.deps.store).read(move |tx| tx.get::<RawActivity>(&vm.to_string()));
+        let row = row.await.unwrap()?.record.0;
+        Some(serde_json::from_value(row["stopped"].clone()).unwrap())
+    }
+
     /// Writes the record of `operation` down as that of `count` others.
     pub async fn repeat(
         &self,
@@ -1026,6 +1067,20 @@ impl Record for RawOperation {
 
     fn key(&self) -> String {
         self.0["operation"]["id"].as_str().unwrap().to_owned()
+    }
+}
+
+/// For how long a VM has been stopped, as it is stored.
+#[derive(Serialize, Deserialize)]
+#[serde(transparent)]
+struct RawActivity(Value);
+
+impl Record for RawActivity {
+    const KIND: &'static str = "vm_activity";
+    const SCHEMA: u16 = 1;
+
+    fn key(&self) -> String {
+        self.0["vm"].as_str().unwrap().to_owned()
     }
 }
 

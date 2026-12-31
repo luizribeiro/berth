@@ -16,6 +16,7 @@ mod reconfigure;
 mod records;
 mod rename;
 mod snapshots;
+mod stopped;
 mod stream;
 mod switch;
 mod usage;

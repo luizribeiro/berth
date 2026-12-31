@@ -3,6 +3,7 @@
 mod idle;
 mod ledger;
 mod reconcile;
+mod stopped;
 
 pub use idle::{Blind, Guest, GuestState, IdleCounter, Ports, Report, Run, Sight};
 pub use ledger::{
@@ -10,3 +11,4 @@ pub use ledger::{
     PortDemand,
 };
 pub use reconcile::{Backoff, DesiredVm, ReconcileAction, plan_reconcile, rearm, starts_again};
+pub use stopped::StoppedCounter;

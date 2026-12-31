@@ -10,7 +10,7 @@ use roost_ops::{Effect, SagaIn, StepRecord, StepState, VmOp, VmSaga};
 use roost_privd_proto::{ActiveState, CoreRequest, HostRequest, UnitState, UnitVerb};
 use roost_service::{KeptVolume, failpoint};
 use roost_store::{Expect, NewEvent, Record, StoreError, Tx, Version, Versioned};
-use roost_types::{Millis, OperationId, UnixMillis, VmId, VmUse};
+use roost_types::{Millis, OperationId, UnixMillis, VmId};
 use roost_vmm_proto::VmmCommand;
 use tokio::{sync::OwnedMutexGuard, task::JoinHandle};
 
@@ -18,6 +18,7 @@ use crate::{
     Node, internal,
     platform::{ask, is_up},
     records::{Before, OperationRow, Tombstone, VmRow, holding_of},
+    stopped::forget,
 };
 
 /// How long an operation may take to notice that another one takes its place.
@@ -249,7 +250,7 @@ impl Node {
             tx.put(&row, Expect::Version(stored.version))?;
             tx.put(&operation, Expect::Absent)?;
             if !is_own {
-                node.saw_use(vm, VmUse::Change);
+                node.saw_change(tx, vm)?;
             }
             Ok((operation, claim))
         });
@@ -925,6 +926,7 @@ fn forget_old_operations(tx: &mut Tx<'_>) -> Result<(), StoreError> {
 
 fn bury(tx: &mut Tx<'_>, row: &VmRow, version: Version, now: UnixMillis) -> Result<(), StoreError> {
     tx.delete::<VmRow>(&row.id.to_string(), Expect::Version(version))?;
+    forget(tx, row.id)?;
     for old in tx.list_readable::<Tombstone>()?.0 {
         if old.record.released && old.record.at.after(Tombstone::KEPT) <= now {
             tx.delete::<Tombstone>(&old.record.vm.to_string(), Expect::Any)?;

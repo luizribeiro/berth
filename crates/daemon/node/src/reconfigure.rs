@@ -19,7 +19,7 @@ use roost_spec::{
     PlacementRequire, PlacementSpec, SpecChange, VmSpec, code, mint_copy,
 };
 use roost_store::{Expect, StoreError, Version, Versioned};
-use roost_types::{Blake3, Generation, GiB, HowTaken, Labels, LoginName, Name, Reach, VmId, VmUse};
+use roost_types::{Blake3, Generation, GiB, HowTaken, Labels, LoginName, Name, Reach, VmId};
 use serde_json::{Value, json};
 
 use crate::{
@@ -421,7 +421,7 @@ impl Node {
                 }
                 tx.put(&row, Expect::Version(version))?;
                 node.hold_as_in(tx, &row);
-                node.saw_use(vm, VmUse::Change);
+                node.saw_change(tx, vm)?;
                 Ok(())
             });
             if let Err(error) = write.await {

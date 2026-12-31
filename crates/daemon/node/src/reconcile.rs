@@ -11,7 +11,9 @@ use roost_api::{
     ProblemCode, StopReason, Verdict,
 };
 use roost_auth::{Permit, SystemTask};
-use roost_node_core::{Backoff, DesiredVm, Ledger, ReconcileAction, Run, plan_reconcile, rearm};
+use roost_node_core::{
+    Backoff, DesiredVm, Ledger, ReconcileAction, Run, StoppedCounter, plan_reconcile, rearm,
+};
 use roost_ops::host_problem;
 use roost_privd_proto::{CoreRequest, HostReply, HostResult, RefusalKind, UnitState};
 use roost_service::{DeleteOptions, PowerOptions, PowerVerb, WriteOptions};
@@ -26,6 +28,7 @@ use crate::{
     operations::{event, failure},
     platform::is_up,
     records::VmRow,
+    stopped::VmActivity,
     usage::Usage,
 };
 
@@ -52,6 +55,8 @@ pub struct Watch {
     /// What the last look could not do. It is logged once, or it would fill the log.
     trouble: Option<Problem>,
     pub usage: Usage,
+    /// `None` until the first look finds out what an earlier roostd counted.
+    pub stopped: Option<StoppedCounter>,
 }
 
 impl Watch {
@@ -147,6 +152,7 @@ impl Node {
         self.forget_lapsed();
         let watched: BTreeSet<_> = self.state().watches.keys().copied().collect();
         // The other way round, an operation that ends in between would look like a crash.
+        let activities = self.activities().await?;
         let rows = self.rows().await?;
         let there = rows.iter().map(|stored| stored.record.id).collect();
         forget_gone(&mut self.state().watches, &watched, &there);
@@ -154,7 +160,8 @@ impl Node {
         let mut desired = Vec::with_capacity(rows.len());
         for stored in &rows {
             let unit = units.iter().find(|unit| unit.vm == stored.record.id);
-            let (vm, trouble) = self.look_at(stored, unit).await;
+            let activity = activities.get(&stored.record.id);
+            let (vm, trouble) = self.look_at(stored, unit, activity).await;
             desired.push(vm);
             self.report(stored.record.id, trouble);
         }
@@ -180,7 +187,8 @@ impl Node {
             }
         }
         self.retry_full_disks(now);
-        self.release_grants().await
+        let noted = self.note_stopped(&rows, &activities).await;
+        noted.and(self.release_grants().await)
     }
 
     /// What the owner of the node decided since the last look.
@@ -304,6 +312,7 @@ impl Node {
         self: &Arc<Self>,
         stored: &Versioned<VmRow>,
         unit: Option<&UnitState>,
+        activity: Option<&VmActivity>,
     ) -> (DesiredVm, Option<Problem>) {
         let row = &stored.record;
         let up = unit.filter(|unit| is_up(unit));
@@ -358,6 +367,13 @@ impl Node {
         };
         watch.usage.look(run, busy, now, wall);
         watch.usage.report(row);
+        let known = activity.map(|known| StoppedCounter::resume(known.run, known.stopped));
+        let stopped = watch
+            .stopped
+            .get_or_insert_with(|| known.unwrap_or_default());
+        let goes = row.spec().lifetime().keep_stopped().is_some();
+        let is_down = run == Run::Down && !busy && noted.is_ok();
+        stopped.look(row.last_run, goes && is_down, now);
         (desired, noted.and(told).err())
     }
 
