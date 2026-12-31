@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use proptest::prelude::*;
 use roost_spec::{
-    Asker, CompleteSpec, Completed, FieldError, Level, Lifetime, PlacementSpec, RunStrategy,
-    SpecChange, VmSize, VmSpec, code, grown_over_limit, merge, over_limit, validate,
+    Asker, CompleteSpec, Completed, FieldError, Level, Lifetime, NicSpec, PlacementSpec,
+    RunStrategy, SpecChange, VmSize, VmSpec, code, grown_over_limit, merge, over_limit, validate,
     validate_limits,
 };
 use roost_types::{
@@ -464,6 +464,57 @@ fn another_end_never_opens_a_network_by_itself() {
     merge(&mut read, ends);
     let errors = rewrite(&stays, SpecChange::Put(&parse(read)), &[]).unwrap_err();
     assert_eq!(errors[0].path, "nics.lan.reach");
+}
+
+/// Whatever its name was, and also if somebody chose what the VM may reach.
+#[test]
+fn the_default_interface_reaches_no_further_than_what_it_replaces() {
+    let (delete, stop) = (
+        json!({ "onExpire": "delete" }),
+        json!({ "onExpire": "stop" }),
+    );
+    let spared = json!({ "onExpire": "delete", "protected": false });
+    let internet = json!({ "reach": "internet" });
+    for (end, had, change, expected) in [
+        (&delete, json!({ "lan": {} }), &stop, Reach::Internet),
+        (&delete, json!({ "wan": {} }), &stop, Reach::Internet),
+        (
+            &delete,
+            json!({ "wan": {}, "lab": internet }),
+            &stop,
+            Reach::Internet,
+        ),
+        (
+            &delete,
+            json!({ "wan": {}, "lab": { "reach": "lan" } }),
+            &stop,
+            Reach::Lan,
+        ),
+        // Nobody opens the host by saying nothing.
+        (
+            &delete,
+            json!({ "wan": { "reach": "all" } }),
+            &stop,
+            Reach::Lan,
+        ),
+        (&delete, json!({}), &stop, Reach::Internet),
+        (&stop, json!({ "wan": {} }), &stop, Reach::Lan),
+        (&stop, json!({ "wan": internet }), &stop, Reach::Internet),
+        (&stop, json!({}), &stop, Reach::Lan),
+        (&stop, json!({ "wan": {} }), &spared, Reach::Internet),
+        (&stop, json!({}), &spared, Reach::Internet),
+    ] {
+        let vm = parse(json!({ "onExpire": end["onExpire"], "nics": had }));
+        let vm = resolve(&vm, &[]).unwrap();
+        let whole = parse(change.clone());
+        for change in [SpecChange::Put(&whole), SpecChange::Declared(&whole)] {
+            let after = rewrite(&vm, change, &[]).unwrap();
+            assert_eq!(reach(&after), (expected, BUILT_IN), "{had} {change:?}");
+            assert_eq!(after.spec.nics().len(), 1);
+            assert_eq!(from(&after, "nics"), BUILT_IN);
+            assert_eq!(rewrite(&after, change, &[]).unwrap(), after);
+        }
+    }
 }
 
 #[test]
@@ -984,6 +1035,8 @@ fn asked() -> impl Strategy<Value = Value> {
         Just(json!({ "lan": {} })),
         Just(json!({ "lan": { "reach": "internet" } })),
         Just(json!({ "lan": { "reach": "lan" } })),
+        Just(json!({ "wan": {} })),
+        Just(json!({ "wan": {}, "lan": { "reach": "lan" } })),
     ];
     let strategy = prop::sample::select(vec!["always", "rerunOnFailure", "manual", "halted"]);
     let install = prop::sample::select(vec!["on", "off"]);
@@ -1198,7 +1251,7 @@ proptest! {
                 // Only what belongs to the former lifetime of the VM can be in the way.
                 let known = [
                     "idleTimeoutSeconds", "keepStoppedSeconds", "deleteAfterSeconds",
-                    "ttlSeconds", "onExpire", "protected", "nics.lan.reach",
+                    "ttlSeconds", "onExpire", "protected", "nics.lan.reach", "nics.wan.reach",
                 ];
                 let known = |error: &FieldError| known.contains(&&*error.path);
                 prop_assert!(errors.iter().all(known), "{errors:?}");
@@ -1210,6 +1263,18 @@ proptest! {
                 return Ok(());
             }
         };
+        let is_named = second.pointer("/nics/lan/reach").is_some();
+        // A whole spec takes back a choice by leaving it out.
+        let is_kept = how == 0 || vm.origins.contains_key("nics.lan.reach");
+        let of_lan = |vm: &Completed| vm.spec.nics().get(&lan()).map(NicSpec::reach);
+        if let (false, true, Some(before), Some(after)) =
+            (is_named, is_kept, of_lan(&vm), of_lan(&once))
+        {
+            prop_assert!(after <= before, "{before} to {after}");
+        }
+        if let (1 | 2, None, Some(before)) = (how, second.get("nics"), vm.spec.reach()) {
+            prop_assert!(once.spec.reach() <= Some(before), "{before} to {:?}", once.spec.reach());
+        }
         prop_assert_eq!(write(&once), Ok(once));
     }
 }

@@ -828,6 +828,9 @@ impl Keep<'_> {
         let by_default = |spec| built_in::reach(Words::of(spec).lifetime());
         let after = by_default(&self.asked);
         let most = (by_default(&self.stored) != after).then_some(after);
+        if self.asked.nics.is_none() && !matches!(self.change, SpecChange::Patch(_)) {
+            return self.replace_nics(silent, by_default(&self.stored), after, most);
+        }
         let (stored, asked) = (&self.stored.nics, &mut self.asked.nics);
         for name in silent {
             let had = stored.as_ref().and_then(|nics| nics.get(name));
@@ -839,6 +842,33 @@ impl Keep<'_> {
                 self.kept.insert(path, *origin);
             }
         }
+    }
+
+    /// The default interface for a whole spec that names none. That says nothing about the network, so
+    /// it reaches no further than the widest that the VM had, or than a VM like it does by default.
+    fn replace_nics(&mut self, silent: &[Name], before: Reach, after: Reach, most: Option<Reach>) {
+        let stored = || self.stored.nics.iter().flatten();
+        let widest = stored().map(|(_, nic)| nic.reach()).max();
+        let by_default = stored().filter(|(name, _)| silent.contains(name));
+        let kept = by_default.max_by_key(|(_, nic)| nic.reach());
+        let kept = kept.and_then(|(name, nic)| {
+            let reach = most.map_or(nic.reach(), |most| nic.reach().min(most));
+            Some((reach, *self.origins.get(&path::reach(name))?))
+        });
+        let built_in = FieldOrigin::from(SettingOrigin::BuiltIn);
+        let had = (widest.unwrap_or(before), built_in);
+        let kept = kept.filter(|(reach, _)| *reach >= after);
+        // Without either, it gets today's default, which a grant can still cut.
+        let Some((reach, origin)) = kept.or(Some(had).filter(|(reach, _)| *reach < after)) else {
+            return;
+        };
+        let mut nics = built_in::nics();
+        for (name, nic) in &mut nics {
+            nic.reach = Some(reach);
+            self.kept.insert(path::reach(name), origin);
+        }
+        self.asked.nics = Some(nics);
+        self.kept.insert(path::NICS.to_owned(), built_in);
     }
 }
 

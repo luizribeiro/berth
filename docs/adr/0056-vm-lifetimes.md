@@ -167,6 +167,9 @@ asks how long a VM lives asks that, and it replaces `deleted_after()` and `on_ex
 Reading a `Manifest` gives every VM without `persistent` the value `true`. The client, the converger and roostd all read the file
 through that type. They have to agree, because roostd lets the converger do only what the file says.
 
+A PUT or a manifest that names no interface says nothing about the network. The VM gets the default interface, whatever the others
+were called, and it reaches no further than the widest of them. If the VM had none, it is the default reach of a VM like it.
+
 ### Who may do what
 
 - **A right of its own.** `vm.persist` is needed to make a persistent VM or to make one persistent. A change is judged by
