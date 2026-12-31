@@ -1,8 +1,10 @@
 //! What a node may promise, and what it must do to make reality match its records.
 
+mod idle;
 mod ledger;
 mod reconcile;
 
+pub use idle::{Blind, Guest, GuestState, IdleCounter, Ports, Report, Run, Sight};
 pub use ledger::{
     Demand, ForwardName, Held, Holding, HostPort, Ledger, LedgerError, LedgerState, Origin,
     PortDemand,

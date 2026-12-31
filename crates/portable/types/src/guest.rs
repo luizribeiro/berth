@@ -56,6 +56,28 @@ pub struct GuestActivity {
     pub inhibited: bool,
 }
 
+crate::keyed_enum!(
+    /// What shows that somebody uses a VM. CPU time and other traffic do not, because every guest has
+    /// some of both when nobody is there.
+    VmUse {
+        /// A command, a login or a connection to a port that goes through roost is open.
+        Stream => "stream",
+        /// Somebody typed on the serial console.
+        Console => "console",
+        /// Somebody exchanged data with a port that the host forwards to the guest.
+        Port => "port",
+        /// Somebody is logged in to the guest.
+        Login => "login",
+        /// Something in the guest asks to put off an idle stop or a shutdown.
+        Inhibitor => "inhibitor",
+        /// The guest asked for something that a grant gives it, or waits for it.
+        Grant => "grant",
+        /// Somebody changed the VM or its power.
+        Change => "change",
+        Unknown => "unknown",
+    } else Unknown
+);
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NicReport {
     pub name: String,

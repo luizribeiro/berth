@@ -40,7 +40,8 @@ pub use digest::{Blake3, Bytes64, RuntimeId, Sha256};
 pub use error::ParseError;
 pub use exec::{ExecRequest, PtySize, StreamChannel, StreamControl};
 pub use guest::{
-    AgentHello, GuestActivity, GuestMetadata, GuestProcess, GuestReport, NicReport, ProcessSnapshot,
+    AgentHello, GuestActivity, GuestMetadata, GuestProcess, GuestReport, NicReport,
+    ProcessSnapshot, VmUse,
 };
 pub use ids::{
     BackupId, DeviceId, FleetId, Incarnation, InviteId, LeaseId, NodeId, ObjectId, OperationId,
