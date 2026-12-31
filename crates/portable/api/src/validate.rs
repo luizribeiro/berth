@@ -228,7 +228,7 @@ mod tests {
             }))
         };
         let blank = json!({ "source": "blank", "size": 5 });
-        let good = json!({ "disks": { "root": blank } });
+        let good = json!({ "persistent": true, "disks": { "root": blank } });
         assert_eq!(restore(json!({}), good), NONE);
         let bad = json!({
             "cpu": { "vcpus": 0 },
@@ -246,6 +246,7 @@ mod tests {
                 "labels too_many",
                 "spec.cpu.vcpus out_of_range",
                 "spec.disks.swap.size required",
+                "spec.persistent required",
                 "spec.delegate conflict",
                 "spec.placement.target conflict",
                 "spec.disks.data invalid",

@@ -404,6 +404,39 @@ fn a_restore_beside_makes_another_vm_with_the_same_disks() {
     });
 }
 
+/// Nothing in the backup says `persistent` then.
+#[test]
+fn a_backup_of_a_vm_from_an_older_version_can_be_restored() {
+    let world = world();
+    roostd(async {
+        let node = world.boot().await;
+        let vm = a_vm(&world, &node).await;
+        for (then, persistent, delete_after) in [
+            (json!({ "onExpire": "stop" }), true, None),
+            (
+                json!({ "onExpire": "delete", "ttlSeconds": 7200 }),
+                false,
+                Some(7200),
+            ),
+        ] {
+            node.rewrite(vm, move |row| {
+                let spec = row["definition"]["spec"].as_object_mut().unwrap();
+                spec.remove("persistent");
+                spec.extend(then.as_object().unwrap().clone());
+                spec["protected"] = persistent.into();
+            })
+            .await;
+            let backup = back_up(&node, vm).await;
+            let called = format!("web-{persistent}");
+            let created = restore_beside(&node, backup, &called, |_| {}).await;
+            let copy = restored(&node, created.unwrap()).await;
+            assert_eq!(copy.spec.persistent, Some(persistent));
+            assert_eq!(copy.spec.delete_after_seconds, delete_after);
+            assert_eq!(copy.status.expires_at.is_some(), !persistent);
+        }
+    });
+}
+
 /// The answer to the first request may be lost, together with everything that roostd remembers.
 #[test]
 fn a_restore_that_is_asked_for_twice_makes_one_vm() {

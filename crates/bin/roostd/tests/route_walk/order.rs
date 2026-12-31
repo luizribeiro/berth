@@ -466,6 +466,7 @@ async fn a_vm_from_a_backup_needs_what_a_copy_does_and_can_name_nothing_else() {
     let op = ops::BACKUP_RESTORE.spec;
     let (restore, mut body) = restore(&world, &web, "lab");
     body["spec"] = json!({
+        "persistent": true,
         "cpu": { "nested": true },
         "disks": {
             "a": { "source": "blank", "size": 1, "storage": "fast" },

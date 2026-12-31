@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use roost_auth::lenient;
 use roost_caps::Granted;
-use roost_spec::{GuestIdentity, VmSpec};
+use roost_spec::{GuestIdentity, VmSpec, write_out};
 use roost_types::{DeviceSlot, Labels, Mac, Name, Origins};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -103,10 +103,13 @@ impl BackedUpVm {
         serde_json::to_vec(self).map_err(|error| DefinitionError(error.to_string()))
     }
 
+    /// What it does not say about the lifetime of the VM means what it did when the backup was made,
+    /// and is written out.
     pub fn parse(json: &[u8]) -> Result<Self, DefinitionError> {
         let wrong = |error: serde_json::Error| DefinitionError(error.to_string());
-        let read: Read = serde_json::from_slice(json).map_err(wrong)?;
-        let spec = lenient::read::<VmSpec>(read.spec).map_err(wrong)?;
+        let mut read: Read = serde_json::from_slice(json).map_err(wrong)?;
+        let mut spec = lenient::read::<VmSpec>(read.spec).map_err(wrong)?;
+        write_out(&mut spec.value, &mut read.origins);
         Ok(Self {
             name: read.name,
             project: read.project,

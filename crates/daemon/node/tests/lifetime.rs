@@ -6,7 +6,7 @@ mod common;
 
 use roost_api::{PatchVm, ProblemCode, PutVm};
 use roost_auth::{Privilege, Target};
-use roost_service::WriteOptions;
+use roost_service::{PowerVerb, WriteOptions};
 use roost_spec::VmPhase;
 use roost_types::{Millis, NodeId, VmId};
 use serde_json::json;
@@ -151,6 +151,34 @@ async fn a_vm_from_before_the_timers_lives_as_long_as_it_did() {
     .await;
     node.settled(vms[1].1, VmPhase::Stopped).await;
     assert_eq!(node.vm(vms[0].1).await.status.phase, VmPhase::Running);
+}
+
+#[tokio::test]
+async fn only_a_new_vm_is_cut_to_what_is_allowed_now() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = id(&node
+        .create("web", json!({ "deleteAfterSeconds": 3600 }))
+        .await);
+    node.settled(vm, VmPhase::Running).await;
+    let years = 1_000 * DAY;
+    node.rewrite(vm, move |row| {
+        row["definition"]["spec"]["deleteAfterSeconds"] = json!(years);
+    })
+    .await;
+    node.power(vm, PowerVerb::Stop).await;
+    let memory = json!({ "memory": { "mib": 512 } });
+    let changed = node.patch(vm, memory, WriteOptions::default()).await;
+    let changed = changed.unwrap().object;
+    assert_eq!(changed.spec.delete_after_seconds, Some(years));
+
+    let permit = node.on_with("vm.clone", vm, &[Privilege::VmCredentials]);
+    let copy = node.copy(&permit.await, vm, node.a_clone("copy")).await;
+    let copy = node.vm(id(&copy.unwrap().vm)).await;
+    assert_eq!(copy.spec.persistent, Some(false));
+    assert_eq!(copy.spec.delete_after_seconds, Some(90 * DAY));
+    let end = copy.metadata.created_at.0 + 90 * DAY * 1_000;
+    assert_eq!(copy.status.expires_at.unwrap().0, end);
 }
 
 /// It counts from the creation, so the number alone does not say how far away it is.

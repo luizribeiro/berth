@@ -190,7 +190,7 @@ async fn a_restore_rejects_a_request_to_reuse_the_guest_identity() {
 
 /// What the client sends is not what the VM may have because it once had it.
 #[tokio::test]
-async fn a_restore_gives_a_vm_no_rights_of_its_own() {
+async fn a_restore_gives_a_vm_no_more_than_a_new_one_may_have() {
     let world = World::new().await;
     let restore = async |spec: Value| {
         let web = world.vm_named("web").await;
@@ -218,11 +218,21 @@ async fn a_restore_gives_a_vm_no_rights_of_its_own() {
             json!({ "disks": { "root": { "source": { "volume": "other" } } } }),
             "spec.disks.root",
         ),
+        // An older client does not know that this can be a question.
+        (json!({ "persistent": null }), "spec.persistent"),
     ] {
         let answer = restore(refused).await;
         assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY, "{path}");
         assert!(answer.body.to_string().contains(path), "{}", answer.body);
     }
+
+    let day = 24 * 60 * 60;
+    let end = json!({ "persistent": false, "deleteAfterSeconds": 1_000 * day });
+    let answer = restore(end).await;
+    assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+    let spec = &answer.body["vm"]["spec"];
+    assert_eq!(spec["persistent"], false);
+    assert_eq!(spec["deleteAfterSeconds"], 90 * day);
 }
 
 #[tokio::test]

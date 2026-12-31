@@ -86,6 +86,11 @@ validate! {
     RestoreBackup: |restore, issues| {
         labels(issues, &restore.labels);
         prefixed(issues, "spec", restore.spec.validate());
+        if restore.spec.persistent.is_none() {
+            // Today's default could delete what somebody backed up when every VM stayed.
+            let message = "a restore has to say whether the VM stays";
+            issues.add("spec.persistent", code::REQUIRED, message);
+        }
         if restore.spec.delegate.is_some() {
             let message = "a restore gives a VM no rights; give them to it afterwards";
             issues.add("spec.delegate", code::CONFLICT, message);
@@ -253,7 +258,8 @@ pub struct RestoreBackup {
     pub project: Name,
     #[serde(default)]
     pub labels: Labels,
-    /// Its disks are those of the backup, and each says `blank` for its source.
+    /// Its disks are those of the backup, and each says `blank` for its source. It has to say
+    /// `persistent`. A longer `deleteAfterSeconds` than a new VM may have is cut.
     pub spec: VmSpec,
     /// Only the device positions carry over. The new VM gets fresh addresses and serial numbers.
     pub identity: SavedIdentity,

@@ -173,6 +173,9 @@ async fn restore_beside(
     let source = call.backup(path.backup).await?;
     call.screen(&source).await?;
     let mut restore = restore.checked()?;
+    // The original may have a hard end of more than 90 days, from before there was a limit, and its
+    // backup is of no use to somebody who is refused for that.
+    restore.spec = restore.spec.for_clone();
     let now = call.deps().clock.now();
     let id = *restore
         .id

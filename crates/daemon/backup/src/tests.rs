@@ -226,7 +226,10 @@ impl Node {
             name: self.called.lock().unwrap().clone(),
             project: name("default"),
             labels: Labels::default(),
-            spec: VmSpec::default(),
+            spec: VmSpec {
+                persistent: Some(true),
+                ..VmSpec::default()
+            },
             origins: Origins::default(),
             has: roost_caps::Granted::default(),
             identity: SavedIdentity {

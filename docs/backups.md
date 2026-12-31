@@ -165,6 +165,8 @@ VM had until then, and it uses that for no further backup.
   its system may resume work such as sending mail. `--network none` lets you inspect it alone. cloud-init
   runs in it as at the first boot, so on most distributions the ssh server has new keys, and the
   user that you named with `--user` has no password.
+  If the old VM had a time at which it is stopped or deleted, the new one has it too, counted from
+  the restore. One that is deleted by itself goes after 90 days at the latest.
 - `--backend` is available with `--as` to require a compatible hypervisor.
 - `--over` requires a stopped VM with exactly the same disk names as the backup. If a disk has
   been added or removed, use `--as` to restore a separate VM. The current disks become project volumes named

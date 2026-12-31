@@ -438,7 +438,7 @@ fn spec_for(old: &VmSpec, backup: &Backup, storage: Option<&Name>) -> VmSpec {
 
 #[cfg(test)]
 mod tests {
-    use roost_spec::CloudInitSpec;
+    use roost_spec::{CloudInitSpec, MAX_EPHEMERAL_SECONDS};
 
     use super::*;
 
@@ -496,6 +496,32 @@ mod tests {
         let slow = "slow".parse().unwrap();
         let spec = spec_for(&old, &backup, Some(&slow));
         assert!(spec.disks.values().all(|disk| disk.storage == slow));
+    }
+
+    /// It may be from before anybody had to say that a VM stays, and from before there was a limit.
+    #[test]
+    fn a_vm_lives_as_long_as_the_old_one_or_for_as_long_as_a_new_one_may() {
+        let year = 365 * 24 * 60 * 60;
+        let backup = a_backup(&[("root", 1 << 30)]);
+        for (old, persistent, delete_after) in [
+            (serde_json::json!({}), true, None),
+            (
+                serde_json::json!({ "onExpire": "delete", "ttlSeconds": 60 }),
+                false,
+                Some(60),
+            ),
+            (
+                serde_json::json!({ "onExpire": "delete", "ttlSeconds": year }),
+                false,
+                Some(MAX_EPHEMERAL_SECONDS),
+            ),
+        ] {
+            let old = serde_json::from_value(old).unwrap();
+            let spec = spec_for(&old, &backup, None);
+            assert_eq!(spec.persistent, Some(persistent));
+            assert_eq!(spec.delete_after_seconds, delete_after);
+            assert_eq!((spec.ttl_seconds, spec.on_expire), (None, None));
+        }
     }
 
     /// Otherwise Debian looks for the network card of the machine that had the volume first.

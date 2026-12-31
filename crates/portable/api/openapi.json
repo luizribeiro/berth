@@ -6674,7 +6674,7 @@
           },
           "spec": {
             "$ref": "#/components/schemas/VmSpec",
-            "description": "Its disks are those of the backup, and each says `blank` for its source."
+            "description": "Its disks are those of the backup, and each says `blank` for its source. It has to say\n`persistent`. A longer `deleteAfterSeconds` than a new VM may have is cut."
           }
         },
         "required": [

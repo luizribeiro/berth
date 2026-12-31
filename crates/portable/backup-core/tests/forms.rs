@@ -7,12 +7,14 @@ use roost_backup_core::{
 use roost_types::{
     BackupId, FleetId, HowTaken, NodeId, ObjectId, SeriesId, Sha256, UnixMillis, VmId,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 const MANIFEST: &[u8] = include_bytes!("forms/manifest.json");
 const SIGNATURE: &[u8] = include_bytes!("forms/manifest.sig");
 const LIST: &[u8] = include_bytes!("forms/root.list");
 const DEFINITION_JSON: &[u8] = include_bytes!("forms/vm.json");
+/// Of a VM that is not persistent.
+const EPHEMERAL_JSON: &[u8] = include_bytes!("forms/vm-ephemeral.json");
 const RECEIVED: &[u8] = include_bytes!("forms/received.json");
 /// With another word in the place of the key.
 const SERIES_KEY: &str = include_str!("forms/series-key.txt");
@@ -135,6 +137,65 @@ fn the_vm_definition_round_trips() {
     assert!(vm.unknown.is_empty());
     // A spec gets new fields, so only what is read counts.
     assert_eq!(BackedUpVm::parse(&vm.to_json().unwrap()), Ok(vm));
+}
+
+#[test]
+fn the_definition_of_an_ephemeral_vm_matches_its_fixture() {
+    let vm = BackedUpVm::parse(EPHEMERAL_JSON).unwrap();
+    assert_eq!(vm.spec.persistent, Some(false));
+    assert_eq!(vm.spec.delete_after_seconds, Some(7_200));
+    assert!(vm.unknown.is_empty());
+    let written = vm.to_json().unwrap();
+    assert_eq!(str::from_utf8(&written), str::from_utf8(EPHEMERAL_JSON));
+}
+
+/// Everything else may only be read as the backup says it.
+#[test]
+fn a_vm_from_an_old_backup_lives_as_long_as_it_did() {
+    let project = json!({ "from": "project" });
+    for (words, origins, meant, from) in [
+        (
+            json!({}),
+            json!({}),
+            json!({ "persistent": true }),
+            json!({}),
+        ),
+        (
+            json!({ "onExpire": "stop" }),
+            json!({ "onExpire": project }),
+            json!({ "persistent": true }),
+            json!({ "persistent": project }),
+        ),
+        (
+            json!({ "onExpire": "stop", "ttlSeconds": 60 }),
+            json!({}),
+            json!({ "persistent": true, "onExpire": "stop", "ttlSeconds": 60 }),
+            json!({}),
+        ),
+        (
+            json!({ "onExpire": "delete", "ttlSeconds": 60 }),
+            json!({ "ttlSeconds": project }),
+            json!({ "persistent": false, "deleteAfterSeconds": 60 }),
+            json!({ "deleteAfterSeconds": project }),
+        ),
+        (
+            json!({ "persistent": false, "deleteAfterSeconds": 60 }),
+            json!({}),
+            json!({ "persistent": false, "deleteAfterSeconds": 60 }),
+            json!({}),
+        ),
+    ] {
+        let mut old: Value = serde_json::from_slice(DEFINITION_JSON).unwrap();
+        let mut expected = old["spec"].clone();
+        for (spec, words) in [(&mut old["spec"], words), (&mut expected, meant)] {
+            let spec = spec.as_object_mut().unwrap();
+            spec.extend(words.as_object().unwrap().clone());
+        }
+        old["origins"] = origins;
+        let vm = BackedUpVm::parse(old.to_string().as_bytes()).unwrap();
+        assert_eq!(vm.spec, serde_json::from_value(expected).unwrap());
+        assert_eq!(vm.origins, serde_json::from_value(from).unwrap());
+    }
 }
 
 #[test]

@@ -797,7 +797,10 @@ impl World {
             "backup.restore" => json!({
                 "name": "back",
                 "project": "lab",
-                "spec": { "disks": { "root": { "source": "blank", "size": 1 } } },
+                "spec": {
+                    "persistent": true,
+                    "disks": { "root": { "source": "blank", "size": 1 } },
+                },
                 "identity": {
                     "smbiosUuid": BACKUP,
                     "vmgenid": BACKUP,
