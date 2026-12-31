@@ -323,13 +323,13 @@ async fn whoever_asks_hears_what_counts_and_who_says_so() {
     let args = ["settings", "show", "--project", "lab", "--node", "attic"];
     let shown = node.roost(&args).await;
     let expected = "\
-SETTING                      DEFAULT  FROM                     MANAGER  AT MOST   SAYS
-cpu.vcpus                    1        Roost, cut to the limit           1         node attic
-stop.gracefulTimeoutSeconds  10m      the fleet                nix
-ttlSeconds                                                              1h        the fleet, for project lab
-persistent                   false    Roost, cut to the limit           false     the fleet
-deleteAfterSeconds           1d       the limit                         1d        the fleet
-agent.install                off      Roost, cut to the limit           only off  the fleet
+SETTING                           DEFAULT  FROM                     MANAGER  AT MOST   SAYS
+cpu.vcpus                         1        Roost, cut to the limit           1         node attic
+stop.gracefulTimeoutSeconds       10m      the fleet                nix
+ttlSeconds                                                                   1h        the fleet, for project lab
+persistent                        false    Roost, cut to the limit           false     the fleet
+deleteAfterSeconds, if ephemeral  1d       the limit                         1d        the fleet
+agent.install                     off      Roost, cut to the limit           only off  the fleet
 ";
     assert_eq!(String::from_utf8_lossy(&shown.stdout), expected);
     let warning = "too old to understand limits.vm.gpus, which the fleet says";

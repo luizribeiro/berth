@@ -42,7 +42,9 @@ pub struct SettingInForce {
     /// Of the field in the spec of a VM. With `perNode.` in front, it is the most that all VMs of the
     /// project may have together on each node.
     pub path: String,
-    /// What a new VM gets if nobody says it for this one. Absent if it gets nothing then.
+    /// What a new VM gets if nobody says it for this one. Absent if it gets nothing then. For
+    /// `idleTimeoutSeconds`, `keepStoppedSeconds` and `deleteAfterSeconds`, it is what a new ephemeral
+    /// VM gets, whether new VMs are ephemeral by default or not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

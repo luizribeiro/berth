@@ -7160,7 +7160,7 @@
             "type": "string"
           },
           "value": {
-            "description": "What a new VM gets if nobody says it for this one. Absent if it gets nothing then."
+            "description": "What a new VM gets if nobody says it for this one. Absent if it gets nothing then. For\n`idleTimeoutSeconds`, `keepStoppedSeconds` and `deleteAfterSeconds`, it is what a new ephemeral\nVM gets, whether new VMs are ephemeral by default or not."
           }
         },
         "required": [

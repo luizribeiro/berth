@@ -9,6 +9,7 @@ use crate::{
     Asker, Level, VmSpec,
     lifetime::WITH_DEFAULT,
     limits::strictest_all,
+    path,
     resolve::{EachField, Pick, each_field, fill},
 };
 
@@ -16,7 +17,8 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InForce {
     pub path: &'static str,
-    /// What a new VM gets that does not say it, if it gets anything then.
+    /// What a new VM gets that does not say it, if it gets anything then. For a timer, that is an
+    /// ephemeral VM, whether new ones are that by default or not.
     pub default: Option<(Value, FieldOrigin)>,
     /// The most that a VM may have, and who says it.
     pub limit: Option<(Value, SettingOrigin)>,
@@ -40,22 +42,25 @@ impl EachField for Paths {
 /// For the VM of a person, by the same rules by which it will be made. A guest has less, by its
 /// grant.
 pub fn in_force(levels: &[Level<'_>]) -> Vec<InForce> {
-    let new = fill(
-        VmSpec::default(),
-        Origins::new(),
-        None,
-        Asker::Person,
-        levels,
-    );
-    let values = serde_json::to_value(&new.spec).unwrap_or_default();
+    let [new, ephemeral] = [None, Some(false)].map(|persistent| {
+        let asked = VmSpec {
+            persistent,
+            ..VmSpec::default()
+        };
+        let new = fill(asked, Origins::new(), None, Asker::Person, levels);
+        let values = serde_json::to_value(&new.spec).unwrap_or_default();
+        (values, new.origins)
+    });
     let mut limits = strictest_all(levels);
     let mut paths = Paths(Vec::new());
     let ControlFlow::Continue(()) = each_field(&mut paths);
     let with_default = paths.0.into_iter().chain(WITH_DEFAULT).map(|path| {
+        let is_timer = path != path::PERSISTENT && WITH_DEFAULT.contains(&path);
+        let (values, origins) = if is_timer { &ephemeral } else { &new };
         let value = values.pointer(&format!("/{}", path.replace('.', "/")));
         InForce {
             path,
-            default: value.cloned().zip(new.origins.get(path).copied()),
+            default: value.cloned().zip(origins.get(path).copied()),
             limit: limits.remove(path),
         }
     });
@@ -204,6 +209,22 @@ mod tests {
             ("disks", None, most(100)),
         ] {
             assert_eq!(of(path), (default, limit), "{path}");
+        }
+        // The timers count for whoever makes an ephemeral VM, also where new ones stay by default.
+        let timers = VmDefaults {
+            persistent: None,
+            ..DEFAULTS
+        };
+        let settings = in_force(&[Level::new(SettingOrigin::Project, Some(&timers), None)]);
+        let project = FieldOrigin::from(SettingOrigin::Project);
+        for (path, default) in [
+            ("persistent", Some((json!(true), built_in))),
+            ("idleTimeoutSeconds", Some((json!(1200), project))),
+            ("keepStoppedSeconds", Some((json!(60), project))),
+        ] {
+            let mut settings = settings.iter();
+            let setting = settings.find(|setting| setting.path == path).unwrap();
+            assert_eq!(setting.default, default, "{path}");
         }
         // Nobody says anything about these.
         for setting in in_force(&[]) {

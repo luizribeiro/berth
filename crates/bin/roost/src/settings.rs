@@ -28,7 +28,10 @@ pub fn is_given<T: Default + PartialEq>(options: &T) -> bool {
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {
-    /// Show what a new VM gets if you do not say it, what no VM may go beyond, and who set it.
+    /// Show the defaults and the limits for new VMs of a project, and who set them.
+    ///
+    /// A VM gets what is marked with `if ephemeral` only if it is ephemeral, by default or because
+    /// somebody asked for it.
     Show {
         #[arg(long, default_value_t = Name::default_project())]
         project: Name,
@@ -318,6 +321,11 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
 
 fn show(shown: &SettingsInForce) -> anyhow::Result<()> {
     const HEADER: &[&str] = &["SETTING", "DEFAULT", "FROM", "MANAGER", "AT MOST", "SAYS"];
+    const TIMERS: [&str; 3] = [
+        "idleTimeoutSeconds",
+        "keepStoppedSeconds",
+        "deleteAfterSeconds",
+    ];
     let whose = |origin| whose(origin, &shown.project, shown.node.as_ref());
     let who_limits = |origin| match origin {
         // Whoever looks in the project finds no limits.
@@ -336,8 +344,15 @@ fn show(shown: &SettingsInForce) -> anyhow::Result<()> {
             _ => "",
         };
         let from = setting.from.map(|from| whose(from) + cut);
+        let path = &setting.path;
+        // They are listed also where new VMs stay by default.
+        let only = if TIMERS.contains(&&**path) {
+            ", if ephemeral"
+        } else {
+            ""
+        };
         vec![
-            setting.path.clone(),
+            format!("{path}{only}"),
             value(&setting.value),
             from.unwrap_or_default(),
             output::maybe(setting.managed_by.as_ref()),
