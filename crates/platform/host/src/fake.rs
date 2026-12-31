@@ -247,8 +247,14 @@ impl HostEffects for FakeEffects {
             return Ok(reply);
         };
         let was_running = self.is_running(&vm)?;
+        // As with systemd, whoever finds a unit down can read how it ended.
+        if verb != UnitVerb::Start {
+            self.play_units(&vm, verb, was_running)?;
+        }
         let reply = self.local.call(request).await?;
-        self.play_units(&vm, verb, was_running)?;
+        if verb == UnitVerb::Start {
+            self.play_units(&vm, verb, was_running)?;
+        }
         Ok(reply)
     }
 
@@ -304,6 +310,7 @@ impl HostEffects for FakeEffects {
 mod tests {
     use std::path::Path;
 
+    use roost_hostfx::read_exit;
     use roost_privd_proto::{HostMode, RefusalKind, UnitState};
     use roost_types::{Generation, OperationId};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -431,6 +438,38 @@ mod tests {
         let graceful = Millis(5);
         host.call(unit(UnitVerb::Stop { graceful })).await.unwrap();
         assert_eq!(state(&host).await, None);
+    }
+
+    #[tokio::test]
+    async fn whoever_finds_a_vm_down_can_read_how_it_ended() {
+        let root = tempfile::tempdir().unwrap();
+        let host = fake(root.path());
+        let vm = VmId::new(UnixMillis(1), [1; 10]);
+        let unit = |verb| HostRequest::from(CoreRequest::Unit { vm, verb });
+        host.call(CoreRequest::AllocateUid { vm }.into())
+            .await
+            .unwrap();
+        let launch = Box::new(crate::test_launch(vm, host.executor().bundle().id()));
+        let apply = CoreRequest::Apply {
+            launch,
+            autostart: None,
+        };
+        host.call(apply.into()).await.unwrap();
+        let graceful = Millis(5);
+        for verb in [UnitVerb::Stop { graceful }, UnitVerb::Kill] {
+            host.call(unit(UnitVerb::Start)).await.unwrap();
+            let run = state(&host).await.unwrap().incarnation;
+            let looks = async {
+                // The call has only this thread to go on when the unit is down.
+                while host.is_running(&vm).unwrap() {
+                    std::thread::yield_now();
+                }
+                read_exit(host.paths(), &vm).unwrap()
+            };
+            let (ended, exit) = tokio::join!(host.call(unit(verb)), looks);
+            ended.unwrap();
+            assert_eq!(exit.map(|exit| exit.incarnation), run, "{verb:?}");
+        }
     }
 
     #[tokio::test]
