@@ -26,7 +26,7 @@ use roost_spec::{DiskSource, VmPhase};
 use roost_types::{BackupId, BackupRoot, Bytes64, GiB, HowTaken, Labels, Name, VmId, VolumeId};
 use serde_json::{Value, json};
 
-use common::{Node, World, id, killed_everywhere, name, roostd};
+use common::{Node, World, apart_from_idle, id, killed_everywhere, name, roostd};
 
 static OWNER: LazyLock<Key> = LazyLock::new(Key::generate);
 
@@ -248,11 +248,11 @@ fn a_vm_that_runs_is_backed_up_while_it_is_down() {
     roostd(async {
         let node = world.boot().await;
         let vm = a_vm(&world, &node).await;
-        let before = node.vm(vm).await;
+        let before = apart_from_idle(node.vm(vm).await);
         let refused = begin(&node, vm, BackupVm::default()).await.unwrap_err();
         assert_eq!(refused.code, ProblemCode::Conflict);
         assert!(refused.hint.unwrap().contains("--stop"));
-        assert_eq!(node.vm(vm).await, before);
+        assert_eq!(apart_from_idle(node.vm(vm).await), before);
 
         let backup = back_up(&node, vm).await;
         let after = node.settled(vm, VmPhase::Running).await;
@@ -585,7 +585,7 @@ fn neither_restore_path_can_discard_the_signed_firmware() {
         let node = world.boot().await;
         let vm = a_vm(&world, &node).await;
         let backup = back_up(&node, vm).await;
-        let before = node.vm(vm).await;
+        let before = apart_from_idle(node.vm(vm).await);
         let original = node.volumes(vm).await;
         let path = files(&vault(&world))
             .into_iter()
@@ -611,7 +611,7 @@ fn neither_restore_path_can_discard_the_signed_firmware() {
             assert_eq!(refused.code, ProblemCode::Conflict);
             assert!(refused.detail.contains("backup EFI format"), "{refused:?}");
         }
-        assert_eq!(node.vm(vm).await, before);
+        assert_eq!(apart_from_idle(node.vm(vm).await), before);
         assert_eq!(node.volumes(vm).await, original);
         assert_eq!(node.vms.list(&node.admin()).await.unwrap().len(), 1);
     });

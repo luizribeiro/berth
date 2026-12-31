@@ -23,6 +23,14 @@ pub struct DesiredVm {
     pub busy: bool,
 }
 
+impl DesiredVm {
+    /// Whether it starts again without anybody asking for that, once it is down.
+    pub fn comes_back(&self, now: Millis) -> bool {
+        let is_over = self.ends.is_some_and(|(at, _)| at <= now);
+        self.should_run && !is_over && starts_again(self.strategy, self.ended_well)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReconcileAction {
     /// Take over a running VM without touching it.
@@ -73,8 +81,7 @@ fn plan_vm(vm: &DesiredVm, state: ActiveState, now: Millis) -> Option<ReconcileA
         // Settles by itself.
         ActiveState::Activating | ActiveState::Deactivating => None,
         ActiveState::Inactive | ActiveState::Failed => {
-            let wanted = vm.should_run && starts_again(vm.strategy, vm.ended_well);
-            (wanted && vm.restart_at <= now).then_some(ReconcileAction::Start(vm.vm))
+            (vm.comes_back(now) && vm.restart_at <= now).then_some(ReconcileAction::Start(vm.vm))
         }
     }
 }

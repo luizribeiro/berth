@@ -1,5 +1,6 @@
 use std::{
     net::{Ipv4Addr, SocketAddrV4},
+    sync::{Arc, Weak},
     time::Duration,
 };
 
@@ -7,9 +8,9 @@ use roost_api::{AgentState, Problem, ProblemCode, StreamChannel, VmLog, VmProces
 use roost_caps::Cap;
 use roost_ops::vmm_problem;
 use roost_privd_proto::{ActiveState, CoreRequest, HostReply, UnitState};
-use roost_service::{StreamFrame, StreamRequest, VmStream};
+use roost_service::{InUse, StreamFrame, StreamRequest, VmStream};
 use roost_spec::FieldError;
-use roost_types::{Millis, Protocol, StreamControl, VmId};
+use roost_types::{Millis, Protocol, StreamControl, VmId, VmUse};
 use roost_vmm_proto::{
     Ack, AgentCommand, ErrorKind, ExecDecoder, MAX_EXEC_PAYLOAD, StreamKind, VmmCommand,
     encode_exec,
@@ -33,6 +34,23 @@ const QUEUE: usize = 16;
 /// For a port of this host.
 const DIAL: Duration = Duration::from_secs(2);
 const LAST_WORDS: Duration = Duration::from_secs(5);
+
+/// How a stream counts as use of its VM.
+enum Counts {
+    WhileOpen(#[expect(dead_code, reason = "counts until it is dropped")] InUse),
+    /// A console can stay open for days without anybody at it.
+    WhenTyped(Weak<Node>),
+}
+
+impl Counts {
+    fn typed(&self, vm: VmId) {
+        if let Self::WhenTyped(node) = self
+            && let Some(node) = node.upgrade()
+        {
+            node.saw_use(vm, VmUse::Console);
+        }
+    }
+}
 
 impl Node {
     /// The host has the output, so this neither needs a VM that runs nor disturbs one.
@@ -92,7 +110,16 @@ impl Node {
         })
     }
 
-    pub async fn open(&self, vm: VmId, request: StreamRequest) -> Result<VmStream, Problem> {
+    pub async fn open(
+        self: &Arc<Self>,
+        vm: VmId,
+        request: StreamRequest,
+    ) -> Result<VmStream, Problem> {
+        // Before this looks at the VM. Otherwise the VM could be taken for idle in between.
+        let counts = match request {
+            StreamRequest::Console { .. } => Counts::WhenTyped(Arc::downgrade(self)),
+            _ => Counts::WhileOpen(self.opened(vm)),
+        };
         let unit = self.unit(vm).await?;
         let row = self.row(vm).await?.record;
         let Some(unit) = unit else {
@@ -118,7 +145,7 @@ impl Node {
         if self.link_status(vm, Some(&unit)).0.state != AgentState::Ready
             && let Some((forward, stream)) = through_forward(&row, &unit, port).await
         {
-            return Ok(carry(vm, stream, false, Some(forward)));
+            return Ok(carry(vm, stream, false, Some(forward), counts));
         }
         let is_framed = matches!(request, StreamRequest::Exec(_));
         let wanted = match &request {
@@ -140,13 +167,13 @@ impl Node {
             Ok(stream) => stream,
             Err(error) if error.kind == ErrorKind::GuestUnresponsive => {
                 return match through_forward(&row, &unit, port).await {
-                    Some((forward, stream)) => Ok(carry(vm, stream, false, Some(forward))),
+                    Some((forward, stream)) => Ok(carry(vm, stream, false, Some(forward), counts)),
                     None => Err(self.no_agent(&row, &wanted, &error)),
                 };
             }
             Err(error) => return Err(vmm_problem(error)),
         };
-        Ok(carry(vm, stream, is_framed, None))
+        Ok(carry(vm, stream, is_framed, None, counts))
     }
 }
 
@@ -187,6 +214,7 @@ fn carry(
     stream: impl AsyncRead + AsyncWrite + Send + 'static,
     is_framed: bool,
     forward: Option<SocketAddrV4>,
+    counts: Counts,
 ) -> VmStream {
     let (guest_out, guest_in) = tokio::io::split(stream);
     let (input, from_caller) = mpsc::channel(QUEUE);
@@ -194,7 +222,7 @@ fn carry(
     tokio::spawn(async move {
         // Each half ends the other one, because a caller closes the stream by dropping either.
         let done = tokio::select! {
-            done = send(from_caller, &to_caller, guest_in, is_framed) => done,
+            done = send(from_caller, &to_caller, guest_in, is_framed, || counts.typed(vm)) => done,
             done = receive(guest_out, &to_caller, is_framed) => done,
             () = abandoned(&to_caller) => Ok(()),
         };
@@ -220,6 +248,7 @@ async fn send(
     caller: &mpsc::Sender<StreamFrame>,
     mut guest: WriteHalf<impl AsyncWrite>,
     is_framed: bool,
+    typed: impl Fn(),
 ) -> anyhow::Result<()> {
     loop {
         let frame = tokio::select! {
@@ -241,6 +270,7 @@ async fn send(
                 }
             }
         } else if frame.channel == StreamChannel::Stdin {
+            typed();
             guest.write_all(&frame.data).await?;
         } else if matches!(
             serde_json::from_slice(&frame.data),

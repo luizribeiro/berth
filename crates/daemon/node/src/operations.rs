@@ -10,7 +10,7 @@ use roost_ops::{Effect, SagaIn, StepRecord, StepState, VmOp, VmSaga};
 use roost_privd_proto::{ActiveState, CoreRequest, HostRequest, UnitState, UnitVerb};
 use roost_service::{KeptVolume, failpoint};
 use roost_store::{Expect, NewEvent, Record, StoreError, Tx, Version, Versioned};
-use roost_types::{Millis, OperationId, UnixMillis, VmId};
+use roost_types::{Millis, OperationId, UnixMillis, VmId, VmUse};
 use roost_vmm_proto::VmmCommand;
 use tokio::{sync::OwnedMutexGuard, task::JoinHandle};
 
@@ -117,6 +117,8 @@ pub struct Change {
     pub before: Option<Before>,
     /// Disks that become volumes of their own at the same moment.
     pub kept: Vec<KeptVolume>,
+    /// Nobody asked for it, so it does not show that somebody uses the VM.
+    pub is_own: bool,
 }
 
 impl From<VmOp> for Change {
@@ -125,6 +127,7 @@ impl From<VmOp> for Change {
             op,
             before: None,
             kept: Vec::new(),
+            is_own: false,
         }
     }
 }
@@ -241,9 +244,13 @@ impl Node {
             }
             node.take_name(tx, &name, &row)?;
             node.keep_volumes(tx, &change.kept)?;
+            let is_own = change.is_own;
             let (operation, claim) = node.operation(&mut row, change)?;
             tx.put(&row, Expect::Version(stored.version))?;
             tx.put(&operation, Expect::Absent)?;
+            if !is_own {
+                node.saw_use(vm, VmUse::Change);
+            }
             Ok((operation, claim))
         });
         match begun.await {

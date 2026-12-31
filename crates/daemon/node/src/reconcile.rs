@@ -1,6 +1,7 @@
 //! Makes the VMs follow their records without anybody asking.
 
 use std::{
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, atomic::Ordering},
     time::Duration,
 };
@@ -10,7 +11,7 @@ use roost_api::{
     ProblemCode, StopReason, Verdict,
 };
 use roost_auth::{Permit, SystemTask};
-use roost_node_core::{Backoff, DesiredVm, Ledger, ReconcileAction, plan_reconcile, rearm};
+use roost_node_core::{Backoff, DesiredVm, Ledger, ReconcileAction, Run, plan_reconcile, rearm};
 use roost_ops::host_problem;
 use roost_privd_proto::{CoreRequest, HostReply, HostResult, RefusalKind, UnitState};
 use roost_service::{DeleteOptions, PowerOptions, PowerVerb, WriteOptions};
@@ -25,6 +26,7 @@ use crate::{
     operations::{event, failure},
     platform::is_up,
     records::VmRow,
+    usage::Usage,
 };
 
 /// How long a VM that ended by itself goes unnoticed at most.
@@ -49,6 +51,7 @@ pub struct Watch {
     autostart: Option<(Version, bool)>,
     /// What the last look could not do. It is logged once, or it would fill the log.
     trouble: Option<Problem>,
+    pub usage: Usage,
 }
 
 impl Watch {
@@ -142,8 +145,11 @@ impl Node {
     async fn reconcile(self: &Arc<Self>) -> Result<(), Problem> {
         self.follow_settings().await;
         self.forget_lapsed();
+        let watched: BTreeSet<_> = self.state().watches.keys().copied().collect();
         // The other way round, an operation that ends in between would look like a crash.
         let rows = self.rows().await?;
+        let there = rows.iter().map(|stored| stored.record.id).collect();
+        forget_gone(&mut self.state().watches, &watched, &there);
         let units = self.units().await?;
         let mut desired = Vec::with_capacity(rows.len());
         for stored in &rows {
@@ -324,7 +330,8 @@ impl Node {
             row.spec().run_strategy()
         };
         let mut state = self.state();
-        let watch = state.watches.entry(row.id).or_default();
+        let State { watches, links, .. } = &mut *state;
+        let watch = watches.entry(row.id).or_default();
         match (busy, up) {
             (true, _) => {}
             (_, Some(_)) => watch.is_up(now),
@@ -341,6 +348,16 @@ impl Node {
             adopted,
             busy,
         };
+        let run = match up {
+            Some(unit) => {
+                let link = links.get(&row.id).filter(|link| link.is_of(unit));
+                link.map_or(Run::Unheard, |link| link.guest(row.may_have_card(unit)))
+            }
+            None if desired.comes_back(now) => Run::Restarting,
+            None => Run::Down,
+        };
+        watch.usage.look(run, busy, now, wall);
+        watch.usage.report(row);
         (desired, noted.and(told).err())
     }
 
@@ -564,5 +581,29 @@ impl Node {
         // The ledger drops lapsed reservations also when somebody else asks it for something.
         ledger.expire(now);
         pending.retain(|vm, _| ledger.state(vm).is_some());
+    }
+}
+
+/// Whoever used a VM just when it went away left a memory of it behind. `there` are the VMs of a
+/// moment after that of `watched`, or this would forget one that is new.
+fn forget_gone(
+    watches: &mut BTreeMap<VmId, Watch>,
+    watched: &BTreeSet<VmId>,
+    there: &BTreeSet<VmId>,
+) {
+    watches.retain(|vm, _| there.contains(vm) || !watched.contains(vm));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_node_remembers_nothing_of_a_vm_that_is_gone() {
+        let [stays, gone, new] = [1, 2, 3].map(|n| VmId::new(UnixMillis(n), [0; 10]));
+        let mut watches: BTreeMap<_, _> =
+            [stays, gone, new].map(|vm| (vm, Watch::default())).into();
+        forget_gone(&mut watches, &[stays, gone].into(), &[stays].into());
+        assert_eq!(watches.into_keys().collect::<Vec<_>>(), [stays, new]);
     }
 }

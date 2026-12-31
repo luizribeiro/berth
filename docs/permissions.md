@@ -11,6 +11,7 @@ The lists describe the final permission check on the node that handles the reque
 - Grants, devices and tokens have limits, and the destination of a move decides again by its own policy.
 - When the tables ask for `managed.override`: for a target that somebody else manages, and for a request that names a service as the manager without coming from it. Only the second can happen to an invite, a backup, `fleet.claim` and `fleet.join`, whose targets have no manager.
 - What the caller may not see is left out of lists and answers, and not refused. For example, that is the user data in `vm.get` without `vm.credentials`, the host in `telemetry.list` without `node.read`, and an event in `event.watch` without the right to read its object.
+- `vm.read` also shows when a VM was last used and how, such as by a login or through a forwarded port, but not by whom.
 - Whoever may not read a node has to name it by its ID in a path about a backup and in `operation.get`.
 - `vm.move` is only for people, tokens and root outside a manifest, and `self.delete` only for an ephemeral VM. `noderpc.lease` also takes the grant of the guest.
 - No operation asks for `vm.persist` yet. It will be the right to have a VM that stays until somebody deletes it, and roles can already have it.

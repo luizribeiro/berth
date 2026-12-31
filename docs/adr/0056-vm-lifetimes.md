@@ -89,7 +89,8 @@ asks how long a VM lives asks that, and it replaces `deleted_after()` and `on_ex
   network card, and those that a former version of Roost started. They run until somebody stops them or their hard end comes.
   `vm create` says so.
 - CPU time and other traffic do not count. Updates of the guest would keep it up forever, and an agent that waits for a model
-  would look idle. Step 2 records both, to see how often an idle VM was busy.
+  would look idle. Step 2 says in the log of the node when nobody has used a VM for so long. It cannot say how busy the VM was,
+  because roostd reads CPU times only for whoever asks for them, and counts no traffic of a single VM.
 - A detached process does not count either, such as an agent in tmux whose user has gone. `systemd-inhibit --what=idle COMMAND`
   keeps the VM up for as long as the command runs. It needs nothing from Roost in the guest.
 - The agent tells of logins and inhibitors in the `GuestReport` that the proxy asks for every 30 seconds.
@@ -108,10 +109,23 @@ asks how long a VM lives asks that, and it replaces `deleted_after()` and `on_ex
 ### How time is counted
 
 - Only time that roostd has watched counts, for both counters. Every look of the reconciler adds the time since the last look, but
-  never more than a few seconds. So a laptop that slept or was off for a month deletes nothing when it comes back.
+  never more than a few seconds, on a clock that stands still while the host sleeps. So a laptop that slept or was off for a month
+  deletes nothing when it comes back.
 - Every request that changes the VM, its lifetime or its power sets both counters to zero, in the transaction of the change or
   when its operation ends. So nobody loses a VM to a count from before the change.
-- **The idle counter is only in memory.** A restart of roostd sets it to zero, because nobody saw what happened meanwhile.
+- **The idle counter is only in memory, and nobody makes up for what roostd did not see.** It is at zero after a restart of roostd,
+  and after the connection to the proxy of a run was lost and is back.
+- **It also starts over once a use would have gone unheard for too long**, whatever becomes of the VM after that. For the ports
+  that is 30 seconds without a connection to the proxy, with the proxy of another version, without a relay that sees the traffic,
+  or with a last report of more than 90 seconds, because the proxy may hang. It is the same 30 seconds without any look, as while
+  the host does not answer, because nobody saw then what became of the connection or the VM. For logins and inhibitors it is five
+  minutes in which no agent told of them. While the VM is down or paused, nobody can use it.
+- So a VM that starts again by itself keeps its count: its new proxy and its agent are there within that time, or it has crashed
+  again. The proxy tells whoever connects whether somebody has used a port before, and then the counter starts over. What roostd
+  can still miss is a use shortly before a VM goes down, if its proxy was gone or hung by then: of a port for 30 seconds to two
+  minutes, and of anything for at most five.
+- For two minutes after a proxy first says that the relay sees the traffic the counter stands still: a connection that was there
+  before shows itself about every 90 seconds.
 - A start by roostd or by the host is not use and does not reset the idle counter, or a VM in a crash loop would never end. If the
   counter is over while a VM waits for its restart, the desired power becomes stopped, and the VM counts as ended by the crash.
 - The counter for stopped VMs belongs to the last run, and is zero for any other. It is in a record of its own, `vm_activity`,

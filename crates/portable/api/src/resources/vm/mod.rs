@@ -12,7 +12,7 @@ use roost_fleet_core::VmRecord;
 use roost_spec::{AbiPin, VmPhase, VmSpec};
 use roost_types::{
     Blake3, Generation, GiB, Incarnation, Labels, LoginName, Mac, Name, NodeId, OperationId,
-    Origins, Protocol, UnixMillis, VolumeId,
+    Origins, Protocol, UnixMillis, VmUse, VolumeId,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -149,6 +149,7 @@ impl Vm {
             pending_restart: Vec::new(),
             expires_at: None,
             restart_at: None,
+            idle: None,
             lock: None,
             conditions: Vec::new(),
             missing: Vec::new(),
@@ -204,6 +205,10 @@ pub struct VmStatus {
     /// When the node starts the VM again. The wait gets longer each time that the VM ends by itself.
     #[serde(default)]
     pub restart_at: Option<UnixMillis>,
+    /// Absent for a VM that is down until somebody starts it. That it changes is no event, and no
+    /// other version of the VM.
+    #[serde(default)]
+    pub idle: Option<VmIdle>,
     pub lock: Option<LockInfo>,
     pub conditions: Vec<Condition>,
     /// What VMs usually have, and this one does without. It is no fault, and the VM runs.
@@ -218,6 +223,28 @@ pub struct VmStatus {
     /// Where the values of the spec came from that nobody chose for this VM, by their paths.
     #[serde(default, skip_serializing_if = "Origins::is_empty")]
     pub origins: Origins,
+}
+
+/// For how long nobody has used a VM, as far as its node knows.
+#[doc(alias = "vm.idle")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VmIdle {
+    /// Counts only time in which the node could tell that nobody used the VM, so this can be much less
+    /// than the time since the last use.
+    pub unused_seconds: u64,
+    /// Absent if the node has seen nobody use the VM since it began to watch.
+    pub last_use: Option<LastUse>,
+    /// Why the node cannot tell at the moment whether somebody uses the VM. The count stands still
+    /// until it can.
+    pub stands_still: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LastUse {
+    pub by: VmUse,
+    pub at: UnixMillis,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -43,8 +43,8 @@ use roostd::{api::Api, wiring::services};
 use serde_json::Value;
 
 use world::{
-    ATTIC, Caller, NOBODY, World, code, for_root, is_unwritten, lost, name, present, request, root,
-    stranger,
+    ATTIC, Caller, NOBODY, World, apart_from_idle, code, for_root, is_unwritten, lost, name,
+    present, request, root, stranger,
 };
 
 async fn new_api(deps: Deps) -> Api {
@@ -321,7 +321,7 @@ async fn nobody_gets_in_with_a_bad_proof() {
         assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", spec.id);
     }
     let after = world.idle(&web).await;
-    assert_eq!(after, web);
+    assert_eq!(apart_from_idle(after), apart_from_idle(web));
     let log = world.audit().await;
     let refused = |claim: &str| {
         let refused = log.iter().filter(|record| {

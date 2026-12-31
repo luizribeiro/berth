@@ -212,6 +212,7 @@ impl Node {
             pending_restart,
             expires_at,
             restart_at: restarts_in.map(|time| self.deps.clock.now().after(time)),
+            idle: self.idle(row.id),
             lock: row.lock,
             conditions,
             missing: self.missing(definition, earlier),

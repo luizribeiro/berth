@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, net::SocketAddrV4};
+use std::{collections::BTreeMap, net::SocketAddrV4, sync::Arc};
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -77,6 +77,28 @@ pub struct VmStream {
     pub output: mpsc::Receiver<StreamFrame>,
     /// The port of the host that it takes, if it goes around the guest's agent.
     pub forward: Option<SocketAddrV4>,
+}
+
+/// Somebody uses a VM for as long as this exists.
+#[derive(Debug)]
+pub struct InUse {
+    _counted: Arc<()>,
+}
+
+/// Those who use a VM in one way.
+#[derive(Debug, Default)]
+pub struct Users(Arc<()>);
+
+impl Users {
+    pub fn one_more(&self) -> InUse {
+        InUse {
+            _counted: self.0.clone(),
+        }
+    }
+
+    pub fn is_any(&self) -> bool {
+        Arc::strong_count(&self.0) > 1
+    }
 }
 
 /// A volume of the storage service that is about to become larger.
@@ -212,6 +234,17 @@ pub trait VmService: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_vm_is_in_use_until_the_last_one_is_gone() {
+        let users = Users::default();
+        assert!(!users.is_any());
+        let (one, other) = (users.one_more(), users.one_more());
+        drop(one);
+        assert!(users.is_any());
+        drop(other);
+        assert!(!users.is_any());
+    }
 
     #[test]
     fn every_verb_and_stream_is_an_operation() {

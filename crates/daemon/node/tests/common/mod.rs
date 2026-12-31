@@ -285,6 +285,12 @@ impl TestHost {
     }
 }
 
+/// The VM without the one thing that changes by itself, so that two of it can be compared.
+pub fn apart_from_idle(mut vm: Vm) -> Vm {
+    vm.status.idle = None;
+    vm
+}
+
 pub fn is_look(request: &HostRequest) -> bool {
     matches!(request, HostRequest::Core(CoreRequest::UnitStates))
 }

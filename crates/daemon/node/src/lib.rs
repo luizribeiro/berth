@@ -18,6 +18,7 @@ mod rename;
 mod snapshots;
 mod stream;
 mod switch;
+mod usage;
 mod view;
 mod vms;
 

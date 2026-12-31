@@ -1,0 +1,87 @@
+[
+  {
+    "title": "idle",
+    "value": {
+      "lastUse": {
+        "at": 1798160400000,
+        "by": "stream"
+      },
+      "standsStill": null,
+      "unusedSeconds": 90
+    }
+  },
+  {
+    "title": "idle",
+    "value": {
+      "lastUse": {
+        "at": 1798160400000,
+        "by": "console"
+      },
+      "standsStill": null,
+      "unusedSeconds": 90
+    }
+  },
+  {
+    "title": "idle",
+    "value": {
+      "lastUse": {
+        "at": 1798160400000,
+        "by": "port"
+      },
+      "standsStill": null,
+      "unusedSeconds": 90
+    }
+  },
+  {
+    "title": "idle",
+    "value": {
+      "lastUse": {
+        "at": 1798160400000,
+        "by": "login"
+      },
+      "standsStill": null,
+      "unusedSeconds": 90
+    }
+  },
+  {
+    "title": "idle",
+    "value": {
+      "lastUse": {
+        "at": 1798160400000,
+        "by": "inhibitor"
+      },
+      "standsStill": null,
+      "unusedSeconds": 90
+    }
+  },
+  {
+    "title": "idle",
+    "value": {
+      "lastUse": {
+        "at": 1798160400000,
+        "by": "grant"
+      },
+      "standsStill": null,
+      "unusedSeconds": 90
+    }
+  },
+  {
+    "title": "idle",
+    "value": {
+      "lastUse": {
+        "at": 1798160400000,
+        "by": "change"
+      },
+      "standsStill": null,
+      "unusedSeconds": 90
+    }
+  },
+  {
+    "title": "idle",
+    "value": {
+      "lastUse": null,
+      "standsStill": "the guest is paused",
+      "unusedSeconds": 0
+    }
+  }
+]

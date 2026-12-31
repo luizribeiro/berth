@@ -262,6 +262,12 @@ pub struct Answer {
     pub body: Value,
 }
 
+/// The VM without the one thing that changes by itself, so that two of it can be compared.
+pub fn apart_from_idle(mut vm: Vm) -> Vm {
+    vm.status.idle = None;
+    vm
+}
+
 impl World {
     /// What the node of the key says about one of its VMs, which is in the project `lab`.
     pub fn record(&self, vm: VmId, called: Name, by: &dyn Signer) -> Signed<VmRecord> {

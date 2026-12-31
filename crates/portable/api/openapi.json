@@ -3690,6 +3690,21 @@
         "pattern": "^[A-Za-z0-9._-]{0,63}$",
         "type": "string"
       },
+      "LastUse": {
+        "properties": {
+          "at": {
+            "$ref": "#/components/schemas/UnixMillis"
+          },
+          "by": {
+            "$ref": "#/components/schemas/VmUse"
+          }
+        },
+        "required": [
+          "by",
+          "at"
+        ],
+        "type": "object"
+      },
       "LeaseReply": {
         "properties": {
           "lease": {
@@ -8235,6 +8250,39 @@
         "format": "uuid",
         "type": "string"
       },
+      "VmIdle": {
+        "description": "For how long nobody has used a VM, as far as its node knows.",
+        "properties": {
+          "lastUse": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LastUse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Absent if the node has seen nobody use the VM since it began to watch."
+          },
+          "standsStill": {
+            "description": "Why the node cannot tell at the moment whether somebody uses the VM. The count stands still\nuntil it can.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unusedSeconds": {
+            "description": "Counts only time in which the node could tell that nobody used the VM, so this can be much less\nthan the time since the last use.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unusedSeconds"
+        ],
+        "type": "object"
+      },
       "VmLimits": {
         "additionalProperties": false,
         "description": "The most that one VM may have.",
@@ -8702,6 +8750,18 @@
             },
             "type": "array"
           },
+          "idle": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VmIdle"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Absent for a VM that is down until somebody starts it. That it changes is no event, and no\nother version of the VM."
+          },
           "incarnation": {
             "anyOf": [
               {
@@ -8849,6 +8909,26 @@
           }
         },
         "type": "object"
+      },
+      "VmUse": {
+        "anyOf": [
+          {
+            "enum": [
+              "stream",
+              "console",
+              "port",
+              "login",
+              "inhibitor",
+              "grant",
+              "change",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ]
       },
       "VolumeId": {
         "format": "uuid",

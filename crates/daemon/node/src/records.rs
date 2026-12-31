@@ -566,6 +566,16 @@ impl VmRow {
         (earlier.cloned()).or_else(|| is_this.then(|| RunningAs::of(&self.definition)))
     }
 
+    /// Whether the guest has a network card, or may have one for all that this node knows.
+    pub fn may_have_card(&self, unit: &UnitState) -> bool {
+        let earlier = self.running.as_ref();
+        let earlier = earlier.filter(|earlier| earlier.launch == unit.generation);
+        let is_this = self.definition.launch == unit.generation;
+        let spec = earlier.map(|earlier| &earlier.spec);
+        let spec = spec.or_else(|| is_this.then(|| self.spec()));
+        spec.is_none_or(|spec| !spec.nics().is_empty())
+    }
+
     /// Notes which run of the VM is up. What an earlier definition needed is over with its run.
     pub fn follow(&mut self, up: Option<&UnitState>) {
         let earlier = self.running.take();

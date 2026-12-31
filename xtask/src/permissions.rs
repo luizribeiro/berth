@@ -30,6 +30,8 @@ out:
 - What the caller may not see is left out of lists and answers, and not refused. For example, that is \
   the user data in `vm.get` without `vm.credentials`, the host in `telemetry.list` without `node.read`, \
   and an event in `event.watch` without the right to read its object.
+- `vm.read` also shows when a VM was last used and how, such as by a login or through a forwarded port, \
+  but not by whom.
 - Whoever may not read a node has to name it by its ID in a path about a backup and in \
   `operation.get`.
 - `vm.move` is only for people, tokens and root outside a manifest, and `self.delete` only for an \

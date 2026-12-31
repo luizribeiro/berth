@@ -16,7 +16,7 @@ use roost_service::{
 };
 use roost_spec::{RunStrategy, SpecChange};
 use roost_store::{Expect, StoreError, Tx, Version, Versioned};
-use roost_types::{Millis, Name, OperationId, UnixMillis, VmId, VmRef};
+use roost_types::{Millis, Name, OperationId, UnixMillis, VmId, VmRef, VmUse};
 use tokio::sync::mpsc;
 
 use crate::{
@@ -52,6 +52,11 @@ impl Node {
     ) -> Result<Operation, Problem> {
         permit.require(verb.op())?;
         let vm = permit.vm_id()?;
+        let is_system = permit.principal().is_none();
+        if !is_system {
+            // Also if the node is about to start the VM by itself, and this only waits for that.
+            self.saw_use(vm, VmUse::Change);
+        }
         let stored = self.row(vm).await?;
         let row = &stored.record;
         if verb == PowerVerb::Start
@@ -74,8 +79,6 @@ impl Node {
         if verb == PowerVerb::Start && unit.is_none() {
             self.wait_for_ports(vm).await?;
         }
-        // Nobody is there to say that the VM may be cut off when its time is over.
-        let is_system = permit.principal().is_none();
         let on_host = self.launch_on_host(vm).await?;
         let node = self.clone();
         // A start that ran meanwhile is over, and the VM may be up with the ports that this one
@@ -93,6 +96,7 @@ impl Node {
                 (PowerVerb::Reset, Some(unit)) => {
                     node.check_command(unit, &row.definition, Cap::Reset)?
                 }
+                // Nobody is there to say that the VM may be cut off when its time is over.
                 (PowerVerb::Stop | PowerVerb::Restart, Some(unit)) if !is_system => {
                     node.check_graceful(unit, &row.definition, graceful)?;
                 }
@@ -103,7 +107,10 @@ impl Node {
                 PowerVerb::Restart => node.refreshed(row, false, on_host)?,
                 _ => None,
             };
-            Ok(plan_power(row, verb, graceful, next, is_up))
+            Ok(Change {
+                is_own: is_system,
+                ..plan_power(row, verb, graceful, next, is_up)
+            })
         });
         match begun.await {
             // Another start can have begun while this one looked at the host.
@@ -203,7 +210,10 @@ impl Node {
                 if let Some(unit) = unit.filter(|_| !is_system) {
                     node.check_graceful(&unit, &row.definition, graceful)?;
                 }
-                Ok(Change::from(deletion(row, graceful)))
+                Ok(Change {
+                    is_own: is_system,
+                    ..Change::from(deletion(row, graceful))
+                })
             })
             .await?;
         Ok(begun.operation)
@@ -449,7 +459,9 @@ impl VmService for Handle {
     }
     async fn unlock(&self, permit: &Permit) -> Result<Vm, Problem> {
         permit.require(ops::VM_UNLOCK.spec.id)?;
-        let row = self.0.unlock(permit.vm_id()?).await?;
+        let vm = permit.vm_id()?;
+        let row = self.0.unlock(vm).await?;
+        self.saw_use(vm, VmUse::Change);
         self.view(row, &self.units().await?).await
     }
 

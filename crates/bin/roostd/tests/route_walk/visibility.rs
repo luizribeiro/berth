@@ -14,7 +14,10 @@ use serde_json::{Value, json};
 
 use crate::{
     asks_who, is_list,
-    world::{ATTIC, BACKUP, Caller, SECRET, World, acl, is_unwritten, name, request, root, user},
+    world::{
+        ATTIC, BACKUP, Caller, SECRET, World, acl, apart_from_idle, is_unwritten, name, request,
+        root, user,
+    },
 };
 
 /// The answer without what every answer has of its own.
@@ -736,7 +739,8 @@ async fn a_change_shows_no_more_than_a_look() {
         let detail = answer.body["detail"].as_str().unwrap();
         assert!(detail.contains("vm.read"), "{detail}");
     }
-    assert_eq!(world.idle(&web).await, web);
+    let after = world.idle(&web).await;
+    assert_eq!(apart_from_idle(after), apart_from_idle(web));
     may(&[Privilege::VmRead]);
     let answers = changes().await.into_iter();
     let allowed: Vec<_> = answers.map(|answer| answer.status.as_u16()).collect();

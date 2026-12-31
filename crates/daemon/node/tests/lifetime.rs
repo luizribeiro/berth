@@ -11,7 +11,7 @@ use roost_spec::VmPhase;
 use roost_types::{Millis, NodeId, VmId};
 use serde_json::json;
 
-use common::{Node, World, create, id, name};
+use common::{Node, World, apart_from_idle, create, id, name};
 
 const HOUR: u64 = 60 * 60;
 const DAY: u64 = 24 * HOUR;
@@ -211,7 +211,7 @@ async fn no_vm_waits_for_a_timer_that_the_node_does_not_have() {
     let world = World::new();
     let node = world.boot().await;
     let vm = id(&node.create("web", json!({ "protected": false })).await);
-    let before = node.vm(vm).await;
+    let before = apart_from_idle(node.vm(vm).await);
     for spec in [
         json!({ "persistent": false }),
         json!({ "idleTimeoutSeconds": 600 }),
@@ -226,7 +226,7 @@ async fn no_vm_waits_for_a_timer_that_the_node_does_not_have() {
         ];
         assert_eq!(codes, [ProblemCode::NotImplemented; 2], "{spec}");
     }
-    assert_eq!(node.vm(vm).await, before);
+    assert_eq!(apart_from_idle(node.vm(vm).await), before);
 }
 
 /// Its data would be gone at its end, with the snapshots or on another node.

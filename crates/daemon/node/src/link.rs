@@ -10,18 +10,19 @@ use std::{
 use roost_api::{AgentState, AgentStatus, Condition, Problem, StopReason};
 use roost_caps::Cap;
 use roost_host::ctl::{CtlClient, CtlError, CtlEvent, CtlEvents};
+use roost_node_core::{Guest, GuestState, Ports, Report, Run};
 use roost_privd_proto::{ExitRecord, StopStep, UnitState};
 use roost_service::GuestRefusals;
 use roost_spec::FieldError;
 use roost_store::{Expect, Versioned};
 use roost_types::{
     DeviceSlot, Generation, GiB, GuestMetadata, Incarnation, Millis, Name, NicReport, UnixMillis,
-    VmId,
+    VmId, VmUse,
 };
 use roost_vmm_proto::{
     Ack, AgentCommand, AgentEvent, BackendError, ClientRole, EndpointHello, ErrorKind, ExitInfo,
-    GuestBudget, GuestPolicy, Hint, PauseReason, RunState, StopCause, StopMode, VmmCommand,
-    VmmEvent,
+    GuestBudget, GuestPolicy, Hint, PauseReason, PortEvent, RunState, StopCause, StopMode,
+    VmmCommand, VmmEvent,
 };
 use tokio::{
     sync::{Mutex, Notify, watch},
@@ -68,6 +69,10 @@ pub struct Link {
     agent: AgentStatus,
     /// The network cards that the agent told of last.
     nics: Vec<NicReport>,
+    /// What the agent told last about the use of the guest.
+    report: Option<Report>,
+    /// Since when the node hears if somebody uses a port of the guest.
+    ports_since: Option<Millis>,
     /// Nothing can reach the agent any more, however well it is.
     lost_vsock: bool,
     run_state: RunState,
@@ -124,13 +129,14 @@ impl State {
 
 impl Link {
     /// Whether it belongs to this run of the VM and not to one before.
-    fn is_of(&self, unit: &UnitState) -> bool {
+    pub fn is_of(&self, unit: &UnitState) -> bool {
         Some(self.run) == unit.incarnation
     }
 
     /// A proxy that comes back tells of the agent again if it knows one, and says nothing if not.
     fn lose(&mut self, now: UnixMillis) {
         self.lost = true;
+        self.ports_since = None;
         self.lose_observation(now);
         if matches!(self.agent.state, AgentState::Connected | AgentState::Ready) {
             let reason = "the proxy of the VM is gone".into();
@@ -173,10 +179,40 @@ impl Link {
         }
     }
 
+    /// What tells whether somebody uses the guest.
+    pub fn guest(&self, may_have_card: bool) -> Run {
+        if self.is_foreign {
+            return Run::Foreign;
+        }
+        if self.lost || !self.greeted || self.waiting_for_observation {
+            return Run::Unheard;
+        }
+        Run::Up(Guest {
+            state: match self.run_state {
+                RunState::Unknown => return Run::Unheard,
+                RunState::Running => GuestState::Running,
+                RunState::Paused { .. } => GuestState::Paused,
+                _ => GuestState::Unsettled,
+            },
+            agent_is_ready: self.agent.state == AgentState::Ready,
+            report: self.report,
+            ports: match self.ports_since {
+                _ if !may_have_card => Ports::None,
+                Some(since) => Ports::WatchedSince(since),
+                None => Ports::Unwatched,
+            },
+        })
+    }
+
     fn is_in(&mut self, state: RunState, now: UnixMillis) {
         if state == RunState::Unknown {
             self.lose_observation(now);
             return;
+        }
+        if self.run_state != state {
+            // A guest that is paused reports nothing, so when it goes on, an old report would look as
+            // if the proxy hung.
+            self.report = None;
         }
         self.run_state = state.clone();
         self.pause = match state {
@@ -234,6 +270,7 @@ impl Link {
                 // The guest may have others by the time it is back.
                 self.agent.addresses.clear();
                 self.nics.clear();
+                self.report = None;
             }
             _ => {}
         }
@@ -275,9 +312,9 @@ impl Node {
                     Ok((client, events)) => {
                         let may_ask = node.upgrade().is_some_and(|node| {
                             let may_ask = node.guests_may_ask();
+                            node.note_return(vm, run);
                             node.note_link(vm, run, |link| {
                                 link.greeted = true;
-                                link.lost = false;
                                 link.is_foreign = false;
                                 link.may_ask = may_ask;
                             });
@@ -317,6 +354,8 @@ impl Node {
             may_ask: self.guests_may_ask(),
             agent: AgentStatus::default(),
             nics: Vec::new(),
+            report: None,
+            ports_since: None,
             lost_vsock: false,
             run_state: RunState::Unknown,
             waiting_for_observation: !self.deps.backends.is_fake(),
@@ -348,6 +387,44 @@ impl Node {
         let mut state = self.state();
         if let Some(link) = state.links.get_mut(&vm).filter(|link| link.run == run) {
             note(link);
+        }
+    }
+
+    /// The proxy is there again. It knows whether somebody has used a port since it started, and not
+    /// whether that was meanwhile. Whoever was logged in may be gone by now.
+    fn note_return(&self, vm: VmId, run: Incarnation) {
+        let now = self.deps.clock.monotonic();
+        let mut state = self.state();
+        let State { links, watches, .. } = &mut *state;
+        let link = links.get_mut(&vm).filter(|link| link.run == run);
+        if link.is_some_and(|link| std::mem::take(&mut link.lost)) {
+            watches.entry(vm).or_default().usage.start_over(now);
+        }
+    }
+
+    /// What an event says about whether somebody uses the guest.
+    fn note_use(&self, vm: VmId, run: Incarnation, event: &VmmEvent) {
+        let (wall, now) = (self.deps.clock.now(), self.deps.clock.monotonic());
+        let mut state = self.state();
+        let State { links, watches, .. } = &mut *state;
+        let Some(link) = links.get_mut(&vm).filter(|link| link.run == run) else {
+            return;
+        };
+        let usage = &mut watches.entry(vm).or_default().usage;
+        match event {
+            VmmEvent::Ports(PortEvent::Watched) if link.ports_since.is_none() => {
+                link.ports_since = Some(now);
+            }
+            // Nobody knows when that was.
+            VmmEvent::Ports(PortEvent::UsedBefore) => usage.start_over(now),
+            VmmEvent::Ports(PortEvent::Used) => usage.used(VmUse::Port, now, wall),
+            VmmEvent::Agent(AgentEvent::Report(report)) => {
+                link.report = Some(Report {
+                    at: now,
+                    activity: report.activity,
+                });
+            }
+            _ => {}
         }
     }
 
@@ -855,7 +932,7 @@ async fn follow(
             CtlEvent::Back(EndpointHello { incarnation, .. }) if incarnation != run => {
                 return Ok(());
             }
-            CtlEvent::Back(_) => node.note_link(vm, run, |link| link.lost = false),
+            CtlEvent::Back(_) => node.note_return(vm, run),
             CtlEvent::Lost => {
                 let now = node.deps.clock.now();
                 node.note_link(vm, run, |link| link.lose(now));
@@ -872,6 +949,7 @@ async fn follow(
                 // A concurrent key change must see the agent by the time the introduction
                 // can read the old keys, or neither will send the new ones.
                 let now = node.deps.clock.now();
+                node.note_use(vm, run, &event);
                 node.note_link(vm, run, |link| link.note(event, now));
                 if introduce {
                     there.notify_one();

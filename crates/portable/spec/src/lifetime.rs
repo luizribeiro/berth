@@ -41,6 +41,14 @@ impl Lifetime {
         matches!(self, Self::Ephemeral { .. })
     }
 
+    /// Stopped after nobody has used it for so long.
+    pub fn idle(self) -> Option<u64> {
+        match self {
+            Self::Persistent { .. } => None,
+            Self::Ephemeral { idle, .. } => idle,
+        }
+    }
+
     /// The hard end.
     pub fn delete_after(self) -> Option<u64> {
         match self {

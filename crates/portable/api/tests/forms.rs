@@ -1,11 +1,12 @@
 #![allow(clippy::unwrap_used)]
 
 use roost_api::{
-    AuditRecord, NoPath, NoQuery, OPS, Op, Payload, PayloadKind, PeerKind, Verdict, ops,
+    AuditRecord, LastUse, NoPath, NoQuery, OPS, Op, Payload, PayloadKind, PeerKind, Verdict,
+    VmIdle, ops,
 };
 use roost_auth::{AllowReason, DenyCode, Principal, SystemTask};
 use roost_forms::{Forms, Sample, again, forms};
-use roost_types::{Blake3, NodeId, UnixMillis};
+use roost_types::{Blake3, NodeId, UnixMillis, VmUse};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
 
@@ -56,6 +57,26 @@ fn node_requests_and_replies_round_trip() {
     assert_eq!(ops::NODERPC_MOVE.spec.body, PayloadKind::Empty);
     assert_eq!(ops::NODERPC_MOVE.spec.reply, PayloadKind::Upgrade);
     assert_eq!(asked.count(), 14, "add the new operation above");
+}
+
+#[test]
+fn what_uses_a_vm_round_trips() {
+    let uses = VmUse::ALL.iter().filter(|by| **by != VmUse::Unknown);
+    let at = UnixMillis(1_798_160_400_000);
+    let used = uses.map(|by| VmIdle {
+        unused_seconds: 90,
+        last_use: Some(LastUse { by: *by, at }),
+        stands_still: None,
+    });
+    let paused = VmIdle {
+        unused_seconds: 0,
+        last_use: None,
+        stands_still: Some("the guest is paused".to_owned()),
+    };
+    let samples: Vec<_> = (used.chain([paused]))
+        .map(|idle| Sample::new("idle", serde_json::to_value(idle).unwrap()))
+        .collect();
+    forms!("idle").check(&samples, again::<VmIdle>);
 }
 
 #[test]

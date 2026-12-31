@@ -34,7 +34,7 @@ use roost_types::{
 };
 use serde_json::{Value, json};
 
-use common::{Node, World, create, id, is_look, name, roostd};
+use common::{Node, World, apart_from_idle, create, id, is_look, name, roostd};
 
 impl Node {
     async fn delete(&self, vm: VmId) {
@@ -755,12 +755,12 @@ async fn a_write_respects_versions_managers_and_dry_runs() {
         dry_run: true,
         ..WriteOptions::default()
     };
-    let before = node.vm(vm).await;
+    let before = apart_from_idle(node.vm(vm).await);
     let memory = json!({ "memory": { "mib": 512 } });
     let result = node.patch(vm, memory, dry).await.unwrap();
     assert!(result.changed);
     assert_eq!(result.object.spec.memory.mib, Some(MiB(512)));
-    assert_eq!(node.vm(vm).await, before);
+    assert_eq!(apart_from_idle(node.vm(vm).await), before);
 
     let by = |manager: Option<&str>| WriteOptions {
         manager: manager.map(|manager| name(manager).into()),
@@ -845,7 +845,7 @@ async fn who_gets_into_a_vm_changes_only_with_a_permit_for_it() {
         "cloudInit": { "user": "ops", "sshAuthorizedKeys": ["ssh-ed25519 AAAA vera"] },
     });
     let vm = id(&node.create("web", spec).await);
-    let before = node.vm(vm).await;
+    let before = apart_from_idle(node.vm(vm).await);
     let patch = async |permit, spec| {
         let labels = None;
         let patch = PatchVm {
@@ -877,7 +877,7 @@ async fn who_gets_into_a_vm_changes_only_with_a_permit_for_it() {
     let permit = node.on("vm.clone", vm).await;
     let refused = node.copy(&permit, vm, node.a_clone("copy")).await;
     assert_eq!(refused.unwrap_err().code, ProblemCode::Forbidden);
-    assert_eq!(node.vm(vm).await, before);
+    assert_eq!(apart_from_idle(node.vm(vm).await), before);
 
     let permit = node.on("vm.patch", vm).await;
     let changed = patch(permit, json!({ "cpu": { "vcpus": 3 } })).await;
@@ -929,8 +929,8 @@ async fn a_clone_has_the_disks_and_nothing_that_identifies_the_guest() {
     assert_eq!(copy.status.phase, VmPhase::Stopped);
     assert_eq!(copy.status.desired_power, DesiredPower::Stopped);
     assert_eq!(
-        node.try_clone(vm, ask.clone()).await.unwrap(),
-        copy,
+        apart_from_idle(node.try_clone(vm, ask.clone()).await.unwrap()),
+        apart_from_idle(copy.clone()),
         "the same request"
     );
     let other = CloneVm {

@@ -14,7 +14,7 @@ use std::{
 
 use roost_api::{
     Applied, Condition, DesiredPower, OpState, Operation, PatchVm, PeerKind, Problem, ProblemCode,
-    StopReason, Verdict, Vm,
+    StopReason, Verdict, Vm, VmStatus,
 };
 use roost_auth::{AllowReason, Permit, Privilege, Signer as _, SystemTask, Target};
 use roost_fleet_core::{ReserveReply, Roster};
@@ -471,7 +471,12 @@ fn a_vm_outlives_roostd() {
         assert_ne!(other.status.forwards[0].host, vm.status.forwards[0].host);
         vm
     });
-    assert_eq!(after.status, before.status);
+    // A roostd has not seen who used the VM before it was there.
+    let lasting = |vm: Vm| VmStatus {
+        idle: None,
+        ..vm.status
+    };
+    assert_eq!(lasting(after), lasting(before));
     assert_eq!(world.host.starts(), 2);
 }
 
@@ -1372,9 +1377,14 @@ async fn an_unlock_gives_up_an_operation_that_nobody_drives() {
     let look = world.host.hold_a_look().await;
     let stranded = strand(&node, vm).await;
     let permit = node.on("vm.unlock", vm).await;
+    world.clock.pass(Millis(60_000));
+    let asked = world.clock.now();
     let unlocked = node.vms.unlock(&permit).await.unwrap();
     assert_eq!(unlocked.status.lock, None);
     look.open.notify_one();
+    let seen = async || node.vm(vm).await.status.idle;
+    let idle = node.eventually("the node saw the VM", seen).await;
+    assert!(idle.last_use.unwrap().at >= asked, "it is a use");
     let all = node.vms.operations(&node.admin()).await.unwrap();
     let ended = all.iter().find(|operation| operation.id == stranded);
     let error = ended.unwrap().error.clone().unwrap();
