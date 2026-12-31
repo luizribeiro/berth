@@ -5,6 +5,8 @@ description: Create a short-lived Linux VM for a build or experiment with automa
 
 Run a build or try a package in a fresh VM. When the timer expires, Roost deletes the sandbox and its new disks. Use trusted images and workloads, and keep mutually untrusted tenants on separate hosts.
 
+A sandbox is an ordinary VM with a hard end. For one that goes only after nobody has used it for a while, or to compare both, see [How long VMs live](/docs/lifetimes/).
+
 ## Try a ten-minute VM
 
 On Linux, start with the `debian-13` image from [Your first virtual machine](/docs/start/). Give the sandbox a name so you can use ordinary VM commands with it.
@@ -26,7 +28,7 @@ Redirect output on the host to keep it after the sandbox expires.
 roost vm exec scratch -- uname -a > scratch-kernel.txt
 ```
 
-After saving your work, you can end the sandbox early with `roost vm delete scratch`.
+After saving your work, you can end the sandbox early with `roost vm delete scratch`. If you'd rather keep it, `roost vm set scratch --persistent` removes the timer.
 
 On Linux KVM a sandbox reaches the internet by default. To work offline, pass `--network none` at creation. The [guest agent](/docs/guest-agent/) still works, though Debian may spend two minutes waiting for a network card during boot.
 
@@ -41,8 +43,8 @@ roost vm create nightly --image debian-13 --stop-after 8h --reach internet
 Once the stop timer has expired, clear it before starting the VM again.
 
 ```sh
-roost vm set nightly --keep
+roost vm set nightly --persistent
 roost vm start nightly
 ```
 
-The VM now runs without an expiry. When you're done, [delete the VM and its disk](/docs/start/#optional-cleanup) using `nightly` in place of `my-first-vm`.
+The VM now runs without an expiry and is protected from deletion. When you're done, [delete the VM and its disk](/docs/start/#optional-cleanup) using `nightly` in place of `my-first-vm`.

@@ -24,7 +24,7 @@ roost --context home --via attic vm create worker --image debian-13 --dry-run
 roost --context home --via attic vm create worker --image debian-13 --on attic --dry-run
 ```
 
-Check `WHY NOT` for missing memory, volumes or free ports. Stopped VMs still count against capacity. The eligible node with the highest `SCORE` wins. Spare capacity, a local image and recent failures all affect the score.
+Check `WHY NOT` for missing memory, volumes or free ports. Stopped VMs still count against capacity. If Roost stopped one because nobody used it or its time was up, only its disks do. The eligible node with the highest `SCORE` wins. Spare capacity, a local image and recent failures all affect the score.
 
 Roost pins the named image by digest. A preview reserves nothing. Running the command without `--dry-run` makes a fresh plan.
 

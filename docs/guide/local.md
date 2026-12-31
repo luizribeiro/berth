@@ -57,3 +57,7 @@ Using the original build, finish any moves, copy the data you need outside Roost
 Review saved [contexts](/docs/connections/), scripts and `ROOST_CONTEXT` before issuing commands. The names `local` and `system` always point to this computer, even if a deleted fleet once used that name.
 
 VMs and backups created with a VM profile may not load. Remove `--profile` from your scripts and `placement.profile` from your manifests.
+
+**Don't go back to an earlier build once this version has made a VM or changed the settings of one.** Earlier builds can't read [how long such a VM lives](/docs/lifetimes/). They don't list it and can't stop it, although it may go on running or start with its host. As long as there is one, that node also can't create VMs, find those of other nodes or delete images. The disks stay, and all is back once you run this version again. If you have to go back, stop these VMs first.
+
+A role or token that has `vm.create` but not [`vm.persist`](/docs/access/#grant-access-to-shared-resources) can no longer run a plain `roost vm create`, because that makes a VM that stays. To write a grant with `--persistent`, you need `vm.persist` as well. For an ephemeral VM with a hard end, an earlier `roost vm show` says `is stopped at`, although Roost deletes the VM then.

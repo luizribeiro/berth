@@ -19,6 +19,7 @@ Use the tabs to switch sections. Each has its own sidebar and **Next** links.
 
 - [Choose an image](/docs/images/) or [keep a data disk between VMs](/docs/storage/).
 - [Run a command in the guest](/docs/guest-agent/) or [connect to a web server](/docs/networking/).
+- [Let a VM end by itself](/docs/lifetimes/) once nobody uses it, or save one before it goes.
 - [Find a busy VM with Roostop](/docs/roostop/) or [check a command's progress](/docs/operations/).
 - [Save a repeatable setup in JSON](/docs/declarative/).
 - [Take a snapshot](/docs/snapshots/) before a risky change or [back up a VM](/docs/backups/) to another drive.

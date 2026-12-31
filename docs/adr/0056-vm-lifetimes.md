@@ -79,7 +79,7 @@ asks how long a VM lives asks that, and it replaces `deleted_after()` and `on_ex
 
 | Signal | Where it comes from |
 | --- | --- |
-| An `exec`, `ssh`, `connect` or `cp` is open | `Node::open` in roostd, which all of them go through |
+| An `exec`, `ssh` or `cp` is open, or a connection through `connect`. One that only listens does not count. | `Node::open` in roostd, which all of them go through |
 | Somebody typed on the serial console. An open console alone does not count. | The same |
 | A TCP segment other than a SYN, or a datagram, went to a forwarded port (Linux) | The relay in `roost-launch` |
 | Somebody is logged in: a logind session whose class is `user` or begins with `user-`, as that of root does since systemd 256, in any state but `closing`, and not on the serial console | The guest agent |
@@ -194,10 +194,13 @@ asks how long a VM lives asks that, and it replaces `deleted_after()` and `on_ex
   a start. Its reason becomes `requested`, and it claims its CPUs and memory again. If others have them by now, it stays without
   them, and its host does not start it.
 - `vm list` and `vm show` say when a VM would be stopped or deleted, and `vm create` says it once. A day before a deletion there
-  is an event, if the VM is kept for longer than that.
+  is an event, if the VM is kept for longer than that. There is none before a hard end.
+- `vm stop` says beforehand that it deletes a VM with 0. If a VM is kept for 7 days although its spec says less, it says how soon
+  that one goes after the stop. Both times it names what keeps the VM. At a terminal it asks first, also if it cannot find out what
+  the stop does, and without one it goes on. Afterwards it says when the VM goes.
 - **Coming back.** `vm ssh`, `exec`, `cp` and `connect` start a VM that was stopped as idle, and say so. If the idle stop is still
-  under way, they wait for its end first. Without `vm.power`, or if the node has no room by now, they give the reason instead. The
-  API starts nothing by itself.
+  under way, they ask for the start nevertheless, because the refusal counts as use and keeps a VM with 0, and wait for the end of
+  the stop. Without `vm.power`, or if the node has no room by now, they give the reason instead. The API starts nothing by itself.
 
 ### What else depends on it
 
@@ -265,10 +268,10 @@ were called, and it reaches no further than the widest of them. If the VM had no
 
 ### Commands and settings
 
-`vm create`, `vm set` and `vm clone` get `--persistent` and `--ephemeral`, which take no value and exclude each other. The first two
-also get `--idle-timeout` and `--keep-stopped`. `--delete-after` stays and sets `deleteAfterSeconds`. `--stop-after` stays as it is.
-`vm set --persistent` does what `--keep` does today: it also removes a stop time and protects the VM. `--keep` and `roost sandbox` go
-away in step 5.
+`vm create`, `vm set` and `vm clone` get `--persistent` and `--ephemeral`, which take no value and exclude each other. The first
+two also get `--idle-timeout` and `--keep-stopped`. `--delete-after` stays and sets `deleteAfterSeconds`. `--stop-after` stays as
+it is. `vm set --persistent` does what `--keep` does today: it also removes a stop time and protects the VM. `--persistent
+--stop-after` is allowed, because a VM that is stopped then keeps its disks. `--keep` and `roost sandbox` go away in step 5.
 
 | For | Command | Declared |
 | --- | --- | --- |

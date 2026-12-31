@@ -16,6 +16,7 @@ export const sections = [
             label: 'Machines and disks',
             items: [
                 guide('Managing VMs', 'virtual-machines'),
+                guide('How long VMs live', 'lifetimes'),
                 guide('Images', 'images'),
                 guide('Disks and volumes', 'storage'),
                 guide('Local snapshots', 'snapshots'),

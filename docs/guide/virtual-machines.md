@@ -99,7 +99,7 @@ On a [user instance](/docs/installation/#run-as-your-own-user), the node is off 
 
 **Host autostart requires the system service.** On a [NixOS host](/docs/nixos/), `autostart.enabled` in the VM spec lets the host start a VM without waiting for the daemon. `autostart.order` sets the order, lowest first. Autostart is off by default and incompatible with `halted`.
 
-To put a time limit on a new VM, choose `--stop-after 8h` to retain its files or `--delete-after 1h` to delete it with its new disks, after 90 days at the latest. Time runs from creation. See [sandboxes](/docs/sandboxes/) for examples.
+To put a time limit on a new VM, choose `--stop-after 8h` to retain its files or `--delete-after 1h` to delete it with its new disks, after 90 days at the latest. Time runs from creation. See [sandboxes](/docs/sandboxes/) for examples. With `--ephemeral`, Roost stops the VM once nobody uses it and deletes it later. [How long VMs live](/docs/lifetimes/) explains what counts as use and what can delete a VM.
 
 ## Pause without shutting down
 
@@ -154,7 +154,7 @@ roost vm delete copy
 
 ## Stop or delete a VM
 
-For a break, use `roost vm stop builds` and later `roost vm start builds`. Stopping shuts down the guest and keeps its configuration and disks. Roost still counts its vCPUs, RAM and disk space when [placing other VMs](/docs/placement/#read-a-plan).
+For a break, use `roost vm stop builds` and later `roost vm start builds`. Stopping shuts down the guest and keeps its configuration and disks. Only an [ephemeral VM](/docs/lifetimes/#when-a-stopped-vm-goes) is deleted after it has been stopped for a while. Roost still counts its vCPUs, RAM and disk space when [placing other VMs](/docs/placement/#read-a-plan). If Roost itself stopped a VM because nobody used it or its time was up, only the disk space counts.
 
 To keep the root disk for another VM, use `--keep-volumes` when deleting `builds`. [Remove any local snapshots](/docs/snapshots/#retire-a-snapshot) first. **Deletion discards the VM's settings.**
 

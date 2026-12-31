@@ -77,7 +77,7 @@ Some limits decide how long VMs stay. `--vm-persistent off` allows no new VM tha
 
 ## Let new VMs end by themselves
 
-A new VM is persistent unless you say otherwise. It stays until somebody deletes it. With `--persistent off`, new VMs in a project are ephemeral by default. Roost stops such a VM when nobody uses it and deletes it after it has been stopped for a while. Use the same options with `fleet settings` to set this for everybody.
+A new VM is persistent unless you say otherwise. It stays until somebody deletes it. With `--persistent off`, new VMs in a project are ephemeral by default. Roost stops such a VM when nobody uses it and deletes it after it has been stopped for a while. [How long VMs live](/docs/lifetimes/) explains what counts as use and how people save a VM. Use the same options with `fleet settings` to set this for everybody.
 
 ```sh
 roost --context home --via attic access project set lab --persistent off --idle-timeout 2h --keep-stopped 14d
@@ -91,7 +91,7 @@ Look for `persistent`, `idleTimeoutSeconds` and `keepStoppedSeconds` from projec
 - **A persistent VM takes `vm.persist`.** Where new VMs are ephemeral by default, [`vm.create`](/docs/access/#give-ana-a-project) is enough for a request that says nothing about it.
 - **The two timers also work without `--persistent off`.** They apply to every new ephemeral VM whose request names no hard end, so `settings show` lists them even if new VMs are persistent by default. It marks what holds only for ephemeral VMs with `if ephemeral`. An idle timeout is at least five minutes, and neither timer can be longer than 90 days.
 - **With `--keep-stopped 0s`, stopping an ephemeral VM deletes it.** Such a new VM can reach the internet but [not your local network](/docs/networking/).
-- **Deletion protection needs a persistent VM.** Where new VMs are ephemeral by default, a request for a protected VM also has to ask for a persistent one.
+- **Deletion protection needs a persistent VM.** Where new VMs are ephemeral by default, a request for a protected VM also has to ask for a persistent one, as `roost vm create --persistent --protected on` does.
 
 There is no default for a hard end. Use the limit `--max-delete-after`, which also gives an end to new ephemeral VMs that name none. The two timers stay as they would be without it, so Roost still stops and deletes a VM that nobody uses. A worker that a VM creates with a [grant](/docs/grants/) can be busy with work that Roost doesn't see as use. If it has a hard end, it gets only the timers that you set for the project or the fleet.
 

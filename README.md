@@ -196,9 +196,10 @@ This section covers Linux QEMU/KVM. For Apple Silicon, see
 [networking on VZ and QEMU/HVF](docs/macos.md#scope).
 
 By default a persistent VM can reach the internet and your local network.
-The policy blocks direct access to the host. A disposable VM, including one
-created by `roost sandbox run`, gets internet access only. Use `--reach` to
-select a different policy.
+The policy blocks direct access to the host. An ephemeral VM whose deletion time
+you choose, or that is deleted as soon as it stops, gets internet access only. That
+includes one created by `roost sandbox run`. Use `--reach` to select a different
+policy. [How long VMs live](docs/guide/lifetimes.md) says what can delete a VM.
 
 | `--reach` | The VM reaches |
 | --- | --- |

@@ -37,6 +37,12 @@ If that list has your VM, run `unset ROOST_CONTEXT ROOST_INSTANCE` and `roost co
 
 If the right fleet still looks empty, check `roost whoami` and your [permissions](/docs/access/). Check `roost node list` for unreachable hosts. Test [the relay path](/docs/architecture/#how-machines-find-each-other) if direct connections fail.
 
+## A VM stopped or disappeared by itself
+
+`stopped  idle` in `roost vm show NAME` means that nobody had used the VM for as long as its idle timeout says. Run `roost vm ssh NAME` or `roost vm start NAME` to bring it back, and `roost vm set NAME --persistent` to keep it from happening again.
+
+If the VM is gone, look for its deletion in `roost audit`, or among the events of its node with `roost --via NODE events --since 0`. Only an ephemeral VM is deleted by itself. See [what can delete a VM](/docs/lifetimes/#what-can-delete-a-vm) and [how to keep detached work running](/docs/lifetimes/#keep-detached-work-running).
+
 ## A VM runs but SSH doesn't work
 
 Use the name of your running VM in place of `my-first-vm`.
