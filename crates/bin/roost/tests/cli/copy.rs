@@ -16,7 +16,7 @@ use tokio::{io::AsyncReadExt as _, io::AsyncWriteExt as _, process::Command};
 use crate::server::{Answer, Node, Seen, problem, stream};
 
 /// Runs what the client asks the guest to run.
-fn guest(seen: &Seen) -> Answer {
+pub fn guest(seen: &Seen) -> Answer {
     let request: Value = serde_json::from_str(seen.query("request").unwrap()).unwrap();
     let argv: Vec<String> = serde_json::from_value(request["argv"].clone()).unwrap();
     let env: BTreeMap<String, String> = serde_json::from_value(request["env"].clone()).unwrap();

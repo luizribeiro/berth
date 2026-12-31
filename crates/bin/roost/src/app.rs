@@ -246,29 +246,16 @@ impl App {
                 }
             }
         });
-        // The node does not hear that nobody waits here.
-        let goes_on = || {
-            let (id, node) = (&operation.id, &operation.node);
-            format!("the operation goes on; follow it with `roost op wait {id} --node {node}`")
-        };
         let done = tokio::select! {
             done = done => Some(done),
             _ = tokio::signal::ctrl_c() => None,
         };
         drop(progress);
         let Some(done) = done else {
-            output::note(format!("roost: {}", goes_on()));
+            output::note(format!("roost: {}", goes_on(operation)));
             return Err(Exit(INTERRUPTED).into());
         };
-        let done = done.with_context(goes_on)?;
-        if done.state == OpState::Succeeded {
-            return Ok(done);
-        }
-        let problem = done.error.unwrap_or_else(|| {
-            let detail = format!("the operation {} failed without a reason", done.id);
-            Problem::new(ProblemCode::Internal, detail)
-        });
-        Err(ClientError::from(problem).into())
+        Ok(succeeded(done.with_context(|| goes_on(operation))?)?)
     }
 
     /// Ends the connections. Also stores what changed in the fleet, so this device still finds it
@@ -299,6 +286,24 @@ impl App {
         let survey = client.within(NODE_LIMIT).survey().await?;
         self.contexts.refresh(context, survey.chain.roster())
     }
+}
+
+/// The node does not hear that nobody waits for the operation any more.
+pub fn goes_on(operation: &Operation) -> String {
+    let (id, node) = (&operation.id, &operation.node);
+    format!("the operation goes on; follow it with `roost op wait {id} --node {node}`")
+}
+
+/// An operation that is over, or why it failed.
+pub fn succeeded(done: Operation) -> Result<Operation, ClientError> {
+    if done.state == OpState::Succeeded {
+        return Ok(done);
+    }
+    let problem = done.error.unwrap_or_else(|| {
+        let detail = format!("the operation {} failed without a reason", done.id);
+        Problem::new(ProblemCode::Internal, detail)
+    });
+    Err(problem.into())
 }
 
 /// Whether somebody made this choice, or the default leads to a node.

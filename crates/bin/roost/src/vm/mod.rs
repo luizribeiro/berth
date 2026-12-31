@@ -226,6 +226,9 @@ pub enum Command {
 }
 
 #[cfg(test)]
+const COMES_BACK: &str = "starts the VM if it was stopped because nobody used it";
+
+#[cfg(test)]
 pub fn bindings() -> Vec<crate::bindings::Binding> {
     use crate::bindings::bind;
     vec![
@@ -241,8 +244,18 @@ pub fn bindings() -> Vec<crate::bindings::Binding> {
         bind("vm.restore", &ops::BACKUP_RESTORE)
             .and(&ops::VM_RESTORE)
             .note("with `--as` a new VM gets the disks, and with `--over` the VM itself"),
-        bind("vm.ssh", &ops::VM_CONNECT),
-        bind("vm.cp", &ops::VM_EXEC),
+        bind("vm.ssh", &ops::VM_CONNECT)
+            .and(&ops::VM_START)
+            .note(COMES_BACK),
+        bind("vm.exec", &ops::VM_EXEC)
+            .and(&ops::VM_START)
+            .note(COMES_BACK),
+        bind("vm.cp", &ops::VM_EXEC)
+            .and(&ops::VM_START)
+            .note(COMES_BACK),
+        bind("vm.connect", &ops::VM_CONNECT)
+            .and(&ops::VM_START)
+            .note(COMES_BACK),
     ]
 }
 
@@ -270,6 +283,16 @@ impl Which {
 
     pub async fn get(&self, client: &Client) -> Result<Vm, ClientError> {
         get(client, self.path(), self.project.clone()).await
+    }
+}
+
+/// What a command has to say to mean this VM. Another project can have one of the same name.
+fn typed(vm: &Vm) -> String {
+    let name = &vm.metadata.name;
+    let project = vm.metadata.project.as_ref();
+    match project.filter(|project| **project != Name::default_project()) {
+        Some(project) => format!("{name} --project {project}"),
+        None => name.to_string(),
     }
 }
 

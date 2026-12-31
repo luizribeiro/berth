@@ -18,7 +18,7 @@ use tokio::{
 use super::{
     Which,
     ssh::{MORE_KEYS, until_it_lets_in},
-    starting::{Patience, Wait, has_code, is_starting},
+    starting::{Patience, Wait, Waker, has_code, is_starting},
 };
 use crate::{app::App, output, parse};
 
@@ -51,14 +51,15 @@ pub struct Connect {
 }
 
 pub async fn connect(app: &App, options: Connect) -> anyhow::Result<()> {
+    let client = app.client().await?;
     let guest = Guest {
-        client: app.client().await?,
+        waker: Waker::new(app, &client, &options.which, options.wait),
+        client,
         which: options.which,
         port: options.port,
-        wait: options.wait.limit(app),
     };
     if options.stdio {
-        let mut patience = Patience::new(guest.wait);
+        let mut patience = guest.waker.patience();
         let (stream, greeting) = if options.greeted {
             let server = guest.open_to_server(&mut patience).await?;
             let look = async || guest.which.get(&guest.client).await;
@@ -78,7 +79,7 @@ pub async fn connect(app: &App, options: Connect) -> anyhow::Result<()> {
     }
     let which = &guest.which;
     match which.get(&guest.client).await {
-        Ok(vm) => check(&vm, options.port)?,
+        Ok(vm) => check(&guest.waker.up(vm).await?, options.port)?,
         // Whoever may only connect finds out by connecting.
         Err(error) if error.is_denied() => {}
         Err(error) => return Err(error.into()),
@@ -152,7 +153,7 @@ struct Guest {
     client: Client,
     which: Which,
     port: u16,
-    wait: Option<Duration>,
+    waker: Waker,
 }
 
 impl Guest {
@@ -190,7 +191,10 @@ impl Guest {
                     is_ready = vm.status.agent.state == AgentState::Ready;
                     error.into()
                 }
-                Err(error) => return Err(error.into()),
+                Err(error) => {
+                    patience.wake(error).await?;
+                    continue;
+                }
             };
             let what = format!("port {port} of the guest, which is still starting");
             if !patience.lasts(&what).await {
@@ -200,7 +204,7 @@ impl Guest {
     }
 
     async fn serve(&self, connection: TcpStream) -> anyhow::Result<()> {
-        let mut patience = Patience::new(self.wait);
+        let mut patience = self.waker.patience();
         let stream = patience.open(|| self.open()).await?;
         let (reader, writer) = connection.into_split();
         relay(stream, reader, writer, Until::BothAreDone).await

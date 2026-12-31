@@ -66,7 +66,7 @@ fn millis_ago(seconds: u64) -> u64 {
 }
 
 /// Says on both outputs what it got as input, and ends with `code` when there is no more.
-fn shout(code: i32) -> Answer {
+pub fn shout(code: i32) -> Answer {
     stream(async move |mut stream| {
         while let Some((channel, data)) = stream.recv().await.unwrap() {
             match channel {
@@ -181,7 +181,7 @@ async fn a_console_takes_every_byte_of_a_script() {
 }
 
 /// The guest talks after the client has no more to say, as a web server does.
-fn half_close() -> Answer {
+pub fn half_close() -> Answer {
     stream(async |mut stream| {
         let mut got = Vec::new();
         loop {

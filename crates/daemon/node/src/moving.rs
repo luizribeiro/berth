@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
-use roost_api::{DesiredPower, EventAction, Problem, ProblemCode};
+use roost_api::{DesiredPower, EventAction, Problem, ProblemCode, StopReason, StopRecord};
 use roost_auth::Signed;
 use roost_caps::Granted;
 use roost_fleet_core::{HandOver, RESERVATION_TTL, Roster, VmRecord, unsuitable};
@@ -69,6 +69,10 @@ struct Portable {
     agent_user: Option<LoginName>,
     ran: Option<PreviousRun>,
     how: HowTaken,
+    /// Whoever needs the VM again starts it if it was stopped because nobody used it. No other stop is
+    /// here, because a node of an earlier version refuses a field that it does not know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    idle_stop: Option<StopRecord>,
 }
 
 // Volume ids belong to one node. A system disk keeps what it knows of the
@@ -141,6 +145,7 @@ pub(crate) fn portable(row: &VmRow) -> Result<Value, Problem> {
         agent_user: row.agent_user.clone(),
         ran,
         how: how_left(row),
+        idle_stop: (row.last_stop.clone()).filter(|stop| stop.reason == StopReason::Idle),
     };
     serde_json::to_value(data).map_err(|error| internal(error.to_string()))
 }
@@ -411,7 +416,7 @@ impl Node {
             unused: Vec::new(),
             drop: Vec::new(),
             last_run: None,
-            last_stop: None,
+            last_stop: data.idle_stop,
             idled: None,
             ran,
             inherited: Some(Inherited {

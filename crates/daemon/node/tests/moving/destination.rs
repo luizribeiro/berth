@@ -168,9 +168,20 @@ async fn depart<R: Send + 'static>(
 async fn a_staged_vm_survives_restarts_and_only_the_exact_handoff_publishes_it() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let site = boot(dir.path()).await;
-    let (plan, row) = site.plan();
+    let (plan, mut row) = site.plan();
     let (vm, op) = (plan.vm, plan.operation);
     let project = plan.source.peek_unverified().unwrap().project;
+    let mut stop = StopRecord {
+        reason: StopReason::Requested,
+        detail: "as somebody wanted".to_owned(),
+        incarnation: row.last_run.unwrap(),
+        at: NOW,
+    };
+    row.last_stop = Some(stop.clone());
+    // A node of an earlier version would refuse the VM for it.
+    assert!(portable(&row).unwrap().get("idleStop").is_none());
+    stop.reason = StopReason::Idle;
+    row.last_stop = Some(stop.clone());
     let value = portable(&row).unwrap();
     assert!(value.get("digestKey").is_none());
     let d = site.destination();
@@ -266,6 +277,7 @@ async fn a_staged_vm_survives_restarts_and_only_the_exact_handoff_publishes_it()
     assert!(is_arrival(&held));
     assert_eq!(held.definition.identity, row.definition.identity);
     assert_eq!(held.desired_power, DesiredPower::Stopped);
+    assert_eq!(held.last_stop, Some(stop));
     assert_eq!(held.signed, receipt);
     assert_eq!(held.definition.nvram, stage.volumes.nvram);
     assert_ne!(held.digest_key, row.digest_key);

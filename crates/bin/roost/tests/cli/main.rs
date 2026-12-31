@@ -11,6 +11,7 @@ mod contexts;
 mod copy;
 mod failures;
 mod fleet;
+mod idle;
 mod images;
 mod local;
 mod login;

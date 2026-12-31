@@ -617,10 +617,11 @@ impl VmRow {
         self.ran = Some(self.definition.when_run(self.ran.as_ref()));
     }
 
-    /// Whether the end of the latest run that this node saw is written down.
+    /// Whether the end of the latest run that this node saw is written down. One that has moved here
+    /// has had no run on this node.
     pub fn knows_last_stop(&self) -> bool {
         let stopped = self.last_stop.as_ref().map(|stop| stop.incarnation);
-        self.running.is_none() && stopped == self.last_run
+        self.running.is_none() && self.last_run.is_none_or(|run| stopped == Some(run))
     }
 
     /// Somebody stops the VM once more that went down because nobody used it. Whoever starts such a VM
@@ -628,7 +629,9 @@ impl VmRow {
     pub fn is_to_stay_down(&mut self) {
         let run = self.last_run;
         let is_idle = |stop: &&mut StopRecord| {
-            stop.reason == StopReason::Idle && Some(stop.incarnation) == run
+            // One that has moved here has had no run on this node.
+            let is_last = run.is_none_or(|run| run == stop.incarnation);
+            stop.reason == StopReason::Idle && is_last
         };
         if let Some(stop) = self.last_stop.as_mut().filter(is_idle) {
             stop.reason = StopReason::Requested;
@@ -1146,6 +1149,23 @@ mod tests {
         assert!(row.leaves_room(UnixMillis(0)));
         row.last_run = Some(Incarnation::new(UnixMillis(1), [7; 10]));
         assert!(!row.leaves_room(UnixMillis(0)));
+    }
+
+    #[test]
+    fn a_vm_that_moved_here_after_an_idle_stop_stays_down_if_somebody_wants_that() {
+        let (mut moved, mut ran) = (idled(), idled());
+        moved.last_run = None;
+        ran.last_run = Some(Incarnation::new(UnixMillis(1), [7; 10]));
+        for row in [&mut moved, &mut ran] {
+            row.is_to_stay_down();
+        }
+        let reason = |row: &VmRow| row.last_stop.as_ref().unwrap().reason;
+        // The host has never heard of its last run, so nobody need ask it.
+        assert!(moved.knows_last_stop());
+        assert!(!ran.knows_last_stop());
+        assert_eq!(reason(&moved), StopReason::Requested);
+        // How that run ended is not known yet.
+        assert_eq!(reason(&ran), StopReason::Idle);
     }
 
     #[test]

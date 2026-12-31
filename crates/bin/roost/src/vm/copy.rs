@@ -6,12 +6,11 @@ use std::{
     path::{Path, PathBuf},
     pin::pin,
     str::FromStr,
-    time::Duration,
 };
 
 use anyhow::{Context as _, anyhow, bail};
 use bytes::Bytes;
-use roost_api::{ExecQuery, ProblemCode, StreamChannel, VmPath, ops};
+use roost_api::{ExecQuery, ProblemCode, StreamChannel, ops};
 use roost_client::{Client, ClientError, StreamReceiver, StreamSender};
 use roost_types::{ExecRequest, Name, StreamControl, VmRef};
 use tokio::{
@@ -20,8 +19,9 @@ use tokio::{
 };
 
 use super::{
+    Which,
     archive::{Copied, Inlet, Outlet, check_child, pack, unpack},
-    starting::{Patience, Wait},
+    starting::{Wait, Waker},
 };
 use crate::{
     app::App,
@@ -87,12 +87,16 @@ pub async fn copy(app: &App, options: Copy) -> anyhow::Result<()> {
         }
     }
     let guest = async |vm: &VmRef| {
-        anyhow::Ok(Guest {
-            client: app.client().await?,
+        let client = app.client().await?;
+        let which = Which {
             vm: vm.clone(),
             project: project.clone(),
+        };
+        anyhow::Ok(Guest {
+            waker: Waker::new(app, &client, &which, wait),
+            client,
+            which,
             user: user.clone(),
-            wait: wait.limit(app),
         })
     };
     let one_side = || usage("one side has to be a VM, as VM:PATH, and the other this machine");
@@ -145,11 +149,9 @@ pub async fn copy(app: &App, options: Copy) -> anyhow::Result<()> {
 
 struct Guest {
     client: Client,
-    vm: VmRef,
-    project: Option<Name>,
+    which: Which,
     user: Option<String>,
-    /// For how long to wait if the guest is still starting.
-    wait: Option<Duration>,
+    waker: Waker,
 }
 
 /// What a command in the guest left behind.
@@ -194,7 +196,7 @@ impl Guest {
                 let path = path.display();
                 return Err(not_found(format!(
                     "there is no directory {path} in {}",
-                    self.vm
+                    self.which.vm
                 )));
             };
             let parent = path.parent().and_then(Path::to_str).unwrap_or_default();
@@ -219,7 +221,7 @@ impl Guest {
         let ended = self.run(&argv, Some((to_guest, packing)), None).await?;
         let (ended, copied) = ended;
         if ended.code != Some(0) {
-            bail!("tar in {} did not take everything: {ended}", self.vm);
+            bail!("tar in {} did not take everything: {ended}", self.which.vm);
         }
         copied.context("nothing was packed")
     }
@@ -236,7 +238,7 @@ impl Guest {
             return Err(usage(format!(
                 "{full} is no file that tar can pack, because it only says how large it is while \
                  somebody reads it; `roost vm exec {} -- cat {full}` shows it",
-                self.vm
+                self.which.vm
             )));
         }
         let (from_guest, sent) = mpsc::channel(QUEUE);
@@ -257,13 +259,16 @@ impl Guest {
             (None, Err(error)) => Err(error),
             // All of a file that is being written, such as a log, up to where it was when tar came to it.
             (Some(1), Ok(copied)) if ended.is_only_about_changes() => {
-                output::note(format!("changed while tar in {} read it: {ended}", self.vm));
+                output::note(format!(
+                    "changed while tar in {} read it: {ended}",
+                    self.which.vm
+                ));
                 Ok(copied)
             }
             // It can say why there is nothing, or something else that nobody understands.
             (Some(_), Ok(Copied { files: 0, .. })) => Err(self.why_not(path, &ended).await?),
             // What a program says that fails is more than that its archive has no end.
-            _ => bail!("tar in {} did not send everything: {ended}", self.vm),
+            _ => bail!("tar in {} did not send everything: {ended}", self.which.vm),
         }
     }
 
@@ -279,7 +284,7 @@ impl Guest {
                 if self.is("-e", path).await? || self.is("-L", path).await? {
                     bail!(
                         "{path} in {} is no directory, and a directory cannot take its place",
-                        self.vm
+                        self.which.vm
                     );
                 }
                 // Nothing below a new directory can be in the way.
@@ -306,7 +311,7 @@ impl Guest {
         match ended.code {
             Some(0) => Ok(true),
             Some(1) => Ok(false),
-            _ => bail!("cannot look at {path} in {}: {ended}", self.vm),
+            _ => bail!("cannot look at {path} in {}: {ended}", self.which.vm),
         }
     }
 
@@ -335,7 +340,7 @@ impl Guest {
     /// What to say of a path that a program could do nothing with. It can be there, where this user
     /// may not look.
     async fn why_not(&self, path: &str, ended: &Ended) -> anyhow::Result<anyhow::Error> {
-        let vm = &self.vm;
+        let vm = &self.which.vm;
         let look = ["ls", "-d", "--", or_here(path)];
         let (looked, _) = self.run(&look, None, None).await?;
         Ok(match looked.code {
@@ -370,18 +375,16 @@ impl Guest {
             pty: None,
         };
         let query = ExecQuery {
-            project: self.project.clone(),
+            project: self.which.project.clone(),
             request: serde_json::to_string(&request)?,
         };
-        let path = VmPath {
-            vm: self.vm.clone(),
+        let open = || {
+            let path = self.which.path();
+            self.client.stream(&ops::VM_EXEC, path, query.clone())
         };
-        let mut patience = Patience::new(self.wait);
+        let mut patience = self.waker.patience();
         let stream = patience
-            .open(|| {
-                self.client
-                    .stream(&ops::VM_EXEC, path.clone(), query.clone())
-            })
+            .open(open)
             .await
             .map_err(|error| self.explained(argv, error))?;
         let (sender, receiver) = stream.split();
@@ -409,7 +412,7 @@ impl Guest {
         let code = error.problem().map(|problem| problem.code);
         match (code, error.problem()) {
             (Some(ProblemCode::AgentUnavailable), Some(problem)) => {
-                let vm = &self.vm;
+                let vm = &self.which.vm;
                 let mut problem = problem.clone();
                 let hints = [
                     problem.hint.take(),

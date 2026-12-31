@@ -12,7 +12,7 @@ use tokio::time::{Instant, sleep, timeout, timeout_at};
 use super::{
     Which,
     connect::BOOT,
-    starting::{AGENT, PAUSE, Patience, Wait},
+    starting::{AGENT, PAUSE, Patience, Wait, Waker},
 };
 use crate::{
     Global,
@@ -50,10 +50,12 @@ pub struct Ssh {
 
 pub async fn ssh(app: &App, options: Ssh) -> anyhow::Result<()> {
     let client = app.client().await?;
-    let mut vm = options.which.get(&client).await?;
+    let waker = Waker::new(app, &client, &options.which, options.wait);
+    // Here and not in the command that ssh starts, because the guest may have to say who logs in.
+    let mut vm = waker.up(waker.look().await?).await?;
     if options.user.is_none() && created_user(&vm).is_none() {
         let patience = Patience::new(options.wait.limit(app));
-        vm = until_known(vm, patience, async || options.which.get(&client).await).await?;
+        vm = until_known(vm, patience, async || waker.look().await).await?;
     }
     if let Some(limit) = options.wait.limit(app) {
         // A guest that restarts by itself goes on in the same run, and has a new agent then.
@@ -61,8 +63,7 @@ pub async fn ssh(app: &App, options: Ssh) -> anyhow::Result<()> {
         let left = since
             .and_then(|since| left(since, KEYS))
             .unwrap_or_default();
-        let look = async || options.which.get(&client).await;
-        vm = until_let_in(vm, left.min(limit), look).await;
+        vm = until_let_in(vm, left.min(limit), async || waker.look().await).await;
     }
     app.finish().await;
     let id: VmId = vm.metadata.id.parse().context("the id of the VM")?;

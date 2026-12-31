@@ -8,7 +8,7 @@ use roost_types::{ExecRequest, PtySize};
 use super::{
     Which,
     session::{End, Session, by_signal},
-    starting::{Patience, Wait},
+    starting::{Wait, Waker},
 };
 use crate::{
     app::App,
@@ -63,7 +63,7 @@ pub async fn exec(app: &App, options: Exec) -> anyhow::Result<()> {
         request: serde_json::to_string(&request)?,
     };
     let client = app.client().await?;
-    let mut patience = Patience::new(options.wait.limit(app));
+    let mut patience = Waker::new(app, &client, which, options.wait).patience();
     let stream = patience
         .open(|| client.stream(&ops::VM_EXEC, which.path(), query.clone()))
         .await?;
