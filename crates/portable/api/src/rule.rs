@@ -158,6 +158,8 @@ object_family! {
         Any OpenNetwork: [NetworkExpose],
         /// the project of the VM, when it may run VMs of its own
         Any Nested: [VmNest],
+        /// the project of the VM, when it is persistent
+        Any Persistent: [VmPersist],
         /// each node that may run the VM, when the spec says where it should
         Any Node: [NodeTarget],
     }
@@ -181,13 +183,15 @@ pub enum Named {
     /// how its node was chosen.
     ByCopy,
     /// Of what a change adds. No guest may change a VM, so no size is compared with a grant. Whether the
-    /// VM may run VMs of its own is asked about the VM itself, because a right on one VM is enough for
-    /// that VM.
+    /// VM may run VMs of its own, and whether it is persistent, is asked about the VM itself, because a
+    /// right on one VM is enough for that VM.
     ByChange,
     /// For a move, at the destination. It takes `storage.use` on the pool of each disk, `network.use` on
     /// the network of the project when the VM has an interface, `network.expose` on that when the guest
     /// reaches services of the host or a port is open on more than the loopback address, and `vm.nest`
     /// in the project when the VM may run VMs of its own.
+    ///
+    /// `vm.persist` is not in it, because a move makes no VM persistent.
     ///
     /// Images and volumes are not in it. A move brings the contents of the disks along, and the image
     /// that the VM began with can be gone. A VM with a volume cannot move at all. The pool of that disk
@@ -209,6 +213,10 @@ impl Named {
             SpecUse::Nested => match self {
                 Self::Everything | Self::ByCopy | Self::ByMove => true,
                 Self::ByChange => false,
+            },
+            SpecUse::Persistent => match self {
+                Self::Everything | Self::ByCopy => true,
+                Self::ByChange | Self::ByMove => false,
             },
         }
     }

@@ -104,6 +104,7 @@ async fn a_restore_takes_every_right_that_the_new_vm_takes() {
         Privilege::VmConfigure,
         Privilege::VmCredentials,
         Privilege::VmCreate,
+        Privilege::VmPersist,
         Privilege::StorageUse,
         Privilege::NetworkUse,
     ];

@@ -432,6 +432,7 @@ mod tests {
                     Privilege::NetworkUse,
                     Privilege::NetworkExpose,
                     Privilege::VmNest,
+                    Privilege::VmPersist,
                     Privilege::GrantBind,
                     Privilege::ImageUse,
                     Privilege::VmPower,

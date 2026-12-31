@@ -254,6 +254,7 @@ fn a_spec_is_checked_for_everything_it_names() {
             Privilege::NetworkUse,
             Privilege::NetworkExpose,
             Privilege::VmNest,
+            Privilege::VmPersist,
             Privilege::NodeTarget,
         ] {
             assert!(op.uses().contains(&privilege), "{op:?} {privilege}");

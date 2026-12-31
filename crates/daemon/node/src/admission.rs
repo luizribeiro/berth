@@ -7,7 +7,7 @@ use roost_api::{
 };
 use roost_auth::{
     BodyDigest, Denied, DenyCode, KeyDirectory, Lease, OwnerChain, Permit, PolicyKind, Principal,
-    Signed, SignerId, VerifyError,
+    Privilege, Signed, SignerId, Target, VerifyError,
 };
 use roost_fleet_core::{
     AdvertFacts, CommitReply, NodeAdvert, OutcomeReply, PoolFacts, QuoteReply, QuoteRequest,
@@ -412,8 +412,30 @@ impl Node {
         }
     }
 
+    /// What holds for new VMs may have changed since somebody decided whether the caller may have
+    /// this one, and then it can be persistent now and was not then.
+    pub fn check_persistent(
+        &self,
+        permit: &Permit,
+        project: &Name,
+        spec: &CompleteSpec,
+    ) -> Result<(), Denied> {
+        if spec.lifetime().is_ephemeral() {
+            return Ok(());
+        }
+        let vm = Target::new_vm(project.clone(), self.deps.node.id);
+        permit
+            .require_use(Privilege::VmPersist, &vm)
+            .map_err(|denied| {
+                let detail = "a VM that stays until somebody deletes it takes vm.persist, and one that \
+                              is deleted after a time does not";
+                Denied::new(denied.code, detail)
+            })
+    }
+
     async fn hold_new(
         &self,
+        permit: &Permit,
         request: ReserveRequest,
         create: CreateVm,
         owner: Ownership,
@@ -441,6 +463,11 @@ impl Node {
         // Once, so that the VM is the one that was compared with the lease.
         let levels = here.levels(&project.name);
         let completed = settings::complete_to_run(&create.spec, asker, &levels)?;
+        if let Err(denied) = self.check_persistent(permit, &project.name, &completed.spec) {
+            // Another node may have a limit under which the VM does not stay.
+            let refusal = refuse(RefusalClass::Policy, denied.detail, Some("persistent"));
+            return Ok(ReserveReply::Refuse(refusal));
+        }
         let initial = initial_power(completed.spec.run_strategy());
         let completed = completed
             .for_image_host(self.platform.offers(), None)
@@ -783,7 +810,7 @@ impl Admission for Handle {
         if let Some(reply) = self.used(vm, &asked_by, body).await? {
             return Ok(reply);
         }
-        let reply = self.hold_new(request, create, owner, asked_by.clone());
+        let reply = self.hold_new(permit, request, create, owner, asked_by.clone());
         let reply = match reply.await {
             Err(problem) if problem.code == ProblemCode::Unsupported => {
                 Ok(ReserveReply::Refuse(unsupported(problem)))

@@ -1,0 +1,222 @@
+//! A VM that stays until somebody deletes it takes `vm.persist`, whichever way somebody tries it.
+
+use http::StatusCode;
+use roost_api::{ProblemCode, Vm, ops};
+use roost_auth::{BuiltinRole, PolicySpec, Privilege, RoleSpec};
+use serde_json::{Value, json};
+
+use crate::world::{Answer, Caller, World, acl, code, request, root, user};
+
+/// Operates everything, and has no `vm.persist`.
+const TEMPORARY: Caller = Caller::Keyless;
+
+const WORDS: [&str; 4] = ["persistent", "ttlSeconds", "onExpire", "deleteAfterSeconds"];
+
+async fn world() -> World {
+    let world = World::new().await;
+    let mut privileges = BuiltinRole::Operator.privileges();
+    privileges.remove(&Privilege::VmPersist);
+    let role = RoleSpec {
+        privileges,
+        ..RoleSpec::default()
+    };
+    world.fleet.put("keyless", &PolicySpec::Role(role));
+    world
+}
+
+fn ends(seconds: u32) -> Value {
+    json!({ "deleteAfterSeconds": seconds, "protected": false })
+}
+
+/// Every wording that makes a new VM persistent.
+fn lasting() -> [Value; 5] {
+    [
+        json!({}),
+        json!({ "persistent": true }),
+        json!({ "ttlSeconds": 3600 }),
+        json!({ "ttlSeconds": 3600, "onExpire": "stop" }),
+        json!({ "persistent": true, "ttlSeconds": 3600 }),
+    ]
+}
+
+fn assert_refused(answer: &Answer) {
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+    assert_eq!(code(&answer.body), Some(ProblemCode::Forbidden));
+    let detail = answer.body["detail"].as_str().unwrap();
+    assert!(detail.contains("vm.persist"), "{detail}");
+    let hint = answer.body["hint"].as_str().unwrap();
+    assert!(hint.contains("--delete-after"), "{hint}");
+}
+
+fn assert_done(answer: &Answer) {
+    assert!(answer.status.is_success(), "{}", answer.body);
+}
+
+async fn stop(world: &World, vm: &Vm) {
+    world.idle(vm).await;
+    let path = format!("/v1/vms/{}/stop?force=true", vm.metadata.id);
+    assert_done(
+        &world
+            .send(root(), request("POST", &path, &Value::Null))
+            .await,
+    );
+    world.idle(vm).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_vm_that_stays_takes_a_right_of_its_own() {
+    let world = world().await;
+    for (n, spec) in lasting().into_iter().enumerate() {
+        assert_refused(&world.create_as(TEMPORARY, &format!("no-{n}"), &spec).await);
+        assert_done(&(world.create_as(Caller::Admin, &format!("yes-{n}"), &spec)).await);
+        let plan = json!({ "project": "lab", "spec": spec });
+        let plan = request("POST", "/v1/placement/plan", &plan);
+        assert_refused(&world.ask(TEMPORARY, ops::PLACEMENT_PLAN.spec, plan).await);
+    }
+    for (called, spec) in [
+        ("old", json!({ "ttlSeconds": 3600, "onExpire": "delete" })),
+        ("hour", json!({ "onExpire": "delete" })),
+        ("job", ends(3600)),
+    ] {
+        let made = world.create_as(TEMPORARY, called, &spec).await;
+        assert_done(&made);
+        assert_eq!(made.body["vm"]["spec"]["persistent"], false);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_change_that_keeps_a_vm_takes_the_right() {
+    let world = world().await;
+    assert_done(&world.create_as(TEMPORARY, "job", &ends(90_000)).await);
+    let job = world.vm_named("job").await;
+    let path = format!("/v1/vms/{}", job.metadata.id);
+    let put = async |caller, end: &Value| {
+        let before = world.idle(&job).await;
+        let mut spec = serde_json::to_value(&before.spec).unwrap();
+        for word in WORDS {
+            spec[word] = end[word].clone();
+        }
+        let put = request("PUT", &path, &json!({ "spec": spec }));
+        world.ask(caller, ops::VM_PUT.spec, put).await
+    };
+    let forever = json!({ "persistent": true, "deleteAfterSeconds": null });
+    let stops = json!({ "ttlSeconds": 100_000, "onExpire": "stop" });
+    let hidden = json!({ "persistent": true, "cpu": { "vcpus": 3 } });
+    for change in [&forever, &stops, &hidden] {
+        assert_refused(&world.change_as(TEMPORARY, &job, change).await);
+    }
+    for end in [&forever, &stops] {
+        assert_refused(&put(TEMPORARY, end).await);
+    }
+    // Which says nothing about the lifetime.
+    let silent = put(TEMPORARY, &json!({})).await;
+    assert_done(&silent);
+    assert_eq!(silent.body["changed"], false);
+    assert_eq!(world.idle(&job).await.spec, job.spec);
+    // The rest of an ephemeral VM is theirs to change, and so is a later end.
+    for change in [json!({ "cpu": { "vcpus": 3 } }), ends(100_000)] {
+        assert_done(&world.change_as(TEMPORARY, &job, &change).await);
+    }
+
+    assert_done(&world.change_as(Caller::Admin, &job, &forever).await);
+    // It is persistent already, and stays so with a stop time.
+    let rest = json!({ "cpu": { "vcpus": 2 } });
+    for change in [&forever, &rest, &stops] {
+        let changed = world.change_as(TEMPORARY, &job, change).await;
+        assert_done(&changed);
+        assert_eq!(changed.body["object"]["spec"]["persistent"], true);
+    }
+    assert_done(&put(TEMPORARY, &json!({ "ttlSeconds": 200_000 })).await);
+    // Whoever may not keep a VM may still give one up, and then not take that back.
+    assert_done(&world.change_as(TEMPORARY, &job, &ends(3600)).await);
+    assert_refused(&world.change_as(TEMPORARY, &job, &forever).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_right_on_one_vm_keeps_that_vm_and_makes_no_other() {
+    let world = world().await;
+    for called in ["job", "other"] {
+        assert_done(&world.create_as(TEMPORARY, called, &ends(3600)).await);
+    }
+    let (job, other) = (world.vm_named("job").await, world.vm_named("other").await);
+    let role = RoleSpec {
+        privileges: [Privilege::VmPersist].into(),
+        ..RoleSpec::default()
+    };
+    world.fleet.put("keeper", &PolicySpec::Role(role));
+    let path = format!("/vms/{}", job.metadata.id);
+    world
+        .fleet
+        .put("kay-job", &acl(&path, user("kay"), "keeper"));
+    let stays = json!({ "persistent": true });
+    assert_done(&world.change_as(TEMPORARY, &job, &stays).await);
+    assert_refused(&world.change_as(TEMPORARY, &other, &stays).await);
+    assert_refused(&world.create_as(TEMPORARY, "new", &json!({})).await);
+}
+
+/// The copy has the lifetime of its original.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_of_a_vm_that_stays_takes_the_right() {
+    let world = world().await;
+    // He may do everything with the original but keep its copy.
+    let every = Privilege::ALL.iter().copied();
+    let most = every.filter(|one| one.fits_a_role() && *one != Privilege::VmPersist);
+    let role = RoleSpec {
+        privileges: most.collect(),
+        ..RoleSpec::default()
+    };
+    world.fleet.put("keyless", &PolicySpec::Role(role));
+    let copy = async |of: &Vm, caller: Caller, called: &str| {
+        let path = format!("/v1/vms/{}/clone", of.metadata.id);
+        let clone = request("POST", &path, &json!({ "name": called }));
+        world.ask(caller, ops::VM_CLONE.spec, clone).await
+    };
+    for (called, end) in [("web", json!({})), ("clock", json!({ "ttlSeconds": 3600 }))] {
+        assert_done(&world.create_as(Caller::Admin, called, &end).await);
+        let vm = world.vm_named(called).await;
+        stop(&world, &vm).await;
+        assert_refused(&copy(&vm, TEMPORARY, "no").await);
+        assert_done(&copy(&vm, Caller::Admin, &format!("{called}-2")).await);
+    }
+    assert_done(&world.create_as(TEMPORARY, "job", &ends(3600)).await);
+    let job = world.vm_named("job").await;
+    stop(&world, &job).await;
+    let copied = copy(&job, TEMPORARY, "job-2").await;
+    assert_done(&copied);
+    assert_eq!(copied.body["vm"]["spec"]["persistent"], false);
+}
+
+/// Whoever restores a backup sends the spec, so what the backup says decides nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_vm_from_a_backup_takes_the_right_if_it_stays() {
+    let world = world().await;
+    let every = Privilege::ALL.iter().copied();
+    let most = every.filter(|one| one.fits_a_role() && *one != Privilege::VmPersist);
+    let role = RoleSpec {
+        privileges: most.collect(),
+        ..RoleSpec::default()
+    };
+    world.fleet.put("keyless", &PolicySpec::Role(role));
+    let web = world.vm("web").await;
+    let op = ops::BACKUP_RESTORE.spec;
+    let call = world.call(op, &web);
+    let node = format!("/nodes/{}/", world.me());
+    let path = call.uri().to_string().replace("/nodes/home/", &node);
+    let body: Value = serde_json::from_slice(call.body()).unwrap();
+    let restore = async |end: &Value| {
+        let mut body = body.clone();
+        for word in WORDS {
+            body["spec"][word] = end[word].clone();
+        }
+        world
+            .ask(TEMPORARY, op, request("POST", &path, &body))
+            .await
+    };
+    for mut end in lasting() {
+        // A restore has to say so.
+        end["persistent"] = json!(true);
+        assert_refused(&restore(&end).await);
+    }
+    let made = restore(&ends(3600)).await;
+    assert_ne!(made.status, StatusCode::FORBIDDEN, "{}", made.body);
+}

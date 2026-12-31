@@ -93,17 +93,18 @@ impl SpecTargets {
             run_strategy: _,
             stop: _,
             autostart: _,
-            persistent: _,
             idle_timeout_seconds: _,
             keep_stopped_seconds: _,
             delete_after_seconds: _,
-            ttl_seconds: _,
-            on_expire: _,
             protected: _,
             delegate: _,
             // Asked for below, where they have a value.
             cpu: _,
             nics: _,
+            // Asked for below, all three as the lifetime.
+            persistent: _,
+            ttl_seconds: _,
+            on_expire: _,
         } = &**spec;
         let mut all = Vec::new();
         let (mut images, mut pools) = (BTreeSet::new(), BTreeSet::new());
@@ -162,6 +163,10 @@ impl SpecTargets {
         if spec.nested() {
             let vm = Target::new_vm(at.project.clone(), at.node);
             all.push((SpecUse::Nested, vm));
+        }
+        if !spec.lifetime().is_ephemeral() {
+            let vm = Target::new_vm(at.project.clone(), at.node);
+            all.push((SpecUse::Persistent, vm));
         }
         if *target != PlacementTarget::Auto {
             let nodes = candidates.iter();
@@ -341,6 +346,7 @@ mod tests {
                 "network.use /projects/lab",
                 "network.expose /projects/lab",
                 "vm.nest /projects/lab",
+                "vm.persist /projects/lab",
                 &format!("node.target /nodes/{ME}"),
             ]
         );
@@ -372,10 +378,32 @@ mod tests {
 
     #[test]
     fn a_plain_spec_needs_little() {
-        let needs = needs(json!({ "nics": {}, "cpu": { "nested": false } })).unwrap();
+        let little = json!({ "nics": {}, "cpu": { "nested": false }, "deleteAfterSeconds": 3600 });
+        let needs = needs(little).unwrap();
         assert_eq!(uses(&needs), [""; 0]);
         assert_eq!((needs.demand.disk, needs.demand.exposes), (GiB(0), false));
         assert!(!needs.demand.nested);
+    }
+
+    #[test]
+    fn a_vm_that_stays_needs_a_right_of_its_own() {
+        for (lifetime, stays) in [
+            (json!({}), true),
+            (json!({ "persistent": true }), true),
+            (json!({ "ttlSeconds": 3600 }), true),
+            (json!({ "ttlSeconds": 3600, "onExpire": "stop" }), true),
+            (json!({ "ttlSeconds": 3600, "onExpire": "delete" }), false),
+            (json!({ "deleteAfterSeconds": 3600 }), false),
+            (json!({ "idleTimeoutSeconds": 3600 }), false),
+            (json!({ "persistent": false }), false),
+        ] {
+            let mut spec = json!({ "nics": {} });
+            roost_spec::merge(&mut spec, lifetime.clone());
+            let needs = needs(spec).unwrap();
+            let right = ["vm.persist /projects/lab".to_owned()];
+            let expected = if stays { &right[..] } else { &[] };
+            assert_eq!(uses(&needs), expected, "{lifetime}");
+        }
     }
 
     #[test]

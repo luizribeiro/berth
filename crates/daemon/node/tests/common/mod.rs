@@ -802,7 +802,8 @@ impl Node {
             uid,
             manifest: None,
         };
-        let permit = self.permit_for(&context, &admin, "vm.create", &target, &[], None);
+        let stays = (Privilege::VmPersist, target.clone());
+        let permit = self.permit_for(&context, &admin, "vm.create", &target, &[stays], None);
         let who = ChannelPrincipal::LocalAdmin {
             uid,
             manifest: None,
@@ -926,6 +927,7 @@ impl Node {
         let also = [
             Privilege::VmCredentials,
             Privilege::VmDelete,
+            Privilege::VmPersist,
             Privilege::VmPower,
         ];
         let permit = self.on_with("vm.patch", vm, &also).await;

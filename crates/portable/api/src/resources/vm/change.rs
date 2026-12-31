@@ -24,6 +24,7 @@ ops! {
                 Spec(ByChange),
                 On(ChangeObject::Entered),
                 On(ChangeObject::Nested),
+                On(ChangeObject::Persistent),
                 On(ChangeObject::Opened),
                 On(ChangeObject::Deleted),
                 On(ChangeObject::Stopped),
@@ -42,6 +43,7 @@ ops! {
                 Spec(ByChange),
                 On(ChangeObject::Entered),
                 On(ChangeObject::Nested),
+                On(ChangeObject::Persistent),
                 On(ChangeObject::Opened),
                 On(ChangeObject::Deleted),
                 On(ChangeObject::Stopped),
@@ -78,6 +80,8 @@ object_family! {
         Itself Entered: [VmCredentials],
         /// the VM, when it may run VMs of its own and could not do so before
         Itself Nested: [VmNest],
+        /// the VM, when it is persistent and was not before
+        Itself Persistent: [VmPersist],
         /// the VM, when its guest reaches services of the host and did not do so before
         Itself Opened: [NetworkExpose],
         /// the VM, when it is deleted by itself and would not have been, or not so soon

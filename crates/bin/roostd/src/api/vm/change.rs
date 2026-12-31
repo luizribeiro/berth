@@ -68,6 +68,7 @@ impl Call {
                 ChangeObject::Switched => false,
                 ChangeObject::Entered => names_user_data || !new.same_credentials(current),
                 ChangeObject::Nested => new.newly_nested(current),
+                ChangeObject::Persistent => new.newly_persistent(current),
                 // The node looks for this right on the VM, and the spec names the network.
                 ChangeObject::Opened => spec.reach() == Some(Reach::All),
                 ChangeObject::Deleted => ends.contains(&SoonerEnd::Deleted),
@@ -108,6 +109,7 @@ impl Call {
                     ChangeObject::Switched
                     | ChangeObject::Entered
                     | ChangeObject::Nested
+                    | ChangeObject::Persistent
                     | ChangeObject::Opened
                     | ChangeObject::Deleted
                     | ChangeObject::Stopped => Ok(Vec::new()),
@@ -193,6 +195,7 @@ async fn patch(
                 ChangeObject::Switched => vec![target.clone()],
                 ChangeObject::Entered
                 | ChangeObject::Nested
+                | ChangeObject::Persistent
                 | ChangeObject::Opened
                 | ChangeObject::Deleted
                 | ChangeObject::Stopped => Vec::new(),

@@ -132,7 +132,8 @@ impl CompleteSpec {
     /// another placement. When a VM boots from a disk says nothing about whose data that is. An
     /// interface that reaches less than before is not changed by that, and one that is changed
     /// otherwise reaches more here only if that is new. Everything else is as it is here, except for
-    /// nesting: whether that is new is a question about the whole VM, for [`Self::newly_nested`].
+    /// nesting: whether that is new is a question about the whole VM, for [`Self::newly_nested`]. So
+    /// is [`Self::newly_persistent`].
     #[must_use]
     pub fn added_to(&self, old: &Self) -> Self {
         let unordered = |disk: &crate::DiskSpec| crate::DiskSpec {
@@ -166,6 +167,11 @@ impl CompleteSpec {
     /// Whether this lets the guest run VMs of its own, and `old` did not.
     pub fn newly_nested(&self, old: &Self) -> bool {
         self.nested() && !old.nested()
+    }
+
+    /// Whether this VM stays until somebody deletes it, and `old` did not.
+    pub fn newly_persistent(&self, old: &Self) -> bool {
+        !self.lifetime().is_ephemeral() && old.lifetime().is_ephemeral()
     }
 
     pub fn into_inner(self) -> VmSpec {

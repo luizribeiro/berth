@@ -851,7 +851,9 @@ async fn what_a_vm_uses_needs_rights_too() {
     let image = json!({ "disks": { "root": { "source": { "image": "gold" }, "size": 8 } } });
     // An operator may use every volume of the project, so this takes somebody who can do less.
     let role = json!({
-        "privileges": ["vm.create", "vm.read", "node.target", "network.use", "storage.use"],
+        "privileges": [
+            "vm.create", "vm.persist", "vm.read", "node.target", "network.use", "storage.use",
+        ],
     });
     fleet.put("roles", "maker", role).await.unwrap();
     let wide = [

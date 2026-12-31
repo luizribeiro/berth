@@ -188,7 +188,7 @@ fn takes_everything() -> Value {
     })
 }
 
-const FOR_EVERYTHING: [&str; 12] = [
+const FOR_EVERYTHING: [&str; 13] = [
     "0 image.use /images",
     "1 volume.use /volumes/data",
     // The image of the third disk needs the same right as that of the first.
@@ -201,7 +201,8 @@ const FOR_EVERYTHING: [&str; 12] = [
     "9 network.use /projects/lab",
     "10 network.expose /projects/lab",
     "11 vm.nest /projects/lab",
-    "12 node.target /nodes/home",
+    "12 vm.persist /projects/lab",
+    "13 node.target /nodes/home",
 ];
 
 #[tokio::test(flavor = "multi_thread")]
@@ -270,8 +271,14 @@ async fn a_new_vm_of_a_caller_without_a_key_is_refused_with_its_plan() {
 
     make(&world, "network.use", "/projects/lab");
     let (answer, log) = decided().await;
+    let detail = "vm.persist on /projects/lab is not allowed";
+    assert_eq!(answer.body["detail"], detail, "{}", answer.body);
+    assert_eq!(log[2..], [("placement.plan".to_owned(), refused(2))]);
+
+    make(&world, "vm.persist", "/projects/lab");
+    let (answer, log) = decided().await;
     assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
-    let ops: Vec<_> = log[2..].iter().map(|(op, _)| &**op).collect();
+    let ops: Vec<_> = log[3..].iter().map(|(op, _)| &**op).collect();
     assert_eq!(ops, ["placement.plan", "vm.create"]);
 }
 
@@ -335,6 +342,38 @@ async fn a_change_needs_what_it_adds_and_then_rights_on_the_vm() {
             ],
         );
         assert_eq!(needed, expected, "{}", op.id);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_keeps_a_vm_needs_that_right_after_nesting() {
+    for op in [ops::VM_PUT.spec, ops::VM_PATCH.spec] {
+        let world = World::new().await;
+        let job = json!({ "spec": { "nics": {}, "deleteAfterSeconds": 90_000 } });
+        let web = web(&world, job).await;
+        let path = format!("/vms/{}", web.metadata.id);
+        let mut spec = json!({
+            "cpu": { "nested": true }, "nics": { "lan": { "reach": "all" } },
+            "persistent": true, "ttlSeconds": 3600,
+        });
+        if op.id == "vm.patch" {
+            spec["deleteAfterSeconds"] = Value::Null;
+        }
+        give(&world, "vm.configure", &path);
+        give(&world, "vm.read", &path);
+        let ask = || {
+            let body = json!({ "spec": spec });
+            request(op.method.key(), &format!("/v1{path}"), &body)
+        };
+        let (needed, _) = all_missing(&world, op, ask).await;
+        let expected = [
+            "0 network.use /projects/lab",
+            "1 network.expose /projects/lab",
+            "2 vm.nest VM",
+            "3 vm.persist VM",
+            "5 vm.power VM",
+        ];
+        assert_eq!(needed, on(&path, &expected), "{}", op.id);
     }
 }
 
@@ -443,9 +482,10 @@ async fn a_copy_needs_what_it_takes_and_then_rights_on_the_original() {
             "2 network.use /projects/lab",
             "3 network.expose /projects/lab",
             "4 vm.nest /projects/lab",
-            "5 vm.configure VM",
-            "6 vm.credentials VM",
-            "7 vm.create /projects/lab",
+            "5 vm.persist /projects/lab",
+            "6 vm.configure VM",
+            "7 vm.credentials VM",
+            "8 vm.create /projects/lab",
         ],
     );
     assert_eq!(needed, expected);
@@ -488,9 +528,10 @@ async fn a_vm_from_a_backup_needs_what_a_copy_does_and_can_name_nothing_else() {
             "2 network.use /projects/lab",
             "3 network.expose /projects/lab",
             "4 vm.nest /projects/lab",
-            "5 vm.configure VM",
-            "6 vm.credentials VM",
-            "7 vm.create /projects/lab",
+            "5 vm.persist /projects/lab",
+            "6 vm.configure VM",
+            "7 vm.credentials VM",
+            "8 vm.create /projects/lab",
         ],
     );
     assert_eq!(needed, expected);
@@ -952,7 +993,7 @@ async fn a_restored_vm_is_shown_to_whoever_may_read_that_one() {
     };
     // He is an operator there, and may not read the backup.
     assert_ne!(phase("yard").await, VmPhase::Unknown);
-    for right in ["vm.create", "network.use"] {
+    for right in ["vm.create", "network.use", "vm.persist"] {
         give(&world, right, "/projects/lab");
     }
     give(&world, "vm.read", &former());
@@ -964,7 +1005,9 @@ async fn a_restored_vm_is_shown_to_whoever_may_read_that_one() {
 async fn a_signed_create_needs_the_right_to_choose_each_node_that_it_names() {
     let world = World::new().await;
     let op = ops::VM_CREATE.spec;
-    give(&world, "vm.create", "/projects/lab");
+    for right in ["vm.create", "vm.persist"] {
+        give(&world, right, "/projects/lab");
+    }
     let id = VmId::new(world.deps.clock.now(), rand::random());
     let create = json!({ "id": id, "name": "web", "project": "lab", "spec": {
         "nics": {}, "placement": { "target": { "node": "home" } },
@@ -1003,15 +1046,15 @@ async fn a_create_is_decided_for_each_node_that_its_plan_chose() {
             managed_by: None,
         });
     }
-    for (privilege, path) in [
-        ("vm.create", "/projects/lab"),
-        ("image.use", "/images/debian"),
-        ("storage.use", "/storage/default"),
-        ("node.target", "/nodes/home"),
-        ("node.target", "/nodes/attic"),
-        ("node.target", "/nodes/cellar"),
+    for (privileges, path) in [
+        (&["vm.create", "vm.persist"][..], "/projects/lab"),
+        (&["image.use"], "/images/debian"),
+        (&["storage.use"], "/storage/default"),
+        (&["node.target"], "/nodes/home"),
+        (&["node.target"], "/nodes/attic"),
+        (&["node.target"], "/nodes/cellar"),
     ] {
-        let role: RoleSpec = serde_json::from_value(json!({ "privileges": [privilege] })).unwrap();
+        let role: RoleSpec = serde_json::from_value(json!({ "privileges": privileges })).unwrap();
         let called = name(&path.replace('/', "-")[1..]);
         world.fleet.put(called.as_str(), &PolicySpec::Role(role));
         let entry = acl(path, user("vera"), called.as_str());

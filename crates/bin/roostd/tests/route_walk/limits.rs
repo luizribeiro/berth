@@ -389,7 +389,12 @@ async fn a_vm_cannot_wait_for_a_timer_yet() {
 async fn only_an_end_that_comes_sooner_needs_the_right_to_end_the_vm() {
     let world = World::new().await;
     let role = RoleSpec {
-        privileges: [Privilege::VmRead, Privilege::VmConfigure].into(),
+        privileges: [
+            Privilege::VmRead,
+            Privilege::VmConfigure,
+            Privilege::VmPersist,
+        ]
+        .into(),
         ..RoleSpec::default()
     };
     world.fleet.put("tuner", &PolicySpec::Role(role));
@@ -897,7 +902,7 @@ async fn a_managed_vm_is_changed_in_the_name_of_its_manager() {
 async fn only_a_service_makes_a_vm_in_its_own_name() {
     let world = World::new().await;
     let role = RoleSpec {
-        privileges: [Privilege::VmCreate].into(),
+        privileges: [Privilege::VmCreate, Privilege::VmPersist].into(),
         ..RoleSpec::default()
     };
     world.fleet.put("maker", &PolicySpec::Role(role));

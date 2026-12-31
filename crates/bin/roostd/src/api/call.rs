@@ -100,6 +100,18 @@ fn verdict_of(decision: &Result<Permit, Denied>) -> Verdict {
     }
 }
 
+/// Most who lack this right only want a VM, and did not say that it shall stay.
+fn way_out(checks: &Checks<'_>, denied: &Denied) -> Option<&'static str> {
+    let DenyCode::UseDenied { index } = denied.code else {
+        return None;
+    };
+    let (missing, _) = checks.uses().get(index)?;
+    (*missing == Privilege::VmPersist).then_some(
+        "a VM that is deleted after a time does not need this right, such as one from `roost vm \
+         create --delete-after 8h`",
+    )
+}
+
 impl Call {
     pub fn deps(&self) -> &Deps {
         &self.api.deps
@@ -321,7 +333,15 @@ impl Call {
         let decision = self.judge(checks)?;
         let (target, verdict) = (describe(checks.target()), verdict_of(&decision));
         self.audit_op(checks.spec(), target, verdict).await?;
-        self.granted(checks.spec(), decision)
+        let hint = decision
+            .as_ref()
+            .err()
+            .and_then(|denied| way_out(checks, denied));
+        let permit = self.granted(checks.spec(), decision);
+        permit.map_err(|problem| match hint {
+            Some(hint) => problem.with_hint(hint),
+            None => problem,
+        })
     }
 
     /// Every permit comes from here, so no handler can forget the version that its operation requires.

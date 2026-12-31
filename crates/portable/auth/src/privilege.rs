@@ -38,8 +38,8 @@ privileges! {
     /// Let a VM run VMs of its own. Such a guest reaches parts of the host's kernel that no other does,
     /// so this is about more than its own project.
     VmNest => "vm.nest" in [Admin];
-    /// Have a VM that stays until somebody deletes it. Nothing asks for it yet: it is here so that the
-    /// roles of a fleet can have it before that begins.
+    /// Have a VM that stays until somebody deletes it. Without it, somebody can only make VMs that are
+    /// deleted by themselves in the end, so what they forget does not keep its disks forever.
     VmPersist => "vm.persist" in [Operator];
     /// Who gets into a guest that exists: its user, the user's SSH keys and its user data.
     VmCredentials => "vm.credentials" in [Operator];

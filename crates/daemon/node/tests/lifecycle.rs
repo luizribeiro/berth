@@ -15,8 +15,8 @@ use roost_api::{
     NodeSettings, OpKind, OpState, Operation, PatchVm, Problem, ProblemCode, PutVm, StopReason, Vm,
     VmLog,
 };
-use roost_auth::{Permit, Principal, Privilege, Target, WorkloadId};
-use roost_fleet_core::ReserveReply;
+use roost_auth::{ChannelPrincipal, Permit, Principal, Privilege, Target, WorkloadId};
+use roost_fleet_core::{RefusalClass, ReserveReply, ReserveRequest};
 use roost_host::HostEffects as _;
 use roost_hostfx::{Ring, UnitKind, UnitManager as _, find_volume};
 use roost_privd_proto::{
@@ -29,8 +29,8 @@ use roost_service::{
 };
 use roost_spec::{CompleteSpec, VmPhase, VmSpec, merge, spec_hash};
 use roost_types::{
-    Blake3, DeviceSlot, GiB, Incarnation, Labels, Manager, MiB, Millis, NodeId, UnixMillis, VmId,
-    VmRef, VolumeId,
+    Blake3, Bytes64, DeviceSlot, GiB, Incarnation, Labels, Manager, MiB, Millis, NodeId,
+    UnixMillis, VmId, VmRef, VolumeId,
 };
 use serde_json::{Value, json};
 
@@ -174,6 +174,39 @@ async fn a_vm_gets_nesting_only_from_a_permit_that_includes_it() {
     assert_eq!(nest(&[], true).await, Err(ProblemCode::Forbidden));
 }
 
+/// Between the decision and this, a limit could have been taken back that made such VMs ephemeral.
+#[tokio::test]
+async fn a_new_vm_is_persistent_only_from_a_permit_that_includes_it() {
+    let world = World::new();
+    let node = world.boot().await;
+    let ask = async |called: &str, spec: Value| {
+        let vm = node.new_id();
+        let body = create(called, spec).to_string().into_bytes();
+        let who = ChannelPrincipal::LocalAdmin {
+            uid: 0,
+            manifest: None,
+        };
+        let request = ReserveRequest {
+            vm,
+            evidence: node.evidence(who, &body, "/v1/vms"),
+            create: Bytes64(body),
+            manager: None,
+        };
+        let target = Target::new_vm(name("default"), node.me());
+        let permit = node.permit("vm.create", &target);
+        node.admission.reserve(&permit, request).await.unwrap()
+    };
+    // As an error, it would look like something that went wrong on the node.
+    let ReserveReply::Refuse(refusal) = ask("web", json!({})).await else {
+        panic!("nobody may keep this VM");
+    };
+    assert_eq!(refusal.class, RefusalClass::Policy);
+    assert!(refusal.reason.contains("vm.persist"), "{}", refusal.reason);
+    let ends = json!({ "deleteAfterSeconds": 3600 });
+    let reply = ask("job", ends).await;
+    assert!(matches!(reply, ReserveReply::Reserved(_)), "{reply:?}");
+}
+
 #[tokio::test]
 async fn a_vm_reaches_its_host_only_from_a_permit_that_includes_it() {
     let world = World::new();
@@ -254,20 +287,31 @@ async fn an_earlier_end_needs_the_right_to_end_the_vm_now() {
             Privilege::VmDelete,
             Privilege::VmPower,
         ),
-        (
-            short,
-            to(30, "stop"),
-            Privilege::VmPower,
-            Privilege::VmDelete,
-        ),
     ] {
         for also in [&[][..], &[other]] {
             assert_eq!(change(vm, &sooner, also).await, denied, "{sooner}");
         }
         assert_eq!(change(vm, &sooner, &[right]).await, Ok(()), "{sooner}");
     }
+    // It stops sooner than it would have been deleted, and is persistent from now on.
+    let stops = to(30, "stop");
+    let both = [Privilege::VmPersist, Privilege::VmPower];
+    for one in both {
+        let also = [Privilege::VmDelete, one];
+        assert_eq!(change(short, &stops, &also).await, denied, "{one}");
+    }
+    assert_eq!(change(short, &stops, &both).await, Ok(()));
     for later in [to(7200, "stop"), json!({ "ttlSeconds": null })] {
         assert_eq!(change(short, &later, &[]).await, Ok(()), "{later}");
+    }
+    // Nobody waits for the end of the other one any more.
+    let stays = json!({ "persistent": true });
+    for (also, expected) in [
+        (&[][..], denied),
+        (&[Privilege::VmPersist], Ok(())),
+        (&[], Ok(())),
+    ] {
+        assert_eq!(change(long, &stays, also).await, expected, "{also:?}");
     }
 }
 

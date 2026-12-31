@@ -36,8 +36,8 @@ out:
   `operation.get`.
 - `vm.move` is only for people, tokens and root outside a manifest, and `self.delete` only for an \
   ephemeral VM. `noderpc.lease` also takes the grant of the guest.
-- No operation asks for `vm.persist` yet. It will be the right to have a VM that stays until somebody \
-  deletes it, and roles can already have it.
+- A new VM is persistent unless the request says otherwise, so `vm.create` alone is not enough for one \
+  that says nothing about it. A VM with a stop time is persistent, too.
 - No change of the policy may remove the last administrator.
 ";
 

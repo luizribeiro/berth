@@ -278,6 +278,9 @@ impl Node {
             if completed.spec.newly_nested(old.spec()) {
                 permit.require_also(Privilege::VmNest)?;
             }
+            if completed.spec.newly_persistent(old.spec()) {
+                permit.require_also(Privilege::VmPersist)?;
+            }
             let added = completed.spec.added_to(old.spec());
             if added.reach() == Some(Reach::All) {
                 permit.require_also(Privilege::NetworkExpose)?;

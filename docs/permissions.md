@@ -14,7 +14,7 @@ The lists describe the final permission check on the node that handles the reque
 - `vm.read` also shows when a VM was last used and how, such as by a login or through a forwarded port, but not by whom.
 - Whoever may not read a node has to name it by its ID in a path about a backup and in `operation.get`.
 - `vm.move` is only for people, tokens and root outside a manifest, and `self.delete` only for an ephemeral VM. `noderpc.lease` also takes the grant of the guest.
-- No operation asks for `vm.persist` yet. It will be the right to have a VM that stays until somebody deletes it, and roles can already have it.
+- A new VM is persistent unless the request says otherwise, so `vm.create` alone is not enough for one that says nothing about it. A VM with a stop time is persistent, too.
 - No change of the policy may remove the last administrator.
 
 ## Operations that take no right
@@ -155,6 +155,7 @@ Make another VM with the disks of a backup. `POST /v1/nodes/{node}/backups/{back
    - `network.use` on the network of the project, when the VM has an interface
    - `network.expose` on the network of the project, when the guest reaches services of the host or a port is open on more than the loopback address
    - `vm.nest` on the project of the VM, when it may run VMs of its own
+   - `vm.persist` on the project of the VM, when it is persistent
 1. `vm.configure` on the target
 1. `vm.credentials` on the target
 1. `vm.create` on the project that gets the new VM
@@ -287,6 +288,7 @@ Show where a VM would run, and why. `POST /v1/placement/plan`, target `vm`, gues
    - `network.use` on the network of the project, when the VM has an interface
    - `network.expose` on the network of the project, when the guest reaches services of the host or a port is open on more than the loopback address
    - `vm.nest` on the project of the VM, when it may run VMs of its own
+   - `vm.persist` on the project of the VM, when it is persistent
    - `node.target` on each node that may run the VM, when the spec says where it should
 1. *maybe* `managed.override` on the target, when the request names a service as its manager
 
@@ -382,6 +384,7 @@ Copy a stopped VM under a new identity. `POST /v1/vms/{vm}/clone`, target `vm`, 
    - `network.use` on the network of the project, when the VM has an interface
    - `network.expose` on the network of the project, when the guest reaches services of the host or a port is open on more than the loopback address
    - `vm.nest` on the project of the VM, when it may run VMs of its own
+   - `vm.persist` on the project of the VM, when it is persistent
 1. `vm.configure` on the target
 1. `vm.credentials` on the target
 1. `vm.create` on the project that gets the new VM
@@ -399,6 +402,7 @@ Create a VM on the node that placement chooses. `POST /v1/vms`, target `vm`, gue
    - `network.use` on the network of the project, when the VM has an interface
    - `network.expose` on the network of the project, when the guest reaches services of the host or a port is open on more than the loopback address
    - `vm.nest` on the project of the VM, when it may run VMs of its own
+   - `vm.persist` on the project of the VM, when it is persistent
    - `node.target` on each node that may run the VM, when the spec says where it should
 1. *maybe* `managed.override` on the target, when the request names a service as its manager
 1. *outside the permit* `vm.read` on the project of the VM, when the manager already has one of this name and gets that one
@@ -436,6 +440,7 @@ Change part of a VM. `PATCH /v1/vms/{vm}`, target `vm`, not for guests.
    - `node.target` on each node that may run the VM, when the spec says where it should
 1. *maybe* `vm.credentials` on the VM, when the request names user data or changes who gets into the guest
 1. *maybe* `vm.nest` on the VM, when it may run VMs of its own and could not do so before
+1. *maybe* `vm.persist` on the VM, when it is persistent and was not before
 1. *maybe* `network.expose` on the VM, when its guest reaches services of the host and did not do so before
 1. *maybe* `vm.delete` on the VM, when it is deleted by itself and would not have been, or not so soon
 1. *maybe* `vm.power` on the VM, when it is stopped by itself and would have run for longer
@@ -457,6 +462,7 @@ Replace the spec of a VM that exists, and its lifetime only if the spec says one
    - `node.target` on each node that may run the VM, when the spec says where it should
 1. *maybe* `vm.credentials` on the VM, when the request names user data or changes who gets into the guest
 1. *maybe* `vm.nest` on the VM, when it may run VMs of its own and could not do so before
+1. *maybe* `vm.persist` on the VM, when it is persistent and was not before
 1. *maybe* `network.expose` on the VM, when its guest reaches services of the host and did not do so before
 1. *maybe* `vm.delete` on the VM, when it is deleted by itself and would not have been, or not so soon
 1. *maybe* `vm.power` on the VM, when it is stopped by itself and would have run for longer

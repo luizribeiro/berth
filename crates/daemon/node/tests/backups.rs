@@ -150,10 +150,22 @@ async fn on_backup(node: &Node, op: &str, backup: BackupId) -> Permit {
 }
 
 async fn on_backup_as(node: &Node, who: &Principal, op: &str, backup: BackupId) -> Permit {
+    let new = Target::new_vm(Name::default_project(), node.me());
+    on_backup_with(node, who, op, backup, &[(Privilege::VmPersist, new)]).await
+}
+
+async fn on_backup_with(
+    node: &Node,
+    who: &Principal,
+    op: &str,
+    backup: BackupId,
+    also: &[(Privilege, Target)],
+) -> Permit {
     let service = node.deps.late.backups().unwrap();
     let target = service.target(backup).await.unwrap();
     let uses = [Privilege::VmConfigure, Privilege::VmCredentials];
-    let uses = uses.map(|privilege| (privilege, target.clone()));
+    let mut uses = uses.map(|privilege| (privilege, target.clone())).to_vec();
+    uses.extend(also.iter().cloned());
     let roster = node.deps.late.fleet().unwrap().roster();
     let context = roster.auth(node.me(), node.deps.clock.now());
     node.permit_for(&context, who, op, &target, &uses, None)
@@ -240,6 +252,32 @@ async fn kept(node: &Node) -> Vec<(String, VolumeId)> {
         (volume.metadata.name.to_string(), volume.status.id)
     });
     volumes.collect()
+}
+
+#[test]
+fn a_restored_vm_is_persistent_only_from_a_permit_that_includes_it() {
+    let world = world();
+    roostd(async {
+        let node = world.boot().await;
+        let vm = a_vm(&world, &node).await;
+        let backup = back_up(&node, vm).await;
+        let restore = async |called: &str, end: Option<u64>| {
+            let restore = request(&node, backup, called, |restore| {
+                restore.spec.persistent = Some(end.is_none());
+                restore.spec.delete_after_seconds = end;
+                restore.spec.protected = None;
+            });
+            let restore = restore.await;
+            let admin = node.admin();
+            let permit = on_backup_with(&node, &admin, "backup.restore", backup, &[]).await;
+            node.vms.restore_beside(&permit, restore).await
+        };
+        let refused = restore("stays", None).await.unwrap_err();
+        assert_eq!(refused.code, ProblemCode::Forbidden, "{refused:?}");
+        assert!(refused.detail.contains("vm.persist"), "{refused:?}");
+        let made = restored(&node, restore("ends", Some(3600)).await.unwrap()).await;
+        assert_eq!(made.spec.persistent, Some(false));
+    });
 }
 
 #[test]

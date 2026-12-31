@@ -1026,7 +1026,12 @@ async fn maker(world: &World) -> Principal {
         ..UserSpec::default()
     };
     put(world, "bob", PolicySpec::User(bob)).await;
-    give_bob(world, "maker", Privilege::VmCreate, ScopePath::Root).await;
+    for (called, right) in [
+        ("maker", Privilege::VmCreate),
+        ("keeper", Privilege::VmPersist),
+    ] {
+        give_bob(world, called, right, ScopePath::Root).await;
+    }
     Principal::User {
         user: name("bob"),
         via: UserVia::LocalSocket {
@@ -1444,7 +1449,7 @@ async fn a_node_asks_whether_it_may_be_chosen_and_not_the_others() {
     let refused = for_bob(&world, &on_the_second("web"));
     let (reply, verdict) = answer(&world, refused).await;
     assert!(matches!(reply, ReserveReply::Refuse(_)), "{reply:?}");
-    let code = DenyCode::UseDenied { index: 1 };
+    let code = DenyCode::UseDenied { index: 2 };
     assert_eq!(verdict, Verdict::Deny { code });
     let node = ScopePath::Node(NodeRef::Name(name("roost-2")));
     give_bob(&world, "chooser", Privilege::NodeTarget, node).await;
@@ -1483,6 +1488,26 @@ async fn a_node_takes_no_vm_that_is_more_than_its_caller_may_have() {
         assert!(matches!(reply, ReserveReply::Reserved(_)), "{reply:?}");
         assert!(matches!(verdict, Verdict::Allow { .. }), "{verdict:?}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_keeps_no_vm_for_somebody_who_may_only_have_ephemeral_ones() {
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
+    maker(&world).await;
+    give_bob(&world, "network", Privilege::NetworkUse, ScopePath::Root).await;
+    put(&world, "keeper", PolicySpec::Role(RoleSpec::default())).await;
+    let mut stops = vm("stops", 1024);
+    stops.spec.ttl_seconds = Some(3600);
+    for persistent in [vm("web", 1024), stops] {
+        let (reply, verdict) = answer(&world, for_bob(&world, &persistent)).await;
+        assert!(matches!(reply, ReserveReply::Refuse(_)), "{reply:?}");
+        let code = DenyCode::UseDenied { index: 1 };
+        assert_eq!(verdict, Verdict::Deny { code });
+    }
+    let mut job = vm("job", 1024);
+    job.spec.delete_after_seconds = Some(3600);
+    let (reply, _) = answer(&world, for_bob(&world, &job)).await;
+    assert!(matches!(reply, ReserveReply::Reserved(_)), "{reply:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

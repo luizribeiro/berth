@@ -39,6 +39,8 @@ roost --context home access acl set team-disks --path /storage/default --group r
 
 Use `access role set tenant --allow PRIVILEGE` or `--remove PRIVILEGE` to change every assignment of `tenant`. Built-in roles such as `viewer`, `operator` and `admin` can't be edited or deleted.
 
+A custom role that creates VMs needs `vm.persist` as well as `vm.create`. With only `vm.create`, its members can create VMs that Roost deletes after a time, such as with `roost vm create --delete-after 8h`, but none that stay until somebody deletes them.
+
 This setup allows automatic [placement](/docs/placement/). Choosing a particular host or node pool also requires `node.target` on the candidate nodes.
 
 ## Check the resulting permissions

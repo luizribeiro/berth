@@ -525,10 +525,12 @@ mod tests {
         let from_image = needs(json!({"disks": {"root": {"source": {"image": "debian"}}}}));
         let copy = ruled(ops::VM_CLONE.spec, &[Rule::Spec(Named::ByCopy)]);
         let checks = Checks::of(copy, &vm, &from_image).unwrap();
-        assert_eq!(
-            uses(&checks),
-            ["storage.use /storage/default", "network.use /projects/lab"]
-        );
+        let expected = [
+            "storage.use /storage/default",
+            "network.use /projects/lab",
+            "vm.persist /projects/lab",
+        ];
+        assert_eq!(uses(&checks), expected);
         ask(&checks, &ROOT).unwrap();
 
         let rights = json!({"nics": {}, "delegate": {"ceilings": {}, "privileges": []}});

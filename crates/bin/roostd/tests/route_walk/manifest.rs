@@ -446,6 +446,53 @@ async fn the_converger_lets_in_whom_root_declared() {
     assert_eq!(changed.body["object"]["spec"]["cpu"]["nested"], true);
 }
 
+/// The service has no `vm.persist`, and every VM in a file is persistent.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_converger_keeps_the_vms_that_root_declared() {
+    let vm = |end: Value| {
+        let mut spec = json!({ "memory": { "mib": 128 }, "nics": {}, "protected": false });
+        roost_spec::merge(&mut spec, end);
+        json!({ "project": "lab", "spec": spec })
+    };
+    let manifest = json!({
+        "version": 1,
+        "vms": { "web": vm(json!({})), "job": vm(json!({ "ttlSeconds": 3600 })) },
+    });
+    let nix = Converger::new(&manifest).await;
+    let outcomes = async || {
+        let report = nix.apply(&manifest).await;
+        let outcomes = report.objects.into_iter().map(|object| object.outcome);
+        outcomes.collect::<Vec<_>>()
+    };
+    assert_eq!(outcomes().await, [Outcome::Created, Outcome::Created]);
+    assert_eq!(outcomes().await, [Outcome::Unchanged, Outcome::Unchanged]);
+
+    // Somebody else has given it an end in the meantime.
+    let web = nix.world.vm_named("web").await;
+    let end = json!({ "deleteAfterSeconds": 3600 });
+    let ephemeral = async || {
+        nix.world.idle(&web).await;
+        let path = format!("/v1/vms/{}?force=true", web.metadata.id);
+        let patch = request("PATCH", &path, &json!({ "spec": end }));
+        let patched = nix.world.send(root(), patch).await;
+        assert_eq!(patched.status, StatusCode::OK, "{}", patched.body);
+        assert_eq!(patched.body["object"]["spec"]["persistent"], false);
+    };
+    ephemeral().await;
+    let mut fewer = manifest.clone();
+    fewer["vms"].as_object_mut().unwrap().remove("web");
+    declare(&nix.file, &fewer);
+    let stays = json!({ "spec": manifest["vms"]["web"]["spec"] });
+    let path = "/v1/vms/web?project=lab";
+    let refused = nix.ask("PUT", path, &stays).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    let outcomes = outcomes().await;
+    let [Outcome::Unchanged, Outcome::Updated { .. }] = &outcomes[..] else {
+        panic!("{outcomes:?}");
+    };
+    assert_eq!(nix.world.idle(&web).await.spec.persistent, Some(true));
+}
+
 /// On the node that runs a declared VM the service is nobody, so root of this node asks there.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_converger_follows_what_root_declared_to_another_node() {

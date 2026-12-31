@@ -755,7 +755,11 @@ async fn a_repeated_request_shows_no_more_than_a_look() {
     // He is an operator in `yard`.
     let oscar = Caller::ForeignOperator;
     let maker = |more: &[Privilege]| {
-        let privileges = [Privilege::VmCreate, Privilege::NetworkUse];
+        let privileges = [
+            Privilege::VmCreate,
+            Privilege::VmPersist,
+            Privilege::NetworkUse,
+        ];
         let role = RoleSpec {
             privileges: privileges.iter().chain(more).copied().collect(),
             ..RoleSpec::default()

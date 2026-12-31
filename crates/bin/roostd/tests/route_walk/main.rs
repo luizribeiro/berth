@@ -18,6 +18,7 @@ mod nesting;
 mod order;
 mod peers;
 mod permits;
+mod persisting;
 mod projects;
 mod reach;
 mod refusals;

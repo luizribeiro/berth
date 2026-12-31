@@ -649,6 +649,7 @@ impl Node {
         let here = settings::Here::now(&self.deps)?;
         let levels = here.levels(&project.name);
         let completed = settings::complete_to_run(&spec, Asker::Person, &levels)?.for_clone();
+        self.check_persistent(permit, &project.name, &completed.spec)?;
         let target = here
             .roster
             .node(&self.deps.node.id)

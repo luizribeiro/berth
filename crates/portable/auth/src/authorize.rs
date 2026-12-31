@@ -706,6 +706,9 @@ fn new_child(
         (Privilege::VmNest, _) => {
             spec.ceilings.nested && used.target.project.as_ref() == Some(&spec.project)
         }
+        (Privilege::VmPersist, _) => {
+            spec.ceilings.persistent && used.target.project.as_ref() == Some(&spec.project)
+        }
         (Privilege::NodeTarget, _) => {
             used.target.kind == TargetKind::Node
                 && (used.target.node).is_some_and(|node| demand.nodes.contains(&node))

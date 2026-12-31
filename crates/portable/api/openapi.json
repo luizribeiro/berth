@@ -14350,6 +14350,7 @@
           "network.use",
           "network.expose",
           "vm.nest",
+          "vm.persist",
           "vm.configure",
           "vm.credentials",
           "vm.create"
@@ -14735,6 +14736,7 @@
           "network.use",
           "network.expose",
           "vm.nest",
+          "vm.persist",
           "node.target"
         ]
       }
@@ -15350,6 +15352,7 @@
           "network.use",
           "network.expose",
           "vm.nest",
+          "vm.persist",
           "node.target",
           "vm.read"
         ]
@@ -15617,6 +15620,7 @@
           "network.expose",
           "node.target",
           "vm.nest",
+          "vm.persist",
           "vm.delete",
           "vm.read"
         ]
@@ -15740,6 +15744,7 @@
           "node.target",
           "vm.credentials",
           "vm.nest",
+          "vm.persist",
           "vm.delete",
           "vm.power",
           "vm.read"
@@ -15874,6 +15879,7 @@
           "network.use",
           "network.expose",
           "vm.nest",
+          "vm.persist",
           "vm.configure",
           "vm.credentials",
           "vm.create"

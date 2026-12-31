@@ -138,7 +138,11 @@ async fn the_vm_that_a_manager_has_is_shown_only_to_whoever_may_read_it() {
     let world = World::new().await;
     let op = ops::VM_CREATE.spec;
     let maker = |more: &[Privilege]| {
-        let privileges = [Privilege::VmCreate, Privilege::NetworkUse];
+        let privileges = [
+            Privilege::VmCreate,
+            Privilege::VmPersist,
+            Privilege::NetworkUse,
+        ];
         let role = RoleSpec {
             privileges: privileges.iter().chain(more).copied().collect(),
             ..RoleSpec::default()
