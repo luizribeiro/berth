@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use roost_auth::lenient;
 use roost_fleet_core::Decision;
-use roost_spec::{Issues, VmSpec, code};
+use roost_spec::{Issues, Lifetime, VmSpec, code};
 use roost_types::{Labels, Name, Sha256, VmId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -109,6 +110,15 @@ pub struct PlanReply {
     pub decision: Decision,
     /// For [`CreateVm::pins`].
     pub pins: BTreeMap<Name, Sha256>,
+    /// How long the VM would live on the node that comes first. Absent if no node can take the VM, if
+    /// it is there already, from an older node, and for guests and whoever may not read a new VM of
+    /// the project.
+    #[serde(
+        default,
+        deserialize_with = "lenient::or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub lifetime: Option<Lifetime>,
 }
 
 json_payload!(CreateVm, PlanReply, PlanRequest, VmCreated);

@@ -3,11 +3,12 @@
 use proptest::prelude::*;
 use roost_api::{
     AgentState, Applied, AuditRecord, EffectiveAccess, GuestKeys, Image, ImageState, Kind, List,
-    Manifest, OpKind, Operation, OwnerInfo, PeerKind, Quota, StopReason, Verdict, Vm, VmCreated,
+    Manifest, OpKind, Operation, OwnerInfo, PeerKind, PlanReply, Quota, StopReason, Verdict, Vm,
+    VmCreated,
 };
 use roost_auth::{Creator, OwnerChain, OwnerLink, Privilege, PrivilegeSet};
-use roost_spec::VmPhase;
-use roost_types::{Labels, NodeId, ObjectId, UniqueName, UnixMillis, VmId};
+use roost_spec::{Lifetime, VmPhase};
+use roost_types::{Labels, NodeId, ObjectId, Sha256, UniqueName, UnixMillis, VmId};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -181,6 +182,29 @@ fn an_audit_record_with_a_new_verdict_is_still_a_record() {
     assert_eq!(record.verdict, Verdict::Unknown);
     assert_eq!(record.peer, PeerKind::Unknown);
     assert_eq!(record.count, 1);
+}
+
+/// A client reads a plan before each create, and only people read this part of it.
+#[test]
+fn a_plan_with_a_new_kind_of_lifetime_is_still_a_plan() {
+    let node = json!({
+        "node": NodeId::new([1; 16]), "name": "attic", "total": 5, "headroom": 1, "cached": 1,
+        "near": 1, "history": 1, "wishes": 1,
+    });
+    let mut reply = json!({
+        "decision": { "chosen": [node], "rejected": [] },
+        "pins": { "debian": Sha256::of(b"debian") },
+    });
+    let older: PlanReply = read(&reply);
+    assert_eq!(older.lifetime, None);
+    assert_eq!((older.decision.chosen.len(), older.pins.len()), (1, 1));
+    reply["lifetime"] = json!({ "archived": { "afterSeconds": 5 } });
+    assert_eq!(read::<PlanReply>(&reply), older);
+    reply["lifetime"] = json!({ "persistent": { "ttlSeconds": 5 } });
+    let known = Lifetime::Persistent {
+        stop_after: Some(5),
+    };
+    assert_eq!(read::<PlanReply>(&reply).lifetime, Some(known));
 }
 
 #[test]

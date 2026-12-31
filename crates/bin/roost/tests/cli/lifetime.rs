@@ -1,6 +1,7 @@
 //! What people read about when a VM is stopped or deleted.
 
 use std::{
+    collections::BTreeSet,
     process::{Output, Stdio},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -337,6 +338,104 @@ async fn whoever_may_not_look_at_their_vm_hears_what_is_known_of_its_end() {
             );
             assert_eq!(output.status.success(), is_followed, "{told}");
         }
+    }
+}
+
+/// shows vm.idle on any
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_plans_a_vm_hears_how_long_it_would_live() {
+    let timers = "stopped once nobody has used it for 2h, and deleted";
+    let kept = "the VM would be kept until somebody deletes it\n";
+    let unlimited = json!({ "idleTimeoutSeconds": 7_200, "keepStoppedSeconds": 604_800 });
+    let limited = json!({
+        "idleTimeoutSeconds": 7_200, "keepStoppedSeconds": 0, "deleteAfterSeconds": 86_400,
+    });
+    for (planned, options, says) in [
+        (
+            json!({ "ephemeral": unlimited }),
+            &[][..],
+            format!("the VM would be {timers} once it has been stopped for 7d; {STAYS}"),
+        ),
+        // What the node says counts, and not what the request alone would mean.
+        (
+            json!({ "ephemeral": limited }),
+            &["--delete-after", "8d"],
+            format!(
+                "the VM would be {timers} with its next stop, and deleted 1d after its creation, \
+                 used or not; {STAYS}"
+            ),
+        ),
+        (json!({ "persistent": {} }), &[], kept.to_owned()),
+        (
+            json!({ "persistent": { "ttlSeconds": 28_800 } }),
+            &[],
+            "the VM would be stopped 8h after its creation, and kept until somebody deletes it\n"
+                .to_owned(),
+        ),
+        // An older node does not say it, and no node says it to whoever may not look at the VM.
+        (json!(null), &[], cannot_tell("the VM")),
+        (json!(null), &["--persistent"], kept.to_owned()),
+        (
+            json!(null),
+            &["--delete-after", "8h"],
+            format!("the VM would be deleted 8h after its creation, used or not, {OR_SOONER}"),
+        ),
+        (
+            json!(null),
+            &["--idle-timeout", "2h", "--keep-stopped", "7d"],
+            format!("the VM would be {timers} once it has been stopped for 7d, {OR_SOONER}"),
+        ),
+    ] {
+        let node = Node::start(move |seen| match seen.op.id {
+            "placement.plan" => {
+                let mut plan = replies::plan();
+                if !planned.is_null() {
+                    plan["lifetime"] = planned.clone();
+                }
+                ok(&plan)
+            }
+            _ => problem(ProblemCode::NotFound),
+        });
+        for json in [&[][..], &["-o", "json"]] {
+            let plan = ["vm", "create", "web", "--dry-run"];
+            let output = node.roost(&[json, &plan, options].concat()).await;
+            assert_eq!(said(&output), says, "{options:?}");
+        }
+        // They need not be allowed to read the settings, and a refusal would be in the audit log.
+        let asked = node.seen().into_iter().map(|seen| seen.op.id);
+        assert_eq!(
+            BTreeSet::from_iter(asked),
+            ["placement.plan", "vm.get"].into()
+        );
+    }
+}
+
+/// The request need not say the same as the spec that the VM has by now.
+///
+/// shows vm.idle on any
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_plans_a_vm_that_is_there_hears_how_long_that_one_lives() {
+    let keeps = "`roost vm set web --persistent` keeps it\n";
+    for (spec, says) in [
+        (
+            ephemeral(7_200, 0),
+            format!(
+                "web is stopped once nobody has used it for 2h, and deleted with its next stop; {keeps}"
+            ),
+        ),
+        (
+            json!({ "persistent": true }),
+            "web is kept until somebody deletes it\n".to_owned(),
+        ),
+    ] {
+        let vm = vm(&spec, &json!({}));
+        let node = Node::start(move |seen| match seen.op.id {
+            "vm.get" => ok(&vm),
+            _ => replies::everything(seen),
+        });
+        let plan = ["vm", "create", "web", "--dry-run", "--delete-after", "8h"];
+        let output = node.roost(&[&plan[..], &["--id", VM]].concat()).await;
+        assert!(said(&output).starts_with(&says), "{output:?}");
     }
 }
 

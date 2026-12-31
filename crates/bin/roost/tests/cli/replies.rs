@@ -122,7 +122,7 @@ fn settings() -> Value {
     )
 }
 
-fn plan() -> Value {
+pub fn plan() -> Value {
     json!({
         "decision": {
             "chosen": [{

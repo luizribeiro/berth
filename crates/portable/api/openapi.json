@@ -3798,6 +3798,77 @@
         ],
         "type": "object"
       },
+      "Lifetime": {
+        "description": "What becomes of a VM by itself. All times are in seconds.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "It is there until somebody deletes it.",
+            "properties": {
+              "persistent": {
+                "properties": {
+                  "ttlSeconds": {
+                    "description": "Stopped this long after its creation. It keeps its disks.",
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "persistent"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Without a hard end it has both of the other timers, so there is no VM that stays without\nbeing persistent.",
+            "properties": {
+              "ephemeral": {
+                "properties": {
+                  "deleteAfterSeconds": {
+                    "description": "The hard end: deleted this long after its creation, used or not.",
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "idleTimeoutSeconds": {
+                    "description": "Stopped after nobody has used it for so long.",
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "keepStoppedSeconds": {
+                    "description": "Deleted after it has been stopped for so long.",
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "ephemeral"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Limits": {
         "description": "What one VM can have at most, as its spec counts it: the disk with what cloud-init should do comes\non top. A limit that an older node does not state reads as 0, so nobody counts on what it never\nsaid.",
         "properties": {
@@ -5271,6 +5342,17 @@
         "properties": {
           "decision": {
             "$ref": "#/components/schemas/Decision"
+          },
+          "lifetime": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Lifetime"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the VM would live on the node that comes first. Absent if no node can take the VM, if\nit is there already, from an older node, and for guests and whoever may not read a new VM of\nthe project."
           },
           "pins": {
             "additionalProperties": false,

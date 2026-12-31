@@ -129,6 +129,7 @@ pub fn plan(nodes: impl IntoIterator<Item = u8>) -> PlanReply {
             }],
         },
         pins: [(name("debian"), roost_types::Sha256::of(b"debian"))].into(),
+        lifetime: None,
     }
 }
 

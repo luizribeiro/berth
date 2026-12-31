@@ -14,8 +14,8 @@ use roost_spec::{
     rewrite,
 };
 use roost_types::{
-    Manager, Millis, Name, Reach, SettingOrigin, USUAL_CPU_WEIGHT, UniqueName, UnixMillis,
-    VmDefaults,
+    Manager, Millis, Name, Reach, SettingLimits, SettingOrigin, USUAL_CPU_WEIGHT, UniqueName,
+    UnixMillis, VmDefaults,
 };
 
 use crate::{Deps, NodeConfig, WriteOptions};
@@ -207,6 +207,25 @@ fn complete_within<'a>(
         guest(&grant.ceilings),
         &count(levels(policy, &grant.project)),
     )
+}
+
+/// How long such a new VM would live on a node with these limits.
+pub fn lifetime_on<'a>(
+    context: &AuthContext<'a>,
+    by: &Principal,
+    manager: Option<&Manager>,
+    asked: &VmSpec,
+    project: &Name,
+    limits: &'a SettingLimits,
+) -> Result<Lifetime, Problem> {
+    // A node has no default for that.
+    let node = Level::new(SettingOrigin::Node, None, Some(limits));
+    let with_node = |mut levels: Vec<_>| {
+        levels.insert(1, node);
+        levels
+    };
+    let completed = complete_within(context, by, manager, asked, project, with_node)?;
+    Ok(completed.spec.lifetime())
 }
 
 /// A guest is never a manager.

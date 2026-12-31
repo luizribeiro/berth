@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use roost_api::{OpKind, ProblemCode, Vm};
 use roost_client::{Client, ClientError};
-use roost_spec::{VmPhase, VmSpec, write_out};
-use roost_types::{Millis, Name, Origins, UnixMillis, time_text};
+use roost_spec::{Lifetime, VmPhase, VmSpec, write_out};
+use roost_types::{Millis, Origins, UnixMillis, time_text};
 use tokio::time::{Instant, sleep, timeout_at};
 
 use super::{Which, starting::has_code, typed};
@@ -71,38 +71,77 @@ pub fn is_unread(vm: &Vm) -> bool {
     vm.metadata.resource_version.is_empty()
 }
 
-/// Tells how a VM ends of which only the request is known.
-fn tell_of_request(vm: &Name, spec: &VmSpec) {
+/// How long a VM with this spec lives. `is` can also be `would be`. A spec that is not complete has what
+/// somebody asked for, and a limit can add each of the ends that it leaves out.
+fn of_spec(vm: &str, is: &str, spec: &VmSpec, is_complete: bool) -> String {
     const STAYS: &str = "`--persistent` makes one that stays";
-    let text = match spec.is_ephemeral() {
-        Some(false) => return,
+    let after = |time| format!("{} after its creation", time_text(time));
+    match spec.is_ephemeral() {
         None => format!(
             "roost cannot tell how long {vm} lives; a new VM ends by itself unless a default says \
              otherwise, and {STAYS}"
         ),
+        Some(false) => {
+            let stop = spec.ttl_seconds.map(after);
+            let stop = stop.map(|after| format!("stopped {after}, and "));
+            let stop = stop.unwrap_or_default();
+            format!("{vm} {is} {stop}kept until somebody deletes it")
+        }
         Some(true) => {
-            let end = spec.delete_after_seconds.map(time_text);
-            let end = end.map(|time| format!("deleted {time} after its creation, used or not"));
+            let end = spec.delete_after_seconds.map(after);
+            let end = end.map(|after| format!("deleted {after}, used or not"));
             let timers = timers(spec);
             if end.is_none() && timers.iter().any(Option::is_none) {
-                format!("{vm} ends by itself, and roost cannot tell when; {STAYS}")
-            } else {
-                let ends: Vec<_> = timers.into_iter().chain([end]).flatten().collect();
-                // A limit can add each of the ends that the request leaves out.
-                format!(
-                    "{vm} is {}, or sooner, if a limit says so; {STAYS}",
-                    ends.join(", and ")
-                )
+                return format!("{vm} ends by itself, and roost cannot tell when; {STAYS}");
             }
+            let ends: Vec<_> = timers.into_iter().chain([end]).flatten().collect();
+            let or_sooner = match is_complete {
+                true => "",
+                false => ", or sooner, if a limit says so",
+            };
+            format!("{vm} {is} {}{or_sooner}; {STAYS}", ends.join(", and "))
         }
-    };
-    output::note(text);
+    }
+}
+
+/// Tells how long a VM would live that nobody has made. An older node does not plan that, and others do
+/// not say it to everybody.
+pub fn tell_of_plan(asked: &VmSpec, planned: Option<Lifetime>) {
+    let planned = planned.map(|planned| match planned {
+        Lifetime::Persistent { stop_after } => VmSpec {
+            persistent: Some(true),
+            ttl_seconds: stop_after,
+            ..VmSpec::default()
+        },
+        Lifetime::Ephemeral { .. } => VmSpec {
+            persistent: Some(false),
+            idle_timeout_seconds: planned.idle(),
+            keep_stopped_seconds: planned.keep_stopped(),
+            delete_after_seconds: planned.delete_after(),
+            ..VmSpec::default()
+        },
+    });
+    let spec = planned.as_ref().unwrap_or(asked);
+    output::note(of_spec("the VM", "would be", spec, planned.is_some()));
+}
+
+/// The same for a VM that is there.
+pub fn tell_of(vm: &Vm) {
+    if is_ephemeral(vm) {
+        tell(vm);
+    } else {
+        output::note(of_spec(vm.metadata.name.as_str(), "is", &spec(vm), true));
+    }
 }
 
 /// Tells whoever has just made a VM ephemeral how it ends.
 pub fn tell(vm: &Vm) {
     if is_unread(vm) {
-        return tell_of_request(&vm.metadata.name, &vm.spec);
+        if vm.spec.is_ephemeral() != Some(false) {
+            let name = vm.metadata.name.as_str();
+            output::note(of_spec(name, "is", &vm.spec, false));
+        }
+        return;
     }
     let Some(ends) = ends(vm) else {
         return;

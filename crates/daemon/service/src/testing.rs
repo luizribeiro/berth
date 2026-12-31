@@ -745,6 +745,7 @@ impl PlacementService for TestPlacement {
                 rejected: others.into_iter().map(rejected).collect(),
             },
             pins: [].into(),
+            lifetime: None,
         })
     }
 

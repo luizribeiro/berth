@@ -42,7 +42,7 @@ pub struct Create {
     /// that VM, and creates it only if there is none.
     #[arg(long, value_name = "ID")]
     id: Option<VmId>,
-    /// Show where the VM would run, and why, and create nothing.
+    /// Show where the VM would run, and why, and how long it would live. Create nothing.
     #[arg(long)]
     dry_run: bool,
     /// Return as soon as a node has accepted the VM.
@@ -238,19 +238,22 @@ async fn plan(
     given: Option<Name>,
     request: PlanRequest,
 ) -> anyhow::Result<()> {
+    let mut there = None;
     if let Some(name) = given {
         let path = VmPath {
             vm: VmRef::Name(name.clone()),
         };
         let project = &request.project;
         // Whoever may create VMs need not be allowed to see them, so a refusal says nothing.
-        let there = super::get(client, path, Some(project.clone())).await;
+        there = super::get(client, path, Some(project.clone())).await.ok();
         let wanted = request.id.map(|id| id.to_string());
-        if there.is_ok_and(|vm| Some(vm.metadata.id) != wanted) {
+        let found = there.as_ref().map(|vm| &vm.metadata.id);
+        if found.is_some() && found != wanted.as_ref() {
             anyhow::bail!("there already is a VM {name} in the project {project}");
         }
     }
     let has_end = has_end(&request.spec);
+    let asked = request.spec.clone();
     let plan = client.call(&ops::PLACEMENT_PLAN, NoPath {}, NoQuery {}, request);
     let plan = plan.await.map_err(|error| explain(error, has_end))?;
     if app.is_json() {
@@ -267,6 +270,10 @@ async fn plan(
     if plan.decision.chosen.is_empty() {
         output::warn("no node can take this VM");
         return Err(failed());
+    }
+    match there {
+        Some(vm) => lifetime::tell_of(&vm),
+        None => lifetime::tell_of_plan(&asked, plan.lifetime),
     }
     Ok(())
 }
@@ -309,6 +316,7 @@ mod tests {
                 }],
             },
             pins: [].into(),
+            lifetime: None,
         };
         let table = output::table(Offer::HEADER, offers(&plan).iter().map(Row::cells));
         assert_eq!(

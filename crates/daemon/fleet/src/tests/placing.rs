@@ -12,7 +12,7 @@ use roost_api::{
     Verdict, VmCreated,
 };
 use roost_auth::{
-    AccessRequest, AclSpec, CONVERGER, Ceilings, ChannelPrincipal, DelegateSpec, DenyCode,
+    AccessRequest, AclSpec, CONVERGER, Ceilings, ChannelPrincipal, DelegateSpec, Denied, DenyCode,
     GrantResolved, GrantSpec, GuestExposure, Lease, NodeCeiling, NodeRef, OwnerChain, Permit,
     PolicyKind, PolicyObject, PolicySpec, Principal, Privilege, RequestTarget, RoleSpec, ScopePath,
     Signed, Subject, Target, Use, UserSpec, UserVia, WorkloadId, authorize,
@@ -1033,6 +1033,106 @@ async fn a_plan_says_why_a_node_was_not_chosen() {
     assert_eq!(rejected, ["roost-1", "roost-3"].into());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_says_how_long_the_vm_would_live() {
+    let world = World::fleet(&["roost-1", "roost-2"]).await;
+    // So much more is free on the second one that a slow answer does not outweigh it.
+    with_memory(&world, &[1200, 65536]);
+    world.nodes[1].fake.state().speaks = Some(|facts| {
+        facts["limits"] =
+            json!({ "vm": { "idleTimeoutSeconds": 3_600, "deleteAfterSeconds": 86_400 } });
+    });
+    let idle = json!({ "defaults": { "idleTimeoutSeconds": 7_200 } });
+    let idle = PolicySpec::Settings(serde_json::from_value(idle).unwrap());
+    put(&world, "fleet", idle).await;
+    let (alice, bob) = (World::alice(), maker(&world).await);
+    let home = &world.nodes[0];
+    let target = Target::new_vm(name("default"), home.id());
+    let plan = async |by: &Principal, manager: Option<&str>, create: &CreateVm| {
+        let permit = home.permit("placement.plan", by, &target).unwrap();
+        let request = PlanRequest {
+            id: create.id,
+            project: name("default"),
+            spec: create.spec.clone(),
+        };
+        let manager = manager.map(|manager| name(manager).into());
+        let plan = (home.fleet.placement).plan(&permit, request, manager);
+        serde_json::to_value(plan.await.unwrap()).unwrap()
+    };
+
+    let asked = |more: serde_json::Value| {
+        let mut spec = json!({ "memory": { "mib": 1024 } });
+        let more = more.as_object().unwrap().clone();
+        spec.as_object_mut().unwrap().extend(more);
+        CreateVm {
+            spec: serde_json::from_value(spec).unwrap(),
+            ..vm("web", 1024)
+        }
+    };
+    let week = 604_800;
+    let stays = json!({ "persistent": {} });
+    for (more, manager, lifetime) in [
+        // The node that comes first cuts the default of the fleet, and gives the VM a hard end.
+        (
+            json!({}),
+            None,
+            json!({ "ephemeral": {
+                "idleTimeoutSeconds": 3_600, "keepStoppedSeconds": week,
+                "deleteAfterSeconds": 86_400,
+            } }),
+        ),
+        (
+            json!({ "placement": { "target": { "node": "roost-1" } } }),
+            None,
+            json!({ "ephemeral": { "idleTimeoutSeconds": 7_200, "keepStoppedSeconds": week } }),
+        ),
+        (
+            json!({ "deleteAfterSeconds": 60 }),
+            None,
+            json!({ "ephemeral": { "idleTimeoutSeconds": 3_600, "deleteAfterSeconds": 60 } }),
+        ),
+        (
+            json!({ "ttlSeconds": 60 }),
+            None,
+            json!({ "persistent": { "ttlSeconds": 60 } }),
+        ),
+        (json!({ "persistent": true }), None, stays.clone()),
+        (json!({}), Some("tofu"), stays),
+        (json!({ "memory": { "mib": 1 << 20 } }), None, json!(null)),
+    ] {
+        let create = asked(more);
+        let planned = plan(&alice, manager, &create).await;
+        assert_eq!(planned["lifetime"], lifetime, "{:?}", create.spec);
+    }
+
+    // Whoever may not read it from the new VM does not learn here what the settings say.
+    let create = asked(json!({}));
+    let planned = plan(&bob, None, &create).await;
+    assert_eq!(planned["decision"]["chosen"][0]["name"], "roost-2");
+    assert_eq!(planned.get("lifetime"), None);
+    let who = parent(&world).await;
+    let nodes = world.nodes.iter().map(|node| node.id()).collect();
+    let on = RequestTarget::Place {
+        via: home.id(),
+        nodes,
+    };
+    let (needs, _) = asked_by(&world, &who, &create, on).unwrap();
+    let permit = permit_of(&world, "placement.plan", &who, &create, &needs).unwrap();
+    let request = PlanRequest {
+        id: None,
+        project: name("default"),
+        spec: create.spec.clone(),
+    };
+    let planned = home.fleet.placement.plan(&permit, request, None).await;
+    assert_eq!(planned.unwrap().lifetime, None);
+
+    // What an earlier request has made need not be what the same request would make now.
+    world.create(0, &create).await.unwrap();
+    let planned = plan(&alice, None, &create).await;
+    assert_eq!(planned["decision"]["chosen"][0]["name"], "roost-2");
+    assert_eq!(planned.get("lifetime"), None);
+}
+
 async fn put(world: &World, called: &str, spec: PolicySpec) {
     let object = PolicyObject::new(name(called), Labels::default(), None, &spec).unwrap();
     let put = RosterOp::PutPolicy(Box::new(object));
@@ -1391,14 +1491,13 @@ fn asked_by(
     Ok((needs, evidence))
 }
 
-async fn create_with(
+fn permit_of(
     world: &World,
+    op: &'static str,
     who: &WorkloadId,
     create: &CreateVm,
-    target: RequestTarget,
-) -> Result<VmCreated, Problem> {
-    let (needs, evidence) = asked_by(world, who, create, target)?;
-    let body = serde_json::to_vec(create).unwrap();
+    needs: &Needs,
+) -> Result<Permit, Denied> {
     let node = &world.nodes[0];
     let (me, roster, now) = (node.id(), node.roster(), world.clock.now());
     let guest = Principal::Workload(who.clone());
@@ -1409,7 +1508,7 @@ async fn create_with(
         })
         .collect();
     let access = AccessRequest {
-        op: "vm.create",
+        op,
         privilege: Privilege::VmCreate,
         guest: GuestExposure::Granted,
         principal: &guest,
@@ -1419,8 +1518,19 @@ async fn create_with(
         grant: None,
         manager: None,
     };
-    let permit = authorize(&roster.auth(me, now), &access)?;
-    let placement = &node.fleet.placement;
+    authorize(&roster.auth(me, now), &access)
+}
+
+async fn create_with(
+    world: &World,
+    who: &WorkloadId,
+    create: &CreateVm,
+    target: RequestTarget,
+) -> Result<VmCreated, Problem> {
+    let (needs, evidence) = asked_by(world, who, create, target)?;
+    let body = serde_json::to_vec(create).unwrap();
+    let permit = permit_of(world, "vm.create", who, create, &needs)?;
+    let placement = &world.nodes[0].fleet.placement;
     placement
         .create(&permit, create.clone(), body, evidence, None)
         .await

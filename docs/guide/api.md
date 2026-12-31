@@ -64,7 +64,7 @@ Find `GET /v1/vms` in the [HTTP reference](/docs/reference/api/). The [OpenAPI 3
 
 ## Make a change
 
-Preview a VM with `POST /v1/placement/plan`. If the spec names images, copy the plan's `pins` into the create request. Each **pin** binds the image name to its exact digest so a change in the catalog can't silently change what boots. The CLI supplies these pins automatically.
+Preview a VM with `POST /v1/placement/plan`. If the spec names images, copy the plan's `pins` into the create request. Each **pin** binds the image name to its exact digest so a change in the catalog can't silently change what boots. The CLI supplies these pins automatically. The plan's `lifetime` says whether the VM would be `persistent` or `ephemeral` on the node that comes first, and with which times. It is missing if no node can take the VM, if the VM exists already, if you may not read VMs in that project, if a guest asks, or if the node is an older one.
 
 Creating the VM with `POST /v1/vms` returns `202 Accepted` and a body with `vm` and `operation`. Use `operation.id` with `GET /v1/operations/{operation}` to [follow the work](/docs/operations/) until it succeeds or fails.
 

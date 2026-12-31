@@ -3,6 +3,8 @@
 //! [`Lifetime`].
 
 use roost_types::{FieldOrigin, MAX_EPHEMERAL_SECONDS, Millis, OnExpire, Origins};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 use crate::{FieldError, SpecChange, VmSpec, built_in, code, path};
 
@@ -10,21 +12,26 @@ use crate::{FieldError, SpecChange, VmSpec, built_in, code, path};
 const LATE_SECONDS: u64 = 5 * 60;
 
 /// What becomes of a VM by itself. All times are in seconds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub enum Lifetime {
     /// It is there until somebody deletes it.
     Persistent {
         /// Stopped this long after its creation. It keeps its disks.
+        #[serde(rename = "ttlSeconds", skip_serializing_if = "Option::is_none")]
         stop_after: Option<u64>,
     },
     /// Without a hard end it has both of the other timers, so there is no VM that stays without
     /// being persistent.
     Ephemeral {
         /// Stopped after nobody has used it for so long.
+        #[serde(rename = "idleTimeoutSeconds", skip_serializing_if = "Option::is_none")]
         idle: Option<u64>,
         /// Deleted after it has been stopped for so long.
+        #[serde(rename = "keepStoppedSeconds", skip_serializing_if = "Option::is_none")]
         keep_stopped: Option<u64>,
         /// The hard end: deleted this long after its creation, used or not.
+        #[serde(rename = "deleteAfterSeconds", skip_serializing_if = "Option::is_none")]
         delete_after: Option<u64>,
     },
 }

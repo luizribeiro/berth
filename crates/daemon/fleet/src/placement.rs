@@ -32,7 +32,7 @@ use roost_fleet_core::{
     Reservation, ReserveReply, ReserveRequest, VmRecord, decide, requirements, unsuitable,
 };
 use roost_service::{failpoint, settings};
-use roost_spec::{Completed, ImageRef, PlacementSpec, VmSpec};
+use roost_spec::{Completed, ImageRef, Lifetime, PlacementSpec, VmSpec};
 use roost_store::Expect;
 use roost_types::{
     Blake3, Bytes64, Manager, Millis, Name, NodeId, ReservationId, UnixMillis, VmId, VmRef,
@@ -165,11 +165,37 @@ impl FleetNode {
             &roster,
         )?);
         let decision = decide(&requirements, placement, &candidates, &roster);
+        // The VM of an earlier request says itself how long it lives.
+        let best = decision.chosen.first().filter(|_| holder.is_none());
+        let best = best.and_then(|best| candidates.iter().find(|it| it.node == best.node));
+        let lifetime = best.and_then(|node| self.lifetime_on(node, caller, manager, &request));
         let decision = match holder {
             Some(holder) => decision.held_by(&holder.node),
             None => decision,
         };
-        Ok(PlanReply { decision, pins })
+        Ok(PlanReply {
+            decision,
+            pins,
+            lifetime,
+        })
+    }
+
+    /// How long the VM would live there. It comes from settings that the caller may not be allowed to
+    /// read, so only whoever could read it from the new VM hears it.
+    fn lifetime_on(
+        &self,
+        node: &Candidate,
+        caller: &Principal,
+        manager: Option<&Manager>,
+        request: &PlanRequest,
+    ) -> Option<Lifetime> {
+        let PlanRequest { project, spec, .. } = request;
+        let new = Target::new_vm(project.clone(), node.node);
+        self.may_see(caller, &new).ok()?;
+        let limits = &node.facts.as_ref().ok()?.limits;
+        let roster = self.replica.roster();
+        let context = roster.auth(self.deps.node.id, self.deps.clock.now());
+        settings::lifetime_on(&context, caller, manager, spec, project, limits).ok()
     }
 
     /// What every node can do. Whoever takes longer than the others is waited for only if the VM may

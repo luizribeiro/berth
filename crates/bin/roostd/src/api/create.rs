@@ -200,6 +200,7 @@ impl Call {
             return Ok(PlanReply {
                 decision: Decision::default(),
                 pins: BTreeMap::new(),
+                lifetime: None,
             });
         }
         let roster = self.roster()?;
