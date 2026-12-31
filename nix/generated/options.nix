@@ -1029,6 +1029,7 @@ let
       "vm.create"
       "vm.configure"
       "vm.nest"
+      "vm.persist"
       "vm.credentials"
       "vm.power"
       "vm.console"

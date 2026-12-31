@@ -13,6 +13,7 @@ The lists describe the final permission check on the node that handles the reque
 - What the caller may not see is left out of lists and answers, and not refused. For example, that is the user data in `vm.get` without `vm.credentials`, the host in `telemetry.list` without `node.read`, and an event in `event.watch` without the right to read its object.
 - Whoever may not read a node has to name it by its ID in a path about a backup and in `operation.get`.
 - `vm.move` is only for people, tokens and root outside a manifest, and `self.delete` only for an ephemeral VM. `noderpc.lease` also takes the grant of the guest.
+- No operation asks for `vm.persist` yet. It will be the right to have a VM that stays until somebody deletes it, and roles can already have it.
 - No change of the policy may remove the last administrator.
 
 ## Operations that take no right

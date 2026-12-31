@@ -38,6 +38,9 @@ privileges! {
     /// Let a VM run VMs of its own. Such a guest reaches parts of the host's kernel that no other does,
     /// so this is about more than its own project.
     VmNest => "vm.nest" in [Admin];
+    /// Have a VM that stays until somebody deletes it. Nothing asks for it yet: it is here so that the
+    /// roles of a fleet can have it before that begins.
+    VmPersist => "vm.persist" in [Operator];
     /// Who gets into a guest that exists: its user, the user's SSH keys and its user data.
     VmCredentials => "vm.credentials" in [Operator];
     VmPower => "vm.power" in [Operator], guest_grantable;
@@ -177,6 +180,7 @@ vm.read          | admin operator viewer converger        | grantable unlimited
 vm.create        | admin operator                         | grantable unguarded limited makes-vms
 vm.configure     | admin operator                         | guards-manager limited makes-vms
 vm.nest          | admin                                  | unguarded unlimited
+vm.persist       | admin operator                         | unguarded unlimited
 vm.credentials   | admin operator                         | unguarded unlimited
 vm.power         | admin operator                         | grantable unguarded unlimited
 vm.console       | admin operator                         | grantable unguarded limited
