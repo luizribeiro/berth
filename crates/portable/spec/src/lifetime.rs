@@ -9,10 +9,6 @@ use crate::{FieldError, SpecChange, VmSpec, built_in, code, path};
 /// Whoever wants a VM for longer wants a persistent one. Holds for each of the three timers.
 pub const MAX_EPHEMERAL_SECONDS: u64 = 90 * 24 * 60 * 60;
 
-/// The guest reports every 30 seconds, and a connection that is open and quiet may show a sign of life
-/// only every 90. So a shorter timeout could stop a VM that somebody uses.
-pub const MIN_IDLE_TIMEOUT_SECONDS: u64 = 5 * 60;
-
 /// Whoever moves a hard end counts from his own clock, and thinks about it before he sends it.
 const LATE_SECONDS: u64 = 5 * 60;
 
@@ -63,6 +59,11 @@ impl Lifetime {
             Self::Persistent { stop_after } => Some((stop_after?, OnExpire::Stop)),
             Self::Ephemeral { delete_after, .. } => Some((delete_after?, OnExpire::Delete)),
         }
+    }
+
+    /// Whether a spec says there how long its VM lives.
+    pub fn has(path: &str) -> bool {
+        path == path::TTL_SECONDS || WITH_DEFAULT.contains(&path)
     }
 
     /// Where a spec says when [`Self::end`] is.
@@ -301,10 +302,13 @@ impl Words {
             SpecChange::Declared(spec) => {
                 path != path::PERSISTENT && Self::of(spec).translated().has(path)
             }
-            SpecChange::Patch(_) => {
+            SpecChange::Patch(patch) => {
                 let names = |path| change.names(path);
                 match path {
-                    path::PERSISTENT => names(path) || names(path::ON_EXPIRE),
+                    // Whoever takes it back chooses nothing, but the timers of the VM can still say it.
+                    path::PERSISTENT => [path, path::ON_EXPIRE]
+                        .into_iter()
+                        .any(|path| patch.get(path).is_some_and(|said| !said.is_null())),
                     path::DELETE_AFTER => {
                         names(path) || (names(path::ON_EXPIRE) && names(path::TTL_SECONDS))
                     }

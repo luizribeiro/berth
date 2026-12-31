@@ -124,16 +124,19 @@ fn has_end(spec: &VmSpec) -> bool {
 
 /// Names the options that give the VM an end, if a limit asks for one.
 fn explain(error: ClientError, has_end: bool) -> ClientError {
-    let needs_end = |field: &FieldError| {
-        let is_end = matches!(&*field.path, "ttlSeconds" | "deleteAfterSeconds");
-        is_end && field.code == code::OVER_LIMIT
+    let hint = |field: &FieldError| match &*field.path {
+        "ttlSeconds" if !has_end => Some("`--stop-after` or `--delete-after` gives the VM an end"),
+        "deleteAfterSeconds" if !has_end => Some("`--delete-after` gives the VM an end"),
+        "persistent" => Some("one with `--delete-after` does not stay"),
+        _ => None,
     };
-    match error {
-        ClientError::Api(problem) if !has_end && problem.fields.iter().any(needs_end) => {
-            let hint = "`--stop-after` or `--delete-after` gives the VM an end";
-            problem.with_hint(hint).into()
-        }
-        error => error,
+    let ClientError::Api(problem) = error else {
+        return error;
+    };
+    let mut over = (problem.fields.iter()).filter(|field| field.code == code::OVER_LIMIT);
+    match over.find_map(hint) {
+        Some(hint) => problem.with_hint(hint).into(),
+        None => ClientError::Api(problem),
     }
 }
 

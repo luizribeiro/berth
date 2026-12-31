@@ -54,6 +54,15 @@ fn agent(text: &str) -> Result<AgentInstall, String> {
     (text.parse()).map_err(|_| "expected on or off".to_owned())
 }
 
+/// A limit only takes something away, and that VMs stay is not one.
+fn off(text: &str) -> Result<bool, String> {
+    if text == "off" {
+        Ok(false)
+    } else {
+        Err("expected off".to_owned())
+    }
+}
+
 impl DefaultOptions {
     pub fn change(&self, defaults: &mut VmDefaults) {
         if let Some(Maybe(install)) = self.agent {
@@ -86,6 +95,20 @@ pub struct LimitOptions {
     /// How long a VM may run or exist, such as 30d. Every new VM needs an end then.
     #[arg(long, value_name = "TIME", value_parser = parse::or_none(parse::duration))]
     max_ttl: Option<Maybe<Duration>>,
+    /// With `off`, no new VM stays until somebody deletes it, and one that says nothing about it is
+    /// ephemeral.
+    #[arg(long, value_name = "SWITCH", value_parser = parse::or_none(off))]
+    vm_persistent: Option<Maybe<bool>>,
+    /// How long nobody may use an ephemeral VM before it is stopped, at least 5m. A new one that would
+    /// lack this timer gets it from here, and so it is with the next two.
+    #[arg(long, value_name = "TIME", value_parser = parse::or_none(parse::duration))]
+    max_idle_timeout: Option<Maybe<Duration>>,
+    /// How long an ephemeral VM may be kept after it has been stopped, such as 7d.
+    #[arg(long, value_name = "TIME", value_parser = parse::or_none(parse::duration))]
+    max_keep_stopped: Option<Maybe<Duration>>,
+    /// How long after it was made an ephemeral VM is deleted at the latest, used or not, such as 30d.
+    #[arg(long, value_name = "TIME", value_parser = parse::or_none(parse::duration))]
+    max_delete_after: Option<Maybe<Duration>>,
     /// The only value of `--agent` that new VMs may have. With `off` none gets Roost's agent, and
     /// with `on` nobody may turn it off.
     #[arg(long, value_name = "SWITCH", value_parser = parse::or_none(agent))]
@@ -125,6 +148,18 @@ impl LimitOptions {
         }
         if let Some(Maybe(most)) = self.max_ttl {
             vm.ttl_seconds = most.map(|most| most.as_secs());
+        }
+        if let Some(Maybe(may)) = self.vm_persistent {
+            vm.persistent = may;
+        }
+        for (most, limit) in [
+            (self.max_idle_timeout, &mut vm.idle_timeout_seconds),
+            (self.max_keep_stopped, &mut vm.keep_stopped_seconds),
+            (self.max_delete_after, &mut vm.delete_after_seconds),
+        ] {
+            if let Some(Maybe(most)) = most {
+                *limit = most.map(|most| most.as_secs());
+            }
         }
         let per_node = &mut limits.per_node;
         if let Some(Maybe(most)) = self.node_vms {
@@ -294,10 +329,11 @@ fn show(shown: &SettingsInForce) -> anyhow::Result<()> {
             let value = value.as_ref().map(|value| with_unit(&setting.path, value));
             value.unwrap_or_default()
         };
-        let cut = if setting.cut_by.is_some() {
-            ", cut to the limit"
-        } else {
-            ""
+        let cut = match setting.from {
+            Some(from) if from != SettingOrigin::Limit && setting.cut_by.is_some() => {
+                ", cut to the limit"
+            }
+            _ => "",
         };
         let from = setting.from.map(|from| whose(from) + cut);
         vec![

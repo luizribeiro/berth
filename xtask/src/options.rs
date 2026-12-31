@@ -64,6 +64,8 @@ enum Type {
     /// A definition that others share.
     Ref(String),
     Bool,
+    /// A switch that can only be turned this way.
+    Only(bool),
     Int {
         min: i64,
         max: Option<i64>,
@@ -224,7 +226,17 @@ fn parse(schema: &Value, at: &str) -> anyhow::Result<Type> {
 fn plain(ty: &str, keys: &mut Keywords<'_>) -> anyhow::Result<Type> {
     let at = keys.at;
     Ok(match ty {
-        "boolean" => Type::Bool,
+        "boolean" => match keys.take("enum") {
+            None => Type::Bool,
+            Some(values) => {
+                let mut values = list(values, at)?;
+                values.retain(|value| !value.is_null());
+                let [Value::Bool(only)] = values[..] else {
+                    bail!("{at}: more than one value of a boolean");
+                };
+                Type::Only(only)
+            }
+        },
         "integer" => {
             let bound = |value: Option<Value>| match value {
                 None => Ok(None),
@@ -482,6 +494,7 @@ impl Writer<'_> {
         let text = match ty {
             Type::Ref(name) => format!("types.{name}"),
             Type::Bool => "bool".into(),
+            Type::Only(value) => format!("enum [ {value} ]"),
             Type::Str => "str".into(),
             Type::Int { min: 0, max: None } => "ints.unsigned".into(),
             Type::Int { min: 1, max: None } => "ints.positive".into(),
@@ -715,6 +728,10 @@ mod tests {
                 "type = nullOr (nonEmptyListOf types.Name); default = null;",
             ),
             (
+                json!({ "type": ["boolean", "null"], "enum": [false, null] }),
+                "type = nullOr (enum [ false ]); default = null;",
+            ),
+            (
                 json!({ "$ref": "#/$defs/Name", "default": "a\"${b}" }),
                 r#"type = types.Name; default = "a\"\${b}"; description = "A name.";"#,
             ),
@@ -817,6 +834,10 @@ mod tests {
                 "without known fields",
             ),
             (json!({ "type": "boolean" }), "without a default"),
+            (
+                json!({ "type": "boolean", "enum": [true, false], "default": true }),
+                "more than one value",
+            ),
             (
                 json!({ "type": "number", "minimum": 1, "default": 1 }),
                 "a number without a maximum",

@@ -140,6 +140,21 @@ in
         ttlSeconds.description = ''
           How long a VM may exist on this node, in seconds. A new VM without an end is refused then.
         '';
+        persistent.description = ''
+          With `false`, no new VM on this node stays until somebody deletes it, and one that says
+          nothing about it is ephemeral. Then nobody can declare VMs for this node either.
+        '';
+        idleTimeoutSeconds.description = ''
+          How long nobody may use an ephemeral VM on this node before it is stopped, in seconds. A new
+          one that would lack this timer gets it from here, and so it is with the two others.
+        '';
+        keepStoppedSeconds.description = ''
+          How long an ephemeral VM on this node may be kept after it has been stopped, in seconds.
+        '';
+        deleteAfterSeconds.description = ''
+          How long after it was made an ephemeral VM on this node is deleted at the latest, in seconds,
+          used or not.
+        '';
       };
       limits.perNode = limitsOf generated.types.PerNodeLimits {
         vms.description = ''

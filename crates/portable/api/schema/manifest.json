@@ -2476,6 +2476,15 @@
           "maximum": 65535,
           "minimum": 1
         },
+        "deleteAfterSeconds": {
+          "description": "When an ephemeral VM is deleted, used or not, counted from when it is made.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1
+        },
         "diskGib": {
           "description": "For all disks of the VM together, volumes included.",
           "type": [
@@ -2485,6 +2494,24 @@
           "format": "uint64",
           "minimum": 1
         },
+        "idleTimeoutSeconds": {
+          "description": "How long nobody may use an ephemeral VM before it is stopped. A new one that would lack this\ntimer gets it from here, and so it is with the two others.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 300
+        },
+        "keepStoppedSeconds": {
+          "description": "How long an ephemeral VM is kept after it has been stopped. With 0, stopping it deletes it.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
         "memoryMib": {
           "type": [
             "integer",
@@ -2492,6 +2519,17 @@
           ],
           "format": "uint64",
           "minimum": 128
+        },
+        "persistent": {
+          "description": "With `false`, no new VM stays, and one that says nothing about it is ephemeral. Nothing else\nis allowed here, because `true` would limit nothing.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "enum": [
+            false,
+            null
+          ]
         },
         "ttlSeconds": {
           "description": "Counted from when the VM is made. With this, every new VM needs an end.",

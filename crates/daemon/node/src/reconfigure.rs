@@ -15,8 +15,8 @@ use roost_service::{
     settings,
 };
 use roost_spec::{
-    CompleteSpec, Completed, CpuSpec, DiskSource, FieldError, ImageRef, Level, PlacementRequire,
-    PlacementSpec, SpecChange, VmSpec, code, mint_copy,
+    CompleteSpec, Completed, CpuSpec, DiskSource, FieldError, ImageRef, Level, Lifetime,
+    PlacementRequire, PlacementSpec, SpecChange, VmSpec, code, mint_copy,
 };
 use roost_store::{Expect, StoreError, Version, Versioned};
 use roost_types::{Blake3, Generation, GiB, HowTaken, Labels, LoginName, Name, Reach, VmId, VmUse};
@@ -829,8 +829,7 @@ impl Node {
         let mut definition = self.duplicate(&original.definition);
         let levels = here.levels(&project.name);
         let mut over = self.over_limit(None, &definition, &levels).await?;
-        let end = definition.spec.lifetime().path_of_end();
-        for field in over.iter_mut().filter(|field| field.path == end) {
+        for field in over.iter_mut().filter(|field| Lifetime::has(&field.path)) {
             // The request has no such field.
             field.message += "; a copy has the lifetime of the VM that it is made from";
         }

@@ -6,8 +6,8 @@ use std::{
 
 use roost_caps::{BackendId, Needs, Offer};
 use roost_spec::{
-    CompleteSpec, Completed, DiskSource, FieldError, ImageRef, Level, PlacementSpec,
-    PlacementTarget, Strategy, VmSize, over_limit,
+    CompleteSpec, Completed, DiskSource, FieldError, ImageRef, Level, Lifetime, PlacementSpec,
+    PlacementTarget, Strategy, VmSize, if_not_persistent, lifetime_within, over_limit,
 };
 use roost_types::{Arch, GiB, ImageFormat, MiB, Millis, Name, NodeId, SettingOrigin, Sha256};
 use schemars::JsonSchema;
@@ -66,6 +66,9 @@ pub struct Requirements {
     /// What counts against the limits of the node. A disk that nobody knows the size of here counts
     /// as nothing, and the node compares it.
     pub size: VmSize,
+    /// How long the VM lives where the limits of a node keep it from staying, if nobody asked for a
+    /// persistent one.
+    pub(crate) otherwise: Option<Lifetime>,
 }
 
 impl Requirements {
@@ -74,6 +77,8 @@ impl Requirements {
     #[must_use]
     pub fn with_defaults(mut self, completed: &Completed, levels: &[Level<'_>]) -> Self {
         self.size = self.size.chosen(&completed.origins, levels);
+        let is_default = completed.stays_by_default();
+        self.otherwise = is_default.then(|| if_not_persistent(levels));
         if !self.images.is_empty() {
             self.image_boot = Some(Arc::new(completed.clone()));
         }
@@ -104,6 +109,7 @@ impl Requirements {
             own.needs = fitted.spec.needs_on(facts.offers.iter());
             own.needs.arch = self.needs.arch;
         }
+        own.size.lifetime = lifetime_within(self.size.lifetime, self.otherwise, limits);
         let Capacity { vcpus, memory, .. } = &mut own.capacity;
         *vcpus = (limits.vcpus).map_or(*vcpus, |most| (*vcpus).min(most.into()));
         *memory = (limits.memory_mib).map_or(*memory, |most| (*memory).min(most));
@@ -140,6 +146,7 @@ pub fn requirements(spec: &CompleteSpec, images: &BTreeMap<ImageRef, ImageFacts>
         needs,
         image_boot: None,
         size: VmSize::of(spec, Some(named)),
+        otherwise: None,
         capacity: Capacity {
             vcpus: spec.vcpus().into(),
             memory: spec.memory(),
@@ -900,6 +907,32 @@ mod tests {
             ),
             (json!({}), json!({ "ttlSeconds": 60 }), "ttlSeconds"),
             (
+                json!({ "persistent": true }),
+                json!({ "persistent": false, "deleteAfterSeconds": 60 }),
+                "persistent",
+            ),
+            (
+                json!({}),
+                json!({ "persistent": false, "ttlSeconds": 60 }),
+                "deleteAfterSeconds",
+            ),
+            (
+                json!({ "deleteAfterSeconds": 61 }),
+                json!({ "deleteAfterSeconds": 60 }),
+                "deleteAfterSeconds",
+            ),
+            // What somebody chose is not cut.
+            (
+                json!({ "deleteAfterSeconds": 61 }),
+                json!({ "deleteAfterSeconds": 100, "ttlSeconds": 60 }),
+                "deleteAfterSeconds",
+            ),
+            (
+                json!({ "idleTimeoutSeconds": 601 }),
+                json!({ "idleTimeoutSeconds": 600 }),
+                "idleTimeoutSeconds",
+            ),
+            (
                 json!({ "agent": { "install": "on" } }),
                 json!({ "install": ["off"] }),
                 "agent.install",
@@ -916,15 +949,78 @@ mod tests {
             assert_eq!((&*reason.path, &*reason.code), (path, code::OVER_LIMIT));
             assert!(reason.message.contains("limits of the node"), "{reason}");
         }
-        // The node cuts what nobody asked for.
+        // The node cuts what nobody asked for, and fills in its limits.
         let little = json!({
-            "vm": { "vcpus": 1, "memoryMib": 128, "diskGib": 1 },
+            "vm": {
+                "vcpus": 1, "memoryMib": 128, "diskGib": 1, "persistent": false,
+                "idleTimeoutSeconds": 300, "keepStoppedSeconds": 0, "deleteAfterSeconds": 100,
+                "ttlSeconds": 60,
+            },
             "agent": { "install": ["off"] },
         });
-        assert_eq!(
-            chosen(&decide_with(json!({}), little, 128)),
-            ["attic", "cellar"]
-        );
+        for asked in [json!({}), json!({ "persistent": false })] {
+            assert_eq!(
+                chosen(&decide_with(asked, little.clone(), 128)),
+                ["attic", "cellar"]
+            );
+        }
+    }
+
+    /// Otherwise a node is left out that would take the VM, or asked although it refuses.
+    #[test]
+    fn a_node_is_chosen_only_if_it_would_let_the_vm_live_that_long() {
+        let mut of_nodes = vec![json!({})];
+        for (limit, values) in [
+            ("persistent", vec![json!(false)]),
+            ("deleteAfterSeconds", vec![json!(60), json!(100)]),
+            ("ttlSeconds", vec![json!(60), json!(100)]),
+            ("idleTimeoutSeconds", vec![json!(600)]),
+        ] {
+            for others in of_nodes.clone() {
+                for value in &values {
+                    let mut more = others.clone();
+                    more[limit] = value.clone();
+                    of_nodes.push(more);
+                }
+            }
+        }
+        let limits: Vec<SettingLimits> = (of_nodes.iter())
+            .map(|vm| serde_json::from_value(json!({ "vm": vm })).unwrap())
+            .collect();
+        let lab = lab();
+        let mut compared = [0, 0];
+        for asked in [
+            json!({}),
+            json!({ "persistent": true }),
+            json!({ "persistent": false }),
+            json!({ "ttlSeconds": 70 }),
+            json!({ "onExpire": "delete" }),
+            json!({ "deleteAfterSeconds": 70 }),
+            json!({ "idleTimeoutSeconds": 900 }),
+        ] {
+            let asked: VmSpec = serde_json::from_value(asked).unwrap();
+            // Those of the fleet come from the same list.
+            for of_fleet in &limits {
+                let fleet = Level::new(SettingOrigin::Fleet, None, Some(of_fleet));
+                let Ok(completed) = resolve(&asked, Asker::Person, &[fleet]) else {
+                    continue;
+                };
+                let needs = requirements(&completed.spec, &BTreeMap::new());
+                let needs = needs.with_defaults(&completed, &[fleet]);
+                for of_node in &limits {
+                    let node = Level::new(SettingOrigin::Node, None, Some(of_node));
+                    let takes = resolve(&asked, Asker::Person, &[node, fleet]).is_ok();
+                    let mut attic = candidate(ATTIC);
+                    attic.facts.as_mut().unwrap().limits = of_node.clone();
+                    let decision = decide(&needs, &placement(json!({})), &[attic], lab.roster());
+                    let is_chosen = !decision.chosen.is_empty();
+                    let (fleet, node) = (&of_fleet.vm, &of_node.vm);
+                    assert_eq!(is_chosen, takes, "{asked:?} under {fleet:?} and {node:?}");
+                    compared[usize::from(takes)] += 1;
+                }
+            }
+        }
+        assert!(compared.iter().all(|count| *count > 100), "{compared:?}");
     }
 
     #[test]

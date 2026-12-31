@@ -143,6 +143,30 @@ impl Call {
         settings::complete_or_find(&context, by, spec, project, is_made).await
     }
 
+    /// The same for a request to make the VM. Whoever repeats one wants to know what became of it, and
+    /// another default can have been in force when it made its VM.
+    async fn needs_to_make(
+        &self,
+        create: &CreateVm,
+        completed: &Completed,
+        candidates: &[NodeId],
+    ) -> Result<Needs, Problem> {
+        let mut needs = self.needs(create, &completed.spec, candidates).await?;
+        let new = Target::new_vm(create.project.clone(), self.me());
+        let Some(vm) = create.id.filter(|_| completed.stays_by_default()) else {
+            return Ok(needs);
+        };
+        if self.guest()?.is_some() || self.has(Privilege::VmPersist, &new) {
+            return Ok(needs);
+        }
+        let placement = self.deps().late.placement()?;
+        // Most requests are new, so if nobody knows, the right is what the caller has to hear.
+        if let Ok(true) = placement.may_have_made(vm, &create.project).await {
+            needs.uses = needs.uses.if_made();
+        }
+        Ok(needs)
+    }
+
     /// What the caller needs before anybody has said where the VM could run.
     async fn needs_anywhere(&self, create: &CreateVm) -> Result<Needs, Problem> {
         let mut unpinned = create.clone();
@@ -151,7 +175,7 @@ impl Call {
         }
         let completed = self.completed(create).await?;
         let candidates = self.eligible(&create.spec)?;
-        self.needs(&unpinned, &completed.spec, &candidates).await
+        self.needs_to_make(&unpinned, &completed, &candidates).await
     }
 
     /// Asks where the VM could run and what its images mean. That needs no more than the create
@@ -348,7 +372,7 @@ async fn place_signed(
         return Err(invalid("the proof names no nodes that may run the VM"));
     };
     let completed = call.completed(&create).await?;
-    let needs = call.needs(&create, &completed.spec, nodes).await?;
+    let needs = call.needs_to_make(&create, &completed, nodes).await?;
     let permit = call.permit_with(target, &needs).await?;
     let evidence = call.evidence(&call.body, nodes.clone(), None)?;
     call.create(&permit, create, call.body.to_vec(), evidence)
@@ -400,7 +424,7 @@ async fn signed_here(
     }
     create.id = Some(vm);
     let completed = call.completed(create).await?;
-    let needs = call.needs(create, &completed.spec, &candidates).await?;
+    let needs = call.needs_to_make(create, &completed, &candidates).await?;
     let permit = call.permit_with(target, &needs).await?;
     let body = serde_json::to_vec(create).map_err(internal)?;
     let evidence = call.evidence(&body, candidates, lease)?;

@@ -4,7 +4,7 @@ use std::{
     collections::BTreeMap,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
 };
 
@@ -23,8 +23,8 @@ use roost_auth::{
 use roost_fleet_core::{
     Assurance, CallerEvidence, ChainStore, CommitReply, Decision, EvidenceUse, Genesis, ImageFacts,
     InviteAccept, InviteGrant, InviteKind, KeyBinding, KeyEvidence, KeyGrant, KeyOwner, NodeRecord,
-    Origin, QuoteReply, QuoteRequest, RejectedNode, ReserveReply, ReserveRequest, Roster, RosterOp,
-    ScoredNode, VmRecord, unsuitable, verify_evidence,
+    Origin, QuoteReply, QuoteRequest, RefusalClass, RejectedNode, ReserveReply, ReserveRequest,
+    Roster, RosterOp, ScoredNode, VmRecord, unsuitable, verify_evidence,
 };
 use roost_types::{
     Arch, Blake3, Bytes64, Generation, InviteId, Labels, Manager, Millis, Name, NodeId, Sha256,
@@ -698,7 +698,10 @@ impl FleetService for TestFleet {
 
 /// Says that a VM fits on every node that its spec allows, and puts it on this one after it
 /// has checked the evidence like another node would. A manager gets the VM again that it has here.
-pub struct TestPlacement(pub Deps);
+///
+/// While the second is true, every request may have made its VM before, as after a commit whose answer
+/// was lost.
+pub struct TestPlacement(pub Deps, pub Arc<AtomicBool>);
 
 #[async_trait]
 impl PlacementService for TestPlacement {
@@ -786,12 +789,16 @@ impl PlacementService for TestPlacement {
                 other => Err(refused(format!("{other:?}"))),
             },
             ReserveReply::Existing(_) => admission.created(vm).await,
+            ReserveReply::Refuse(refusal) if refusal.class == RefusalClass::Policy => {
+                Err(Problem::new(ProblemCode::Forbidden, refusal.reason))
+            }
             other => Err(refused(format!("{other:?}"))),
         }
     }
 
     async fn may_have_made(&self, vm: VmId, _project: &Name) -> Result<bool, Problem> {
-        Ok(self.0.late.admission()?.created(vm).await.is_ok())
+        let is_unsure = self.1.load(Ordering::Relaxed);
+        Ok(is_unsure || self.0.late.admission()?.created(vm).await.is_ok())
     }
 
     async fn managed(

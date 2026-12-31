@@ -148,15 +148,16 @@ async fn a_vm_keeps_what_it_had_before_a_limit_came() {
     world.clock.pass(Millis(5_000));
     settings(
         &fleet,
-        json!({ "limits": { "vm": { "vcpus": 2, "memoryMib": 1024, "ttlSeconds": 60 } } }),
+        json!({ "limits": { "vm": {
+            "vcpus": 2, "memoryMib": 1024, "ttlSeconds": 60, "persistent": false,
+        } } }),
     );
 
     let now = node.vm(vm).await;
     let message = over_limit(&now).unwrap();
-    assert!(
-        message.contains("cpu.vcpus") && message.contains("ttlSeconds"),
-        "{message}"
-    );
+    for path in ["cpu.vcpus", "ttlSeconds", "persistent"] {
+        assert!(message.contains(path), "{message}");
+    }
     assert!(!message.contains("memory"), "{message}");
     node.power(vm, PowerVerb::Stop).await;
     assert_eq!(
@@ -266,6 +267,32 @@ async fn the_file_of_a_node_is_a_limit_for_the_whole_fleet() {
     assert_eq!(vm.status.origins["cpu.vcpus"].cut_by.unwrap().key(), "node");
     let more = node.change(id(&vm), json!({ "cpu": { "vcpus": 2 } })).await;
     assert_eq!(paths(&more.unwrap_err()), ["cpu.vcpus"]);
+}
+
+/// Nobody else knows of this limit when they decide who may make the VM.
+///
+/// refuses node.limits on any
+#[tokio::test]
+async fn the_file_of_a_node_can_say_that_no_vm_stays() {
+    let mut world = World::new();
+    let limits = "limits.vm = { persistent = false, deleteAfterSeconds = 3600 }";
+    world.config = NodeConfig::parse(limits).unwrap();
+    let (node, _fleet) = world.boot_in_fleet().await;
+    for stays in [json!({ "persistent": true }), json!({ "ttlSeconds": 60 })] {
+        let over = refused(&node, &in_project("default", &stays)).await;
+        assert_eq!(over.len(), 1, "{over:?}");
+        assert_eq!(over[0].0, "persistent");
+        assert!(over[0].1.contains("limits of the node"), "{over:?}");
+    }
+    let vm = node.made(in_project("default", &json!({}))).await;
+    let vm = node.vm(vm).await;
+    let end = vm.metadata.created_at.after(Millis(3_600_000));
+    assert_eq!(vm.status.expires_at, Some(end));
+    assert_eq!(vm.spec.protected, Some(false));
+    let stays = node.change(id(&vm), json!({ "persistent": true })).await;
+    assert_eq!(paths(&stays.unwrap_err()), ["persistent"]);
+    let later = node.change(id(&vm), json!({ "deleteAfterSeconds": 3601 }));
+    assert_eq!(paths(&later.await.unwrap_err()), ["deleteAfterSeconds"]);
 }
 
 /// One project cannot fill a node, however small each of its VMs is.

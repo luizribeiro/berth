@@ -20,7 +20,7 @@ use crate::{
     MAX_EPHEMERAL_SECONDS, MemorySpec, NicSpec, PlacementSpec, RunStrategy, StopSpec, VmSize,
     VmSpec, code, grown_over_limit,
     lifetime::{WITH_DEFAULT, Words, check_hard_end, write_out},
-    limits::who_forbids,
+    limits::{limits_of, who_forbids},
     merge, strictest, validate,
 };
 
@@ -126,7 +126,7 @@ impl CompleteSpec {
     /// the settings of its fleet as well, so there is none of this outside of tests.
     #[cfg(any(test, feature = "testing"))]
     pub fn built_in(spec: VmSpec) -> Self {
-        fill(spec, Origins::new(), Asker::Person, &[]).spec
+        fill(spec, Origins::new(), None, Asker::Person, &[]).spec
     }
 
     /// Only what this spec has and `old` lacks: its new or changed disks and network interfaces, and
@@ -299,6 +299,10 @@ impl<'a> Level<'a> {
             memory_mib: None,
             disk_gib: None,
             ttl_seconds: None,
+            persistent: None,
+            idle_timeout_seconds: None,
+            keep_stopped_seconds: None,
+            delete_after_seconds: None,
         },
         per_node: PerNodeLimits {
             vms: None,
@@ -406,7 +410,7 @@ pub fn resolve(
     levels: &[Level<'_>],
 ) -> Result<Completed, Vec<FieldError>> {
     validate(asked)?;
-    let completed = checked(fill(asked.clone(), Origins::new(), asker, levels))?;
+    let completed = checked(fill(asked.clone(), Origins::new(), None, asker, levels))?;
     check_hard_end(None, completed.spec.lifetime().delete_after(), None)?;
     let sizes = completed.spec.disks.values().filter_map(|disk| disk.size);
     let named = sizes.fold(GiB(0), GiB::saturating_add);
@@ -458,7 +462,12 @@ pub fn rewrite(
     validate(&asked)?;
     let (words, origins) = words.settled(had, &before.origins, change);
     words.write_to(&mut asked);
-    let mut fill_first = Fill { levels, origins };
+    let lived = Some(before.spec.lifetime());
+    let mut fill_first = Fill {
+        levels,
+        origins,
+        lived,
+    };
     fill_first.lifetime(&mut asked, asker);
     let mut keep = Keep {
         change,
@@ -470,7 +479,7 @@ pub fn rewrite(
     let silent = keep.silent_reaches();
     let ControlFlow::Continue(()) = each_field(&mut keep);
     keep.keep_reaches(&silent);
-    let completed = checked(fill(keep.asked, keep.kept, asker, levels))?;
+    let completed = checked(fill(keep.asked, keep.kept, lived, asker, levels))?;
     if let SpecChange::Put(asked) = change {
         check_repeated(asked, &completed.spec)?;
     }
@@ -546,6 +555,11 @@ impl Completed {
         }
     }
 
+    /// Whether this VM is persistent and nobody asked for that.
+    pub fn stays_by_default(&self) -> bool {
+        !self.spec.lifetime().is_ephemeral() && self.origins.contains_key(path::PERSISTENT)
+    }
+
     /// Whether somebody asked for the protection of this VM.
     pub fn is_protected_by_choice(&self) -> bool {
         self.spec.protected() && !self.origins.contains_key(path::PROTECTED)
@@ -609,8 +623,22 @@ fn patched(stored: &VmSpec, patch: &Value) -> Result<VmSpec, FieldError> {
 
 /// Defaults can contradict what somebody chose, so the whole is checked as well.
 fn checked(completed: Completed) -> Result<Completed, Vec<FieldError>> {
-    validate(&completed.spec)?;
-    Ok(completed)
+    let Err(mut errors) = validate(&completed.spec) else {
+        return Ok(completed);
+    };
+    // Whoever asked for the protection said nothing of an ephemeral VM.
+    let persistent = completed.origins.get(path::PERSISTENT);
+    if let Some(by) = persistent.and_then(|origin| origin.cut_by) {
+        let of_protection = |error: &&mut FieldError| error.path == path::PROTECTED;
+        for error in errors.iter_mut().filter(of_protection) {
+            error.message = format!(
+                "{} allow no VM that stays until somebody deletes it, and an ephemeral one cannot be \
+                 protected; leave this out",
+                limits_of(by)
+            );
+        }
+    }
+    Err(errors)
 }
 
 pub(crate) type Pick<T> = fn(&mut VmSpec) -> &mut Option<T>;
@@ -830,9 +858,17 @@ impl SpecChange<'_> {
     }
 }
 
+/// The latest that a new VM is deleted which has a hard end.
+fn hard_end(most: &VmLimits) -> Option<u64> {
+    let ends = [most.ttl_seconds, most.delete_after_seconds];
+    ends.into_iter().flatten().min()
+}
+
 struct Fill<'a> {
     levels: &'a [Level<'a>],
     origins: Origins,
+    /// How long the VM lived until now, if it is there already.
+    lived: Option<Lifetime>,
 }
 
 impl Fill<'_> {
@@ -886,6 +922,11 @@ impl Fill<'_> {
         if words.persistent.is_none() {
             let (path, persistent) = (path::PERSISTENT, &mut words.persistent);
             self.field(path, persistent, |_| None, built_in::PERSISTENT);
+            if self.lived.is_none_or(Lifetime::is_ephemeral)
+                && let Some((by, may)) = strictest(self.levels, |most| most.persistent)
+            {
+                self.cut(path, persistent, by.into(), may);
+            }
             if must_end.is_some() {
                 self.cut(path, persistent, CutBy::Grant, false);
             }
@@ -894,7 +935,7 @@ impl Fill<'_> {
             if words.on_expire.take().is_some() {
                 let (path, hour) = (path::DELETE_AFTER, built_in::DELETE_AFTER_SECONDS);
                 let end = &mut words.delete_after;
-                self.limited(path, end, hour, |most| most.ttl_seconds);
+                self.limited(path, end, hour, hard_end);
                 if let Asker::Guest {
                     max_ttl_seconds, ..
                 } = asker
@@ -902,30 +943,57 @@ impl Fill<'_> {
                     self.cut(path, end, CutBy::Grant, max_ttl_seconds);
                 }
             }
-            if let Some(most) = must_end
-                && words.delete_after.is_none()
-            {
-                // None at all is for the grant to refuse, which says why.
-                words.delete_after = Some(most.clamp(1, MAX_EPHEMERAL_SECONDS));
-                let origin = FieldOrigin {
-                    from: SettingOrigin::Limit,
-                    cut_by: Some(CutBy::Grant),
-                };
-                (self.origins).insert(path::DELETE_AFTER.to_owned(), origin);
+            // A hard end counts from when the VM was made, so for one that is there it could be over.
+            let is_new = self.lived.is_none();
+            if is_new {
+                let of_limits = strictest(self.levels, |most| most.delete_after_seconds);
+                let of_limits = of_limits.map(|(by, most)| (by.into(), most));
+                let of_grant = must_end.map(|most| (CutBy::Grant, most));
+                // Another node knows of a grant only the time that the home node decided on, and that can
+                // come from a limit. So the limit goes first where both are the same.
+                let most = of_limits.into_iter().chain(of_grant);
+                let (path, end) = (path::DELETE_AFTER, &mut words.delete_after);
+                // A grant that allows no time at all refuses the VM, and says why.
+                let most = most.min_by_key(|(_, most)| *most);
+                self.most(path, end, most.map(|(by, most)| (by, most.max(1))));
                 if let Some((by, most)) = strictest(self.levels, |most| most.ttl_seconds) {
-                    let end = &mut words.delete_after;
-                    self.cut(path::DELETE_AFTER, end, by.into(), most);
+                    self.cut(path, end, by.into(), most);
                 }
             }
-            // Otherwise nothing would ever delete it.
-            if words.delete_after.is_none() {
-                let (path, hour) = (path::IDLE_TIMEOUT, built_in::IDLE_TIMEOUT_SECONDS);
-                self.field(path, &mut words.idle, |_| None, hour);
-                let (path, week) = (path::KEEP_STOPPED, built_in::KEEP_STOPPED_SECONDS);
-                self.field(path, &mut words.keep_stopped, |_| None, week);
-            }
+            let is_open = words.delete_after.is_none();
+            let mut timer = |path, timer: &mut _, usual, limit: fn(&VmLimits) -> Option<u64>| {
+                if is_open {
+                    // Otherwise nothing would ever delete it.
+                    self.limited(path, timer, usual, limit);
+                } else if is_new {
+                    let most = strictest(self.levels, limit);
+                    self.most(path, timer, most.map(|(by, most)| (by.into(), most)));
+                }
+            };
+            let (path, hour) = (path::IDLE_TIMEOUT, built_in::IDLE_TIMEOUT_SECONDS);
+            timer(path, &mut words.idle, hour, |most| {
+                most.idle_timeout_seconds
+            });
+            let (path, week) = (path::KEEP_STOPPED, built_in::KEEP_STOPPED_SECONDS);
+            timer(path, &mut words.keep_stopped, week, |most| {
+                most.keep_stopped_seconds
+            });
         }
         words.write_to(spec);
+    }
+
+    /// For a timer that has a limit and no default.
+    fn most(&mut self, path: &str, timer: &mut Option<u64>, most: Option<(CutBy, u64)>) {
+        if timer.is_none()
+            && let Some((by, most)) = most
+        {
+            *timer = Some(most.min(MAX_EPHEMERAL_SECONDS));
+            let origin = FieldOrigin {
+                from: SettingOrigin::Limit,
+                cut_by: Some(by),
+            };
+            self.origins.insert(path.to_owned(), origin);
+        }
     }
 
     /// Whoever said nothing is not refused for a default. Levels that allow nothing together leave
@@ -966,10 +1034,15 @@ impl Fill<'_> {
 pub(crate) fn fill(
     mut spec: VmSpec,
     origins: Origins,
+    lived: Option<Lifetime>,
     asker: Asker,
     levels: &[Level<'_>],
 ) -> Completed {
-    let mut fill = Fill { levels, origins };
+    let mut fill = Fill {
+        levels,
+        origins,
+        lived,
+    };
     fill.lifetime(&mut spec, asker);
     let lifetime = Words::of(&spec).lifetime();
     let VmSpec {

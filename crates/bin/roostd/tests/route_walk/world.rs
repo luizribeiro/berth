@@ -3,7 +3,7 @@
 use std::{
     collections::BTreeMap,
     convert::Infallible,
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
@@ -93,6 +93,8 @@ pub struct World {
     pub meanwhile: Meanwhile,
     pub news: News,
     pub asking: Asking,
+    /// Nobody can say of any create whether it made its VM before.
+    pub is_unsure: Arc<AtomicBool>,
     backed_up: BackedUp,
 }
 
@@ -330,6 +332,7 @@ impl World {
         let meanwhile = Meanwhile::default();
         let news = News::default();
         let asking = Asking::default();
+        let is_unsure = Arc::<AtomicBool>::default();
         services.vms = Arc::new(Echo {
             vms: services.vms,
             open: streams.clone(),
@@ -340,7 +343,7 @@ impl World {
             asking: asking.clone(),
         });
         services.fleet = fleet.clone();
-        services.placement = Arc::new(TestPlacement(deps.clone()));
+        services.placement = Arc::new(TestPlacement(deps.clone(), is_unsure.clone()));
         services.access = roost_access::with_converger(deps.clone(), CONVERGER);
         if !with_ledger {
             services.workload = guest.clone();
@@ -368,6 +371,7 @@ impl World {
             meanwhile,
             news,
             asking,
+            is_unsure,
             backed_up,
         };
         world.populate();

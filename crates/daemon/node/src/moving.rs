@@ -19,7 +19,10 @@ use roost_service::{
     settings,
     transfer::Volumes,
 };
-use roost_spec::{AbiPin, Asker, CompleteSpec, DiskSource, GuestIdentity, PlacementTarget, mint};
+use roost_spec::{
+    AbiPin, Asker, CompleteSpec, DiskSource, GuestIdentity, Level, PlacementTarget, limits_of_move,
+    mint,
+};
 use roost_store::{Expect, Record, StoreError, Tx};
 use roost_types::{
     Blake3, Generation, GiB, HowTaken, Labels, LoginName, Name, OperationId, Origins,
@@ -478,6 +481,10 @@ impl Node {
             problems.push(conflict("the time of this VM is over"));
         }
         let levels = here.levels_of(&row.project);
+        let limits: Vec<_> = levels.iter().map(limits_of_move).collect();
+        let levels: Vec<_> = (levels.iter().zip(&limits))
+            .map(|(level, limits)| Level { limits, ..*level })
+            .collect();
         if let Err(problem) = settings::complete_to_run(row.spec(), Asker::Person, &levels) {
             problems.push(problem);
         }

@@ -7,7 +7,8 @@ use std::{
 use roost_auth::GUEST_GRANTABLE;
 use roost_caps::Cap;
 use roost_types::{
-    Blake3, GiB, MAX_GRACEFUL_SECONDS, MIN_MEMORY, MiB, Name, NetworkName, OnExpire,
+    Blake3, GiB, MAX_GRACEFUL_SECONDS, MIN_IDLE_TIMEOUT_SECONDS, MIN_MEMORY, MiB, Name,
+    NetworkName, OnExpire,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -15,8 +16,8 @@ use serde_json::Value;
 
 use crate::{
     CloudInitSpec, CompleteSpec, CpuModel, DiskSource, DiskSpec, FirmwareSpec,
-    MAX_EPHEMERAL_SECONDS, MIN_IDLE_TIMEOUT_SECONDS, NicSpec, PlacementSpec, PlacementTarget,
-    RunStrategy, VmSpec, lifetime::Words, path,
+    MAX_EPHEMERAL_SECONDS, NicSpec, PlacementSpec, PlacementTarget, RunStrategy, VmSpec,
+    lifetime::Words, path,
 };
 
 pub const MAX_DISKS: usize = 16;

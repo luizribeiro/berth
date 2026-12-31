@@ -238,13 +238,20 @@ fn disks_are_compared_together_once_somebody_knows_them() {
 #[test]
 fn limits_leave_room_for_a_vm() {
     let least = json!({
-        "vm": { "vcpus": 1, "cpuWeight": 1, "memoryMib": 128, "diskGib": 1, "ttlSeconds": 1 },
+        "vm": {
+            "vcpus": 1, "cpuWeight": 1, "memoryMib": 128, "diskGib": 1, "ttlSeconds": 1,
+            "persistent": false, "idleTimeoutSeconds": 300, "keepStoppedSeconds": 0,
+            "deleteAfterSeconds": 1,
+        },
         "perNode": { "vms": 1, "vcpus": 1, "memoryMib": 128, "diskGib": 1 },
     });
     validate_limits(&serde_json::from_value(least).unwrap()).unwrap();
     validate_limits(&SettingLimits::default()).unwrap();
     let nothing = json!({
-        "vm": { "vcpus": 0, "cpuWeight": 0, "memoryMib": 127, "diskGib": 0, "ttlSeconds": 0 },
+        "vm": {
+            "vcpus": 0, "cpuWeight": 0, "memoryMib": 127, "diskGib": 0, "ttlSeconds": 0,
+            "persistent": true, "idleTimeoutSeconds": 299, "deleteAfterSeconds": 0,
+        },
         "perNode": { "vms": 0, "vcpus": 0, "memoryMib": 127, "diskGib": 0 },
     });
     let errors = validate_limits(&serde_json::from_value(nothing).unwrap()).unwrap_err();
@@ -257,10 +264,13 @@ fn limits_leave_room_for_a_vm() {
             "vm.memoryMib",
             "vm.diskGib",
             "vm.ttlSeconds",
+            "vm.idleTimeoutSeconds",
+            "vm.deleteAfterSeconds",
             "perNode.vms",
             "perNode.vcpus",
             "perNode.memoryMib",
             "perNode.diskGib",
+            "vm.persistent",
         ]
     );
     let nothing = json!({ "agent": { "install": [] } });
@@ -276,6 +286,15 @@ fn the_schema_of_limits_has_the_minimums_that_are_enforced() {
     for (key, name) in [("vm", "VmLimits"), ("perNode", "PerNodeLimits")] {
         for (field, property) in properties(name) {
             let path = format!("{key}.{field}");
+            match &*path {
+                "vm.persistent" => {
+                    assert_eq!(property["enum"], json!([false, null]));
+                    continue;
+                }
+                // 0 is as good as any other.
+                "vm.keepStoppedSeconds" => continue,
+                _ => {}
+            }
             let least = property["minimum"].as_u64().filter(|least| *least > 0);
             let Some(least) = least else {
                 panic!("the schema has no minimum above 0 for {path}");
@@ -1021,9 +1040,15 @@ fn limits() -> impl Strategy<Value = SettingLimits> {
         prop::option::of((128..=4096u64).prop_map(MiB)),
         prop::option::of(1..=7200u64),
         prop::option::of(prop::sample::select(installs.to_vec())),
+        (
+            prop::option::of(Just(false)),
+            prop::option::of(300..=7200u64),
+            prop::option::of(0..=7200u64),
+            prop::option::of(1..=7200u64),
+        ),
     );
     vm.prop_map(
-        |(vcpus, cpu_weight, memory_mib, ttl_seconds, install)| SettingLimits {
+        |(vcpus, cpu_weight, memory_mib, ttl_seconds, install, lifetime)| SettingLimits {
             agent: AgentLimits { install },
             vm: VmLimits {
                 vcpus,
@@ -1031,6 +1056,10 @@ fn limits() -> impl Strategy<Value = SettingLimits> {
                 memory_mib,
                 disk_gib: None,
                 ttl_seconds,
+                persistent: lifetime.0,
+                idle_timeout_seconds: lifetime.1,
+                keep_stopped_seconds: lifetime.2,
+                delete_after_seconds: lifetime.3,
             },
             per_node: PerNodeLimits::default(),
         },
@@ -1077,6 +1106,17 @@ proptest! {
                     prop_assert!(memory_mib.is_none_or(|most| vm.spec.memory() <= most));
                     let end = vm.spec.lifetime().end().map_or(u64::MAX, |(after, _)| after);
                     prop_assert!(ttl_seconds.is_none_or(|most| end <= most));
+                    let Lifetime::Ephemeral { idle, keep_stopped, delete_after } = vm.spec.lifetime() else {
+                        prop_assert_eq!(limits.persistent, None);
+                        continue;
+                    };
+                    for (timer, most) in [
+                        (idle, limits.idle_timeout_seconds),
+                        (keep_stopped, limits.keep_stopped_seconds),
+                        (delete_after, limits.delete_after_seconds),
+                    ] {
+                        prop_assert!(most.is_none_or(|most| timer.is_some_and(|timer| timer <= most)));
+                    }
                 }
                 let mut installs = all.iter().filter_map(|all| all.agent.install.as_ref());
                 let install = vm.spec.agent.install.unwrap();
@@ -1085,11 +1125,19 @@ proptest! {
                 prop_assert_eq!(again.spec, vm.spec);
             }
             Err(errors) => for error in errors {
+                if error.path == "protected" {
+                    // Only a VM that stays can be protected.
+                    prop_assert!(all.iter().any(|all| all.vm.persistent.is_some()));
+                    continue;
+                }
                 prop_assert_eq!(error.code, code::OVER_LIMIT);
                 let pointer = format!("/{}", error.path.replace('.', "/"));
                 let was_said = asked.pointer(&pointer).is_some();
                 let is_end = ["ttlSeconds", "deleteAfterSeconds"].contains(&&*error.path);
-                prop_assert!(was_said || is_end, "{}", error.path);
+                // Whoever names only a stop time has said it, too.
+                let has_end = ["ttlSeconds", "onExpire"].iter().any(|word| asked.get(word).is_some());
+                let stays = error.path == "persistent" && has_end;
+                prop_assert!(was_said || is_end || stays, "{}", error.path);
             },
         }
     }
@@ -1124,6 +1172,7 @@ proptest! {
         second in asked(),
         then in defaults(),
         now in defaults(),
+        limits in limits(),
         of_a_guest in any::<bool>(),
         how in 0..4,
     ) {
@@ -1140,9 +1189,11 @@ proptest! {
             _ => SpecChange::Put(&edited),
         };
         let is_edited = how == 3;
-        let write = |vm: &Completed| roost_spec::rewrite(vm, change, asker, &project(&now), Millis(0));
+        let levels = [Level::new(SettingOrigin::Project, Some(&now), Some(&limits))];
+        let write = |vm: &Completed| roost_spec::rewrite(vm, change, asker, &levels, Millis(0));
         let once = match write(&vm) {
             Ok(once) => once,
+            Err(errors) if errors.iter().any(|error| error.code == code::OVER_LIMIT) => return Ok(()),
             Err(errors) => {
                 // Only what belongs to the former lifetime of the VM can be in the way.
                 let known = [

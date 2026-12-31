@@ -170,9 +170,15 @@ async fn a_node_that_answered_takes_nothing_new() {
     let web = world.vm("web").await;
     world.delete_vm(&web).await;
     assert_eq!(world.asked_by_attic("close").await.body, empty);
-    let closed = Some(ProblemCode::Conflict);
-    assert_eq!(refused(&world.new_vm("late").await), closed);
-    assert_eq!(refused(&world.new_volume("late").await), closed);
+    let late = world.new_vm("late").await;
+    assert_eq!(
+        refused(&late),
+        Some(ProblemCode::Forbidden),
+        "{}",
+        late.body
+    );
+    let late = world.new_volume("late").await;
+    assert_eq!(refused(&late), Some(ProblemCode::Conflict), "{}", late.body);
     assert_eq!(world.asked_by_attic("open").await.body, empty);
     world.vm("web").await;
 }

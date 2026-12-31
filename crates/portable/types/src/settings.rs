@@ -9,6 +9,10 @@ use crate::{GiB, MiB};
 /// The least memory that a VM can have.
 pub const MIN_MEMORY: MiB = MiB(128);
 
+/// The guest reports every 30 seconds, and a connection that is open and quiet may show a sign of life
+/// only every 90. So a shorter timeout could stop a VM that somebody uses.
+pub const MIN_IDLE_TIMEOUT_SECONDS: u64 = 5 * 60;
+
 /// The longest that a guest may take to shut down, whoever asks for it and in whatever way.
 pub const MAX_GRACEFUL_SECONDS: u32 = 60 * 60;
 
@@ -227,6 +231,23 @@ pub struct VmLimits {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub ttl_seconds: Option<u64>,
+    /// With `false`, no new VM stays, and one that says nothing about it is ephemeral. Nothing else
+    /// is allowed here, because `true` would limit nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(extend("enum" = [false, null])))]
+    pub persistent: Option<bool>,
+    /// How long nobody may use an ephemeral VM before it is stopped. A new one that would lack this
+    /// timer gets it from here, and so it is with the two others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(range(min = MIN_IDLE_TIMEOUT_SECONDS)))]
+    pub idle_timeout_seconds: Option<u64>,
+    /// How long an ephemeral VM is kept after it has been stopped. With 0, stopping it deletes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep_stopped_seconds: Option<u64>,
+    /// When an ephemeral VM is deleted, used or not, counted from when it is made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
+    pub delete_after_seconds: Option<u64>,
 }
 
 /// The most that all VMs of one project may have together on one node. Every VM that exists there

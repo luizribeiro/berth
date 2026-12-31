@@ -179,6 +179,18 @@ through that type. They have to agree, because roostd lets the converger do only
   from getting more, as today. With `persistent: false`, a plain create makes an ephemeral VM, and a request for a persistent one
   is refused. The other three concern only ephemeral VMs. The limit `ttlSeconds` keeps its meaning: every VM needs an end within
   that time, and `deleteAfterSeconds` is one.
+  - `persistent: true` is no limit, and is refused.
+  - With `persistent: false`, `protected: true` without a word about the lifetime is refused, and so is a new VM from a manifest,
+    because every declared VM is persistent.
+  - No hard end is filled in for a VM that exists. It counts from the creation, so it could be over already.
+  - A PUT that keeps the hard end of a VM and drops one of the other timers is refused if there is a limit for that timer.
+  - **A VM that moves exists already**, so `persistent: false` of the fleet or of a project does not hold for it. That of the node
+    that it comes to does, because the owner of that node wants no such VM there, and a create on another node must not be a way
+    around it.
+  - The limit of one node spares nobody the right. What the fleet and the project say decides who may make a VM, before anybody
+    knows where it will run.
+- **A repeated create** that says nothing about the lifetime finds the VM that it made, also without `vm.persist`. The default may
+  have been another one then. The node asks for the right before it makes a new VM.
 - **What this does not do.** Right and limits keep VMs from being forgotten. Somebody who wants to keep an ephemeral VM up can, by
   using it, by moving its hard end, or by running it where nobody can see whether it is used, such as without an agent. Whoever
   has to rule that out sets `limits.vm.deleteAfterSeconds`.

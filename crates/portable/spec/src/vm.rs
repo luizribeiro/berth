@@ -2,13 +2,13 @@ use std::{collections::BTreeMap, fmt, net::Ipv4Addr, str::FromStr};
 
 use roost_auth::DelegateSpec;
 use roost_types::{
-    AgentInstall, Arch, GiB, Mac, MiB, Name, NetworkName, OnExpire, Origins, ParseError, Protocol,
-    Reach, Sha256,
+    AgentInstall, Arch, GiB, MIN_IDLE_TIMEOUT_SECONDS, Mac, MiB, Name, NetworkName, OnExpire,
+    Origins, ParseError, Protocol, Reach, Sha256,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{CpuModel, MAX_EPHEMERAL_SECONDS, MIN_IDLE_TIMEOUT_SECONDS, PlacementSpec, write_out};
+use crate::{CpuModel, MAX_EPHEMERAL_SECONDS, PlacementSpec, write_out};
 
 /// What somebody wants a VM to be. Every field may be left out, so `{}` is valid JSON for it.
 /// [`crate::resolve`] makes a [`crate::CompleteSpec`] of it before anybody decides about it.

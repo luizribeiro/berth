@@ -2015,6 +2015,7 @@ mod tests {
     }
 
     #[derive(Clone, Debug)]
+    #[allow(clippy::large_enum_variant, reason = "a test makes few of them")]
     enum Step {
         Put(&'static str, PolicySpec),
         Delete(PolicyKind, &'static str),
@@ -2077,6 +2078,7 @@ mod tests {
 
     /// What somebody does who may do everything, and who does not look for what it wakes up.
     #[derive(Clone, Debug)]
+    #[allow(clippy::large_enum_variant, reason = "a test makes few of them")]
     enum Wake {
         EnableAll,
         AllJoin,

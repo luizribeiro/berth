@@ -40,7 +40,13 @@ impl EachField for Paths {
 /// For the VM of a person, by the same rules by which it will be made. A guest has less, by its
 /// grant.
 pub fn in_force(levels: &[Level<'_>]) -> Vec<InForce> {
-    let new = fill(VmSpec::default(), Origins::new(), Asker::Person, levels);
+    let new = fill(
+        VmSpec::default(),
+        Origins::new(),
+        None,
+        Asker::Person,
+        levels,
+    );
     let values = serde_json::to_value(&new.spec).unwrap_or_default();
     let mut limits = strictest_all(levels);
     let mut paths = Paths(Vec::new());
@@ -101,6 +107,10 @@ mod tests {
                 memory_mib: Some(MiB(4096)),
                 disk_gib: Some(GiB(100)),
                 ttl_seconds: Some(3600),
+                persistent: Some(false),
+                idle_timeout_seconds: Some(600),
+                keep_stopped_seconds: Some(0),
+                delete_after_seconds: Some(1800),
             },
             per_node: PerNodeLimits {
                 vms: Some(9),
@@ -169,7 +179,29 @@ mod tests {
                 Some((json!("off"), SettingOrigin::Fleet.into())),
                 Some((json!(["off"]), SettingOrigin::Node)),
             ),
-            // A VM that nobody deletes has no end, and here it has to say one.
+            (
+                "persistent",
+                Some((
+                    json!(false),
+                    FieldOrigin {
+                        cut_by: Some(CutBy::Node),
+                        ..built_in
+                    },
+                )),
+                Some((json!(false), SettingOrigin::Node)),
+            ),
+            (
+                "deleteAfterSeconds",
+                Some((
+                    json!(1800),
+                    FieldOrigin {
+                        from: SettingOrigin::Limit,
+                        cut_by: Some(CutBy::Node),
+                    },
+                )),
+                most(1800),
+            ),
+            // Only a VM that stays is stopped, and here it has to say when.
             ("ttlSeconds", None, most(3600)),
             ("disks", None, most(100)),
         ] {

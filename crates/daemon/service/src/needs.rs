@@ -175,6 +175,14 @@ impl SpecTargets {
         Self(all)
     }
 
+    /// For a request that may have made its VM already. Only for whoever finds the VM or asks a node to
+    /// make it, because that node asks for `vm.persist` itself.
+    #[must_use]
+    pub fn if_made(mut self) -> Self {
+        self.0.retain(|(what, _)| *what != SpecUse::Persistent);
+        self
+    }
+
     /// For a request that leaves the spec of a VM as it is.
     pub const fn nothing_named() -> Self {
         Self(Vec::new())

@@ -1379,14 +1379,34 @@ let
           default = null;
           description = "A VM that says nothing has 100, and less if this is less.";
         };
+        deleteAfterSeconds = mkOption {
+          type = nullOr ints.positive;
+          default = null;
+          description = "When an ephemeral VM is deleted, used or not, counted from when it is made.";
+        };
         diskGib = mkOption {
           type = nullOr ints.positive;
           default = null;
           description = "For all disks of the VM together, volumes included.";
         };
+        idleTimeoutSeconds = mkOption {
+          type = nullOr (atLeast 300);
+          default = null;
+          description = "How long nobody may use an ephemeral VM before it is stopped. A new one that would lack this\ntimer gets it from here, and so it is with the two others.";
+        };
+        keepStoppedSeconds = mkOption {
+          type = nullOr ints.unsigned;
+          default = null;
+          description = "How long an ephemeral VM is kept after it has been stopped. With 0, stopping it deletes it.";
+        };
         memoryMib = mkOption {
           type = nullOr (atLeast 128);
           default = null;
+        };
+        persistent = mkOption {
+          type = nullOr (enum [ false ]);
+          default = null;
+          description = "With `false`, no new VM stays, and one that says nothing about it is ephemeral. Nothing else\nis allowed here, because `true` would limit nothing.";
         };
         ttlSeconds = mkOption {
           type = nullOr ints.positive;

@@ -171,6 +171,19 @@ async fn a_guest_keeps_a_vm_only_if_its_grant_says_so() {
         assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
         assert_eq!(made.body["vm"]["spec"]["persistent"], true, "{words}");
     }
+
+    // A grant gives nothing that a limit takes from everybody.
+    let limits = json!({ "limits": { "vm": { "persistent": false, "deleteAfterSeconds": 30 } } });
+    let settings = serde_json::from_value(limits).unwrap();
+    world.fleet.put("fleet", &PolicySpec::Settings(settings));
+    let made = create(&world, guest, &with("limited", &json!({}))).await;
+    assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
+    assert_eq!(made.body["vm"]["spec"]["deleteAfterSeconds"], 30);
+    let origin = &made.body["vm"]["status"]["origins"]["deleteAfterSeconds"];
+    assert_eq!(*origin, json!({ "from": "limit", "cutBy": "fleet" }));
+    let refused = create(&world, guest, &with("no", &json!({ "persistent": true }))).await;
+    let status = StatusCode::UNPROCESSABLE_ENTITY;
+    assert_eq!(refused.status, status, "{}", refused.body);
 }
 
 /// It would belong to the project and count against no grant, so a guest could fill the pool one VM

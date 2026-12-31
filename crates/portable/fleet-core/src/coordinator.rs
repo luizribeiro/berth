@@ -692,6 +692,7 @@ mod tests {
                     lifetime: roost_spec::Lifetime::Persistent { stop_after: None },
                     agent: None,
                 },
+                otherwise: None,
             },
             placement: PlacementSpec::default(),
             near: None,

@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use roost_types::{
-    AgentInstall, AgentLimits, CutBy, GiB, MIN_MEMORY, MiB, Name, Origins, PerNodeLimits,
-    SettingLimits, SettingOrigin, VmLimits, time_text,
+    AgentInstall, AgentLimits, CutBy, GiB, MIN_IDLE_TIMEOUT_SECONDS, MIN_MEMORY, MiB, Name,
+    Origins, PerNodeLimits, SettingLimits, SettingOrigin, VmLimits, time_text,
 };
 use serde_json::{Value, json};
 
@@ -44,12 +44,18 @@ impl VmSize {
         let is_default = |path: &str| origins.contains_key(path);
         let mut lifetime = self.lifetime;
         if let Lifetime::Ephemeral {
-            delete_after: Some(delete_after),
-            ..
+            idle,
+            keep_stopped,
+            delete_after,
         } = &mut lifetime
-            && is_default(path::DELETE_AFTER)
         {
-            *delete_after = 0;
+            for (path, timer) in [
+                (path::IDLE_TIMEOUT, idle),
+                (path::KEEP_STOPPED, keep_stopped),
+                (path::DELETE_AFTER, delete_after),
+            ] {
+                *timer = timer.map(|after| if is_default(path) { 0 } else { after });
+            }
         }
         Self {
             vcpus: if is_default(path::VCPUS) {
@@ -73,6 +79,50 @@ impl VmSize {
                 .filter(|install| !is_default(path::AGENT_INSTALL) || !is_open(*install)),
         }
     }
+}
+
+/// How long a VM lives that nobody asked to stay, on a node where it may not. For the levels that hold
+/// on every node, and as in [`VmSize::chosen`]: what is filled in counts as nothing.
+pub fn if_not_persistent(levels: &[Level<'_>]) -> Lifetime {
+    let end = strictest(levels, |limits| limits.delete_after_seconds);
+    Lifetime::Ephemeral {
+        idle: Some(0),
+        keep_stopped: Some(0),
+        delete_after: end.map(|_| 0),
+    }
+}
+
+/// How long a new VM with the `chosen` lifetime lives on a node with these limits, which are filled in
+/// where nobody chose a value. If nobody asked for a persistent one, `otherwise` is what it is there.
+pub fn lifetime_within(
+    chosen: Lifetime,
+    otherwise: Option<Lifetime>,
+    limits: &VmLimits,
+) -> Lifetime {
+    let otherwise = otherwise.filter(|_| limits.persistent == Some(false));
+    match otherwise.unwrap_or(chosen) {
+        stays @ Lifetime::Persistent { .. } => stays,
+        Lifetime::Ephemeral {
+            idle,
+            keep_stopped,
+            delete_after,
+        } => Lifetime::Ephemeral {
+            idle: idle.or(limits.idle_timeout_seconds.map(|_| 0)),
+            keep_stopped: keep_stopped.or(limits.keep_stopped_seconds.map(|_| 0)),
+            delete_after: delete_after.or(limits.delete_after_seconds.map(|_| 0)),
+        },
+    }
+}
+
+/// What a level limits for a VM that comes from another node. It exists already, so whether it stays
+/// is no longer up to the fleet. The owner of the node that it comes to may want no such VM there, and
+/// a create on another node must not be a way around that.
+pub fn limits_of_move(level: &Level<'_>) -> SettingLimits {
+    let mut limits = level.limits.clone();
+    if level.origin != SettingOrigin::Node {
+        limits.vm.persistent = None;
+    }
+    limits
 }
 
 /// The smallest of what the levels allow, and who says it.
@@ -263,6 +313,18 @@ pub(crate) fn strictest_all(
             path::TTL_SECONDS,
             strictest(levels, |limits| limits.ttl_seconds),
         ),
+        (
+            path::IDLE_TIMEOUT,
+            strictest(levels, |limits| limits.idle_timeout_seconds),
+        ),
+        (
+            path::KEEP_STOPPED,
+            strictest(levels, |limits| limits.keep_stopped_seconds),
+        ),
+        (
+            path::DELETE_AFTER,
+            strictest(levels, |limits| limits.delete_after_seconds),
+        ),
         ("perNode.vms", share.vms),
         ("perNode.vcpus", share.vcpus),
         ("perNode.memoryMib", share.memory),
@@ -272,7 +334,9 @@ pub(crate) fn strictest_all(
     let set = set.filter_map(|(path, limit)| limit.map(|(by, most)| (path, (json!(most), by))));
     let agent = allowed_installs(levels);
     let agent = agent.map(|(by, allowed)| (path::AGENT_INSTALL, (json!(allowed), by)));
-    set.chain(agent).collect()
+    let persistent = strictest(levels, |limits| limits.persistent);
+    let persistent = persistent.map(|(by, may)| (path::PERSISTENT, (json!(may), by)));
+    set.chain(agent).chain(persistent).collect()
 }
 
 /// Whose limits they are, in the words for whoever is refused. The fleet sets those of a project, so
@@ -281,6 +345,27 @@ pub fn limits_of(by: impl Into<CutBy>) -> String {
     match by.into() {
         CutBy::Project => "the limits that the fleet has for the project".to_owned(),
         by => format!("the limits of the {by}"),
+    }
+}
+
+/// By their paths. A persistent VM has none.
+struct Timers([(&'static str, Option<u64>); 3]);
+
+impl Timers {
+    fn of(lifetime: Lifetime) -> Self {
+        let (idle, keep_stopped, delete_after) = match lifetime {
+            Lifetime::Persistent { .. } => (None, None, None),
+            Lifetime::Ephemeral {
+                idle,
+                keep_stopped,
+                delete_after,
+            } => (idle, keep_stopped, delete_after),
+        };
+        Self([
+            (path::IDLE_TIMEOUT, idle),
+            (path::KEEP_STOPPED, keep_stopped),
+            (path::DELETE_AFTER, delete_after),
+        ])
     }
 }
 
@@ -351,6 +436,40 @@ pub fn grown_over_limit(
         };
         add(lifetime.path_of_end(), by, allow);
     }
+    let was_ephemeral = before.is_none_or(|before| before.lifetime.is_ephemeral());
+    if let Some((by, false)) = strictest(levels, |limits| limits.persistent)
+        && !lifetime.is_ephemeral()
+        && was_ephemeral
+    {
+        let allow = "no VM that stays until somebody deletes it".to_owned();
+        add(path::PERSISTENT, by, allow);
+    }
+    if lifetime.is_ephemeral() {
+        let had = before.map(|before| Timers::of(before.lifetime).0);
+        let limits: [fn(&VmLimits) -> Option<u64>; 3] = [
+            |limits| limits.idle_timeout_seconds,
+            |limits| limits.keep_stopped_seconds,
+            |limits| limits.delete_after_seconds,
+        ];
+        let timers = Timers::of(lifetime).0.into_iter().zip(limits);
+        for (n, ((path, timer), limit)) in timers.enumerate() {
+            // One that the VM lacks never ends it.
+            let after = timer.unwrap_or(u64::MAX);
+            let had = had.map(|had| had[n].1.unwrap_or(u64::MAX));
+            if let Some((by, most)) = strictest(levels, limit)
+                && after > most
+                && had.is_none_or(|had| after > had)
+            {
+                let most = format!("at most {} for one VM", time_text(most));
+                let allow = if timer.is_some() {
+                    most
+                } else {
+                    format!("no ephemeral VM without this, and {most}")
+                };
+                add(path, by, allow);
+            }
+        }
+    }
     if let Some(install) = agent
         && let Some(by) = who_forbids(install, levels)
         && before.is_none_or(|before| agent != before.agent)
@@ -376,6 +495,11 @@ pub fn validate_limits(limits: &SettingLimits) -> Result<(), Vec<FieldError>> {
                 memory_mib,
                 disk_gib,
                 ttl_seconds,
+                persistent,
+                idle_timeout_seconds,
+                // Even 0 leaves a VM until somebody stops it.
+                keep_stopped_seconds: _,
+                delete_after_seconds,
             },
         per_node,
     } = limits;
@@ -392,6 +516,12 @@ pub fn validate_limits(limits: &SettingLimits) -> Result<(), Vec<FieldError>> {
         ("vm.memoryMib", memory_mib.map(|most| most.0), MIN_MEMORY.0),
         ("vm.diskGib", disk_gib.map(|most| most.0), 1),
         ("vm.ttlSeconds", *ttl_seconds, 1),
+        (
+            "vm.idleTimeoutSeconds",
+            *idle_timeout_seconds,
+            MIN_IDLE_TIMEOUT_SECONDS,
+        ),
+        ("vm.deleteAfterSeconds", *delete_after_seconds, 1),
         ("perNode.vms", node_vms.map(u64::from), 1),
         ("perNode.vcpus", node_vcpus.map(u64::from), 1),
         (
@@ -405,6 +535,10 @@ pub fn validate_limits(limits: &SettingLimits) -> Result<(), Vec<FieldError>> {
             let message = format!("must be at least {least}");
             issues.add(path, code::OUT_OF_RANGE, message);
         }
+    }
+    if *persistent == Some(true) {
+        let message = "can only be false; leave it out to let VMs stay";
+        issues.add("vm.persistent", code::INVALID, message);
     }
     if install.as_ref().is_some_and(BTreeSet::is_empty) {
         let message = "must allow at least one value";

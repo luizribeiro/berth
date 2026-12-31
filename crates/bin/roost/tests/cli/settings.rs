@@ -61,6 +61,18 @@ async fn an_option_changes_one_limit_and_keeps_the_others() {
             }),
         ),
         (
+            "--vm-persistent off --max-idle-timeout 1h --max-keep-stopped 0s --max-delete-after 30d",
+            json!({
+                "defaults": stop,
+                "limits": { "vm": {
+                    "vcpus": 16, "ttlSeconds": 3600, "persistent": false,
+                    "idleTimeoutSeconds": 3600, "keepStoppedSeconds": 0,
+                    "deleteAfterSeconds": 2_592_000,
+                } },
+                "projectLimits": lab,
+            }),
+        ),
+        (
             "--project web --max-ttl 1h",
             json!({
                 "defaults": stop,
@@ -84,6 +96,22 @@ async fn an_option_changes_one_limit_and_keeps_the_others() {
         let spec = written(&node, "fleet.settings.put", &line).await;
         assert_eq!(spec, expected, "{options}");
     }
+    let limits = json!({ "limits": { "vm": {
+        "persistent": false, "idleTimeoutSeconds": 3600, "keepStoppedSeconds": 0,
+        "deleteAfterSeconds": 60,
+    } } });
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("settings.json");
+    std::fs::write(&file, limits.to_string()).unwrap();
+    let options = "--vm-persistent none --max-idle-timeout none --max-keep-stopped none \
+                   --max-delete-after none";
+    let line = format!("fleet settings --file {} {options}", file.display());
+    let spec = written(&node, "fleet.settings.put", &line).await;
+    assert_eq!(spec.get("limits"), None, "{spec}");
+    // It would limit nothing.
+    let args = ["fleet", "settings", "--vm-persistent", "on"];
+    let told = node.fails(&args, 2).await;
+    assert!(told.contains("expected off, or none"), "{told}");
     // A project has defaults of its own, and they belong into the project.
     let args = [
         "fleet",
@@ -239,22 +267,36 @@ async fn whoever_limits_a_project_that_is_not_there_hears_of_it() {
 /// The API speaks of a field, and whoever types a command knows the options.
 #[tokio::test(flavor = "multi_thread")]
 async fn whoever_has_to_say_an_end_hears_how() {
-    let node = Node::start(|_| {
-        let end = FieldError {
-            path: "ttlSeconds".into(),
-            code: code::OVER_LIMIT.into(),
-            message: "no VM without an end".into(),
-        };
-        status(422, &Problem::unprocessable(vec![end]))
-    });
-    let create = ["vm", "create", "web", "--no-wait"];
-    for (more, is_told) in [
-        (&[][..], true),
-        (&["--dry-run"], true),
-        (&["--stop-after", "8d"], false),
+    for (path, more, options) in [
+        (
+            "ttlSeconds",
+            &[][..],
+            &["--stop-after", "--delete-after"][..],
+        ),
+        (
+            "ttlSeconds",
+            &["--dry-run"],
+            &["--stop-after", "--delete-after"],
+        ),
+        ("ttlSeconds", &["--stop-after", "8d"], &[]),
+        ("deleteAfterSeconds", &[], &["--delete-after"]),
+        ("deleteAfterSeconds", &["--delete-after", "8d"], &[]),
+        ("persistent", &["--stop-after", "8d"], &["--delete-after"]),
     ] {
+        let node = Node::start(move |_| {
+            let end = FieldError {
+                path: path.into(),
+                code: code::OVER_LIMIT.into(),
+                message: "not that".into(),
+            };
+            status(422, &Problem::unprocessable(vec![end]))
+        });
+        let create = ["vm", "create", "web", "--no-wait"];
         let told = node.fails(&[&create, more].concat(), 1).await;
-        assert_eq!(told.contains("--delete-after"), is_told, "{told}");
+        for option in ["--stop-after", "--delete-after"] {
+            let is_told = options.contains(&option);
+            assert_eq!(told.contains(option), is_told, "{path} {more:?}: {told}");
+        }
     }
 }
 
@@ -285,6 +327,8 @@ SETTING                      DEFAULT  FROM                     MANAGER  AT MOST 
 cpu.vcpus                    1        Roost, cut to the limit           1         node attic
 stop.gracefulTimeoutSeconds  10m      the fleet                nix
 ttlSeconds                                                              1h        the fleet, for project lab
+persistent                   false    Roost, cut to the limit           false     the fleet
+deleteAfterSeconds           1d       the limit                         1d        the fleet
 agent.install                off      Roost, cut to the limit           only off  the fleet
 ";
     assert_eq!(String::from_utf8_lossy(&shown.stdout), expected);

@@ -1,6 +1,6 @@
 use std::{path::Path, sync::Arc};
 
-use roost_auth::{Creator, OwnerChain, PolicyKind, Signer, SystemAuthority};
+use roost_auth::{Creator, OwnerChain, PolicyKind, PolicySpec, Signer, SystemAuthority};
 use roost_host::FakeEffects;
 use roost_hostfx::Paths;
 use roost_privd_proto::HostMode;
@@ -37,7 +37,7 @@ fn identity(n: u8, name: &str) -> NodeIdentity {
 }
 
 struct Site {
-    _fleet: Arc<TestFleet>,
+    fleet: Arc<TestFleet>,
     host: Arc<FakeEffects>,
     roster: Arc<Roster>,
     vms: Arc<dyn VmService>,
@@ -53,6 +53,16 @@ async fn sites(dir: &Path, source: Arch, target: Arch) -> Site {
 }
 
 async fn on_host(dir: &Path, source: Arch, target: Arch, live: Arch) -> Site {
+    configured(dir, source, target, live, NodeConfig::default()).await
+}
+
+async fn configured(
+    dir: &Path,
+    source: Arch,
+    target: Arch,
+    live: Arch,
+    config: NodeConfig,
+) -> Site {
     let home = dir.to_str().unwrap().to_owned();
     let env = ["HOME", "XDG_RUNTIME_DIR"].map(|key| (key.to_owned(), home.clone()));
     let paths = Paths::new(HostMode::User, None, &BTreeMap::from(env)).unwrap();
@@ -63,7 +73,7 @@ async fn on_host(dir: &Path, source: Arch, target: Arch, live: Arch) -> Site {
         host: host.clone(),
         clock: Arc::new(SameGenesis),
         node: identity(1, "home"),
-        config: Arc::new(NodeConfig::default()),
+        config: Arc::new(config),
         late: Late::default(),
         backends: BackendSelection::new(HostMode::User, vec![Backend::Fake]).unwrap(),
     };
@@ -79,7 +89,7 @@ async fn on_host(dir: &Path, source: Arch, target: Arch, live: Arch) -> Site {
         .await
         .unwrap();
     Site {
-        _fleet: fleet,
+        fleet,
         host,
         roster,
         vms: services.vms,
@@ -372,6 +382,44 @@ async fn checking_placement_finds_independent_blockers_without_making_a_reservat
             .is_none()
     );
     assert!(d.check(plan, value).await.unwrap().is_empty());
+}
+
+/// The VM exists, so whether it stays is no longer up to the fleet. The owner of a node may want none
+/// there all the same, and a create elsewhere is no way around that.
+#[tokio::test]
+async fn a_vm_that_stays_can_move_unless_the_destination_itself_wants_none() {
+    let ephemeral = serde_json::json!({ "vm": { "persistent": false } });
+    let hour = serde_json::json!({ "vm": { "ttlSeconds": 3600 } });
+    let nothing = serde_json::json!({});
+    for (of_fleet, of_project, of_node, refused) in [
+        (&ephemeral, &nothing, &nothing, None),
+        (&nothing, &ephemeral, &nothing, None),
+        (&nothing, &nothing, &ephemeral, Some("persistent")),
+        // Its end is another matter.
+        (&hour, &nothing, &nothing, Some("ttlSeconds")),
+    ] {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let config = NodeConfig {
+            limits: serde_json::from_value(of_node.clone()).unwrap(),
+            ..NodeConfig::default()
+        };
+        let arch = Arch::X86_64;
+        let site = configured(dir.path(), arch, arch, arch, config).await;
+        let (plan, row) = site.plan();
+        assert!(!row.spec().lifetime().is_ephemeral());
+        let settings = serde_json::json!({
+            "limits": of_fleet, "projectLimits": { row.project.name.as_str(): of_project },
+        });
+        let settings = PolicySpec::Settings(serde_json::from_value(settings).unwrap());
+        site.fleet.put("fleet", &settings);
+        let problems = site.destination().check(plan, portable(&row).unwrap());
+        let problems = problems.await.unwrap();
+        let paths: std::collections::BTreeSet<_> = (problems.iter())
+            .flat_map(|problem| problem.fields.iter().map(|field| field.path.as_str()))
+            .collect();
+        assert_eq!(paths, refused.into_iter().collect(), "{problems:?}");
+        assert_eq!(problems.is_empty(), refused.is_none(), "{problems:?}");
+    }
 }
 
 #[tokio::test]

@@ -4,7 +4,7 @@
 use proptest::prelude::*;
 use roost_spec::{
     Asker, CompleteSpec, Completed, FieldError, Level, Lifetime, MAX_EPHEMERAL_SECONDS, SpecChange,
-    VmSpec, merge, write_out,
+    VmSpec, code, merge, write_out,
 };
 use roost_types::{
     CutBy, FieldOrigin, Millis, Origins, Reach, SettingLimits, SettingOrigin, VmDefaults,
@@ -699,6 +699,19 @@ fn words() -> impl Strategy<Value = Value> {
     })
 }
 
+fn any_limits() -> impl Strategy<Value = SettingLimits> {
+    let most = || prop::option::of(prop_oneof![Just(60_u64), Just(600), Just(DAY)]);
+    let limits = (any::<bool>(), most(), most(), most(), most());
+    limits.prop_map(|(ends, idle, keep, delete, ttl)| {
+        let limits = json!({ "vm": {
+            "persistent": ends.then_some(false),
+            "idleTimeoutSeconds": idle, "keepStoppedSeconds": keep, "deleteAfterSeconds": delete,
+            "ttlSeconds": ttl,
+        } });
+        serde_json::from_value(limits).unwrap()
+    })
+}
+
 proptest! {
     /// Whatever somebody does to a VM, there is an end to it if it is not persistent, and it is
     /// never protected from that.
@@ -739,4 +752,378 @@ proptest! {
             vm = after;
         }
     }
+
+    /// A VM can be older than a limit, and it has data by then.
+    #[test]
+    fn a_limit_takes_no_time_from_a_vm_that_exists_and_lets_nobody_have_more(
+        kind in 0..12usize,
+        changes in prop::collection::vec((words(), 0..3, any_limits()), 1..4),
+    ) {
+        let (mut vm, _) = vms().swap_remove(kind);
+        for (words, how, limits) in changes {
+            let levels = [Level::new(SettingOrigin::Fleet, None, Some(&limits))];
+            let spec = parse(words.clone());
+            let change = match how {
+                0 => SpecChange::Patch(&words),
+                1 => SpecChange::Put(&spec),
+                _ => SpecChange::Declared(&spec),
+            };
+            let age = Millis(HOUR * 1000);
+            let rewrite = |vm: &Completed| {
+                roost_spec::rewrite(vm, change, Asker::Person, &levels, age)
+            };
+            let Ok(after) = rewrite(&vm) else {
+                continue;
+            };
+            let (had, has) = (vm.spec.lifetime(), after.spec.lifetime());
+            let says = |words_of: &[&str]| words_of.iter().any(|word| words.get(word).is_some());
+            let end = ["deleteAfterSeconds", "ttlSeconds", "onExpire"];
+            if !says(&ALL) && !says(&end) {
+                prop_assert_eq!(had, has);
+            }
+            if has.delete_after().is_some() && has.delete_after() != had.delete_after() {
+                prop_assert!(says(&end), "{had:?} and then {has:?}");
+            }
+            let timers = |lifetime| match lifetime {
+                Lifetime::Ephemeral { idle, keep_stopped, delete_after } => {
+                    [idle, keep_stopped, delete_after]
+                }
+                Lifetime::Persistent { .. } => [None; 3],
+            };
+            if has.is_ephemeral() {
+                let most = [
+                    limits.vm.idle_timeout_seconds,
+                    limits.vm.keep_stopped_seconds,
+                    limits.vm.delete_after_seconds,
+                ];
+                for ((had, has), most) in timers(had).into_iter().zip(timers(has)).zip(most) {
+                    let is_within = most.is_none_or(|most| has.is_some_and(|has| has <= most));
+                    let is_no_more = had == has || had.is_none_or(|had| has.is_some_and(|has| has < had));
+                    prop_assert!(is_within || is_no_more, "{had:?} and then {has:?}");
+                }
+            } else if had.is_ephemeral() {
+                prop_assert_ne!(limits.vm.persistent, Some(false));
+            }
+            prop_assert_eq!(rewrite(&after), Ok(after.clone()));
+            vm = after;
+        }
+    }
+}
+
+/// The answers under one limit of the fleet.
+fn under(limits: Value) -> impl Fn(Value) -> Result<Completed, Vec<FieldError>> {
+    let limits: SettingLimits = serde_json::from_value(json!({ "vm": limits })).unwrap();
+    move |asked| {
+        let levels = [Level::new(SettingOrigin::Fleet, None, Some(&limits))];
+        roost_spec::resolve(&parse(asked), Asker::Person, &levels)
+    }
+}
+
+/// Whoever asks for it says nothing of an ephemeral VM.
+#[test]
+fn whoever_made_a_vm_ephemeral_is_named_if_it_cannot_be_protected() {
+    let refusal = |refused: Result<Completed, Vec<FieldError>>| {
+        let errors = refused.unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(
+            (&*errors[0].path, &*errors[0].code),
+            ("protected", "conflict")
+        );
+        errors[0].message.clone()
+    };
+    let limited = under(json!({ "persistent": false, "deleteAfterSeconds": DAY }));
+    let by_limit = refusal(limited(json!({ "protected": true })));
+    assert!(by_limit.contains("limits of the fleet"), "{by_limit}");
+    let guest = Asker::Guest {
+        persistent: false,
+        max_ttl_seconds: HOUR,
+        reach: Reach::Lan,
+        cpu_weight: 100,
+    };
+    let by_grant = roost_spec::resolve(&parse(json!({ "protected": true })), guest, &[]);
+    let by_grant = refusal(by_grant);
+    assert!(by_grant.contains("limits of the grant"), "{by_grant}");
+    for own in [
+        json!({ "persistent": false, "protected": true }),
+        json!({ "deleteAfterSeconds": 60, "protected": true }),
+    ] {
+        let own = refusal(limited(own));
+        assert!(!own.contains("limits"), "{own}");
+    }
+}
+
+const ALL: [&str; 4] = [
+    "persistent",
+    "idleTimeoutSeconds",
+    "keepStoppedSeconds",
+    "deleteAfterSeconds",
+];
+
+#[test]
+fn a_limit_is_what_a_new_vm_gets_that_does_not_say_it() {
+    let all = |idle, keep_stopped, delete_after| Lifetime::Ephemeral {
+        idle,
+        keep_stopped,
+        delete_after,
+    };
+    let (never, soon) = (
+        json!({ "persistent": false }),
+        json!({ "deleteAfterSeconds": 600 }),
+    );
+    for (limits, asked, expected, filled) in [
+        (never.clone(), json!({}), unused(HOUR, WEEK), &[][..]),
+        (never.clone(), soon.clone(), until(600), &[]),
+        (
+            json!({ "persistent": false, "deleteAfterSeconds": DAY }),
+            json!({}),
+            until(DAY),
+            &["deleteAfterSeconds"],
+        ),
+        // For a grant, a limit can be longer than any ephemeral VM lives.
+        (
+            json!({ "deleteAfterSeconds": 1000 * DAY }),
+            never.clone(),
+            until(90 * DAY),
+            &["deleteAfterSeconds"],
+        ),
+        (
+            json!({ "deleteAfterSeconds": DAY, "ttlSeconds": HOUR }),
+            never.clone(),
+            until(HOUR),
+            &["deleteAfterSeconds"],
+        ),
+        (
+            json!({ "deleteAfterSeconds": DAY }),
+            json!({}),
+            stays(None),
+            &[],
+        ),
+        (
+            json!({ "deleteAfterSeconds": 60 }),
+            json!({ "onExpire": "delete" }),
+            until(60),
+            &[],
+        ),
+        (
+            json!({ "idleTimeoutSeconds": 600 }),
+            never.clone(),
+            unused(600, WEEK),
+            &[],
+        ),
+        (
+            json!({ "idleTimeoutSeconds": DAY, "keepStoppedSeconds": 0 }),
+            never,
+            unused(HOUR, 0),
+            &[],
+        ),
+        (
+            json!({ "idleTimeoutSeconds": DAY, "keepStoppedSeconds": 0 }),
+            soon,
+            all(Some(DAY), Some(0), Some(600)),
+            &["idleTimeoutSeconds", "keepStoppedSeconds"],
+        ),
+        (
+            json!({ "deleteAfterSeconds": DAY }),
+            json!({ "idleTimeoutSeconds": 600 }),
+            all(Some(600), None, Some(DAY)),
+            &["deleteAfterSeconds"],
+        ),
+        (
+            json!({ "idleTimeoutSeconds": 600, "keepStoppedSeconds": 0 }),
+            json!({}),
+            stays(None),
+            &[],
+        ),
+    ] {
+        let vm = under(limits.clone())(asked.clone()).unwrap();
+        assert_eq!(vm.spec.lifetime(), expected, "{limits} {asked}");
+        for path in ALL {
+            let is_filled = origin(&vm, path) == Some(SettingOrigin::Limit);
+            assert_eq!(
+                is_filled,
+                filled.contains(&path),
+                "{limits} {asked}: {path}"
+            );
+        }
+    }
+}
+
+#[test]
+fn nobody_gets_a_longer_life_than_a_limit_allows() {
+    let never = json!({ "persistent": false });
+    for (limits, asked, path) in [
+        (never.clone(), json!({ "persistent": true }), "persistent"),
+        (never.clone(), json!({ "ttlSeconds": 60 }), "persistent"),
+        (never, json!({ "onExpire": "stop" }), "persistent"),
+        (
+            json!({ "idleTimeoutSeconds": 600 }),
+            json!({ "idleTimeoutSeconds": 601 }),
+            "idleTimeoutSeconds",
+        ),
+        (
+            json!({ "keepStoppedSeconds": 0 }),
+            json!({ "keepStoppedSeconds": 1 }),
+            "keepStoppedSeconds",
+        ),
+        (
+            json!({ "deleteAfterSeconds": 60 }),
+            json!({ "deleteAfterSeconds": 61 }),
+            "deleteAfterSeconds",
+        ),
+        (
+            json!({ "deleteAfterSeconds": 60 }),
+            json!({ "onExpire": "delete", "ttlSeconds": 61 }),
+            "deleteAfterSeconds",
+        ),
+        // It says when the VM has to end, and is not filled in.
+        (
+            json!({ "persistent": false, "ttlSeconds": 60 }),
+            json!({}),
+            "deleteAfterSeconds",
+        ),
+    ] {
+        let errors = under(limits.clone())(asked.clone()).unwrap_err();
+        let errors: Vec<_> = errors
+            .iter()
+            .map(|error| (&*error.path, &*error.code))
+            .collect();
+        assert_eq!(errors, [(path, code::OVER_LIMIT)], "{limits} {asked}");
+    }
+}
+
+/// The timers that it gets say that it is ephemeral, and still nobody chose that.
+#[test]
+fn whoever_takes_the_end_of_a_vm_back_twice_changes_it_once() {
+    let limits = json!({ "vm": { "persistent": false } });
+    let limits: SettingLimits = serde_json::from_value(limits).unwrap();
+    let levels = [Level::new(SettingOrigin::Fleet, None, Some(&limits))];
+    let vm = from_before(json!({ "onExpire": "delete" }));
+    for nothing in [
+        json!({ "deleteAfterSeconds": null, "persistent": null }),
+        json!({ "deleteAfterSeconds": null, "persistent": null, "onExpire": null }),
+    ] {
+        let change = |vm: &Completed| {
+            let change = SpecChange::Patch(&nothing);
+            roost_spec::rewrite(vm, change, Asker::Person, &levels, Millis(0)).unwrap()
+        };
+        let once = change(&vm);
+        assert_eq!(once.spec.lifetime(), unused(HOUR, WEEK), "{nothing}");
+        let by_limit = once.origins["persistent"].cut_by;
+        assert_eq!(by_limit, Some(CutBy::Fleet), "{nothing}");
+        assert_eq!(change(&once), once, "{nothing}");
+    }
+}
+
+/// A VM without the timer would have more than the limit allows, although it has an end.
+#[test]
+fn a_whole_spec_cannot_leave_out_a_timer_that_has_a_limit() {
+    for timer in ["idleTimeoutSeconds", "keepStoppedSeconds"] {
+        let vm = resolve(json!({ "deleteAfterSeconds": HOUR, timer: 600 }));
+        let left_out = parse(json!({ "deleteAfterSeconds": HOUR }));
+        let put = |limits: Value| {
+            let limits: SettingLimits = serde_json::from_value(json!({ "vm": limits })).unwrap();
+            let levels = [Level::new(SettingOrigin::Fleet, None, Some(&limits))];
+            let change = SpecChange::Put(&left_out);
+            roost_spec::rewrite(&vm, change, Asker::Person, &levels, Millis(0))
+        };
+        assert_eq!(put(json!({})).unwrap().spec.lifetime(), until(HOUR));
+        let errors = put(json!({ timer: 600 })).unwrap_err();
+        let paths: Vec<_> = errors.iter().map(|error| &*error.path).collect();
+        assert_eq!(paths, [timer]);
+    }
+}
+
+/// Also for a VM that takes back what it chose: a filled-in hard end could be over already.
+#[test]
+fn a_limit_for_the_life_of_a_vm_takes_nothing_from_one_that_exists() {
+    let limits = json!({ "vm": {
+        "persistent": false, "idleTimeoutSeconds": 600, "keepStoppedSeconds": 60,
+        "deleteAfterSeconds": 3600,
+    } });
+    let limits: SettingLimits = serde_json::from_value(limits).unwrap();
+    let change = |vm: &Completed, patch: Value| {
+        let levels = [Level::new(SettingOrigin::Fleet, None, Some(&limits))];
+        let change = SpecChange::Patch(&patch);
+        roost_spec::rewrite(vm, change, Asker::Person, &levels, Millis(0))
+    };
+    for (asked, patch, expected) in [
+        (json!({}), json!({ "cpu": { "vcpus": 1 } }), stays(None)),
+        (json!({}), json!({ "persistent": null }), stays(None)),
+        (json!({}), json!({ "ttlSeconds": 60 }), stays(Some(60))),
+        (
+            json!({ "ttlSeconds": 60 }),
+            json!({ "ttlSeconds": null }),
+            stays(None),
+        ),
+        (
+            json!({ "persistent": true }),
+            json!({ "persistent": false, "protected": false }),
+            unused(600, 60),
+        ),
+        (
+            json!({ "persistent": true }),
+            json!({ "deleteAfterSeconds": 2 * HOUR, "protected": false }),
+            until(2 * HOUR),
+        ),
+        (
+            json!({ "persistent": false }),
+            json!({ "cpu": { "vcpus": 1 } }),
+            unused(HOUR, WEEK),
+        ),
+        (
+            json!({ "persistent": false }),
+            json!({ "keepStoppedSeconds": DAY }),
+            unused(HOUR, DAY),
+        ),
+        (
+            json!({ "deleteAfterSeconds": DAY }),
+            json!({ "deleteAfterSeconds": 2 * HOUR }),
+            until(2 * HOUR),
+        ),
+    ] {
+        let vm = resolve(asked.clone());
+        let changed = change(&vm, patch.clone()).unwrap();
+        assert_eq!(changed.spec.lifetime(), expected, "{asked} {patch}");
+    }
+    for (asked, patch, paths) in [
+        (
+            json!({ "persistent": false }),
+            json!({ "persistent": true }),
+            &["persistent"][..],
+        ),
+        (
+            json!({ "persistent": false }),
+            json!({ "idleTimeoutSeconds": 2 * HOUR }),
+            &["idleTimeoutSeconds"],
+        ),
+        (
+            json!({ "keepStoppedSeconds": 0 }),
+            json!({ "keepStoppedSeconds": 61 }),
+            &["keepStoppedSeconds"],
+        ),
+        (
+            json!({ "deleteAfterSeconds": DAY }),
+            json!({ "deleteAfterSeconds": DAY + 1 }),
+            &["deleteAfterSeconds"],
+        ),
+        // Whoever takes everything back gets no VM that stays.
+        (
+            json!({ "deleteAfterSeconds": DAY }),
+            json!({ "deleteAfterSeconds": null, "persistent": null }),
+            &["deleteAfterSeconds"],
+        ),
+    ] {
+        let vm = resolve(asked.clone());
+        let errors = change(&vm, patch.clone()).unwrap_err();
+        let errors: Vec<_> = errors.iter().map(|error| &*error.path).collect();
+        assert_eq!(errors, paths, "{asked} {patch}");
+    }
+    // A whole spec takes away what it leaves out, and so it would never be stopped as idle.
+    let vm = resolve(json!({ "persistent": false }));
+    let levels = [Level::new(SettingOrigin::Fleet, None, Some(&limits))];
+    let asked = parse(json!({ "deleteAfterSeconds": HOUR }));
+    let put = SpecChange::Put(&asked);
+    let errors = roost_spec::rewrite(&vm, put, Asker::Person, &levels, Millis(0)).unwrap_err();
+    let errors: Vec<_> = errors.iter().map(|error| &*error.path).collect();
+    assert_eq!(errors, ["idleTimeoutSeconds", "keepStoppedSeconds"]);
 }

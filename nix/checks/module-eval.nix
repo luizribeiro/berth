@@ -73,6 +73,7 @@ let
         role = "admin";
       };
       "a limit under which there is no VM".node.limits.vm.memoryMib = 64;
+      "a limit that limits nothing".node.limits.vm.persistent = true;
       "a limit that allows nothing".node.limits.agent.install = [ ];
       "a limit with an unknown word".node.limits.agent.install = [ "maybe" ];
       "a directory for backups that roost does not see" = {
@@ -163,8 +164,18 @@ let
     "perNode.vcpus" = between 1 4294967295;
     "perNode.vms" = between 1 4294967295;
     "vm.cpuWeight" = between 1 65535;
+    "vm.deleteAfterSeconds" = atLeast 1;
     "vm.diskGib" = atLeast 1;
+    "vm.idleTimeoutSeconds" = atLeast 300;
+    "vm.keepStoppedSeconds" = atLeast 0;
     "vm.memoryMib" = atLeast 128;
+    "vm.persistent" = {
+      takes = [
+        null
+        false
+      ];
+      refuses = [ true ];
+    };
     "vm.ttlSeconds" = atLeast 1;
     "vm.vcpus" = between 1 65535;
   };

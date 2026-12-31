@@ -16,9 +16,10 @@ mod vm;
 pub use abi::{AbiPin, FirmwareAbi, GuestAbi, PciDevice};
 pub use cpu::{CpuModel, CpuModelName};
 pub use in_force::{InForce, in_force};
-pub use lifetime::{Lifetime, MAX_EPHEMERAL_SECONDS, MIN_IDLE_TIMEOUT_SECONDS, write_out};
+pub use lifetime::{Lifetime, MAX_EPHEMERAL_SECONDS, write_out};
 pub use limits::{
-    Share, ShareLimit, VmSize, grown_over_limit, limits_of, over_limit, strictest, validate_limits,
+    Share, ShareLimit, VmSize, grown_over_limit, if_not_persistent, lifetime_within, limits_of,
+    limits_of_move, over_limit, strictest, validate_limits,
 };
 pub use merge::merge;
 pub use placement::{PlacementPrefer, PlacementRequire, PlacementSpec, PlacementTarget, Strategy};
