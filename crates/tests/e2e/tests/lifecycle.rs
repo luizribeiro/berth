@@ -4,16 +4,31 @@
 
 mod common;
 
-use std::env::consts::ARCH;
+use std::{
+    env::consts::ARCH,
+    process::Command,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
-use common::{agent, inside, leaves_nothing, ok, read, settled, spec_file, start};
-use roost_api::{DesiredPower, List, Node, Vm};
+use common::{agent, inside, leaves_nothing, ok, read, settled, spec_file, start, try_inside};
+use roost_api::{DesiredPower, List, Node, StopReason, Vm};
 use roost_checks::lifecycle;
 use roost_e2e::{Console, Instance, Target, assert_vm_identity, fixture};
 use roost_spec::VmPhase;
-use serde_json::json;
+use serde_json::{Value, json};
+use tokio::time::{Instant, sleep};
 
 async fn boot(node: &Instance) -> Vm {
+    boot_with(node, json!({ "protected": false })).await
+}
+
+async fn boot_with(node: &Instance, lifetime: Value) -> Vm {
+    import(node).await;
+    create(node, &lifetime).await;
+    is_up(node).await
+}
+
+async fn import(node: &Instance) {
     let nodes: List<Node> = read(node, &["node", "list"]).await;
     let host = &nodes.items[0].status;
     assert_eq!(host.arch.as_str(), ARCH);
@@ -29,18 +44,40 @@ async fn boot(node: &Instance) -> Vm {
         &[&import[..], &["--format", "qcow2", "--arch", ARCH]].concat(),
     )
     .await;
-    let spec = json!({
+}
+
+async fn create(node: &Instance, lifetime: &Value) {
+    let mut spec = json!({
         "arch": ARCH, "cpu": {"vcpus": 2}, "memory": {"mib": 1024},
-        "firmware": {"kind": "uefi"}, "runStrategy": "always", "protected": false,
+        "firmware": {"kind": "uefi"}, "runStrategy": "always",
         "disks": {"root": {"source": {"image": "guest"}, "size": 6, "bootOrder": 1}},
         "nics": {}, "agent": {"install": "off"}
     });
+    spec.as_object_mut()
+        .unwrap()
+        .extend(lifetime.as_object().unwrap().clone());
     let file = spec_file(node, "guest", &spec);
     ok(node, &["vm", "create", "web", "--file", &file]).await;
+}
+
+async fn is_up(node: &Instance) -> Vm {
     let vm = agent(node, "web").await;
     assert_eq!(vm.status.abi.as_ref().unwrap().backend, "qemu");
     assert_eq!(inside(node, "web", "uname -m").await.trim(), ARCH);
     vm
+}
+
+/// The node has deleted its only VM by itself within so many seconds.
+async fn is_gone(node: &Instance, within: u64) {
+    let since = Instant::now();
+    loop {
+        let all: List<Vm> = read(node, &["vm", "list"]).await;
+        if all.items.is_empty() {
+            return;
+        }
+        assert!(since.elapsed() < Duration::from_secs(within), "{all:?}");
+        sleep(Duration::from_secs(1)).await;
+    }
 }
 
 // The NixOS login prompt owns this port. Give it to a one-shot reader for this boot only.
@@ -119,6 +156,79 @@ async fn paused_guest_outlives_the_daemon_and_restarts() {
     assert_ne!(current, original);
     let saved = inside(&node, "web", "test ! -e /run/probe && cat /root/original").await;
     assert_eq!(saved.trim(), original);
+    ok(&node, &["vm", "delete", "web", "--force"]).await;
+    leaves_nothing(node).await;
+}
+
+/// Takes about eight minutes, because no VM is stopped as idle in less than five.
+#[tokio::test]
+#[ignore = "e2e; shows vm.idle on kvm-x86_64 kvm-arm64"]
+async fn a_vm_that_nobody_uses_shuts_down_and_goes() {
+    let node = start(Target::Qemu).await;
+    let timers = json!({ "idleTimeoutSeconds": 300, "keepStoppedSeconds": 60 });
+    let run = boot_with(&node, timers).await.status.incarnation;
+    // It also counts as use until the command has ended.
+    let used = Instant::now();
+    inside(&node, "web", "sleep 20").await;
+    let show = async || -> Vm { read(&node, &["vm", "show", "web"]).await };
+    let stopped = loop {
+        let now = show().await;
+        if now.status.phase == VmPhase::Stopped && now.status.delete_at.is_some() {
+            break now.status;
+        }
+        // It has none while it is down, and never another one.
+        assert!(now.status.incarnation.is_none() || now.status.incarnation == run);
+        assert!(used.elapsed() < Duration::from_secs(480), "{now:?}");
+        sleep(Duration::from_secs(1)).await;
+    };
+    assert!(used.elapsed() >= Duration::from_secs(320));
+    assert_eq!(stopped.desired_power, DesiredPower::Stopped);
+    assert_eq!(stopped.last_stop.unwrap().reason, StopReason::Idle);
+    let down = Instant::now();
+    is_gone(&node, 90).await;
+    assert!(down.elapsed() >= Duration::from_secs(50));
+    leaves_nothing(node).await;
+}
+
+/// Only a real VMM tells whether its guest shut down by itself.
+#[tokio::test]
+#[ignore = "e2e; shows vm.idle on kvm-x86_64 kvm-arm64"]
+async fn a_stopped_vm_goes_at_once_only_if_somebody_wanted_its_end() {
+    let node = start(Target::Qemu).await;
+    import(&node).await;
+    let show = async || -> Vm { read(&node, &["vm", "show", "web"]).await };
+    let lifetime = json!({
+        "runStrategy": "manual",
+        "idleTimeoutSeconds": 3600,
+        "keepStoppedSeconds": 0,
+    });
+    for end in ["poweroff", "stop"] {
+        create(&node, &lifetime).await;
+        ok(&node, &["vm", "start", "web"]).await;
+        is_up(&node).await;
+        match end {
+            // The connection may end before the command does.
+            "poweroff" => drop(try_inside(&node, "web", "systemctl poweroff").await),
+            _ => drop(ok(&node, &["vm", "stop", "web"]).await),
+        }
+        is_gone(&node, 120).await;
+    }
+
+    create(&node, &lifetime).await;
+    ok(&node, &["vm", "start", "web"]).await;
+    let vm = is_up(&node).await;
+    let unit = format!("roost-{}-vm@{}.service", node.name(), vm.metadata.id);
+    let kill = ["--user", "kill", "--kill-whom=main", "--signal=KILL", &unit];
+    let killed = Command::new("systemctl").args(kill).status().unwrap();
+    assert!(killed.success());
+    // Longer than it takes the node to delete one.
+    sleep(Duration::from_secs(30)).await;
+    let killed = show().await.status;
+    assert_eq!(killed.last_stop.unwrap().reason, StopReason::Crashed);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let left = Duration::from_millis(killed.delete_at.unwrap().0) - now;
+    let week = Duration::from_secs(604_800);
+    assert!(left.abs_diff(week) < Duration::from_secs(120), "{left:?}");
     ok(&node, &["vm", "delete", "web", "--force"]).await;
     leaves_nothing(node).await;
 }

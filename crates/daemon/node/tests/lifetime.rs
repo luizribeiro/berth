@@ -11,7 +11,7 @@ use roost_spec::VmPhase;
 use roost_types::{Millis, NodeId, VmId};
 use serde_json::json;
 
-use common::{Node, World, apart_from_idle, create, id, name};
+use common::{Node, World, id, name};
 
 const HOUR: u64 = 60 * 60;
 const DAY: u64 = 24 * HOUR;
@@ -206,27 +206,30 @@ async fn an_old_vm_can_be_deleted_in_two_hours() {
     .await;
 }
 
+/// Whoever has one right could do the other thing with it otherwise.
 #[tokio::test]
-async fn no_vm_waits_for_a_timer_that_the_node_does_not_have() {
+async fn a_change_that_stops_and_deletes_a_vm_sooner_takes_both_rights() {
     let world = World::new();
     let node = world.boot().await;
     let vm = id(&node.create("web", json!({ "protected": false })).await);
-    let before = apart_from_idle(node.vm(vm).await);
-    for spec in [
-        json!({ "persistent": false }),
-        json!({ "idleTimeoutSeconds": 600 }),
-        json!({ "keepStoppedSeconds": 60, "deleteAfterSeconds": 60 }),
-    ] {
-        let other = create("other", spec.clone());
-        let reserved = node.reserve(node.new_id(), &other);
-        let changed = node.patch(vm, spec.clone(), WriteOptions::default());
-        let codes = [
-            reserved.await.map(drop).unwrap_err().code,
-            changed.await.map(drop).unwrap_err().code,
-        ];
-        assert_eq!(codes, [ProblemCode::NotImplemented; 2], "{spec}");
+    let sooner = json!({ "persistent": false, "idleTimeoutSeconds": 600 });
+    let change = async |rights: &[Privilege]| {
+        let patch = PatchVm {
+            switch_backend: None,
+            labels: None,
+            spec: Some(sooner.clone()),
+        };
+        let permit = node.on_with("vm.patch", vm, rights).await;
+        node.vms
+            .patch(&permit, patch, WriteOptions::default())
+            .await
+    };
+    for right in [Privilege::VmPower, Privilege::VmDelete] {
+        assert!(change(&[right]).await.is_err(), "{right:?}");
+        assert_eq!(node.vm(vm).await.spec.persistent, Some(true));
     }
-    assert_eq!(apart_from_idle(node.vm(vm).await), before);
+    let changed = change(&[Privilege::VmPower, Privilege::VmDelete]).await;
+    assert_eq!(changed.unwrap().object.spec.persistent, Some(false));
 }
 
 /// Its data would be gone at its end, with the snapshots or on another node.

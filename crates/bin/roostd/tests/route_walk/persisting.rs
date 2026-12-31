@@ -350,6 +350,105 @@ async fn nobody_keeps_a_new_vm_beyond_a_limit() {
     );
 }
 
+/// Without a hard end in the limits, the VM lives for as long as somebody uses it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_vm_that_may_not_stay_waits_for_somebody_who_uses_it() {
+    let world = world().await;
+    let web = world.vm("web").await;
+    stop(&world, &web).await;
+    limit(&world, &json!({ "persistent": false }));
+    let plain = world.create_as(TEMPORARY, "job", &json!({})).await;
+    let path = format!("/v1/vms/{}/clone", web.metadata.id);
+    let clone = request(
+        "POST",
+        &path,
+        &json!({ "name": "copy", "persistent": false }),
+    );
+    let copy = world.ask(TEMPORARY, ops::VM_CLONE.spec, clone).await;
+    for made in [plain, copy] {
+        assert_done(&made);
+        let spec = &made.body["vm"]["spec"];
+        assert_eq!(spec["persistent"], false);
+        assert_eq!(spec["protected"], false);
+        assert_eq!(spec["idleTimeoutSeconds"], 3_600);
+        assert_eq!(spec["keepStoppedSeconds"], 604_800);
+        assert_eq!(spec["deleteAfterSeconds"], Value::Null);
+    }
+}
+
+/// They hold for everybody, are filled in for a new VM, and keep one that exists from getting more.
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_makes_a_vm_wait_longer_than_a_limit_says() {
+    let world = world().await;
+    limit(
+        &world,
+        &json!({ "idleTimeoutSeconds": 1800, "keepStoppedSeconds": 3600 }),
+    );
+    let goes = json!({ "persistent": false });
+    let made = world.create_as(TEMPORARY, "job", &goes).await;
+    assert_done(&made);
+    let (spec, origins) = (
+        &made.body["vm"]["spec"],
+        &made.body["vm"]["status"]["origins"],
+    );
+    let job = world.vm_named("job").await;
+    let path = format!("/v1/vms/{}", job.metadata.id);
+    let put = async |field: &str, value: Value| {
+        let mut spec = serde_json::to_value(&world.idle(&job).await.spec).unwrap();
+        spec[field] = value;
+        let put = request("PUT", &path, &json!({ "spec": spec }));
+        world.ask(Caller::Root, ops::VM_PUT.spec, put).await
+    };
+    for (field, most) in [("idleTimeoutSeconds", 1800), ("keepStoppedSeconds", 3600)] {
+        assert_eq!(spec[field], most);
+        assert_eq!(
+            origins[field],
+            json!({ "from": "builtIn", "cutBy": "fleet" })
+        );
+        let more = json!({ field: most + 1 });
+        for over in [
+            world.create_as(Caller::Root, "more", &more).await,
+            world.change_as(Caller::Root, &job, &more).await,
+            put(field, json!(most + 1)).await,
+        ] {
+            let status = StatusCode::UNPROCESSABLE_ENTITY;
+            assert_eq!(over.status, status, "{}", over.body);
+            assert_eq!(over.body["fields"][0]["path"], field, "{}", over.body);
+            assert_eq!(over.body["fields"][0]["code"], "over_limit");
+        }
+        let same = put(field, json!(most)).await;
+        assert_done(&same);
+        assert_eq!(same.body["changed"], false);
+        assert_done(&put(field, json!(most - 1)).await);
+    }
+    // A hard end does not stand in for a timer that the limits want.
+    let end = json!({ "persistent": false, "deleteAfterSeconds": 60 });
+    let made = world.create_as(TEMPORARY, "end", &end).await;
+    assert_done(&made);
+    let spec = &made.body["vm"]["spec"];
+    assert_eq!(
+        (&spec["idleTimeoutSeconds"], &spec["keepStoppedSeconds"]),
+        (&json!(1800), &json!(3600))
+    );
+}
+
+/// Only whoever says that a VM has a short life gets one that reaches the internet by itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_vm_that_goes_when_it_stops_reaches_the_internet() {
+    let world = world().await;
+    for (called, words, reach) in [
+        ("plain", json!({ "persistent": false }), "lan"),
+        ("idle", json!({ "idleTimeoutSeconds": 300 }), "lan"),
+        ("kept", json!({ "keepStoppedSeconds": 60 }), "lan"),
+        ("gone", json!({ "keepStoppedSeconds": 0 }), "internet"),
+    ] {
+        let made = world.create_as(TEMPORARY, called, &words).await;
+        assert_done(&made);
+        let spec = &made.body["vm"]["spec"];
+        assert_eq!(spec["nics"]["lan"]["reach"], reach, "{words}");
+    }
+}
+
 /// The copy has the lifetime of its original unless the request says otherwise.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_copy_of_a_vm_that_stays_takes_the_right() {

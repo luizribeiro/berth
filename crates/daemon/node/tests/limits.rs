@@ -295,6 +295,32 @@ async fn the_file_of_a_node_can_say_that_no_vm_stays() {
     assert_eq!(paths(&later.await.unwrap_err()), ["deleteAfterSeconds"]);
 }
 
+/// refuses node.limits on any
+#[tokio::test]
+async fn the_file_of_a_node_can_limit_how_long_a_vm_waits_for_somebody() {
+    let mut world = World::new();
+    let limits = "limits.vm = { idleTimeoutSeconds = 1800, keepStoppedSeconds = 3600 }";
+    world.config = NodeConfig::parse(limits).unwrap();
+    let (node, _fleet) = world.boot_in_fleet().await;
+    // They concern no VM that stays.
+    let stays = node.made(in_project("default", &json!({}))).await;
+    assert_eq!(node.vm(stays).await.spec.persistent, Some(true));
+    let timers = json!({ "idleTimeoutSeconds": 1801, "keepStoppedSeconds": 3601 });
+    let over = refused(&node, &in_project("default", &timers)).await;
+    let over: Vec<_> = over.iter().map(|(path, _)| &**path).collect();
+    assert_eq!(over, ["idleTimeoutSeconds", "keepStoppedSeconds"]);
+    let goes = json!({ "name": "goes", "spec": { "persistent": false } });
+    let vm = node.vm(node.made(goes).await).await;
+    assert_eq!(vm.spec.idle_timeout_seconds, Some(1800));
+    assert_eq!(vm.spec.keep_stopped_seconds, Some(3600));
+    for path in ["idleTimeoutSeconds", "keepStoppedSeconds"] {
+        assert_eq!(vm.status.origins[path].cut_by.unwrap().key(), "node");
+        let more = json!({ path: 3601 });
+        let more = node.change(id(&vm), more).await;
+        assert_eq!(paths(&more.unwrap_err()), [path]);
+    }
+}
+
 /// One project cannot fill a node, however small each of its VMs is.
 #[tokio::test]
 async fn all_vms_of_a_project_count_together() {

@@ -51,7 +51,7 @@ async fn copy(call: &Call, clone: CloneVm) -> Result<VmCreated, Problem> {
     // The copy comes to this node, whose limits hold as well.
     let here = settings::Here::now(call.deps())?;
     let levels = here.levels(&project);
-    let completed = settings::copied(&settings::of_vm(&current)?, *persistent, &levels)?;
+    let completed = settings::of_vm(&current)?.copied(*persistent, &levels);
     let copy = CreateVm {
         id: None,
         name: name.clone(),

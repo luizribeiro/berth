@@ -476,6 +476,8 @@
     "shows vm.get on fake-x86_64",
     "shows vm.get on fake-x86_64>fake-x86_64",
     "shows vm.idle on any",
+    "shows vm.idle on kvm-arm64",
+    "shows vm.idle on kvm-x86_64",
     "shows vm.list on fake-x86_64",
     "shows vm.list on kvm-x86_64",
     "shows vm.log on hvf-arm64",

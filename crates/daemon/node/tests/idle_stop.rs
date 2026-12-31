@@ -354,7 +354,7 @@ async fn whoever_uses_the_vm_before_the_stop_begins_never_hears_of_it() {
 /// Whatever somebody does after the node has decided and before it asks the guest.
 #[tokio::test]
 async fn whoever_uses_the_vm_at_the_last_moment_keeps_it() {
-    for what in ["stream", "grant", "port", "agent"] {
+    for what in ["stream", "grant", "port", "label", "agent"] {
         let world = World::new();
         let node = world.boot().await;
         let mut guest = Guest::unused(&world, &node).await;
@@ -370,6 +370,7 @@ async fn whoever_uses_the_vm_at_the_last_moment_keeps_it() {
                 assert_eq!(refused.code, ProblemCode::Locked);
             }
             "grant" => keeps = Some(node.vms.guest_asks(vm)),
+            "label" => drop(node.label(vm, "wanted").await.unwrap()),
             "port" => {
                 guest.ports(PortEvent::Used).await;
                 node.eventually("the node hears of it", async || {

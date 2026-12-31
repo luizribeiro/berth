@@ -845,7 +845,7 @@ impl Node {
         let here = settings::Here::now(&self.deps)?;
         let levels = here.levels(&project.name);
         let completed = original.definition.completed();
-        let completed = settings::copied(&completed, clone.persistent, &levels)?;
+        let completed = completed.copied(clone.persistent, &levels);
         let mut definition = self.duplicate(&original.definition, completed);
         let mut over = self.over_limit(None, &definition, &levels).await?;
         if clone.persistent.is_none() {

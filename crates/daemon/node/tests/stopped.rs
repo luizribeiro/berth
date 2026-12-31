@@ -131,7 +131,8 @@ fn the_count_survives_roostd_and_is_no_news_of_the_vm() {
 #[test]
 fn whoever_changes_a_stopped_vm_or_its_power_starts_the_count_over() {
     let world = World::new();
-    let (requests, days) = (["stop", "rename", "unlock"], Millis(500_000_000));
+    let requests = ["stop", "rename", "unlock", "label", "spec"];
+    let days = Millis(500_000_000);
     let vms = roostd_alone(async {
         let node = world.boot().await;
         let mut vms = Vec::new();
@@ -152,10 +153,12 @@ fn whoever_changes_a_stopped_vm_or_its_power_starts_the_count_over() {
                     let permit = node.on("vm.rename", *vm).await;
                     node.vms.rename(&permit, name("other")).await.unwrap();
                 }
-                _ => {
+                "unlock" => {
                     let permit = node.on("vm.unlock", *vm).await;
                     node.vms.unlock(&permit).await.unwrap();
                 }
+                "label" => drop(node.label(*vm, "wanted").await.unwrap()),
+                _ => node.lives(*vm, json!({ "cpu": { "vcpus": 1 } })).await,
             }
             // Somebody has stopped it all the same, so there is still a record of that.
             assert_eq!(node.stopped_for(*vm).await, Some(Millis(0)), "{request}");
@@ -998,15 +1001,15 @@ async fn ask(node: &Node, vm: VmId, options: PowerOptions) {
 /// Whatever somebody does after the node has decided and before it deletes the VM.
 #[tokio::test]
 async fn whoever_wants_the_vm_at_the_last_moment_keeps_it() {
-    for what in ["start", "full", "rename", "keep", "unit"] {
+    for what in ["start", "full", "rename", "label", "keep", "unit"] {
         let world = World::new();
         let node = world.boot().await;
         let vm = stopped(&node, "web").await;
+        world.host.looked().await;
+        node.lives(vm, json!({ "keepStoppedSeconds": 60 })).await;
         if what == "full" {
             node.rewrite(vm, needs_too_much).await;
         }
-        world.host.looked().await;
-        node.lives(vm, json!({ "keepStoppedSeconds": 60 })).await;
         passes(&world, Millis(55_000)).await;
         // The deletion asks as well whether the VM is down, right after the node has decided on it.
         let mut gate = world.host.hold_a_look().await;
@@ -1029,6 +1032,7 @@ async fn whoever_wants_the_vm_at_the_last_moment_keeps_it() {
                 let permit = node.on("vm.rename", vm).await;
                 node.vms.rename(&permit, name("shop")).await.unwrap();
             }
+            "label" => drop(node.label(vm, "wanted").await.unwrap()),
             "keep" => node.lives(vm, json!({ "persistent": true })).await,
             _ => {
                 let start = CoreRequest::Unit {

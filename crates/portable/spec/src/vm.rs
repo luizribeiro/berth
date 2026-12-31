@@ -34,19 +34,24 @@ pub struct VmSpec {
     pub stop: StopSpec,
     pub autostart: AutostartSpec,
     /// The VM stays until somebody deletes it. When absent, that is so unless one of the three
-    /// timers below says otherwise. A VM that does not stay is an ephemeral one, and needs
-    /// `deleteAfterSeconds` for now. To keep a VM, change this to `true`. A whole new spec without a
-    /// word about the lifetime leaves the VM the one that it has.
+    /// timers below says otherwise. A VM that does not stay is an ephemeral one: it is stopped when
+    /// nobody uses it, and deleted later. To keep a VM, change this to `true`. A whole new spec
+    /// without a word about the lifetime leaves the VM the one that it has.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub persistent: Option<bool>,
     /// Stop an ephemeral VM after nobody has used it for this long, 5 minutes to 90 days. An hour
-    /// when absent, or never if there is `deleteAfterSeconds`. Nodes refuse it as not implemented
-    /// yet.
+    /// when absent, or never if there is `deleteAfterSeconds`. Its guest is asked to shut down and
+    /// keeps its power if it does not. Only time in which the node can tell that nobody uses the
+    /// VM counts, and for that it needs the roost agent in the guest.
     #[schemars(range(min = MIN_IDLE_TIMEOUT_SECONDS, max = MAX_EPHEMERAL_SECONDS))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub idle_timeout_seconds: Option<u64>,
     /// Delete an ephemeral VM after it has been stopped for this long, at most 90 days. A week when
-    /// absent, or never if there is `deleteAfterSeconds`. Nodes refuse it as not implemented yet.
+    /// absent, or never if there is `deleteAfterSeconds`. Less than a week counts only if the node
+    /// saw that the end was wanted: somebody stopped the VM, its guest shut down by itself, or it
+    /// did so because nobody used the VM. After any other end, such as a crash or a shutdown of the
+    /// host, and when a start has failed since, the VM is kept for a week. So is one on the backend
+    /// `vz` whose guest shut down by itself, because the node cannot see that there.
     #[schemars(range(max = MAX_EPHEMERAL_SECONDS))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keep_stopped_seconds: Option<u64>,

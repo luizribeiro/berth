@@ -1052,6 +1052,13 @@ impl Node {
         self.vms.patch(&permit, patch, options).await
     }
 
+    pub async fn label(&self, vm: VmId, value: &str) -> Result<Applied<Vm>, Problem> {
+        let labels = json!({ "labels": { "is": value } });
+        let permit = self.on("vm.patch", vm).await;
+        let patch = serde_json::from_value(labels).unwrap();
+        (self.vms.patch(&permit, patch, WriteOptions::default())).await
+    }
+
     /// Copies the VM as it is now.
     pub async fn copy(
         &self,
@@ -1086,17 +1093,16 @@ impl Node {
         write.await.unwrap();
     }
 
-    /// Gives a VM a lifetime that nobody can ask for yet.
+    /// Gives a VM another lifetime.
     pub async fn lives(&self, vm: VmId, lifetime: Value) {
-        self.rewrite(vm, |row| {
-            let spec = row["definition"]["spec"].as_object_mut().unwrap();
-            spec.insert("persistent".into(), json!(false));
-            let Value::Object(lifetime) = lifetime else {
-                panic!("{lifetime}");
-            };
-            spec.extend(lifetime);
-        })
-        .await;
+        loop {
+            let options = WriteOptions::default();
+            match self.patch(vm, lifetime.clone(), options).await {
+                // The node has just noted something else, such as that a VM gave its memory back.
+                Err(problem) if problem.code == ProblemCode::PreconditionFailed => {}
+                changed => return drop(changed.unwrap()),
+            }
+        }
     }
 
     /// What the node wrote down about the time that the VM has been stopped.

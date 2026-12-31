@@ -148,7 +148,7 @@ async fn a_guest_keeps_a_vm_only_if_its_grant_says_so() {
         assert_eq!(last, Some(("vm.create".to_owned(), code)), "{words}");
     }
     let some = json!({
-        "maxVms": 9, "totalVcpus": 9, "totalMemory": 9999, "networks": ["user"],
+        "maxVms": 10, "totalVcpus": 10, "totalMemory": 9999, "networks": ["user"],
     });
     grant_with(&world, &web, &[], some.clone()).await;
     for (called, words) in [
@@ -168,6 +168,15 @@ async fn a_guest_keeps_a_vm_only_if_its_grant_says_so() {
         let origin = &vm["status"]["origins"]["deleteAfterSeconds"];
         assert_eq!(*origin, json!({ "from": "limit", "cutBy": "grant" }));
     }
+
+    // Its hard end comes on top of the timers that it asks for.
+    let words = json!({ "idleTimeoutSeconds": 300, "keepStoppedSeconds": 0 });
+    let made = create(&world, guest, &with("timed", &words)).await;
+    assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
+    let spec = &made.body["vm"]["spec"];
+    assert_eq!(spec["idleTimeoutSeconds"], 300);
+    assert_eq!(spec["keepStoppedSeconds"], 0);
+    assert_eq!(spec["deleteAfterSeconds"], 60);
 
     let mut open = some.clone();
     open["reach"] = json!("lan");

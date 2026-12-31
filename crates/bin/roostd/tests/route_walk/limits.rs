@@ -339,51 +339,6 @@ async fn a_vm_of_100_days_can_be_deleted_in_two_hours() {
     assert_eq!(soon.status, StatusCode::OK, "{}", soon.body);
 }
 
-/// A timer that nothing looks at would promise the end of a VM that then stays. The answer has to be
-/// clear at the node that the client talks to, which hears only a class of refusals from the others.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_vm_cannot_wait_for_a_timer_yet() {
-    let world = World::new().await;
-    let web = world.vm("web").await;
-    let path = format!("/v1/vms/{}", web.metadata.id);
-    for mut spec in [
-        json!({ "persistent": false }),
-        json!({ "idleTimeoutSeconds": 3600 }),
-        json!({ "keepStoppedSeconds": 0 }),
-    ] {
-        spec["protected"] = false.into();
-        let plan = json!({ "spec": spec });
-        let new = json!({ "name": "other", "spec": spec });
-        for (op, method, path, body) in [
-            (
-                ops::PLACEMENT_PLAN.spec,
-                "POST",
-                ops::PLACEMENT_PLAN.spec.path,
-                &plan,
-            ),
-            (ops::VM_CREATE.spec, "POST", "/v1/vms", &new),
-            (ops::VM_PATCH.spec, "PATCH", &*path, &plan),
-            (ops::VM_PUT.spec, "PUT", &*path, &plan),
-        ] {
-            let answer = world
-                .ask(Caller::Root, op, request(method, path, body))
-                .await;
-            assert_eq!(
-                answer.status,
-                StatusCode::NOT_IMPLEMENTED,
-                "{}",
-                answer.body
-            );
-            assert_eq!(code(&answer.body), Some(ProblemCode::NotImplemented));
-        }
-    }
-    let kept = world.idle(&web).await;
-    assert_eq!(
-        (kept.spec, kept.metadata.generation),
-        (web.spec, web.metadata.generation)
-    );
-}
-
 /// Whoever may only configure a VM moves its end away and never closer, in a whole spec as in a part.
 #[tokio::test(flavor = "multi_thread")]
 async fn only_an_end_that_comes_sooner_needs_the_right_to_end_the_vm() {
@@ -474,6 +429,41 @@ async fn only_an_end_that_comes_sooner_needs_the_right_to_end_the_vm() {
             });
             allowed(oscar, none, true).await;
         }
+    }
+}
+
+/// Either right alone would let somebody do what the other one is for.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_stops_and_deletes_a_vm_sooner_needs_both_rights() {
+    let world = World::new().await;
+    let created = json!({ "protected": false });
+    let created = world.create_as(Caller::Root, "job", &created).await;
+    assert_eq!(created.status, StatusCode::ACCEPTED, "{}", created.body);
+    let vm = world.vm_named("job").await;
+    let entry = acl("/projects/lab", user("oscar"), "tuner");
+    let sooner = json!({ "persistent": false, "idleTimeoutSeconds": 600 });
+    let (stop, delete) = (Privilege::VmPower, Privilege::VmDelete);
+    for (rights, lacks) in [
+        (vec![stop], Some("vm.delete")),
+        (vec![delete], Some("vm.power")),
+        (vec![stop, delete], None),
+    ] {
+        let privileges = [Privilege::VmRead, Privilege::VmConfigure].into_iter();
+        let role = RoleSpec {
+            privileges: privileges.chain(rights).collect(),
+            ..RoleSpec::default()
+        };
+        world.fleet.put("tuner", &PolicySpec::Role(role));
+        world.fleet.put("oscar-lab", &entry);
+        let answer = (world.change_as(Caller::ForeignOperator, &vm, &sooner)).await;
+        let Some(lacks) = lacks else {
+            assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+            continue;
+        };
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+        let detail = format!("{lacks} on /vms/{} is not allowed", vm.metadata.id);
+        assert_eq!(answer.body["detail"], detail);
+        assert_eq!(world.idle(&vm).await.spec, vm.spec);
     }
 }
 

@@ -19,28 +19,7 @@ use crate::{Deps, NodeConfig, WriteOptions};
 
 /// The spec of a new VM with everything that nobody said.
 pub fn complete(asked: &VmSpec, asker: Asker, levels: &[Level<'_>]) -> Result<Completed, Problem> {
-    let completed = resolve(asked, asker, levels).map_err(Problem::unprocessable)?;
-    check_timers(completed)
-}
-
-/// Refuses what would only be promised: nothing counts yet how long a VM is unused or stopped. Every
-/// spec that a node accepts comes through this module, and so do those of the node that a request
-/// comes in at, whose answer the client sees as it is.
-fn check_timers(completed: Completed) -> Result<Completed, Problem> {
-    match completed.spec.lifetime() {
-        Lifetime::Persistent { .. }
-        | Lifetime::Ephemeral {
-            idle: None,
-            keep_stopped: None,
-            ..
-        } => Ok(completed),
-        Lifetime::Ephemeral { .. } => {
-            let what = "to stop a VM that nobody uses, or to delete one that is stopped,";
-            let hint = "set deleteAfterSeconds for a VM that is deleted at a time, or persistent \
-                        for one that stays";
-            Err(Problem::not_implemented(what).with_hint(hint))
-        }
-    }
+    resolve(asked, asker, levels).map_err(Problem::unprocessable)
 }
 
 /// The same for the node that is asked to run the VM. The nodes need not have the same limits, or
@@ -52,14 +31,13 @@ pub fn complete_to_run(
     levels: &[Level<'_>],
 ) -> Result<Completed, Problem> {
     let is_limit = |field: &FieldError| field.code == code::OVER_LIMIT;
-    let completed = resolve(asked, asker, levels).map_err(|errors| {
+    resolve(asked, asker, levels).map_err(|errors| {
         if errors.iter().all(is_limit) {
             Problem::unsupported(errors)
         } else {
             Problem::unprocessable(errors)
         }
-    })?;
-    check_timers(completed)
+    })
 }
 
 /// Everything that counts for the VMs of this node, as of now.
@@ -323,18 +301,7 @@ pub fn changed(
     } else {
         Asker::Person
     };
-    let completed = rewrite(stored, change, asker, levels, age);
-    check_timers(completed.map_err(Problem::unprocessable)?)
-}
-
-/// The spec of a copy of a VM in a project with these levels, for whoever decides about the copy and
-/// for whoever makes it. The limits are still to be compared.
-pub fn copied(
-    original: &Completed,
-    persistent: Option<bool>,
-    levels: &[Level<'_>],
-) -> Result<Completed, Problem> {
-    check_timers(original.copied(persistent, levels))
+    rewrite(stored, change, asker, levels, age).map_err(Problem::unprocessable)
 }
 
 /// What a whole new spec means. A manager writes what its manifest says and nothing that it read, so
@@ -359,7 +326,6 @@ pub fn of_vm(vm: &Vm) -> Result<Completed, Problem> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use roost_api::ProblemCode;
     use roost_auth::{
         Ceilings, Creator, FleetSettings, GrantResolved, GrantSpec, Nodes, PolicyObject,
         PolicySpec, ProjectSpec, WorkloadId,
@@ -578,41 +544,6 @@ mod tests {
             let found = sooner_ends(&of(old.clone()), &of(new.clone()));
             assert_eq!(found, sooner, "{old} to {new}");
         }
-    }
-
-    /// No node has them yet, and nobody shall count on them.
-    #[test]
-    fn nobody_is_promised_a_timer_that_nothing_looks_at() {
-        let not_yet = |result: Result<Completed, Problem>| {
-            let problem = result.unwrap_err();
-            assert_eq!(problem.code, ProblemCode::NotImplemented);
-            assert!(problem.hint.unwrap().contains("deleteAfterSeconds"));
-        };
-        let vm = complete(&VmSpec::default(), Asker::Person, &[]).unwrap();
-        for asked in [
-            json!({ "persistent": false, "protected": false }),
-            json!({ "idleTimeoutSeconds": 600, "protected": false }),
-            json!({ "keepStoppedSeconds": 60, "protected": false }),
-            json!({ "deleteAfterSeconds": 60, "idleTimeoutSeconds": 600, "protected": false }),
-        ] {
-            let spec: VmSpec = serde_json::from_value(asked.clone()).unwrap();
-            not_yet(complete(&spec, Asker::Person, &[]));
-            not_yet(complete_to_run(&spec, Asker::Person, &[]));
-            for change in [SpecChange::Patch(&asked), SpecChange::Put(&spec)] {
-                not_yet(changed(&vm, change, None, &[], Millis(0)));
-            }
-        }
-        let ends = json!({ "deleteAfterSeconds": 60, "protected": false });
-        let ends = changed(&vm, SpecChange::Patch(&ends), None, &[], Millis(0)).unwrap();
-        // It would have to be unused for a while then.
-        let no_end = json!({ "deleteAfterSeconds": null });
-        not_yet(changed(
-            &ends,
-            SpecChange::Patch(&no_end),
-            None,
-            &[],
-            Millis(0),
-        ));
     }
 
     #[test]

@@ -1468,12 +1468,12 @@ let
         idleTimeoutSeconds = mkOption {
           type = nullOr (ints.between 300 7776000);
           default = null;
-          description = "Stop an ephemeral VM after nobody has used it for this long, 5 minutes to 90 days. An hour\nwhen absent, or never if there is `deleteAfterSeconds`. Nodes refuse it as not implemented\nyet.";
+          description = "Stop an ephemeral VM after nobody has used it for this long, 5 minutes to 90 days. An hour\nwhen absent, or never if there is `deleteAfterSeconds`. Its guest is asked to shut down and\nkeeps its power if it does not. Only time in which the node can tell that nobody uses the\nVM counts, and for that it needs the roost agent in the guest.";
         };
         keepStoppedSeconds = mkOption {
           type = nullOr (ints.between 0 7776000);
           default = null;
-          description = "Delete an ephemeral VM after it has been stopped for this long, at most 90 days. A week when\nabsent, or never if there is `deleteAfterSeconds`. Nodes refuse it as not implemented yet.";
+          description = "Delete an ephemeral VM after it has been stopped for this long, at most 90 days. A week when\nabsent, or never if there is `deleteAfterSeconds`. Less than a week counts only if the node\nsaw that the end was wanted: somebody stopped the VM, its guest shut down by itself, or it\ndid so because nobody used the VM. After any other end, such as a crash or a shutdown of the\nhost, and when a start has failed since, the VM is kept for a week. So is one on the backend\n`vz` whose guest shut down by itself, because the node cannot see that there.";
         };
         memory = mkOption {
           type = types.MemorySpec;
@@ -1495,7 +1495,7 @@ let
         persistent = mkOption {
           type = nullOr bool;
           default = null;
-          description = "The VM stays until somebody deletes it. When absent, that is so unless one of the three\ntimers below says otherwise. A VM that does not stay is an ephemeral one, and needs\n`deleteAfterSeconds` for now. To keep a VM, change this to `true`. A whole new spec without a\nword about the lifetime leaves the VM the one that it has.";
+          description = "The VM stays until somebody deletes it. When absent, that is so unless one of the three\ntimers below says otherwise. A VM that does not stay is an ephemeral one: it is stopped when\nnobody uses it, and deleted later. To keep a VM, change this to `true`. A whole new spec\nwithout a word about the lifetime leaves the VM the one that it has.";
         };
         placement = mkOption {
           type = types.PlacementSpec;
