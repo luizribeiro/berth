@@ -110,9 +110,15 @@ impl Node {
                 PowerVerb::Restart => node.refreshed(row, false, on_host)?,
                 _ => None,
             };
+            let change = plan_power(row, verb, graceful, next, is_up);
+            if verb == PowerVerb::Stop && !is_system && !is_up {
+                row.is_to_stay_down();
+                // One that nobody used gave its room away, and others may have it by now.
+                let _ = node.resize(&mut node.state().ledger, row, None);
+            }
             Ok(Change {
                 is_own: is_system,
-                ..plan_power(row, verb, graceful, next, is_up)
+                ..change
             })
         });
         match begun.await {

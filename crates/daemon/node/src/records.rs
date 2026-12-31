@@ -1,7 +1,8 @@
 use std::{collections::BTreeMap, net::SocketAddrV4};
 
 use roost_api::{
-    Condition, DesiredPower, LockInfo, OpKind, OpState, Operation, Problem, ProblemCode, StopRecord,
+    Condition, DesiredPower, LockInfo, OpKind, OpState, Operation, Problem, ProblemCode,
+    StopReason, StopRecord,
 };
 use roost_auth::{OwnerChain, RequestTarget, Signed, Target};
 use roost_caps::{Cap, Granted, Needs};
@@ -620,6 +621,19 @@ impl VmRow {
     pub fn knows_last_stop(&self) -> bool {
         let stopped = self.last_stop.as_ref().map(|stop| stop.incarnation);
         self.running.is_none() && stopped == self.last_run
+    }
+
+    /// Somebody stops the VM once more that went down because nobody used it. Whoever starts such a VM
+    /// again when it is needed goes by the reason.
+    pub fn is_to_stay_down(&mut self) {
+        let run = self.last_run;
+        let is_idle = |stop: &&mut StopRecord| {
+            stop.reason == StopReason::Idle && Some(stop.incarnation) == run
+        };
+        if let Some(stop) = self.last_stop.as_mut().filter(is_idle) {
+            stop.reason = StopReason::Requested;
+            stop.detail = "nobody used the VM, and then somebody stopped it".into();
+        }
     }
 
     /// Makes the record agree with what an operation left on the host.

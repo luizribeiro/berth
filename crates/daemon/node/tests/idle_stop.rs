@@ -694,6 +694,59 @@ fn a_vm_that_was_stopped_as_idle_leaves_its_memory_to_others_until_it_starts() {
     });
 }
 
+/// Whoever needs a VM that was stopped as idle starts it again, but not one that is to stay down.
+#[tokio::test]
+async fn a_vm_that_somebody_stops_after_an_idle_stop_is_one_that_somebody_stopped() {
+    for has_room in [true, false] {
+        let world = World::new();
+        world.host.has_autostart();
+        let node = world.boot().await;
+        let advert = node.admission.advert().await.unwrap();
+        let facts = advert.peek_unverified().unwrap().facts().unwrap();
+        let memory = json!({ "mib": facts.capacity.memory.0 / 2 + 1 });
+        let fits = async || {
+            let another = create("other", json!({ "memory": memory }));
+            let reply = node.reserve(node.new_id(), &another).await.unwrap();
+            matches!(reply, ReserveReply::Reserved(_))
+        };
+        let with_host = json!({ "memory": memory, "autostart": { "enabled": true } });
+        let mut guest = Guest::unused_with(&world, &node, with_host).await;
+        let vm = guest.vm;
+        let id = guest.is_asked().await;
+        let operation = guest.idle_stop().await;
+        guest.answers(id, Ok(Ack::Done)).await;
+        waits(&node, &operation).await;
+        guest.goes_down().await;
+        node.finished(&operation).await;
+        for _ in 0..2 {
+            world.host.looked().await;
+        }
+        let before = node.vm(vm).await.status.last_stop.unwrap();
+        assert_eq!(before.reason, StopReason::Idle);
+        assert!(!world.host.starts_with_host(vm));
+        if !has_room {
+            assert!(fits().await);
+        }
+        node.power(vm, PowerVerb::Stop).await;
+        for _ in 0..2 {
+            world.host.looked().await;
+        }
+        let status = node.vm(vm).await.status;
+        let stop = status.last_stop.unwrap();
+        assert_eq!(stop.reason, StopReason::Requested);
+        assert_eq!((stop.incarnation, stop.at), (before.incarnation, before.at));
+        assert_eq!(status.desired_power, DesiredPower::Stopped);
+        assert_eq!(node.activity(vm).await.unwrap()["endWasWanted"], true);
+        assert_eq!(world.host.starts_with_host(vm), has_room);
+        // Each time, what was set aside for the other one lapses.
+        world.clock.pass(Millis(16_000));
+        assert_eq!(fits().await, !has_room);
+        world.clock.pass(Millis(16_000));
+        node.power(vm, PowerVerb::Start).await;
+        node.settled(vm, VmPhase::Running).await;
+    }
+}
+
 /// shows vm.idle on any
 #[tokio::test]
 async fn a_vm_that_crashes_and_that_nobody_uses_stays_down() {

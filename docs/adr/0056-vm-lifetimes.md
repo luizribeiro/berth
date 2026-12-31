@@ -184,6 +184,9 @@ asks how long a VM lives asks that, and it replaces `deleted_after()` and `on_ex
   them again when it starts.
 - So the host does not start such a VM when it boots, because it asks nobody whether the memory is still there. That holds even if
   somebody makes the VM persistent and it has `autostart`: it starts with its host again once somebody has started it.
+- **A stop that somebody asks for on a VM that is down as idle** makes it one that somebody stopped, so nothing brings it back but
+  a start. Its reason becomes `requested`, and it claims its CPUs and memory again. If others have them by now, it stays without
+  them, and its host does not start it.
 - `vm list` and `vm show` say when a VM would be stopped or deleted, and `vm create` says it once. A day before a deletion there
   is an event, if the VM is kept for longer than that.
 - **Coming back.** `vm ssh`, `exec`, `cp` and `connect` start a VM that was stopped as idle, and say so. If the idle stop is still
