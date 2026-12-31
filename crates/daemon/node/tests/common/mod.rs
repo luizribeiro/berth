@@ -352,9 +352,10 @@ impl TestHost {
     }
 }
 
-/// The VM without the one thing that changes by itself, so that two of it can be compared.
+/// The VM without what changes by itself, so that two of it can be compared.
 pub fn apart_from_idle(mut vm: Vm) -> Vm {
     vm.status.idle = None;
+    vm.status.delete_at = None;
     vm
 }
 

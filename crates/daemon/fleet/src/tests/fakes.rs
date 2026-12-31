@@ -282,6 +282,7 @@ impl Fake {
                 last_stop: None,
                 restart_at: None,
                 idle: None,
+                delete_at: None,
                 agent: AgentStatus::default(),
                 disks: Vec::new(),
                 nics: Vec::new(),

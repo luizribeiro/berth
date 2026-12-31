@@ -67,11 +67,13 @@ fn what_uses_a_vm_round_trips() {
         unused_seconds: 90,
         last_use: Some(LastUse { by: *by, at }),
         stands_still: None,
+        stop_at: Some(at),
     });
     let paused = VmIdle {
         unused_seconds: 0,
         last_use: None,
         stands_still: Some("the guest is paused".to_owned()),
+        stop_at: None,
     };
     let samples: Vec<_> = (used.chain([paused]))
         .map(|idle| Sample::new("idle", serde_json::to_value(idle).unwrap()))

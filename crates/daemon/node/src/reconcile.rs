@@ -115,7 +115,12 @@ impl Watch {
         let (_, at) = known.unwrap_or_else(|| (end, rearm(end, ttl, wall, now)));
         self.reap = Some((end, at));
         let (_, what) = row.spec().lifetime().end()?;
-        Some((at.max(self.end_again_at), what))
+        Some((self.not_before_retry(at), what))
+    }
+
+    /// When the node next tries to end a VM for which that is `due`. It waits after a failure.
+    pub fn not_before_retry(&self, due: Millis) -> Millis {
+        due.max(self.end_again_at)
     }
 }
 

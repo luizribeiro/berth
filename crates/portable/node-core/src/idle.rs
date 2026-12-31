@@ -146,6 +146,12 @@ impl IdleCounter {
         self.unused
     }
 
+    /// When the count reaches so much, if it goes on from the last look. `None` if it stood still then.
+    pub fn reaches(&self, unused: Millis) -> Option<Millis> {
+        let since = self.looked_at.filter(|_| self.blind.is_none())?;
+        Some(since.saturating_add(unused.saturating_sub(self.unused)))
+    }
+
     /// `None` if the node has seen none since it began to watch.
     pub fn last_use(&self) -> Option<(VmUse, UnixMillis)> {
         self.last_use

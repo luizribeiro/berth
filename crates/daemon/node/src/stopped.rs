@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use roost_api::Problem;
 use roost_node_core::StoppedCounter;
 use roost_store::{Expect, Record, StoreError, Tx, Versioned};
-use roost_types::{Incarnation, Millis, VmId, VmUse};
+use roost_types::{Incarnation, Millis, UnixMillis, VmId, VmUse};
 use serde::{Deserialize, Serialize};
 
 use crate::{Node, records::VmRow};
@@ -130,6 +130,19 @@ impl Node {
             let kept_for = row.kept_for(now.end_was_wanted);
             kept_for.is_some_and(|time| now.stopped >= time)
         })
+    }
+
+    /// When a VM that is down goes, if nobody wants it before that.
+    pub fn delete_at(&self, row: &VmRow) -> Option<UnixMillis> {
+        let (wall, now) = (self.deps.clock.now(), self.deps.clock.monotonic());
+        let state = self.state();
+        let watch = state.watches.get(&row.id)?;
+        let stopped = &watch.stopped;
+        if stopped.run() != row.last_run || row.lock.is_some() {
+            return None;
+        }
+        let left_at = stopped.reaches(row.kept_for(stopped.end_was_wanted())?)?;
+        Some(wall.after(watch.not_before_retry(left_at).saturating_sub(now)))
     }
 
     /// What an earlier look or an earlier roostd wrote down.

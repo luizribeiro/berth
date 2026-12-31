@@ -7,6 +7,7 @@
         "by": "stream"
       },
       "standsStill": null,
+      "stopAt": 1798160400000,
       "unusedSeconds": 90
     }
   },
@@ -18,6 +19,7 @@
         "by": "console"
       },
       "standsStill": null,
+      "stopAt": 1798160400000,
       "unusedSeconds": 90
     }
   },
@@ -29,6 +31,7 @@
         "by": "port"
       },
       "standsStill": null,
+      "stopAt": 1798160400000,
       "unusedSeconds": 90
     }
   },
@@ -40,6 +43,7 @@
         "by": "login"
       },
       "standsStill": null,
+      "stopAt": 1798160400000,
       "unusedSeconds": 90
     }
   },
@@ -51,6 +55,7 @@
         "by": "inhibitor"
       },
       "standsStill": null,
+      "stopAt": 1798160400000,
       "unusedSeconds": 90
     }
   },
@@ -62,6 +67,7 @@
         "by": "grant"
       },
       "standsStill": null,
+      "stopAt": 1798160400000,
       "unusedSeconds": 90
     }
   },
@@ -73,6 +79,7 @@
         "by": "change"
       },
       "standsStill": null,
+      "stopAt": 1798160400000,
       "unusedSeconds": 90
     }
   },
@@ -81,6 +88,7 @@
     "value": {
       "lastUse": null,
       "standsStill": "the guest is paused",
+      "stopAt": null,
       "unusedSeconds": 0
     }
   }

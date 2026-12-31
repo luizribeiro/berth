@@ -46,6 +46,13 @@ impl StoppedCounter {
         self.stopped
     }
 
+    /// When that will have been for so long, if nobody starts or changes the VM. `None` if the last look
+    /// did not find it stopped.
+    pub fn reaches(&self, stopped: Millis) -> Option<Millis> {
+        let left = stopped.saturating_sub(self.stopped);
+        Some(self.seen_at?.saturating_add(left))
+    }
+
     pub fn run(&self) -> Option<Incarnation> {
         self.run
     }

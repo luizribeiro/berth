@@ -8292,6 +8292,17 @@
               "null"
             ]
           },
+          "stopAt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnixMillis"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the node asks the guest to shut down if nobody uses the VM before that. Absent if nothing\nstops it for that reason, while somebody has a stream open, and while the count stands still."
+          },
           "unusedSeconds": {
             "description": "Counts only time in which the node could tell that nobody used the VM, so this can be much less\nthan the time since the last use.",
             "format": "uint64",
@@ -8782,6 +8793,18 @@
               }
             ],
             "description": "The processor of the node, if the guest sees all of it. A VM that runs may have been started\nwith another `cpu.model` than its spec has now."
+          },
+          "deleteAt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnixMillis"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When the node deletes a VM that is stopped, if nobody starts or changes it before that. It gets\nlater while the node or its host is down. `expiresAt` may come sooner."
           },
           "desiredPower": {
             "$ref": "#/components/schemas/DesiredPower"

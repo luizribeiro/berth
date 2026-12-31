@@ -10,9 +10,9 @@ use roost_api::{
 use roost_auth::{AllowReason, SystemTask};
 use roost_fleet_core::ReserveReply;
 use roost_privd_proto::{CoreRequest, HostRequest, UnitVerb};
-use roost_service::{DeleteOptions, PowerOptions, PowerVerb, StreamRequest};
+use roost_service::{Clock, DeleteOptions, PowerOptions, PowerVerb, StreamRequest};
 use roost_spec::VmPhase;
-use roost_types::{GuestActivity, Millis, VmId, VmUse};
+use roost_types::{GuestActivity, Millis, UnixMillis, VmId, VmUse};
 use roost_vmm_proto::{
     Ack, AgentEvent, AgentRefusal, BackendError, PortEvent, ToBackend, VmmEvent,
 };
@@ -816,4 +816,58 @@ async fn a_vm_whose_starts_fail_gives_its_memory_back_once_nobody_wants_it() {
     assert!(!world.host.starts_with_host(vm));
     let spec = node.definition(vm).await["spec"].take();
     assert_eq!(spec["runStrategy"], other, "what changed meanwhile stays");
+}
+
+#[tokio::test]
+async fn a_vm_says_when_it_would_be_stopped_and_when_it_would_be_deleted() {
+    let world = World::new();
+    let node = world.boot().await;
+    let mut guest = Guest::unused(&world, &node).await;
+    let vm = guest.vm;
+    let stop_at = async || node.vm(vm).await.status.idle.unwrap().stop_at;
+    let delete_at = async || node.vm(vm).await.status.delete_at;
+    guest.goes_unused(STEP).await;
+    let shown = guest.shown().await;
+    let left = IDLE_TIMEOUT.0 - shown.unused_seconds * 1_000;
+    let at = shown.stop_at.unwrap();
+    // It shows the count in whole seconds.
+    let is_about = |a: UnixMillis, b: UnixMillis| a.0.abs_diff(b.0) < 2_000;
+    assert!(is_about(at, world.clock.now().after(Millis(left))));
+    guest.goes_unused(Millis(5 * STEP.0)).await;
+    let later = stop_at().await.unwrap();
+    assert!(is_about(later, at), "it is no later because of time alone");
+    let open = guest.open(exec()).await;
+    assert_eq!(stop_at().await, None);
+    drop(open);
+    guest.goes_unused(STEP).await;
+    let later = node.eventually("the stream is closed", async || stop_at().await);
+    assert!(later.await > at);
+    node.lives(vm, json!({ "persistent": true })).await;
+    assert_eq!(stop_at().await, None);
+    let timers = json!({ "idleTimeoutSeconds": 300, "keepStoppedSeconds": 3_600 });
+    node.lives(vm, timers).await;
+    assert_eq!(delete_at().await, None, "it runs");
+
+    let id = guest.is_asked().await;
+    let operation = guest.idle_stop().await;
+    assert_eq!(stop_at().await, None, "that is under way");
+    guest.answers(id, Ok(Ack::Done)).await;
+    guest.goes_down().await;
+    node.finished(&operation).await;
+    let first = node
+        .eventually("the VM says when it goes", async || delete_at().await)
+        .await;
+    let hour = world.clock.now().after(Millis(3_600_000));
+    assert!(is_about(first, hour));
+    for _ in 0..5 {
+        world.clock.pass(STEP);
+        world.host.looked().await;
+    }
+    assert!(is_about(delete_at().await.unwrap(), first));
+    let permit = node.on("vm.rename", vm).await;
+    node.vms.rename(&permit, name("shop")).await.unwrap();
+    world.host.looked().await;
+    assert!(delete_at().await.unwrap() > first);
+    node.power(vm, PowerVerb::Start).await;
+    assert_eq!(delete_at().await, None);
 }

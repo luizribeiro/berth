@@ -150,6 +150,7 @@ impl Vm {
             expires_at: None,
             restart_at: None,
             idle: None,
+            delete_at: None,
             lock: None,
             conditions: Vec::new(),
             missing: Vec::new(),
@@ -209,6 +210,10 @@ pub struct VmStatus {
     /// other version of the VM.
     #[serde(default)]
     pub idle: Option<VmIdle>,
+    /// When the node deletes a VM that is stopped, if nobody starts or changes it before that. It gets
+    /// later while the node or its host is down. `expiresAt` may come sooner.
+    #[serde(default)]
+    pub delete_at: Option<UnixMillis>,
     pub lock: Option<LockInfo>,
     pub conditions: Vec<Condition>,
     /// What VMs usually have, and this one does without. It is no fault, and the VM runs.
@@ -238,6 +243,9 @@ pub struct VmIdle {
     /// Why the node cannot tell at the moment whether somebody uses the VM. The count stands still
     /// until it can.
     pub stands_still: Option<String>,
+    /// When the node asks the guest to shut down if nobody uses the VM before that. Absent if nothing
+    /// stops it for that reason, while somebody has a stream open, and while the count stands still.
+    pub stop_at: Option<UnixMillis>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -61,8 +61,13 @@ impl Usage {
 
     /// The same for as long as the spec of an ephemeral VM says.
     pub fn is_unused(&self, row: &VmRow) -> bool {
-        let timeout = row.spec().lifetime().idle();
-        timeout.is_some_and(|seconds| self.is_idle_for(Millis(seconds.saturating_mul(1_000))))
+        timeout(row).is_some_and(|timeout| self.is_idle_for(timeout))
+    }
+
+    /// When that will be so if nobody uses the VM before.
+    fn is_unused_at(&self, row: &VmRow) -> Option<Millis> {
+        let timeout = timeout(row).filter(|_| self.open().is_none());
+        self.idle.reaches(timeout?)
     }
 
     pub fn used(&mut self, by: VmUse, now: Millis, wall: UnixMillis) {
@@ -112,13 +117,14 @@ impl Usage {
     }
 
     /// What people see of it.
-    fn shown(&self) -> Option<VmIdle> {
+    fn shown(&self, stop_at: Option<UnixMillis>) -> Option<VmIdle> {
         let blind = self.idle.blind();
         // Nobody can use it, and nothing would come of that.
         (blind != Some(Blind::Down)).then(|| VmIdle {
             unused_seconds: self.idle.unused().0 / 1_000,
             last_use: self.idle.last_use().map(|(by, at)| LastUse { by, at }),
             stands_still: blind.map(|why| why.to_string()),
+            stop_at,
         })
     }
 
@@ -138,6 +144,12 @@ impl Usage {
             tracing::info!(%vm, %name, last_use, "nobody has used the VM for {}", time_text(timeout));
         }
     }
+}
+
+/// For how long nobody may use the VM until it is stopped for that.
+fn timeout(row: &VmRow) -> Option<Millis> {
+    let seconds = row.spec().lifetime().idle()?;
+    Some(Millis(seconds.saturating_mul(1_000)))
 }
 
 /// Somebody uses a VM after all, or nobody can tell any more.
@@ -266,8 +278,14 @@ impl Node {
         }
     }
 
-    pub fn idle(&self, vm: VmId) -> Option<VmIdle> {
-        self.state().watches.get(&vm)?.usage.shown()
+    pub fn idle(&self, row: &VmRow) -> Option<VmIdle> {
+        let (wall, now) = (self.deps.clock.now(), self.deps.clock.monotonic());
+        let state = self.state();
+        let watch = state.watches.get(&row.id)?;
+        let unused_at = watch.usage.is_unused_at(row).filter(|_| row.lock.is_none());
+        let stop_at = unused_at.map(|at| watch.not_before_retry(at));
+        let stop_at = stop_at.map(|at| wall.after(at.saturating_sub(now)));
+        watch.usage.shown(stop_at)
     }
 
     /// Somebody uses the VM now. What becomes of it does not matter: whoever tries wants the VM.

@@ -14,7 +14,7 @@ use roost_host::HostEffects;
 use roost_privd_proto::{
     CoreRequest, HostRefusal, HostRequest, RefusalKind, StorageRequest, UnitVerb, VolumeOp,
 };
-use roost_service::{DeleteOptions, PowerOptions, PowerVerb};
+use roost_service::{Clock, DeleteOptions, PowerOptions, PowerVerb};
 use roost_spec::VmPhase;
 use roost_types::{Millis, Name, VmId};
 use roost_vmm_proto::{Ack, Hint, StopCause, StopMode, VmmEvent};
@@ -484,7 +484,9 @@ fn goes(end: End, at_once: bool) {
             // On a busy machine, the deletion takes longer than the looks.
             is_gone(&node).await;
         } else {
-            assert_eq!(there(&node).await.len(), 1);
+            let goes_at = node.vm(vm).await.status.delete_at.unwrap();
+            let in_a_week = world.clock.now().after(Millis(WEEK * 1_000));
+            assert!(in_a_week.0.abs_diff(goes_at.0) < MINUTE.0);
         }
     });
     if !at_once {
