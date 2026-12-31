@@ -198,15 +198,20 @@ async fn a_new_vm_is_persistent_only_from_a_permit_that_includes_it() {
         node.admission.reserve(&permit, request).await.unwrap()
     };
     let ask = async |called: &str, spec: Value| ask_for(None, called, spec).await;
+    let silent = json!({ "persistent": null });
     // As an error, it would look like something that went wrong on the node.
-    let ReserveReply::Refuse(refusal) = ask("web", json!({})).await else {
+    let ReserveReply::Refuse(refusal) = ask("web", json!({ "persistent": true })).await else {
         panic!("nobody may keep this VM");
     };
     assert_eq!(refusal.class, RefusalClass::Policy);
     assert!(refusal.reason.contains("vm.persist"), "{}", refusal.reason);
-    let ends = json!({ "deleteAfterSeconds": 3600 });
-    let reply = ask("job", ends).await;
-    assert!(matches!(reply, ReserveReply::Reserved(_)), "{reply:?}");
+    for (called, goes) in [
+        ("job", json!({ "deleteAfterSeconds": 3600 })),
+        ("new", silent.clone()),
+    ] {
+        let reply = ask(called, goes).await;
+        assert!(matches!(reply, ReserveReply::Reserved(_)), "{reply:?}");
+    }
 
     let by_default = |persistent| {
         let settings = json!({ "defaults": { "persistent": persistent } });
@@ -214,12 +219,12 @@ async fn a_new_vm_is_persistent_only_from_a_permit_that_includes_it() {
         fleet.put("fleet", &settings);
     };
     by_default(false);
-    let reply = ask("plain", json!({})).await;
+    let reply = ask("plain", silent.clone()).await;
     assert!(matches!(reply, ReserveReply::Reserved(_)), "{reply:?}");
-    let reply = ask_for(Some("tofu"), "declared", json!({})).await;
+    let reply = ask_for(Some("tofu"), "declared", silent.clone()).await;
     assert!(matches!(reply, ReserveReply::Refuse(_)), "{reply:?}");
     by_default(true);
-    let reply = ask("web", json!({})).await;
+    let reply = ask("web", silent).await;
     assert!(matches!(reply, ReserveReply::Refuse(_)), "{reply:?}");
 }
 

@@ -1488,7 +1488,7 @@ async fn a_node_asks_whether_it_may_be_chosen_and_not_the_others() {
     let refused = for_bob(&world, &on_the_second("web"));
     let (reply, verdict) = answer(&world, refused).await;
     assert!(matches!(reply, ReserveReply::Refuse(_)), "{reply:?}");
-    let code = DenyCode::UseDenied { index: 2 };
+    let code = DenyCode::UseDenied { index: 1 };
     assert_eq!(verdict, Verdict::Deny { code });
     let node = ScopePath::Node(NodeRef::Name(name("roost-2")));
     give_bob(&world, "chooser", Privilege::NodeTarget, node).await;
@@ -1535,9 +1535,11 @@ async fn a_node_keeps_no_vm_for_somebody_who_may_only_have_ephemeral_ones() {
     maker(&world).await;
     give_bob(&world, "network", Privilege::NetworkUse, ScopePath::Root).await;
     put(&world, "keeper", PolicySpec::Role(RoleSpec::default())).await;
+    let mut web = vm("web", 1024);
+    web.spec.persistent = Some(true);
     let mut stops = vm("stops", 1024);
     stops.spec.ttl_seconds = Some(3600);
-    for persistent in [vm("web", 1024), stops] {
+    for persistent in [web, stops] {
         let (reply, verdict) = answer(&world, for_bob(&world, &persistent)).await;
         assert!(matches!(reply, ReserveReply::Refuse(_)), "{reply:?}");
         let code = DenyCode::UseDenied { index: 1 };
@@ -1545,14 +1547,10 @@ async fn a_node_keeps_no_vm_for_somebody_who_may_only_have_ephemeral_ones() {
     }
     let mut job = vm("job", 1024);
     job.spec.delete_after_seconds = Some(3600);
-    let (reply, _) = answer(&world, for_bob(&world, &job)).await;
-    assert!(matches!(reply, ReserveReply::Reserved(_)), "{reply:?}");
-
-    let goes = json!({ "defaults": { "persistent": false } });
-    let goes = PolicySpec::Settings(serde_json::from_value(goes).unwrap());
-    put(&world, "fleet", goes).await;
-    let (reply, _) = answer(&world, for_bob(&world, &vm("plain", 1024))).await;
-    assert!(matches!(reply, ReserveReply::Reserved(_)), "{reply:?}");
+    for ephemeral in [job, vm("plain", 1024)] {
+        let (reply, _) = answer(&world, for_bob(&world, &ephemeral)).await;
+        assert!(matches!(reply, ReserveReply::Reserved(_)), "{reply:?}");
+    }
     // An older one does not say that the VM stays.
     let declared = for_bob_as(&world, &vm("declared", 1024), Some(name("tofu").into()));
     let (reply, verdict) = answer(&world, declared).await;

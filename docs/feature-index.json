@@ -412,6 +412,7 @@
     "shows roostop.processes on kvm-x86_64",
     "shows roster.append on fake-x86_64",
     "shows roster.get on fake-x86_64",
+    "shows self.delete on kvm-x86_64",
     "shows stop.acpi on fake-x86_64",
     "shows stop.acpi on hvf-arm64",
     "shows stop.acpi on kvm-x86_64",

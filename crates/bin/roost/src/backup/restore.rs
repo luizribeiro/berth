@@ -387,20 +387,14 @@ async fn beside(
     };
     let name = body.name.clone();
     let created = client.call(&ops::BACKUP_RESTORE, path, NoQuery {}, body);
-    let created = created.await?;
-    if options.no_wait {
-        return vm::print(app, &created.vm);
+    let wait = (!options.no_wait).then(|| time_to_read(backup));
+    vm::created_vm(app, client, created.await?, wait).await?;
+    if wait.is_some() {
+        output::note(format!(
+            "it is stopped; its system does what it did then, so think of that before `roost vm \
+             start {name}`"
+        ));
     }
-    let done = app.finish_operation_within(client, &created.operation, time_to_read(backup));
-    done.await?;
-    let path = VmPath {
-        vm: VmRef::Id(created.vm.metadata.id.parse()?),
-    };
-    vm::print(app, &vm::get(client, path, None).await?)?;
-    output::note(format!(
-        "it is stopped; its system does what it did then, so think of that before `roost vm start \
-         {name}`"
-    ));
     Ok(())
 }
 

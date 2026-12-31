@@ -212,13 +212,13 @@ mod tests {
         }
         // The timers count for whoever makes an ephemeral VM, also where new ones stay by default.
         let timers = VmDefaults {
-            persistent: None,
+            persistent: Some(true),
             ..DEFAULTS
         };
         let settings = in_force(&[Level::new(SettingOrigin::Project, Some(&timers), None)]);
         let project = FieldOrigin::from(SettingOrigin::Project);
         for (path, default) in [
-            ("persistent", Some((json!(true), built_in))),
+            ("persistent", Some((json!(true), project))),
             ("idleTimeoutSeconds", Some((json!(1200), project))),
             ("keepStoppedSeconds", Some((json!(60), project))),
         ] {
@@ -229,6 +229,9 @@ mod tests {
         // Nobody says anything about these.
         for setting in in_force(&[]) {
             assert!(!["ttlSeconds", "disks", "deleteAfterSeconds"].contains(&setting.path));
+            if setting.path == "persistent" {
+                assert_eq!(setting.default, Some((json!(false), built_in)));
+            }
         }
     }
 }

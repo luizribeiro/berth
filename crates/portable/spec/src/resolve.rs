@@ -41,7 +41,8 @@ pub mod built_in {
     pub const RUN_STRATEGY: RunStrategy = RunStrategy::RerunOnFailure;
     pub const GRACEFUL_TIMEOUT_SECONDS: u32 = 90;
     pub const AUTOSTART: bool = false;
-    pub const PERSISTENT: bool = true;
+    /// Only for a new VM. One that was stored without a word about it is persistent.
+    pub const PERSISTENT: bool = false;
     pub const IDLE_TIMEOUT_SECONDS: u64 = 60 * 60;
     pub const KEEP_STOPPED_SECONDS: u64 = 7 * 24 * 60 * 60;
     /// What a stored `onExpire: delete` without a time meant.
@@ -420,7 +421,11 @@ pub fn resolve(
     levels: &[Level<'_>],
 ) -> Result<Completed, Vec<FieldError>> {
     validate(asked)?;
-    let completed = checked(fill(asked.clone(), Origins::new(), None, asker, levels))?;
+    let completed = checked(
+        fill(asked.clone(), Origins::new(), None, asker, levels),
+        asker,
+        levels,
+    )?;
     check_hard_end(None, completed.spec.lifetime().delete_after(), None)?;
     let sizes = completed.spec.disks.values().filter_map(|disk| disk.size);
     let named = sizes.fold(GiB(0), GiB::saturating_add);
@@ -489,7 +494,11 @@ pub fn rewrite(
     let silent = keep.silent_reaches();
     let ControlFlow::Continue(()) = each_field(&mut keep);
     keep.keep_reaches(&silent);
-    let completed = checked(fill(keep.asked, keep.kept, lived, asker, levels))?;
+    let completed = checked(
+        fill(keep.asked, keep.kept, lived, asker, levels),
+        asker,
+        levels,
+    )?;
     if let SpecChange::Put(asked) = change {
         check_repeated(asked, &completed.spec)?;
     }
@@ -681,15 +690,30 @@ fn patched(stored: &VmSpec, patch: &Value) -> Result<VmSpec, FieldError> {
 }
 
 /// Defaults can contradict what somebody chose, so the whole is checked as well.
-fn checked(completed: Completed) -> Result<Completed, Vec<FieldError>> {
+fn checked(
+    completed: Completed,
+    asker: Asker,
+    levels: &[Level<'_>],
+) -> Result<Completed, Vec<FieldError>> {
     let Err(mut errors) = validate(&completed.spec) else {
         return Ok(completed);
     };
     // Whoever asked for the protection said nothing of an ephemeral VM.
-    if let Some(origin) = completed.origins.get(path::PERSISTENT) {
+    if completed.origins.contains_key(path::PERSISTENT) {
+        let of_grant = matches!(
+            asker,
+            Asker::Guest {
+                persistent: false,
+                ..
+            }
+        );
+        // The default can be the same as the limit, and then `persistent: true` is no way out.
+        let forbidden_by = strictest(levels, |most| most.persistent)
+            .map(|(by, _)| by.into())
+            .or(of_grant.then_some(CutBy::Grant));
         let of_protection = |error: &&mut FieldError| error.path == path::PROTECTED;
         for error in errors.iter_mut().filter(of_protection) {
-            error.message = origin.cut_by.map_or_else(
+            error.message = forbidden_by.map_or_else(
                 || {
                     "by default, a new VM is ephemeral here, and an ephemeral one cannot be protected; \
                      say `persistent: true` as well"

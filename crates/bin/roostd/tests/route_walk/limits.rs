@@ -372,7 +372,7 @@ async fn only_an_end_that_comes_sooner_needs_the_right_to_end_the_vm() {
             ("delete", "stop", "vm.delete"),
         ] {
             let called = format!("{called}-{how}");
-            let created = json!({ "nics": {}, "protected": false });
+            let created = json!({ "nics": {}, "persistent": true, "protected": false });
             let created = world.create_as(Caller::Root, &called, &created).await;
             assert_eq!(created.status, StatusCode::ACCEPTED, "{}", created.body);
             let vm = world.vm_named(&called).await;
@@ -436,7 +436,7 @@ async fn only_an_end_that_comes_sooner_needs_the_right_to_end_the_vm() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_change_that_stops_and_deletes_a_vm_sooner_needs_both_rights() {
     let world = World::new().await;
-    let created = json!({ "protected": false });
+    let created = json!({ "persistent": true, "protected": false });
     let created = world.create_as(Caller::Root, "job", &created).await;
     assert_eq!(created.status, StatusCode::ACCEPTED, "{}", created.body);
     let vm = world.vm_named("job").await;

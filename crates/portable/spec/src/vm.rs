@@ -8,7 +8,7 @@ use roost_types::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{CpuModel, MAX_EPHEMERAL_SECONDS, PlacementSpec, write_out};
+use crate::{CpuModel, MAX_EPHEMERAL_SECONDS, PlacementSpec, lifetime::Words, write_out};
 
 /// What somebody wants a VM to be. Every field may be left out, so `{}` is valid JSON for it.
 /// [`crate::resolve`] makes a [`crate::CompleteSpec`] of it before anybody decides about it.
@@ -33,9 +33,9 @@ pub struct VmSpec {
     pub run_strategy: Option<RunStrategy>,
     pub stop: StopSpec,
     pub autostart: AutostartSpec,
-    /// The VM stays until somebody deletes it. When absent, that is so unless one of the three
-    /// timers below or a default says otherwise. A VM that does not stay is an ephemeral one: it is
-    /// stopped when nobody uses it, and deleted later. To keep a VM, change this to `true`. A whole
+    /// The VM stays until somebody deletes it. When absent, a new VM is an ephemeral one, unless
+    /// `ttlSeconds` or a default says otherwise: it is stopped when nobody uses it, and deleted
+    /// later. A manifest makes a persistent one then. To keep a VM, change this to `true`. A whole
     /// new spec without a word about the lifetime leaves the VM the one that it has.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub persistent: Option<bool>,
@@ -85,6 +85,11 @@ pub struct VmSpec {
 }
 
 impl VmSpec {
+    /// `None` if a default has to say it.
+    pub fn is_ephemeral(&self) -> Option<bool> {
+        Words::of(self).is_ephemeral()
+    }
+
     /// The spec for a copy of the VM, without what only one VM can have.
     #[must_use]
     pub fn for_clone(&self) -> Self {

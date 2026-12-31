@@ -71,7 +71,16 @@ impl<'a> Guest<'a> {
             "runStrategy": "manual",
         });
         let created = lab.input(
-            &["vm", "create", name, "--protected", "off", "-f", "-"],
+            &[
+                "vm",
+                "create",
+                name,
+                "--persistent",
+                "--protected",
+                "off",
+                "-f",
+                "-",
+            ],
             &spec.to_string(),
         );
         Self::fresh(lab, backend, &created)

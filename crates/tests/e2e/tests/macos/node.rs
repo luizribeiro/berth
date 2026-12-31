@@ -12,6 +12,9 @@ pub(super) fn create(lab: &Lab, backend: &str, efi: bool, mut spec: Value) -> St
     spec["disks"] = json!({"root": {"source": "blank", "size": 1}});
     spec["agent"] = json!({"install": "off"});
     spec["runStrategy"] = json!("manual");
+    // The node refuses snapshots of an ephemeral VM before it looks at whether the VM is stopped, and
+    // the pause tests ask for the second.
+    spec["persistent"] = json!(true);
     let made = lab.input(
         &["vm", "create", "arm", "-f", "-", "--protected", "off"],
         &spec.to_string(),

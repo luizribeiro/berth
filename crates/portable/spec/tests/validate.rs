@@ -346,11 +346,12 @@ fn hash(spec: Value) -> roost_types::Blake3 {
 #[test]
 fn the_hash_of_a_spec_is_stable() {
     assert_eq!(
-        hash(json!({})).to_string(),
+        hash(json!({ "persistent": true })).to_string(),
         "cd16208592161aff9bc2fa4ff89f89d83619536258f430f47b17a826ea5f5131"
     );
     // A VM from before `persistent` keeps its spec as it was stored, and so its hash.
-    let vm = resolve(&parse(json!({})), Asker::Person, &[]).unwrap();
+    let stays = parse(json!({ "persistent": true }));
+    let vm = resolve(&stays, Asker::Person, &[]).unwrap();
     let mut stored = serde_json::to_value(vm.spec).unwrap();
     stored.as_object_mut().unwrap().remove("persistent");
     stored["onExpire"] = json!("stop");

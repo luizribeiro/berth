@@ -796,6 +796,8 @@ async fn a_repeated_request_shows_no_more_than_a_look() {
         let made = ask().await;
         assert_eq!(made.vm.metadata.id, body["id"]);
         assert_eq!(json!(made.vm.metadata.labels), labels);
+        // From this, `roost` knows that the node leaves something out.
+        assert_eq!(made.vm.metadata.resource_version, "");
         world.idle(&made.vm).await;
         let theirs = json!({ "labels": { "is": "theirs" }, "spec": { "cloudInit": {
             "hostname": "theirs", "userData": "password: only-for-lab",
@@ -812,6 +814,7 @@ async fn a_repeated_request_shows_no_more_than_a_look() {
         // With each right he sees what a look at the VM would show.
         maker(&[Privilege::VmRead]);
         let seen = ask().await.vm;
+        assert_ne!(seen.metadata.resource_version, "");
         let cloud_init = seen.spec.cloud_init.unwrap();
         assert_eq!(
             (cloud_init.hostname, cloud_init.user_data),

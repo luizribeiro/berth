@@ -211,7 +211,7 @@ in
         at = f"[{address}]" if ":" in address else address
         assert host.succeed(f"socat -u TCP:{at}:{PORT} -").strip() == "host"
     host.succeed(roost("image", "import", "guest", "/etc/guest.qcow2"), timeout=300)
-    stays = Vm("stays", 2201, 8001)
+    stays = Vm("stays", 2201, 8001, persistent=True)
     ends = Vm("ends", 2202, 8002, deleteAfterSeconds=7200)
     stays.comes_up()
     ends.comes_up()

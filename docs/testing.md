@@ -201,7 +201,7 @@ vm.preflight(from, to).await?;
 
 `just vm moving` exercises recovery after a power loss in two NixOS VMs. The test bundle uses TCG for the one-vCPU guest. A successful Nix derivation has status `built` because Nix may reuse its output.
 
-For a physical lab, prepare a dedicated context, two online physical x86 Linux nodes offering KVM and an unprotected disposable stopped VM with autostart disabled. Set `ROOST_TEST_CONTEXT`, `ROOST_TEST_FROM`, `ROOST_TEST_TO` and `ROOST_TEST_DISPOSABLE_VM` to the saved context, node selectors and VM ID. Confirm distinct physical machines with `ROOST_TEST_PHYSICAL_PAIR=1`. The harness checks the node IDs and each node's own status. Only the operator can attest that the machines are separate.
+For a physical lab, prepare a dedicated context, two online physical x86 Linux nodes offering KVM and a disposable stopped VM that is persistent, unprotected and has autostart disabled. An ephemeral VM cannot move. Set `ROOST_TEST_CONTEXT`, `ROOST_TEST_FROM`, `ROOST_TEST_TO` and `ROOST_TEST_DISPOSABLE_VM` to the saved context, node selectors and VM ID. Confirm distinct physical machines with `ROOST_TEST_PHYSICAL_PAIR=1`. The harness checks the node IDs and each node's own status. Only the operator can attest that the machines are separate.
 
 ```sh
 just features --env physical --test preflight --run --report target/preflight.json

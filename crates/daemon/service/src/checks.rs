@@ -522,7 +522,9 @@ mod tests {
     #[test]
     fn only_a_new_vm_is_compared_with_what_its_creator_may_hand_on() {
         let vm = vm();
-        let from_image = needs(json!({"disks": {"root": {"source": {"image": "debian"}}}}));
+        let from_image = needs(json!({
+            "persistent": true, "disks": { "root": { "source": { "image": "debian" } } },
+        }));
         let copy = ruled(ops::VM_CLONE.spec, &[Rule::Spec(Named::ByCopy)]);
         let checks = Checks::of(copy, &vm, &from_image).unwrap();
         let expected = [

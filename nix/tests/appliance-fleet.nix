@@ -153,7 +153,6 @@ in
           t.assertEqual(
               ("stopped", "requested"), (stopped["phase"], stopped["lastStop"]["reason"])
           )
-          remote("vm", "set", "probe", "--protected", "off")
           remote("vm", "delete", "probe")
           # The code for something that does not exist.
           t.assertEqual(4, laptop.execute("roost --relay-only vm show probe")[0])
@@ -192,7 +191,6 @@ in
           t.assertRegex(said, "could not be reached.*cellar")
           vm = remote("vm", "create", "awake", "--somewhere", *create)
           t.assertIn(vm["status"]["node"]["name"], ["attic", "garage"])
-          remote("vm", "set", "awake", "--protected", "off")
           remote("vm", "delete", "awake", "--force")
     '';
 }

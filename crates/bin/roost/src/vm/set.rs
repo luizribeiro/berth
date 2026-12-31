@@ -45,14 +45,16 @@ pub struct Set {
     #[arg(long, value_enum)]
     run_strategy: Option<RunStrategyOption>,
     /// Whether the VM starts with its host. This takes a host on which Roost runs for the whole system,
-    /// not for one user.
+    /// not for one user. A VM that Roost has stopped because nobody used it stays down until somebody
+    /// starts it.
     #[arg(long, value_enum)]
     autostart: Option<Switch>,
     /// How long the guest may take to shut down before its power is pulled, such as 5m. At most 1h.
     /// Counts from the next stop on.
     #[arg(long, value_name = "TIME", value_parser = parse::duration)]
     stop_timeout: Option<Duration>,
-    /// Whether the VM is protected from being deleted.
+    /// Whether the VM is protected from being deleted. An ephemeral one cannot be, so say --persistent
+    /// for that.
     #[arg(long, value_enum)]
     protected: Option<Switch>,
     #[command(flatten)]
@@ -300,7 +302,7 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
                 tries += 1;
                 current = which.get(&client).await?;
             }
-            applied => break applied.map_err(|error| explain(error, &options.lifetime))?,
+            applied => break applied.map_err(|error| explain(error, &options))?,
         }
     };
     let name = options.which.vm.to_string();
@@ -354,17 +356,25 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Names the option for what the API calls `protected: false`.
-fn explain(error: ClientError, lifetime: &LifetimeOptions) -> ClientError {
+/// Names the options for what the API asks for in its own words.
+fn explain(error: ClientError, options: &Set) -> ClientError {
     let ClientError::Api(problem) = error else {
         return error;
     };
     let is_in_the_way = problem.fields.iter().any(|field| field.path == "protected");
-    if is_in_the_way && lifetime.stays() == Some(false) {
-        let hint = "`--protected off` in the same command takes the protection away";
-        return problem.with_hint(hint).into();
+    let hint = if !is_in_the_way {
+        None
+    } else if options.protected == Some(Switch::On) {
+        Some("`--persistent` keeps the VM, and protects it from being deleted")
+    } else if options.lifetime.stays() == Some(false) {
+        Some("`--protected off` in the same command takes the protection away")
+    } else {
+        None
+    };
+    match hint {
+        Some(hint) => problem.with_hint(hint).into(),
+        None => ClientError::Api(problem),
     }
-    ClientError::Api(problem)
 }
 
 /// A VM that gets Roost's agent at its first boot has something for cloud-init from the beginning.

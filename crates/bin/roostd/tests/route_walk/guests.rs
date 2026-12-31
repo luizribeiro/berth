@@ -197,10 +197,12 @@ async fn a_guest_keeps_a_vm_only_if_its_grant_says_so() {
     let mut staying = some;
     staying["persistent"] = json!(true);
     grant_with(&world, &web, &[], staying).await;
-    for (n, words) in [json!({})].iter().chain(&lasting).enumerate() {
-        let made = create(&world, guest, &with(&format!("stays-{n}"), words)).await;
+    let silent = [(json!({}), false)];
+    let stays = lasting.into_iter().map(|words| (words, true));
+    for (n, (words, stays)) in stays.chain(silent).enumerate() {
+        let made = create(&world, guest, &with(&format!("may-stay-{n}"), &words)).await;
         assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
-        assert_eq!(made.body["vm"]["spec"]["persistent"], true, "{words}");
+        assert_eq!(made.body["vm"]["spec"]["persistent"], stays, "{words}");
     }
 
     // The grant only allows a VM that stays, and what the guest leaves open the project says.

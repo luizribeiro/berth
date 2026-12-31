@@ -1346,7 +1346,7 @@ let
         persistent = mkOption {
           type = nullOr bool;
           default = null;
-          description = "Whether a new VM stays until somebody deletes it. With `false`, it is stopped when nobody uses\nit, and deleted after it has been stopped for a while. A VM in a manifest stays in any case.\nOnly a project and the fleet can say this and the two others, because how long a VM lives must\nnot depend on where it was placed.";
+          description = "Whether a new VM stays until somebody deletes it. With `false`, or if nobody sets this, it is\nstopped when nobody uses it, and deleted after it has been stopped for a while. A VM in a\nmanifest stays in any case.\nOnly a project and the fleet can say this and the two others, because how long a VM lives must\nnot depend on where it was placed.";
         };
         stop = mkOption {
           type = types.StopDefaults;
@@ -1506,7 +1506,7 @@ let
         persistent = mkOption {
           type = nullOr bool;
           default = null;
-          description = "The VM stays until somebody deletes it. When absent, that is so unless one of the three\ntimers below or a default says otherwise. A VM that does not stay is an ephemeral one: it is\nstopped when nobody uses it, and deleted later. To keep a VM, change this to `true`. A whole\nnew spec without a word about the lifetime leaves the VM the one that it has.";
+          description = "The VM stays until somebody deletes it. When absent, a new VM is an ephemeral one, unless\n`ttlSeconds` or a default says otherwise: it is stopped when nobody uses it, and deleted\nlater. A manifest makes a persistent one then. To keep a VM, change this to `true`. A whole\nnew spec without a word about the lifetime leaves the VM the one that it has.";
         };
         placement = mkOption {
           type = types.PlacementSpec;

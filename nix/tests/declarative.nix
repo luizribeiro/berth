@@ -22,8 +22,9 @@ let
     };
     stop.gracefulTimeoutSeconds = 180;
   };
-  # The same, but for what only one VM can have.
+  # The same, but for what only one VM can have. The manifest says the lifetime by itself.
   webByHand = lib.recursiveUpdate web {
+    persistent = true;
     disks.state.source.volume = "data-by-hand";
     nics.lan.forwards.ssh.hostPort = 2202;
   };

@@ -47,9 +47,8 @@ fn ends(seconds: u32) -> Value {
 }
 
 /// Every wording that makes a new VM persistent.
-fn lasting() -> [Value; 5] {
+fn lasting() -> [Value; 4] {
     [
-        json!({}),
         json!({ "persistent": true }),
         json!({ "ttlSeconds": 3600 }),
         json!({ "ttlSeconds": 3600, "onExpire": "stop" }),
@@ -91,9 +90,14 @@ async fn a_new_vm_that_stays_takes_a_right_of_its_own() {
         let plan = request("POST", "/v1/placement/plan", &plan);
         assert_refused(&world.ask(TEMPORARY, ops::PLACEMENT_PLAN.spec, plan).await);
     }
-    let made = world.create_as(TEMPORARY, "job", &ends(3600)).await;
-    assert_done(&made);
-    assert_eq!(made.body["vm"]["spec"]["persistent"], false);
+    for (called, spec) in [("job", ends(3600)), ("plain", json!({}))] {
+        let plan = json!({ "project": "lab", "spec": spec });
+        let plan = request("POST", "/v1/placement/plan", &plan);
+        assert_done(&world.ask(TEMPORARY, ops::PLACEMENT_PLAN.spec, plan).await);
+        let made = world.create_as(TEMPORARY, called, &spec).await;
+        assert_done(&made);
+        assert_eq!(made.body["vm"]["spec"]["persistent"], false);
+    }
 }
 
 /// Programs from before the three timers ask for a job in this way.
@@ -185,13 +189,15 @@ async fn a_right_on_one_vm_keeps_that_vm_and_makes_no_other() {
     let stays = json!({ "persistent": true });
     assert_done(&world.change_as(TEMPORARY, &job, &stays).await);
     assert_refused(&world.change_as(TEMPORARY, &other, &stays).await);
-    assert_refused(&world.create_as(TEMPORARY, "new", &json!({})).await);
+    assert_refused(&world.create_as(TEMPORARY, "new", &stays).await);
 }
 
 /// Whoever got no answer sends the same request again, and by then plain VMs can stay.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_repeated_create_finds_its_vm_without_the_right() {
     let world = world().await;
+    let (nothing, stays) = (json!({}), json!({ "persistent": true }));
+    by_default(&world, &nothing, &stays);
     // The node signs for whoever has an account on its host.
     let local = Caller::LocalViewer;
     (world.fleet).put("vera", &acl("/", user("vera"), "keyless"));
@@ -247,13 +253,15 @@ async fn a_request_that_only_may_have_made_a_vm_makes_none_without_the_right() {
     };
     world.fleet.put("keyless", &PolicySpec::Role(role));
     (world.fleet).put("vera", &acl("/", user("vera"), "keyless"));
+    let (nothing, stays) = (json!({}), json!({ "persistent": true }));
+    by_default(&world, &nothing, &stays);
     world.is_unsure.store(true, Ordering::Relaxed);
     for (by, own) in [(TEMPORARY, "signed"), (Caller::LocalViewer, "unsigned")] {
         let refused = world.create_as(by, "web", &json!({})).await;
         assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
         let detail = refused.body["detail"].as_str().unwrap();
         assert!(detail.contains("vm.persist"), "{detail}");
-        for words in &lasting()[1..] {
+        for words in &lasting() {
             assert_refused(&world.create_as(by, "web", words).await);
         }
         assert_done(&world.create_as(by, own, &ends(60)).await);
@@ -322,7 +330,7 @@ async fn nobody_keeps_a_new_vm_beyond_a_limit() {
     let job_path = format!("/v1/vms/{}", job.metadata.id);
     let before = serde_json::to_value(&world.idle(&job).await.spec).unwrap();
     for (who, by) in [("root", Caller::Root), ("admin", Caller::Admin)] {
-        for words in &lasting()[1..] {
+        for words in &lasting() {
             assert_over(&world.create_as(by, who, words).await, "persistent");
             assert_over(&world.change_as(by, &job, words).await, "persistent");
             let mut spec = before.clone();
@@ -398,6 +406,7 @@ async fn a_default_decides_what_a_plain_create_takes() {
         (&goes, &plain, "fleet"),
         (&plain, &goes, "project"),
         (&stays, &goes, "project"),
+        (&plain, &plain, "builtIn"),
     ]
     .into_iter()
     .enumerate()
@@ -414,12 +423,13 @@ async fn a_default_decides_what_a_plain_create_takes() {
         );
         assert_eq!(spec["persistent"], false);
         assert_eq!(spec["protected"], false);
-        assert_eq!(spec["idleTimeoutSeconds"], 900);
+        let idle = if from == "builtIn" { 3_600 } else { 900 };
+        assert_eq!(spec["idleTimeoutSeconds"], idle);
         assert_eq!(spec["keepStoppedSeconds"], 604_800);
         assert_eq!(origins["persistent"], json!({ "from": from }));
         assert_eq!(origins["idleTimeoutSeconds"], json!({ "from": from }));
         assert_eq!(origins["keepStoppedSeconds"], json!({ "from": "builtIn" }));
-        for (m, words) in lasting()[1..].iter().enumerate() {
+        for (m, words) in lasting().iter().enumerate() {
             assert_refused(&plan(words).await);
             assert_refused(&world.create_as(TEMPORARY, "no", words).await);
             let called = format!("kept-{n}-{m}");
@@ -635,11 +645,15 @@ async fn a_repeated_create_finds_a_protected_vm_whatever_the_default_is_by_now()
         (Caller::Admin, body("signed")),
         (Caller::Root, body("unsigned")),
     ];
+    let (nothing, stays) = (json!({}), json!({ "persistent": true }));
+    by_default(&world, &stays, &nothing);
     for (by, body) in &made {
         assert_done(&create(*by, body).await);
     }
-    by_default(&world, &json!({ "persistent": false }), &json!({}));
-    for (by, made) in &made {
+    // What is built in is another default than the one that these VMs come from.
+    let goes = json!({ "persistent": false });
+    for ((by, made), of_fleet) in (made.iter()).flat_map(|made| [(made, &goes), (made, &nothing)]) {
+        by_default(&world, of_fleet, &nothing);
         let again = create(*by, made).await;
         assert_done(&again);
         let vm = &again.body["vm"];
@@ -779,7 +793,10 @@ async fn a_copy_of_a_vm_that_stays_takes_the_right() {
         let clone = request("POST", &path, &clone);
         world.ask(caller, ops::VM_CLONE.spec, clone).await
     };
-    for (called, end) in [("web", json!({})), ("clock", json!({ "ttlSeconds": 3600 }))] {
+    for (called, end) in [
+        ("web", json!({ "persistent": true })),
+        ("clock", json!({ "ttlSeconds": 3600 })),
+    ] {
         assert_done(&world.create_as(Caller::Admin, called, &end).await);
         let vm = world.vm_named(called).await;
         stop(&world, &vm).await;

@@ -121,7 +121,6 @@ def use_the_fleet(client: Roost) -> None:
     # Otherwise the node has pulled its plug after a while.
     asked = stopped["status"]["lastStop"]["reason"] == "requested"
     expect(stopped["status"]["phase"] == "stopped" and asked, "it stopped when it was asked to")
-    client("vm", "set", "probe", "--protected", "off")
     client("vm", "delete", "probe")
     expect(client("vm", "list")["items"] == [], "it is gone")
 
@@ -140,7 +139,6 @@ The fleet is up. In another terminal:
   roost vm create probe --somewhere {guest}
   roost vm console probe
   roost vm stop probe
-  roost vm set probe --protected off
   roost vm delete probe
 
 Ctrl-C ends the demo and deletes all of it.""",

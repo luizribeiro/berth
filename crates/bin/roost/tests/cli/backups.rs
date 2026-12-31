@@ -64,6 +64,10 @@ struct Files {
     series: Key,
 }
 
+fn ends_by_itself() -> Value {
+    json!({ "persistent": false, "idleTimeoutSeconds": 3_600, "keepStoppedSeconds": 604_800 })
+}
+
 fn sealed(to: &[String], content: &[u8]) -> Vec<u8> {
     let recipients = Recipients::parse(to.iter().map(String::as_str)).unwrap();
     recipients.seal(content).unwrap()
@@ -240,7 +244,8 @@ impl Bench {
                 ok(&opened)
             }
             "backup.restore" => {
-                let vm = crate::replies::vm();
+                let mut vm = crate::replies::vm();
+                vm["spec"] = ends_by_itself();
                 status(
                     202,
                     &json!({ "vm": vm, "operation": operation("succeeded") }),
@@ -250,7 +255,9 @@ impl Bench {
                 let mut vm = crate::replies::vm();
                 vm["metadata"]["id"] = json!(VmId::new(UnixMillis(1), [1; 10]));
                 vm["metadata"]["name"] = "db".into();
+                vm["spec"] = ends_by_itself();
                 vm["status"]["phase"] = "stopped".into();
+                vm["status"]["deleteAt"] = 1_700_000_000_000_u64.into();
                 vm["status"]["node"] = json!({ "id": node_id(HOME), "name": "attic" });
                 ok(&vm)
             }
@@ -426,6 +433,16 @@ async fn a_vm_is_restored_beside_the_one_that_was_backed_up() {
     assert!(said.contains("db as of 2027-03-03T00:00:00Z"), "{said}");
     assert!(said.contains("Made by attic"), "{said}");
     assert!(said.contains("it is stopped"), "{said}");
+    let ends = "db is deleted at 2023-11-14T22:13:20Z, unless somebody starts it; `roost vm set db \
+                --persistent` keeps it";
+    assert!(said.contains(ends), "{said}");
+    let output = bench
+        .node
+        .roost(&[&args[..], &["--no-wait"]].concat())
+        .await;
+    let said = String::from_utf8(output.stderr).unwrap();
+    let ends = "deleted once it has been stopped for 7d; `roost vm set web --persistent` keeps it";
+    assert!(said.contains(ends), "{said}");
     let sent = bench.node.last("backup.restore");
     let second = Kept::new(2, &bench.home, &bench.recovery);
     let path = format!(

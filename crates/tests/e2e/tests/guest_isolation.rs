@@ -44,6 +44,7 @@ const SMALL: &[&str] = &[
     "1G",
     "--disk",
     "6G",
+    "--persistent",
     "--protected",
     "off",
 ];
@@ -311,7 +312,7 @@ fn body(spec: &OpSpec) -> Value {
 }
 
 #[tokio::test]
-#[ignore = "e2e; shows vm.list op.list operation.list audit.list on kvm-x86_64; refuses self.delete operation.get vm.get on kvm-x86_64"]
+#[ignore = "e2e; shows self.delete vm.list op.list operation.list audit.list on kvm-x86_64; refuses self.delete operation.get vm.get on kvm-x86_64"]
 async fn a_guest_reaches_only_what_it_created() {
     let lab = Lab::start().await;
     let get = async |path: &str| lab.call("granted", "GET", path, &Value::Null).await;
@@ -386,11 +387,20 @@ async fn a_guest_reaches_only_what_it_created() {
     }
 
     // A VM that has no end stays until somebody else deletes it.
-    let (status, _) = lab
-        .call("granted", "DELETE", "/v1/self", &Value::Null)
-        .await;
-    assert_eq!(status, 403);
+    let delete = || lab.call("granted", "DELETE", "/v1/self", &Value::Null);
+    let (status, reply) = delete().await;
+    assert_eq!(status, 403, "{reply}");
     assert_eq!(lab.vms().await, ["foreign", "granted", "sibling"]);
+
+    // One that goes by itself may go at once.
+    ok(&lab.node, &["vm", "set", "granted", "--ephemeral"]).await;
+    let (status, reply) = delete().await;
+    assert_eq!(status, 202, "{reply}");
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while lab.vms().await != ["foreign", "sibling"] {
+        assert!(Instant::now() < deadline, "it is still there: {reply}");
+        sleep(Duration::from_millis(500)).await;
+    }
 }
 
 #[tokio::test]

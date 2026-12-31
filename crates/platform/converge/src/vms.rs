@@ -486,7 +486,7 @@ mod tests {
         let id = "00000000000000000000000000000000";
         let completed = resolve(
             &serde_json::from_value(spec.clone()).unwrap(),
-            Asker::Person,
+            Asker::Manager,
             &[],
         )
         .unwrap();

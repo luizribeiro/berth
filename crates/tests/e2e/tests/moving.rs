@@ -27,6 +27,7 @@ async fn fleet(target: Target) -> (Instance, Instance, Vm) {
             "memory": { "mib": 256 },
             "disks": { "data": { "source": "blank", "size": 1 } },
             "nics": { "lan": {} },
+            "persistent": true,
             "protected": false,
         });
         let path = spec_file(&home, "web", &spec);
@@ -50,6 +51,7 @@ async fn fleet(target: Target) -> (Instance, Instance, Vm) {
             "debian",
             "--memory",
             "1G",
+            "--persistent",
             "--protected",
             "off",
         ];
@@ -101,6 +103,7 @@ async fn portable_moves_check_the_signed_transition_and_return_the_same_vm() {
     let spec = json!({
         "memory": { "mib": 256 },
         "disks": { "root": { "source": { "image": "base" }, "size": 1 } },
+        "persistent": true,
         "protected": false,
     });
     let path = spec_file(&home, "web", &spec);
@@ -149,6 +152,7 @@ async fn only_an_exact_move_accepts_a_nested_guest() {
         "cpu": { "nested": true },
         "memory": { "mib": 256 },
         "disks": { "root": { "source": "blank", "size": 1 } },
+        "persistent": true,
         "protected": false,
     });
     let path = spec_file(&home, "web", &spec);

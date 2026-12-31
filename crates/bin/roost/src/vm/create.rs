@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use anyhow::Context as _;
 use roost_api::{CreateVm, NoPath, NoQuery, PlanReply, PlanRequest, VmCreated, VmPath, ops};
 use roost_client::{Client, ClientError};
@@ -107,7 +109,8 @@ pub async fn create(app: &App, options: Create) -> anyhow::Result<()> {
             error
         }
     })?;
-    created_vm(app, &client, created, !options.no_wait).await
+    let wait = (!options.no_wait).then_some(Duration::ZERO);
+    created_vm(app, &client, created, wait).await
 }
 
 fn has_end(spec: &VmSpec) -> bool {
@@ -139,20 +142,30 @@ fn explain(error: ClientError, has_end: bool) -> ClientError {
     }
 }
 
-/// Waits for a new VM if asked, and prints it.
+/// Prints a new VM. First waits for it if there is a `wait`, which is how much longer it takes at most
+/// than other things do.
 pub async fn created_vm(
     app: &App,
     client: &Client,
     created: VmCreated,
-    wait: bool,
+    wait: Option<Duration>,
 ) -> anyhow::Result<()> {
-    if !wait {
+    let Some(more) = wait else {
         lifetime::tell(&created.vm);
         return super::print(app, &created.vm);
-    }
+    };
     let metadata = &created.vm.metadata;
     output::note(format!("creating {} ({})", metadata.name, metadata.id));
-    app.finish_operation(client, &created.operation).await?;
+    let is_unread = lifetime::is_unread(&created.vm);
+    if is_unread {
+        // The node may refuse to say how the operation goes, too.
+        lifetime::tell(&created.vm);
+    }
+    let done = app.finish_operation_within(client, &created.operation, more);
+    done.await?;
+    if is_unread {
+        return super::print(app, &created.vm);
+    }
     let id = created.vm.metadata.id.parse();
     let path = VmPath {
         vm: VmRef::Id(id.context("the id of the new VM")?),

@@ -342,9 +342,9 @@ async fn whoever_protects_a_vm_that_would_be_ephemeral_hears_how_it_stays() {
     };
     let default = Level::new(SettingOrigin::Project, Some(&by_default), None);
     let limit = Level::new(SettingOrigin::Fleet, None, Some(&goes));
-    for (level, is_told) in [(default, true), (limit, false)] {
+    for (levels, is_told) in [(&[][..], true), (&[default], true), (&[limit], false)] {
         let asked = serde_json::from_value(json!({ "protected": true })).unwrap();
-        let errors = resolve(&asked, Asker::Person, &[level]).unwrap_err();
+        let errors = resolve(&asked, Asker::Person, levels).unwrap_err();
         let node = Node::start(move |_| status(422, &Problem::unprocessable(errors.clone())));
         let create = ["vm", "create", "web", "--no-wait", "--protected", "on"];
         let told = node.fails(&create, 1).await;

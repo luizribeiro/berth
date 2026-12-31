@@ -57,8 +57,9 @@ pub struct DefaultOptions {
 #[derive(Clone, Debug, Default, PartialEq, clap::Args)]
 #[command(next_help_heading = "How long new VMs live by default, or `none` to set nothing here")]
 pub struct LifetimeOptions {
-    /// Whether a new VM stays until somebody deletes it: `on` or `off`. With `off`, it is ephemeral: it
-    /// is stopped when nobody uses it, and deleted later. A VM in a manifest stays in any case.
+    /// Whether a new VM stays until somebody deletes it: `on` or `off`. With `off`, or if nobody sets
+    /// this, it is ephemeral: it is stopped when nobody uses it, and deleted later. A VM in a manifest
+    /// stays in any case.
     #[arg(long, value_name = "SWITCH", value_parser = parse::or_none(switch))]
     persistent: Option<Maybe<bool>>,
     /// How long nobody may use an ephemeral VM before it is stopped, at least 5m. This and the next one

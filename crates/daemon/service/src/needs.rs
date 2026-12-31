@@ -331,6 +331,7 @@ mod tests {
     #[test]
     fn a_spec_needs_a_privilege_for_everything_it_names() {
         let needs = needs(json!({
+            "persistent": true,
             "cpu": { "vcpus": 2, "nested": true },
             "disks": {
                 "root": { "source": { "image": "debian" } },
@@ -370,6 +371,7 @@ mod tests {
     #[test]
     fn a_spec_needs_its_rights_in_the_order_in_which_they_are_declared() {
         let needs = needs(json!({
+            "persistent": true,
             "cpu": { "nested": true },
             "disks": {
                 "a": { "source": { "image": "debian" } },
@@ -396,7 +398,7 @@ mod tests {
     #[test]
     fn a_vm_that_stays_needs_a_right_of_its_own() {
         for (lifetime, stays) in [
-            (json!({}), true),
+            (json!({}), false),
             (json!({ "persistent": true }), true),
             (json!({ "ttlSeconds": 3600 }), true),
             (json!({ "ttlSeconds": 3600, "onExpire": "stop" }), true),

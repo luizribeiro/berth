@@ -741,13 +741,28 @@ pub fn killed_everywhere(
 }
 
 /// The body of a create, as a client would write it.
-/// Without protection, unless the spec asks for it, because most tests delete what they made.
+/// Without protection, unless the spec asks for it, because most tests delete what they made. The VM
+/// stays, unless the spec has a word about that, because most tests want no timer to stop it. With
+/// `persistent: null`, the request says nothing.
 pub fn create(called: &str, mut spec: Value) -> Value {
     if let Some(spec) = spec.as_object_mut() {
         spec.entry("protected").or_insert(json!(false));
+        if !LIFETIME.iter().any(|word| spec.contains_key(*word)) {
+            spec.insert("persistent".to_owned(), json!(true));
+        }
     }
     json!({ "name": called, "spec": spec })
 }
+
+/// What a spec can say about how long its VM lives.
+const LIFETIME: [&str; 6] = [
+    "persistent",
+    "idleTimeoutSeconds",
+    "keepStoppedSeconds",
+    "deleteAfterSeconds",
+    "ttlSeconds",
+    "onExpire",
+];
 
 impl Node {
     pub fn me(&self) -> NodeId {

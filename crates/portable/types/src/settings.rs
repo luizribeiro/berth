@@ -96,8 +96,9 @@ pub struct VmDefaults {
     pub agent: AgentDefaults,
     #[serde(skip_serializing_if = "StopDefaults::is_empty")]
     pub stop: StopDefaults,
-    /// Whether a new VM stays until somebody deletes it. With `false`, it is stopped when nobody uses
-    /// it, and deleted after it has been stopped for a while. A VM in a manifest stays in any case.
+    /// Whether a new VM stays until somebody deletes it. With `false`, or if nobody sets this, it is
+    /// stopped when nobody uses it, and deleted after it has been stopped for a while. A VM in a
+    /// manifest stays in any case.
     /// Only a project and the fleet can say this and the two others, because how long a VM lives must
     /// not depend on where it was placed.
     #[serde(skip_serializing_if = "Option::is_none")]

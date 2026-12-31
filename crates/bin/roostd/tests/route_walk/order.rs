@@ -170,6 +170,7 @@ fn image(digit: &str) -> String {
 /// The spec of a VM that takes something of every kind, in the project `lab`.
 fn takes_everything() -> Value {
     json!({
+        "persistent": true,
         "memory": { "mib": 128 },
         "cpu": { "nested": true },
         "disks": {
@@ -242,7 +243,7 @@ async fn a_new_vm_of_a_caller_without_a_key_is_refused_with_its_plan() {
     };
     make(&world, "vm.create", "/projects/lab");
     let body = json!({ "name": "web", "project": "lab", "spec": {
-        "disks": { "root": { "source": "blank", "size": 1 } },
+        "persistent": true, "disks": { "root": { "source": "blank", "size": 1 } },
     } });
     let decided = async || {
         let create = request("POST", "/v1/vms", &body);
@@ -454,6 +455,7 @@ async fn a_copy_needs_what_it_takes_and_then_rights_on_the_original() {
     let create = json!({
         "pins": { "debian": EMPTY },
         "spec": {
+            "persistent": true,
             "cpu": { "nested": true },
             "disks": {
                 "a": { "source": { "volume": "data" } },

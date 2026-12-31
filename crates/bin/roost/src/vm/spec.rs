@@ -64,14 +64,15 @@ pub struct SpecOptions {
     #[arg(long, value_enum)]
     run_strategy: Option<RunStrategyOption>,
     /// Whether the VM starts with its host. This takes a host on which Roost runs for the whole system,
-    /// not for one user.
+    /// not for one user. A VM that Roost has stopped because nobody used it stays down until somebody
+    /// starts it.
     #[arg(long, value_enum)]
     autostart: Option<Switch>,
     /// How long the guest may take to shut down before its power is pulled, such as 5m. At most 1h.
     #[arg(long, value_name = "TIME", value_parser = parse::duration)]
     stop_timeout: Option<Duration>,
-    /// Whether the VM is protected from being deleted. A persistent one is, unless you say `off`, and
-    /// an ephemeral one cannot be.
+    /// Whether the VM is protected from being deleted. An ephemeral one cannot be, so for a new VM say
+    /// --persistent as well. A persistent one is, unless you say `off`.
     #[arg(long, value_enum)]
     protected: Option<Switch>,
     #[command(flatten)]

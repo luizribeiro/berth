@@ -524,9 +524,15 @@ mod tests {
 
     #[tokio::test]
     async fn only_a_setting_is_no_answer_to_whoever_repeats_a_request() {
-        let settings =
-            json!({ "defaults": { "persistent": false }, "limits": { "vm": { "vcpus": 1 } } });
-        let policy = with_settings(settings);
+        // New VMs are ephemeral without a default, too.
+        for defaults in [json!({}), json!({ "persistent": false })] {
+            finds_what_a_request_made(&defaults).await;
+        }
+    }
+
+    async fn finds_what_a_request_made(defaults: &Value) {
+        let policy =
+            with_settings(json!({ "defaults": defaults, "limits": { "vm": { "vcpus": 1 } } }));
         let context = AuthContext {
             fleet: FleetId::new([1; 16]),
             policy: &policy,
@@ -580,15 +586,16 @@ mod tests {
     /// Every end that somebody can choose, with every protection that goes with it.
     fn ends() -> Vec<Completed> {
         let mut ends = Vec::new();
-        for (end, after) in [
-            ("ttlSeconds", None),
-            ("ttlSeconds", Some(60)),
-            ("ttlSeconds", Some(3600)),
-            ("deleteAfterSeconds", Some(60)),
-            ("deleteAfterSeconds", Some(3600)),
+        for end in [
+            json!({ "persistent": true }),
+            json!({ "ttlSeconds": 60 }),
+            json!({ "ttlSeconds": 3600 }),
+            json!({ "deleteAfterSeconds": 60 }),
+            json!({ "deleteAfterSeconds": 3600 }),
         ] {
             for protected in [None, Some(false), Some(true)] {
-                let spec = json!({ end: after, "protected": protected });
+                let mut spec = end.clone();
+                spec["protected"] = json!(protected);
                 let spec = serde_json::from_value(spec).unwrap();
                 ends.extend(resolve(&spec, Asker::Person, &[]).ok());
             }

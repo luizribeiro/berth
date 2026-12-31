@@ -255,6 +255,87 @@ async fn whoever_makes_a_vm_hears_once_how_it_ends() {
             assert_eq!(said(&output), format!("{creating}{says}"), "{args:?}");
             let output = node.roost(&[args, &["--no-wait"]].concat()).await;
             assert_eq!(said(&output), says, "{args:?}");
+            // A script reads the fields, and whoever runs it still sees the sentence.
+            let json = [&["-o", "json"], args].concat();
+            for (more, creating) in [(&[][..], creating.as_str()), (&["--no-wait"], "")] {
+                let output = node.roost(&[&json, more].concat()).await;
+                assert_eq!(said(&output), format!("{creating}{says}"), "{json:?}");
+                let vm: Value = serde_json::from_slice(&output.stdout).unwrap();
+                assert_eq!(vm["status"]["expiresAt"], ends_at, "{json:?}");
+                for (field, value) in spec.as_object().unwrap() {
+                    assert_eq!(vm["spec"][field], *value, "{json:?}");
+                }
+            }
+        }
+    }
+}
+
+/// The answer of a node to somebody who may make VMs and not look at them.
+fn unread(spec: &Value) -> Value {
+    let mut vm = replies::vm();
+    vm["metadata"]["resourceVersion"] = "".into();
+    vm["status"]["phase"] = "unknown".into();
+    vm["spec"] = spec.clone();
+    vm
+}
+
+const STAYS: &str = "`--persistent` makes one that stays\n";
+const OR_SOONER: &str = "or sooner, if a limit says so; `--persistent` makes one that stays\n";
+
+fn cannot_tell(vm: &str) -> String {
+    format!(
+        "roost cannot tell how long {vm} lives; a new VM ends by itself unless a default says \
+         otherwise, and {STAYS}"
+    )
+}
+
+/// shows vm.idle on any
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_may_not_look_at_their_vm_hears_what_is_known_of_its_end() {
+    for (spec, says) in [
+        (json!({}), cannot_tell("web")),
+        (
+            json!({ "persistent": false }),
+            format!("web ends by itself, and roost cannot tell when; {STAYS}"),
+        ),
+        (
+            json!({ "idleTimeoutSeconds": 600 }),
+            format!("web ends by itself, and roost cannot tell when; {STAYS}"),
+        ),
+        (
+            ephemeral(3_600, 604_800),
+            format!(
+                "web is stopped once nobody has used it for 1h, and deleted once it has been \
+                 stopped for 7d, {OR_SOONER}"
+            ),
+        ),
+        (
+            json!({ "deleteAfterSeconds": 3_600 }),
+            format!("web is deleted 1h after its creation, used or not, {OR_SOONER}"),
+        ),
+        (json!({ "persistent": true }), String::new()),
+        (json!({ "ttlSeconds": 60 }), String::new()),
+    ] {
+        let vm = unread(&spec);
+        let is_followed = spec != json!({});
+        let node = Node::start(move |seen| match seen.op.id {
+            "vm.create" | "vm.clone" => ok(&json!({ "vm": vm, "operation": operation("running") })),
+            "operation.get" if is_followed => ok(&operation("succeeded")),
+            _ => problem(ProblemCode::Forbidden),
+        });
+        for args in [&["vm", "create", "web"][..], &["vm", "clone", "db", "web"]] {
+            let output = node.roost(&[args, &["--no-wait"]].concat()).await;
+            assert_eq!(said(&output), says, "{args:?}");
+            let shown = str::from_utf8(&output.stdout).unwrap();
+            let stays = spec.get("persistent").is_some_and(|stays| *stays == true);
+            assert_eq!(shown.contains("persistent  yes"), stays, "{shown}");
+            let output = node.roost(args).await;
+            let told = str::from_utf8(&output.stderr).unwrap();
+            assert!(
+                told.starts_with(&format!("creating web ({VM})\n{says}")),
+                "{told}"
+            );
+            assert_eq!(output.status.success(), is_followed, "{told}");
         }
     }
 }

@@ -31,6 +31,7 @@ async fn guest_debian_can_restore_the_same_snapshot_twice() {
         "debian",
         "--memory",
         "1G",
+        "--persistent",
         "--protected",
         "off",
     ];

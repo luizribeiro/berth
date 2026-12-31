@@ -1156,6 +1156,36 @@ mod tests {
         serde_json::from_value(sample["value"].clone()).unwrap()
     }
 
+    /// Also of one in an operation that was under way when roostd was updated, or that another node
+    /// was sending.
+    #[test]
+    fn a_vm_that_was_stored_before_the_timers_lives_as_long_as_it_did() {
+        fn specs(stored: &serde_json::Value, found: &mut Vec<serde_json::Value>) {
+            match stored {
+                serde_json::Value::Object(fields) => {
+                    found.extend(fields.get("spec").cloned());
+                    fields.values().for_each(|field| specs(field, found));
+                }
+                serde_json::Value::Array(items) => {
+                    items.iter().for_each(|item| specs(item, found));
+                }
+                _ => {}
+            }
+        }
+        let samples = include_str!("../tests/forms/rows.json");
+        let mut found = Vec::new();
+        specs(&serde_json::from_str(samples).unwrap(), &mut found);
+        found.retain(|spec| spec.get("persistent").is_none());
+        let goes = found.iter().map(|spec| {
+            let end = spec["onExpire"].as_str().unwrap();
+            let spec: CompleteSpec = serde_json::from_value(spec.clone()).unwrap();
+            assert_eq!(spec.lifetime().is_ephemeral(), end == "delete");
+            spec.lifetime().is_ephemeral()
+        });
+        let goes: Vec<_> = goes.collect();
+        assert!(goes.contains(&true) && goes.len() > 10, "{goes:?}");
+    }
+
     /// The host may have started it by itself since then, and somebody may count on it.
     #[test]
     fn only_a_vm_whose_last_run_nobody_used_leaves_its_room_to_others() {

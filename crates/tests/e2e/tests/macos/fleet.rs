@@ -335,7 +335,7 @@ fn signed_placement_and_power_across_mixed_nodes() {
         assert!(has(key), "missing {key}");
     }
     assert!(!has("boot.order"));
-    let mut ordered = json!({"arch":"aarch64","memory":{"mib":512},"disks":{"data":{"source":"blank","size":1}},"nics":{},"runStrategy":"halted","protected":false});
+    let mut ordered = json!({"arch":"aarch64","memory":{"mib":512},"disks":{"data":{"source":"blank","size":1}},"nics":{},"runStrategy":"halted","persistent":true,"protected":false});
     let mut linux = ordered.clone();
     linux["firmware"] = json!({"kind":"linux"});
     linux["runStrategy"] = json!("manual");

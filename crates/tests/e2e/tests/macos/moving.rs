@@ -351,6 +351,7 @@ fn round_trip(from: &'static str, to: &'static str, mode: Transfer) {
             "arm",
             "--on",
             first.name,
+            "--persistent",
             "--protected",
             "off",
             "-f",

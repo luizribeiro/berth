@@ -117,6 +117,14 @@ fn from_before(asked: Value) -> Completed {
     Completed { spec, origins }
 }
 
+/// As a node has made it of a request that said nothing, while every VM stayed by default.
+fn stayed_by_default() -> Completed {
+    let mut vm = resolve(json!({ "persistent": true }));
+    let built_in = SettingOrigin::BuiltIn.into();
+    vm.origins.insert("persistent".to_owned(), built_in);
+    vm
+}
+
 /// One of each kind that a node can have, with what it has to be.
 fn vms() -> Vec<(Completed, Lifetime)> {
     let old = |asked| from_before(asked);
@@ -125,7 +133,7 @@ fn vms() -> Vec<(Completed, Lifetime)> {
     spec["ttlSeconds"] = json!(YEARS);
     long.spec = serde_json::from_value(spec).unwrap();
     vec![
-        (resolve(json!({})), stays(None)),
+        (stayed_by_default(), stays(None)),
         (resolve(json!({ "persistent": true })), stays(None)),
         (resolve(json!({ "ttlSeconds": DAY })), stays(Some(DAY))),
         (resolve(json!({ "deleteAfterSeconds": DAY })), until(DAY)),
@@ -232,7 +240,11 @@ fn a_change_of_something_else_leaves_the_lifetime() {
 #[test]
 fn what_nobody_said_is_filled_in() {
     for (asked, lifetime, from_default) in [
-        (json!({}), stays(None), &["persistent"][..]),
+        (
+            json!({}),
+            unused(HOUR, WEEK),
+            &["persistent", "idleTimeoutSeconds", "keepStoppedSeconds"][..],
+        ),
         (json!({ "persistent": true }), stays(None), &[]),
         (json!({ "ttlSeconds": 60 }), stays(Some(60)), &[]),
         (json!({ "onExpire": "stop" }), stays(None), &[]),
@@ -464,7 +476,7 @@ fn a_timer_from_a_default_stays_when_the_vm_is_described_again() {
 #[test]
 fn a_manifest_changes_no_vm_by_saying_that_it_stays() {
     let stays = parse(json!({ "persistent": true }));
-    for vm in [resolve(json!({})), from_before(json!({}))] {
+    for vm in [stayed_by_default(), from_before(json!({}))] {
         assert_eq!(rewrite(&vm, SpecChange::Declared(&stays)).unwrap(), vm);
     }
     let stops = parse(json!({ "persistent": true, "ttlSeconds": 60 }));
@@ -475,7 +487,7 @@ fn a_manifest_changes_no_vm_by_saying_that_it_stays() {
 #[test]
 fn only_somebody_who_says_so_makes_a_protected_vm_ephemeral() {
     for vm in [
-        resolve(json!({})),
+        stayed_by_default(),
         resolve(json!({ "persistent": true, "protected": true })),
         from_before(json!({})),
     ] {
@@ -502,6 +514,19 @@ fn only_somebody_who_says_so_makes_a_protected_vm_ephemeral() {
     }
 }
 
+/// To protect it is what somebody tries first who wants to keep a VM.
+#[test]
+fn whoever_protects_an_ephemeral_vm_hears_what_keeps_it() {
+    let vm = resolve(json!({}));
+    let asked = json!({ "protected": true });
+    let refused = rewrite(&vm, SpecChange::Patch(&asked)).unwrap_err();
+    assert_eq!(refused[0].path, "protected");
+    let message = &refused[0].message;
+    assert!(message.contains("persistent to true"), "{message}");
+    let kept = patch(&vm, &json!({ "protected": true, "persistent": true }));
+    assert!(kept.spec.protected() && !kept.spec.lifetime().is_ephemeral());
+}
+
 #[test]
 fn a_vm_that_is_gone_soon_reaches_the_internet_only() {
     for (asked, reach) in [
@@ -517,7 +542,7 @@ fn a_vm_that_is_gone_soon_reaches_the_internet_only() {
         asked["protected"] = json!(false);
         // Only a VM that was there to stay loses something, and none gets more.
         for (had, reach) in [
-            (json!({}), reach),
+            (json!({ "persistent": true }), reach),
             (json!({ "persistent": false }), Reach::Lan),
             (json!({ "keepStoppedSeconds": 0 }), Reach::Internet),
             (json!({ "deleteAfterSeconds": HOUR }), Reach::Internet),
@@ -695,7 +720,9 @@ fn a_copy_can_have_a_lifetime_of_its_own() {
 
     // What somebody opened stays open.
     for chosen in [Reach::Internet, Reach::Lan, Reach::All] {
-        let nics = json!({ "nics": { "lan": { "reach": chosen } }, "protected": true });
+        let nics = json!({
+            "nics": { "lan": { "reach": chosen } }, "persistent": true, "protected": true,
+        });
         let copy = resolve(nics).copied(Some(false), &[]);
         assert_eq!(reach(&copy), Some(chosen));
         assert_eq!(origin(&copy, "nics.lan.reach"), None);
@@ -995,6 +1022,12 @@ fn a_limit_is_what_a_new_vm_gets_that_does_not_say_it() {
         (
             json!({ "deleteAfterSeconds": DAY }),
             json!({}),
+            built_in(DAY),
+            &["deleteAfterSeconds"],
+        ),
+        (
+            json!({ "deleteAfterSeconds": DAY }),
+            json!({ "persistent": true }),
             stays(None),
             &[],
         ),
@@ -1025,7 +1058,7 @@ fn a_limit_is_what_a_new_vm_gets_that_does_not_say_it() {
         (
             json!({ "idleTimeoutSeconds": 600, "keepStoppedSeconds": 0 }),
             json!({}),
-            stays(None),
+            unused(600, 0),
             &[],
         ),
     ] {
@@ -1102,8 +1135,7 @@ fn whoever_takes_the_end_of_a_vm_back_twice_changes_it_once() {
         };
         let once = change(&vm);
         assert_eq!(once.spec.lifetime(), unused(HOUR, WEEK), "{nothing}");
-        let by_limit = once.origins["persistent"].cut_by;
-        assert_eq!(by_limit, Some(CutBy::Fleet), "{nothing}");
+        assert_eq!(origin(&once, "persistent"), BUILT_IN, "{nothing}");
         assert_eq!(change(&once), once, "{nothing}");
     }
 }
@@ -1141,9 +1173,21 @@ fn a_limit_for_the_life_of_a_vm_takes_nothing_from_one_that_exists() {
         roost_spec::rewrite(vm, change, Asker::Person, &levels, Millis(0))
     };
     for (asked, patch, expected) in [
-        (json!({}), json!({ "cpu": { "vcpus": 1 } }), stays(None)),
-        (json!({}), json!({ "persistent": null }), stays(None)),
-        (json!({}), json!({ "ttlSeconds": 60 }), stays(Some(60))),
+        (
+            json!({ "persistent": true }),
+            json!({ "cpu": { "vcpus": 1 } }),
+            stays(None),
+        ),
+        (
+            json!({ "persistent": true }),
+            json!({ "persistent": null }),
+            stays(None),
+        ),
+        (
+            json!({ "persistent": true }),
+            json!({ "ttlSeconds": 60 }),
+            stays(Some(60)),
+        ),
         (
             json!({ "ttlSeconds": 60 }),
             json!({ "ttlSeconds": null }),
@@ -1298,8 +1342,8 @@ fn a_new_vm_lives_as_the_first_says_who_says_anything() {
             json!({ "idleTimeoutSeconds": 900 }),
             nothing(),
             nothing(),
-            stays(None),
-            [BUILT_IN, None, None],
+            unused(900, WEEK),
+            [BUILT_IN, project, BUILT_IN],
         ),
         (
             json!({ "idleTimeoutSeconds": 900 }),
@@ -1529,20 +1573,22 @@ fn a_manager_that_says_nothing_wants_a_vm_that_stays() {
 #[test]
 fn whoever_protects_a_vm_hears_that_a_default_makes_it_ephemeral() {
     let ephemeral = vm_defaults(json!({ "persistent": false }));
-    let levels = [Level::new(SettingOrigin::Project, Some(&ephemeral), None)];
-    let resolve = |asked| roost_spec::resolve(&parse(asked), Asker::Person, &levels);
-    let errors = resolve(json!({ "protected": true })).unwrap_err();
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    assert_eq!(
-        (&*errors[0].path, &*errors[0].code),
-        ("protected", "conflict")
-    );
-    assert!(
-        errors[0].message.contains("`persistent: true`"),
-        "{errors:?}"
-    );
-    let kept = resolve(json!({ "protected": true, "persistent": true })).unwrap();
-    assert!(kept.spec.protected());
+    let of_project = Level::new(SettingOrigin::Project, Some(&ephemeral), None);
+    for levels in [&[][..], &[of_project]] {
+        let resolve = |asked| roost_spec::resolve(&parse(asked), Asker::Person, levels);
+        let errors = resolve(json!({ "protected": true })).unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(
+            (&*errors[0].path, &*errors[0].code),
+            ("protected", "conflict")
+        );
+        assert!(
+            errors[0].message.contains("`persistent: true`"),
+            "{errors:?}"
+        );
+        let kept = resolve(json!({ "protected": true, "persistent": true })).unwrap();
+        assert!(kept.spec.protected());
+    }
 }
 
 /// Nobody can trust what is thrown away as soon as it stops, whoever says that it is.
@@ -1552,8 +1598,9 @@ fn a_vm_that_is_deleted_when_it_stops_reaches_the_internet_only() {
     let levels = [Level::new(SettingOrigin::Fleet, Some(&defaults), None)];
     for (asked, reach) in [
         (json!({ "persistent": false }), Reach::Internet),
+        (json!({}), Reach::Internet),
         (json!({ "keepStoppedSeconds": 60 }), Reach::Lan),
-        (json!({}), Reach::Lan),
+        (json!({ "persistent": true }), Reach::Lan),
     ] {
         let vm = roost_spec::resolve(&parse(asked), Asker::Person, &levels).unwrap();
         assert_eq!(vm.spec.reach(), Some(reach));
@@ -1712,8 +1759,11 @@ fn no_default_makes_a_vm_ephemeral_that_stays() {
     let now = vm_defaults(json!({ "persistent": false }));
     let levels = [Level::new(SettingOrigin::Fleet, Some(&now), None)];
     let nothing = json!({ "persistent": null, "protected": false });
-    for asked in [json!({}), json!({ "persistent": true })] {
-        let vm = resolve(asked);
+    for vm in [
+        stayed_by_default(),
+        resolve(json!({ "persistent": true })),
+        from_before(json!({})),
+    ] {
         let change = SpecChange::Patch(&nothing);
         let write = |vm: &Completed| {
             roost_spec::rewrite(vm, change, Asker::Person, &levels, Millis(0)).unwrap()

@@ -54,7 +54,8 @@ async fn fails(node: &Instance, args: &[&str], code: i32) -> String {
 #[ignore = "e2e; shows cli.json op.list op.wait vm.protection vm.set vm.delete on fake-x86_64; refuses vm.delete on fake-x86_64"]
 async fn commands_print_json_that_parses() {
     let node = node().await;
-    let vm = json(&node, &["vm", "create", "web", "--memory", "256M"]).await;
+    let create = ["vm", "create", "web", "--memory", "256M", "--persistent"];
+    let vm = json(&node, &create).await;
     let id = vm["metadata"]["id"].as_str().unwrap();
     let operations = json(&node, &["op", "list"]).await;
     let operation = operations["items"][0]["id"].as_str().unwrap();

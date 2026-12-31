@@ -50,6 +50,9 @@ pub use spec::Switch;
 #[derive(Debug, clap::Subcommand)]
 pub enum Command {
     /// Create a VM and wait until it runs.
+    ///
+    /// Roost stops a new VM once nobody has used it for a while, and deletes it later. To keep it, say
+    /// --persistent, here or with `vm set`. Your project or fleet may have chosen something else.
     Create(Box<create::Create>),
     /// List the VMs that you may see.
     List {
@@ -431,7 +434,8 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             };
             let client = app.client().await?;
             let created = client.call(&ops::VM_CLONE, which.path(), which.query(), body);
-            created_vm(app, &client, created.await?, !no_wait).await
+            let wait = (!no_wait).then_some(Duration::ZERO);
+            created_vm(app, &client, created.await?, wait).await
         }
         Command::Rename { which, name } => {
             let client = reconfiguration_client(app, &app.client().await?);
@@ -934,8 +938,11 @@ fn with_origin(vm: &Vm, path: &str, value: String) -> String {
 
 fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
     let mut vm = vm.clone();
-    // A node with an older version of Roost says in other words how long it lives.
-    write_out(&mut vm.spec, &mut vm.status.origins);
+    // Whoever may not look at the VM would read that it stays where the node only leaves out how long.
+    if !lifetime::is_unread(&vm) {
+        // A node with an older version of Roost says it in other words.
+        write_out(&mut vm.spec, &mut vm.status.origins);
+    }
     let vm = &vm;
     let (metadata, spec, status) = (&vm.metadata, &vm.spec, &vm.status);
     let from = |path: &str, value: Option<String>| value.map(|value| with_origin(vm, path, value));

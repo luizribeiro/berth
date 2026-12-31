@@ -6,7 +6,7 @@ use std::time::Duration;
 use roost_api::{OpKind, ProblemCode, Vm};
 use roost_client::{Client, ClientError};
 use roost_spec::{VmPhase, VmSpec, write_out};
-use roost_types::{Millis, Origins, UnixMillis, time_text};
+use roost_types::{Millis, Name, Origins, UnixMillis, time_text};
 use tokio::time::{Instant, sleep, timeout_at};
 
 use super::{Which, starting::has_code, typed};
@@ -65,8 +65,45 @@ pub fn kept(seconds: u64) -> String {
     }
 }
 
+/// Whether the node tells nothing about the VM but what the request said, because whoever may make one
+/// need not be allowed to look at it. Any other answer has a version.
+pub fn is_unread(vm: &Vm) -> bool {
+    vm.metadata.resource_version.is_empty()
+}
+
+/// Tells how a VM ends of which only the request is known.
+fn tell_of_request(vm: &Name, spec: &VmSpec) {
+    const STAYS: &str = "`--persistent` makes one that stays";
+    let text = match spec.is_ephemeral() {
+        Some(false) => return,
+        None => format!(
+            "roost cannot tell how long {vm} lives; a new VM ends by itself unless a default says \
+             otherwise, and {STAYS}"
+        ),
+        Some(true) => {
+            let end = spec.delete_after_seconds.map(time_text);
+            let end = end.map(|time| format!("deleted {time} after its creation, used or not"));
+            let timers = timers(spec);
+            if end.is_none() && timers.iter().any(Option::is_none) {
+                format!("{vm} ends by itself, and roost cannot tell when; {STAYS}")
+            } else {
+                let ends: Vec<_> = timers.into_iter().chain([end]).flatten().collect();
+                // A limit can add each of the ends that the request leaves out.
+                format!(
+                    "{vm} is {}, or sooner, if a limit says so; {STAYS}",
+                    ends.join(", and ")
+                )
+            }
+        }
+    };
+    output::note(text);
+}
+
 /// Tells whoever has just made a VM ephemeral how it ends.
 pub fn tell(vm: &Vm) {
+    if is_unread(vm) {
+        return tell_of_request(&vm.metadata.name, &vm.spec);
+    }
     let Some(ends) = ends(vm) else {
         return;
     };
@@ -88,13 +125,18 @@ pub fn tell(vm: &Vm) {
     }
 }
 
-fn ends(vm: &Vm) -> Option<String> {
-    let spec = spec(vm);
+fn timers(spec: &VmSpec) -> [Option<String>; 2] {
     let idle = spec.idle_timeout_seconds.map(time_text);
     let kept = spec.keep_stopped_seconds.map(|time| match time {
         0 => "deleted with its next stop".to_owned(),
         time => format!("deleted once it has been stopped for {}", time_text(time)),
     });
+    let idle = idle.map(|time| format!("stopped once nobody has used it for {time}"));
+    [idle, kept]
+}
+
+fn ends(vm: &Vm) -> Option<String> {
+    let [idle, kept] = timers(&spec(vm));
     let unless_started = |at| format!("deleted at {}, unless somebody starts it", moment(at));
     let end = vm.status.expires_at;
     let (first, then) = match vm.status.delete_at {
@@ -103,10 +145,7 @@ fn ends(vm: &Vm) -> Option<String> {
             end.is_none_or(|end| at < end).then(|| unless_started(at)),
             None,
         ),
-        None => (
-            idle.map(|time| format!("stopped once nobody has used it for {time}")),
-            kept,
-        ),
+        None => (idle, kept),
     };
     let end = end.map(|at| format!("deleted at {}, used or not", moment(at)));
     let ends: Vec<_> = [first, then, end].into_iter().flatten().collect();

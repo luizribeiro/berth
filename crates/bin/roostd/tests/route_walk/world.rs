@@ -484,6 +484,7 @@ impl World {
             "spec": {
                 "memory": { "mib": 128 },
                 "cloudInit": { "userData": SECRET },
+                "persistent": true,
                 "protected": false,
             },
         });

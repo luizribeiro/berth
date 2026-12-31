@@ -14,7 +14,7 @@ The lists describe the final permission check on the node that handles the reque
 - `vm.read` also shows when a VM was last used and how, such as by a login or through a forwarded port, but not by whom.
 - Whoever may not read a node has to name it by its ID in a path about a backup and in `operation.get`.
 - `vm.move` is only for people, tokens and root outside a manifest, and `self.delete` only for an ephemeral VM. `noderpc.lease` also takes the grant of the guest.
-- A new VM is persistent unless the request, a default or a limit says otherwise, so `vm.create` alone is not enough for one that says nothing about it. A VM with a stop time is persistent, too.
+- A new VM is ephemeral unless the request or a default says otherwise, so `vm.create` alone is enough for one that says nothing about it. A VM with a stop time is persistent, and so is one whose request names a manager and says nothing about its lifetime.
 - No change of the policy may remove the last administrator.
 
 ## Operations that take no right

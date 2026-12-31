@@ -67,14 +67,16 @@ fn a_vm_of_which_nobody_says_anything_gets_the_documented_values() {
     let built_in = FieldOrigin::from(SettingOrigin::BuiltIn);
     assert!(vm.origins.values().all(|origin| *origin == built_in));
     assert_eq!(vm.spec.autostart(), None);
-    assert_eq!(
-        vm.spec.lifetime(),
-        Lifetime::Persistent { stop_after: None }
-    );
-    assert!(vm.spec.protected() && !vm.spec.nested());
+    let unused = Lifetime::Ephemeral {
+        idle: Some(60 * 60),
+        keep_stopped: Some(7 * 24 * 60 * 60),
+        delete_after: None,
+    };
+    assert_eq!(vm.spec.lifetime(), unused);
+    assert!(!vm.spec.protected() && !vm.spec.nested());
     assert!(vm.spec.installs_agent());
     assert_eq!(vm.spec.cpu_weight(), 100);
-    assert_eq!(vm.origins.len(), 13);
+    assert_eq!(vm.origins.len(), 15);
 }
 
 #[test]
@@ -129,6 +131,7 @@ fn the_strictest_limit_counts_for_what_somebody_says() {
     assert!(vm.origins.values().all(|origin| origin.cut_by.is_none()));
 
     let large = json!({
+        "persistent": true,
         "cpu": { "vcpus": 5 },
         "memory": { "mib": 1025 },
         "disks": { "root": disk(10), "data": disk(11) },
@@ -142,6 +145,13 @@ fn the_strictest_limit_counts_for_what_somebody_says() {
              and not 21",
             "ttlSeconds: the limits of the fleet allow no VM without an end, and at most 1h for one VM",
         ]
+    );
+    // Which end that would be depends on how the VM lives.
+    let refused = refused(resolve(&VmSpec::default(), &levels));
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(
+        refused[0].starts_with("deleteAfterSeconds: "),
+        "{refused:?}"
     );
 }
 
@@ -417,7 +427,7 @@ fn a_vm_that_is_deleted_at_its_end_reaches_the_internet_only() {
 
 #[test]
 fn another_end_never_opens_a_network_by_itself() {
-    let stays = resolve(&VmSpec::default(), &[]).unwrap();
+    let stays = resolve(&parse(json!({ "persistent": true })), &[]).unwrap();
     let temporary = resolve(&parse(json!({ "deleteAfterSeconds": 3600 })), &[]).unwrap();
     let delete = json!({ "deleteAfterSeconds": 3600, "protected": false });
     let stop = json!({ "onExpire": "stop" });
@@ -733,7 +743,7 @@ fn a_guest_that_may_keep_no_vm_gets_one_that_is_deleted() {
     assert_eq!(end(&plain), Some(600));
     assert_eq!(
         plain.origins.get("persistent").copied(),
-        origin(SettingOrigin::BuiltIn, Some(CutBy::Grant))
+        origin(SettingOrigin::BuiltIn, None)
     );
     let by_grant = origin(SettingOrigin::Limit, Some(CutBy::Grant));
     assert_eq!(plain.origins.get("deleteAfterSeconds").copied(), by_grant);
@@ -895,25 +905,29 @@ fn only_a_vm_of_a_person_that_stays_is_protected() {
     };
     let default = |protected| (protected, Some(SettingOrigin::BuiltIn));
     let delete = json!({ "deleteAfterSeconds": 60 });
-    assert_eq!(is_protected(json!({}), Asker::Person), default(true));
+    let stays = json!({ "persistent": true });
+    assert_eq!(is_protected(stays.clone(), Asker::Person), default(true));
+    assert_eq!(is_protected(json!({}), Asker::Person), default(false));
     assert_eq!(is_protected(delete.clone(), Asker::Person), default(false));
-    assert_eq!(is_protected(json!({}), guest), default(false));
+    assert_eq!(is_protected(stays.clone(), guest), default(false));
     let chosen = json!({ "protected": false });
     assert_eq!(is_protected(chosen, Asker::Person), (false, None));
 
-    let child = roost_spec::resolve(&VmSpec::default(), guest, &[]).unwrap();
+    let child = roost_spec::resolve(&parse(stays), guest, &[]).unwrap();
     assert!(!child.spec.protected() && child.for_clone().spec.protected());
     let temporary = resolve(&parse(delete), &[]).unwrap();
     assert!(!temporary.for_clone().spec.protected());
-    let chosen = roost_spec::resolve(&parse(json!({ "protected": false })), guest, &[]).unwrap();
+    let chosen = parse(json!({ "persistent": true, "protected": false }));
+    let chosen = roost_spec::resolve(&chosen, guest, &[]).unwrap();
     assert!(!chosen.for_clone().spec.protected());
 }
 
 #[test]
 fn a_protected_vm_is_not_made_temporary_by_accident() {
-    let vm = resolve(&VmSpec::default(), &[]).unwrap();
+    let vm = resolve(&parse(json!({ "persistent": true })), &[]).unwrap();
     // To have said it once does not make it weaker.
-    let chosen = resolve(&parse(json!({ "protected": true })), &[]).unwrap();
+    let chosen = json!({ "persistent": true, "protected": true });
+    let chosen = resolve(&parse(chosen), &[]).unwrap();
     let delete = json!({ "deleteAfterSeconds": 1 });
     for vm in [&vm, &chosen] {
         let mut read = serde_json::to_value(&vm.spec).unwrap();
@@ -1059,7 +1073,7 @@ fn unless_protected(
     let paths: Vec<_> = errors.iter().map(|error| &*error.path).collect();
     assert_eq!(paths, ["protected"], "{errors:?}");
     assert_eq!(asked["protected"], true);
-    assert_eq!(defaults.persistent, Some(false));
+    assert_ne!(defaults.persistent, Some(true));
     None
 }
 
@@ -1152,8 +1166,9 @@ proptest! {
             }
             Err(errors) => for error in errors {
                 if error.path == "protected" {
-                    // Only a VM that stays can be protected.
-                    prop_assert!(all.iter().any(|all| all.vm.persistent.is_some()));
+                    // Only a VM that stays can be protected, and it has to say so.
+                    prop_assert_eq!(&asked["protected"], true);
+                    prop_assert!(asked.get("persistent").is_none(), "{}", error.message);
                     continue;
                 }
                 prop_assert_eq!(error.code, code::OVER_LIMIT);
@@ -1233,8 +1248,16 @@ proptest! {
                 ];
                 let known = |error: &FieldError| known.contains(&&*error.path);
                 prop_assert!(errors.iter().all(known), "{errors:?}");
-                let asked = roost_spec::resolve(&spec, asker, &[]).unwrap();
-                prop_assert_ne!(vm.spec.lifetime(), asked.spec.lifetime(), "{:?}", errors);
+                match roost_spec::resolve(&spec, asker, &[]) {
+                    Ok(asked) => {
+                        prop_assert_ne!(vm.spec.lifetime(), asked.spec.lifetime(), "{:?}", errors);
+                    }
+                    // Nobody can protect a VM without a word about its lifetime, new or not.
+                    Err(alone) => {
+                        prop_assert_eq!(alone.len(), 1);
+                        prop_assert_eq!(&*alone[0].path, "protected");
+                    }
+                }
                 return Ok(());
             }
         };

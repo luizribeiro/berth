@@ -47,6 +47,7 @@ async fn a_vm_is_created_stopped_started_and_deleted() {
     assert_ne!(started.status.incarnation, Some(first));
     assert!(ok(&node, &["vm", "show", "web"]).await.contains("running"));
 
+    ok(&node, &["vm", "set", "web", "--persistent"]).await;
     ok(&node, &["vm", "set", "web", "--protected", "off"]).await;
     ok(&node, &["vm", "delete", "web"]).await;
     fails(&node, &["vm", "show", "web"], 4).await;

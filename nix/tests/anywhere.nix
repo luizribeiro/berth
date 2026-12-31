@@ -136,7 +136,6 @@ in
         laptop.wait_until_succeeds(
             f"({console} || test $? = 124) | grep 'the guest is up'", timeout=300
         )
-        laptop.succeed("roost vm set probe --protected off")
         laptop.succeed("roost vm delete probe --force")
         laptop.fail("roost vm show probe")
 

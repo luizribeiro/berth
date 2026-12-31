@@ -349,7 +349,7 @@ async fn a_snapshot_keeps_the_original_overlay_backing_and_size() {
             node.new_id(),
             json!({
                 "name":"overlay","pins":{"debian":digest},
-                "spec":{"runStrategy":"manual","disks":{"root":{"source":{"image":"debian"}}}}
+                "spec":{"persistent":true,"runStrategy":"manual","disks":{"root":{"source":{"image":"debian"}}}}
             }),
         )
         .await;

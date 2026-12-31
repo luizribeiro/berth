@@ -159,7 +159,6 @@ async fn a_laptop_runs_a_vm_through_the_relay() {
     assert_eq!(started.status.phase, VmPhase::Running);
     // The guest has no keys of its own, and its ssh server answers before its agent gives it some.
     ssh(&laptop, &key, "web").await.unwrap();
-    laptop.ok(&["vm", "set", "web", "--protected", "off"]).await;
     laptop.ok(&["vm", "delete", "web", "--force"]).await;
     let gone = laptop.run(&["vm", "show", "web"]).await;
     // The exit code of the CLI for something that does not exist.

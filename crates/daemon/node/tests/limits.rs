@@ -109,12 +109,17 @@ async fn the_strictest_limit_counts_for_root_as_well() {
             too_much("ttlSeconds", "of the fleet", "2h"),
         ]
     );
-    let without_end = refused(&node, &in_project("lab", &json!({}))).await;
-    assert_eq!(without_end[0].0, "ttlSeconds");
-    assert!(
-        without_end[0].1.contains("without an end"),
-        "{without_end:?}"
-    );
+    for (lifetime, path) in [
+        (json!({ "persistent": true }), "ttlSeconds"),
+        (json!({}), "deleteAfterSeconds"),
+    ] {
+        let without_end = refused(&node, &in_project("lab", &lifetime)).await;
+        assert_eq!(without_end[0].0, path);
+        assert!(
+            without_end[0].1.contains("without an end"),
+            "{without_end:?}"
+        );
+    }
 
     // What nobody asked for is cut, and the VM says so.
     let vm = node
@@ -143,7 +148,7 @@ async fn the_strictest_limit_counts_for_root_as_well() {
 async fn a_vm_keeps_what_it_had_before_a_limit_came() {
     let world = World::new();
     let (node, fleet) = world.boot_in_fleet().await;
-    let spec = json!({ "cpu": { "vcpus": 3 }, "memory": { "mib": 512 } });
+    let spec = json!({ "persistent": true, "cpu": { "vcpus": 3 }, "memory": { "mib": 512 } });
     let vm = node.made(in_project("default", &spec)).await;
     world.clock.pass(Millis(5_000));
     settings(
@@ -303,8 +308,9 @@ async fn the_file_of_a_node_can_limit_how_long_a_vm_waits_for_somebody() {
     world.config = NodeConfig::parse(limits).unwrap();
     let (node, _fleet) = world.boot_in_fleet().await;
     // They concern no VM that stays.
-    let stays = node.made(in_project("default", &json!({}))).await;
-    assert_eq!(node.vm(stays).await.spec.persistent, Some(true));
+    let stays = node.made(in_project("default", &json!({ "persistent": true })));
+    let stays = node.vm(stays.await).await.spec;
+    assert_eq!(stays.idle_timeout_seconds, None);
     let timers = json!({ "idleTimeoutSeconds": 1801, "keepStoppedSeconds": 3601 });
     let over = refused(&node, &in_project("default", &timers)).await;
     let over: Vec<_> = over.iter().map(|(path, _)| &**path).collect();
@@ -637,7 +643,8 @@ fn no_default_reaches_a_vm_that_is_there() {
         let (node, fleet) = world.boot_in_fleet().await;
         let mut vms = Vec::new();
         for (called, spec, defaults) in [
-            ("plain", json!({}), json!({})),
+            ("plain", json!({}), json!({ "keepStoppedSeconds": 86400 })),
+            ("new", json!({}), json!({})),
             ("kept", json!({}), json!({ "persistent": true })),
             ("chosen", json!({ "persistent": true }), short.clone()),
             (
@@ -656,12 +663,21 @@ fn no_default_reaches_a_vm_that_is_there() {
             let vm = node.made(json!({ "name": called, "spec": spec })).await;
             vms.push((vm, lifetime(&node.vm(vm).await)));
         }
+        // As a version of roost stored it in which every VM stayed by default.
+        let old = json!({ "name": "old", "spec": { "persistent": true } });
+        let old = node.made(old).await;
+        node.rewrite(old, |row| {
+            row["definition"]["origins"]["persistent"] = json!({ "from": "builtIn" });
+        })
+        .await;
+        vms.push((old, lifetime(&node.vm(old).await)));
         vms
     });
     let is_ephemeral: Vec<_> = (vms.iter())
         .map(|(_, (lifetime, ..))| lifetime.is_ephemeral())
         .collect();
-    assert_eq!(is_ephemeral, [false, false, false, true, true, true]);
+    let goes = [true, true, false, false, true, true, true, false];
+    assert_eq!(is_ephemeral, goes);
     for (n, defaults) in [short, json!({ "persistent": true }), json!({})]
         .into_iter()
         .enumerate()
@@ -694,6 +710,7 @@ async fn a_copy_has_to_fit_the_limits_of_its_project() {
     let (node, fleet) = world.boot_in_fleet().await;
     fleet.put("lab", &PolicySpec::Project(ProjectSpec::default()));
     let spec = json!({
+        "persistent": true,
         "cpu": { "vcpus": 2 }, "disks": { "data": { "source": "blank", "size": 3 } },
     });
     let vm = node.made(in_project("default", &spec)).await;

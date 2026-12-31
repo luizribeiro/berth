@@ -108,6 +108,7 @@ in
                 }
             },
             "autostart": {"enabled": True, "order": 1},
+            "persistent": True,
             "runStrategy": "manual",
             "stop": {"gracefulTimeoutSeconds": 180},
         }

@@ -567,6 +567,42 @@ async fn resetting_efi_checks_the_live_host_even_if_both_roster_entries_are_arm6
     )));
 }
 
+/// What new VMs get here would end one that its owner meant to keep.
+#[tokio::test]
+async fn a_vm_from_an_older_node_arrives_with_the_lifetime_that_it_had() {
+    // The first is how a node wrote it that did not know the timers yet.
+    for words in [
+        serde_json::json!({ "onExpire": "stop" }),
+        serde_json::json!({ "persistent": true }),
+    ] {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let site = boot(dir.path()).await;
+        let goes = serde_json::json!({ "defaults": { "persistent": false } });
+        let goes = PolicySpec::Settings(serde_json::from_value(goes).unwrap());
+        site.fleet.put("fleet", &goes);
+        let (plan, row) = site.plan();
+        let mut silent = portable(&row).unwrap();
+        silent["spec"].as_object_mut().unwrap().remove("onExpire");
+        let mut value = silent.clone();
+        let spec = value["spec"].as_object_mut().unwrap();
+        spec.extend(words.as_object().unwrap().clone());
+
+        let destination = site.destination();
+        let refused = destination.reserve(plan.clone(), silent).await;
+        let refused = refused.err().unwrap().detail;
+        assert!(refused.contains("cannot read"), "{refused}");
+        let problems = destination.check(plan.clone(), value.clone()).await;
+        assert_eq!(problems.unwrap(), [], "{words}");
+        let vm = plan.vm.to_string();
+        destination.reserve(plan, value).await.unwrap();
+        let read = site.store.read(move |tx| tx.get::<Incoming>(&vm)).await;
+        let row = read.unwrap().unwrap().record.row;
+        let stays = roost_spec::Lifetime::Persistent { stop_after: None };
+        assert_eq!(row.spec().lifetime(), stays, "{words}");
+        assert!(!row.definition.origins.contains_key("persistent"));
+    }
+}
+
 #[tokio::test]
 async fn an_arrival_with_fresh_efi_requires_the_exact_target_and_keeps_its_store_on_resume() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
@@ -587,6 +623,7 @@ async fn an_arrival_with_fresh_efi_requires_the_exact_target_and_keeps_its_store
         assert_eq!(names(&reasons, "cpu.nested"), is_blocked, "{reasons:?}");
     }
     let spec = serde_json::json!({
+        "persistent":true,
         "placement":{"require":{"backend":"vz"}},
         "disks":{"data":{"size":1,"source":"blank"}},
         "nics":{},

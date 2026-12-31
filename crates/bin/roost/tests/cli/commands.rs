@@ -600,7 +600,7 @@ async fn a_copy_says_how_long_it_lives_only_if_somebody_typed_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn whoever_makes_a_protected_vm_ephemeral_hears_how() {
+async fn whoever_wants_a_vm_both_protected_and_ephemeral_hears_how_to_have_one() {
     let node = Node::start(|seen| match seen.op.id {
         "vm.patch" => {
             let field = FieldError {
@@ -612,15 +612,24 @@ async fn whoever_makes_a_protected_vm_ephemeral_hears_how() {
         }
         _ => everything(seen),
     });
-    for (options, is_told) in [
-        (&["--ephemeral"][..], true),
-        (&["--keep-stopped", "1d"], true),
-        (&["--delete-after", "1d"], true),
-        (&["--protected", "on"], false),
+    let ends = "hint: `--protected off` in the same command";
+    let stays = "hint: `--persistent` keeps the VM, and protects it";
+    for (options, hint) in [
+        (&["--ephemeral"][..], Some(ends)),
+        (&["--keep-stopped", "1d"], Some(ends)),
+        (&["--delete-after", "1d"], Some(ends)),
+        (&["--protected", "on"], Some(stays)),
+        (&["--ephemeral", "--protected", "on"], Some(stays)),
+        (&["--cpus", "2"], None),
     ] {
         let told = (node.fails(&[&["vm", "set", "web"], options].concat(), 1)).await;
-        let hint = "`--protected off` in the same command";
-        assert_eq!(told.contains(hint), is_told, "{options:?}: {told}");
+        for known in [ends, stays] {
+            assert_eq!(
+                told.contains(known),
+                hint == Some(known),
+                "{options:?}: {told}"
+            );
+        }
     }
 }
 

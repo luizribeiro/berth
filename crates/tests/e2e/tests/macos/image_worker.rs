@@ -330,7 +330,6 @@ fn vz_first_vm() {
         let saved = run(&["vm", "exec", "web", "--", "cat", "/home/me/hello"]);
         assert_eq!(saved, format!("{token}\n"));
         guest.stop();
-        lab.cli(&["vm", "set", "web", "--protected", "off"]);
         guest.delete(false);
     });
 }

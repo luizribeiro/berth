@@ -134,6 +134,7 @@ in
                 "user": "guest",
                 "sshAuthorizedKeys": ["${keys.snakeOilEd25519PublicKey}"],
             },
+            "persistent": True,
             "stop": {"gracefulTimeoutSeconds": 180},
             "runStrategy": strategy,
         }

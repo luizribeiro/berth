@@ -905,7 +905,12 @@ mod tests {
                 json!({ "diskGib": 19 }),
                 "disks",
             ),
-            (json!({}), json!({ "ttlSeconds": 60 }), "ttlSeconds"),
+            (
+                json!({ "persistent": true }),
+                json!({ "ttlSeconds": 60 }),
+                "ttlSeconds",
+            ),
+            (json!({}), json!({ "ttlSeconds": 60 }), "deleteAfterSeconds"),
             (
                 json!({ "persistent": true }),
                 json!({ "persistent": false, "deleteAfterSeconds": 60 }),
@@ -989,8 +994,13 @@ mod tests {
             .collect();
         let goes = json!({ "persistent": false, "idleTimeoutSeconds": 900 });
         let goes: VmDefaults = serde_json::from_value(goes).unwrap();
+        let stays = VmDefaults {
+            persistent: Some(true),
+            ..VmDefaults::default()
+        };
         let askers = [
             (Asker::Person, VmDefaults::default()),
+            (Asker::Person, stays),
             (Asker::Person, goes),
             (Asker::Manager, goes),
         ];

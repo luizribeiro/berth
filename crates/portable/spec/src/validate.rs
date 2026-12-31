@@ -190,8 +190,8 @@ fn lifetime(spec: &VmSpec, issues: &mut Issues) {
     if spec.protected == Some(true) && words.is_ephemeral() == Some(true) {
         contradicts(
             path::PROTECTED,
-            "an ephemeral VM is deleted by itself, so it cannot be protected; set this to false \
-             as well",
+            "an ephemeral VM is deleted by itself, so it cannot be protected; set persistent to \
+             true as well to keep it, or this to false",
         );
     }
     if spec.autostart.enabled == Some(true) {
