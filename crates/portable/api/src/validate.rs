@@ -475,6 +475,40 @@ mod tests {
         );
     }
 
+    /// The next look at the manifest would make it again, empty.
+    #[test]
+    fn a_manifest_has_no_vm_that_is_deleted_by_itself() {
+        let vm = |spec: Value| {
+            let vms = json!({ "job": { "spec": spec } });
+            problems::<Manifest>(json!({ "version": 1, "vms": vms }))
+        };
+        for good in [
+            json!({ "ttlSeconds": 60 }),
+            json!({ "ttlSeconds": 60, "onExpire": "stop", "persistent": true }),
+            json!({ "onExpire": "stop" }),
+        ] {
+            assert_eq!(vm(good), NONE);
+        }
+        for (field, value) in [
+            ("persistent", json!(false)),
+            ("idleTimeoutSeconds", json!(3600)),
+            ("keepStoppedSeconds", json!(0)),
+            ("deleteAfterSeconds", json!(3600)),
+            ("onExpire", json!("delete")),
+        ] {
+            let refused = [format!("vms.job.spec.{field} conflict")];
+            assert_eq!(vm(json!({ field: value })), refused);
+        }
+        let both = json!({ "onExpire": "delete", "ttlSeconds": 60, "memory": { "mib": 1 } });
+        assert_eq!(
+            vm(both),
+            [
+                "vms.job.spec.memory.mib out_of_range",
+                "vms.job.spec.onExpire conflict"
+            ]
+        );
+    }
+
     #[test]
     fn a_manifest_reports_the_entry_that_is_wrong() {
         let manifest = json!({
@@ -496,8 +530,8 @@ mod tests {
             [
                 "version unsupported",
                 "storagePools.fast.spec.path invalid",
-                "vms.web.spec.memory.mib out_of_range",
                 "vms.job.spec.onExpire conflict",
+                "vms.web.spec.memory.mib out_of_range",
                 "fleetSettings.limits.vm.ttlSeconds out_of_range",
                 "nodeSettings.relay.url invalid",
                 "images.a.sha256 required",

@@ -2451,6 +2451,7 @@
           "default": "report"
         },
         "spec": {
+          "description": "What the VM shall be. It is persistent, whatever the default of its project is. So it can have a\ntime at which it is stopped, and none at which it is deleted.",
           "$ref": "#/$defs/VmSpec"
         }
       },

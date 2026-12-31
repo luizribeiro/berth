@@ -1366,7 +1366,7 @@ let
         };
         spec = mkOption {
           type = types.VmSpec;
-          description = "What somebody wants a VM to be. Every field may be left out, so `{}` is valid JSON for it.\n[`crate::resolve`] makes a [`crate::CompleteSpec`] of it before anybody decides about it.";
+          description = "What the VM shall be. It is persistent, whatever the default of its project is. So it can have a\ntime at which it is stopped, and none at which it is deleted.";
         };
       };
     };

@@ -314,7 +314,8 @@ in
     with subtest("the service can do nothing that is not in the manifest"):
         user = "roost-converge"
         declared = json.loads(attic.succeed("cat /etc/roost/manifest.json"))["vms"]["web"]
-        entry = {"labels": declared["labels"], "spec": declared["spec"]}
+        # Every declared VM is persistent. The manifest may leave that out, and the service says it.
+        entry = {"labels": declared["labels"], "spec": declared["spec"] | {"persistent": True}}
         evil = json.loads(json.dumps(entry))
         evil["spec"]["nics"]["lan"]["forwards"]["ssh"]["hostAddress"] = "0.0.0.0"
         manager = "--header 'roost-manager: nix'"

@@ -8,7 +8,7 @@ use roost_fleet_core::KeyBinding;
 use roost_spec::{VmSpec, code};
 use roost_types::{Arch, ImageFormat, Labels, Name, OnExpire, Sha256};
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{
@@ -65,12 +65,13 @@ validate! {
             (found.check)(manifest, issues);
         }
         for (name, vm) in &manifest.vms {
-            prefixed(issues, &format!("vms.{name}"), vm.put().validate());
-        }
-        for (name, vm) in &manifest.vms {
-            if vm.spec.on_expire == Some(OnExpire::Delete) {
-                let message = "the next look at the manifest would make the VM again";
-                issues.add(format!("vms.{name}.spec.onExpire"), code::CONFLICT, message);
+            let mut put = vm.put();
+            let ends = take_ephemeral(&mut put.spec);
+            prefixed(issues, &format!("vms.{name}"), put.validate());
+            for field in ends {
+                let message = "a declared VM is persistent, because the next look at the manifest \
+                               would make it again, without its data";
+                issues.add(format!("vms.{name}.spec.{field}"), code::CONFLICT, message);
             }
         }
         if let Some(settings) = &manifest.fleet_settings {
@@ -92,6 +93,24 @@ validate! {
             }
         }
     }
+}
+
+/// Takes out whatever makes the VM an ephemeral one, and says what that was. Beside the `persistent`
+/// of the entry, the rules for a spec would only call it a contradiction.
+fn take_ephemeral(spec: &mut VmSpec) -> Vec<&'static str> {
+    let goes = spec.persistent.take_if(|persistent| !*persistent);
+    let idle = spec.idle_timeout_seconds.take();
+    let keep = spec.keep_stopped_seconds.take();
+    let end = spec.delete_after_seconds.take();
+    let is_deleted = spec.on_expire.take_if(|end| *end == OnExpire::Delete);
+    let said = [
+        goes.map(|_| "persistent"),
+        idle.map(|_| "idleTimeoutSeconds"),
+        keep.map(|_| "keepStoppedSeconds"),
+        end.map(|_| "deleteAfterSeconds"),
+        is_deleted.map(|_| "onExpire"),
+    ];
+    said.into_iter().flatten().collect()
 }
 
 /// A file that names none is for this release.
@@ -181,11 +200,22 @@ pub struct VmEntry {
     pub project: Name,
     #[serde(default)]
     pub labels: Labels,
+    /// What the VM shall be. It is persistent, whatever the default of its project is. So it can have a
+    /// time at which it is stopped, and none at which it is deleted.
+    #[serde(deserialize_with = "persistent")]
     pub spec: VmSpec,
     #[serde(default)]
     pub on_remove: OnRemove,
     #[serde(default)]
     pub restart: RestartPolicy,
+}
+
+/// Says that a VM stays where the file leaves it out. Whoever applies the manifest sends that to a
+/// node, which compares it with the same file.
+fn persistent<'de, D: Deserializer<'de>>(deserializer: D) -> Result<VmSpec, D::Error> {
+    let mut spec = VmSpec::deserialize(deserializer)?;
+    spec.persistent.get_or_insert(true);
+    Ok(spec)
 }
 
 /// What happens to a VM or a volume when its entry disappears. That can be an accident, such as the
@@ -478,6 +508,28 @@ mod tests {
     }
 
     #[test]
+    fn a_declared_vm_is_persistent() {
+        let read = |spec: Value| {
+            let entry: VmEntry = serde_json::from_value(json!({ "spec": spec })).unwrap();
+            entry.put().spec
+        };
+        for spec in [
+            json!({}),
+            json!({ "persistent": null }),
+            json!({ "persistent": true }),
+        ] {
+            assert_eq!(read(spec).persistent, Some(true));
+        }
+        let stopped = read(json!({ "ttlSeconds": 60 }));
+        assert_eq!(
+            (stopped.persistent, stopped.ttl_seconds),
+            (Some(true), Some(60))
+        );
+        // It is refused with a reason, and not changed into something that nobody wrote.
+        assert_eq!(read(json!({ "persistent": false })).persistent, Some(false));
+    }
+
+    #[test]
     fn unknown_kinds_and_fields_are_refused() {
         for bad in [
             json!({ "secrets": {} }),
@@ -497,13 +549,19 @@ mod tests {
         let manifest = manifest();
         let lab = name("lab");
         let runner = name("runner");
-        let mut put = json!({ "spec": { "memory": { "mib": 1024 }, "arch": null } });
+        let mut put = json!({
+            "spec": { "memory": { "mib": 1024 }, "arch": null, "persistent": true },
+        });
         let declares = |project: &Name, put: &Value| {
             let body = serde_json::to_vec(put).unwrap();
             manifest.declares_put(Kind::Vm, Some(project), &runner, &body)
         };
         assert_eq!(declares(&lab, &put).unwrap(), Declaration::Yes);
         assert_eq!(declares(&name("other"), &put).unwrap(), Declaration::No);
+        let mut unsaid = put.clone();
+        unsaid["spec"]["persistent"] = Value::Null;
+        // A default would say what becomes of the VM, and that is not what the manifest says.
+        assert_eq!(declares(&lab, &unsaid).unwrap(), Declaration::No);
         put["spec"]["cpu"] = json!({ "vcpus": 64 });
         assert_eq!(declares(&lab, &put).unwrap(), Declaration::No);
         put["extra"] = json!(true);

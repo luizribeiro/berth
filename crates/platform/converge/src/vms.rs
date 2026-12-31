@@ -525,4 +525,34 @@ mod tests {
         let paths = ["spec.cpu.vcpus", "spec.stop.gracefulTimeoutSeconds"];
         assert_eq!(declared(&other), paths);
     }
+
+    /// Neither the file nor the VM has to say that it stays.
+    #[test]
+    fn an_update_changes_no_vm_that_was_declared_before() {
+        let old = |spec: Value, on_expire_from: Value| {
+            let mut vm = serde_json::to_value(shown(&spec)).unwrap();
+            // How a node with an older version shows it.
+            vm["spec"]["persistent"] = Value::Null;
+            vm["spec"]["onExpire"] = "stop".into();
+            let origins = vm["status"]["origins"].as_object_mut().unwrap();
+            origins.remove("persistent");
+            origins.insert("onExpire".into(), on_expire_from);
+            serde_json::from_value::<Vm>(vm).unwrap()
+        };
+        for spec in [json!({}), json!({ "ttlSeconds": 7200 })] {
+            let entry: VmEntry = serde_json::from_value(json!({ "spec": spec })).unwrap();
+            let from = json!({ "from": "builtIn" });
+            for before in [shown(&spec), old(spec, from)] {
+                assert_eq!(changes(&before, &expected(&before, &entry)), [""; 0]);
+            }
+        }
+        // Somebody has given it an end by hand.
+        let entry: VmEntry = serde_json::from_value(json!({ "spec": {} })).unwrap();
+        let stops = shown(&json!({ "ttlSeconds": 7200 }));
+        let after = expected(&stops, &entry);
+        assert_eq!(
+            changes(&stops, &after),
+            ["spec.onExpire", "spec.ttlSeconds"]
+        );
+    }
 }

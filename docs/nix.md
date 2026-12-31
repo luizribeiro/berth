@@ -111,9 +111,10 @@ $ journalctl -u roost-converge     # what it did
   it with `roost vm show`, and start or stop it.
 - **A node that is down** is reported. Its VMs are never made a second time
   elsewhere.
-- **A VM with an end** (`spec.ttlSeconds`) is stopped then. It cannot be declared
-  with `onExpire = "delete"`, because the next run would make it again, without
-  its data.
+- **A declared VM is persistent**, whatever the default of its project is. With
+  `spec.ttlSeconds` it is stopped at a time and keeps its disks. It cannot have
+  `persistent = false` or one of the timers of ephemeral VMs, because the next
+  run would make it again, without its data.
 - **A local image** has `source.file`, such as a path in the store. The service
   uploads it when its content changes.
 

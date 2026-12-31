@@ -227,7 +227,7 @@ async fn only_the_user_daemon_owner_can_opt_into_the_configured_manifest() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn user_manifest_removal_respects_protection_and_data_retention() {
-    let spec = json!({ "memory": { "mib": 128 } });
+    let spec = json!({ "memory": { "mib": 128 }, "persistent": true });
     let mut protected = spec.clone();
     protected["protected"] = json!(true);
     let nix = Converger::user(&json!({
@@ -419,13 +419,21 @@ async fn the_converger_lets_in_whom_root_declared() {
     let nix = Converger::new(&manifest(&old)).await;
     let mut create = old.clone();
     create["name"] = json!("web");
+    // A default would say whether this one stays.
+    let refused = nix.ask("POST", "/v1/vms", &create).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    create["spec"]["persistent"] = json!(true);
     let made = nix.ask("POST", "/v1/vms", &create).await;
     assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
     let made: roost_api::VmCreated = serde_json::from_value(made.body).unwrap();
     nix.world.idle(&made.vm).await;
 
     let web = "/v1/vms/web?project=lab";
-    let body = |vm: &Value| json!({ "spec": vm["spec"] });
+    let body = |vm: &Value| {
+        let mut body = json!({ "spec": vm["spec"] });
+        body["spec"]["persistent"] = json!(true);
+        body
+    };
     let refused = nix.ask("PUT", web, &body(&new)).await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
     let refused = nix.ask("PATCH", web, &body(&new)).await;
@@ -540,7 +548,7 @@ async fn the_converger_alone_changes_nothing() {
 /// Once an entry is gone, the file cannot say what should happen to its data, so roostd remembers.
 #[tokio::test(flavor = "multi_thread")]
 async fn data_goes_only_with_an_entry_that_said_so() {
-    let spec = json!({ "memory": { "mib": 128 } });
+    let spec = json!({ "memory": { "mib": 128 }, "persistent": true });
     let size = json!({ "size": 1 });
     let vm = |on_remove: &str| json!({ "project": "lab", "spec": spec, "onRemove": on_remove });
     let volume = |on_remove: &str| json!({ "project": "lab", "spec": size, "onRemove": on_remove });
@@ -650,7 +658,9 @@ impl Converger {
 async fn a_vm_that_another_node_declares_is_neither_shown_nor_changed() {
     let spec = |of: &str| {
         let user_data = format!("password: of-{of}");
-        json!({ "memory": { "mib": 128 }, "cloudInit": { "userData": user_data } })
+        json!({
+            "persistent": true, "memory": { "mib": 128 }, "cloudInit": { "userData": user_data },
+        })
     };
     let here = json!({ "project": "lab", "spec": spec("home"), "onRemove": "deleteData" });
     let nix = Converger::new(&json!({ "version": 1, "vms": { "web": here } })).await;
@@ -707,7 +717,8 @@ async fn a_vm_that_another_node_declares_is_neither_shown_nor_changed() {
 #[tokio::test(flavor = "multi_thread")]
 async fn nobody_else_makes_or_hands_over_a_vm_as_the_converger() {
     let declared = json!({
-        "memory": { "mib": 128 }, "cloudInit": { "userData": "password: of-root" },
+        "persistent": true, "memory": { "mib": 128 },
+        "cloudInit": { "userData": "password: of-root" },
     });
     let nix = Converger::new(&json!({
         "version": 1,
