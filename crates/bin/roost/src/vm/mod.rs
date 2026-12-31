@@ -370,6 +370,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
                 name,
                 project: to_project,
                 labels: labels.labels(),
+                persistent: None,
             };
             let client = app.client().await?;
             let created = client.call(&ops::VM_CLONE, which.path(), which.query(), body);

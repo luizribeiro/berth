@@ -173,7 +173,8 @@ through that type. They have to agree, because roostd lets the converger do only
   comparing `lifetime()` before and after, and a create, a clone or a restored backup by its result. The roles operator and admin
   have it. A custom role without it can only make ephemeral VMs.
 - `CloneVm` can say `persistent: false`, so such a person can still copy a persistent template. The copy is not protected,
-  whatever the source is.
+  whatever the source is. With `persistent: true` the copy stays, also if the source is ephemeral or has a time at which it is
+  stopped, and that takes `vm.persist`.
 - **Limits.** `limits.vm` gets `persistent`, `idleTimeoutSeconds`, `keepStoppedSeconds` and `deleteAfterSeconds`. They hold for
   everybody. For a new VM they are filled in where nobody chose a value. From a VM that exists they take nothing, and only keep it
   from getting more, as today. With `persistent: false`, a plain create makes an ephemeral VM, and a request for a persistent one

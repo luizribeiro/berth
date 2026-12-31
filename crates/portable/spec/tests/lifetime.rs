@@ -3,8 +3,8 @@
 
 use proptest::prelude::*;
 use roost_spec::{
-    Asker, CompleteSpec, Completed, FieldError, Level, Lifetime, MAX_EPHEMERAL_SECONDS, SpecChange,
-    VmSpec, code, merge, write_out,
+    Asker, CompleteSpec, Completed, FieldError, Level, Lifetime, MAX_EPHEMERAL_SECONDS, NicSpec,
+    SpecChange, VmSpec, code, merge, write_out,
 };
 use roost_types::{
     CutBy, FieldOrigin, Millis, Origins, Reach, SettingLimits, SettingOrigin, VmDefaults,
@@ -601,6 +601,60 @@ fn a_clone_lives_as_long_as_a_new_vm_may() {
         // It is a VM that somebody could have asked for.
         let again = roost_spec::resolve(&clone.spec, Asker::Person, &[]).unwrap();
         assert_eq!(again.spec, clone.spec);
+    }
+}
+
+#[test]
+fn a_copy_can_have_a_lifetime_of_its_own() {
+    let limits = json!({ "vm": { "deleteAfterSeconds": DAY, "idleTimeoutSeconds": 600 } });
+    let limits: SettingLimits = serde_json::from_value(limits).unwrap();
+    let level = [Level::new(SettingOrigin::Fleet, None, Some(&limits))];
+    let limited = Lifetime::Ephemeral {
+        idle: Some(600),
+        keep_stopped: None,
+        delete_after: Some(DAY),
+    };
+    let reach = |vm: &Completed| vm.spec.nics().values().map(NicSpec::reach).max();
+    for (vm, _) in vms() {
+        for (persistent, levels, lifetime) in [
+            (true, &[][..], stays(None)),
+            (true, &level[..], stays(None)),
+            (false, &[], unused(HOUR, WEEK)),
+            (false, &level, limited),
+        ] {
+            let copy = vm.copied(Some(persistent), levels);
+            assert_eq!(copy.spec.lifetime(), lifetime);
+            let is_unprotected =
+                vm.spec.protected == Some(false) && !vm.origins.contains_key("protected");
+            assert_eq!(copy.spec.protected(), persistent && !is_unprotected);
+            assert!(reach(&copy) <= reach(&vm));
+            assert_eq!(origin(&copy, "persistent"), None);
+            // It is a VM that somebody could have asked for.
+            let again = roost_spec::resolve(&copy.spec, Asker::Person, levels).unwrap();
+            assert_eq!(again.spec, copy.spec);
+        }
+        assert_eq!(vm.copied(None, &[]), vm.for_clone());
+    }
+
+    // What it lacks and a limit demands, nobody has chosen.
+    let hour = resolve(json!({ "deleteAfterSeconds": HOUR }));
+    let copy = hour.copied(None, &level);
+    let expected = Lifetime::Ephemeral {
+        idle: Some(600),
+        keep_stopped: None,
+        delete_after: Some(HOUR),
+    };
+    assert_eq!(copy.spec.lifetime(), expected);
+    let of_limit = Some(SettingOrigin::Limit);
+    assert_eq!(origin(&copy, "idleTimeoutSeconds"), of_limit);
+
+    // What somebody opened stays open.
+    for chosen in [Reach::Internet, Reach::Lan, Reach::All] {
+        let nics = json!({ "nics": { "lan": { "reach": chosen } }, "protected": true });
+        let copy = resolve(nics).copied(Some(false), &[]);
+        assert_eq!(reach(&copy), Some(chosen));
+        assert_eq!(origin(&copy, "nics.lan.reach"), None);
+        assert!(!copy.spec.protected());
     }
 }
 

@@ -578,6 +578,50 @@ impl Completed {
         }
         Self { spec, origins }
     }
+
+    /// [`Self::for_clone`] in a project with these levels. With `persistent`, the copy has the lifetime
+    /// of a new VM that says only that, and what comes with it. Otherwise it lives as long as the
+    /// original, which nobody has to choose again, so only timers that it lacks come from a limit.
+    ///
+    /// Whether the copy is within the limits is still to be checked.
+    #[must_use]
+    pub fn copied(&self, persistent: Option<bool>, levels: &[Level<'_>]) -> Self {
+        let Self { spec, mut origins } = self.for_clone();
+        let mut spec = spec.0;
+        if persistent.is_some() {
+            let words = Words {
+                persistent,
+                ..Words::default()
+            };
+            words.write_to(&mut spec);
+            origins.retain(|path, _| !WITH_DEFAULT.contains(&&**path));
+        }
+        let mut fill = Fill {
+            levels,
+            origins,
+            lived: None,
+        };
+        fill.lifetime(&mut spec, Asker::Person);
+        if persistent.is_some() {
+            let lifetime = Words::of(&spec).lifetime();
+            if lifetime.is_ephemeral() || fill.origins.contains_key(path::PROTECTED) {
+                let by_default = built_in::protected(Asker::Person, lifetime);
+                spec.protected = None;
+                fill.field(path::PROTECTED, &mut spec.protected, |_| None, by_default);
+            }
+            // Never further than the original, because nobody said that the copy may.
+            let most = built_in::reach(lifetime);
+            for (name, nic) in spec.nics.iter_mut().flatten() {
+                if fill.origins.contains_key(&path::reach(name)) {
+                    nic.reach = nic.reach.min(Some(most));
+                }
+            }
+        }
+        Self {
+            spec: CompleteSpec(spec),
+            origins: fill.origins,
+        }
+    }
 }
 
 /// Checks values that no VM has yet by the rules for those of a VM.

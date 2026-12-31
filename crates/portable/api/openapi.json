@@ -1571,6 +1571,13 @@
             "$ref": "#/components/schemas/Name",
             "description": "Also the host name of the copy, if its image has cloud-init."
           },
+          "persistent": {
+            "description": "Whether the copy is persistent, whatever the source is. It then has the lifetime of a new VM\nthat says only this, and with `false` nothing protects it from its deletion. The copy lives as\nlong as the source when absent, counted from when it is made.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "project": {
             "anyOf": [
               {

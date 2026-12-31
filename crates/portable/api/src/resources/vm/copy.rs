@@ -54,6 +54,27 @@ pub struct CloneVm {
     pub project: Option<Name>,
     #[serde(default)]
     pub labels: Labels,
+    /// Whether the copy is persistent, whatever the source is. It then has the lifetime of a new VM
+    /// that says only this, and with `false` nothing protects it from its deletion. The copy lives as
+    /// long as the source when absent, counted from when it is made.
+    // A node tells a repeated request by its bytes, and those from before have no such field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persistent: Option<bool>,
 }
 
 json_payload!(CloneVm);
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_clone_from_before_can_be_asked_for_again() {
+        let before = json!({ "id": null, "name": "copy", "project": null, "labels": {} });
+        let clone: CloneVm = serde_json::from_value(before.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&clone).unwrap(), before);
+    }
+}

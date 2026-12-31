@@ -3541,6 +3541,7 @@
     "vm.clone labels",
     "vm.clone name",
     "vm.clone path vm",
+    "vm.clone persistent",
     "vm.clone project",
     "vm.clone query project",
     "vm.connect path vm",

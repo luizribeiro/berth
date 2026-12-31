@@ -826,12 +826,16 @@ impl Node {
         let project = project_named(self.deps.late.fleet()?.roster().policy(), project)?;
         hear_of_project(&self.deps, &project.name).await?;
         let here = settings::Here::now(&self.deps)?;
-        let mut definition = self.duplicate(&original.definition);
         let levels = here.levels(&project.name);
+        let completed = original.definition.completed();
+        let completed = settings::copied(&completed, clone.persistent, &levels)?;
+        let mut definition = self.duplicate(&original.definition, completed);
         let mut over = self.over_limit(None, &definition, &levels).await?;
-        for field in over.iter_mut().filter(|field| Lifetime::has(&field.path)) {
-            // The request has no such field.
-            field.message += "; a copy has the lifetime of the VM that it is made from";
+        if clone.persistent.is_none() {
+            for field in over.iter_mut().filter(|field| Lifetime::has(&field.path)) {
+                field.message += "; a copy that does not say `persistent` has the lifetime of the VM \
+                                  that it is made from";
+            }
         }
         if !over.is_empty() {
             return Err(Problem::unprocessable(over));
@@ -939,8 +943,8 @@ impl Node {
     }
 
     /// The same disks with the same content, and nothing that tells one guest from another.
-    fn duplicate(&self, original: &Definition) -> Definition {
-        let Completed { mut spec, origins } = original.completed().for_clone();
+    fn duplicate(&self, original: &Definition, copied: Completed) -> Definition {
+        let Completed { mut spec, origins } = copied;
         let mut disks = original.disks.clone();
         for (name, row) in &mut disks {
             let from = std::mem::replace(&mut row.volume, self.new_volume());

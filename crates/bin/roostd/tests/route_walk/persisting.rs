@@ -347,7 +347,7 @@ async fn nobody_keeps_a_new_vm_beyond_a_limit() {
     );
 }
 
-/// The copy has the lifetime of its original.
+/// The copy has the lifetime of its original unless the request says otherwise.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_copy_of_a_vm_that_stays_takes_the_right() {
     let world = world().await;
@@ -359,24 +359,52 @@ async fn a_copy_of_a_vm_that_stays_takes_the_right() {
         ..RoleSpec::default()
     };
     world.fleet.put("keyless", &PolicySpec::Role(role));
-    let copy = async |of: &Vm, caller: Caller, called: &str| {
+    let copy = async |of: &Vm, caller: Caller, called: &str, persistent: Option<bool>| {
+        world.idle(of).await;
         let path = format!("/v1/vms/{}/clone", of.metadata.id);
-        let clone = request("POST", &path, &json!({ "name": called }));
+        let clone = json!({ "name": called, "persistent": persistent });
+        let clone = request("POST", &path, &clone);
         world.ask(caller, ops::VM_CLONE.spec, clone).await
     };
     for (called, end) in [("web", json!({})), ("clock", json!({ "ttlSeconds": 3600 }))] {
         assert_done(&world.create_as(Caller::Admin, called, &end).await);
         let vm = world.vm_named(called).await;
         stop(&world, &vm).await;
-        assert_refused(&copy(&vm, TEMPORARY, "no").await);
-        assert_done(&copy(&vm, Caller::Admin, &format!("{called}-2")).await);
+        assert_refused(&copy(&vm, TEMPORARY, "no", None).await);
+        assert_done(&copy(&vm, Caller::Admin, &format!("{called}-2"), None).await);
     }
-    assert_done(&world.create_as(TEMPORARY, "job", &ends(3600)).await);
+    let end = json!({ "deleteAfterSeconds": 3600 });
+    assert_done(&world.create_as(TEMPORARY, "job", &end).await);
     let job = world.vm_named("job").await;
     stop(&world, &job).await;
-    let copied = copy(&job, TEMPORARY, "job-2").await;
+    let copied = copy(&job, TEMPORARY, "job-2", None).await;
     assert_done(&copied);
     assert_eq!(copied.body["vm"]["spec"]["persistent"], false);
+
+    // The copy can have a lifetime of its own.
+    let stays = Some(true);
+    assert_refused(&copy(&job, TEMPORARY, "no", stays).await);
+    let kept = copy(&job, Caller::Admin, "job-3", stays).await;
+    assert_done(&kept);
+    let spec = &kept.body["vm"]["spec"];
+    assert_eq!(
+        (&spec["persistent"], &spec["protected"]),
+        (&json!(true), &json!(true))
+    );
+    let web = world.vm_named("web").await;
+    assert_eq!(web.spec.protected, Some(true));
+    let limits = json!({ "limits": { "vm": { "deleteAfterSeconds": 3600 } } });
+    let settings: FleetSettings = serde_json::from_value(limits).unwrap();
+    world.fleet.put("fleet", &PolicySpec::Settings(settings));
+    assert_refused(&copy(&web, TEMPORARY, "no", None).await);
+    let copied = copy(&web, TEMPORARY, "web-3", Some(false)).await;
+    assert_done(&copied);
+    let spec = &copied.body["vm"]["spec"];
+    assert_eq!(
+        (&spec["persistent"], &spec["protected"]),
+        (&json!(false), &json!(false))
+    );
+    assert_eq!(spec["deleteAfterSeconds"], 3600);
 }
 
 /// Whoever restores a backup sends the spec, so what the backup says decides nothing.

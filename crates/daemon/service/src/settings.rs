@@ -327,6 +327,16 @@ pub fn changed(
     check_timers(completed.map_err(Problem::unprocessable)?)
 }
 
+/// The spec of a copy of a VM in a project with these levels, for whoever decides about the copy and
+/// for whoever makes it. The limits are still to be compared.
+pub fn copied(
+    original: &Completed,
+    persistent: Option<bool>,
+    levels: &[Level<'_>],
+) -> Result<Completed, Problem> {
+    check_timers(original.copied(persistent, levels))
+}
+
 /// What a whole new spec means. A manager writes what its manifest says and nothing that it read, so
 /// for it a value that happens to be the default is a choice like any other.
 pub fn put<'a>(spec: &'a VmSpec, options: &WriteOptions) -> SpecChange<'a> {
