@@ -601,6 +601,50 @@ async fn no_change_of_a_default_reaches_a_vm_that_is_there() {
     }
 }
 
+/// Whoever got no answer may have made the VM while new ones stayed by default.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_create_finds_a_protected_vm_whatever_the_default_is_by_now() {
+    let world = world().await;
+    let body = |called: &str| {
+        let id = VmId::new(world.deps.clock.now(), rand::random());
+        json!({ "id": id, "name": called, "project": "lab", "spec": {
+            "memory": { "mib": 128 }, "protected": true,
+        } })
+    };
+    let create = async |by: Caller, body: &Value| {
+        let request = request("POST", "/v1/vms", body);
+        world.ask(by, ops::VM_CREATE.spec, request).await
+    };
+    let made = [
+        (Caller::Admin, body("signed")),
+        (Caller::Root, body("unsigned")),
+    ];
+    for (by, body) in &made {
+        assert_done(&create(*by, body).await);
+    }
+    by_default(&world, &json!({ "persistent": false }), &json!({}));
+    for (by, made) in &made {
+        let again = create(*by, made).await;
+        assert_done(&again);
+        let vm = &again.body["vm"];
+        assert_eq!(vm["metadata"]["id"], made["id"]);
+        assert_eq!(vm["spec"]["persistent"], true);
+        let plan = json!({ "id": made["id"], "project": "lab", "spec": made["spec"] });
+        let plan = request("POST", "/v1/placement/plan", &plan);
+        assert_done(&world.ask(*by, ops::PLACEMENT_PLAN.spec, plan).await);
+        let new = create(*by, &body("new")).await;
+        let status = StatusCode::UNPROCESSABLE_ENTITY;
+        assert_eq!(new.status, status, "{}", new.body);
+        let field = &new.body["fields"][0];
+        assert_eq!(
+            (&field["path"], &field["code"]),
+            (&json!("protected"), &json!("conflict"))
+        );
+        let message = field["message"].as_str().unwrap();
+        assert!(message.contains("persistent: true"), "{message}");
+    }
+}
+
 /// Without a hard end in the limits, the VM lives for as long as somebody uses it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_vm_that_may_not_stay_waits_for_somebody_who_uses_it() {

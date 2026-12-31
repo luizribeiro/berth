@@ -15,6 +15,7 @@ use roost_spec::{
 };
 use roost_types::{
     Manager, Millis, Name, Reach, SettingOrigin, USUAL_CPU_WEIGHT, UniqueName, UnixMillis,
+    VmDefaults,
 };
 
 use crate::{Deps, NodeConfig, WriteOptions};
@@ -126,9 +127,9 @@ pub fn complete_for(
     complete_within(context, by, manager, asked, project, |levels| levels)
 }
 
-/// The same for a request that may have made its VM before. A limit that came later says nothing about
-/// that one, and whoever repeats the request wants to know what became of it. Only if a limit is in
-/// the way, `is_made` has to find out.
+/// The same for a request that may have made its VM before. What somebody has set since then says
+/// nothing about that one, and whoever repeats the request wants to know what became of it. Only if a
+/// setting is in the way, `is_made` has to find out.
 pub async fn complete_or_find(
     context: &AuthContext<'_>,
     by: &Principal,
@@ -137,22 +138,24 @@ pub async fn complete_or_find(
     project: &Name,
     is_made: impl Future<Output = Result<bool, Problem>>,
 ) -> Result<Completed, Problem> {
-    let is_limit = |field: &FieldError| field.code == code::OVER_LIMIT;
     let refused = match complete_for(context, by, manager, asked, project) {
-        Err(problem) if !problem.fields.is_empty() && problem.fields.iter().all(is_limit) => {
-            problem
-        }
+        Err(problem) if !problem.fields.is_empty() => problem,
         done => return done,
     };
+    let Ok(made) = complete_made(context, by, manager, asked, project) else {
+        // It is wrong whatever the settings are.
+        return Err(refused);
+    };
     match is_made.await {
-        Ok(true) => complete_made(context, by, manager, asked, project),
+        Ok(true) => Ok(made),
         Ok(false) => Err(refused),
-        // Most requests are new, so the limit is what the caller has to hear.
+        // Most requests are new, so the setting is what the caller has to hear.
         Err(unknown) => Err(refused.with_hint(unknown.detail)),
     }
 }
 
-/// The same for a request that has made its VM.
+/// The same for a request that has made its VM. A VM that stays can have everything that one can ask
+/// for without a word about its lifetime, so that is what such a request made.
 fn complete_made(
     context: &AuthContext<'_>,
     by: &Principal,
@@ -160,10 +163,12 @@ fn complete_made(
     asked: &VmSpec,
     project: &Name,
 ) -> Result<Completed, Problem> {
-    complete_within(context, by, manager, asked, project, |levels| {
-        let defaults = levels.into_iter();
-        let defaults = defaults.map(|level| Level::new(level.origin, Some(level.defaults), None));
-        defaults.collect()
+    let stays = VmDefaults {
+        persistent: Some(true),
+        ..VmDefaults::default()
+    };
+    complete_within(context, by, manager, asked, project, |_| {
+        vec![Level::new(SettingOrigin::Unknown, Some(&stays), None)]
     })
 }
 
@@ -514,6 +519,61 @@ mod tests {
                 lifetime.delete_after(),
             );
             assert_eq!(found, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_setting_is_no_answer_to_whoever_repeats_a_request() {
+        let settings =
+            json!({ "defaults": { "persistent": false }, "limits": { "vm": { "vcpus": 1 } } });
+        let policy = with_settings(settings);
+        let context = AuthContext {
+            fleet: FleetId::new([1; 16]),
+            policy: &policy,
+            nodes: &Nodes::new(),
+            me: ME,
+            home: ME,
+            now: NOW,
+        };
+        let root = Principal::LocalAdmin {
+            node: ME,
+            uid: 0,
+            manifest: None,
+        };
+        let ask = async |spec: Value, is_made: Option<Result<bool, Problem>>| {
+            let spec = serde_json::from_value(spec).unwrap();
+            let is_made = async { is_made.expect("nobody has to ask") };
+            complete_or_find(&context, &root, None, &spec, &name("lab"), is_made).await
+        };
+        for in_the_way in [
+            json!({ "cpu": { "vcpus": 2 } }),
+            json!({ "protected": true }),
+            json!({ "protected": true, "cpu": { "vcpus": 2 } }),
+        ] {
+            let found = ask(in_the_way.clone(), Some(Ok(true))).await.unwrap();
+            assert!(!found.spec.lifetime().is_ephemeral());
+            assert!(found.stays_by_default());
+            // It is not known which one it was.
+            let origin = found.origins["persistent"].from;
+            assert_eq!(origin, SettingOrigin::Unknown);
+            let new = ask(in_the_way.clone(), Some(Ok(false))).await.unwrap_err();
+            assert_eq!((new.fields.is_empty(), &new.hint), (false, &None));
+            let unknown = Err(Problem::new(
+                roost_api::ProblemCode::Unavailable,
+                "attic is off",
+            ));
+            let unsure = ask(in_the_way, Some(unknown)).await.unwrap_err();
+            assert_eq!(unsure.fields, new.fields);
+            assert_eq!(unsure.hint.as_deref(), Some("attic is off"));
+        }
+        let plain = ask(json!({}), None).await.unwrap();
+        assert!(plain.spec.lifetime().is_ephemeral());
+        // Nobody can have made a VM with these.
+        for wrong in [
+            json!({ "cpu": { "vcpus": 0 } }),
+            json!({ "persistent": false, "protected": true }),
+        ] {
+            assert!(!ask(wrong, None).await.unwrap_err().fields.is_empty());
         }
     }
 
