@@ -2511,6 +2511,535 @@
     }
   },
   {
+    "title": "vm persistent with a stop time",
+    "schema": 10,
+    "value": {
+      "agentUser": null,
+      "askedBy": "{\"localAdmin\":{\"node\":\"n_n3f2xhyee4fxyzbrywamfffk4q\",\"uid\":0,\"manifest\":null}}",
+      "body": "e1c0b446bbe58589133a81ccf6f906de6fbbb03414a53a35bddb3bb840386f50",
+      "chain": {
+        "links": [
+          {
+            "grant": null,
+            "node": "n_n3f2xhyee4fxyzbrywamfffk4q",
+            "privileges": [],
+            "vm": "01a2c9b1-483b-79ea-be2e-8ea13126c787"
+          }
+        ],
+        "root": {
+          "localAdmin": {
+            "node": "n_n3f2xhyee4fxyzbrywamfffk4q",
+            "uid": 0
+          }
+        }
+      },
+      "createdAt": 1798680168510,
+      "definition": {
+        "abi": {
+          "backend": "fake",
+          "digest": "26eb9ac6665297d44f4b0da01eddd9b63dbdaf1b493002fd4acf0a75410ad81b",
+          "machine": "fake-1",
+          "platformRev": 1
+        },
+        "agent": "noSystem",
+        "applied": true,
+        "disks": {
+          "root": {
+            "base": null,
+            "made": "forTheVm",
+            "size": 1,
+            "volume": "01a2c9b1-483d-7a6a-80a6-fa5be55882a5"
+          }
+        },
+        "forwards": [],
+        "generation": 1,
+        "has": [
+          "boot.uefi",
+          "nvram.persistent",
+          "abi.mac",
+          "net.reach-lan",
+          "abi.disk-serial",
+          "abi.smbios",
+          "identity.vmgenid",
+          "cpu.nested-off",
+          "guest-channel.vsock",
+          "lifecycle.readopt",
+          "stop.cause.guest"
+        ],
+        "identity": {
+          "disk_serials": {
+            "disk-root": "OZCEFXQZHNJ4REP3"
+          },
+          "macs": {
+            "nic-lan": "5a:4f:92:c4:4b:3d"
+          },
+          "ports": {
+            "disk-root": 0,
+            "nic-lan": 1
+          },
+          "smbios_uuid": "3cee406d-fb1b-4a94-a033-39b53e7e866a",
+          "vmgenid": "454e6c0b-4de8-427c-8935-a6b109a1c919"
+        },
+        "launch": 1,
+        "nvram": "01a2c9b1-483d-7b37-bb99-8d3f32bf00e4",
+        "nvramFrom": null,
+        "origins": {
+          "agent.install": {
+            "from": "builtIn"
+          },
+          "autostart.enabled": {
+            "from": "builtIn"
+          },
+          "cpu.model": {
+            "from": "builtIn"
+          },
+          "cpu.nested": {
+            "from": "builtIn"
+          },
+          "cpu.vcpus": {
+            "from": "builtIn"
+          },
+          "cpu.weight": {
+            "from": "builtIn"
+          },
+          "memory.mib": {
+            "from": "builtIn"
+          },
+          "nics": {
+            "from": "builtIn"
+          },
+          "nics.lan.reach": {
+            "from": "builtIn"
+          },
+          "runStrategy": {
+            "from": "builtIn"
+          },
+          "stop.gracefulTimeoutSeconds": {
+            "from": "builtIn"
+          }
+        },
+        "pins": {},
+        "runtime": "d8343f6c1159a9c0d68dda23fc69fc04ae1efc21acbff42a6c4e484e93eec3f9",
+        "seed": null,
+        "spec": {
+          "agent": {
+            "install": "on"
+          },
+          "autostart": {
+            "enabled": false,
+            "order": 0
+          },
+          "cpu": {
+            "model": "host",
+            "nested": false,
+            "vcpus": 2,
+            "weight": 100
+          },
+          "disks": {
+            "root": {
+              "readOnly": false,
+              "size": 1,
+              "source": "blank",
+              "storage": "default"
+            }
+          },
+          "firmware": {
+            "kind": "uefi",
+            "secureBoot": false
+          },
+          "memory": {
+            "mib": 2048
+          },
+          "nics": {
+            "lan": {
+              "forwards": {},
+              "network": "user",
+              "reach": "lan"
+            }
+          },
+          "onExpire": "stop",
+          "persistent": true,
+          "placement": {
+            "prefer": {
+              "strategy": "balanced"
+            },
+            "require": {
+              "capabilities": [],
+              "nodeLabels": {},
+              "notOn": []
+            },
+            "target": "auto"
+          },
+          "protected": false,
+          "runStrategy": "rerunOnFailure",
+          "stop": {
+            "gracefulTimeoutSeconds": 90
+          },
+          "ttlSeconds": 7200
+        },
+        "unchecked": null
+      },
+      "desiredPower": "running",
+      "digestKey": [
+        19,
+        171,
+        20,
+        8,
+        109,
+        97,
+        184,
+        64,
+        195,
+        180,
+        111,
+        112,
+        88,
+        30,
+        89,
+        213,
+        242,
+        145,
+        23,
+        11,
+        145,
+        127,
+        2,
+        100,
+        180,
+        180,
+        86,
+        33,
+        32,
+        196,
+        9,
+        66
+      ],
+      "drop": [],
+      "evidence": {
+        "headers": [],
+        "lease": null,
+        "proof": "wgEQtATGVDonGi0PeKSaxxlEnxxuX24zZjJ4aHllZTRmeHl6YnJ5d2FtZmZmazRxAQAAAAEQbsurnwQnC3xkMcWAwpSq5AEQbsurnwQnC3xkMcWAwpSq5ARQT1NUBy92MS92bXMgrxNJufX5oaagQE3qNtzJSZvLJcmtwRK3zJqTyuQfMmIBIOHAtEa75YWJEzqBzPb5Bt5vu7A0FKU6Nb3bO7hAOG9Q5oa5wCJ-Pe4RachRuhFnx7uQxc2sNJvlyM2sNCEDErxcoDJqq1ycpJQujJiLGpYqyv1SoxGueUzL49wlmqRA24SZqZZO3IOLvGdj0VJczTspLPDEJaCWIbwfjyvts7Nkz1Lc_blEtaxGHeOaOm5f-uFnkmP31Fwq4iQvikY0OQ"
+      },
+      "failure": null,
+      "hadAgent": null,
+      "id": "01a2c9b1-483b-79ea-be2e-8ea13126c787",
+      "inherited": null,
+      "labels": {},
+      "lastRun": "01a2c9b1-492e-7000-8000-000000010000",
+      "lastStop": null,
+      "launches": 1,
+      "lock": null,
+      "manager": null,
+      "mustClaim": false,
+      "name": "stays",
+      "project": {
+        "id": "o_wqcmmvb2e4nc2d3yusnmogket4",
+        "name": "default"
+      },
+      "ran": {
+        "identity": {
+          "disk_serials": {
+            "disk-root": "OZCEFXQZHNJ4REP3"
+          },
+          "macs": {
+            "nic-lan": "5a:4f:92:c4:4b:3d"
+          },
+          "ports": {
+            "disk-root": 0,
+            "nic-lan": 1
+          },
+          "smbios_uuid": "3cee406d-fb1b-4a94-a033-39b53e7e866a",
+          "vmgenid": "454e6c0b-4de8-427c-8935-a6b109a1c919"
+        },
+        "knowsCards": true,
+        "ownSystems": {
+          "01a2c9b1-483d-7a6a-80a6-fa5be55882a5": {
+            "disk_serials": {
+              "disk-root": "OZCEFXQZHNJ4REP3"
+            },
+            "macs": {
+              "nic-lan": "5a:4f:92:c4:4b:3d"
+            },
+            "ports": {
+              "disk-root": 0,
+              "nic-lan": 1
+            },
+            "smbios_uuid": "3cee406d-fb1b-4a94-a033-39b53e7e866a",
+            "vmgenid": "454e6c0b-4de8-427c-8935-a6b109a1c919"
+          }
+        },
+        "system": "01a2c9b1-483d-7a6a-80a6-fa5be55882a5"
+      },
+      "running": null,
+      "signed": "xAEQtATGVDonGi0PeKSaxxlEnxABosmxSDt56r4ujqExJseHEG7Lq58EJwt8ZDHFgMKUquQBBXN0YXlzB2RlZmF1bHQQtATGVDonGi0PeKSaxxlEnyDzmEuZdsq7Em3D3vTm9Ekq8FJ3TRWly-aKRyREBj1gTQMQbsurnwQnC3xkMcWAwpSq5AABEAGiybFIO3nqvi6OoTEmx4cQbsurnwQnC3xkMcWAwpSq5AAAEAGiybFIPnADolGhDCk_BD6-kMXNrDQAIQMSvFygMmqrXJyklC6MmIsalirK_VKjEa55TMvj3CWapECOEkM2u7NPIm9INTPD3qWWxAZ7mIOjvhxUuWEGBdoWEiODbTq5bKdsMau_s9_MZU3BJA-IY8p4fzXmZXg3axT1",
+      "unused": []
+    }
+  },
+  {
+    "title": "vm ephemeral with a hard end",
+    "schema": 10,
+    "value": {
+      "agentUser": null,
+      "askedBy": "{\"localAdmin\":{\"node\":\"n_n3f2xhyee4fxyzbrywamfffk4q\",\"uid\":0,\"manifest\":null}}",
+      "body": "2314f05352e7bd795087c87ec139af8a1e0e450ab096d66334837b2f813c0628",
+      "chain": {
+        "links": [
+          {
+            "grant": null,
+            "node": "n_n3f2xhyee4fxyzbrywamfffk4q",
+            "privileges": [],
+            "vm": "01a2c9b1-4960-793c-9aa8-39dbfaaa14c4"
+          }
+        ],
+        "root": {
+          "localAdmin": {
+            "node": "n_n3f2xhyee4fxyzbrywamfffk4q",
+            "uid": 0
+          }
+        }
+      },
+      "createdAt": 1798680168802,
+      "definition": {
+        "abi": {
+          "backend": "fake",
+          "digest": "d819cac21453f2d0e3cd3e7758e5224b56e78b275ef71f5ac59f96b3a0ff18f6",
+          "machine": "fake-1",
+          "platformRev": 1
+        },
+        "agent": "noSystem",
+        "applied": true,
+        "disks": {
+          "root": {
+            "base": null,
+            "made": "forTheVm",
+            "size": 1,
+            "volume": "01a2c9b1-4962-7d6f-969f-88afe4793e66"
+          }
+        },
+        "forwards": [],
+        "generation": 1,
+        "has": [
+          "boot.uefi",
+          "nvram.persistent",
+          "abi.mac",
+          "net.reach-internet",
+          "abi.disk-serial",
+          "abi.smbios",
+          "identity.vmgenid",
+          "cpu.nested-off",
+          "guest-channel.vsock",
+          "lifecycle.readopt",
+          "stop.cause.guest"
+        ],
+        "identity": {
+          "disk_serials": {
+            "disk-root": "V3R2CHNHJCD4XXWK"
+          },
+          "macs": {
+            "nic-lan": "02:74:b7:83:e8:29"
+          },
+          "ports": {
+            "disk-root": 0,
+            "nic-lan": 1
+          },
+          "smbios_uuid": "e0c30901-a299-4f2c-8f22-b6e47b2b338d",
+          "vmgenid": "babc5636-7009-43cd-83ba-b2063b29c3f9"
+        },
+        "launch": 1,
+        "nvram": "01a2c9b1-4962-7c01-95ec-6fb697a1b638",
+        "nvramFrom": null,
+        "origins": {
+          "agent.install": {
+            "from": "builtIn"
+          },
+          "autostart.enabled": {
+            "from": "builtIn"
+          },
+          "cpu.model": {
+            "from": "builtIn"
+          },
+          "cpu.nested": {
+            "from": "builtIn"
+          },
+          "cpu.vcpus": {
+            "from": "builtIn"
+          },
+          "cpu.weight": {
+            "from": "builtIn"
+          },
+          "memory.mib": {
+            "from": "builtIn"
+          },
+          "nics": {
+            "from": "builtIn"
+          },
+          "nics.lan.reach": {
+            "from": "builtIn"
+          },
+          "runStrategy": {
+            "from": "builtIn"
+          },
+          "stop.gracefulTimeoutSeconds": {
+            "from": "builtIn"
+          }
+        },
+        "pins": {},
+        "runtime": "d8343f6c1159a9c0d68dda23fc69fc04ae1efc21acbff42a6c4e484e93eec3f9",
+        "seed": null,
+        "spec": {
+          "agent": {
+            "install": "on"
+          },
+          "autostart": {
+            "enabled": false,
+            "order": 0
+          },
+          "cpu": {
+            "model": "host",
+            "nested": false,
+            "vcpus": 2,
+            "weight": 100
+          },
+          "deleteAfterSeconds": 7200,
+          "disks": {
+            "root": {
+              "readOnly": false,
+              "size": 1,
+              "source": "blank",
+              "storage": "default"
+            }
+          },
+          "firmware": {
+            "kind": "uefi",
+            "secureBoot": false
+          },
+          "memory": {
+            "mib": 2048
+          },
+          "nics": {
+            "lan": {
+              "forwards": {},
+              "network": "user",
+              "reach": "internet"
+            }
+          },
+          "persistent": false,
+          "placement": {
+            "prefer": {
+              "strategy": "balanced"
+            },
+            "require": {
+              "capabilities": [],
+              "nodeLabels": {},
+              "notOn": []
+            },
+            "target": "auto"
+          },
+          "protected": false,
+          "runStrategy": "rerunOnFailure",
+          "stop": {
+            "gracefulTimeoutSeconds": 90
+          }
+        },
+        "unchecked": null
+      },
+      "desiredPower": "running",
+      "digestKey": [
+        105,
+        69,
+        57,
+        237,
+        172,
+        255,
+        15,
+        163,
+        78,
+        85,
+        161,
+        11,
+        143,
+        169,
+        61,
+        155,
+        27,
+        191,
+        68,
+        111,
+        53,
+        243,
+        173,
+        177,
+        219,
+        175,
+        35,
+        129,
+        237,
+        198,
+        47,
+        140
+      ],
+      "drop": [],
+      "evidence": {
+        "headers": [],
+        "lease": null,
+        "proof": "wgEQtATGVDonGi0PeKSaxxlEnxxuX24zZjJ4aHllZTRmeHl6YnJ5d2FtZmZmazRxAQAAAAEQbsurnwQnC3xkMcWAwpSq5AEQbsurnwQnC3xkMcWAwpSq5ARQT1NUBy92MS92bXMgrxNJufX5oaagQE3qNtzJSZvLJcmtwRK3zJqTyuQfMmIBICMU8FNS5715UIfIfsE5r4oeDkUKsJbWYzSDey-BPAYo8aA7b15RHApqIzRFMwYDX-CSxc2sNMDnyM2sNCEDErxcoDJqq1ycpJQujJiLGpYqyv1SoxGueUzL49wlmqRA7Qu7VuZu8XvAQoUFvuOL409IwiKPuGcJ_T57Ms0NCMVUv7W0MVJt9AFGAPviv0oS9nisR6hq4l3rNgOkhb0BCA"
+      },
+      "failure": null,
+      "hadAgent": null,
+      "id": "01a2c9b1-4960-793c-9aa8-39dbfaaa14c4",
+      "inherited": null,
+      "labels": {},
+      "lastRun": "01a2c9b1-4a42-7000-8000-000000010000",
+      "lastStop": null,
+      "launches": 1,
+      "lock": null,
+      "manager": null,
+      "mustClaim": false,
+      "name": "goes",
+      "project": {
+        "id": "o_wqcmmvb2e4nc2d3yusnmogket4",
+        "name": "default"
+      },
+      "ran": {
+        "identity": {
+          "disk_serials": {
+            "disk-root": "V3R2CHNHJCD4XXWK"
+          },
+          "macs": {
+            "nic-lan": "02:74:b7:83:e8:29"
+          },
+          "ports": {
+            "disk-root": 0,
+            "nic-lan": 1
+          },
+          "smbios_uuid": "e0c30901-a299-4f2c-8f22-b6e47b2b338d",
+          "vmgenid": "babc5636-7009-43cd-83ba-b2063b29c3f9"
+        },
+        "knowsCards": true,
+        "ownSystems": {
+          "01a2c9b1-4962-7d6f-969f-88afe4793e66": {
+            "disk_serials": {
+              "disk-root": "V3R2CHNHJCD4XXWK"
+            },
+            "macs": {
+              "nic-lan": "02:74:b7:83:e8:29"
+            },
+            "ports": {
+              "disk-root": 0,
+              "nic-lan": 1
+            },
+            "smbios_uuid": "e0c30901-a299-4f2c-8f22-b6e47b2b338d",
+            "vmgenid": "babc5636-7009-43cd-83ba-b2063b29c3f9"
+          }
+        },
+        "system": "01a2c9b1-4962-7d6f-969f-88afe4793e66"
+      },
+      "running": null,
+      "signed": "wwEQtATGVDonGi0PeKSaxxlEnxABosmxSWB5PJqoOdv6qhTEEG7Lq58EJwt8ZDHFgMKUquQBBGdvZXMHZGVmYXVsdBC0BMZUOicaLQ94pJrHGUSfIOocbPgXHi20W8oFbFMAwzfhDQppBCUGgCfFDiYJk9nhAxBuy6ufBCcLfGQxxYDClKrkAAEQAaLJsUlgeTyaqDnb-qoUxBBuy6ufBCcLfGQxxYDClKrkAAAQAaLJsUlifIWgqTOsYm-gSeKSxc2sNAAhAxK8XKAyaqtcnKSULoyYixqWKsr9UqMRrnlMy-PcJZqkQFMPkAfgSMXwQF-jnkixnIKKIrQoVi3HSmjoP0h_RjD0c5Mp3Rc58N5-6y_cGLCp753rQuo2RaF_ATp3jzAg3hc",
+      "unused": []
+    }
+  },
+  {
     "title": "operation 1",
     "schema": 9,
     "value": {

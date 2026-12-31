@@ -62,10 +62,7 @@ impl Call {
                 .collect(),
         };
         let needs = self.needs(&create, &spec, &[self.me()]).await?;
-        let end = settings::sooner_end(current, new).map(|end| match end {
-            SoonerEnd::Deleted => ChangeObject::Deleted,
-            SoonerEnd::Stopped => ChangeObject::Stopped,
-        });
+        let ends = settings::sooner_ends(current, new);
         let objects = |object| {
             let is_touched = match object {
                 ChangeObject::Switched => false,
@@ -73,7 +70,8 @@ impl Call {
                 ChangeObject::Nested => new.newly_nested(current),
                 // The node looks for this right on the VM, and the spec names the network.
                 ChangeObject::Opened => spec.reach() == Some(Reach::All),
-                ChangeObject::Deleted | ChangeObject::Stopped => end == Some(object),
+                ChangeObject::Deleted => ends.contains(&SoonerEnd::Deleted),
+                ChangeObject::Stopped => ends.contains(&SoonerEnd::Stopped),
             };
             Ok(when(is_touched, target))
         };
@@ -123,7 +121,8 @@ impl Call {
                 let project = found.its_project();
                 let project = project.ok_or_else(|| internal("a VM without a project"))?;
                 let (levels, owner) = (here.levels_of(&project), found.chain.as_ref());
-                let new = settings::changed(&stored, change, owner, &levels)?;
+                let age = settings::age(current.metadata.created_at, self.deps().clock.now());
+                let new = settings::changed(&stored, change, owner, &levels, age)?;
                 self.permit_change(&stored.spec, &new.spec, names_user_data(change))
                     .await?
             };

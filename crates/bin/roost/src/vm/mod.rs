@@ -24,8 +24,8 @@ use roost_api::{
 };
 use roost_caps::BackendId;
 use roost_client::{Client, ClientError};
-use roost_spec::{CpuModel, RunStrategy, VmSpec};
-use roost_types::{CutBy, GiB, Name, NetworkName, OnExpire, Reach, SettingOrigin, VmRef};
+use roost_spec::{CpuModel, RunStrategy, VmSpec, write_out};
+use roost_types::{CutBy, GiB, Name, NetworkName, Reach, SettingOrigin, VmRef};
 
 use crate::{
     app::App,
@@ -796,6 +796,10 @@ fn with_origin(vm: &Vm, path: &str, value: String) -> String {
 }
 
 fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
+    let mut vm = vm.clone();
+    // A node with an older version of Roost says in other words how long it lives.
+    write_out(&mut vm.spec, &mut vm.status.origins);
+    let vm = &vm;
     let (metadata, spec, status) = (&vm.metadata, &vm.spec, &vm.status);
     let from = |path: &str, value: Option<String>| value.map(|value| with_origin(vm, path, value));
     let mut lines = vec![
@@ -891,15 +895,16 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
         );
         add("addresses", Some(text));
     }
-    let end = match spec.on_expire {
-        Some(OnExpire::Delete) => "is deleted at",
-        Some(OnExpire::Stop) | None => "is stopped at",
+    add(
+        "persistent",
+        from("persistent", spec.persistent.map(output::yes)),
+    );
+    let (end, path) = if spec.persistent == Some(false) {
+        ("is deleted at", "deleteAfterSeconds")
+    } else {
+        ("is stopped at", "ttlSeconds")
     };
-    let time = status.expires_at.map(output::time);
-    add(end, from("ttlSeconds", time));
-    let on_expiry = spec.on_expire.filter(|_| status.expires_at.is_some());
-    let on_expiry = on_expiry.map(|action| action.to_string());
-    add("on expiry", from("onExpire", on_expiry));
+    add(end, from(path, status.expires_at.map(output::time)));
     let restarts_in =
         (status.restart_at).map(|at| at.saturating_sub(parse::now()).0.div_ceil(1000));
     add(

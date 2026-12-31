@@ -12,6 +12,7 @@ use roost_service::{
     },
     transfer::Volumes,
 };
+use roost_spec::Lifetime;
 use roost_store::{Expect, StoreError, Tx};
 use roost_types::{Blake3, Millis, NodeId, OperationId, VmId};
 
@@ -80,7 +81,18 @@ fn restrictions(
         "delete local snapshots before moving the VM",
     );
     reject(row.chain.is_child(), "a child VM cannot move");
-    reject(row.expires_at().is_some(), "a temporary VM cannot move");
+    let lifetime = row.spec().lifetime();
+    reject(
+        lifetime.is_ephemeral(),
+        "an ephemeral VM cannot move; `roost vm set --keep` makes it persistent",
+    );
+    let has_stop_time = matches!(
+        lifetime,
+        Lifetime::Persistent {
+            stop_after: Some(_)
+        }
+    );
+    reject(has_stop_time, "a VM with a stop time cannot move");
     reject(
         roster
             .policy()

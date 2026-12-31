@@ -81,7 +81,11 @@ impl CompleteSpec {
             },
             // Up to the host's service manager.
             autostart: _,
-            // What roostd does when the time of the VM is up.
+            // What roostd does by itself.
+            persistent: _,
+            idle_timeout_seconds: _,
+            keep_stopped_seconds: _,
+            delete_after_seconds: _,
             ttl_seconds: _,
             on_expire: _,
             // Only roost itself deletes a VM.

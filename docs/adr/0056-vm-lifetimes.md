@@ -39,9 +39,10 @@ been stopped, or a hard end that somebody chose.
   no order of changes leads to an ephemeral VM that nothing would ever delete.
 - `persistent` is `true` by default until step 5, and `false` from then on. Naming one of the three timers without it makes the VM
   ephemeral, whatever the default is. Naming one together with `persistent: true` is an error.
-- The first two timers are at most 90 days. A hard end is at most 90 days away when a request sets it. Whoever wants more wants a
-  persistent VM. A longer one from a grant, a limit, a backup or the original of a clone is cut to 90 days, and one that a VM has
-  already stays.
+- The first two timers are at most 90 days, and an idle timeout is at least 5 minutes. The guest reports every 30 seconds, and a
+  connection that is open and quiet may show a sign of life only every 90, so a shorter timeout could stop a VM in use. A hard end
+  is at most 90 days away when a request sets it. Whoever wants more wants a persistent VM. A longer one from a grant, a limit, a
+  backup or the original of a clone is cut to 90 days, and one that a VM has already stays.
 - `ttlSeconds` keeps its meaning: a persistent VM is stopped then and keeps its disks. Naming it alone makes the VM persistent, as
   today, and it is an error beside a timer or `persistent: false`.
 - `onExpire` is translated: `delete` to `deleteAfterSeconds`, with an hour if there is no `ttlSeconds`, as today, and `stop` to
@@ -59,6 +60,10 @@ asks how long a VM lives asks that, and it replaces `deleted_after()` and `on_ex
   timer or a stop time takes that away, as today.
 - What a stored spec lacks means what it meant when it was stored. `VmRow::SCHEMA` stays as it is, because a higher one would make
   every existing VM unreadable.
+- **Nobody can go back to an older roostd once there is a VM whose record says `persistent`:** a new one, or one whose spec
+  somebody has changed since. It cannot read such a record, so it neither lists nor stops the VM, which may go on running or start
+  with its host. Whatever needs the records of all VMs fails as well, such as creating a VM or deleting an image. The disks stay,
+  and with the new version all is there again.
 - The same holds for the definition in a backup. `BackedUpVm::parse` writes the lifetime out, and a restore refuses a spec that
   does not say `persistent`.
 - A patch with `persistent: true` removes the timers that the VM has. This is the request that saves a VM, so it works alone.

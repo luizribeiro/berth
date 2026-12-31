@@ -12,7 +12,7 @@ The lists describe the final permission check on the node that handles the reque
 - When the tables ask for `managed.override`: for a target that somebody else manages, and for a request that names a service as the manager without coming from it. Only the second can happen to an invite, a backup, `fleet.claim` and `fleet.join`, whose targets have no manager.
 - What the caller may not see is left out of lists and answers, and not refused. For example, that is the user data in `vm.get` without `vm.credentials`, the host in `telemetry.list` without `node.read`, and an event in `event.watch` without the right to read its object.
 - Whoever may not read a node has to name it by its ID in a path about a backup and in `operation.get`.
-- `vm.move` is only for people, tokens and root outside a manifest, and `self.delete` only for a VM that is deleted at its end. `noderpc.lease` also takes the grant of the guest.
+- `vm.move` is only for people, tokens and root outside a manifest, and `self.delete` only for an ephemeral VM. `noderpc.lease` also takes the grant of the guest.
 - No change of the policy may remove the last administrator.
 
 ## Operations that take no right
@@ -435,14 +435,14 @@ Change part of a VM. `PATCH /v1/vms/{vm}`, target `vm`, not for guests.
 1. *maybe* `vm.credentials` on the VM, when the request names user data or changes who gets into the guest
 1. *maybe* `vm.nest` on the VM, when it may run VMs of its own and could not do so before
 1. *maybe* `network.expose` on the VM, when its guest reaches services of the host and did not do so before
-1. *maybe* `vm.delete` on the VM, when it is deleted at its end and would not have been, or not so soon
-1. *maybe* `vm.power` on the VM, when it is stopped at its end and would have run for longer
+1. *maybe* `vm.delete` on the VM, when it is deleted by itself and would not have been, or not so soon
+1. *maybe* `vm.power` on the VM, when it is stopped by itself and would have run for longer
 1. `vm.read` on the target, because the answer shows it
 1. *maybe* `managed.override` on the target, when somebody else manages it or the request names a service as its manager
 
 ### vm.put
 
-Replace the spec of a VM that exists. `PUT /v1/vms/{vm}`, target `vm`, not for guests.
+Replace the spec of a VM that exists, and its lifetime only if the spec says one. `PUT /v1/vms/{vm}`, target `vm`, not for guests.
 
 1. `vm.configure` on the target
 1. *maybe*, for what the change adds to the spec:
@@ -456,8 +456,8 @@ Replace the spec of a VM that exists. `PUT /v1/vms/{vm}`, target `vm`, not for g
 1. *maybe* `vm.credentials` on the VM, when the request names user data or changes who gets into the guest
 1. *maybe* `vm.nest` on the VM, when it may run VMs of its own and could not do so before
 1. *maybe* `network.expose` on the VM, when its guest reaches services of the host and did not do so before
-1. *maybe* `vm.delete` on the VM, when it is deleted at its end and would not have been, or not so soon
-1. *maybe* `vm.power` on the VM, when it is stopped at its end and would have run for longer
+1. *maybe* `vm.delete` on the VM, when it is deleted by itself and would not have been, or not so soon
+1. *maybe* `vm.power` on the VM, when it is stopped by itself and would have run for longer
 1. `vm.read` on the target, because the answer shows it
 1. *maybe* `managed.override` on the target, when somebody else manages it or the request names a service as its manager
 

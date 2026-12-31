@@ -689,7 +689,7 @@ mod tests {
                     cpu_weight: 100,
                     memory: roost_types::MiB(0),
                     disk: None,
-                    ttl_seconds: None,
+                    lifetime: roost_spec::Lifetime::Persistent { stop_after: None },
                     agent: None,
                 },
             },

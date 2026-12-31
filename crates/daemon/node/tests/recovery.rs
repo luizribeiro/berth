@@ -690,7 +690,7 @@ async fn a_vm_that_stays_is_stopped_when_its_time_is_up() {
     // An end that is over already is no time to delete it either.
     let delete = json!({ "onExpire": "delete" });
     let refused = node.patch(vm, delete, WriteOptions::default()).await;
-    assert_eq!(refused.unwrap_err().fields[0].path, "onExpire");
+    assert_eq!(refused.unwrap_err().fields[0].path, "deleteAfterSeconds");
     lifetime(7200).await;
     start().await.unwrap();
     node.settled(vm, VmPhase::Running).await;
@@ -1030,12 +1030,12 @@ async fn a_vm_whose_time_is_over_says_how_to_keep_it() {
     let spec = json!({ "ttlSeconds": 86400, "onExpire": "delete" });
     let vm = id(&node.create("web", spec).await);
     world.clock.pass(Millis(7_200_000));
-    // Which is an hour for a VM that is deleted then.
-    let default = json!({ "ttlSeconds": null });
+    // Which is an hour after its creation.
+    let default = json!({ "onExpire": "delete", "ttlSeconds": null });
     let refused = node.patch(vm, default, WriteOptions::default()).await;
     let field = refused.unwrap_err().fields.remove(0);
-    assert_eq!(field.path, "ttlSeconds");
-    for way in ["--delete-after", "--keep", "onExpire stop"] {
+    assert_eq!(field.path, "deleteAfterSeconds");
+    for way in ["--delete-after", "--keep", "persistent"] {
         assert!(field.message.contains(way), "{field:?}");
     }
     let stop = json!({ "ttlSeconds": null, "onExpire": "stop" });

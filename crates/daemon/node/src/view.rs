@@ -186,6 +186,7 @@ impl Node {
         let phase = self.phase(&row, unit, &mut conditions);
         let restarts_in = self.restarts_in(&row, running, last_stop.as_ref());
         let in_use = earlier.map_or(&definition.spec, |earlier| &earlier.spec);
+        let shown = definition.completed().written_out();
         let status = VmStatus {
             phase,
             desired_power: row.desired_power,
@@ -217,7 +218,7 @@ impl Node {
             cpu: (*in_use.cpu_model() == CpuModel::Host).then(|| self.platform.cpu.clone()),
             user_data_digest: user_data_digest(&row.digest_key, &definition.spec),
             abi: definition.abi.clone(),
-            origins: definition.origins.clone(),
+            origins: shown.origins,
         };
         Ok(Vm {
             kind: Kind::Vm,
@@ -234,7 +235,7 @@ impl Node {
                 owner: OwnerInfo::of(&row.chain),
                 partial: false,
             },
-            spec: row.definition.spec.into_inner(),
+            spec: shown.spec.into_inner(),
             status,
         })
     }

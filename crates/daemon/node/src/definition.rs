@@ -156,6 +156,10 @@ impl Definition {
             autostart: _,
             // For roostd, which looks at them while the VM runs or before it is made.
             run_strategy: _,
+            persistent: _,
+            idle_timeout_seconds: _,
+            keep_stopped_seconds: _,
+            delete_after_seconds: _,
             ttl_seconds: _,
             on_expire: _,
             protected: _,

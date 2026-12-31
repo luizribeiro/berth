@@ -1,7 +1,7 @@
 use anyhow::Context as _;
 use roost_api::{CreateVm, NoPath, NoQuery, PlanReply, PlanRequest, VmCreated, VmPath, ops};
 use roost_client::{Client, ClientError};
-use roost_spec::{FieldError, ImageRef, code};
+use roost_spec::{FieldError, ImageRef, VmSpec, code};
 use roost_types::{Name, VmId, VmRef};
 
 use super::spec::{EndOptions, SpecOptions};
@@ -93,7 +93,7 @@ pub async fn send(
     wait: bool,
 ) -> anyhow::Result<()> {
     let client = app.client().await?;
-    let has_end = body.spec.ttl_seconds.is_some();
+    let has_end = has_end(&body.spec);
     if dry_run {
         let request = PlanRequest {
             id: body.id,
@@ -118,10 +118,16 @@ pub async fn send(
     created_vm(app, &client, created, wait).await
 }
 
+fn has_end(spec: &VmSpec) -> bool {
+    spec.ttl_seconds.is_some() || spec.delete_after_seconds.is_some()
+}
+
 /// Names the options that give the VM an end, if a limit asks for one.
 fn explain(error: ClientError, has_end: bool) -> ClientError {
-    let needs_end =
-        |field: &FieldError| field.path == "ttlSeconds" && field.code == code::OVER_LIMIT;
+    let needs_end = |field: &FieldError| {
+        let is_end = matches!(&*field.path, "ttlSeconds" | "deleteAfterSeconds");
+        is_end && field.code == code::OVER_LIMIT
+    };
     match error {
         ClientError::Api(problem) if !has_end && problem.fields.iter().any(needs_end) => {
             let hint = "`--stop-after` or `--delete-after` gives the VM an end";
@@ -225,7 +231,7 @@ async fn plan(
             anyhow::bail!("there already is a VM {name} in the project {project}");
         }
     }
-    let has_end = request.spec.ttl_seconds.is_some();
+    let has_end = has_end(&request.spec);
     let plan = client.call(&ops::PLACEMENT_PLAN, NoPath {}, NoQuery {}, request);
     let plan = plan.await.map_err(|error| explain(error, has_end))?;
     if app.is_json() {

@@ -4,11 +4,12 @@ use std::collections::BTreeSet;
 
 use proptest::prelude::*;
 use roost_spec::{
-    Asker, CompleteSpec, Completed, FieldError, Level, PlacementSpec, RunStrategy, SpecChange,
-    VmSize, VmSpec, code, grown_over_limit, merge, over_limit, validate, validate_limits,
+    Asker, CompleteSpec, Completed, FieldError, Level, Lifetime, PlacementSpec, RunStrategy,
+    SpecChange, VmSize, VmSpec, code, grown_over_limit, merge, over_limit, validate,
+    validate_limits,
 };
 use roost_types::{
-    AgentInstall, AgentLimits, Autostart, CutBy, FieldOrigin, GiB, MiB, Name, OnExpire,
+    AgentInstall, AgentLimits, Autostart, CutBy, FieldOrigin, GiB, MiB, Millis, Name,
     PerNodeLimits, Reach, SettingLimits, SettingOrigin, VmDefaults, VmLimits,
 };
 use serde_json::{Value, json};
@@ -34,7 +35,7 @@ fn rewrite(
     change: SpecChange<'_>,
     levels: &[Level<'_>],
 ) -> Result<Completed, Vec<FieldError>> {
-    roost_spec::rewrite(stored, change, Asker::Person, levels)
+    roost_spec::rewrite(stored, change, Asker::Person, levels, Millis(0))
 }
 
 const GRACEFUL: &str = "stop.gracefulTimeoutSeconds";
@@ -66,10 +67,9 @@ fn a_vm_of_which_nobody_says_anything_gets_the_documented_values() {
     let built_in = FieldOrigin::from(SettingOrigin::BuiltIn);
     assert!(vm.origins.values().all(|origin| *origin == built_in));
     assert_eq!(vm.spec.autostart(), None);
-    let end = (vm.spec.on_expire(), vm.spec.ttl_seconds);
     assert_eq!(
-        (end, vm.spec.deleted_after()),
-        ((OnExpire::Stop, None), None)
+        vm.spec.lifetime(),
+        Lifetime::Persistent { stop_after: None }
     );
     assert!(vm.spec.protected() && !vm.spec.nested());
     assert!(vm.spec.installs_agent());
@@ -156,7 +156,7 @@ fn a_default_is_cut_to_the_strictest_limit() {
     let delete = parse(json!({ "onExpire": "delete" }));
     let vm = resolve(&delete, &levels).unwrap();
     assert_eq!((vm.spec.vcpus(), vm.spec.memory()), (1, MiB(1024)));
-    assert_eq!(vm.spec.ttl_seconds, Some(600));
+    assert_eq!(vm.spec.lifetime().delete_after(), Some(600));
     let cut = |vm: &Completed, path| {
         let origin = vm.origins[path];
         assert_eq!(origin.from, SettingOrigin::BuiltIn);
@@ -164,7 +164,7 @@ fn a_default_is_cut_to_the_strictest_limit() {
     };
     assert_eq!(cut(&vm, "cpu.vcpus"), Some(CutBy::Fleet));
     assert_eq!(cut(&vm, "memory.mib"), Some(CutBy::Project));
-    assert_eq!(cut(&vm, "ttlSeconds"), Some(CutBy::Project));
+    assert_eq!(cut(&vm, "deleteAfterSeconds"), Some(CutBy::Project));
     let weight = |vm: &Completed| (vm.spec.cpu_weight(), cut(vm, "cpu.weight"));
     assert_eq!(weight(&vm), (80, Some(CutBy::Project)));
     let light = Asker::Guest {
@@ -182,7 +182,8 @@ fn a_default_is_cut_to_the_strictest_limit() {
             cpu_weight: 100,
         };
         let vm = roost_spec::resolve(&delete, asker, &levels).unwrap();
-        (vm.spec.ttl_seconds, cut(&vm, "ttlSeconds"))
+        let end = vm.spec.lifetime().delete_after();
+        (end, cut(&vm, "deleteAfterSeconds"))
     };
     assert_eq!(guest(60), (Some(60), Some(CutBy::Grant)));
     assert_eq!(guest(600), (Some(600), Some(CutBy::Project)));
@@ -438,7 +439,8 @@ fn another_end_never_opens_a_network_by_itself() {
 
     // Whoever writes back what was read may mean it or not.
     let mut read = serde_json::to_value(&stays.spec).unwrap();
-    merge(&mut read, delete);
+    let ends = json!({ "persistent": false, "deleteAfterSeconds": 60, "protected": false });
+    merge(&mut read, ends);
     let errors = rewrite(&stays, SpecChange::Put(&parse(read)), &[]).unwrap_err();
     assert_eq!(errors[0].path, "nics.lan.reach");
 }
@@ -656,21 +658,6 @@ fn a_clone_has_its_values_from_where_the_original_has_them() {
 }
 
 #[test]
-fn a_vm_that_is_deleted_at_its_end_has_one() {
-    let vm = resolve(&parse(json!({ "onExpire": "delete" })), &[]).unwrap();
-    assert_eq!(vm.spec.deleted_after(), Some(3600));
-    assert_eq!(from(&vm, "ttlSeconds"), Some(SettingOrigin::BuiltIn));
-    let stops = parse(json!({ "ttlSeconds": 60 }));
-    let stops = resolve(&stops, &[]).unwrap();
-    let end = (stops.spec.on_expire(), stops.spec.deleted_after());
-    assert_eq!(end, (OnExpire::Stop, None));
-
-    let mut stored = serde_json::to_value(&vm.spec).unwrap();
-    stored.as_object_mut().unwrap().remove("ttlSeconds");
-    assert!(serde_json::from_value::<CompleteSpec>(stored).is_err());
-}
-
-#[test]
 fn a_grant_cuts_only_what_its_guest_does_not_say() {
     let guest = |max_ttl_seconds, spec| {
         let asker = Asker::Guest {
@@ -681,22 +668,23 @@ fn a_grant_cuts_only_what_its_guest_does_not_say() {
         roost_spec::resolve(&parse(spec), asker, &[]).unwrap()
     };
     let delete = json!({ "onExpire": "delete" });
+    let end = |vm: &Completed| vm.spec.lifetime().delete_after();
     let vm = guest(600, delete.clone());
-    assert_eq!(vm.spec.ttl_seconds, Some(600));
-    let origin = vm.origins["ttlSeconds"];
+    assert_eq!(end(&vm), Some(600));
+    let origin = vm.origins["deleteAfterSeconds"];
     let expected = (SettingOrigin::BuiltIn, Some(CutBy::Grant));
     assert_eq!((origin.from, origin.cut_by), expected);
 
     let vm = guest(7200, delete);
-    assert_eq!(vm.spec.ttl_seconds, Some(3600));
-    assert_eq!(vm.origins["ttlSeconds"].cut_by, None);
+    assert_eq!(end(&vm), Some(3600));
+    assert_eq!(vm.origins["deleteAfterSeconds"].cut_by, None);
     // More than the grant allows is for the grant to refuse, and not to change in silence.
     let vm = guest(600, json!({ "onExpire": "delete", "ttlSeconds": 900 }));
     assert_eq!(
-        (vm.spec.ttl_seconds, from(&vm, "ttlSeconds")),
+        (end(&vm), from(&vm, "deleteAfterSeconds")),
         (Some(900), None)
     );
-    assert_eq!(guest(600, json!({})).spec.ttl_seconds, None);
+    assert_eq!(guest(600, json!({})).spec.lifetime().end(), None);
 }
 
 #[test]
@@ -725,7 +713,8 @@ fn a_guest_gets_no_more_of_a_network_by_default_than_its_grant_allows() {
     };
     let patch = json!({ "cpu": { "vcpus": 3 }, "nics": { "more": {} } });
     let child = guest(Reach::Lan, json!({}));
-    let changed = roost_spec::rewrite(&child, SpecChange::Patch(&patch), least, &[]).unwrap();
+    let changed =
+        roost_spec::rewrite(&child, SpecChange::Patch(&patch), least, &[], Millis(0)).unwrap();
     assert_eq!(reach(&changed), (Reach::Lan, BUILT_IN));
     let origin = &changed.origins["nics.more.reach"];
     assert_eq!(
@@ -738,50 +727,19 @@ fn a_guest_gets_no_more_of_a_network_by_default_than_its_grant_allows() {
     assert_eq!(reach(&guest(Reach::Internet, asked)), (Reach::Lan, None));
 }
 
-#[test]
-fn another_end_brings_its_own_lifetime() {
-    let ends = |vm: &Completed| (vm.spec.on_expire(), vm.spec.ttl_seconds);
-    let delete = json!({ "onExpire": "delete" });
-    let temporary = resolve(&parse(delete.clone()), &[]).unwrap();
-    let stop = json!({ "onExpire": "stop" });
-    for after in [
-        patch(&temporary, &stop, &[]),
-        patch(&temporary, &json!({ "onExpire": null }), &[]),
-        put(&temporary, stop.clone(), &[]),
-        put(&temporary, json!({}), &[]),
-    ] {
-        assert_eq!(ends(&after), (OnExpire::Stop, None));
-        assert_eq!(from(&after, "ttlSeconds"), None);
-    }
-    // Whoever says the lifetime as well gets it.
-    let both = json!({ "onExpire": "stop", "ttlSeconds": 3600 });
-    let entry = parse(both.clone());
-    let declared = rewrite(&temporary, SpecChange::Declared(&entry), &[]).unwrap();
-    for after in [patch(&temporary, &both, &[]), declared] {
-        assert_eq!(ends(&after), (OnExpire::Stop, Some(3600)));
-        assert_eq!(from(&after, "ttlSeconds"), None);
-    }
-    let stays = |spec| resolve(&parse(spec), &[]).unwrap();
-    let chosen = stays(json!({ "ttlSeconds": 60, "protected": false }));
-    let after = patch(&chosen, &delete, &[]);
-    assert_eq!(ends(&after), (OnExpire::Delete, Some(60)));
-    let forever = stays(json!({ "protected": false }));
-    let after = patch(&forever, &delete, &[]);
-    assert_eq!(ends(&after), (OnExpire::Delete, Some(3600)));
-}
-
 /// Sent twice, the second request would differ from what the VM has by then, and mean a choice.
 #[test]
 fn a_put_does_not_take_what_a_former_end_brought_to_another_one() {
     let temporary = resolve(&parse(json!({ "onExpire": "delete" })), &[]).unwrap();
     let mut read = serde_json::to_value(&temporary.spec).unwrap();
-    read["onExpire"] = json!("stop");
+    read["persistent"] = json!(true);
     let refused = |spec: &Value| -> Vec<_> {
         let spec = parse(spec.clone());
         let errors = rewrite(&temporary, SpecChange::Put(&spec), &[]).unwrap_err();
         errors.into_iter().map(|error| error.path).collect()
     };
-    assert_eq!(refused(&read), ["ttlSeconds", "protected"]);
+    assert_eq!(refused(&read), ["deleteAfterSeconds"]);
+    read.as_object_mut().unwrap().remove("deleteAfterSeconds");
     read["ttlSeconds"] = json!(7200);
     assert_eq!(refused(&read), ["protected"]);
     read.as_object_mut().unwrap().remove("protected");
@@ -808,11 +766,12 @@ fn a_put_does_not_take_what_a_former_end_brought_to_another_one() {
     };
     let child = roost_spec::resolve(&VmSpec::default(), guest, &[]).unwrap();
     let mut read = serde_json::to_value(&child.spec).unwrap();
-    read["onExpire"] = json!("delete");
+    read["persistent"] = json!(false);
     read.as_object_mut().unwrap().remove("nics");
     let change = parse(read);
-    let once = roost_spec::rewrite(&child, SpecChange::Put(&change), guest, &[]).unwrap();
-    let twice = roost_spec::rewrite(&once, SpecChange::Put(&change), guest, &[]);
+    let once =
+        roost_spec::rewrite(&child, SpecChange::Put(&change), guest, &[], Millis(0)).unwrap();
+    let twice = roost_spec::rewrite(&once, SpecChange::Put(&change), guest, &[], Millis(0));
     assert_eq!(twice.unwrap(), once);
 }
 
@@ -851,7 +810,10 @@ fn a_protected_vm_is_not_made_temporary_by_accident() {
     let delete = json!({ "onExpire": "delete", "ttlSeconds": 1 });
     for vm in [&vm, &chosen] {
         let mut read = serde_json::to_value(&vm.spec).unwrap();
-        merge(&mut read, delete.clone());
+        merge(
+            &mut read,
+            json!({ "persistent": false, "deleteAfterSeconds": 1 }),
+        );
         for change in [
             SpecChange::Patch(&delete),
             SpecChange::Put(&parse(delete.clone())),
@@ -864,7 +826,7 @@ fn a_protected_vm_is_not_made_temporary_by_accident() {
     }
     let on_purpose = json!({ "onExpire": "delete", "protected": false });
     let temporary = patch(&vm, &on_purpose, &[]);
-    assert_eq!(temporary.spec.deleted_after(), Some(3600));
+    assert_eq!(temporary.spec.lifetime().delete_after(), Some(3600));
 
     let temporary = resolve(&parse(json!({ "onExpire": "delete" })), &[]).unwrap();
     let kept = patch(&temporary, &json!({ "onExpire": "stop" }), &[]);
@@ -878,6 +840,44 @@ fn autostart_has_an_order_only_if_it_is_on() {
     assert_eq!(order(on), Some(Autostart { order: 3 }));
     let off = json!({ "autostart": { "enabled": false, "order": 3 } });
     assert_eq!(order(off), None);
+}
+
+/// Everything that a spec can say about how long its VM lives.
+fn lifetimes() -> impl Strategy<Value = Value> {
+    // The default is not a rare one.
+    let seconds = || prop::option::of(prop_oneof![1..=7200u32, Just(3600)]);
+    let stays = (
+        prop::sample::select(vec!["persistent", "onExpire", "both"]),
+        seconds(),
+    );
+    let stays = stays.prop_map(|(said, ttl)| {
+        let mut words = json!({ "persistent": true, "onExpire": "stop" });
+        if said != "both" {
+            words
+                .as_object_mut()
+                .unwrap()
+                .retain(|word, _| word == said);
+        }
+        merge(&mut words, json!({ "ttlSeconds": ttl }));
+        words
+    });
+    let idle = prop::option::of(300..=7200u32);
+    let goes = (any::<bool>(), idle, seconds(), seconds());
+    let goes = goes.prop_map(|(says_so, idle, keep, end)| {
+        let mut words = json!({});
+        let said = json!({
+            "persistent": says_so.then_some(false), "idleTimeoutSeconds": idle,
+            "keepStoppedSeconds": keep, "deleteAfterSeconds": end,
+        });
+        merge(&mut words, said);
+        words
+    });
+    let deleted = seconds().prop_map(|ttl| {
+        let mut words = json!({ "onExpire": "delete" });
+        merge(&mut words, json!({ "ttlSeconds": ttl }));
+        words
+    });
+    prop_oneof![Just(json!({})), stays, goes, deleted]
 }
 
 /// A spec that says some of the fields that have a default.
@@ -898,18 +898,13 @@ fn asked() -> impl Strategy<Value = Value> {
         some(strategy.prop_map(Value::from).boxed()),
         some(install.prop_map(Value::from).boxed()),
         some((0..=3600u32).prop_map(Value::from).boxed()),
-        some(prop_oneof![Just(json!("stop")), Just(json!("delete"))].boxed()),
-        // The default is not a rare one.
-        some(
-            prop_oneof![1..=7200u32, Just(3600)]
-                .prop_map(Value::from)
-                .boxed(),
-        ),
+        lifetimes(),
         some(any::<bool>().prop_map(Value::from).boxed()),
     );
     let specs = fields.prop_map(
-        |(vcpus, mib, nics, strategy, install, graceful, on_expire, ttl, protected)| {
+        |(vcpus, mib, nics, strategy, install, graceful, lifetime, protected)| {
             let mut spec = json!({ "cpu": {}, "memory": {}, "agent": {}, "stop": {} });
+            merge(&mut spec, lifetime);
             let fields = [
                 ("/cpu", "vcpus", vcpus),
                 ("/memory", "mib", mib),
@@ -917,8 +912,6 @@ fn asked() -> impl Strategy<Value = Value> {
                 ("", "runStrategy", strategy),
                 ("/agent", "install", install),
                 ("/stop", "gracefulTimeoutSeconds", graceful),
-                ("", "onExpire", on_expire),
-                ("", "ttlSeconds", ttl),
                 ("", "protected", protected),
             ];
             for (parent, name, value) in fields {
@@ -930,7 +923,7 @@ fn asked() -> impl Strategy<Value = Value> {
         },
     );
     specs.prop_filter("protected from its own end", |spec| {
-        spec["onExpire"] != "delete" || spec["protected"] != true
+        spec["protected"] != true || validate(&parse(spec.clone())).is_ok()
     })
 }
 
@@ -967,6 +960,24 @@ fn limits() -> impl Strategy<Value = SettingLimits> {
     )
 }
 
+/// What an answer has of this. `onExpire` is there only beside `ttlSeconds`.
+fn in_todays_words(mut asked: Value) -> Value {
+    let deleted = asked["onExpire"] == "delete";
+    let words = asked.as_object_mut().unwrap();
+    let ttl = words.get("ttlSeconds").cloned();
+    if deleted {
+        words.remove("ttlSeconds");
+        words.extend(
+            ttl.clone()
+                .map(|ttl| ("deleteAfterSeconds".to_owned(), ttl)),
+        );
+    }
+    if deleted || ttl.is_none() {
+        words.remove("onExpire");
+    }
+    asked
+}
+
 proptest! {
     /// Whoever asks gets what he said or nothing, and no more than any level allows. Whatever is
     /// refused was said, except for an end that nobody can guess.
@@ -980,15 +991,15 @@ proptest! {
             Ok(vm) => {
                 let mut complete = serde_json::to_value(&vm.spec).unwrap();
                 let before = complete.clone();
-                merge(&mut complete, asked);
+                merge(&mut complete, in_todays_words(asked));
                 prop_assert_eq!(&complete, &before);
                 for limits in all.iter().map(|all| all.vm) {
                     let VmLimits { vcpus, cpu_weight, memory_mib, ttl_seconds, .. } = limits;
                     prop_assert!(vcpus.is_none_or(|most| vm.spec.vcpus() <= most));
                     prop_assert!(cpu_weight.is_none_or(|most| vm.spec.cpu_weight() <= most));
                     prop_assert!(memory_mib.is_none_or(|most| vm.spec.memory() <= most));
-                    let ttl = vm.spec.ttl_seconds.unwrap_or(u64::MAX);
-                    prop_assert!(ttl_seconds.is_none_or(|most| ttl <= most));
+                    let end = vm.spec.lifetime().end().map_or(u64::MAX, |(after, _)| after);
+                    prop_assert!(ttl_seconds.is_none_or(|most| end <= most));
                 }
                 let mut installs = all.iter().filter_map(|all| all.agent.install.as_ref());
                 let install = vm.spec.agent.install.unwrap();
@@ -1000,7 +1011,8 @@ proptest! {
                 prop_assert_eq!(error.code, code::OVER_LIMIT);
                 let pointer = format!("/{}", error.path.replace('.', "/"));
                 let was_said = asked.pointer(&pointer).is_some();
-                prop_assert!(was_said || error.path == "ttlSeconds", "{}", error.path);
+                let is_end = ["ttlSeconds", "deleteAfterSeconds"].contains(&&*error.path);
+                prop_assert!(was_said || is_end, "{}", error.path);
             },
         }
     }
@@ -1013,6 +1025,7 @@ proptest! {
         let vm = resolve(&parse(asked.clone()), &levels).unwrap();
         let complete = serde_json::to_value(&vm.spec).unwrap();
         let mut merged = complete.clone();
+        let asked = in_todays_words(asked);
         merge(&mut merged, asked.clone());
         prop_assert_eq!(&merged, &complete);
         prop_assert_eq!(validate(&vm.spec), Ok(()));
@@ -1049,16 +1062,23 @@ proptest! {
             2 => SpecChange::Declared(&spec),
             _ => SpecChange::Put(&edited),
         };
-        let write = |vm: &Completed| roost_spec::rewrite(vm, change, asker, &project(&now));
+        let is_edited = how == 3;
+        let write = |vm: &Completed| roost_spec::rewrite(vm, change, asker, &project(&now), Millis(0));
         let once = match write(&vm) {
             Ok(once) => once,
             Err(errors) => {
-                // Only what belongs to the former end of the VM can be in the way.
-                let known = ["ttlSeconds", "protected", "nics.lan.reach"];
+                // Only what belongs to the former lifetime of the VM can be in the way.
+                let known = [
+                    "idleTimeoutSeconds", "keepStoppedSeconds", "deleteAfterSeconds",
+                    "ttlSeconds", "onExpire", "protected", "nics.lan.reach",
+                ];
                 let known = |error: &FieldError| known.contains(&&*error.path);
                 prop_assert!(errors.iter().all(known), "{errors:?}");
-                let end = second["onExpire"].as_str().unwrap_or("stop");
-                prop_assert_ne!(vm.spec.on_expire().to_string(), end);
+                let asked = roost_spec::resolve(&spec, asker, &[]).unwrap();
+                // Two ways to say when the VM is deleted are one too many, also if both say the same.
+                let says_twice = is_edited && second["onExpire"] == "delete";
+                let is_other = vm.spec.lifetime() != asked.spec.lifetime();
+                prop_assert!(says_twice || is_other, "{errors:?}");
                 return Ok(());
             }
         };

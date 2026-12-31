@@ -8,27 +8,29 @@ use std::{
 
 use roost_caps::Offer;
 use roost_types::{
-    AgentDefaults, AgentInstall, AgentLimits, Autostart, CutBy, FieldOrigin, GiB, MiB, Name,
-    OnExpire, Origins, PerNodeLimits, Reach, SettingLimits, SettingOrigin, StopDefaults,
+    AgentDefaults, AgentInstall, AgentLimits, Autostart, CutBy, FieldOrigin, GiB, MiB, Millis,
+    Name, Origins, PerNodeLimits, Reach, SettingLimits, SettingOrigin, StopDefaults,
     USUAL_CPU_WEIGHT, VmDefaults, VmLimits,
 };
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::Value;
 
 use crate::{
-    AgentSpec, AutostartSpec, CpuModel, CpuSpec, DiskSource, FieldError, MemorySpec, NicSpec,
-    PlacementSpec, RunStrategy, StopSpec, VmSize, VmSpec, code, grown_over_limit,
-    limits::who_forbids, merge, strictest, validate,
+    AgentSpec, AutostartSpec, CpuModel, CpuSpec, DiskSource, FieldError, Lifetime, MemorySpec,
+    NicSpec, PlacementSpec, RunStrategy, StopSpec, VmSize, VmSpec, code, grown_over_limit,
+    lifetime::{WITH_DEFAULT, Words, check_hard_end, write_out},
+    limits::who_forbids,
+    merge, strictest, validate,
 };
 
 /// What a VM gets if nobody says anything.
 pub mod built_in {
     use std::collections::BTreeMap;
 
-    use roost_types::{AgentInstall, MiB, Name, OnExpire, Reach};
+    use roost_types::{AgentInstall, MiB, Name, Reach};
 
     use super::Asker;
-    use crate::{CpuModel, NicSpec, RunStrategy};
+    use crate::{CpuModel, Lifetime, NicSpec, RunStrategy};
 
     pub const VCPUS: u16 = 2;
     pub const CPU_MODEL: CpuModel = CpuModel::Host;
@@ -38,26 +40,36 @@ pub mod built_in {
     pub const RUN_STRATEGY: RunStrategy = RunStrategy::RerunOnFailure;
     pub const GRACEFUL_TIMEOUT_SECONDS: u32 = 90;
     pub const AUTOSTART: bool = false;
-    pub const ON_EXPIRE: OnExpire = OnExpire::Stop;
+    pub const PERSISTENT: bool = true;
+    pub const IDLE_TIMEOUT_SECONDS: u64 = 60 * 60;
+    pub const KEEP_STOPPED_SECONDS: u64 = 7 * 24 * 60 * 60;
+    /// Only for whoever says `onExpire: delete` and not when.
+    pub const DELETE_AFTER_SECONDS: u64 = 60 * 60;
+
     /// The interface that a VM gets if nobody says that it should have none.
     pub fn nics() -> BTreeMap<Name, NicSpec> {
         [(Name::default_nic(), NicSpec::default())].into()
     }
 
-    /// Only for a VM that is deleted then. One that stays has no end.
-    pub const TTL_SECONDS: u64 = 3600;
-
-    /// What does not stay is there to try something, which may be hostile to the rest of the network.
-    pub fn reach(on_expire: OnExpire) -> Reach {
-        match on_expire {
-            OnExpire::Delete => Reach::Internet,
-            OnExpire::Stop => Reach::Lan,
+    /// What is gone soon for certain is there to try something, which may be hostile to the rest of
+    /// the network.
+    pub fn reach(lifetime: Lifetime) -> Reach {
+        match lifetime {
+            Lifetime::Ephemeral {
+                delete_after: Some(_),
+                ..
+            }
+            | Lifetime::Ephemeral {
+                keep_stopped: Some(0),
+                ..
+            } => Reach::Internet,
+            Lifetime::Ephemeral { .. } | Lifetime::Persistent { .. } => Reach::Lan,
         }
     }
 
     /// A guest could not take the protection away again.
-    pub fn protected(asker: Asker, on_expire: OnExpire) -> bool {
-        asker == Asker::Person && on_expire == OnExpire::Stop
+    pub fn protected(asker: Asker, lifetime: Lifetime) -> bool {
+        asker == Asker::Person && !lifetime.is_ephemeral()
     }
 }
 
@@ -87,7 +99,8 @@ impl TryFrom<VmSpec> for CompleteSpec {
             ControlFlow::Continue(()) => {
                 let mut nics = spec.nics.iter().flatten();
                 let missing = nics.find(|(_, nic)| nic.reach.is_none());
-                missing.map(|(name, _)| path::reach(name))
+                let missing = missing.map(|(name, _)| path::reach(name));
+                missing.or_else(|| Words::of(&spec).missing().map(str::to_owned))
             }
         };
         missing.map_or(Ok(Self(spec)), |path| {
@@ -212,18 +225,14 @@ impl CompleteSpec {
         enabled.then_some(Autostart { order })
     }
 
-    pub fn on_expire(&self) -> OnExpire {
-        self.0.on_expire.unwrap_or(built_in::ON_EXPIRE)
-    }
-
-    /// How long after its creation the VM is deleted, if it is not to stay.
-    pub fn deleted_after(&self) -> Option<u64> {
-        let is_deleted = self.on_expire() == OnExpire::Delete;
-        self.0.ttl_seconds.filter(|_| is_deleted)
+    /// Also of a spec from before the timers, which says it with `onExpire`. Whoever decides by how
+    /// long a VM lives has to ask this and not the fields.
+    pub fn lifetime(&self) -> Lifetime {
+        Words::of(&self.0).lifetime()
     }
 
     pub fn protected(&self) -> bool {
-        let by_default = built_in::protected(Asker::Person, self.on_expire());
+        let by_default = built_in::protected(Asker::Person, self.lifetime());
         self.0.protected.unwrap_or(by_default)
     }
 
@@ -389,6 +398,7 @@ pub fn resolve(
 ) -> Result<Completed, Vec<FieldError>> {
     validate(asked)?;
     let completed = checked(fill(asked.clone(), Origins::new(), asker, levels))?;
+    check_hard_end(None, completed.spec.lifetime().delete_after(), None)?;
     let sizes = completed.spec.disks.values().filter_map(|disk| disk.size);
     let named = sizes.fold(GiB(0), GiB::saturating_add);
     within_limits(None, &VmSize::of(&completed.spec, Some(named)), levels)?;
@@ -417,23 +427,36 @@ fn within_limits(
 ///
 /// Nothing may grow beyond a limit. What the VM has already is no reason to refuse a change. Its
 /// disks are not compared here, because only its node knows how large they are.
+///
+/// How long the VM lives changes only if the change says something about it. A patch only has to say
+/// what the VM shall be, and a whole spec that says something takes away what it leaves out. `age`
+/// is how long ago the VM was made.
 pub fn rewrite(
     stored: &Completed,
     change: SpecChange<'_>,
     asker: Asker,
     levels: &[Level<'_>],
+    age: Millis,
 ) -> Result<Completed, Vec<FieldError>> {
-    let asked = match change {
+    let before = stored.written_out();
+    let mut asked = match change {
         SpecChange::Put(spec) | SpecChange::Declared(spec) => spec.clone(),
-        SpecChange::Patch(patch) => patched(&stored.spec, patch).map_err(|error| vec![error])?,
+        SpecChange::Patch(patch) => patched(&before.spec, patch).map_err(|error| vec![error])?,
     };
+    let had = Words::of(&before.spec);
+    let words = had.after(change, Words::of(&asked));
+    words.write_to(&mut asked);
     validate(&asked)?;
+    let (words, origins) = words.settled(had, &before.origins, change);
+    words.write_to(&mut asked);
+    let mut fill_first = Fill { levels, origins };
+    fill_first.lifetime(&mut asked, asker);
     let mut keep = Keep {
         change,
-        origins: &stored.origins,
-        stored: stored.spec.0.clone(),
+        origins: &before.origins,
+        stored: before.spec.0.clone(),
         asked,
-        kept: Origins::new(),
+        kept: fill_first.origins,
     };
     let silent = keep.silent_reaches();
     let ControlFlow::Continue(()) = each_field(&mut keep);
@@ -442,27 +465,23 @@ pub fn rewrite(
     if let SpecChange::Put(asked) = change {
         check_repeated(asked, &completed.spec)?;
     }
+    let hard_end = |vm: &Completed| vm.spec.lifetime().delete_after();
+    check_hard_end(hard_end(&before), hard_end(&completed), Some(age))?;
     let size = |spec| VmSize::of(spec, None);
-    within_limits(Some(&size(&stored.spec)), &size(&completed.spec), levels)?;
+    within_limits(Some(&size(&before.spec)), &size(&completed.spec), levels)?;
+    // Other words for the same are no change. They would go to the manager and to other nodes as one.
+    if completed == before {
+        return Ok(stored.clone());
+    }
     Ok(completed)
 }
 
-/// Refuses a whole spec with another end that repeats what the VM has only because of its former
-/// end. Whether that is a wish or just what was read, nobody can tell. The same request sent again
+/// Refuses a whole spec with another lifetime that repeats what the VM has only because of its former
+/// one. Whether that is a wish or just what was read, nobody can tell. The same request sent again
 /// would count as a wish, because it differs then from what the VM has.
 fn check_repeated(asked: &VmSpec, got: &CompleteSpec) -> Result<(), Vec<FieldError>> {
-    let repeated = [
-        (
-            path::TTL_SECONDS,
-            asked.ttl_seconds.is_none() || asked.ttl_seconds == got.ttl_seconds,
-        ),
-        (
-            path::PROTECTED,
-            asked.protected.is_none() || asked.protected == got.protected,
-        ),
-    ];
-    let unclear = repeated.into_iter().filter(|(_, same)| !same);
-    let unclear = unclear.map(|(path, _)| path.to_owned());
+    let is_unclear = asked.protected.is_some() && asked.protected != got.protected;
+    let unclear = is_unclear.then(|| path::PROTECTED.to_owned()).into_iter();
     let nics = asked.nics.iter().flatten();
     let reaches = nics.filter(|(name, nic)| {
         let got = got.nics().get(*name).and_then(|got| got.reach);
@@ -474,8 +493,8 @@ fn check_repeated(asked: &VmSpec, got: &CompleteSpec) -> Result<(), Vec<FieldErr
             path,
             code: code::CONFLICT.to_owned(),
             message:
-                "the VM has this only because of its former end; leave it out to get what goes \
-                      with the new one, or choose it with a PATCH"
+                "the VM has this only because of its former lifetime; leave it out to get what \
+                      goes with the new one, or choose it with a PATCH"
                     .to_owned(),
         })
         .collect();
@@ -487,10 +506,20 @@ fn check_repeated(asked: &VmSpec, got: &CompleteSpec) -> Result<(), Vec<FieldErr
 }
 
 impl Completed {
-    pub fn take_end(&mut self, other: &Self) {
-        self.spec.0.on_expire = other.spec.0.on_expire;
-        self.spec.0.ttl_seconds = other.spec.0.ttl_seconds;
-        self.take_origins(other, &[path::ON_EXPIRE, path::TTL_SECONDS]);
+    /// The same with its lifetime in today's words, as everybody outside of its node sees it. Not
+    /// for the spec that a node has stored: a move compares the digest of that.
+    #[must_use]
+    pub fn written_out(&self) -> Self {
+        let mut vm = self.clone();
+        write_out(&mut vm.spec.0, &mut vm.origins);
+        vm
+    }
+
+    pub fn take_lifetime(&mut self, other: &Self) {
+        Words::of(&other.spec).write_to(&mut self.spec.0);
+        let paths = [path::ON_EXPIRE, path::TTL_SECONDS];
+        self.take_origins(other, &paths);
+        self.take_origins(other, &WITH_DEFAULT);
     }
 
     pub fn take_protection(&mut self, other: &Self) {
@@ -518,15 +547,13 @@ impl Completed {
     /// original.
     #[must_use]
     pub fn for_clone(&self) -> Self {
-        let mut spec = CompleteSpec(self.spec.for_clone());
-        if self.origins.contains_key(path::PROTECTED) {
-            let protected = built_in::protected(Asker::Person, spec.on_expire());
+        let Self { spec, origins } = self.written_out();
+        let mut spec = CompleteSpec(spec.for_clone());
+        if origins.contains_key(path::PROTECTED) {
+            let protected = built_in::protected(Asker::Person, spec.lifetime());
             spec.0.protected = Some(protected);
         }
-        Self {
-            spec,
-            origins: self.origins.clone(),
-        }
+        Self { spec, origins }
     }
 }
 
@@ -589,8 +616,8 @@ pub(crate) trait EachField {
         pick: Pick<T>,
     ) -> ControlFlow<Self::Break>;
 
-    /// The same for a field whose default depends on what happens to the VM at its end.
-    fn depends_on_end<T: Clone + PartialEq>(
+    /// The same for a field whose default depends on whether the VM is persistent.
+    fn depends_on_lifetime<T: Clone + PartialEq>(
         &mut self,
         path: &'static str,
         pick: Pick<T>,
@@ -599,8 +626,9 @@ pub(crate) trait EachField {
     }
 }
 
-/// The only list of these fields, besides the reach of each interface, which has no path that is always
-/// the same. One that is missing here is noticed when [`fill`] has a value for it, by a test.
+/// The only list of the fields with a default. It has neither the reach of each interface, whose path
+/// is not always the same, nor the [`Words`] about the lifetime, which only mean something together.
+/// If another field is missing here although [`fill`] has a value for it, a test notices.
 pub(crate) fn each_field<E: EachField>(each: &mut E) -> ControlFlow<E::Break> {
     each.field(path::VCPUS, |spec| &mut spec.cpu.vcpus)?;
     each.field(path::CPU_MODEL, |spec| &mut spec.cpu.model)?;
@@ -614,9 +642,7 @@ pub(crate) fn each_field<E: EachField>(each: &mut E) -> ControlFlow<E::Break> {
         &mut spec.stop.graceful_timeout_seconds
     })?;
     each.field(path::AUTOSTART, |spec| &mut spec.autostart.enabled)?;
-    each.field(path::ON_EXPIRE, |spec| &mut spec.on_expire)?;
-    each.depends_on_end(path::TTL_SECONDS, |spec| &mut spec.ttl_seconds)?;
-    each.depends_on_end(path::PROTECTED, |spec| &mut spec.protected)
+    each.depends_on_lifetime(path::PROTECTED, |spec| &mut spec.protected)
 }
 
 pub mod path {
@@ -636,6 +662,10 @@ pub mod path {
     pub const RUN_STRATEGY: &str = "runStrategy";
     pub const GRACEFUL: &str = "stop.gracefulTimeoutSeconds";
     pub const AUTOSTART: &str = "autostart.enabled";
+    pub const PERSISTENT: &str = "persistent";
+    pub const IDLE_TIMEOUT: &str = "idleTimeoutSeconds";
+    pub const KEEP_STOPPED: &str = "keepStoppedSeconds";
+    pub const DELETE_AFTER: &str = "deleteAfterSeconds";
     pub const ON_EXPIRE: &str = "onExpire";
     pub const TTL_SECONDS: &str = "ttlSeconds";
     pub const PROTECTED: &str = "protected";
@@ -657,18 +687,6 @@ impl EachField for Missing<'_> {
             return ControlFlow::Break(path);
         }
         ControlFlow::Continue(())
-    }
-
-    fn depends_on_end<T: Clone + PartialEq>(
-        &mut self,
-        path: &'static str,
-        pick: Pick<T>,
-    ) -> ControlFlow<&'static str> {
-        let may_be_absent = path == path::TTL_SECONDS && self.0.on_expire != Some(OnExpire::Delete);
-        if may_be_absent {
-            return ControlFlow::Continue(());
-        }
-        self.field(path, pick)
     }
 }
 
@@ -702,7 +720,7 @@ impl Keep<'_> {
             // Whoever reads a VM and writes it back does not choose what was in it.
             SpecChange::Put(_) => now.is_none() || now == had,
             SpecChange::Declared(_) => now.is_none(),
-            SpecChange::Patch(patch) => !names(patch, path),
+            SpecChange::Patch(_) => !self.change.names(path),
         }
     }
 
@@ -716,19 +734,19 @@ impl Keep<'_> {
             let is_silent = match self.change {
                 SpecChange::Put(_) => now.is_none() || now == had.reach,
                 SpecChange::Declared(_) => now.is_none(),
-                SpecChange::Patch(patch) => !names(patch, &path),
+                SpecChange::Patch(_) => !self.change.names(&path),
             };
             is_silent && self.origins.contains_key(&path)
         });
         silent.map(|(name, _)| name.clone()).collect()
     }
 
-    /// With another end, a VM can come to reach less by itself, and never more: whoever keeps one that
-    /// was only there to try something has not said that it may see the neighbours.
+    /// With another lifetime, a VM can come to reach less by itself, and never more: whoever keeps one
+    /// that was only there to try something has not said that it may see the neighbours.
     fn keep_reaches(&mut self, silent: &[Name]) {
-        let end = |spec: &VmSpec| spec.on_expire.unwrap_or(built_in::ON_EXPIRE);
-        let after = end(&self.asked);
-        let most = (end(&self.stored) != after).then(|| built_in::reach(after));
+        let by_default = |spec| built_in::reach(Words::of(spec).lifetime());
+        let after = by_default(&self.asked);
+        let most = (by_default(&self.stored) != after).then_some(after);
         let (stored, asked) = (&self.stored.nics, &mut self.asked.nics);
         for name in silent {
             let had = stored.as_ref().and_then(|nics| nics.get(name));
@@ -760,26 +778,23 @@ impl EachField for Keep<'_> {
         ControlFlow::Continue(())
     }
 
-    fn depends_on_end<T: Clone + PartialEq>(
+    fn depends_on_lifetime<T: Clone + PartialEq>(
         &mut self,
         path: &'static str,
         pick: Pick<T>,
     ) -> ControlFlow<std::convert::Infallible> {
-        let end = |spec: &VmSpec| spec.on_expire.unwrap_or(built_in::ON_EXPIRE);
-        let (before, after) = (end(&self.stored), end(&self.asked));
+        let is_ephemeral = |spec| Words::of(spec).lifetime().is_ephemeral();
+        let (before, after) = (is_ephemeral(&self.stored), is_ephemeral(&self.asked));
         if before == after {
             return self.field(path, pick);
         }
-        // Otherwise a new end would delete what nobody may delete. This also holds for what
-        // somebody chose, which a whole spec takes back by not repeating it.
-        if path == path::PROTECTED
-            && after == OnExpire::Delete
-            && self.stored.protected == Some(true)
-        {
+        // Otherwise a timer would delete what nobody may delete. This also holds for what somebody
+        // chose, which a whole spec takes back by not repeating it.
+        if path == path::PROTECTED && after && self.stored.protected == Some(true) {
             self.keep(path, pick);
             return ControlFlow::Continue(());
         }
-        // It was the default for another end.
+        // It was the default for the other kind of VM.
         if self.origins.contains_key(path) && self.is_left_alone(path, pick) {
             *pick(&mut self.asked) = None;
         }
@@ -787,19 +802,23 @@ impl EachField for Keep<'_> {
     }
 }
 
-/// Whether a patch says anything about a field.
-fn names(patch: &Value, path: &str) -> bool {
-    let mut at = patch;
-    for name in path.split('.') {
-        let Value::Object(fields) = at else {
-            return true;
-        };
-        let Some(field) = fields.get(name) else {
+impl SpecChange<'_> {
+    /// Whether this is a patch that says anything about the field.
+    pub(crate) fn names(self, path: &str) -> bool {
+        let Self::Patch(mut at) = self else {
             return false;
         };
-        at = field;
+        for name in path.split('.') {
+            let Value::Object(fields) = at else {
+                return true;
+            };
+            let Some(field) = fields.get(name) else {
+                return false;
+            };
+            at = field;
+        }
+        true
     }
-    true
 }
 
 struct Fill<'a> {
@@ -843,6 +862,34 @@ impl Fill<'_> {
         self.origins.insert(path.to_owned(), origin);
     }
 
+    /// Before everything else, because other defaults depend on it.
+    fn lifetime(&mut self, spec: &mut VmSpec, asker: Asker) {
+        let mut words = Words::of(spec).translated();
+        let persistent = &mut words.persistent;
+        self.field(path::PERSISTENT, persistent, |_| None, built_in::PERSISTENT);
+        if words.persistent == Some(false) {
+            if words.on_expire.take().is_some() {
+                let (path, hour) = (path::DELETE_AFTER, built_in::DELETE_AFTER_SECONDS);
+                let end = &mut words.delete_after;
+                self.limited(path, end, hour, |most| most.ttl_seconds);
+                if let Asker::Guest {
+                    max_ttl_seconds, ..
+                } = asker
+                {
+                    self.cut(path, end, CutBy::Grant, max_ttl_seconds);
+                }
+            }
+            // Otherwise nothing would ever delete it.
+            if words.delete_after.is_none() {
+                let (path, hour) = (path::IDLE_TIMEOUT, built_in::IDLE_TIMEOUT_SECONDS);
+                self.field(path, &mut words.idle, |_| None, hour);
+                let (path, week) = (path::KEEP_STOPPED, built_in::KEEP_STOPPED_SECONDS);
+                self.field(path, &mut words.keep_stopped, |_| None, week);
+            }
+        }
+        words.write_to(spec);
+    }
+
     /// Whoever said nothing is not refused for a default. Levels that allow nothing together leave
     /// it, so that the limits refuse the VM.
     fn agent(&mut self, install: &mut Option<AgentInstall>) {
@@ -884,6 +931,9 @@ pub(crate) fn fill(
     asker: Asker,
     levels: &[Level<'_>],
 ) -> Completed {
+    let mut fill = Fill { levels, origins };
+    fill.lifetime(&mut spec, asker);
+    let lifetime = Words::of(&spec).lifetime();
     let VmSpec {
         cpu:
             CpuSpec {
@@ -904,8 +954,13 @@ pub(crate) fn fill(
             enabled: autostart,
             order: _,
         },
-        ttl_seconds,
-        on_expire,
+        // Has its values already.
+        persistent: _,
+        idle_timeout_seconds: _,
+        keep_stopped_seconds: _,
+        delete_after_seconds: _,
+        ttl_seconds: _,
+        on_expire: _,
         protected,
         // Absent means something else than a value.
         arch: _,
@@ -916,7 +971,6 @@ pub(crate) fn fill(
         disks: _,
         placement: _,
     } = &mut spec;
-    let mut fill = Fill { levels, origins };
     fill.limited(path::VCPUS, vcpus, built_in::VCPUS, |most| most.vcpus);
     fill.field(path::CPU_MODEL, model, |_| None, built_in::CPU_MODEL);
     fill.field(path::NESTED, nested, |_| None, built_in::NESTED);
@@ -945,24 +999,7 @@ pub(crate) fn fill(
         built_in::GRACEFUL_TIMEOUT_SECONDS,
     );
     fill.field(path::AUTOSTART, autostart, |_| None, built_in::AUTOSTART);
-    fill.field(path::ON_EXPIRE, on_expire, |_| None, built_in::ON_EXPIRE);
-    if *on_expire == Some(OnExpire::Delete) && ttl_seconds.is_none() {
-        let ttl = built_in::TTL_SECONDS;
-        fill.limited(path::TTL_SECONDS, ttl_seconds, ttl, |most| most.ttl_seconds);
-        if let Asker::Guest {
-            max_ttl_seconds, ..
-        } = asker
-        {
-            fill.cut(
-                path::TTL_SECONDS,
-                ttl_seconds,
-                CutBy::Grant,
-                max_ttl_seconds,
-            );
-        }
-    }
-    let end = on_expire.unwrap_or(built_in::ON_EXPIRE);
-    let by_default = built_in::protected(asker, end);
+    let by_default = built_in::protected(asker, lifetime);
     fill.field(path::PROTECTED, protected, |_| None, by_default);
     for (name, nic) in nics.iter_mut().flatten() {
         let NicSpec {
@@ -975,7 +1012,7 @@ pub(crate) fn fill(
         } = nic;
         let path = path::reach(name);
         let is_kept = reach.is_some();
-        fill.field(&path, reach, |_| None, built_in::reach(end));
+        fill.field(&path, reach, |_| None, built_in::reach(lifetime));
         // What a VM has by default, its grant allowed when it came.
         if let Asker::Guest { reach: most, .. } = asker
             && !is_kept

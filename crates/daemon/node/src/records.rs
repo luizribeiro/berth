@@ -11,14 +11,14 @@ use roost_ops::{Define, OwnVolume, StepRecord, StepState, VmOp, may_have_worked}
 use roost_privd_proto::UnitState;
 use roost_service::{KeptVolume, VolumeBase};
 use roost_spec::{
-    AbiPin, CompleteSpec, Completed, DiskSource, DiskSpec, GuestIdentity, ImageRef, PortForward,
-    Share, spec_hash,
+    AbiPin, CompleteSpec, Completed, DiskSource, DiskSpec, GuestIdentity, ImageRef, Lifetime,
+    PortForward, Share, spec_hash,
 };
 use roost_store::{Record, Tx};
 use roost_types::{
     Autostart, Blake3, Generation, GiB, HowTaken, ImageFormat, Incarnation, Labels, LoginName,
-    Manager, MiB, Millis, Name, NodeId, OnExpire, OperationId, Origins, RuntimeId, Sha256,
-    UniqueName, UnixMillis, VmId, VolumeId,
+    Manager, MiB, Millis, Name, NodeId, OperationId, Origins, RuntimeId, Sha256, UniqueName,
+    UnixMillis, VmId, VolumeId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -745,14 +745,14 @@ impl VmRow {
 
     pub fn target(&self, node: NodeId, incarnation: Option<Incarnation>) -> Target {
         let mut target = Target::vm(self.id, node, self.project.clone(), self.chain.clone());
-        target.temporary = self.spec().deleted_after().is_some();
+        target.temporary = self.spec().lifetime().is_ephemeral();
         target.incarnation = incarnation;
         target.managed_by = self.manager.clone();
         target
     }
 
     pub fn ttl(&self) -> Option<Millis> {
-        let seconds = self.spec().ttl_seconds?;
+        let (seconds, _) = self.spec().lifetime().end()?;
         Some(Millis(seconds.saturating_mul(1_000)))
     }
 
@@ -767,7 +767,7 @@ impl VmRow {
     /// How long a guest gets to shut down that may take `wanted`. Whoever has a VM by a grant chose
     /// that time itself, and the grant says how long the VM may live.
     pub fn patience(&self, wanted: Millis, now: UnixMillis) -> Millis {
-        let is_limited = self.chain.is_child() && self.spec().deleted_after().is_some();
+        let is_limited = self.chain.is_child() && self.spec().lifetime().is_ephemeral();
         match self.expires_at().filter(|_| is_limited) {
             Some(end) => {
                 wanted.min(Millis(end.0.saturating_sub(now.0)).saturating_add(LAST_CHANCE))
@@ -778,15 +778,14 @@ impl VmRow {
 
     /// For whoever wants to start it, or to change it to that.
     pub fn time_is_over(&self) -> &'static str {
-        // Without a lifetime of its own, a VM that is deleted at its end has the default one.
-        match self.spec().on_expire() {
-            OnExpire::Stop => {
+        match self.spec().lifetime() {
+            Lifetime::Persistent { .. } => {
                 "the time of the VM is over; `roost vm set` gives it more with --stop-after, or no \
                  end with --keep (a longer ttlSeconds, or none)"
             }
-            OnExpire::Delete => {
+            Lifetime::Ephemeral { .. } => {
                 "the time of the VM is over; `roost vm set` gives it more with --delete-after, or no \
-                 end with --keep (a longer ttlSeconds, or onExpire stop)"
+                 end with --keep (a longer deleteAfterSeconds, or persistent)"
             }
         }
     }
@@ -922,7 +921,7 @@ impl OperationRow {
             before: before.map(Box::new),
             project: row.project.clone(),
             chain: row.chain.clone(),
-            temporary: row.spec().deleted_after().is_some(),
+            temporary: row.spec().lifetime().is_ephemeral(),
         }
     }
 

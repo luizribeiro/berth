@@ -818,7 +818,7 @@ let
         reach = mkOption {
           type = nullOr types.Reach;
           default = null;
-          description = "Where the guest gets. `internet` for a VM that is deleted at its end, else `lan`. `all` includes\nthe host itself and takes the right `network.expose`.";
+          description = "Where the guest gets. `internet` for a VM with a hard end or `keepStoppedSeconds: 0`, else\n`lan`. `all` includes the host itself and takes the right `network.expose`.";
         };
       };
     };
@@ -1427,6 +1427,11 @@ let
           default = null;
           description = "What the new VM may create itself. Only a creator that holds as much may give it.";
         };
+        deleteAfterSeconds = mkOption {
+          type = nullOr ints.unsigned;
+          default = null;
+          description = "Delete an ephemeral VM this long after its creation, whether somebody uses it or not. That\nmay be at most 90 days away when somebody sets it.";
+        };
         disks = mkOption {
           type = mapOf {
             names = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$";
@@ -1437,6 +1442,16 @@ let
         firmware = mkOption {
           type = types.FirmwareSpec;
           default = { };
+        };
+        idleTimeoutSeconds = mkOption {
+          type = nullOr (ints.between 300 7776000);
+          default = null;
+          description = "Stop an ephemeral VM after nobody has used it for this long, 5 minutes to 90 days. An hour\nwhen absent, or never if there is `deleteAfterSeconds`. Nodes refuse it as not implemented\nyet.";
+        };
+        keepStoppedSeconds = mkOption {
+          type = nullOr (ints.between 0 7776000);
+          default = null;
+          description = "Delete an ephemeral VM after it has been stopped for this long, at most 90 days. A week when\nabsent, or never if there is `deleteAfterSeconds`. Nodes refuse it as not implemented yet.";
         };
         memory = mkOption {
           type = types.MemorySpec;
@@ -1453,7 +1468,12 @@ let
         onExpire = mkOption {
           type = nullOr types.OnExpire;
           default = null;
-          description = "What happens then. The VM is stopped when absent, and keeps its disks.";
+          description = "The former way to say what happens to the VM after `ttlSeconds`. `delete` means the same as\n`deleteAfterSeconds`, with an hour if there is no `ttlSeconds`, and `stop` the same as\n`persistent`. An answer has it only beside `ttlSeconds`.";
+        };
+        persistent = mkOption {
+          type = nullOr bool;
+          default = null;
+          description = "The VM stays until somebody deletes it. When absent, that is so unless one of the three\ntimers below says otherwise. A VM that does not stay is an ephemeral one, and needs\n`deleteAfterSeconds` for now. To keep a VM, change this to `true`. A whole new spec without a\nword about the lifetime leaves the VM the one that it has.";
         };
         placement = mkOption {
           type = types.PlacementSpec;
@@ -1462,7 +1482,7 @@ let
         protected = mkOption {
           type = nullOr bool;
           default = null;
-          description = "Refuse to delete the VM until this is false. True when absent, except for a VM that is\ndeleted at its end or that a guest made.";
+          description = "Refuse to delete the VM until this is false. True when absent, except for an ephemeral VM,\nwhich cannot be protected, and for one that a guest made.";
         };
         runStrategy = mkOption {
           type = nullOr types.RunStrategy;
@@ -1476,7 +1496,7 @@ let
         ttlSeconds = mkOption {
           type = nullOr ints.unsigned;
           default = null;
-          description = "How long the VM may exist, counted from its creation. Forever when absent, or an hour if\n`onExpire` is `delete`.";
+          description = "Stop a persistent VM this long after its creation. It keeps its disks. Never when absent.";
         };
       };
     };

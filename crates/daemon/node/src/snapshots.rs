@@ -98,9 +98,14 @@ impl Node {
         if let Some(lock) = &row.lock {
             return Err(locked(lock, self.deps.clock.now()));
         }
-        if row.manager.is_some() || row.spec().deleted_after().is_some() || row.chain.is_child() {
+        if row.spec().lifetime().is_ephemeral() {
             return Err(conflict(
-                "only unmanaged, independent VMs without automatic deletion can use snapshots",
+                "an ephemeral VM cannot use snapshots; `roost vm set --keep` makes it persistent",
+            ));
+        }
+        if row.manager.is_some() || row.chain.is_child() {
+            return Err(conflict(
+                "only unmanaged, independent VMs can use snapshots",
             ));
         }
         let units = self.units().await?;

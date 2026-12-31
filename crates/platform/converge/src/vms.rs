@@ -9,7 +9,7 @@ use roost_api::{
 use roost_auth::Principal;
 use roost_client::{ClientError, patience};
 use roost_spec::{Asker, CompleteSpec, Completed, SpecChange, VmPhase, rewrite};
-use roost_types::{Name, VmRef};
+use roost_types::{Millis, Name, VmRef};
 
 use crate::{
     Outcome, failpoint,
@@ -62,7 +62,9 @@ fn expected(before: &Vm, entry: &VmEntry) -> Vm {
     let mut vm = before.clone();
     vm.metadata.labels.clone_from(&entry.labels);
     let declared = SpecChange::Declared(&entry.spec);
-    match completed(before).map(|stored| rewrite(&stored, declared, Asker::Person, &[])) {
+    // Counts only for a hard end, and no manifest can set one.
+    let age = Millis(0);
+    match completed(before).map(|stored| rewrite(&stored, declared, Asker::Person, &[], age)) {
         Some(Ok(completed)) => {
             vm.spec = completed.spec.into_inner();
             vm.status.origins = completed.origins;

@@ -10,15 +10,37 @@ use roost_auth::{
 };
 use roost_fleet_core::Roster;
 use roost_spec::{
-    Asker, CompleteSpec, Completed, FieldError, Level, SpecChange, VmSpec, code, resolve, rewrite,
+    Asker, CompleteSpec, Completed, FieldError, Level, Lifetime, SpecChange, VmSpec, code, resolve,
+    rewrite,
 };
-use roost_types::{Name, OnExpire, Reach, SettingOrigin, USUAL_CPU_WEIGHT, UniqueName};
+use roost_types::{Millis, Name, Reach, SettingOrigin, USUAL_CPU_WEIGHT, UniqueName, UnixMillis};
 
 use crate::{Deps, NodeConfig, WriteOptions};
 
 /// The spec of a new VM with everything that nobody said.
 pub fn complete(asked: &VmSpec, asker: Asker, levels: &[Level<'_>]) -> Result<Completed, Problem> {
-    resolve(asked, asker, levels).map_err(Problem::unprocessable)
+    let completed = resolve(asked, asker, levels).map_err(Problem::unprocessable)?;
+    check_timers(completed)
+}
+
+/// Refuses what would only be promised: nothing counts yet how long a VM is unused or stopped. Every
+/// spec that a node accepts comes through this module, and so do those of the node that a request
+/// comes in at, whose answer the client sees as it is.
+fn check_timers(completed: Completed) -> Result<Completed, Problem> {
+    match completed.spec.lifetime() {
+        Lifetime::Persistent { .. }
+        | Lifetime::Ephemeral {
+            idle: None,
+            keep_stopped: None,
+            ..
+        } => Ok(completed),
+        Lifetime::Ephemeral { .. } => {
+            let what = "to stop a VM that nobody uses, or to delete one that is stopped,";
+            let hint = "set deleteAfterSeconds for a VM that is deleted at a time, or persistent \
+                        for one that stays";
+            Err(Problem::not_implemented(what).with_hint(hint))
+        }
+    }
 }
 
 /// The same for the node that is asked to run the VM. The nodes need not have the same limits, or
@@ -30,13 +52,14 @@ pub fn complete_to_run(
     levels: &[Level<'_>],
 ) -> Result<Completed, Problem> {
     let is_limit = |field: &FieldError| field.code == code::OVER_LIMIT;
-    resolve(asked, asker, levels).map_err(|errors| {
+    let completed = resolve(asked, asker, levels).map_err(|errors| {
         if errors.iter().all(is_limit) {
             Problem::unsupported(errors)
         } else {
             Problem::unprocessable(errors)
         }
-    })
+    })?;
+    check_timers(completed)
 }
 
 /// Everything that counts for the VMs of this node, as of now.
@@ -222,16 +245,35 @@ impl SoonerEnd {
     }
 }
 
-pub fn sooner_end(old: &CompleteSpec, new: &CompleteSpec) -> Option<SoonerEnd> {
-    let end = |spec: &CompleteSpec| spec.ttl_seconds.map(|after| (after, spec.on_expire()));
-    let after = new.ttl_seconds?;
-    let is_later = |old: u64| old <= after;
-    match (new.on_expire(), end(old)) {
-        (OnExpire::Delete, Some((old, OnExpire::Delete))) if is_later(old) => None,
-        (OnExpire::Delete, _) => Some(SoonerEnd::Deleted),
-        (_, Some((old, _))) if is_later(old) => None,
-        _ => Some(SoonerEnd::Stopped),
-    }
+/// Both, if a change does both, because either right alone would let somebody do the other.
+pub fn sooner_ends(old: &CompleteSpec, new: &CompleteSpec) -> Vec<SoonerEnd> {
+    let is_sooner =
+        |old: Option<u64>, new: Option<u64>| new.is_some_and(|new| old.is_none_or(|old| new < old));
+    let (is_deleted, is_stopped) = match (old.lifetime(), new.lifetime()) {
+        (_, Lifetime::Persistent { stop_after }) => {
+            let end = old.lifetime().end().map(|(after, _)| after);
+            (false, is_sooner(end, stop_after))
+        }
+        (Lifetime::Persistent { .. }, Lifetime::Ephemeral { idle, .. }) => (true, idle.is_some()),
+        (
+            Lifetime::Ephemeral {
+                idle,
+                keep_stopped,
+                delete_after,
+            },
+            Lifetime::Ephemeral {
+                idle: new_idle,
+                keep_stopped: new_keep_stopped,
+                delete_after: new_delete_after,
+            },
+        ) => (
+            is_sooner(delete_after, new_delete_after) || is_sooner(keep_stopped, new_keep_stopped),
+            is_sooner(idle, new_idle),
+        ),
+    };
+    let deleted = is_deleted.then_some(SoonerEnd::Deleted);
+    let stopped = is_stopped.then_some(SoonerEnd::Stopped);
+    deleted.into_iter().chain(stopped).collect()
 }
 
 /// The spec of a VM after a change that its host could not carry out. How the VM ends and whether it
@@ -241,10 +283,10 @@ pub fn sooner_end(old: &CompleteSpec, new: &CompleteSpec) -> Option<SoonerEnd> {
 /// the VM is lost with it.
 pub fn after_failure(old: &Completed, new: &Completed) -> Completed {
     let mut after = old.clone();
-    let is_spared = old.spec.deleted_after().is_some() && new.spec.deleted_after().is_none();
-    let is_later = is_spared || sooner_end(&old.spec, &new.spec).is_none();
+    let is_spared = old.spec.lifetime().is_ephemeral() && !new.spec.lifetime().is_ephemeral();
+    let is_later = is_spared || sooner_ends(&old.spec, &new.spec).is_empty();
     if is_later {
-        after.take_end(new);
+        after.take_lifetime(new);
     }
     if new.spec.protected() || (is_later && !old.spec.protected()) {
         after.take_protection(new);
@@ -252,12 +294,18 @@ pub fn after_failure(old: &Completed, new: &Completed) -> Completed {
     after
 }
 
-/// The spec that a VM would have after a change, whoever makes the change.
+/// How long ago a VM was made. Another node may have made it by its own clock.
+pub fn age(created_at: UnixMillis, now: UnixMillis) -> Millis {
+    Millis(now.0.saturating_sub(created_at.0))
+}
+
+/// The spec that a VM of this [`age`] would have after a change, whoever makes the change.
 pub fn changed(
     stored: &Completed,
     change: SpecChange<'_>,
     owner: Option<&OwnerChain>,
     levels: &[Level<'_>],
+    age: Millis,
 ) -> Result<Completed, Problem> {
     let is_child = owner.is_some_and(|owner| owner.links().len() > 1);
     let asker = if is_child {
@@ -271,7 +319,8 @@ pub fn changed(
     } else {
         Asker::Person
     };
-    rewrite(stored, change, asker, levels).map_err(Problem::unprocessable)
+    let completed = rewrite(stored, change, asker, levels, age);
+    check_timers(completed.map_err(Problem::unprocessable)?)
 }
 
 /// What a whole new spec means. A manager writes what its manifest says and nothing that it read, so
@@ -296,6 +345,7 @@ pub fn of_vm(vm: &Vm) -> Result<Completed, Problem> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use roost_api::ProblemCode;
     use roost_auth::{
         Ceilings, Creator, FleetSettings, GrantResolved, GrantSpec, Nodes, PolicyObject,
         PolicySpec, ProjectSpec, WorkloadId,
@@ -460,8 +510,88 @@ mod tests {
     }
 
     #[test]
+    fn who_makes_a_vm_end_sooner_could_have_ended_it() {
+        const WEEK: u64 = 604_800;
+        let of = |spec: Value| {
+            let spec = serde_json::from_value(spec).unwrap();
+            resolve(&spec, Asker::Person, &[]).unwrap().spec
+        };
+        let stays = json!({ "persistent": true });
+        let stops = |after: u64| json!({ "ttlSeconds": after });
+        let ends = |after: u64| json!({ "deleteAfterSeconds": after });
+        let idle = |idle: u64, keep: u64| json!({ "idleTimeoutSeconds": idle, "keepStoppedSeconds": keep });
+        let (deleted, stopped) = (&[SoonerEnd::Deleted][..], &[SoonerEnd::Stopped][..]);
+        let both = &[SoonerEnd::Deleted, SoonerEnd::Stopped][..];
+        let none = &[][..];
+        for (old, new, sooner) in [
+            (&stays, &stays, none),
+            (&stays, &stops(60), stopped),
+            (&stops(60), &stops(59), stopped),
+            (&stops(60), &stops(61), none),
+            (&stops(60), &stays, none),
+            (&stays, &ends(WEEK), deleted),
+            (&stops(60), &ends(WEEK), deleted),
+            (&stays, &idle(WEEK, WEEK), both),
+            (&stops(60), &idle(WEEK, WEEK), both),
+            (&ends(60), &ends(59), deleted),
+            (&ends(60), &ends(61), none),
+            (&ends(60), &stays, none),
+            (&ends(60), &stops(59), stopped),
+            (&ends(60), &stops(60), none),
+            (&ends(60), &idle(600, WEEK), both),
+            (&idle(600, 60), &ends(WEEK), deleted),
+            (&idle(600, 60), &idle(600, 60), none),
+            (&idle(600, 60), &idle(601, 61), none),
+            (&idle(600, 60), &idle(599, 61), stopped),
+            (&idle(600, 60), &idle(601, 59), deleted),
+            (&idle(600, 60), &idle(599, 59), both),
+            (&idle(600, 60), &stays, none),
+            (&idle(600, 60), &stops(WEEK), stopped),
+        ] {
+            let found = sooner_ends(&of(old.clone()), &of(new.clone()));
+            assert_eq!(found, sooner, "{old} to {new}");
+        }
+    }
+
+    /// No node has them yet, and nobody shall count on them.
+    #[test]
+    fn nobody_is_promised_a_timer_that_nothing_looks_at() {
+        let not_yet = |result: Result<Completed, Problem>| {
+            let problem = result.unwrap_err();
+            assert_eq!(problem.code, ProblemCode::NotImplemented);
+            assert!(problem.hint.unwrap().contains("deleteAfterSeconds"));
+        };
+        let vm = complete(&VmSpec::default(), Asker::Person, &[]).unwrap();
+        for asked in [
+            json!({ "persistent": false, "protected": false }),
+            json!({ "idleTimeoutSeconds": 600, "protected": false }),
+            json!({ "keepStoppedSeconds": 60, "protected": false }),
+            json!({ "deleteAfterSeconds": 60, "idleTimeoutSeconds": 600, "protected": false }),
+        ] {
+            let spec: VmSpec = serde_json::from_value(asked.clone()).unwrap();
+            not_yet(complete(&spec, Asker::Person, &[]));
+            not_yet(complete_to_run(&spec, Asker::Person, &[]));
+            for change in [SpecChange::Patch(&asked), SpecChange::Put(&spec)] {
+                not_yet(changed(&vm, change, None, &[], Millis(0)));
+            }
+        }
+        let ends = json!({ "deleteAfterSeconds": 60, "protected": false });
+        let ends = changed(&vm, SpecChange::Patch(&ends), None, &[], Millis(0)).unwrap();
+        // It would have to be unused for a while then.
+        let no_end = json!({ "deleteAfterSeconds": null });
+        not_yet(changed(
+            &ends,
+            SpecChange::Patch(&no_end),
+            None,
+            &[],
+            Millis(0),
+        ));
+    }
+
+    #[test]
     fn a_failed_change_ends_no_vm_sooner_than_anybody_was_told() {
-        let deleted = |vm: &Completed| vm.spec.deleted_after().unwrap_or(u64::MAX);
+        let end = |vm: &Completed| vm.spec.lifetime().end();
+        let deleted = |vm: &Completed| vm.spec.lifetime().delete_after().unwrap_or(u64::MAX);
         let ends = ends();
         assert_eq!(ends.len(), 15);
         for (old, new) in ends
@@ -477,7 +607,7 @@ mod tests {
             let is_protected = old.spec.protected() || new.spec.protected();
             assert_eq!(after.spec.protected(), is_protected, "{context}");
             if deleted(old) == deleted(new) {
-                let stopped = |vm: &Completed| vm.spec.ttl_seconds.unwrap_or(u64::MAX);
+                let stopped = |vm: &Completed| end(vm).map_or(u64::MAX, |(after, _)| after);
                 assert_eq!(stopped(&after), stopped(old).max(stopped(new)), "{context}");
             }
         }

@@ -15,7 +15,7 @@ use crate::{
 ops! {
     target: Vm, runs_on: Host, guests: Never;
 
-    /// Replace the spec of a VM that exists
+    /// Replace the spec of a VM that exists, and its lifetime only if the spec says one
     VM_PUT: "vm.put" Put "/v1/vms/{vm}"
         (VmPath, PutQuery, PutVm) -> Applied<Vm>
         {
@@ -80,9 +80,9 @@ object_family! {
         Itself Nested: [VmNest],
         /// the VM, when its guest reaches services of the host and did not do so before
         Itself Opened: [NetworkExpose],
-        /// the VM, when it is deleted at its end and would not have been, or not so soon
+        /// the VM, when it is deleted by itself and would not have been, or not so soon
         Itself Deleted: [VmDelete],
-        /// the VM, when it is stopped at its end and would have run for longer
+        /// the VM, when it is stopped by itself and would have run for longer
         Itself Stopped: [VmPower],
     }
 }

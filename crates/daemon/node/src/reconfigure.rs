@@ -73,6 +73,10 @@ fn hardware(spec: &VmSpec) -> [(&'static str, Value); 7] {
         // roostd acts on these by itself, whatever the VM was started with.
         run_strategy: _,
         autostart: _,
+        persistent: _,
+        idle_timeout_seconds: _,
+        keep_stopped_seconds: _,
+        delete_after_seconds: _,
         ttl_seconds: _,
         on_expire: _,
         protected: _,
@@ -130,9 +134,10 @@ fn extras((spec, has): (&CompleteSpec, &Granted)) -> CapSet {
 }
 
 /// What a VM has of a change that its host refused.
-fn kept_fields(old: &CompleteSpec, after: &CompleteSpec) -> Vec<String> {
+fn kept_fields(old: &Completed, after: &Completed) -> Vec<String> {
     let mut paths = Vec::new();
-    roost_api::changed_fields(&json!(old), &json!(after), "", &mut paths);
+    let shown = |vm: &Completed| json!(vm.written_out().spec);
+    roost_api::changed_fields(&shown(old), &shown(after), "", &mut paths);
     paths
 }
 
@@ -196,7 +201,8 @@ fn check_lease(row: &VmRow, new: &CompleteSpec) -> Result<(), Problem> {
     let Some(lease) = evidence.and_then(|evidence| evidence.lease.as_ref()) else {
         return Ok(());
     };
-    let (old, new) = (row.spec().deleted_after(), new.deleted_after());
+    let hard_end = |spec: &CompleteSpec| spec.lifetime().delete_after();
+    let (old, new) = (hard_end(row.spec()), hard_end(new));
     let most = match lease.peek_unverified() {
         Ok(lease) => lease.demand.ttl_seconds,
         Err(_) => old,
@@ -260,7 +266,8 @@ impl Node {
             row.labels = labels.unwrap_or(row.labels);
             let (here, before) = (settings::Here::now(&self.deps)?, old.definition.completed());
             let levels = here.levels_of(&old.project);
-            let completed = settings::changed(&before, change, Some(&old.chain), &levels)?;
+            let age = settings::age(old.created_at, self.deps.clock.now());
+            let completed = settings::changed(&before, change, Some(&old.chain), &levels, age)?;
             let offers = self.platform.offers_for(old.definition.abi.as_ref());
             let completed = completed
                 .for_image_host(offers, Some(&before))
@@ -275,7 +282,7 @@ impl Node {
             if added.reach() == Some(Reach::All) {
                 permit.require_also(Privilege::NetworkExpose)?;
             }
-            if let Some(end) = settings::sooner_end(old.spec(), &completed.spec) {
+            for end in settings::sooner_ends(old.spec(), &completed.spec) {
                 permit.require_also(end.privilege())?;
             }
             if completed.spec == *old.spec() {
@@ -288,11 +295,11 @@ impl Node {
             }
         }
         if !row.snapshots.is_empty()
-            && (row.manager.is_some() || row.spec().deleted_after().is_some())
+            && (row.manager.is_some() || row.spec().lifetime().is_ephemeral())
         {
             return Err(Problem::new(
                 ProblemCode::Conflict,
-                "delete local snapshots before adopting a VM or setting automatic deletion",
+                "delete local snapshots before adopting a VM or making it ephemeral",
             ));
         }
         let redefined = row.definition != old.definition;
@@ -421,7 +428,8 @@ impl Node {
             if let Some(mut problem) = self.failure(begun.operation.id).await? {
                 // Somebody may have deleted the VM since, which is not why this failed.
                 let now = self.row(vm).await.ok();
-                let kept = now.map(|now| kept_fields(old.spec(), now.record.spec()));
+                let had = old.definition.completed();
+                let kept = now.map(|now| kept_fields(&had, &now.record.definition.completed()));
                 let kept = kept.unwrap_or_default();
                 if has_new_name {
                     problem = problem.with_hint(
@@ -549,11 +557,9 @@ impl Node {
             }
         }
         // The field that would have to be another one if the time of the VM is over already.
-        let new_end = if spec.ttl_seconds != old.spec.ttl_seconds {
-            Some("ttlSeconds")
-        } else {
-            (spec.on_expire() != old.spec.on_expire()).then_some("onExpire")
-        };
+        let lifetime = spec.lifetime();
+        let new_end = lifetime.end() != old.spec.lifetime().end();
+        let new_end = new_end.then(|| lifetime.path_of_end());
         check_lease(row, spec)?;
         let volumes = self.existing_volumes(spec, &row.project, Some(row.id));
         let mut volumes = volumes.await?;
@@ -815,7 +821,8 @@ impl Node {
         let mut definition = self.duplicate(&original.definition);
         let levels = here.levels(&project.name);
         let mut over = self.over_limit(None, &definition, &levels).await?;
-        for field in over.iter_mut().filter(|field| field.path == "ttlSeconds") {
+        let end = definition.spec.lifetime().path_of_end();
+        for field in over.iter_mut().filter(|field| field.path == end) {
             // The request has no such field.
             field.message += "; a copy has the lifetime of the VM that it is made from";
         }

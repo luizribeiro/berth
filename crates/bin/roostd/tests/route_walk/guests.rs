@@ -333,7 +333,7 @@ async fn a_guest_is_held_to_the_limits_whatever_its_grant_allows() {
         world.fleet.put("fleet", &limits);
         let refused = create(&world, guest, &child("first")).await;
         assert_eq!(code(&refused.body), Some(ProblemCode::Unprocessable));
-        assert_eq!(refused.body["fields"][0]["path"], "ttlSeconds");
+        assert_eq!(refused.body["fields"][0]["path"], "deleteAfterSeconds");
     }
     let mut fits = child("first");
     fits["spec"]["ttlSeconds"] = 30.into();

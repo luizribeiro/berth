@@ -566,7 +566,7 @@ fn about_itself(
         Privilege::SelfDelete if target.temporary => Ok(()),
         Privilege::SelfDelete => Err(Denied::new(
             DenyCode::GuestNever,
-            "only a VM that is deleted at its end may delete itself",
+            "only an ephemeral VM may delete itself",
         )),
         _ => Err(never(req.op)),
     }

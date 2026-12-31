@@ -706,17 +706,18 @@ async fn a_guest_gets_what_was_set_aside_for_it_and_no_more() {
 
     // Its home node gives what was set aside to others when the lease says so.
     for longer in [
-        json!({ "ttlSeconds": 61 }),
-        json!({ "ttlSeconds": null }),
-        json!({ "onExpire": "stop", "ttlSeconds": null }),
+        json!({ "deleteAfterSeconds": 61 }),
+        json!({ "onExpire": "delete", "ttlSeconds": null }),
+        json!({ "persistent": true }),
         json!({ "onExpire": "stop" }),
+        json!({ "ttlSeconds": 59 }),
     ] {
         let refused = node.patch(child, longer.clone(), WriteOptions::default());
         let code = refused.await.map(drop).unwrap_err().code;
         assert_eq!(code, ProblemCode::Forbidden, "{longer}");
     }
     let same = json!({ "stop": { "gracefulTimeoutSeconds": 5 } });
-    for change in [same, json!({ "ttlSeconds": 59 })] {
+    for change in [same, json!({ "deleteAfterSeconds": 59 })] {
         let changed = node.patch(child, change, WriteOptions::default());
         changed.await.unwrap();
     }

@@ -354,10 +354,13 @@ fn larger_disks(before: &Vm, after: &Vm) -> Option<String> {
 
 /// What another end of the VM means for its network, if nobody said it.
 fn unsaid_reach(before: &Vm, after: &Vm) -> Option<&'static str> {
-    if before.spec.on_expire == after.spec.on_expire {
+    // Such a VM is taken for one that runs what nobody trusts.
+    let is_short =
+        |vm: &Vm| vm.spec.delete_after_seconds.is_some() || vm.spec.keep_stopped_seconds == Some(0);
+    let is_deleted = is_short(after);
+    if is_short(before) == is_deleted {
         return None;
     }
-    let is_deleted = after.spec.on_expire == Some(OnExpire::Delete);
     let had_less = |name: &Name| {
         let nic = before.spec.nics.as_ref().and_then(|nics| nics.get(name));
         nic.is_some_and(|nic| nic.reach == Some(Reach::Internet))

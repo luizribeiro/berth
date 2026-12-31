@@ -4130,7 +4130,7 @@
                 "type": "null"
               }
             ],
-            "description": "Where the guest gets. `internet` for a VM that is deleted at its end, else `lan`. `all` includes\nthe host itself and takes the right `network.expose`."
+            "description": "Where the guest gets. `internet` for a VM with a hard end or `keepStoppedSeconds: 0`, else\n`lan`. `all` includes the host itself and takes the right `network.expose`."
           }
         },
         "type": "object"
@@ -8468,6 +8468,15 @@
             ],
             "description": "What the new VM may create itself. Only a creator that holds as much may give it."
           },
+          "deleteAfterSeconds": {
+            "description": "Delete an ephemeral VM this long after its creation, whether somebody uses it or not. That\nmay be at most 90 days away when somebody sets it.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "disks": {
             "additionalProperties": false,
             "default": {},
@@ -8484,6 +8493,26 @@
               "kind": "uefi",
               "secureBoot": false
             }
+          },
+          "idleTimeoutSeconds": {
+            "description": "Stop an ephemeral VM after nobody has used it for this long, 5 minutes to 90 days. An hour\nwhen absent, or never if there is `deleteAfterSeconds`. Nodes refuse it as not implemented\nyet.",
+            "format": "uint64",
+            "maximum": 7776000,
+            "minimum": 300,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "keepStoppedSeconds": {
+            "description": "Delete an ephemeral VM after it has been stopped for this long, at most 90 days. A week when\nabsent, or never if there is `deleteAfterSeconds`. Nodes refuse it as not implemented yet.",
+            "format": "uint64",
+            "maximum": 7776000,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "memory": {
             "$ref": "#/components/schemas/MemorySpec",
@@ -8511,7 +8540,14 @@
                 "type": "null"
               }
             ],
-            "description": "What happens then. The VM is stopped when absent, and keeps its disks."
+            "description": "The former way to say what happens to the VM after `ttlSeconds`. `delete` means the same as\n`deleteAfterSeconds`, with an hour if there is no `ttlSeconds`, and `stop` the same as\n`persistent`. An answer has it only beside `ttlSeconds`."
+          },
+          "persistent": {
+            "description": "The VM stays until somebody deletes it. When absent, that is so unless one of the three\ntimers below says otherwise. A VM that does not stay is an ephemeral one, and needs\n`deleteAfterSeconds` for now. To keep a VM, change this to `true`. A whole new spec without a\nword about the lifetime leaves the VM the one that it has.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "placement": {
             "$ref": "#/components/schemas/PlacementSpec",
@@ -8528,7 +8564,7 @@
             }
           },
           "protected": {
-            "description": "Refuse to delete the VM until this is false. True when absent, except for a VM that is\ndeleted at its end or that a guest made.",
+            "description": "Refuse to delete the VM until this is false. True when absent, except for an ephemeral VM,\nwhich cannot be protected, and for one that a guest made.",
             "type": [
               "boolean",
               "null"
@@ -8550,7 +8586,7 @@
             "default": {}
           },
           "ttlSeconds": {
-            "description": "How long the VM may exist, counted from its creation. Forever when absent, or an hour if\n`onExpire` is `delete`.",
+            "description": "Stop a persistent VM this long after its creation. It keeps its disks. Never when absent.",
             "format": "uint64",
             "minimum": 0,
             "type": [
@@ -15605,7 +15641,7 @@
             "$ref": "#/components/responses/Problem"
           }
         },
-        "summary": "Replace the spec of a VM that exists",
+        "summary": "Replace the spec of a VM that exists, and its lifetime only if the spec says one",
         "tags": [
           "vm"
         ],

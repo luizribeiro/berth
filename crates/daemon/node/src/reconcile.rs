@@ -98,7 +98,8 @@ impl Watch {
         let known = self.reap.filter(|(known, _)| *known == end);
         let (_, at) = known.unwrap_or_else(|| (end, rearm(end, ttl, wall, now)));
         self.reap = Some((end, at));
-        Some((at, row.spec().on_expire()))
+        let (_, what) = row.spec().lifetime().end()?;
+        Some((at, what))
     }
 }
 

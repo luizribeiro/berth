@@ -2,13 +2,13 @@ use std::{collections::BTreeMap, fmt, net::Ipv4Addr, str::FromStr};
 
 use roost_auth::DelegateSpec;
 use roost_types::{
-    AgentInstall, Arch, GiB, Mac, MiB, Name, NetworkName, OnExpire, ParseError, Protocol, Reach,
-    Sha256,
+    AgentInstall, Arch, GiB, Mac, MiB, Name, NetworkName, OnExpire, Origins, ParseError, Protocol,
+    Reach, Sha256,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{CpuModel, PlacementSpec};
+use crate::{CpuModel, MAX_EPHEMERAL_SECONDS, MIN_IDLE_TIMEOUT_SECONDS, PlacementSpec, write_out};
 
 /// What somebody wants a VM to be. Every field may be left out, so `{}` is valid JSON for it.
 /// [`crate::resolve`] makes a [`crate::CompleteSpec`] of it before anybody decides about it.
@@ -33,16 +33,38 @@ pub struct VmSpec {
     pub run_strategy: Option<RunStrategy>,
     pub stop: StopSpec,
     pub autostart: AutostartSpec,
-    /// How long the VM may exist, counted from its creation. Forever when absent, or an hour if
-    /// `onExpire` is `delete`.
+    /// The VM stays until somebody deletes it. When absent, that is so unless one of the three
+    /// timers below says otherwise. A VM that does not stay is an ephemeral one, and needs
+    /// `deleteAfterSeconds` for now. To keep a VM, change this to `true`. A whole new spec without a
+    /// word about the lifetime leaves the VM the one that it has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persistent: Option<bool>,
+    /// Stop an ephemeral VM after nobody has used it for this long, 5 minutes to 90 days. An hour
+    /// when absent, or never if there is `deleteAfterSeconds`. Nodes refuse it as not implemented
+    /// yet.
+    #[schemars(range(min = MIN_IDLE_TIMEOUT_SECONDS, max = MAX_EPHEMERAL_SECONDS))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle_timeout_seconds: Option<u64>,
+    /// Delete an ephemeral VM after it has been stopped for this long, at most 90 days. A week when
+    /// absent, or never if there is `deleteAfterSeconds`. Nodes refuse it as not implemented yet.
+    #[schemars(range(max = MAX_EPHEMERAL_SECONDS))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep_stopped_seconds: Option<u64>,
+    /// Delete an ephemeral VM this long after its creation, whether somebody uses it or not. That
+    /// may be at most 90 days away when somebody sets it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delete_after_seconds: Option<u64>,
+    /// Stop a persistent VM this long after its creation. It keeps its disks. Never when absent.
     #[doc(alias = "vm.expiration")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ttl_seconds: Option<u64>,
-    /// What happens then. The VM is stopped when absent, and keeps its disks.
+    /// The former way to say what happens to the VM after `ttlSeconds`. `delete` means the same as
+    /// `deleteAfterSeconds`, with an hour if there is no `ttlSeconds`, and `stop` the same as
+    /// `persistent`. An answer has it only beside `ttlSeconds`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_expire: Option<OnExpire>,
-    /// Refuse to delete the VM until this is false. True when absent, except for a VM that is
-    /// deleted at its end or that a guest made.
+    /// Refuse to delete the VM until this is false. True when absent, except for an ephemeral VM,
+    /// which cannot be protected, and for one that a guest made.
     #[doc(alias = "vm.protection")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub protected: Option<bool>,
@@ -58,6 +80,10 @@ impl VmSpec {
     #[must_use]
     pub fn for_clone(&self) -> Self {
         let mut spec = self.clone();
+        write_out(&mut spec, &mut Origins::new());
+        // The original may have it from before there was a limit. The copy is a new VM.
+        let end = &mut spec.delete_after_seconds;
+        *end = end.map(|end| end.min(MAX_EPHEMERAL_SECONDS));
         spec.delegate = None;
         // Two guests must not answer to one name. Without one here, cloud-init and the agent of the
         // guest take the name of the VM.
@@ -288,8 +314,8 @@ pub struct NicSpec {
     /// Generated once and then kept when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mac: Option<Mac>,
-    /// Where the guest gets. `internet` for a VM that is deleted at its end, else `lan`. `all` includes
-    /// the host itself and takes the right `network.expose`.
+    /// Where the guest gets. `internet` for a VM with a hard end or `keepStoppedSeconds: 0`, else
+    /// `lan`. `all` includes the host itself and takes the right `network.expose`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reach: Option<Reach>,
     pub forwards: BTreeMap<Name, PortForward>,

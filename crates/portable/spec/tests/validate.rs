@@ -1,7 +1,9 @@
 #![allow(clippy::unwrap_used)]
 
 use proptest::prelude::*;
-use roost_spec::{Asker, VmSpec, resolve, spec_hash, validate};
+use roost_spec::{
+    Asker, CompleteSpec, MAX_EPHEMERAL_SECONDS, VmSpec, resolve, spec_hash, validate,
+};
 use serde_json::{Value, json};
 
 fn parse(spec: Value) -> VmSpec {
@@ -49,6 +51,13 @@ fn good_specs_pass() {
         }),
         json!({ "autostart": { "enabled": true, "order": 3 }, "runStrategy": "manual" }),
         json!({ "cloudInit": { "userData": "#cloud-config\n" } }),
+        json!({ "persistent": true, "ttlSeconds": 600, "onExpire": "stop", "protected": true }),
+        json!({ "persistent": false, "onExpire": "delete", "ttlSeconds": 600, "protected": false }),
+        json!({ "idleTimeoutSeconds": 300, "keepStoppedSeconds": 0, "deleteAfterSeconds": 1 }),
+        json!({
+            "idleTimeoutSeconds": MAX_EPHEMERAL_SECONDS,
+            "keepStoppedSeconds": MAX_EPHEMERAL_SECONDS,
+        }),
     ] {
         assert_eq!(problems(spec.clone()), [""; 0], "{spec}");
     }
@@ -64,6 +73,62 @@ fn each_rule_names_the_field_that_breaks_it() {
             "protected conflict",
         ),
         (json!({ "ttlSeconds": u64::MAX }), "ttlSeconds out_of_range"),
+        (
+            json!({ "idleTimeoutSeconds": 299 }),
+            "idleTimeoutSeconds out_of_range",
+        ),
+        (
+            json!({ "idleTimeoutSeconds": MAX_EPHEMERAL_SECONDS + 1 }),
+            "idleTimeoutSeconds out_of_range",
+        ),
+        (
+            json!({ "keepStoppedSeconds": MAX_EPHEMERAL_SECONDS + 1 }),
+            "keepStoppedSeconds out_of_range",
+        ),
+        (
+            json!({ "deleteAfterSeconds": 0 }),
+            "deleteAfterSeconds out_of_range",
+        ),
+        (
+            json!({ "persistent": true, "idleTimeoutSeconds": 600 }),
+            "idleTimeoutSeconds conflict",
+        ),
+        (
+            json!({ "persistent": true, "keepStoppedSeconds": 0, "ttlSeconds": 60 }),
+            "keepStoppedSeconds conflict",
+        ),
+        (
+            json!({ "onExpire": "stop", "deleteAfterSeconds": 60, "ttlSeconds": 60 }),
+            "deleteAfterSeconds conflict",
+        ),
+        (
+            json!({ "persistent": false, "onExpire": "stop" }),
+            "onExpire conflict",
+        ),
+        (
+            json!({ "persistent": true, "onExpire": "delete" }),
+            "onExpire conflict",
+        ),
+        (
+            json!({ "onExpire": "delete", "deleteAfterSeconds": 60 }),
+            "onExpire conflict",
+        ),
+        (
+            json!({ "persistent": false, "ttlSeconds": 60 }),
+            "ttlSeconds conflict",
+        ),
+        (
+            json!({ "deleteAfterSeconds": 60, "ttlSeconds": 60 }),
+            "ttlSeconds conflict",
+        ),
+        (
+            json!({ "persistent": false, "protected": true }),
+            "protected conflict",
+        ),
+        (
+            json!({ "keepStoppedSeconds": 60, "protected": true }),
+            "protected conflict",
+        ),
         (
             json!({ "runStrategy": "halted", "autostart": { "enabled": true } }),
             "autostart.enabled conflict",
@@ -282,6 +347,16 @@ fn hash(spec: Value) -> roost_types::Blake3 {
 fn the_hash_of_a_spec_is_stable() {
     assert_eq!(
         hash(json!({})).to_string(),
+        "cd16208592161aff9bc2fa4ff89f89d83619536258f430f47b17a826ea5f5131"
+    );
+    // A VM from before `persistent` keeps its spec as it was stored, and so its hash.
+    let vm = resolve(&parse(json!({})), Asker::Person, &[]).unwrap();
+    let mut stored = serde_json::to_value(vm.spec).unwrap();
+    stored.as_object_mut().unwrap().remove("persistent");
+    stored["onExpire"] = json!("stop");
+    let stored: CompleteSpec = serde_json::from_value(stored).unwrap();
+    assert_eq!(
+        spec_hash(&stored).to_string(),
         "39bf400ce13888600d2f6c7c5d237d2280027674f042030e76d50e2dc2f8d4c1"
     );
 }
@@ -348,6 +423,10 @@ fn almost_a_spec() -> impl Strategy<Value = Value> {
         "hostname",
         "userData",
         "ttlSeconds",
+        "persistent",
+        "idleTimeoutSeconds",
+        "keepStoppedSeconds",
+        "deleteAfterSeconds",
         "autostart",
         "enabled",
         "order",

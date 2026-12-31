@@ -95,8 +95,8 @@ impl Demand {
                 let field = "persistent".to_owned();
                 return Err(Denied::new(
                     DenyCode::CeilingExceeded { field },
-                    "this grant only allows VMs that are deleted at their end; set onExpire to \
-                     delete",
+                    "this grant only allows VMs that have an end; say when with \
+                     deleteAfterSeconds",
                 ));
             }
             None => {}

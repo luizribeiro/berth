@@ -10,8 +10,10 @@ use roost_auth::{DenyCode, PolicySpec, Privilege, RoleSpec, Use};
 use roost_fleet_core::Admitted;
 use roost_privd_proto::{CoreRequest, HostRefusal, HostRequest, RefusalKind};
 use roost_service::WriteOptions;
+use roost_store::{Expect, Record};
 use roost_transport::{PeerIdentity, send};
 use roost_types::{Manager, UnixMillis, VmId, VmRef};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::time::timeout;
 
@@ -296,6 +298,92 @@ async fn an_end_needs_the_right_to_end_the_vm_now() {
     }
 }
 
+/// The record of a VM as its node stores it.
+#[derive(Serialize, Deserialize)]
+#[serde(transparent)]
+struct RawVm(Value);
+
+impl Record for RawVm {
+    const KIND: &'static str = "vm";
+    const SCHEMA: u16 = 10;
+
+    fn key(&self) -> String {
+        self.0["id"].as_str().unwrap().to_owned()
+    }
+}
+
+/// A hard end is a time after the creation of the VM. How far away it is depends on the age of the VM,
+/// also for the decision whether somebody may ask for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_vm_of_100_days_can_be_deleted_in_two_hours() {
+    const DAY: u64 = 24 * 60 * 60;
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    world.idle(&web).await;
+    let key = web.metadata.id.clone();
+    let write = world.deps.store.write(move |tx| {
+        let mut row = tx.get::<RawVm>(&key)?.unwrap().record;
+        let made = row.0["createdAt"].as_u64().unwrap();
+        row.0["createdAt"] = json!(made - 100 * DAY * 1_000);
+        tx.put(&row, Expect::Any)
+    });
+    write.await.unwrap();
+    let end = async |after: u64| {
+        let change = json!({ "deleteAfterSeconds": after });
+        world.change_as(Caller::Admin, &web, &change).await
+    };
+    let far = end(191 * DAY).await;
+    assert_eq!(far.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", far.body);
+    assert_eq!(far.body["fields"][0]["path"], "deleteAfterSeconds");
+    let soon = end(100 * DAY + 2 * 60 * 60).await;
+    assert_eq!(soon.status, StatusCode::OK, "{}", soon.body);
+}
+
+/// A timer that nothing looks at would promise the end of a VM that then stays. The answer has to be
+/// clear at the node that the client talks to, which hears only a class of refusals from the others.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_vm_cannot_wait_for_a_timer_yet() {
+    let world = World::new().await;
+    let web = world.vm("web").await;
+    let path = format!("/v1/vms/{}", web.metadata.id);
+    for mut spec in [
+        json!({ "persistent": false }),
+        json!({ "idleTimeoutSeconds": 3600 }),
+        json!({ "keepStoppedSeconds": 0 }),
+    ] {
+        spec["protected"] = false.into();
+        let plan = json!({ "spec": spec });
+        let new = json!({ "name": "other", "spec": spec });
+        for (op, method, path, body) in [
+            (
+                ops::PLACEMENT_PLAN.spec,
+                "POST",
+                ops::PLACEMENT_PLAN.spec.path,
+                &plan,
+            ),
+            (ops::VM_CREATE.spec, "POST", "/v1/vms", &new),
+            (ops::VM_PATCH.spec, "PATCH", &*path, &plan),
+            (ops::VM_PUT.spec, "PUT", &*path, &plan),
+        ] {
+            let answer = world
+                .ask(Caller::Root, op, request(method, path, body))
+                .await;
+            assert_eq!(
+                answer.status,
+                StatusCode::NOT_IMPLEMENTED,
+                "{}",
+                answer.body
+            );
+            assert_eq!(code(&answer.body), Some(ProblemCode::NotImplemented));
+        }
+    }
+    let kept = world.idle(&web).await;
+    assert_eq!(
+        (kept.spec, kept.metadata.generation),
+        (web.spec, web.metadata.generation)
+    );
+}
+
 /// Whoever may only configure a VM moves its end away and never closer, in a whole spec as in a part.
 #[tokio::test(flavor = "multi_thread")]
 async fn only_an_end_that_comes_sooner_needs_the_right_to_end_the_vm() {
@@ -307,7 +395,17 @@ async fn only_an_end_that_comes_sooner_needs_the_right_to_end_the_vm() {
     world.fleet.put("tuner", &PolicySpec::Role(role));
     let entry = acl("/projects/lab", user("oscar"), "tuner");
     world.fleet.put("oscar-lab", &entry);
-    let end = |seconds: u32, how: &str| json!({ "ttlSeconds": seconds, "onExpire": how });
+    // As the API shows it, with nothing left of the other end.
+    let end = |seconds: u32, how: &str| {
+        let (stop, delete) = match how {
+            "stop" => (Some(seconds), None),
+            _ => (None, Some(seconds)),
+        };
+        json!({
+            "persistent": stop.is_some(), "ttlSeconds": stop, "onExpire": null,
+            "deleteAfterSeconds": delete, "protected": false,
+        })
+    };
     for (op, called) in [(ops::VM_PUT.spec, "put"), (ops::VM_PATCH.spec, "patch")] {
         for (how, other, needed) in [
             ("stop", "delete", "vm.power"),
@@ -366,7 +464,9 @@ async fn only_an_end_that_comes_sooner_needs_the_right_to_end_the_vm() {
             } else {
                 refused(end(90_002, other), "vm.delete").await;
             }
-            let none = json!({ "ttlSeconds": null });
+            let none = json!({
+                "persistent": true, "ttlSeconds": null, "onExpire": null, "deleteAfterSeconds": null,
+            });
             allowed(oscar, none, true).await;
         }
     }

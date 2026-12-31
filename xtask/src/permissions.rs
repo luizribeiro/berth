@@ -32,8 +32,8 @@ out:
   and an event in `event.watch` without the right to read its object.
 - Whoever may not read a node has to name it by its ID in a path about a backup and in \
   `operation.get`.
-- `vm.move` is only for people, tokens and root outside a manifest, and `self.delete` only for a VM that \
-  is deleted at its end. `noderpc.lease` also takes the grant of the guest.
+- `vm.move` is only for people, tokens and root outside a manifest, and `self.delete` only for an \
+  ephemeral VM. `noderpc.lease` also takes the grant of the guest.
 - No change of the policy may remove the last administrator.
 ";
 

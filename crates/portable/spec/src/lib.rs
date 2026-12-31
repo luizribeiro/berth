@@ -3,6 +3,7 @@
 mod abi;
 mod cpu;
 mod in_force;
+mod lifetime;
 mod limits;
 mod merge;
 mod needs;
@@ -15,6 +16,7 @@ mod vm;
 pub use abi::{AbiPin, FirmwareAbi, GuestAbi, PciDevice};
 pub use cpu::{CpuModel, CpuModelName};
 pub use in_force::{InForce, in_force};
+pub use lifetime::{Lifetime, MAX_EPHEMERAL_SECONDS, MIN_IDLE_TIMEOUT_SECONDS, write_out};
 pub use limits::{
     Share, ShareLimit, VmSize, grown_over_limit, limits_of, over_limit, strictest, validate_limits,
 };

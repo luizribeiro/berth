@@ -14,8 +14,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    CloudInitSpec, CompleteSpec, CpuModel, DiskSource, DiskSpec, FirmwareSpec, NicSpec,
-    PlacementSpec, PlacementTarget, RunStrategy, VmSpec, path,
+    CloudInitSpec, CompleteSpec, CpuModel, DiskSource, DiskSpec, FirmwareSpec,
+    MAX_EPHEMERAL_SECONDS, MIN_IDLE_TIMEOUT_SECONDS, NicSpec, PlacementSpec, PlacementTarget,
+    RunStrategy, VmSpec, lifetime::Words, path,
 };
 
 pub const MAX_DISKS: usize = 16;
@@ -126,19 +127,70 @@ pub fn validate(spec: &VmSpec) -> Result<(), Vec<FieldError>> {
     issues.finish()
 }
 
+/// The fields that say how long the VM lives. There are rules that need more than the spec, in
+/// [`crate::resolve`] and [`crate::rewrite`].
 fn lifetime(spec: &VmSpec, issues: &mut Issues) {
-    if (spec.ttl_seconds).is_some_and(|ttl| !(1..=MAX_TTL_SECONDS).contains(&ttl)) {
-        issues.add(
-            "ttlSeconds",
-            code::OUT_OF_RANGE,
-            format!("must be 1 to {MAX_TTL_SECONDS}"),
+    let words = Words::of(spec);
+    for (path, value, range) in [
+        (
+            path::IDLE_TIMEOUT,
+            words.idle,
+            MIN_IDLE_TIMEOUT_SECONDS..=MAX_EPHEMERAL_SECONDS,
+        ),
+        (
+            path::KEEP_STOPPED,
+            words.keep_stopped,
+            0..=MAX_EPHEMERAL_SECONDS,
+        ),
+        // A VM may have one from before there was a limit of days.
+        (path::DELETE_AFTER, words.delete_after, 1..=MAX_TTL_SECONDS),
+        (path::TTL_SECONDS, words.ttl, 1..=MAX_TTL_SECONDS),
+    ] {
+        if value.is_some_and(|seconds| !range.contains(&seconds)) {
+            let message = format!("must be {} to {}", range.start(), range.end());
+            issues.add(path, code::OUT_OF_RANGE, message);
+        }
+    }
+    let mut contradicts = |path, message: &str| issues.add(path, code::CONFLICT, message);
+    let stays = words.persistent == Some(true) || words.on_expire == Some(OnExpire::Stop);
+    if words.on_expire == Some(OnExpire::Delete) {
+        if words.persistent == Some(true) {
+            contradicts(path::ON_EXPIRE, "a persistent VM is not deleted at its end");
+        }
+        if words.delete_after.is_some() {
+            contradicts(
+                path::ON_EXPIRE,
+                "deleteAfterSeconds says when; leave this out",
+            );
+        }
+    } else if words.on_expire.is_some() && words.persistent == Some(false) {
+        contradicts(
+            path::ON_EXPIRE,
+            "only a persistent VM is stopped at its end",
+        );
+    } else if words.ttl.is_some()
+        && !stays
+        && (words.persistent == Some(false) || words.has_timer())
+    {
+        contradicts(
+            path::TTL_SECONDS,
+            "only a persistent VM is stopped at a time; deleteAfterSeconds is the end of an \
+             ephemeral one",
         );
     }
-    if (spec.protected, spec.on_expire) == (Some(true), Some(OnExpire::Delete)) {
-        issues.add(
-            "protected",
-            code::CONFLICT,
-            "a VM that is deleted at its end cannot be protected; set this to false as well",
+    if stays {
+        for (path, _) in words.timers().iter().filter(|(_, value)| value.is_some()) {
+            contradicts(
+                path,
+                "a persistent VM stays; leave this out, or make it ephemeral",
+            );
+        }
+    }
+    if spec.protected == Some(true) && words.is_ephemeral() == Some(true) {
+        contradicts(
+            path::PROTECTED,
+            "an ephemeral VM is deleted by itself, so it cannot be protected; set this to false \
+             as well",
         );
     }
     if spec.autostart.enabled == Some(true) {

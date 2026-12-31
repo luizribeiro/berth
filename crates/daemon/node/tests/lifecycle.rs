@@ -241,16 +241,16 @@ async fn an_earlier_end_needs_the_right_to_end_the_vm_now() {
             Privilege::VmDelete,
             Privilege::VmPower,
         ),
-        // The default for a VM that is deleted, which is an hour.
+        // An hour, because it does not say when.
         (
             short,
-            json!({ "ttlSeconds": null }),
+            json!({ "onExpire": "delete", "ttlSeconds": null }),
             Privilege::VmDelete,
             Privilege::VmPower,
         ),
         (
             short,
-            json!({ "ttlSeconds": 60 }),
+            json!({ "deleteAfterSeconds": 60 }),
             Privilege::VmDelete,
             Privilege::VmPower,
         ),
@@ -660,6 +660,13 @@ async fn a_change_that_fails_leaves_the_vm_as_it_was() {
 /// Whoever waits long enough hears that such a change worked before it fails.
 #[tokio::test]
 async fn who_kept_a_vm_has_it_also_if_the_host_fails() {
+    for is_old in [false, true] {
+        a_vm_that_is_kept_while_the_host_fails(is_old).await;
+    }
+}
+
+/// `is_old` if a version of roost stored the VM that had other words for its lifetime.
+async fn a_vm_that_is_kept_while_the_host_fails(is_old: bool) {
     let world = World::new();
     let node = world.boot().await;
     let fail = async |vm, mut change: Value| {
@@ -680,15 +687,42 @@ async fn who_kept_a_vm_has_it_also_if_the_host_fails() {
     };
     let spec = json!({ "onExpire": "delete", "memory": { "mib": 256 } });
     let vm = id(&node.create("web", spec).await);
+    if is_old {
+        node.rewrite(vm, |row| {
+            let spec = row["definition"]["spec"].as_object_mut().unwrap();
+            spec.remove("persistent");
+            let end = spec.remove("deleteAfterSeconds").unwrap();
+            spec.extend([
+                ("onExpire".into(), "delete".into()),
+                ("ttlSeconds".into(), end),
+            ]);
+            let origins = row["definition"]["origins"].as_object_mut().unwrap();
+            let origin = origins.remove("deleteAfterSeconds").unwrap();
+            origins.insert("ttlSeconds".into(), origin);
+        })
+        .await;
+    }
     let (before, hash) = (node.vm(vm).await, record(vm).await);
     let keep = json!({ "onExpire": "stop", "ttlSeconds": null, "protected": true });
     let (problem, kept) = fail(vm, keep.clone()).await;
-    let hint = "the VM has this of the change: onExpire, protected, ttlSeconds";
+    let hint = "the VM has this of the change: deleteAfterSeconds, persistent, protected";
     assert_eq!(problem.hint.unwrap(), hint);
     let mut expected = serde_json::to_value(&before.spec).unwrap();
-    merge(&mut expected, keep);
+    let kept_so = json!({ "persistent": true, "deleteAfterSeconds": null, "protected": true });
+    merge(&mut expected, kept_so);
     assert_eq!(serde_json::to_value(&kept.spec).unwrap(), expected);
-    assert!(!kept.status.origins.contains_key("protected"));
+    assert!(before.status.origins.contains_key("deleteAfterSeconds"));
+    // Or a later default would take back what somebody chose, or a value would be shown as a default
+    // that the VM does not have.
+    for chosen in [
+        "persistent",
+        "deleteAfterSeconds",
+        "ttlSeconds",
+        "onExpire",
+        "protected",
+    ] {
+        assert!(!kept.status.origins.contains_key(chosen), "{chosen}");
+    }
     assert!(kept.metadata.generation > before.metadata.generation);
     assert_ne!(record(vm).await, hash);
     world.clock.pass(Millis(3_601_000));

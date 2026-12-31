@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::{
     Asker, Level, VmSpec,
+    lifetime::WITH_DEFAULT,
     limits::strictest_all,
     resolve::{EachField, Pick, each_field, fill},
 };
@@ -44,7 +45,7 @@ pub fn in_force(levels: &[Level<'_>]) -> Vec<InForce> {
     let mut limits = strictest_all(levels);
     let mut paths = Paths(Vec::new());
     let ControlFlow::Continue(()) = each_field(&mut paths);
-    let with_default = paths.0.into_iter().map(|path| {
+    let with_default = paths.0.into_iter().chain(WITH_DEFAULT).map(|path| {
         let value = values.pointer(&format!("/{}", path.replace('.', "/")));
         InForce {
             path,

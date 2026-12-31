@@ -1157,7 +1157,7 @@ async fn values_that_nobody_chose_say_where_they_come_from() {
             "cpu": { "vcpus": 2, "model": "host" }, "memory": { "mib": 2048 },
             "nics": { "lan": { "reach": "internet" } }, "runStrategy": "rerunOnFailure",
             "autostart": { "enabled": false }, "stop": { "gracefulTimeoutSeconds": 600 },
-            "onExpire": "delete", "ttlSeconds": 60, "protected": false,
+            "persistent": false, "deleteAfterSeconds": 60, "protected": false,
         });
         vm["status"]["expiresAt"] = 1_700_000_000_000_u64.into();
         vm["status"]["cpu"] = json!({ "name": "Cortex-A76", "commonTypes": [], "aes": true });
@@ -1168,8 +1168,8 @@ async fn values_that_nobody_chose_say_where_they_come_from() {
             "runStrategy": { "from": "node" },
             "autostart.enabled": { "from": "fleet" }, "protected": { "from": "a new place" },
             "stop.gracefulTimeoutSeconds": { "from": "project" },
-            "ttlSeconds": { "from": "builtIn", "cutBy": "grant" },
-            "onExpire": { "from": "project" },
+            "deleteAfterSeconds": { "from": "builtIn", "cutBy": "grant" },
+            "persistent": { "from": "project" },
         });
         ok(&vm)
     });
@@ -1194,11 +1194,55 @@ async fn values_that_nobody_chose_say_where_they_come_from() {
             "is deleted at",
             "2023-11-14T22:13:20Z (default of Roost, cut to what the grant allows)",
         ),
-        ("on expiry", "delete (default of project lab)"),
+        ("persistent", "no (default of project lab)"),
     ] {
         let line = shown.lines().find(|line| line.starts_with(name));
         let line = line.unwrap_or_else(|| panic!("no {name}: {shown}"));
         assert_eq!(line[name.len()..].trim(), value, "{shown}");
+    }
+}
+
+/// The nodes of a fleet get a new version one after the other.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_end_of_a_vm_is_shown_in_the_words_of_any_version() {
+    for (words, persistent, says) in [
+        (
+            json!({ "persistent": true, "ttlSeconds": 60, "onExpire": "stop" }),
+            "yes",
+            "is stopped at",
+        ),
+        (
+            json!({ "ttlSeconds": 60, "onExpire": "stop" }),
+            "yes",
+            "is stopped at",
+        ),
+        (
+            json!({ "persistent": false, "deleteAfterSeconds": 60 }),
+            "no",
+            "is deleted at",
+        ),
+        (
+            json!({ "ttlSeconds": 60, "onExpire": "delete" }),
+            "no",
+            "is deleted at",
+        ),
+    ] {
+        let node = Node::start(move |_| {
+            let mut vm = vm();
+            let spec = vm["spec"].as_object_mut().unwrap();
+            spec.extend(words.as_object().unwrap().clone());
+            vm["status"]["expiresAt"] = 1_700_000_000_000_u64.into();
+            ok(&vm)
+        });
+        let shown = node.ok(&["vm", "show", "web"]).await;
+        let line = |name| {
+            shown
+                .lines()
+                .find_map(|line| line.strip_prefix(name))
+                .map(str::trim)
+        };
+        assert_eq!(line("persistent"), Some(persistent), "{shown}");
+        assert_eq!(line(says), Some("2023-11-14T22:13:20Z"), "{shown}");
     }
 }
 
@@ -1554,7 +1598,10 @@ async fn whoever_takes_a_key_away_hears_where_the_guest_may_still_have_it() {
 async fn another_end_says_what_it_means_for_the_network() {
     let with = |end: &str, reach: &str, chosen: bool| {
         let mut vm = vm();
-        vm["spec"]["onExpire"] = end.into();
+        vm["spec"]["persistent"] = (end == "stop").into();
+        if end == "delete" {
+            vm["spec"]["deleteAfterSeconds"] = 7200.into();
+        }
         vm["spec"]["nics"]["lan"]["reach"] = reach.into();
         if !chosen {
             vm["status"]["origins"] = json!({ "nics.lan.reach": { "from": "builtIn" } });

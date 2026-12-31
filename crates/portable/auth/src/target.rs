@@ -59,7 +59,7 @@ pub struct Target {
     pub vm: Option<VmId>,
     /// The VM's current run.
     pub incarnation: Option<Incarnation>,
-    /// The VM is deleted at its end.
+    /// The VM is ephemeral.
     pub temporary: bool,
     pub chain: Option<OwnerChain>,
     pub managed_by: Option<Manager>,

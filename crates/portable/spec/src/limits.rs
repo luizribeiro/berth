@@ -8,7 +8,7 @@ use roost_types::{
 };
 use serde_json::{Value, json};
 
-use crate::{CompleteSpec, FieldError, Issues, Level, code, path};
+use crate::{CompleteSpec, FieldError, Issues, Level, Lifetime, code, path};
 
 /// How much a VM has of what can have a limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,8 +18,7 @@ pub struct VmSize {
     pub memory: MiB,
     /// All disks together. `None` if nobody knows it yet, and then no limit is compared with it.
     pub disk: Option<GiB>,
-    /// `None` for a VM without an end.
-    pub ttl_seconds: Option<u64>,
+    pub lifetime: Lifetime,
     /// `None` if no limit is to be compared with it: that counts only for a new VM.
     pub agent: Option<AgentInstall>,
 }
@@ -31,7 +30,7 @@ impl VmSize {
             cpu_weight: spec.cpu_weight(),
             memory: spec.memory(),
             disk,
-            ttl_seconds: spec.ttl_seconds,
+            lifetime: spec.lifetime(),
             agent: spec.agent.install,
         }
     }
@@ -43,6 +42,15 @@ impl VmSize {
         let is_open =
             |install| allowed_installs(levels).is_none_or(|(_, allowed)| allowed != [install]);
         let is_default = |path: &str| origins.contains_key(path);
+        let mut lifetime = self.lifetime;
+        if let Lifetime::Ephemeral {
+            delete_after: Some(delete_after),
+            ..
+        } = &mut lifetime
+            && is_default(path::DELETE_AFTER)
+        {
+            *delete_after = 0;
+        }
         Self {
             vcpus: if is_default(path::VCPUS) {
                 0
@@ -60,11 +68,7 @@ impl VmSize {
                 self.memory
             },
             disk: self.disk,
-            ttl_seconds: if is_default(path::TTL_SECONDS) {
-                Some(0)
-            } else {
-                self.ttl_seconds
-            },
+            lifetime,
             agent: (self.agent)
                 .filter(|install| !is_default(path::AGENT_INSTALL) || !is_open(*install)),
         }
@@ -297,7 +301,7 @@ pub fn grown_over_limit(
         cpu_weight,
         memory,
         disk,
-        ttl_seconds,
+        lifetime,
         agent,
     } = *after;
     let mut errors = Vec::new();
@@ -334,18 +338,18 @@ pub fn grown_over_limit(
         let allow = format!("at most {most} GiB for the disks of one VM together, and not {disk}");
         add(path::DISKS, by, allow);
     }
-    let lifetime = |ttl: Option<u64>| ttl.unwrap_or(u64::MAX);
+    let end = |lifetime: Lifetime| lifetime.end().map_or(u64::MAX, |(after, _)| after);
     if let Some((by, most)) = strictest(levels, |limits| limits.ttl_seconds)
-        && lifetime(ttl_seconds) > most
-        && before.is_none_or(|before| lifetime(ttl_seconds) > lifetime(before.ttl_seconds))
+        && end(lifetime) > most
+        && before.is_none_or(|before| end(lifetime) > end(before.lifetime))
     {
         let most = format!("at most {} for one VM", time_text(most));
-        let allow = if ttl_seconds.is_some() {
+        let allow = if lifetime.end().is_some() {
             most
         } else {
             format!("no VM without an end, and {most}")
         };
-        add(path::TTL_SECONDS, by, allow);
+        add(lifetime.path_of_end(), by, allow);
     }
     if let Some(install) = agent
         && let Some(by) = who_forbids(install, levels)

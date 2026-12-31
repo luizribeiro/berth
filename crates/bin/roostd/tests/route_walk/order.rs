@@ -289,8 +289,8 @@ fn everything() -> Value {
         },
         "nics": { "lan": { "reach": "all" } },
         "cloudInit": { "user": "oscar" },
-        "ttlSeconds": 90_000,
-        "onExpire": "delete",
+        "persistent": false,
+        "deleteAfterSeconds": 90_000,
         "placement": { "target": { "node": "home" } },
     })
 }

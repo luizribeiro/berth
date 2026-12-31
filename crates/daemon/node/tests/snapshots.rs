@@ -15,7 +15,7 @@ use roost_host::HostEffects;
 use roost_privd_proto::{
     CoreRequest, HostRefusal, HostRequest, PoolId, RefusalKind, StorageRequest, VolumeOp,
 };
-use roost_service::{DeleteOptions, PowerOptions, PowerVerb};
+use roost_service::{DeleteOptions, PowerOptions, PowerVerb, WriteOptions};
 use roost_spec::VmPhase;
 use roost_types::{GiB, Name, VmId};
 use serde_json::{Value, json};
@@ -173,6 +173,27 @@ async fn restoring_preserves_identity_and_takes_fresh_copies_of_disks_and_efi() 
     assert!(list(&node, vm).await.snapshots.is_empty());
     node.power(vm, PowerVerb::Start).await;
     assert!(begin(&node, vm, CREATE).await.is_err());
+}
+
+#[tokio::test]
+async fn an_ephemeral_vm_has_no_snapshots() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = machine(&world, &node).await;
+    let options = WriteOptions::default;
+    let end = json!({ "deleteAfterSeconds": 3600, "protected": false });
+    node.patch(vm, end.clone(), options()).await.unwrap();
+    let refused = begin(&node, vm, CREATE).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::Conflict);
+    assert!(refused.detail.contains("--keep"), "{refused:?}");
+
+    let stays = json!({ "persistent": true });
+    node.patch(vm, stays, options()).await.unwrap();
+    perform(&node, vm, CREATE).await;
+    let refused = node.patch(vm, end, options()).await.unwrap_err();
+    assert_eq!(refused.code, ProblemCode::Conflict);
+    assert!(refused.detail.contains("ephemeral"), "{refused:?}");
+    perform(&node, vm, DELETE).await;
 }
 
 #[tokio::test]

@@ -223,13 +223,13 @@ fn check_protection(row: &VmRow, by: Option<&Principal>) -> Result<(), Problem> 
     Err(Problem::new(ProblemCode::Conflict, detail))
 }
 
-/// The guest was allowed to delete its VM because the VM ends anyway, and whoever owns it may have
+/// The guest was allowed to delete its VM because the VM is ephemeral, and whoever owns it may have
 /// decided to keep it since then.
 fn check_temporary(row: &VmRow, is_itself: bool) -> Result<(), Problem> {
-    if !is_itself || row.spec().deleted_after().is_some() {
+    if !is_itself || row.spec().lifetime().is_ephemeral() {
         return Ok(());
     }
-    let detail = "the VM is no longer deleted at its end, so it may not delete itself";
+    let detail = "the VM is a persistent one by now, so it may not delete itself";
     Err(Problem::new(ProblemCode::Conflict, detail))
 }
 
