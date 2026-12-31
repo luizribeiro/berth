@@ -152,6 +152,13 @@ pub enum Command {
     /// distributions make new keys for the ssh server then, but Alpine keeps those of the original.
     /// The user that you named with --user has no password again. A host name in your own user data
     /// is the same in the copy. Without cloud-init the keys stay the same, and maybe the host name.
+    ///
+    /// The copy lives as long as the VM would, counted from now, unless you say --persistent or
+    /// --ephemeral.
+    #[command(mut_arg("persistent", |arg| arg.help(
+        "The copy stays until somebody deletes it, and is protected from that unless somebody has \
+         chosen otherwise for the VM"
+    )))]
     Clone {
         #[command(flatten)]
         which: Which,
@@ -160,6 +167,8 @@ pub enum Command {
         /// The project of the copy, if it is another one.
         #[arg(long)]
         to_project: Option<Name>,
+        #[command(flatten)]
+        stay: spec::StayOptions,
         #[command(flatten)]
         labels: LabelOptions,
         /// Return at once.
@@ -362,6 +371,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
             which,
             name,
             to_project,
+            stay,
             labels,
             no_wait,
         } => {
@@ -370,7 +380,7 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
                 name,
                 project: to_project,
                 labels: labels.labels(),
-                persistent: None,
+                persistent: stay.persistent(),
             };
             let client = app.client().await?;
             let created = client.call(&ops::VM_CLONE, which.path(), which.query(), body);

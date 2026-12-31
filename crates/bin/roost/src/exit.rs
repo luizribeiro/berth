@@ -173,7 +173,10 @@ fn hint(error: &anyhow::Error) -> Option<String> {
     if matches!(error, ClientError::UnknownOutcome) {
         return Some("it may have worked; look before you try again".to_owned());
     }
-    error.problem()?.hint.clone()
+    let problem = error.problem()?;
+    let is_unknown = problem.detail.contains("unknown field");
+    let older = || is_unknown.then(|| "the node may have an older version of Roost".to_owned());
+    problem.hint.clone().or_else(older)
 }
 
 #[doc(alias = "cli.exit-codes")]
@@ -230,6 +233,17 @@ mod tests {
         ] {
             let hint = hint(&ClientError::MaybeCreated { vm, via }.into()).unwrap();
             assert!(hint.contains(&expected), "{hint}");
+        }
+    }
+
+    #[test]
+    fn a_field_that_a_node_does_not_know_may_be_too_new_for_it() {
+        for (detail, helps) in [
+            ("the body: unknown field `persistent`", true),
+            ("a VM needs a disk", false),
+        ] {
+            let refused = ClientError::from(Problem::new(ProblemCode::Invalid, detail));
+            assert_eq!(hint(&refused.into()).is_some(), helps, "{detail}");
         }
     }
 

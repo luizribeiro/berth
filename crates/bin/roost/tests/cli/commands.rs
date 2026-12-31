@@ -10,12 +10,13 @@ use std::{
     },
 };
 
-use roost_api::{AuthKind, OPS, ProblemCode};
+use roost_api::{AuthKind, OPS, Problem, ProblemCode};
+use roost_spec::FieldError;
 use serde_json::{Value, json};
 
 use crate::{
     replies::{self, BACKUP, DIGEST, NODE, OPERATION, VM, event, everything, vm},
-    server::{Answer, Node, command_in, ok, problem},
+    server::{Answer, Node, command_in, ok, problem, status},
 };
 
 /// Every command that calls the API and ends by itself, and the operation that it is for.
@@ -580,6 +581,49 @@ async fn a_new_vm_gets_what_the_options_say() {
     assert_eq!(labels, &json!({ "disk": "nvme" }));
     let keys = &spec["cloudInit"]["sshAuthorizedKeys"];
     assert_eq!(keys, &json!(["ssh-ed25519 AAAA ana"]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_says_how_long_it_lives_only_if_somebody_typed_it() {
+    let node = Node::start(everything);
+    for (options, persistent) in [
+        (&[][..], None),
+        (&["--persistent"], Some(true)),
+        (&["--ephemeral"], Some(false)),
+    ] {
+        node.ok(&[&["vm", "clone", "web", "copy"], options].concat())
+            .await;
+        // An older node refuses a word that it does not know.
+        let sent = node.last("vm.clone").json();
+        assert_eq!(sent.get("persistent").cloned(), persistent.map(Value::Bool));
+    }
+    let both = ["vm", "clone", "web", "copy", "--persistent", "--ephemeral"];
+    node.fails(&both, 2).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_makes_a_protected_vm_ephemeral_hears_how() {
+    let node = Node::start(|seen| match seen.op.id {
+        "vm.patch" => {
+            let field = FieldError {
+                path: "protected".into(),
+                code: "conflict".into(),
+                message: "not that".into(),
+            };
+            status(422, &Problem::unprocessable(vec![field]))
+        }
+        _ => everything(seen),
+    });
+    for (options, is_told) in [
+        (&["--ephemeral"][..], true),
+        (&["--keep-stopped", "1d"], true),
+        (&["--delete-after", "1d"], true),
+        (&["--protected", "on"], false),
+    ] {
+        let told = (node.fails(&[&["vm", "set", "web"], options].concat(), 1)).await;
+        let hint = "`--protected off` in the same command";
+        assert_eq!(told.contains(hint), is_told, "{options:?}: {told}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1669,7 +1713,7 @@ async fn another_end_says_what_it_means_for_the_network() {
     );
     let text = said(stays, ends.clone(), &delete).await;
     assert!(text.contains("from its next start on"), "{text}");
-    let text = said(ends, with("stop", "internet", false), &["--keep"]).await;
+    let text = said(ends, with("stop", "internet", false), &["--persistent"]).await;
     assert!(text.contains("still reaches only the internet"), "{text}");
     let less = with("stop", "internet", false);
     let text = said(less, with("delete", "internet", false), &delete).await;

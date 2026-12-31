@@ -4,7 +4,7 @@ use roost_client::{Client, ClientError};
 use roost_spec::{FieldError, ImageRef, VmSpec, code};
 use roost_types::{Name, VmId, VmRef};
 
-use super::spec::{EndOptions, SpecOptions};
+use super::spec::{LifetimeOptions, SpecOptions};
 use crate::{
     app::App,
     exit::{failed, usage},
@@ -25,7 +25,7 @@ pub struct Create {
     #[arg(long)]
     image: Option<ImageRef>,
     #[command(flatten)]
-    end: EndOptions,
+    lifetime: LifetimeOptions,
     #[command(flatten)]
     spec: SpecOptions,
     /// Authorize every public key now in your SSH agent. Access persists after you unload a key.
@@ -71,7 +71,7 @@ pub async fn create(app: &App, options: Create) -> anyhow::Result<()> {
         let keys = super::agent_keys::public_keys().await?;
         super::parts::append_keys(&mut cloud.ssh_authorized_keys, &keys);
     }
-    options.end.add_to(&mut spec);
+    options.lifetime.add_to(&mut spec);
     let body = CreateVm {
         id: options.id,
         name,

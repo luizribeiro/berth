@@ -52,8 +52,8 @@ pub struct SpecOptions {
     /// reaches nothing.
     #[arg(long)]
     network: Option<NetworkName>,
-    /// How far the guest gets. Unless you choose, a VM that is deleted after a time reaches `internet`
-    /// and any other `lan`.
+    /// How far the guest gets. Unless you choose, a VM with --delete-after or --keep-stopped 0 reaches
+    /// `internet`, and any other `lan`.
     #[arg(long, value_parser = parse::reach())]
     reach: Option<Reach>,
     /// Make a port of the guest a port of the host, as 8080:80, or 80 for any free port. The host
@@ -70,7 +70,8 @@ pub struct SpecOptions {
     /// How long the guest may take to shut down before its power is pulled, such as 5m. At most 1h.
     #[arg(long, value_name = "TIME", value_parser = parse::duration)]
     stop_timeout: Option<Duration>,
-    /// Whether the VM is protected from being deleted. One that stays is, unless you say `off`.
+    /// Whether the VM is protected from being deleted. A persistent one is, unless you say `off`, and
+    /// an ephemeral one cannot be.
     #[arg(long, value_enum)]
     protected: Option<Switch>,
     #[command(flatten)]
@@ -156,36 +157,130 @@ impl ComputeOptions {
     }
 }
 
-/// When the VM ends, and how.
+/// Whether the VM stays. The options take no value, or a name after one of them would be taken for it.
 #[derive(Debug, Default, clap::Args)]
-pub struct EndOptions {
-    /// Stop the VM after this time, such as 8h. It keeps its disks.
-    #[arg(long, value_name = "TIME", value_parser = parse::duration, group = "end")]
+pub struct StayOptions {
+    /// The VM stays until somebody deletes it, and is protected from that.
+    #[arg(long)]
+    persistent: bool,
+    /// The VM is stopped when nobody has used it for a while, and deleted once it has been stopped for
+    /// longer: after an hour and a week, unless somebody has set other times.
+    #[arg(long, conflicts_with = "persistent")]
+    ephemeral: bool,
+}
+
+impl StayOptions {
+    pub fn persistent(&self) -> Option<bool> {
+        self.persistent
+            .then_some(true)
+            .or(self.ephemeral.then_some(false))
+    }
+}
+
+/// How long the VM lives.
+#[derive(Debug, Default, clap::Args)]
+pub struct LifetimeOptions {
+    #[command(flatten)]
+    stay: StayOptions,
+    /// Stop the VM after nobody has used it for this long, such as 2h. At least 5m and at most 90d. It
+    /// is an ephemeral one then.
+    #[arg(
+        long,
+        value_name = "TIME",
+        value_parser = parse::duration,
+        conflicts_with_all = ["persistent", "stop_after"]
+    )]
+    idle_timeout: Option<Duration>,
+    /// Delete the VM after it has been stopped for this long, such as 3d. At most 90d. With 0, stopping
+    /// it deletes it. It is an ephemeral one then.
+    #[arg(
+        long,
+        value_name = "TIME",
+        value_parser = parse::duration,
+        conflicts_with_all = ["persistent", "stop_after"]
+    )]
+    keep_stopped: Option<Duration>,
+    /// Stop the VM after this time, such as 8h. It keeps its disks, and stays.
+    #[arg(
+        long,
+        value_name = "TIME",
+        value_parser = parse::duration,
+        conflicts_with_all = ["ephemeral", "delete_after"]
+    )]
     stop_after: Option<Duration>,
-    /// Delete the VM with its disks after this time, such as 2h. At most 90d.
-    #[arg(long, value_name = "TIME", value_parser = parse::duration, group = "end")]
+    /// Delete the VM with its disks after this time, such as 2h, whether somebody uses it or not. At
+    /// most 90d.
+    #[arg(
+        long,
+        value_name = "TIME",
+        value_parser = parse::duration,
+        conflicts_with = "persistent"
+    )]
     delete_after: Option<Duration>,
 }
 
-impl EndOptions {
-    /// The time that somebody gave, and the field that says it.
-    pub fn time(&self) -> Option<(&'static str, Duration)> {
+impl LifetimeOptions {
+    /// The end that somebody gave, and the field that says it.
+    pub fn end(&self) -> Option<(&'static str, Duration)> {
         let stop = self.stop_after.map(|after| ("ttlSeconds", after));
         stop.or_else(|| Some(("deleteAfterSeconds", self.delete_after?)))
     }
 
+    pub fn timers(&self) -> impl Iterator<Item = (&'static str, Duration)> {
+        let timers = [
+            ("idleTimeoutSeconds", self.idle_timeout),
+            ("keepStoppedSeconds", self.keep_stopped),
+        ];
+        timers
+            .into_iter()
+            .filter_map(|(field, after)| Some((field, after?)))
+    }
+
+    /// What somebody said with `--persistent` or `--ephemeral`.
+    pub fn persistent(&self) -> Option<bool> {
+        self.stay.persistent()
+    }
+
+    /// Whether the VM stays, which every option for its lifetime says.
+    pub fn stays(&self) -> Option<bool> {
+        let goes = self.delete_after.is_some() || self.timers().next().is_some();
+        self.persistent()
+            .or(self.stop_after.map(|_| true))
+            .or(goes.then_some(false))
+    }
+
+    /// Whether they replace the time and the kind of end that a file gives in the former words.
+    /// `delete` says of an ephemeral VM what `--delete-after` does.
+    pub fn replace_end(&self, on_expire: Option<OnExpire>) -> bool {
+        self.stays() == Some(true)
+            || self.delete_after.is_some()
+            || on_expire != Some(OnExpire::Delete)
+    }
+
     /// The options win over what a file says.
     pub fn add_to(&self, spec: &mut VmSpec) {
-        if let Some(after) = self.stop_after {
-            spec.persistent = None;
+        let Some(stays) = self.stays() else {
+            return;
+        };
+        spec.persistent = self.persistent();
+        if self.replace_end(spec.on_expire) {
+            spec.ttl_seconds = None;
+            spec.on_expire = None;
+        }
+        if stays {
             spec.idle_timeout_seconds = None;
             spec.keep_stopped_seconds = None;
             spec.delete_after_seconds = None;
-            spec.ttl_seconds = Some(after.as_secs());
-            spec.on_expire = Some(OnExpire::Stop);
+            spec.ttl_seconds = self.stop_after.map(|after| after.as_secs());
+            spec.on_expire = self.stop_after.map(|_| OnExpire::Stop);
+            return;
         }
-        if let Some(after) = self.delete_after {
-            delete_after(spec, after.as_secs());
+        for (field, after) in [
+            (&mut spec.idle_timeout_seconds, self.idle_timeout),
+            (&mut spec.keep_stopped_seconds, self.keep_stopped),
+            (&mut spec.delete_after_seconds, self.delete_after),
+        ] {
+            *field = after.map(|after| after.as_secs()).or(*field);
         }
     }
 }
@@ -488,7 +583,7 @@ pub fn public_keys(path: &str) -> anyhow::Result<Vec<String>> {
 mod tests {
     use clap::Parser;
     use roost_caps::Cap;
-    use roost_spec::validate;
+    use roost_spec::{Lifetime, validate};
     use serde_json::{Value, json};
 
     use super::*;
@@ -516,37 +611,116 @@ mod tests {
         assert_eq!(spec(None, &[]), VmSpec::default());
     }
 
+    #[derive(Parser)]
+    struct Life {
+        #[command(flatten)]
+        options: LifetimeOptions,
+    }
+
+    fn life(line: &str) -> Result<LifetimeOptions, clap::Error> {
+        let args = ["vm"].into_iter().chain(line.split_whitespace());
+        Ok(Life::try_parse_from(args)?.options)
+    }
+
     /// The options win over a file, and the two together must not contradict each other.
     #[test]
-    fn a_vm_has_the_end_that_somebody_typed() {
-        let hour = Duration::from_secs(3600);
-        let (stop, delete) = (
-            EndOptions {
-                stop_after: Some(hour),
-                delete_after: None,
-            },
-            EndOptions {
-                stop_after: None,
-                delete_after: Some(hour),
-            },
-        );
-        for file in [
-            json!({}),
-            json!({ "persistent": true, "ttlSeconds": 60 }),
-            json!({ "onExpire": "delete", "ttlSeconds": 60 }),
-            json!({ "persistent": false, "deleteAfterSeconds": 60 }),
+    fn a_vm_lives_as_long_as_somebody_typed() {
+        let stops = json!({ "ttlSeconds": 3600, "onExpire": "stop" });
+        let stays_and_stops = json!({ "persistent": true, "ttlSeconds": 3600, "onExpire": "stop" });
+        for (line, expected) in [
+            ("--persistent", json!({ "persistent": true })),
+            ("--stop-after 1h", stops),
+            ("--persistent --stop-after 1h", stays_and_stops),
         ] {
-            let end = |options: &EndOptions| {
-                let mut spec = serde_json::from_value(file.clone()).unwrap();
-                options.add_to(&mut spec);
-                assert_eq!(validate(&spec), Ok(()));
-                spec
-            };
-            let expected = |spec: Value| serde_json::from_value::<VmSpec>(spec).unwrap();
-            let stopped = json!({ "ttlSeconds": 3600, "onExpire": "stop" });
-            assert_eq!(end(&stop), expected(stopped));
-            let deleted = json!({ "deleteAfterSeconds": 3600 });
-            assert_eq!(end(&delete), expected(deleted));
+            let options = life(line).unwrap();
+            for file in [
+                json!({}),
+                json!({ "persistent": true, "ttlSeconds": 60 }),
+                json!({ "onExpire": "delete", "ttlSeconds": 60 }),
+                json!({ "persistent": false, "deleteAfterSeconds": 60, "idleTimeoutSeconds": 300 }),
+            ] {
+                assert_eq!(together(&options, &file), expected, "{line} {file}");
+            }
+        }
+        let silent = json!({ "persistent": true, "ttlSeconds": 60 });
+        assert_eq!(together(&life("").unwrap(), &silent), silent);
+    }
+
+    fn together(options: &LifetimeOptions, file: &Value) -> Value {
+        let mut spec = serde_json::from_value(file.clone()).unwrap();
+        options.add_to(&mut spec);
+        assert_eq!(validate(&spec), Ok(()), "{file}");
+        let mut said = serde_json::to_value(spec).unwrap();
+        let said = said.as_object_mut().unwrap();
+        said.retain(|field, _| Lifetime::has(field) || field == "onExpire");
+        Value::Object(said.clone())
+    }
+
+    #[test]
+    fn an_ephemeral_vm_keeps_the_timers_of_its_file_that_nobody_typed() {
+        let timers =
+            json!({ "persistent": false, "idleTimeoutSeconds": 300, "keepStoppedSeconds": 0 });
+        for (line, file, expected) in [
+            ("--ephemeral", json!({}), json!({ "persistent": false })),
+            ("--ephemeral", timers.clone(), timers.clone()),
+            (
+                "--ephemeral",
+                json!({ "persistent": true, "ttlSeconds": 60, "onExpire": "stop" }),
+                json!({ "persistent": false }),
+            ),
+            (
+                "--idle-timeout 2h",
+                timers.clone(),
+                json!({ "idleTimeoutSeconds": 7200, "keepStoppedSeconds": 0 }),
+            ),
+            (
+                "--ephemeral --keep-stopped 3d --delete-after 1h",
+                timers,
+                json!({
+                    "persistent": false, "idleTimeoutSeconds": 300, "keepStoppedSeconds": 259_200,
+                    "deleteAfterSeconds": 3600,
+                }),
+            ),
+            (
+                "--delete-after 1h",
+                json!({ "onExpire": "delete", "ttlSeconds": 60 }),
+                json!({ "deleteAfterSeconds": 3600 }),
+            ),
+            // The former words for a hard end, which nobody has taken back.
+            (
+                "--keep-stopped 0",
+                json!({ "onExpire": "delete", "ttlSeconds": 60 }),
+                json!({ "keepStoppedSeconds": 0, "onExpire": "delete", "ttlSeconds": 60 }),
+            ),
+        ] {
+            assert_eq!(together(&life(line).unwrap(), &file), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_vm_stays_or_goes_and_not_both() {
+        let stay = ["--persistent", "--stop-after 1h"];
+        let go = [
+            "--ephemeral",
+            "--idle-timeout 1h",
+            "--keep-stopped 1h",
+            "--delete-after 1h",
+        ];
+        for (stay, go) in stay.iter().flat_map(|stay| go.map(|go| (stay, go))) {
+            assert!(life(&format!("{stay} {go}")).is_err(), "{stay} {go}");
+        }
+        for line in [stay.join(" "), go.join(" ")] {
+            assert!(life(&line).is_ok(), "{line}");
+        }
+    }
+
+    /// Otherwise `vm create --ephemeral web` would look for a value called `web`.
+    #[test]
+    fn whether_a_vm_stays_takes_no_value() {
+        for option in ["--persistent", "--ephemeral"] {
+            assert!(life(option).is_ok());
+            assert!(life(&format!("{option}=on")).is_err());
+            assert!(life(&format!("{option} on")).is_err());
         }
     }
 

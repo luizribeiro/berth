@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use super::{
     Which,
     parts::PartOptions,
-    spec::{BootOption, ComputeOptions, EndOptions, RunStrategyOption, Switch},
+    spec::{BootOption, ComputeOptions, LifetimeOptions, RunStrategyOption, Switch},
 };
 use crate::{
     app::App,
@@ -22,6 +22,10 @@ use crate::{
 };
 
 #[derive(Debug, clap::Args)]
+#[command(mut_arg("persistent", |arg| arg.help(
+    "The VM stays until somebody deletes it, and is protected from that. It also loses the time at \
+     which it would be stopped or deleted, unless --stop-after gives it another"
+)))]
 pub struct Set {
     #[command(flatten)]
     which: Which,
@@ -52,9 +56,19 @@ pub struct Set {
     #[arg(long, value_enum)]
     protected: Option<Switch>,
     #[command(flatten)]
-    end: EndOptions,
-    /// Keep a VM that has an end: it stays as it is, and is protected from being deleted.
-    #[arg(long, group = "end")]
+    lifetime: LifetimeOptions,
+    /// The former word for --persistent.
+    #[arg(
+        long,
+        conflicts_with_all = [
+            "persistent",
+            "ephemeral",
+            "idle_timeout",
+            "keep_stopped",
+            "stop_after",
+            "delete_after",
+        ]
+    )]
     keep: bool,
     /// Give the VM this of its backend too, such as identity.vmgenid. It keeps what it has.
     #[arg(long, value_name = "CAPABILITY", value_parser = parse::capability())]
@@ -111,25 +125,34 @@ impl Set {
 
     /// The options win over the file, which may answer the same question in other words.
     fn set_lifetime(&self, spec: &mut Map<String, Value>) {
-        let said = if self.keep {
-            json!({ "persistent": true, "ttlSeconds": null, "protected": true })
-        } else {
-            match self.end.time() {
-                Some((field @ "ttlSeconds", after)) => {
-                    json!({ field: after.as_secs(), "onExpire": OnExpire::Stop })
-                }
-                Some((field, after)) => json!({ field: after.as_secs() }),
-                None => return,
-            }
+        let options = &self.lifetime;
+        let persistent = options.persistent().or(self.keep.then_some(true));
+        let Some(stays) = persistent.or(options.stays()) else {
+            return;
         };
-        let is_deleted = said.get("deleteAfterSeconds").is_some();
+        let on_expire = spec.get("onExpire");
+        let on_expire = on_expire.and_then(|end| OnExpire::deserialize(end).ok());
+        let replaces_end = self.keep || options.replace_end(on_expire);
         spec.retain(|field, _| match &**field {
-            "persistent" | "ttlSeconds" | "onExpire" => false,
-            "idleTimeoutSeconds" | "keepStoppedSeconds" | "deleteAfterSeconds" => is_deleted,
+            "persistent" => false,
+            "ttlSeconds" | "onExpire" => !replaces_end,
+            "idleTimeoutSeconds" | "keepStoppedSeconds" | "deleteAfterSeconds" => !stays,
             _ => true,
         });
-        let said = said.as_object().into_iter().flatten();
-        spec.extend(said.map(|(field, value)| (field.clone(), value.clone())));
+        let mut say = |field: &str, value: Value| spec.insert(field.to_owned(), value);
+        if let Some(persistent) = persistent {
+            say("persistent", persistent.into());
+        }
+        if persistent == Some(true) {
+            say("ttlSeconds", Value::Null);
+            say("protected", true.into());
+        }
+        for (field, after) in options.timers().chain(options.end()) {
+            say(field, after.as_secs().into());
+            if field == "ttlSeconds" {
+                say("onExpire", json!(OnExpire::Stop));
+            }
+        }
     }
 
     /// A patch replaces a whole set, so it has to name what the VM requires already.
@@ -197,7 +220,7 @@ impl Set {
 
     /// What a person says counts from now, and the lifetime of a VM from its creation.
     fn add_age(&self, patch: &mut Value, age: Duration) {
-        if let Some((path, after)) = self.end.time() {
+        if let Some((path, after)) = self.lifetime.end() {
             patch[path] = age.saturating_add(after).as_secs().into();
         }
     }
@@ -291,7 +314,7 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
                 tries += 1;
                 current = which.get(&client).await?;
             }
-            applied => break applied?,
+            applied => break applied.map_err(|error| explain(error, &options.lifetime))?,
         }
     };
     let name = options.which.vm.to_string();
@@ -332,6 +355,19 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Names the option for what the API calls `protected: false`.
+fn explain(error: ClientError, lifetime: &LifetimeOptions) -> ClientError {
+    let ClientError::Api(problem) = error else {
+        return error;
+    };
+    let is_in_the_way = problem.fields.iter().any(|field| field.path == "protected");
+    if is_in_the_way && lifetime.stays() == Some(false) {
+        let hint = "`--protected off` in the same command takes the protection away";
+        return problem.with_hint(hint).into();
+    }
+    ClientError::Api(problem)
 }
 
 /// A VM that gets Roost's agent at its first boot has something for cloud-init from the beginning.
@@ -498,14 +534,39 @@ mod tests {
         assert_eq!(ok(&["--stop-after", "1h"]), Some(stopped.clone()));
         let deleted = json!({ "deleteAfterSeconds": day + 7200 });
         assert_eq!(ok(&["--delete-after", "2h"]), Some(deleted.clone()));
-        let kept = json!({ "persistent": true, "ttlSeconds": null, "protected": true });
-        assert_eq!(ok(&["--keep"]), Some(kept.clone()));
-
         for both in [
             &["--keep", "--stop-after", "1h"][..],
+            &["--keep", "--persistent"],
+            &["--keep", "--ephemeral"],
+            &["--keep", "--idle-timeout", "1h"],
             &["--stop-after", "1h", "--delete-after", "1h"],
         ] {
             assert_eq!(ok(both), None);
+        }
+    }
+
+    #[test]
+    fn a_patch_says_what_the_vm_shall_be() {
+        let day = DAY.as_secs();
+        let kept = json!({ "persistent": true, "ttlSeconds": null, "protected": true });
+        for (args, said) in [
+            (&["--keep"][..], kept.clone()),
+            (&["--persistent"], kept),
+            (
+                &["--persistent", "--stop-after", "1h", "--protected", "off"],
+                json!({
+                    "persistent": true, "ttlSeconds": day + 3600, "onExpire": "stop",
+                    "protected": false,
+                }),
+            ),
+            (&["--ephemeral"], json!({ "persistent": false })),
+            // Both count from another moment than the creation of the VM.
+            (
+                &["--idle-timeout", "2h", "--keep-stopped", "0"],
+                json!({ "idleTimeoutSeconds": 7200, "keepStoppedSeconds": 0 }),
+            ),
+        ] {
+            assert_eq!(patch(args).unwrap(), said, "{args:?}");
         }
     }
 
@@ -528,18 +589,36 @@ mod tests {
                 (&["--stop-after", "1h"][..], &stopped),
                 (&["--delete-after", "1h"], &deleted),
                 (&["--keep"], &kept),
+                (&["--persistent"], &kept),
             ] {
                 let args = [&["--file", path.to_str().unwrap()], option].concat();
                 assert_eq!(patch(&args).unwrap(), *said, "{option:?} {text}");
             }
         }
-        // This says something else besides.
-        std::fs::write(&path, r#"{ "keepStoppedSeconds": 0, "protected": false }"#).unwrap();
-        let args = ["--file", path.to_str().unwrap(), "--delete-after", "1h"];
-        let both = json!({
-            "keepStoppedSeconds": 0, "protected": false, "deleteAfterSeconds": day + 3600,
-        });
-        assert_eq!(patch(&args).unwrap(), both);
+        // These say something else besides.
+        for (text, option, both) in [
+            (
+                json!({ "keepStoppedSeconds": 0, "protected": false }),
+                &["--delete-after", "1h"][..],
+                json!({
+                    "keepStoppedSeconds": 0, "protected": false, "deleteAfterSeconds": day + 3600,
+                }),
+            ),
+            (
+                json!({ "persistent": true, "ttlSeconds": 60, "onExpire": "stop" }),
+                &["--ephemeral"],
+                json!({ "persistent": false }),
+            ),
+            (
+                json!({ "onExpire": "delete", "ttlSeconds": 60 }),
+                &["--idle-timeout", "1h"],
+                json!({ "onExpire": "delete", "ttlSeconds": 60, "idleTimeoutSeconds": 3600 }),
+            ),
+        ] {
+            std::fs::write(&path, text.to_string()).unwrap();
+            let args = [&["--file", path.to_str().unwrap()], option].concat();
+            assert_eq!(patch(&args).unwrap(), both, "{option:?} {text}");
+        }
     }
 
     #[test]

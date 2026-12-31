@@ -34,6 +34,10 @@ pub fn disk(text: &str) -> Result<GiB, String> {
 }
 
 pub fn duration(text: &str) -> Result<Duration, String> {
+    // It is the same in every unit.
+    if text == "0" {
+        return Ok(Duration::ZERO);
+    }
     let units = [("s", 1), ("m", 60), ("h", 60 * 60), ("d", 24 * 60 * 60)];
     let expected = "a whole number followed by s, m, h or d";
     quantity(text, &units, expected).map(Duration::from_secs)
@@ -173,7 +177,10 @@ mod tests {
         for text in ["", "2", "G", "-1G", "1.5G", "2Gi", "18446744073709551615G"] {
             assert!(memory(text).is_err(), "{text}");
         }
-        assert!(duration("1 h").is_err());
+        assert_eq!(duration("0"), Ok(Duration::ZERO));
+        for text in ["1 h", "00", "5"] {
+            assert!(duration(text).is_err(), "{text}");
+        }
     }
 
     #[test]
