@@ -1001,7 +1001,7 @@ mod tests {
             json!({ "persistent": true }),
             json!({ "persistent": false }),
             json!({ "ttlSeconds": 70 }),
-            json!({ "onExpire": "delete" }),
+            json!({ "deleteAfterSeconds": 3600 }),
             json!({ "deleteAfterSeconds": 70 }),
             json!({ "idleTimeoutSeconds": 900 }),
         ] {

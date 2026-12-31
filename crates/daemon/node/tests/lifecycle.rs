@@ -256,7 +256,7 @@ async fn a_vm_reaches_its_host_only_from_a_permit_that_includes_it() {
 async fn an_earlier_end_needs_the_right_to_end_the_vm_now() {
     let world = World::new();
     let node = world.boot().await;
-    let spec = json!({ "onExpire": "delete", "ttlSeconds": 7200 });
+    let spec = json!({ "deleteAfterSeconds": 7200 });
     let short = id(&node.create("short", spec).await);
     let long = id(&node.create("long", json!({})).await);
     let change = async |vm, spec: &Value, also: &[Privilege]| {
@@ -270,39 +270,13 @@ async fn an_earlier_end_needs_the_right_to_end_the_vm_now() {
         changed.await.map(drop).map_err(|problem| problem.code)
     };
     let denied = Err(ProblemCode::Forbidden);
-    let to = |after: u64, end: &str| json!({ "ttlSeconds": after, "onExpire": end });
+    let stops = |after: u64| json!({ "ttlSeconds": after });
+    let ends = |after: u64| json!({ "deleteAfterSeconds": after });
     for (vm, sooner, right, other) in [
-        (
-            long,
-            to(7200, "stop"),
-            Privilege::VmPower,
-            Privilege::VmDelete,
-        ),
-        (
-            long,
-            to(3600, "stop"),
-            Privilege::VmPower,
-            Privilege::VmDelete,
-        ),
-        (
-            long,
-            to(7200, "delete"),
-            Privilege::VmDelete,
-            Privilege::VmPower,
-        ),
-        // An hour, because it does not say when.
-        (
-            short,
-            json!({ "onExpire": "delete", "ttlSeconds": null }),
-            Privilege::VmDelete,
-            Privilege::VmPower,
-        ),
-        (
-            short,
-            json!({ "deleteAfterSeconds": 60 }),
-            Privilege::VmDelete,
-            Privilege::VmPower,
-        ),
+        (long, stops(7200), Privilege::VmPower, Privilege::VmDelete),
+        (long, stops(3600), Privilege::VmPower, Privilege::VmDelete),
+        (long, ends(7200), Privilege::VmDelete, Privilege::VmPower),
+        (short, ends(60), Privilege::VmDelete, Privilege::VmPower),
     ] {
         for also in [&[][..], &[other]] {
             assert_eq!(change(vm, &sooner, also).await, denied, "{sooner}");
@@ -310,14 +284,14 @@ async fn an_earlier_end_needs_the_right_to_end_the_vm_now() {
         assert_eq!(change(vm, &sooner, &[right]).await, Ok(()), "{sooner}");
     }
     // It stops sooner than it would have been deleted, and is persistent from now on.
-    let stops = to(30, "stop");
+    let sooner = stops(30);
     let both = [Privilege::VmPersist, Privilege::VmPower];
     for one in both {
         let also = [Privilege::VmDelete, one];
-        assert_eq!(change(short, &stops, &also).await, denied, "{one}");
+        assert_eq!(change(short, &sooner, &also).await, denied, "{one}");
     }
-    assert_eq!(change(short, &stops, &both).await, Ok(()));
-    for later in [to(7200, "stop"), json!({ "ttlSeconds": null })] {
+    assert_eq!(change(short, &sooner, &both).await, Ok(()));
+    for later in [stops(7200), json!({ "ttlSeconds": null })] {
         assert_eq!(change(short, &later, &[]).await, Ok(()), "{later}");
     }
     // Nobody waits for the end of the other one any more.
@@ -745,23 +719,20 @@ async fn a_vm_that_is_kept_while_the_host_fails(is_old: bool) {
             .map(|record| record.peek_unverified().unwrap());
         records.find(|record| record.vm == vm).unwrap().spec_hash
     };
-    let spec = json!({ "onExpire": "delete", "memory": { "mib": 256 } });
+    let spec = json!({ "deleteAfterSeconds": 3600, "memory": { "mib": 256 } });
     let vm = id(&node.create("web", spec).await);
-    if is_old {
-        node.rewrite(vm, |row| {
+    node.rewrite(vm, move |row| {
+        let mut end = "deleteAfterSeconds";
+        if is_old {
             let spec = row["definition"]["spec"].as_object_mut().unwrap();
             spec.remove("persistent");
-            let end = spec.remove("deleteAfterSeconds").unwrap();
-            spec.extend([
-                ("onExpire".into(), "delete".into()),
-                ("ttlSeconds".into(), end),
-            ]);
-            let origins = row["definition"]["origins"].as_object_mut().unwrap();
-            let origin = origins.remove("deleteAfterSeconds").unwrap();
-            origins.insert("ttlSeconds".into(), origin);
-        })
-        .await;
-    }
+            let after = spec.remove(end).unwrap();
+            end = "ttlSeconds";
+            spec.extend([("onExpire".into(), "delete".into()), (end.into(), after)]);
+        }
+        row["definition"]["origins"][end] = json!({ "from": "limit" });
+    })
+    .await;
     let (before, hash) = (node.vm(vm).await, record(vm).await);
     let keep = json!({ "onExpire": "stop", "ttlSeconds": null, "protected": true });
     let (problem, kept) = fail(vm, keep.clone()).await;
@@ -790,7 +761,7 @@ async fn a_vm_that_is_kept_while_the_host_fails(is_old: bool) {
     assert_eq!(node.vm(vm).await.status.phase, VmPhase::Running);
 
     // Nobody loses a VM because of a change that he thinks did not happen.
-    let give_up = json!({ "onExpire": "delete", "ttlSeconds": 7200, "protected": false });
+    let give_up = json!({ "deleteAfterSeconds": 7200, "protected": false });
     let (problem, after) = fail(vm, give_up).await;
     assert_eq!((problem.hint, &after.spec), (None, &kept.spec));
     assert_eq!(after.metadata.generation, kept.metadata.generation);
@@ -2205,7 +2176,7 @@ async fn only_what_makes_room_is_written_on_a_full_disk() {
 
 /// Of a VM that is deleted at its end.
 fn temporary() -> Value {
-    json!({ "onExpire": "delete", "ttlSeconds": 3600, "protected": false })
+    json!({ "deleteAfterSeconds": 3600, "protected": false })
 }
 
 /// What a guest gets that asks for the deletion of its own VM.

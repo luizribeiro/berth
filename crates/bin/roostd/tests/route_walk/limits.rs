@@ -277,7 +277,7 @@ async fn an_end_needs_the_right_to_end_the_vm_now() {
     let entry = acl("/projects/lab", user("oscar"), "tuner");
     world.fleet.put("oscar-lab", &entry);
     let stop = json!({ "ttlSeconds": 90_000 });
-    let delete = json!({ "ttlSeconds": 90_000, "onExpire": "delete" });
+    let delete = json!({ "deleteAfterSeconds": 90_000 });
     for (spec, needed, other) in [
         (stop, Privilege::VmPower, Privilege::VmDelete),
         (delete, Privilege::VmDelete, Privilege::VmPower),

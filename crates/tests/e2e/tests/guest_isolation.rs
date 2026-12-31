@@ -451,7 +451,7 @@ async fn a_grant_has_no_way_around_its_ceilings() {
     lab.regrant(&[USUAL, &some].concat()).await;
     // It may pass on what it has.
     let fits = json!({ "name": "child", "spec": {
-        "onExpire": "delete", "ttlSeconds": 600, "cpu": { "vcpus": 1 }, "memory": { "mib": 256 },
+        "deleteAfterSeconds": 600, "cpu": { "vcpus": 1 }, "memory": { "mib": 256 },
         "delegate": { "privileges": ["vm.read"], "ceilings": { "maxVms": 1 } },
     } });
     for (field, value, code) in [

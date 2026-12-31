@@ -91,14 +91,30 @@ async fn a_new_vm_that_stays_takes_a_right_of_its_own() {
         let plan = request("POST", "/v1/placement/plan", &plan);
         assert_refused(&world.ask(TEMPORARY, ops::PLACEMENT_PLAN.spec, plan).await);
     }
-    for (called, spec) in [
-        ("old", json!({ "ttlSeconds": 3600, "onExpire": "delete" })),
-        ("hour", json!({ "onExpire": "delete" })),
-        ("job", ends(3600)),
+    let made = world.create_as(TEMPORARY, "job", &ends(3600)).await;
+    assert_done(&made);
+    assert_eq!(made.body["vm"]["spec"]["persistent"], false);
+}
+
+/// Programs from before the three timers ask for a job in this way.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_former_word_for_a_hard_end_is_refused_with_the_name_of_the_new_one() {
+    let world = world().await;
+    let web = world.vm("web").await;
+    for spec in [
+        json!({ "ttlSeconds": 3600, "onExpire": "delete" }),
+        json!({ "onExpire": "delete" }),
     ] {
-        let made = world.create_as(TEMPORARY, called, &spec).await;
-        assert_done(&made);
-        assert_eq!(made.body["vm"]["spec"]["persistent"], false);
+        let made = world.create_as(Caller::Admin, "old", &spec).await;
+        let changed = world.change_as(Caller::Admin, &web, &spec).await;
+        for refused in [made, changed] {
+            assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+            let field = &refused.body["fields"][0];
+            let path = field["path"].as_str().unwrap();
+            assert!(path.ends_with("onExpire"), "{}", refused.body);
+            let message = field["message"].as_str().unwrap();
+            assert!(message.contains("deleteAfterSeconds"), "{message}");
+        }
     }
 }
 

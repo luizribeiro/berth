@@ -568,8 +568,7 @@ fn job(id: Option<VmId>, memory: u32) -> serde_json::Value {
         "name": "child",
         "project": "whatever-the-guest-says",
         "spec": {
-            "onExpire": "delete",
-            "ttlSeconds": 60,
+            "deleteAfterSeconds": 60,
             "cpu": { "vcpus": 1 },
             "memory": { "mib": memory },
         },
@@ -689,7 +688,7 @@ async fn a_guest_gets_what_was_set_aside_for_it_and_no_more() {
     // The home node has filled in when it ends, and set capacity aside until then.
     let mut silent = job(Some(child), 256);
     let spec = silent["spec"].as_object_mut().unwrap();
-    spec.retain(|word, _| !["onExpire", "ttlSeconds"].contains(&word.as_str()));
+    spec.remove("deleteAfterSeconds").unwrap();
     let reply = ask(child, silent, Some(lease(&node, &who, child, 256))).await;
     let ReserveReply::Reserved(reservation) = reply.unwrap() else {
         panic!("not reserved");
@@ -706,7 +705,7 @@ async fn a_guest_gets_what_was_set_aside_for_it_and_no_more() {
     // Its home node gives what was set aside to others when the lease says so.
     for longer in [
         json!({ "deleteAfterSeconds": 61 }),
-        json!({ "onExpire": "delete", "ttlSeconds": null }),
+        json!({ "deleteAfterSeconds": null, "persistent": false }),
         json!({ "persistent": true }),
         json!({ "onExpire": "stop" }),
         json!({ "ttlSeconds": 59 }),

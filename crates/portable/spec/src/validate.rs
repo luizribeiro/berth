@@ -152,19 +152,19 @@ fn lifetime(spec: &VmSpec, issues: &mut Issues) {
             issues.add(path, code::OUT_OF_RANGE, message);
         }
     }
-    let mut contradicts = |path, message: &str| issues.add(path, code::CONFLICT, message);
-    let stays = words.persistent == Some(true) || words.on_expire == Some(OnExpire::Stop);
     if words.on_expire == Some(OnExpire::Delete) {
-        if words.persistent == Some(true) {
-            contradicts(path::ON_EXPIRE, "a persistent VM is not deleted at its end");
-        }
-        if words.delete_after.is_some() {
-            contradicts(
-                path::ON_EXPIRE,
-                "deleteAfterSeconds says when; leave this out",
-            );
-        }
-    } else if words.on_expire.is_some() && words.persistent == Some(false) {
+        issues.add(
+            path::ON_EXPIRE,
+            code::UNSUPPORTED,
+            "`delete` is not taken any more; leave out this and ttlSeconds, and say with \
+             deleteAfterSeconds how long after its creation the VM is deleted; an older `roost` \
+             says this for `--delete-after`; update that one",
+        );
+    }
+    let mut contradicts = |path, message: &str| issues.add(path, code::CONFLICT, message);
+    let is_stopped = words.on_expire == Some(OnExpire::Stop);
+    let stays = words.persistent == Some(true) || is_stopped;
+    if is_stopped && words.persistent == Some(false) {
         contradicts(
             path::ON_EXPIRE,
             "only a persistent VM is stopped at its end",

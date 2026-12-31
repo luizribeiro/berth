@@ -581,15 +581,14 @@ mod tests {
     fn ends() -> Vec<Completed> {
         let mut ends = Vec::new();
         for (end, after) in [
-            ("stop", None),
-            ("stop", Some(60)),
-            ("stop", Some(3600)),
-            ("delete", Some(60)),
-            ("delete", Some(3600)),
-            ("delete", None),
+            ("ttlSeconds", None),
+            ("ttlSeconds", Some(60)),
+            ("ttlSeconds", Some(3600)),
+            ("deleteAfterSeconds", Some(60)),
+            ("deleteAfterSeconds", Some(3600)),
         ] {
             for protected in [None, Some(false), Some(true)] {
-                let spec = json!({ "onExpire": end, "ttlSeconds": after, "protected": protected });
+                let spec = json!({ end: after, "protected": protected });
                 let spec = serde_json::from_value(spec).unwrap();
                 ends.extend(resolve(&spec, Asker::Person, &[]).ok());
             }
@@ -646,7 +645,7 @@ mod tests {
         let end = |vm: &Completed| vm.spec.lifetime().end();
         let deleted = |vm: &Completed| vm.spec.lifetime().delete_after().unwrap_or(u64::MAX);
         let ends = ends();
-        assert_eq!(ends.len(), 15);
+        assert_eq!(ends.len(), 13);
         for (old, new) in ends
             .iter()
             .flat_map(|old| ends.iter().map(move |new| (old, new)))

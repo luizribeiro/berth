@@ -52,7 +52,7 @@ fn good_specs_pass() {
         json!({ "autostart": { "enabled": true, "order": 3 }, "runStrategy": "manual" }),
         json!({ "cloudInit": { "userData": "#cloud-config\n" } }),
         json!({ "persistent": true, "ttlSeconds": 600, "onExpire": "stop", "protected": true }),
-        json!({ "persistent": false, "onExpire": "delete", "ttlSeconds": 600, "protected": false }),
+        json!({ "persistent": false, "deleteAfterSeconds": 600, "protected": false }),
         json!({ "idleTimeoutSeconds": 300, "keepStoppedSeconds": 0, "deleteAfterSeconds": 1 }),
         json!({
             "idleTimeoutSeconds": MAX_EPHEMERAL_SECONDS,
@@ -69,7 +69,7 @@ fn each_rule_names_the_field_that_breaks_it() {
     let cases = [
         (json!({ "ttlSeconds": 0 }), "ttlSeconds out_of_range"),
         (
-            json!({ "onExpire": "delete", "protected": true }),
+            json!({ "deleteAfterSeconds": 60, "protected": true }),
             "protected conflict",
         ),
         (json!({ "ttlSeconds": u64::MAX }), "ttlSeconds out_of_range"),
@@ -107,11 +107,11 @@ fn each_rule_names_the_field_that_breaks_it() {
         ),
         (
             json!({ "persistent": true, "onExpire": "delete" }),
-            "onExpire conflict",
+            "onExpire unsupported",
         ),
         (
-            json!({ "onExpire": "delete", "deleteAfterSeconds": 60 }),
-            "onExpire conflict",
+            json!({ "onExpire": "delete", "ttlSeconds": 60 }),
+            "onExpire unsupported",
         ),
         (
             json!({ "persistent": false, "ttlSeconds": 60 }),

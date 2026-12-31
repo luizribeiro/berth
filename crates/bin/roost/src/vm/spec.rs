@@ -250,7 +250,8 @@ impl LifetimeOptions {
     }
 
     /// Whether they replace the time and the kind of end that a file gives in the former words.
-    /// `delete` says of an ephemeral VM what `--delete-after` does.
+    /// `delete` says of an ephemeral VM what `--delete-after` does. The node refuses it, so it stays
+    /// where no option says when the VM is deleted: nobody may lose his end without a word.
     pub fn replace_end(&self, on_expire: Option<OnExpire>) -> bool {
         self.stays() == Some(true)
             || self.delete_after.is_some()
@@ -678,15 +679,16 @@ mod tests {
                 json!({ "onExpire": "delete", "ttlSeconds": 60 }),
                 json!({ "deleteAfterSeconds": 3600 }),
             ),
-            // The former words for a hard end, which nobody has taken back.
-            (
-                "--keep-stopped 0",
-                json!({ "onExpire": "delete", "ttlSeconds": 60 }),
-                json!({ "keepStoppedSeconds": 0, "onExpire": "delete", "ttlSeconds": 60 }),
-            ),
         ] {
             assert_eq!(together(&life(line).unwrap(), &file), expected, "{line}");
         }
+
+        // Without a word about it, the VM would live on after the end in the file.
+        let file = json!({ "onExpire": "delete", "ttlSeconds": 60 });
+        let mut spec = serde_json::from_value(file).unwrap();
+        life("--keep-stopped 0").unwrap().add_to(&mut spec);
+        let refused = validate(&spec).unwrap_err();
+        assert!(refused.iter().any(|error| error.path == "onExpire"));
     }
 
     #[test]

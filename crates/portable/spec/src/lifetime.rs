@@ -215,17 +215,15 @@ impl Words {
             merged.on_expire = None;
         }
         let said = merged.only(names);
-        let is_deleted = said.on_expire == Some(OnExpire::Delete);
-        let goes = said.persistent == Some(false) || said.has_timer() || is_deleted;
+        let goes = said.persistent == Some(false) || said.has_timer();
         // To take back `onExpire: delete` is how a VM was kept before there was another word for it.
         let is_spared = names(path::ON_EXPIRE)
             && said.on_expire.is_none()
             && !WITH_DEFAULT.into_iter().any(names);
         let stays = said.persistent == Some(true)
             || said.on_expire == Some(OnExpire::Stop)
-            || (said.ttl.is_some() && !is_deleted)
+            || said.ttl.is_some()
             || is_spared;
-        let names_end = names(path::TTL_SECONDS) || names(path::DELETE_AFTER);
         let was_ephemeral = self.is_ephemeral() == Some(true);
         match (stays, goes) {
             (true, true) => said,
@@ -233,26 +231,7 @@ impl Words {
                 persistent: Some(true),
                 ..said
             },
-            (false, true) if !was_ephemeral => Self {
-                // The time of its end is still what somebody chose for this VM.
-                ttl: if is_deleted && !names_end {
-                    self.ttl
-                } else {
-                    said.ttl
-                },
-                ..said
-            },
-            (false, true) if is_deleted && !names(path::DELETE_AFTER) => {
-                if names(path::TTL_SECONDS) {
-                    Self {
-                        delete_after: None,
-                        ..merged
-                    }
-                } else {
-                    // Repeats what the VM is if it has a hard end.
-                    merged.translated()
-                }
-            }
+            (false, true) if !was_ephemeral => said,
             _ => merged,
         }
     }
@@ -288,11 +267,9 @@ impl Words {
         if both_ephemeral && !matches!(change, SpecChange::Patch(_)) {
             if words.delete_after.is_none() && from_default(path::DELETE_AFTER) {
                 words.delete_after = stored.delete_after;
-                words = words.translated();
             }
             // A new hard end stands alone.
-            let has_end = words.delete_after.is_some() || words.on_expire.is_some();
-            if !has_end || stored.delete_after.is_some() {
+            if words.delete_after.is_none() || stored.delete_after.is_some() {
                 let put_back = |path, had: Option<u64>| had.filter(|_| from_default(path));
                 words.idle = (words.idle).or_else(|| put_back(path::IDLE_TIMEOUT, stored.idle));
                 words.keep_stopped = (words.keep_stopped)
@@ -314,9 +291,6 @@ impl Words {
                     path::PERSISTENT => [path, path::ON_EXPIRE]
                         .into_iter()
                         .any(|path| patch.get(path).is_some_and(|said| !said.is_null())),
-                    path::DELETE_AFTER => {
-                        names(path) || (names(path::ON_EXPIRE) && names(path::TTL_SECONDS))
-                    }
                     _ => names(path),
                 }
             }

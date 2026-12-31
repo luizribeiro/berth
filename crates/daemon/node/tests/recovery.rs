@@ -569,7 +569,7 @@ fn vms_come_back_after_the_host_went_down() {
 async fn a_vm_ends_when_its_time_is_up() {
     let world = World::new();
     let node = world.boot().await;
-    let short = json!({ "ttlSeconds": 3600, "onExpire": "delete" });
+    let short = json!({ "deleteAfterSeconds": 3600 });
     let vm = id(&node.create("web", short).await);
     let other = id(&node.create("other", json!({ "ttlSeconds": 7200 })).await);
     // A manager does not keep it from ending.
@@ -601,7 +601,7 @@ async fn a_vm_ends_when_its_time_is_up() {
 /// The VM of a guest, which takes its time.
 async fn slow_child(node: &Node, called: &str) -> VmId {
     let slow = json!({
-        "ttlSeconds": 3600, "onExpire": "delete", "stop": { "gracefulTimeoutSeconds": 3000 },
+        "deleteAfterSeconds": 3600, "stop": { "gracefulTimeoutSeconds": 3000 },
     });
     let vm = id(&node.create(called, slow).await);
     node.settled(vm, VmPhase::Running).await;
@@ -693,7 +693,7 @@ async fn a_vm_that_stays_is_stopped_when_its_time_is_up() {
     };
     assert_eq!(start().await.unwrap_err().code, ProblemCode::Conflict);
     // An end that is over already is no time to delete it either.
-    let delete = json!({ "onExpire": "delete" });
+    let delete = json!({ "deleteAfterSeconds": 3600 });
     let refused = node.patch(vm, delete, WriteOptions::default()).await;
     assert_eq!(refused.unwrap_err().fields[0].path, "deleteAfterSeconds");
     lifetime(7200).await;
@@ -1032,12 +1032,11 @@ async fn a_vm_that_just_started_keeps_its_memory() {
 async fn a_vm_whose_time_is_over_says_how_to_keep_it() {
     let world = World::new();
     let node = world.boot().await;
-    let spec = json!({ "ttlSeconds": 86400, "onExpire": "delete" });
+    let spec = json!({ "deleteAfterSeconds": 86400 });
     let vm = id(&node.create("web", spec).await);
     world.clock.pass(Millis(7_200_000));
-    // Which is an hour after its creation.
-    let default = json!({ "onExpire": "delete", "ttlSeconds": null });
-    let refused = node.patch(vm, default, WriteOptions::default()).await;
+    let sooner = json!({ "deleteAfterSeconds": 3600 });
+    let refused = node.patch(vm, sooner, WriteOptions::default()).await;
     let field = refused.unwrap_err().fields.remove(0);
     assert_eq!(field.path, "deleteAfterSeconds");
     for way in ["--delete-after", "--persistent", "(a longer"] {

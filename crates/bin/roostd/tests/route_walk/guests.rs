@@ -21,7 +21,7 @@ use crate::{
 /// Fits the grant that [`granted`] makes.
 fn child(called: &str) -> Value {
     json!({ "name": called, "project": "lab", "spec": {
-        "onExpire": "delete", "ttlSeconds": 60, "nics": {}, "cpu": { "vcpus": 1 }, "memory": { "mib": 128 },
+        "deleteAfterSeconds": 60, "nics": {}, "cpu": { "vcpus": 1 }, "memory": { "mib": 128 },
     } })
 }
 
@@ -127,7 +127,7 @@ async fn a_guest_keeps_a_vm_only_if_its_grant_says_so() {
     let with = |called: &str, words: &Value| {
         let mut child = child(called);
         let spec = child["spec"].as_object_mut().unwrap();
-        spec.retain(|word, _| !["onExpire", "ttlSeconds"].contains(&word.as_str()));
+        spec.remove("deleteAfterSeconds").unwrap();
         spec.extend(words.as_object().unwrap().clone());
         child
     };
@@ -452,7 +452,7 @@ async fn a_guest_is_held_to_the_limits_whatever_its_grant_allows() {
         assert_eq!(refused.body["fields"][0]["path"], "deleteAfterSeconds");
     }
     let mut fits = child("first");
-    fits["spec"]["ttlSeconds"] = 30.into();
+    fits["spec"]["deleteAfterSeconds"] = 30.into();
     let made = create(&world, guest, &fits).await;
     assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
 }

@@ -365,7 +365,8 @@ crate::keyed_enum!(
     OnExpire {
         /// It stops and keeps its disks.
         Stop => "stop",
-        /// It is deleted, with the disks that were made for it.
+        /// It is deleted, with the disks that were made for it. Of all specs, only one that an older
+        /// version has stored says so in this way.
         Delete => "delete",
     }
 );

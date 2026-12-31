@@ -66,9 +66,10 @@ pub struct VmSpec {
     #[doc(alias = "vm.expiration")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ttl_seconds: Option<u64>,
-    /// The former way to say what happens to the VM after `ttlSeconds`. `delete` means the same as
-    /// `deleteAfterSeconds`, with an hour if there is no `ttlSeconds`, and `stop` the same as
-    /// `persistent`. An answer has it only beside `ttlSeconds`.
+    /// The former way to say what happens to the VM after `ttlSeconds`. `stop` means the same as
+    /// `persistent`, and an answer has it only beside `ttlSeconds`. `delete` is refused, because
+    /// `deleteAfterSeconds` says that.
+    #[schemars(schema_with = "taken_on_expire")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_expire: Option<OnExpire>,
     /// Refuse to delete the VM until this is false. True when absent, except for an ephemeral VM,
@@ -345,6 +346,13 @@ impl Default for NicSpec {
             forwards: BTreeMap::new(),
         }
     }
+}
+
+/// [`OnExpire::Delete`] is only there for what an older version has stored.
+fn taken_on_expire(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "anyOf": [{ "type": "string", "enum": [OnExpire::Stop] }, { "type": "null" }]
+    })
 }
 
 fn loopback() -> Ipv4Addr {

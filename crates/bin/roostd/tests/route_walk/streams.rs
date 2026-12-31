@@ -249,7 +249,7 @@ async fn a_guest_that_is_refused_does_not_use_its_vm() {
     world.fleet.put("fleet", &short);
     let second = |seconds: u64| {
         json!({ "name": "second", "project": "lab", "spec": {
-            "onExpire": "delete", "ttlSeconds": seconds, "nics": {}, "cpu": { "vcpus": 1 },
+            "deleteAfterSeconds": seconds, "nics": {}, "cpu": { "vcpus": 1 },
             "memory": { "mib": 128 },
         } })
     };

@@ -4681,13 +4681,6 @@
         ],
         "type": "object"
       },
-      "OnExpire": {
-        "enum": [
-          "stop",
-          "delete"
-        ],
-        "type": "string"
-      },
       "OpKind": {
         "anyOf": [
           {
@@ -8708,13 +8701,16 @@
           "onExpire": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/OnExpire"
+                "enum": [
+                  "stop"
+                ],
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "The former way to say what happens to the VM after `ttlSeconds`. `delete` means the same as\n`deleteAfterSeconds`, with an hour if there is no `ttlSeconds`, and `stop` the same as\n`persistent`. An answer has it only beside `ttlSeconds`."
+            "description": "The former way to say what happens to the VM after `ttlSeconds`. `stop` means the same as\n`persistent`, and an answer has it only beside `ttlSeconds`. `delete` is refused, because\n`deleteAfterSeconds` says that."
           },
           "persistent": {
             "description": "The VM stays until somebody deletes it. When absent, that is so unless one of the three\ntimers below or a default says otherwise. A VM that does not stay is an ephemeral one: it is\nstopped when nobody uses it, and deleted later. To keep a VM, change this to `true`. A whole\nnew spec without a word about the lifetime leaves the VM the one that it has.",

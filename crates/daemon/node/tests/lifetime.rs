@@ -66,12 +66,12 @@ async fn a_vm_from_before_the_timers_lives_as_long_as_it_did() {
         ),
         (
             "hour",
-            json!({ "onExpire": "delete" }),
+            json!({ "deleteAfterSeconds": 3600 }),
             json!({ "persistent": false, "deleteAfterSeconds": 3600 }),
         ),
         (
             "goes",
-            json!({ "onExpire": "delete", "ttlSeconds": 7200 }),
+            json!({ "deleteAfterSeconds": 7200 }),
             json!({ "persistent": false, "deleteAfterSeconds": 7200 }),
         ),
     ] {

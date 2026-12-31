@@ -886,10 +886,6 @@ let
         };
       };
     };
-    OnExpire = enum [
-      "stop"
-      "delete"
-    ];
     OnRemove = enum [
       "keepData"
       "deleteData"
@@ -1503,9 +1499,9 @@ let
           description = "`{}` means no network. One interface named `lan` in the network `user` when absent.";
         };
         onExpire = mkOption {
-          type = nullOr types.OnExpire;
+          type = nullOr (enum [ "stop" ]);
           default = null;
-          description = "The former way to say what happens to the VM after `ttlSeconds`. `delete` means the same as\n`deleteAfterSeconds`, with an hour if there is no `ttlSeconds`, and `stop` the same as\n`persistent`. An answer has it only beside `ttlSeconds`.";
+          description = "The former way to say what happens to the VM after `ttlSeconds`. `stop` means the same as\n`persistent`, and an answer has it only beside `ttlSeconds`. `delete` is refused, because\n`deleteAfterSeconds` says that.";
         };
         persistent = mkOption {
           type = nullOr bool;

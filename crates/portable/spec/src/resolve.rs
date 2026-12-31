@@ -44,7 +44,7 @@ pub mod built_in {
     pub const PERSISTENT: bool = true;
     pub const IDLE_TIMEOUT_SECONDS: u64 = 60 * 60;
     pub const KEEP_STOPPED_SECONDS: u64 = 7 * 24 * 60 * 60;
-    /// Only for whoever says `onExpire: delete` and not when.
+    /// What a stored `onExpire: delete` without a time meant.
     pub const DELETE_AFTER_SECONDS: u64 = 60 * 60;
 
     /// The interface that a VM gets if nobody says that it should have none.
@@ -959,12 +959,6 @@ impl SpecChange<'_> {
     }
 }
 
-/// The latest that a new VM is deleted which has a hard end.
-fn hard_end(most: &VmLimits) -> Option<u64> {
-    let ends = [most.ttl_seconds, most.delete_after_seconds];
-    ends.into_iter().flatten().min()
-}
-
 struct Fill<'a> {
     levels: &'a [Level<'a>],
     origins: Origins,
@@ -1062,17 +1056,6 @@ impl Fill<'_> {
             }
         }
         if words.persistent == Some(false) {
-            if words.on_expire.take().is_some() {
-                let (path, hour) = (path::DELETE_AFTER, built_in::DELETE_AFTER_SECONDS);
-                let end = &mut words.delete_after;
-                self.limited(path, end, |_| None, hour, hard_end);
-                if let Asker::Guest {
-                    max_ttl_seconds, ..
-                } = asker
-                {
-                    self.cut(path, end, CutBy::Grant, max_ttl_seconds);
-                }
-            }
             // A hard end counts from when the VM was made, so for one that is there it could be over.
             let is_new = self.lived.is_none();
             // Whoever names a hard end has said how the VM ends. One that a limit fills in only makes

@@ -400,7 +400,6 @@ mod tests {
             (json!({ "persistent": true }), true),
             (json!({ "ttlSeconds": 3600 }), true),
             (json!({ "ttlSeconds": 3600, "onExpire": "stop" }), true),
-            (json!({ "ttlSeconds": 3600, "onExpire": "delete" }), false),
             (json!({ "deleteAfterSeconds": 3600 }), false),
             (json!({ "idleTimeoutSeconds": 3600 }), false),
             (json!({ "persistent": false }), false),

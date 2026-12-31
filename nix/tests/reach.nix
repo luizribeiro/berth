@@ -212,7 +212,7 @@ in
         assert host.succeed(f"socat -u TCP:{at}:{PORT} -").strip() == "host"
     host.succeed(roost("image", "import", "guest", "/etc/guest.qcow2"), timeout=300)
     stays = Vm("stays", 2201, 8001)
-    ends = Vm("ends", 2202, 8002, onExpire="delete", ttlSeconds=7200)
+    ends = Vm("ends", 2202, 8002, deleteAfterSeconds=7200)
     stays.comes_up()
     ends.comes_up()
 

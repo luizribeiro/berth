@@ -90,7 +90,9 @@ const BUILT_IN: Option<SettingOrigin> = Some(SettingOrigin::BuiltIn);
 
 /// As a node stored a VM before there was a word for a VM that stays.
 fn from_before(asked: Value) -> Completed {
-    let now = resolve(asked.clone());
+    let mut today = parse(asked.clone());
+    write_out(&mut today, &mut Origins::new());
+    let now = resolve(json!(today));
     let mut spec = serde_json::to_value(&now.spec).unwrap();
     let mut origins = now.origins;
     for path in ["persistent", "deleteAfterSeconds"] {
@@ -127,7 +129,10 @@ fn vms() -> Vec<(Completed, Lifetime)> {
         (resolve(json!({ "persistent": true })), stays(None)),
         (resolve(json!({ "ttlSeconds": DAY })), stays(Some(DAY))),
         (resolve(json!({ "deleteAfterSeconds": DAY })), until(DAY)),
-        (resolve(json!({ "onExpire": "delete" })), until(HOUR)),
+        (
+            resolve(json!({ "deleteAfterSeconds": DAY, "idleTimeoutSeconds": 600 })),
+            any_of(Some(600), None, Some(DAY)),
+        ),
         (resolve(json!({ "persistent": false })), unused(HOUR, WEEK)),
         (
             resolve(json!({ "idleTimeoutSeconds": 600, "keepStoppedSeconds": 0 })),
@@ -248,16 +253,6 @@ fn what_nobody_said_is_filled_in() {
         ),
         (json!({ "deleteAfterSeconds": 60 }), until(60), &[]),
         (
-            json!({ "onExpire": "delete" }),
-            until(HOUR),
-            &["deleteAfterSeconds"],
-        ),
-        (
-            json!({ "onExpire": "delete", "ttlSeconds": 60 }),
-            until(60),
-            &[],
-        ),
-        (
             json!({ "deleteAfterSeconds": 60, "idleTimeoutSeconds": 300 }),
             Lifetime::Ephemeral {
                 idle: Some(300),
@@ -285,25 +280,41 @@ fn what_nobody_said_is_filled_in() {
     }
 }
 
-/// The hour of `onExpire: delete` is no choice, so no limit and no grant is in its way.
+/// A script that says it would otherwise get a VM that stays, or one with another end.
 #[test]
-fn the_hour_of_a_vm_that_is_to_be_deleted_is_cut() {
-    let limits: SettingLimits =
-        serde_json::from_value(json!({ "vm": { "ttlSeconds": 900 } })).unwrap();
-    let levels = [Level::new(SettingOrigin::Fleet, None, Some(&limits))];
-    let delete = json!({ "onExpire": "delete", "protected": false });
-    for (asker, seconds, by) in [
-        (Asker::Person, 900, CutBy::Fleet),
-        (GUEST, 600, CutBy::Grant),
+fn the_former_word_for_a_hard_end_is_refused_with_the_name_of_the_new_one() {
+    let refusal = |refused: Result<Completed, Vec<FieldError>>| {
+        let errors = refused.unwrap_err();
+        let error = errors.iter().find(|error| error.path == "onExpire");
+        let error = error.unwrap_or_else(|| panic!("{errors:?}"));
+        assert_eq!(error.code, "unsupported");
+        assert!(error.message.contains("deleteAfterSeconds"), "{error:?}");
+        // Today's sends it only if a file says it, and an update does not help there.
+        let older = "an older `roost` says this for `--delete-after`; update that one";
+        assert!(error.message.ends_with(older), "{error:?}");
+        errors.len()
+    };
+    for asked in [
+        json!({ "onExpire": "delete" }),
+        json!({ "onExpire": "delete", "ttlSeconds": 60 }),
+        json!({ "onExpire": "delete", "persistent": true }),
+        json!({ "onExpire": "delete", "persistent": false, "deleteAfterSeconds": 60 }),
+        json!({ "onExpire": "delete", "idleTimeoutSeconds": 600 }),
     ] {
-        let vm = roost_spec::resolve(&parse(delete.clone()), asker, &levels).unwrap();
-        assert_eq!(vm.spec.lifetime(), until(seconds));
-        assert_eq!(vm.origins["deleteAfterSeconds"].cut_by, Some(by));
-
-        let vm = roost_spec::resolve(&parse(json!({})), asker, &[]).unwrap();
-        let change = SpecChange::Patch(&delete);
-        let vm = roost_spec::rewrite(&vm, change, asker, &levels, Millis(0)).unwrap();
-        assert_eq!(vm.spec.lifetime(), until(seconds));
+        let spec = parse(asked.clone());
+        for asker in [Asker::Person, Asker::Manager, GUEST] {
+            let new = roost_spec::resolve(&spec, asker, &[]);
+            assert_eq!(refusal(new), 1, "{asked}");
+        }
+        for (vm, _) in vms() {
+            for change in [
+                SpecChange::Patch(&asked),
+                SpecChange::Put(&spec),
+                SpecChange::Declared(&spec),
+            ] {
+                refusal(rewrite(&vm, change));
+            }
+        }
     }
 }
 
@@ -351,13 +362,6 @@ fn a_patch_says_only_what_the_vm_shall_be() {
     for (vm, change, after) in [
         (&stops, json!({ "persistent": false }), unused(HOUR, WEEK)),
         (&stops, json!({ "deleteAfterSeconds": 90 }), until(90)),
-        // Its time is what somebody chose, whatever happens then.
-        (&stops, json!({ "onExpire": "delete" }), until(60)),
-        (
-            &stops,
-            json!({ "onExpire": "delete", "ttlSeconds": null }),
-            until(HOUR),
-        ),
         (&stops, json!({ "ttlSeconds": null }), stays(None)),
         (&stops, json!({ "persistent": null }), stays(Some(60))),
         (
@@ -370,39 +374,11 @@ fn a_patch_says_only_what_the_vm_shall_be() {
         (&idle, json!({ "persistent": null }), unused(600, 90)),
         (&idle, json!({ "ttlSeconds": null }), unused(600, 90)),
         (
-            &idle,
-            json!({ "onExpire": "delete" }),
-            Lifetime::Ephemeral {
-                idle: Some(600),
-                keep_stopped: Some(90),
-                delete_after: Some(HOUR),
-            },
-        ),
-        (
             &with_end,
             json!({ "deleteAfterSeconds": null }),
             unused(600, WEEK),
         ),
         (&with_end, json!({ "idleTimeoutSeconds": null }), until(90)),
-        (
-            &with_end,
-            json!({ "onExpire": "delete", "ttlSeconds": 30, "idleTimeoutSeconds": null }),
-            until(30),
-        ),
-        (
-            &with_end,
-            json!({ "onExpire": "delete" }),
-            Lifetime::Ephemeral {
-                idle: Some(600),
-                keep_stopped: None,
-                delete_after: Some(90),
-            },
-        ),
-        (
-            &with_end,
-            json!({ "onExpire": "delete", "ttlSeconds": null, "idleTimeoutSeconds": null }),
-            until(HOUR),
-        ),
     ] {
         let changed = patch(vm, &change);
         assert_eq!(changed.spec.lifetime(), after, "{change}");
@@ -424,11 +400,6 @@ fn a_patch_says_only_what_the_vm_shall_be() {
             json!({ "onExpire": "stop", "deleteAfterSeconds": 60 }),
             "deleteAfterSeconds conflict",
         ),
-        (
-            &with_end,
-            json!({ "persistent": true, "onExpire": "delete" }),
-            "onExpire conflict",
-        ),
     ] {
         assert_eq!(
             problems(rewrite(vm, SpecChange::Patch(&change))),
@@ -445,7 +416,7 @@ fn a_whole_spec_that_says_something_takes_away_what_it_leaves_out() {
     });
     let chosen = resolve(chosen);
     let by_default = resolve(json!({ "persistent": false }));
-    let hour = resolve(json!({ "onExpire": "delete" }));
+    let hour = from_before(json!({ "onExpire": "delete" }));
     let stops = resolve(json!({ "ttlSeconds": 60, "protected": false }));
     for (vm, asked, after) in [
         (&chosen, json!({ "persistent": false }), unused(HOUR, WEEK)),
@@ -464,14 +435,8 @@ fn a_whole_spec_that_says_something_takes_away_what_it_leaves_out() {
         ),
         // It has these from a default, and a whole spec does not have to repeat that.
         (&hour, json!({ "persistent": false }), until(HOUR)),
-        (&hour, json!({ "onExpire": "delete" }), until(HOUR)),
         (&stops, json!({ "persistent": true }), stays(None)),
         (&stops, json!({ "onExpire": "stop" }), stays(None)),
-        (
-            &stops,
-            json!({ "onExpire": "delete", "protected": false }),
-            until(HOUR),
-        ),
     ] {
         let spec = parse(asked.clone());
         for change in [SpecChange::Put(&spec), SpecChange::Declared(&spec)] {
@@ -518,7 +483,6 @@ fn only_somebody_who_says_so_makes_a_protected_vm_ephemeral() {
             json!({ "persistent": false }),
             json!({ "idleTimeoutSeconds": 600 }),
             json!({ "deleteAfterSeconds": 60 }),
-            json!({ "onExpire": "delete" }),
         ] {
             let spec = parse(change.clone());
             for change in [
@@ -594,7 +558,6 @@ fn an_end_that_nobody_chose_takes_no_reach() {
         (json!({ "keepStoppedSeconds": 60 }), Reach::Lan),
         (json!({ "keepStoppedSeconds": 0 }), Reach::Internet),
         (json!({ "deleteAfterSeconds": HOUR }), Reach::Internet),
-        (json!({ "onExpire": "delete" }), Reach::Internet),
     ] {
         let vm = resolve(&asked, Asker::Person, &levels);
         assert_eq!(lan(&vm), (reach, None), "{asked}");
@@ -646,10 +609,6 @@ fn a_hard_end_is_at_most_90_days_away() {
         assert_eq!(vm.spec.lifetime(), until(MAX_EPHEMERAL_SECONDS));
         assert_eq!(problems(new(MAX_EPHEMERAL_SECONDS + 1, asker)), far);
     }
-    let old = parse(json!({ "onExpire": "delete", "ttlSeconds": YEARS }));
-    let old = roost_spec::resolve(&old, Asker::Person, &[]);
-    assert_eq!(problems(old), far);
-
     // It counts from the creation of the VM, which can be any time ago.
     for (vm, _) in vms() {
         for age in [0, 91 * DAY, YEARS + DAY] {
@@ -750,6 +709,7 @@ fn a_spec_that_says_nothing_of_its_lifetime_is_of_a_vm_that_stays() {
         (json!({}), stays(None)),
         (json!({ "ttlSeconds": 60 }), stays(Some(60))),
         (json!({ "onExpire": "delete" }), until(HOUR)),
+        (json!({ "onExpire": "delete", "ttlSeconds": 60 }), until(60)),
     ] {
         let mut spec = parse(spec);
         write_out(&mut spec, &mut Origins::new());
@@ -1039,12 +999,6 @@ fn a_limit_is_what_a_new_vm_gets_that_does_not_say_it() {
             &[],
         ),
         (
-            json!({ "deleteAfterSeconds": 60 }),
-            json!({ "onExpire": "delete" }),
-            until(60),
-            &[],
-        ),
-        (
             json!({ "idleTimeoutSeconds": 600 }),
             never.clone(),
             unused(600, WEEK),
@@ -1112,7 +1066,7 @@ fn nobody_gets_a_longer_life_than_a_limit_allows() {
         ),
         (
             json!({ "deleteAfterSeconds": 60 }),
-            json!({ "onExpire": "delete", "ttlSeconds": 61 }),
+            json!({ "deleteAfterSeconds": 61, "idleTimeoutSeconds": 600 }),
             "deleteAfterSeconds",
         ),
         // It says when the VM has to end, and is not filled in.
@@ -1369,13 +1323,6 @@ fn a_new_vm_lives_as_the_first_says_who_says_anything() {
             until(DAY),
             [None; 3],
         ),
-        (
-            both(),
-            nothing(),
-            json!({ "onExpire": "delete" }),
-            until(HOUR),
-            [None; 3],
-        ),
     ] {
         let (of_project, of_fleet) = (vm_defaults(of_project), vm_defaults(of_fleet));
         let levels = [
@@ -1456,14 +1403,9 @@ fn an_end_that_a_limit_fills_in_switches_no_timer_off() {
             assert_eq!(vm.spec.lifetime(), expected, "{asked} under {limits}");
         }
         // Whoever names the end has said how the VM ends.
-        for named in [
-            json!({ "deleteAfterSeconds": 500 }),
-            json!({ "ttlSeconds": 500, "onExpire": "delete" }),
-        ] {
-            let vm = resolve(both, &named, &limits);
-            let expected = any_of(limit_idle, limit_keep, Some(500));
-            assert_eq!(vm.spec.lifetime(), expected, "{named} under {limits}");
-        }
+        let vm = resolve(both, &json!({ "deleteAfterSeconds": 500 }), &limits);
+        let expected = any_of(limit_idle, limit_keep, Some(500));
+        assert_eq!(vm.spec.lifetime(), expected, "under {limits}");
     }
     let vm = resolve(both, &json!({}), &month);
     let of_limit = from(SettingOrigin::Limit, Some(CutBy::Fleet));
@@ -1568,7 +1510,6 @@ fn a_manager_that_says_nothing_wants_a_vm_that_stays() {
             json!({ "persistent": false }),
             json!({ "keepStoppedSeconds": 60 }),
             json!({ "deleteAfterSeconds": 60 }),
-            json!({ "ttlSeconds": 60, "onExpire": "delete" }),
             json!({ "ttlSeconds": 60 }),
         ] {
             let by_person = roost_spec::resolve(&parse(said.clone()), Asker::Person, &levels);
@@ -1630,8 +1571,15 @@ fn no_default_says_anything_about_a_spec_that_is_complete() {
         if lifetime == until(YEARS) {
             continue;
         }
-        let again = roost_spec::resolve(&vm.spec, Asker::Person, &levels).unwrap();
-        assert_eq!(again.spec.lifetime(), lifetime, "{vm:?}");
+        let mut specs = vec![vm.written_out().spec];
+        // An ephemeral VM cannot move, and a backup is written out before anybody resolves it.
+        if !lifetime.is_ephemeral() {
+            specs.push(vm.spec);
+        }
+        for spec in specs {
+            let again = roost_spec::resolve(&spec, Asker::Person, &levels).unwrap();
+            assert_eq!(again.spec.lifetime(), lifetime, "{spec:?}");
+        }
     }
 }
 
@@ -1739,7 +1687,7 @@ proptest! {
                 prop_assert_eq!(had, has);
             }
             if !had.is_ephemeral() && has.is_ephemeral() {
-                prop_assert!(ends || words["onExpire"] == "delete", "{now:?} {change:?}");
+                prop_assert!(ends, "{now:?} {change:?}");
             }
             // Only what the VM lacks or somebody took back comes from the default of today.
             for (path, had, has) in [
