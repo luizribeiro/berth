@@ -16,6 +16,7 @@ use serde_json::json;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpStream,
+    task::JoinSet,
 };
 
 use crate::{
@@ -31,15 +32,18 @@ fn is(data: &[u8], message: &StreamControl) -> bool {
     serde_json::from_slice::<StreamControl>(data).unwrap() == *message
 }
 
-/// Answers the first requests with `early`, and the ones after them with `then`.
+/// Answers the first requests with `early`, and the ones after them with `then`. Whoever looks at the VM
+/// asks for something else.
 fn at_last(
     times: usize,
     early: impl Fn() -> Answer + Send + Sync + 'static,
     then: impl Fn() -> Answer + Send + Sync + 'static,
 ) -> Node {
-    let seen = AtomicUsize::new(0);
-    Node::start(move |_| {
-        if seen.fetch_add(1, Ordering::SeqCst) < times {
+    let asked = AtomicUsize::new(0);
+    Node::start(move |seen| {
+        if seen.op.id == "vm.get" {
+            everything(seen)
+        } else if asked.fetch_add(1, Ordering::SeqCst) < times {
             early()
         } else {
             then()
@@ -48,9 +52,17 @@ fn at_last(
 }
 
 fn just_started() -> String {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-    let now = UnixMillis(now.as_millis().try_into().unwrap());
+    started(Duration::ZERO)
+}
+
+fn started(ago: Duration) -> String {
+    let now = UnixMillis(millis_ago(ago.as_secs()));
     Incarnation::new(now, [0; 10]).to_string()
+}
+
+fn millis_ago(seconds: u64) -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap() - Duration::from_secs(seconds);
+    now.as_millis().try_into().unwrap()
 }
 
 /// Says on both outputs what it got as input, and ends with `code` when there is no more.
@@ -290,7 +302,8 @@ async fn ssh_waits_until_its_server_speaks() {
         let output = node.roost(&args).await;
         assert!(output.status.success());
         assert_eq!(output.stdout, b"SSH-2.0-test\n");
-        assert_eq!(node.seen().len(), 2);
+        let asked: Vec<_> = node.seen().iter().map(|seen| seen.op.id).collect();
+        assert_eq!(asked, ["vm.connect", "vm.connect", "vm.get"]);
     }
     let hurried = ["--timeout", "1s"].iter().chain(&args).copied();
     let hurried: Vec<_> = hurried.collect();
@@ -374,6 +387,147 @@ exit 1
     fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(node.ok(&["vm", "ssh", "web"]).await, "SSH-2.0-test\n");
     node.last("vm.connect");
+}
+
+/// The ssh server of a guest can answer before its agent has heard who may log in.
+///
+/// shows vm.ssh on any
+#[tokio::test(flavor = "multi_thread")]
+async fn ssh_begins_once_the_guest_has_the_keys() {
+    // How many seconds ago the VM started, and its agent came or went.
+    type Ages = (u64, Option<u64>);
+    let guest = |states: &'static [(&'static str, Option<&'static str>)], (age, since): Ages| {
+        let asked = AtomicUsize::new(0);
+        let node = Node::start(move |seen| {
+            assert_eq!(seen.op.id, "vm.get");
+            let state = states.get(asked.fetch_add(1, Ordering::SeqCst));
+            let (state, keys) = *state.or(states.last()).unwrap();
+            if state == "gone" {
+                return problem(ProblemCode::Internal);
+            }
+            let mut vm = vm();
+            vm["status"]["incarnation"] = started(Duration::from_secs(age)).into();
+            vm["status"]["agent"]["state"] = state.into();
+            vm["status"]["agent"]["since"] = since.map(millis_ago).into();
+            if let Some(keys) = keys {
+                vm["status"]["agent"]["sshKeys"] = keys.into();
+            }
+            ok(&vm)
+        });
+        fs::create_dir(node.path("bin")).unwrap();
+        let ssh = node.write("bin/ssh", "#!/bin/sh\necho begins\nexit 7\n");
+        fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
+        node
+    };
+    const COMES: (&str, Option<&str>) = ("starting", Some("pending"));
+    const THERE: (&str, Option<&str>) = ("connected", Some("pending"));
+    const TAKEN: (&str, Option<&str>) = ("ready", Some("taken"));
+    const LOST: (&str, Option<&str>) = ("lost", Some("pending"));
+    let taken = &[COMES, THERE, TAKEN][..];
+    // They only wait.
+    let mut all = JoinSet::new();
+    let now = (0, None);
+    for (states, ages, more, looks) in [
+        (taken, now, None, 3..=3),
+        // Nobody has to find out who logs in, and the keys count for them as well.
+        (taken, now, Some("--user=eve"), 3..=3),
+        (taken, now, Some("--no-wait"), 1..=1),
+        // For example because its administrator does not allow it.
+        (&[THERE, ("connected", Some("refused"))], now, None, 2..=2),
+        (&[("absent", Some("pending"))], now, None, 1..=1),
+        // The agent is broken, and the ssh server may well let somebody in.
+        (&[COMES], (27, None), None, 2..=5),
+        (&[COMES], (31, None), None, 1..=1),
+        // The guest has restarted by itself.
+        (&[LOST, THERE, TAKEN], (3_600, Some(0)), None, 3..=3),
+        (&[LOST], (3_600, Some(27)), None, 2..=5),
+        (&[LOST], (3_600, Some(31)), None, 1..=1),
+        (&[THERE], (3_600, Some(27)), None, 2..=5),
+        // Whoever serves the VM is gone, and nothing has happened to the guest.
+        (&[("lost", Some("taken"))], (3_600, Some(0)), None, 1..=1),
+        (&[THERE, ("gone", None)], now, None, 2..=2),
+        // It has no keys, or the node is older.
+        (&[("connected", None)], now, None, 1..=1),
+    ] {
+        let node = guest(states, ages);
+        all.spawn(async move {
+            let args: Vec<_> = ["vm", "ssh", "web"].into_iter().chain(more).collect();
+            let output = node.roost(&args).await;
+            assert_eq!(output.stdout, b"begins\n", "{states:?} {output:?}");
+            assert_eq!(output.status.code(), Some(7));
+            let seen = node.seen().len();
+            assert!(
+                looks.contains(&seen),
+                "{states:?} {more:?} {ages:?}: {seen}"
+            );
+            let said = String::from_utf8(output.stderr).unwrap();
+            let waited = "roost: waiting for the guest agent to let the SSH keys in\n";
+            assert_eq!(said, if seen > 1 { waited } else { "" }, "{states:?}");
+        });
+    }
+    all.join_all().await;
+}
+
+/// It may have taken the guest longer to start than anybody waits before that.
+///
+/// shows vm.ssh on any
+#[tokio::test(flavor = "multi_thread")]
+async fn a_login_waits_for_the_keys_once_more_after_the_ssh_server_has_answered() {
+    // The state of the agent, the reason for it, and what the guest did with the keys.
+    type State = (&'static str, Option<&'static str>, &'static str);
+    const COMES: State = ("starting", None, "pending");
+    const THERE: State = ("connected", None, "pending");
+    const TAKEN: State = ("connected", None, "taken");
+    const LOST: State = ("lost", Some("it hung up"), "pending");
+    let mut all = JoinSet::new();
+    for (states, limit, looks) in [
+        (&[COMES, THERE, TAKEN][..], "90s", 3..=3),
+        (&[LOST, THERE, TAKEN], "90s", 3..=3),
+        (&[TAKEN], "90s", 1..=1),
+        (&[THERE, ("connected", None, "refused")], "90s", 2..=2),
+        // No agent has ever answered, so the guest may have none.
+        (&[("starting", Some("it is new"), "pending")], "90s", 1..=1),
+        // Whoever may connect may perhaps not look at the VM.
+        (&[("forbidden", None, "")], "90s", 1..=1),
+        // The ssh server may well let somebody in without the agent.
+        (&[THERE], "90s", 3..=9),
+        (&[THERE], "2s", 1..=3),
+        (&[("silent", None, "")], "90s", 1..=1),
+    ] {
+        let asked = AtomicUsize::new(0);
+        let node = Node::start(move |seen| {
+            if seen.op.id == "vm.connect" {
+                return stream(async |mut stream| {
+                    let hello = b"SSH-2.0-test\n".as_slice().into();
+                    stream.send(StreamChannel::Stdout, hello).await.unwrap();
+                    stream.close().await.unwrap();
+                });
+            }
+            let state = states.get(asked.fetch_add(1, Ordering::SeqCst));
+            let (state, reason, keys) = *state.or(states.last()).unwrap();
+            match state {
+                "forbidden" => return problem(ProblemCode::Forbidden),
+                "silent" => return Answer::NoReply,
+                _ => {}
+            }
+            let mut vm = vm();
+            vm["status"]["agent"]["state"] = state.into();
+            vm["status"]["agent"]["reason"] = reason.into();
+            vm["status"]["agent"]["sshKeys"] = keys.into();
+            ok(&vm)
+        });
+        all.spawn(async move {
+            let limit = format!("--timeout={limit}");
+            let args = ["vm", "connect", "--stdio", "--greeted", &limit, "web", "22"];
+            // Whoever asks a node that hangs would otherwise wait for 30 seconds.
+            let output = tokio::time::timeout(Duration::from_secs(25), node.ok(&args)).await;
+            assert_eq!(output.expect("it ends"), "SSH-2.0-test\n");
+            let seen = node.seen();
+            let seen = seen.iter().filter(|seen| seen.op.id == "vm.get").count();
+            assert!(looks.contains(&seen), "{states:?}: {seen}");
+        });
+    }
+    all.join_all().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -147,12 +147,18 @@ async fn a_laptop_runs_a_vm_through_the_relay() {
     let vm: Vm = laptop.read(&[&args[..], &size].concat()).await;
     assert_eq!(vm.status.phase, VmPhase::Running);
     console_shows(&laptop, "web", "login:").await;
-    ssh(&laptop, &key, "web").await;
+    let deadline = Instant::now() + BOOT;
+    while let Err(stderr) = ssh(&laptop, &key, "web").await {
+        assert!(Instant::now() < deadline, "ssh never worked: {stderr}");
+        sleep(Duration::from_secs(2)).await;
+    }
 
     let stopped: Vm = laptop.read(&["vm", "stop", "web"]).await;
     assert_eq!(stopped.status.phase, VmPhase::Stopped);
     let started: Vm = laptop.read(&["vm", "start", "web"]).await;
     assert_eq!(started.status.phase, VmPhase::Running);
+    // The guest has no keys of its own, and its ssh server answers before its agent gives it some.
+    ssh(&laptop, &key, "web").await.unwrap();
     laptop.ok(&["vm", "set", "web", "--protected", "off"]).await;
     laptop.ok(&["vm", "delete", "web", "--force"]).await;
     let gone = laptop.run(&["vm", "show", "web"]).await;
@@ -198,7 +204,8 @@ async fn console_shows(laptop: &Laptop, vm: &str, text: &str) {
     console.kill().await.unwrap();
 }
 
-async fn ssh(laptop: &Laptop, key: &Path, vm: &str) {
+/// One try. The error is what it said.
+async fn ssh(laptop: &Laptop, key: &Path, vm: &str) -> Result<(), String> {
     let mut identity = OsString::from("--ssh-arg=-i");
     identity.push(key);
     let identity = identity.to_str().unwrap();
@@ -215,17 +222,12 @@ async fn ssh(laptop: &Laptop, key: &Path, vm: &str) {
         "it",
         "works",
     ];
-    let deadline = Instant::now() + BOOT;
-    loop {
-        let output = laptop.run(&args).await;
-        if output.status.success() {
-            assert_eq!(output.stdout, b"it works\n");
-            return;
-        }
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(Instant::now() < deadline, "ssh never worked: {stderr}");
-        sleep(Duration::from_secs(2)).await;
+    let output = laptop.run(&args).await;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
     }
+    assert_eq!(output.stdout, b"it works\n");
+    Ok(())
 }
 
 #[tokio::test]

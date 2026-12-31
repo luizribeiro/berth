@@ -42,6 +42,8 @@ Arguments after `--` go directly to the program. For shell syntax, run a shell e
 
 With the guest agent, `roost vm set my-first-vm --ssh-key eva.pub` can add a trusted public key without a reboot. Substitute your key file. Compare `ssh-keygen -lf eva.pub` with `roost vm exec my-first-vm -- ssh-keygen -lf /run/roost-guest/ssh/me`. Check `vm show` for a `guestSettings` problem if the new key hasn't arrived.
 
+The agent sets the keys again each time the VM or its guest starts. `roost vm ssh` waits for that for up to 30 seconds after the start, because the guest's SSH server can be up a few seconds earlier. If the guest takes longer to start, the command waits up to eight seconds more once the SSH server answers. If a new VM refuses the first login all the same, try again a few seconds later. With `--no-wait` the command tries right away.
+
 Use `roost vm set my-first-vm --remove-ssh-key eva.pub` to withdraw that key. A key present at first boot can also remain in the guest's `~/.ssh/authorized_keys`. Remove it there too if you need to revoke access.
 
 ## Authorize keys from your SSH agent

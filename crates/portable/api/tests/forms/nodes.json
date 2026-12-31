@@ -105,6 +105,7 @@
             "addresses": [],
             "reason": null,
             "since": null,
+            "sshKeys": "pending",
             "state": "absent",
             "user": "debian",
             "version": null
@@ -214,6 +215,7 @@
             "addresses": [],
             "reason": null,
             "since": null,
+            "sshKeys": null,
             "state": "absent",
             "user": null,
             "version": null
@@ -325,6 +327,7 @@
             "addresses": [],
             "reason": null,
             "since": null,
+            "sshKeys": null,
             "state": "absent",
             "user": null,
             "version": null
@@ -436,6 +439,7 @@
             "addresses": [],
             "reason": null,
             "since": null,
+            "sshKeys": null,
             "state": "absent",
             "user": null,
             "version": null

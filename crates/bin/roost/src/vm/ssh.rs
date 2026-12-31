@@ -3,11 +3,11 @@ use std::{
 };
 
 use anyhow::Context as _;
-use roost_api::{AgentState, Vm};
+use roost_api::{AgentState, GuestKeys, Vm};
 use roost_client::{ClientError, Destination, Selection};
 use roost_spec::DiskSource;
-use roost_types::{Name, VmId};
-use tokio::time::sleep;
+use roost_types::{Millis, Name, UnixMillis, VmId};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use super::{
     Which,
@@ -19,6 +19,13 @@ use crate::{
     app::{App, directory},
     output, parse,
 };
+
+/// How long after its start a guest may take to get its keys. Somebody whose agent is broken gets in
+/// after that if the guest has the keys from elsewhere.
+const KEYS: Millis = Millis(30_000);
+/// The same after the ssh server of the guest has answered. Whoever dials the agent tries again after
+/// five seconds.
+pub const MORE_KEYS: Duration = Duration::from_secs(8);
 
 #[derive(Debug, clap::Args)]
 pub struct Ssh {
@@ -48,6 +55,15 @@ pub async fn ssh(app: &App, options: Ssh) -> anyhow::Result<()> {
         let patience = Patience::new(options.wait.limit(app));
         vm = until_known(vm, patience, async || options.which.get(&client).await).await?;
     }
+    if let Some(limit) = options.wait.limit(app) {
+        // A guest that restarts by itself goes on in the same run, and has a new agent then.
+        let since = (vm.status.incarnation.map(|run| run.time())).max(vm.status.agent.since);
+        let left = since
+            .and_then(|since| left(since, KEYS))
+            .unwrap_or_default();
+        let look = async || options.which.get(&client).await;
+        vm = until_let_in(vm, left.min(limit), look).await;
+    }
     app.finish().await;
     let id: VmId = vm.metadata.id.parse().context("the id of the VM")?;
     let known_hosts = known_hosts(&id)?;
@@ -68,7 +84,9 @@ pub async fn ssh(app: &App, options: Ssh) -> anyhow::Result<()> {
     let connect = Connect {
         vm: &id,
         port: options.port,
-        starts_for: starts_for(&vm).map(|time| time.min(app.patience(Duration::ZERO))),
+        starts_for: (vm.status.incarnation)
+            .and_then(|run| left(run.time(), BOOT))
+            .map(|time| time.min(app.patience(Duration::ZERO))),
         wait: options.wait,
     };
 
@@ -124,6 +142,57 @@ async fn until_known(
     Ok(vm)
 }
 
+/// Waits until the guest has taken the keys of the VM. Its ssh server may answer some seconds before
+/// that, and would let nobody in.
+async fn until_let_in(
+    mut vm: Vm,
+    limit: Duration,
+    look: impl AsyncFn() -> Result<Vm, ClientError>,
+) -> Vm {
+    let until = Instant::now() + limit;
+    let mut is_said = false;
+    while lacks_keys(&vm) && Instant::now() < until {
+        if !std::mem::replace(&mut is_said, true) {
+            output::note("roost: waiting for the guest agent to let the SSH keys in");
+        }
+        let look = async {
+            sleep(PAUSE).await;
+            look().await
+        };
+        // The ssh server may well let somebody in all the same.
+        let Ok(Ok(now)) = timeout_at(until, look).await else {
+            break;
+        };
+        vm = now;
+    }
+    vm
+}
+
+/// The same for whoever has just heard from the ssh server. The guest may have taken longer to start
+/// than anybody waits before that.
+pub async fn until_it_lets_in(limit: Duration, look: impl AsyncFn() -> Result<Vm, ClientError>) {
+    let wait = async {
+        // Whoever may only connect finds out by logging in.
+        let Ok(vm) = look().await else {
+            return;
+        };
+        let agent = &vm.status.agent;
+        // The reason says that no agent has ever answered. The guest may have none, and ssh may not
+        // have the time to wait for nothing.
+        if agent.state != AgentState::Starting || agent.reason.is_none() {
+            until_let_in(vm, limit, look).await;
+        }
+    };
+    let _ = timeout(limit, wait).await;
+}
+
+/// Whether there is an agent that has yet to do that. A node with an older version does not say so.
+fn lacks_keys(vm: &Vm) -> bool {
+    let agent = &vm.status.agent;
+    // The agent of a guest that restarts by itself is lost until the new one answers.
+    agent.state != AgentState::Absent && agent.ssh_keys == Some(GuestKeys::Pending)
+}
+
 /// Who has the keys of the VM.
 fn login(vm: &Vm) -> Option<String> {
     let agent = &vm.status.agent;
@@ -147,10 +216,12 @@ fn has_no_key(vm: &Vm) -> bool {
     is_new && is_for_clouds && !has_key
 }
 
-/// For how long a guest that has no ssh server yet may still be starting one.
-fn starts_for(vm: &Vm) -> Option<Duration> {
-    let until = vm.status.incarnation?.time().after(BOOT);
-    let left = until.saturating_sub(parse::now()).0.div_ceil(1000);
+/// How much is left of this `time` that began then. The clocks of this machine and of the node may
+/// differ.
+fn left(since: UnixMillis, time: Millis) -> Option<Duration> {
+    let until = since.after(time);
+    let left = until.saturating_sub(parse::now()).0.min(time.0);
+    let left = left.div_ceil(1000);
     (left > 0).then(|| Duration::from_secs(left))
 }
 
@@ -227,7 +298,6 @@ fn quote(word: &str) -> String {
 mod tests {
     use super::*;
     use crate::Cli;
-    use roost_types::UnixMillis;
 
     #[test]
     fn ssh_reaches_the_vm_the_same_way_as_this_command() {

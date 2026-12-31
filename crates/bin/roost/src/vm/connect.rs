@@ -17,6 +17,7 @@ use tokio::{
 
 use super::{
     Which,
+    ssh::{MORE_KEYS, until_it_lets_in},
     starting::{Patience, Wait, has_code, is_starting},
 };
 use crate::{app::App, output, parse};
@@ -41,7 +42,8 @@ pub struct Connect {
     /// 127.0.0.1 is taken when you give none.
     #[arg(long, value_name = "ADDRESS:PORT")]
     listen: Option<SocketAddr>,
-    /// The server in the guest speaks first, and is not there yet if nobody does.
+    /// The server in the guest speaks first, and is not there yet if nobody does. It is an ssh server,
+    /// so it lets nobody in before the guest has the keys.
     #[arg(long, hide = true, requires = "stdio")]
     greeted: bool,
     #[command(flatten)]
@@ -58,7 +60,10 @@ pub async fn connect(app: &App, options: Connect) -> anyhow::Result<()> {
     if options.stdio {
         let mut patience = Patience::new(guest.wait);
         let (stream, greeting) = if options.greeted {
-            guest.open_to_server(&mut patience).await?
+            let server = guest.open_to_server(&mut patience).await?;
+            let look = async || guest.which.get(&guest.client).await;
+            until_it_lets_in(patience.at_most(MORE_KEYS), look).await;
+            server
         } else {
             (patience.open(|| guest.open()).await?, Vec::new())
         };

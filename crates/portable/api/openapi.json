@@ -254,6 +254,18 @@
             "default": null,
             "description": "Since when it is in this state, as far as the node that runs the VM saw it."
           },
+          "sshKeys": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GuestKeys"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether the guest has taken `cloudInit.sshAuthorizedKeys` in this run. An ssh server can answer\nsome seconds earlier, and lets nobody in then. Without an agent that takes them, it stays\n`pending`, and the guest may have the keys from elsewhere. Absent without such keys, and while\nthe VM is down."
+          },
           "state": {
             "$ref": "#/components/schemas/AgentState"
           },
@@ -3002,6 +3014,22 @@
           "items"
         ],
         "type": "object"
+      },
+      "GuestKeys": {
+        "anyOf": [
+          {
+            "enum": [
+              "pending",
+              "taken",
+              "refused",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ]
       },
       "GuestProcess": {
         "properties": {

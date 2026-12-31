@@ -328,6 +328,12 @@ pub struct AgentStatus {
     /// Since when it is in this state, as far as the node that runs the VM saw it.
     #[serde(default)]
     pub since: Option<UnixMillis>,
+    /// Whether the guest has taken `cloudInit.sshAuthorizedKeys` in this run. An ssh server can answer
+    /// some seconds earlier, and lets nobody in then. Without an agent that takes them, it stays
+    /// `pending`, and the guest may have the keys from elsewhere. Absent without such keys, and while
+    /// the VM is down.
+    #[serde(default)]
+    pub ssh_keys: Option<GuestKeys>,
 }
 
 roost_types::keyed_enum!(
@@ -347,6 +353,15 @@ roost_types::keyed_enum!(
         Unknown => "unknown",
     } else Unknown
 );
+
+roost_types::keyed_enum!(GuestKeys {
+    /// The guest has not heard of them yet, or has not made their user yet.
+    Pending => "pending",
+    Taken => "taken",
+    /// The agent may not or cannot let them in. A condition of the VM says why.
+    Refused => "refused",
+    Unknown => "unknown",
+} else Unknown);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

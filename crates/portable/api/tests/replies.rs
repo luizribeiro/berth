@@ -2,8 +2,8 @@
 
 use proptest::prelude::*;
 use roost_api::{
-    AgentState, Applied, AuditRecord, EffectiveAccess, Image, ImageState, Kind, List, Manifest,
-    OpKind, Operation, OwnerInfo, PeerKind, Quota, StopReason, Verdict, Vm, VmCreated,
+    AgentState, Applied, AuditRecord, EffectiveAccess, GuestKeys, Image, ImageState, Kind, List,
+    Manifest, OpKind, Operation, OwnerInfo, PeerKind, Quota, StopReason, Verdict, Vm, VmCreated,
 };
 use roost_auth::{Creator, OwnerChain, OwnerLink, Privilege, PrivilegeSet};
 use roost_spec::VmPhase;
@@ -129,12 +129,14 @@ fn unknown_values_in_replies_read_as_unknown() {
     let mut json = vm();
     json["status"]["phase"] = "migrating".into();
     json["status"]["agent"]["state"] = "napping".into();
+    json["status"]["agent"]["sshKeys"] = "mislaid".into();
     json["status"]["lastStop"]["reason"] = "solarFlare".into();
     json["kind"] = "microvm".into();
     let vm: Vm = read(&json);
     assert_eq!(vm.kind, Kind::Unknown);
     assert_eq!(vm.status.phase, VmPhase::Unknown);
     assert_eq!(vm.status.agent.state, AgentState::Unknown);
+    assert_eq!(vm.status.agent.ssh_keys, Some(GuestKeys::Unknown));
     assert_eq!(vm.status.last_stop.unwrap().reason, StopReason::Unknown);
 
     let ceilings = json!({ "maxVms": 3, "gpus": 1 });

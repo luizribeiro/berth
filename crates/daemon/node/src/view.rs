@@ -169,12 +169,14 @@ impl Node {
             earlier.map_or_else(Vec::new, |run| pending_hardware(run, definition));
         let (heard, nics, from_link) = self.link_status(row.id, running);
         let incarnation = running.and_then(|unit| unit.incarnation);
-        let agent = row.agent_status(incarnation, heard, self.deps.clock.now());
+        let mut agent = row.agent_status(incarnation, heard, self.deps.clock.now());
+        let keys = definition.spec.ssh_keys();
+        let guest_keys = running.map(|unit| self.guest_keys(unit, keys));
+        agent.ssh_keys = guest_keys.filter(|_| !keys.is_empty());
         if let Some((unit, started)) = started {
-            let keys = definition.spec.ssh_keys();
             // An agent gets them as soon as it is ready.
             let is_coming = matches!(agent.state, AgentState::Starting | AgentState::Connected);
-            if is_coming || self.has_keys(row.id, unit, keys) {
+            if is_coming || self.took_keys(unit, keys) {
                 pending_restart.retain(|path| path != "cloudInit.sshAuthorizedKeys");
             }
             self.add_unsupported_changes(unit, started, definition, &mut pending_restart);

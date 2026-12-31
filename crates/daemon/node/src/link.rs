@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use roost_api::{AgentState, AgentStatus, Condition, Problem, StopReason};
+use roost_api::{AgentState, AgentStatus, Condition, GuestKeys, Problem, StopReason};
 use roost_caps::Cap;
 use roost_host::ctl::{CtlClient, CtlError, CtlEvent, CtlEvents};
 use roost_node_core::{Guest, GuestState, Ports, Report, Run};
@@ -20,9 +20,9 @@ use roost_types::{
     VmId, VmUse,
 };
 use roost_vmm_proto::{
-    Ack, AgentCommand, AgentEvent, BackendError, ClientRole, EndpointHello, ErrorKind, ExitInfo,
-    GuestBudget, GuestPolicy, Hint, PauseReason, PortEvent, RunState, StopCause, StopMode,
-    VmmCommand, VmmEvent,
+    Ack, AgentCommand, AgentEvent, AgentRefusal, BackendError, ClientRole, EndpointHello,
+    ErrorKind, ExitInfo, GuestBudget, GuestPolicy, Hint, PauseReason, PortEvent, RunState,
+    StopCause, StopMode, VmmCommand, VmmEvent,
 };
 use tokio::{
     sync::{Mutex, Notify, watch},
@@ -89,14 +89,25 @@ pub struct Link {
     telling: Arc<Mutex<()>>,
     /// The keys that the guest took last.
     keys: Option<Vec<String>>,
-    /// Why the guest did not take its keys and its name, and since when.
-    unmet: Option<(String, UnixMillis)>,
+    /// The guest may have started again since it answered about them, and not every one still has its
+    /// keys then.
+    has_restarted: bool,
+    unmet: Option<Unmet>,
     hints: Vec<Hint>,
     /// Somebody on the host asked the guest to shut down, or told the VMM to quit.
     host_stops: bool,
     cause: Option<StopCause>,
     /// Ends the connection, and with it everything that the guest asked for through it.
     task: JoinSet<()>,
+}
+
+/// Why the guest did not take its keys and its name the last time that it heard of them.
+struct Unmet {
+    refusal: AgentRefusal,
+    why: String,
+    since: UnixMillis,
+    /// It was ready by then, so it does not make their user any more.
+    was_ready: bool,
 }
 
 pub struct Heard {
@@ -173,6 +184,7 @@ impl Link {
                 self.lost_vsock |=
                     matches!(&hint, Hint::SidecarExited { role, .. } if role == "vsock");
                 self.host_stops |= matches!(hint, Hint::HostStop { .. });
+                self.has_restarted |= matches!(hint, Hint::Reset { .. });
                 if let Hint::BlockIoError { slot, no_space } = &hint {
                     self.full = no_space.then(|| slot.clone());
                 }
@@ -251,6 +263,7 @@ impl Link {
             AgentEvent::Connected { version } => {
                 self.agent.state = AgentState::Connected;
                 self.agent.version = Some(version);
+                self.has_restarted = true;
             }
             AgentEvent::Ready { version, .. } => {
                 self.agent.state = AgentState::Ready;
@@ -372,6 +385,7 @@ impl Node {
             retry_at: None,
             telling: Arc::default(),
             keys: None,
+            has_restarted: false,
             unmet: None,
             hints: Vec::new(),
             host_stops: false,
@@ -600,11 +614,14 @@ impl Node {
                     since: link.since,
                 }
             });
-        let unmet = link.unmet.as_ref().map(|(why, since)| Condition {
+        let unmet = link.unmet.as_ref().map(|unmet| Condition {
             kind: "guestSettings".into(),
             ok: false,
-            message: format!("the guest did not take its SSH keys or its name: {why}"),
-            since: *since,
+            message: format!(
+                "the guest did not take its SSH keys or its name: {}",
+                unmet.why
+            ),
+            since: unmet.since,
         });
         let conditions = silent.into_iter().chain(unmet).collect();
         (link.agent.clone(), link.nics.clone(), conditions)
@@ -793,11 +810,30 @@ impl Node {
         Ok(write.await?)
     }
 
-    /// Whether the guest that runs has taken these keys.
-    pub fn has_keys(&self, vm: VmId, unit: &UnitState, keys: &[String]) -> bool {
+    /// Whether these are the keys that the guest that runs took last.
+    pub fn took_keys(&self, unit: &UnitState, keys: &[String]) -> bool {
         let state = self.state();
-        let link = state.links.get(&vm).filter(|link| link.is_of(unit));
+        let link = state.links.get(&unit.vm).filter(|link| link.is_of(unit));
         link.is_some_and(|link| link.keys.as_deref() == Some(keys))
+    }
+
+    /// Whether the guest has them now, as far as it has said.
+    pub fn guest_keys(&self, unit: &UnitState, keys: &[String]) -> GuestKeys {
+        let state = self.state();
+        let link = state.links.get(&unit.vm).filter(|link| link.is_of(unit));
+        let Some(link) = link.filter(|link| !link.has_restarted) else {
+            return GuestKeys::Pending;
+        };
+        match &link.unmet {
+            // A guest that boots for the first time may not have made their user yet, and hears of them
+            // again once it is ready.
+            Some(unmet) if !unmet.was_ready && unmet.refusal == AgentRefusal::NotFound => {
+                GuestKeys::Pending
+            }
+            Some(_) => GuestKeys::Refused,
+            None if link.keys.as_deref() == Some(keys) => GuestKeys::Taken,
+            None => GuestKeys::Pending,
+        }
     }
 
     /// Whether the proxy may still tell something about the VM.
@@ -905,8 +941,14 @@ async fn tell(
     }
     let telling = telling.ok_or_else(BackendError::control_lost)?;
     let _turn = telling.lock().await;
+    let mut was_ready = false;
     let row = match node.upgrade() {
-        Some(node) => node.row(vm).await,
+        Some(node) => {
+            node.note_link(vm, run, |link| {
+                was_ready = link.agent.state == AgentState::Ready;
+            });
+            node.row(vm).await
+        }
         None => return Err(BackendError::control_lost()),
     };
     let row = row.map_err(|problem| BackendError::bug(problem.to_string()))?;
@@ -924,13 +966,22 @@ async fn tell(
     if let Some(node) = node.upgrade() {
         let now = node.deps.clock.now();
         node.note_link(vm, run, |link| match &answer {
-            Ok(()) => (link.keys, link.unmet) = (Some(keys), None),
-            Err(error) if matches!(error.kind, ErrorKind::AgentRefused(_)) => {
-                let since = link.unmet.as_ref().map_or(now, |(_, since)| *since);
-                link.unmet = Some((error.message.clone(), since));
+            Ok(()) => {
+                (link.keys, link.unmet) = (Some(keys), None);
+                link.has_restarted = false;
             }
-            // What the guest said before still holds.
-            Err(_) => {}
+            Err(error) => {
+                // What the guest said before still holds if it said nothing now.
+                if let ErrorKind::AgentRefused(refusal) = error.kind {
+                    link.has_restarted = false;
+                    link.unmet = Some(Unmet {
+                        refusal,
+                        why: error.message.clone(),
+                        since: link.unmet.as_ref().map_or(now, |unmet| unmet.since),
+                        was_ready,
+                    });
+                }
+            }
         });
     }
     answer

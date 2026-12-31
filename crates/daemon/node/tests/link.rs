@@ -6,7 +6,8 @@ mod common;
 use std::{sync::Arc, time::Duration};
 
 use roost_api::{
-    AgentState, Condition, NodeSettings, OpState, Problem, ProblemCode, StopReason, StreamChannel,
+    AgentState, Condition, GuestKeys, NodeSettings, OpState, Problem, ProblemCode, StopReason,
+    StreamChannel,
 };
 use roost_host::HostEffects;
 use roost_hostfx::{UnitKind, UnitManager as _};
@@ -1010,6 +1011,134 @@ async fn a_guest_gets_its_keys_before_it_is_ready_and_a_vm_shows_why_it_did_not(
         conditions().await.is_empty().then_some(())
     })
     .await;
+}
+
+/// An ssh server may answer before the guest has the keys that it goes by.
+#[tokio::test]
+async fn a_vm_says_whether_this_run_of_its_guest_has_the_keys() {
+    let world = World::new();
+    let node = world.boot().await;
+    let key = |key: &str| json!({ "cloudInit": { "sshAuthorizedKeys": [key] } });
+    let mut spec = key("ssh-ed25519 AAAA old");
+    spec["runStrategy"] = "manual".into();
+    let vm = id(&node.create("web", spec).await);
+    let keys = async || node.vm(vm).await.status.agent.ssh_keys;
+    let says = async |expected| {
+        let is_so = async || (keys().await == Some(expected)).then_some(());
+        node.eventually(expected.key(), is_so).await;
+    };
+    assert_eq!(keys().await, None, "it is down");
+
+    start(&node, vm).await;
+    let mut proxy = connected(&world, vm).await;
+    assert_eq!(keys().await, Some(GuestKeys::Pending));
+    let there = || VmmEvent::Agent(AgentEvent::connected("1.0"));
+    let ready = || VmmEvent::Agent(AgentEvent::ready("1.0", "boot"));
+    let refused = |refusal| Err(BackendError::agent_refused(refusal, "no"));
+    proxy.tell(there()).await;
+    answer(&mut proxy, refused(AgentRefusal::NotFound)).await;
+    // The node reads in order, so it knows the answer once it knows this.
+    let report = AgentEvent::report(common::report("debian"));
+    proxy.tell(VmmEvent::Agent(report)).await;
+    let user = async || node.vm(vm).await.status.agent.user;
+    node.eventually("the report is known", user).await;
+    assert_eq!(keys().await, Some(GuestKeys::Pending), "it has no user yet");
+    proxy.tell(ready()).await;
+    let hears_again = async |proxy: &mut Proxy, now, result| {
+        let ToBackend::Cmd { id, .. } = proxy.next().await else {
+            panic!("not a command");
+        };
+        assert_eq!(keys().await, Some(now));
+        proxy.send(&FromBackend::Ack { id, result }).await;
+    };
+    let no_user = refused(AgentRefusal::NotFound);
+    hears_again(&mut proxy, GuestKeys::Pending, no_user).await;
+    says(GuestKeys::Refused).await;
+
+    // The guest restarts by itself, or somebody resets it. It makes the user while it starts.
+    proxy.tell(there()).await;
+    let no_user = refused(AgentRefusal::NotFound);
+    hears_again(&mut proxy, GuestKeys::Pending, no_user).await;
+    proxy.tell(ready()).await;
+    hears_again(&mut proxy, GuestKeys::Pending, Ok(Ack::Done)).await;
+    says(GuestKeys::Taken).await;
+    proxy.tell(there()).await;
+    hears_again(&mut proxy, GuestKeys::Pending, Ok(Ack::Done)).await;
+    says(GuestKeys::Taken).await;
+    proxy.tell(ready()).await;
+    hears_again(&mut proxy, GuestKeys::Taken, Ok(Ack::Done)).await;
+    let guest_initiated = false;
+    let reset = VmmEvent::Hint(Hint::Reset { guest_initiated });
+    proxy.tell(reset).await;
+    says(GuestKeys::Pending).await;
+    proxy.tell(there()).await;
+    let no_user = refused(AgentRefusal::NotFound);
+    hears_again(&mut proxy, GuestKeys::Pending, no_user).await;
+    proxy.tell(ready()).await;
+    hears_again(&mut proxy, GuestKeys::Pending, Ok(Ack::Done)).await;
+    says(GuestKeys::Taken).await;
+    // The guest may have what it took before, and does not take it any more.
+    proxy.tell(ready()).await;
+    let forbids = refused(AgentRefusal::NotAllowed);
+    hears_again(&mut proxy, GuestKeys::Taken, forbids).await;
+    says(GuestKeys::Refused).await;
+    proxy.tell(ready()).await;
+    hears_again(&mut proxy, GuestKeys::Refused, Ok(Ack::Done)).await;
+    says(GuestKeys::Taken).await;
+
+    let change = node.patch(vm, key("ssh-ed25519 AAAA new"), WriteOptions::default());
+    let hears = async {
+        let ToBackend::Cmd { id, .. } = proxy.next().await else {
+            panic!("not a command");
+        };
+        assert_eq!(keys().await, Some(GuestKeys::Pending), "it has the old one");
+        let result = Ok(Ack::Done);
+        proxy.send(&FromBackend::Ack { id, result }).await;
+    };
+    let (changed, ()) = tokio::join!(change, hears);
+    changed.unwrap();
+    assert_eq!(keys().await, Some(GuestKeys::Taken));
+
+    // The guest took that key without a restart of the VM, and needs none when it restarts by itself.
+    let agent = async |expected| {
+        let is_so = async || {
+            let vm = node.vm(vm).await;
+            let agent = &vm.status.agent;
+            assert_eq!(vm.status.pending_restart, Vec::<String>::new());
+            assert_eq!(vm.status.observed_generation, vm.metadata.generation);
+            ((agent.state, agent.ssh_keys) == expected).then_some(())
+        };
+        node.eventually("the agent", is_so).await;
+    };
+    let guest_initiated = true;
+    let reset = VmmEvent::Hint(Hint::Reset { guest_initiated });
+    proxy.tell(reset).await;
+    agent((AgentState::Ready, Some(GuestKeys::Pending))).await;
+    let lost = AgentEvent::lost("it hung up");
+    proxy.tell(VmmEvent::Agent(lost)).await;
+    agent((AgentState::Lost, Some(GuestKeys::Pending))).await;
+    proxy.tell(there()).await;
+    agent((AgentState::Connected, Some(GuestKeys::Pending))).await;
+    hears_again(&mut proxy, GuestKeys::Pending, Ok(Ack::Done)).await;
+    agent((AgentState::Connected, Some(GuestKeys::Taken))).await;
+
+    drop(proxy);
+    world.host.fake.exit(&vm, 0).unwrap();
+    node.settled(vm, VmPhase::Stopped).await;
+    assert_eq!(keys().await, None);
+    start(&node, vm).await;
+    let mut proxy = connected(&world, vm).await;
+    // Who logs in is known from the run before, and whether they can is not.
+    assert!(user().await.is_some());
+    assert_eq!(keys().await, Some(GuestKeys::Pending));
+    proxy.tell(there()).await;
+    answer(&mut proxy, refused(AgentRefusal::NotAllowed)).await;
+    says(GuestKeys::Refused).await;
+
+    let without = json!({ "runStrategy": "always" });
+    let vm = node.create("db", without).await;
+    let vm = node.settled(id(&vm), VmPhase::Running).await;
+    assert_eq!(vm.status.agent.ssh_keys, None, "there are none");
 }
 
 #[tokio::test]
