@@ -6,11 +6,14 @@ mod common;
 
 use std::{
     env::consts::ARCH,
+    fs,
     process::Command,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use common::{agent, inside, leaves_nothing, ok, read, settled, spec_file, start, try_inside};
+use common::{
+    agent, fails, inside, leaves_nothing, ok, read, settled, spec_file, start, try_inside,
+};
 use roost_api::{DesiredPower, List, Node, StopReason, Vm};
 use roost_checks::lifecycle;
 use roost_e2e::{Console, Instance, Target, assert_vm_identity, fixture};
@@ -46,7 +49,7 @@ async fn import(node: &Instance) {
     .await;
 }
 
-async fn create(node: &Instance, lifetime: &Value) {
+fn guest(lifetime: &Value) -> Value {
     let mut spec = json!({
         "arch": ARCH, "cpu": {"vcpus": 2}, "memory": {"mib": 1024},
         "firmware": {"kind": "uefi"}, "runStrategy": "always",
@@ -56,7 +59,11 @@ async fn create(node: &Instance, lifetime: &Value) {
     spec.as_object_mut()
         .unwrap()
         .extend(lifetime.as_object().unwrap().clone());
-    let file = spec_file(node, "guest", &spec);
+    spec
+}
+
+async fn create(node: &Instance, lifetime: &Value) {
+    let file = spec_file(node, "guest", &guest(lifetime));
     ok(node, &["vm", "create", "web", "--file", &file]).await;
 }
 
@@ -230,5 +237,92 @@ async fn a_stopped_vm_goes_at_once_only_if_somebody_wanted_its_end() {
     let week = Duration::from_secs(604_800);
     assert!(left.abs_diff(week) < Duration::from_secs(120), "{left:?}");
     ok(&node, &["vm", "delete", "web", "--force"]).await;
+    leaves_nothing(node).await;
+}
+
+/// Takes about seven minutes. The VMs wait at the same time, because none is stopped as idle in less
+/// than five.
+#[tokio::test]
+#[ignore = "e2e; shows vm.idle vm.exec vm.ssh vm.cp vm.connect on kvm-x86_64 kvm-arm64"]
+async fn a_vm_that_nobody_used_comes_back_for_whoever_needs_its_guest() {
+    const VMS: [&str; 4] = ["ssh", "exec", "cp", "connect"];
+    let node = start(Target::Qemu).await;
+    import(&node).await;
+    let key = node.state_dir().join("key");
+    let key = key.to_str().unwrap();
+    let mut keygen = Command::new("ssh-keygen");
+    keygen.args(["-q", "-t", "ed25519", "-N", "", "-f", key]);
+    assert!(keygen.status().unwrap().success());
+    let public = format!("{key}.pub");
+    // Kept for long enough that none goes before its turn.
+    let mut spec = guest(&json!({ "idleTimeoutSeconds": 300, "keepStoppedSeconds": 3600 }));
+    spec["cpu"]["vcpus"] = 1.into();
+    let file = spec_file(&node, "guest", &spec);
+    let mut runs = Vec::new();
+    for vm in VMS {
+        let create = ["vm", "create", vm, "--file", &file, "--ssh-key", &public];
+        ok(&node, &create).await;
+        runs.push(agent(&node, vm).await.status.incarnation);
+        inside(&node, vm, &format!("echo {vm} >/var/tmp/marker; sync")).await;
+    }
+    // Only the first one is sure to have its turn before the stop is over. It goes with that stop unless
+    // the node hears that somebody wants it.
+    ok(&node, &["vm", "set", "ssh", "--keep-stopped", "0"]).await;
+    let cat = ["cat", "/var/tmp/marker"];
+    let identity = format!("--ssh-arg=-i{key}");
+    // Whatever HOME says, ssh would read the configuration of whoever runs this test.
+    let options = [&*identity, "--ssh-arg=-Fnone", "--ssh-arg=-oBatchMode=yes"];
+    let ssh = [&["vm", "ssh", "ssh"], &options[..], &["--"], &cat[..]].concat();
+    // Whether the key is right shows here. Afterwards there is one try as well, and the guest has to have
+    // its keys by then.
+    assert_eq!(ok(&node, &ssh).await, "ssh\n");
+    let used = Instant::now();
+
+    // Each command has to wait for the end of the idle stop, or finds it only just over.
+    let begins_to_stop = async |vm: &str| {
+        loop {
+            let now: Vm = read(&node, &["vm", "show", vm]).await;
+            let lock = now.status.lock.as_ref();
+            let last = now.status.last_stop.as_ref();
+            if lock.is_some_and(|lock| lock.reason == "idle")
+                || last.is_some_and(|stop| stop.reason == StopReason::Idle)
+            {
+                break;
+            }
+            assert!(used.elapsed() < Duration::from_secs(480), "{now:?}");
+            sleep(Duration::from_millis(200)).await;
+        }
+    };
+    let comes_back = async |vm: &str, args: &[&str]| {
+        begins_to_stop(vm).await;
+        let output = node.roost(args).await.unwrap();
+        let said = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{args:?}: {said}");
+        let starting = format!("roost: {vm} was stopped, because nobody used it; starting it\n");
+        assert!(said.contains(&starting), "{args:?}: {said}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(comes_back("ssh", &ssh).await, "ssh\n");
+    ok(&node, &["vm", "set", "ssh", "--keep-stopped", "1h"]).await;
+    let exec = [&["vm", "exec", "exec", "--no-stdin", "--"], &cat[..]].concat();
+    assert_eq!(comes_back("exec", &exec).await, "exec\n");
+    let copy = node.state_dir().join("marker");
+    let cp = ["vm", "cp", "cp:/var/tmp/marker", copy.to_str().unwrap()];
+    assert_eq!(comes_back("cp", &cp).await, "");
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "cp\n");
+    let connect = ["vm", "connect", "connect", "22", "--stdio"];
+    let banner = comes_back("connect", &connect).await;
+    assert!(banner.starts_with("SSH-2.0-"), "{banner}");
+
+    for (vm, before) in VMS.into_iter().zip(runs) {
+        let now = agent(&node, vm).await.status.incarnation;
+        assert!(now.is_some() && now != before, "{vm}");
+        // Nobody brings back what somebody has stopped.
+        ok(&node, &["vm", "stop", vm]).await;
+        let exec = [&["vm", "exec", vm, "--no-stdin", "--"], &cat[..]].concat();
+        fails(&node, &exec, 1).await;
+        settled(&node, vm, VmPhase::Stopped).await;
+        ok(&node, &["vm", "delete", vm]).await;
+    }
     leaves_nothing(node).await;
 }
