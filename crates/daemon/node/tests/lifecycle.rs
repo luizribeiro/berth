@@ -3354,14 +3354,16 @@ async fn a_new_name_waits_for_no_restart_and_leaves_an_operation_alone() {
     let vm = id(&node.create("db", spec).await);
     let asked = world.host.fake.requests().len();
     rename(vm, "store").await.unwrap();
-    let changes = world.host.fake.requests().split_off(asked);
-    let changes = changes.iter().filter(|request| {
-        !matches!(
-            request,
-            HostRequest::Core(CoreRequest::UnitStates | CoreRequest::ExitRecord { .. })
-        )
-    });
-    assert_eq!(changes.count(), 0);
+    // Meanwhile a look at the VM can ask the host for something else.
+    let tells = |request: &HostRequest| match request {
+        HostRequest::Core(request) => matches!(request, CoreRequest::Apply { .. }),
+        HostRequest::Storage(StorageRequest::Volume(op)) => {
+            matches!(op, VolumeOp::WriteSeed { .. })
+        }
+        HostRequest::Storage(_) => false,
+    };
+    let requests = world.host.fake.requests().split_off(asked);
+    assert!(!requests.iter().any(tells), "{requests:?}");
 
     let (vm, stop) = waiting(&world, &node, PowerVerb::Stop).await;
     let refused = rename(vm, "shop").await.unwrap_err();
