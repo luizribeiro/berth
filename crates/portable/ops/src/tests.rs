@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use proptest::prelude::*;
-use roost_api::{Problem, ProblemCode};
+use roost_api::{DesiredPower, Problem, ProblemCode};
 use roost_fleet_core::ImageFacts;
 use roost_privd_proto::{
     ActiveState, BundleProgram, CoreRequest, ExitRecord, HostRefusal, HostReply, HostRequest,
@@ -15,7 +15,7 @@ use roost_types::{
     BackupId, Blake3, Generation, GiB, ImageFormat, Incarnation, MiB, Millis, RuntimeId, Sha256,
     UnixMillis, VmId, VolumeId,
 };
-use roost_vmm_proto::{Ack, BackendError, VmmCommand};
+use roost_vmm_proto::{Ack, AgentCommand, AgentRefusal, BackendError, Phase, VmmCommand, VmmEvent};
 
 use crate::{
     Define, Effect, Errand, OwnVolume, Pause, Rendered, SagaIn, StepRecord, StepState, VmOp, VmSaga,
@@ -117,6 +117,16 @@ fn create(start: bool) -> VmOp {
     }
 }
 
+fn stop_idle() -> VmOp {
+    VmOp::StopIdle {
+        vm: vm(1),
+        run: incarnation(),
+        graceful: Millis(1_000),
+        before: DesiredPower::Running,
+        again: false,
+    }
+}
+
 fn delete() -> VmOp {
     VmOp::Delete {
         vm: vm(1),
@@ -199,6 +209,8 @@ struct World {
     journal: Vec<StepRecord>,
     starts: u32,
     resets: u32,
+    /// How often its guest was asked to shut down.
+    asked: u32,
     /// What the definition turns out to be.
     rendered: Rendered,
     /// Whether what was stored is a backup.
@@ -223,6 +235,7 @@ impl World {
             journal: Vec::new(),
             starts: 0,
             resets: 0,
+            asked: 0,
             rendered: rendered(1),
             backup: None,
             still_reads: false,
@@ -503,11 +516,18 @@ fn perform(world: &mut World, effect: Effect, refuse: bool) -> SagaIn {
             SagaIn::Tick
         }
         Effect::Vmm(_) if refuse => SagaIn::VmmReply(Err(BackendError::control_lost())),
-        Effect::Vmm(command) => {
-            assert_eq!(command, VmmCommand::Reset);
+        Effect::Vmm(VmmCommand::Reset) => {
             world.resets += 1;
             SagaIn::VmmReply(Ok(Ack::Done))
         }
+        Effect::Vmm(VmmCommand::Agent(AgentCommand::ShutdownIfUnused)) => {
+            world.asked += 1;
+            if world.vmm != Vmm::Stubborn && !world.unit.is_down() {
+                world.next = Some((2, ActiveState::Inactive));
+            }
+            SagaIn::VmmReply(Ok(Ack::Done))
+        }
+        Effect::Vmm(command) => panic!("{command:?}"),
         Effect::Errand(_) if refuse => SagaIn::Errand(Err(problem())),
         Effect::Errand(errand) => {
             world.errand(errand);
@@ -797,6 +817,7 @@ fn operations_survive_storage() {
             define: define(),
         },
         VmOp::Reset { vm: vm(1) },
+        stop_idle(),
         VmOp::Autostart {
             vm: vm(1),
             autostart: None,
@@ -804,6 +825,69 @@ fn operations_survive_storage() {
     ] {
         let json = serde_json::to_string(&op).unwrap();
         assert_eq!(serde_json::from_str::<VmOp>(&json).unwrap(), op);
+    }
+}
+
+#[test]
+fn a_guest_that_nobody_uses_is_asked_once_and_keeps_its_power() {
+    let mut world = World::with_vm(Vmm::Good, ActiveState::Active);
+    run(&mut world, &stop_idle(), &[]).unwrap();
+    assert_eq!(
+        steps(&world),
+        [
+            ("ask", "intent"),
+            ("ask", "done"),
+            ("stop", "intent"),
+            ("stop", "done"),
+        ]
+    );
+    assert_eq!((world.unit, world.asked), (ActiveState::Inactive, 1));
+
+    let mut hangs = World::with_vm(Vmm::Stubborn, ActiveState::Active);
+    let problem = run(&mut hangs, &stop_idle(), &[]).unwrap_err();
+    assert_eq!(problem.code, ProblemCode::Timeout);
+    assert!(
+        problem.detail.contains("roost vm stop --force"),
+        "{problem}"
+    );
+    assert_eq!((hangs.unit, hangs.asked), (ActiveState::Active, 1));
+}
+
+/// Whoever says nothing may go down, and whoever says no does not.
+#[test]
+fn only_a_guest_that_certainly_goes_on_fails_an_idle_stop() {
+    let answer = |answer| {
+        let mut saga = VmSaga::resume(&stop_idle(), &[]);
+        saga.step(Millis(1), SagaIn::Begin).unwrap();
+        saga.step(Millis(1), SagaIn::Journaled).unwrap();
+        // Not an answer.
+        let event = SagaIn::VmmEvent(VmmEvent::Unknown);
+        assert_eq!(saga.step(Millis(1), event), None);
+        match saga.step(Millis(1), SagaIn::VmmReply(answer)) {
+            Some(Effect::Journal(record)) => (record.step, record.state),
+            effect => panic!("{effect:?}"),
+        }
+    };
+    for goes_down in [
+        Ok(Ack::Done),
+        Err(BackendError::guest_unresponsive("no answer")),
+        Err(BackendError::indeterminate("the proxy went away")),
+        Err(BackendError::timeout(Phase::Command)),
+    ] {
+        let expected = ("ask".to_owned(), StepState::Done);
+        assert_eq!(answer(goes_down.clone()), expected, "{goes_down:?}");
+    }
+    for goes_on in [
+        BackendError::agent_refused(AgentRefusal::NotAllowed, "not now"),
+        BackendError::control_lost(),
+        BackendError::refused("not for you"),
+    ] {
+        let (step, state) = answer(Err(goes_on.clone()));
+        assert_eq!(step, "ask");
+        assert!(
+            matches!(state, StepState::Failed(_)),
+            "{goes_on:?}: {state:?}"
+        );
     }
 }
 
@@ -865,6 +949,19 @@ proptest! {
             run(&mut world, &delete(), &[]).unwrap();
         }
         assert!(world.has_no_vm());
+    }
+
+    /// A roostd that lost the answer asks nobody again: somebody may use the VM by then.
+    #[test]
+    fn no_fault_makes_an_idle_stop_ask_twice_or_cut_the_power(faults in faults(), vmm in vmm()) {
+        let mut world = World::with_vm(vmm, ActiveState::Active);
+        let result = run(&mut world, &stop_idle(), &faults);
+        prop_assert!(world.asked <= 1);
+        // Only the guest itself went down, or nobody did.
+        prop_assert!(matches!(world.unit, ActiveState::Active | ActiveState::Inactive));
+        if result.is_ok() {
+            prop_assert_eq!((world.unit, world.asked), (ActiveState::Inactive, 1));
+        }
     }
 
     /// Neither a refusal nor a crash is a reason to end a VM that was fine before.

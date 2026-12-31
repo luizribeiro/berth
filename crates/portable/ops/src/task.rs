@@ -11,7 +11,7 @@ use roost_privd_proto::{
 };
 use roost_spec::ImageRef;
 use roost_types::{Incarnation, Millis, VmId};
-use roost_vmm_proto::VmmCommand;
+use roost_vmm_proto::{AgentCommand, BackendError, ErrorKind, VmmCommand};
 
 use crate::{Effect, Errand, QUIT_GRACE, Rendered, SagaIn, host_problem, vmm_problem};
 
@@ -41,6 +41,8 @@ pub enum Task {
     Start(Start),
     Up(Up),
     Down(Down),
+    Ask(Ask),
+    Leave(Leave),
     Abandon(Abandon),
     Errand(Errand),
 }
@@ -54,6 +56,8 @@ impl Task {
             Self::Start(task) => task.start(now),
             Self::Up(task) => task.start(now),
             Self::Down(task) => task.start(now),
+            Self::Ask(task) => task.start(),
+            Self::Leave(task) => task.start(now),
             Self::Abandon(task) => task.start(now),
             Self::Errand(errand) => more(Effect::Errand(*errand)),
         }
@@ -77,11 +81,15 @@ impl Task {
             (Self::Start(task), SagaIn::Host(result)) => task.answered(now, result),
             (Self::Up(task), SagaIn::Host(result)) => task.answered(now, result),
             (Self::Down(task), SagaIn::Host(result)) => task.answered(now, result),
+            (Self::Ask(_), SagaIn::VmmReply(answer)) => Ask::answered(answer.err()),
+            (Self::Leave(task), SagaIn::Host(result)) => task.answered(now, result),
             (Self::Abandon(task), SagaIn::Host(result)) => task.answered(now, result),
             (Self::Errand(_), SagaIn::Errand(Ok(()))) => Progress::Done(None),
             (Self::Errand(_), SagaIn::Errand(Err(problem))) => Progress::Failed(problem),
             (Self::Start(task), SagaIn::Tick) => task.waited(),
-            (Self::Up(_) | Self::Down(_) | Self::Abandon(_), SagaIn::Tick) => ask_for_states(),
+            (Self::Up(_) | Self::Down(_) | Self::Leave(_) | Self::Abandon(_), SagaIn::Tick) => {
+                ask_for_states()
+            }
             _ => NOTHING,
         }
     }
@@ -200,6 +208,11 @@ fn state_of(vm: &VmId, result: HostResult) -> Option<Option<UnitState>> {
         Ok(HostReply::Units(units)) => Some(units.into_iter().find(|unit| unit.vm == *vm)),
         _ => None,
     }
+}
+
+fn is_down(vm: &VmId, result: HostResult) -> bool {
+    let state = state_of(vm, result);
+    state.is_some_and(|state| state.is_none_or(|state| state.vmm.is_down()))
 }
 
 fn no_answer() -> Problem {
@@ -467,9 +480,7 @@ impl Down {
                 Err(refusal) => Progress::Failed(host_problem(refusal)),
             };
         }
-        let is_down = state_of(&self.vm, result)
-            .is_some_and(|state| state.is_none_or(|state| state.vmm.is_down()));
-        if is_down {
+        if is_down(&self.vm, result) {
             return Progress::Done(None);
         }
         if now < self.until {
@@ -484,6 +495,93 @@ impl Down {
         self.killed = true;
         self.until = now.saturating_add(PATIENCE);
         self.ask(UnitVerb::Kill)
+    }
+}
+
+/// Asks the guest to shut down, once.
+#[derive(Clone, Debug, Default)]
+pub struct Ask {
+    /// roostd ended before it wrote down an answer. The guest may be going down, and nobody knows
+    /// whether somebody uses it since.
+    pub may_have_asked: bool,
+}
+
+impl Ask {
+    fn start(&self) -> Progress {
+        if self.may_have_asked {
+            return Progress::Done(None);
+        }
+        more(Effect::Vmm(VmmCommand::Agent(
+            AgentCommand::ShutdownIfUnused,
+        )))
+    }
+
+    /// Whoever does not say no may go down, and nobody can stop that.
+    fn answered(error: Option<BackendError>) -> Progress {
+        match error {
+            Some(error) if did_nothing(&error.kind) => {
+                let mut problem = vmm_problem(error);
+                problem.detail = format!(
+                    "nobody seemed to use the VM, but its guest did not shut down: {}",
+                    problem.detail
+                );
+                Progress::Failed(problem)
+            }
+            _ => Progress::Done(None),
+        }
+    }
+}
+
+/// Whether the guest certainly goes on in spite of a command.
+const fn did_nothing(error: &ErrorKind) -> bool {
+    matches!(
+        error,
+        ErrorKind::AgentRefused(_)
+            | ErrorKind::Busy { .. }
+            | ErrorKind::Conflict { .. }
+            | ErrorKind::ControlLost
+            | ErrorKind::Refused
+            | ErrorKind::Rejected(_)
+            | ErrorKind::ResourceExhausted(_)
+            | ErrorKind::Unavailable { .. }
+            | ErrorKind::Unsupported(_)
+    )
+}
+
+/// Waits until a guest that was asked to shut down has done so. Its power is for people to cut.
+#[derive(Clone, Debug)]
+pub struct Leave {
+    vm: VmId,
+    graceful: Millis,
+    until: Millis,
+}
+
+impl Leave {
+    pub const fn new(vm: VmId, graceful: Millis) -> Self {
+        Self {
+            vm,
+            graceful,
+            until: Millis(0),
+        }
+    }
+
+    fn start(&mut self, now: Millis) -> Progress {
+        self.until = now.saturating_add(self.graceful);
+        ask_for_states()
+    }
+
+    fn answered(&self, now: Millis, result: HostResult) -> Progress {
+        if is_down(&self.vm, result) {
+            return Progress::Done(None);
+        }
+        if now < self.until {
+            return more(Effect::Wait(POLL));
+        }
+        Progress::Failed(Problem::new(
+            ProblemCode::Timeout,
+            "nobody used the VM, so its guest was asked to shut down, and it still runs; `roost vm \
+             stop --force` cuts its power",
+        ))
     }
 }
 

@@ -479,12 +479,16 @@ impl Node {
         if let Some(known) = known.filter(|known| known.incarnation == exit.incarnation) {
             return Ok(Some(known.clone()));
         }
-        let requested = requested || self.has_stopped(row.id, exit.incarnation);
+        let is_idle = row.idled == Some(exit.incarnation);
+        let requested = requested || is_idle || self.has_stopped(row.id, exit.incarnation);
         let mut stop = self.stop_record(row.id, &exit, requested);
         let was_asked = matches!(stop.reason, StopReason::Requested | StopReason::Forced);
         if was_asked && row.is_over(exit.at) {
             stop.reason = StopReason::Expired;
             stop.detail = "its time was up".into();
+        } else if is_idle && stop.reason == StopReason::Requested {
+            stop.reason = StopReason::Idle;
+            stop.detail = "nobody used the VM, so it was asked to stop, and did".into();
         } else if exit.stop.is_some() && !requested && is_settled && self.was_there(exit.at) {
             stop.detail += "; roostd did not ask for that, somebody else stopped its unit";
         }
@@ -529,6 +533,11 @@ impl Node {
                 let run = last_stop.as_ref().map(|stop| stop.incarnation);
                 if let Some(run) = run {
                     row.follow_past(run);
+                    // It took its time, and did stop.
+                    let is_late = |failure: &Condition| failure.kind == OpKind::Stop.key();
+                    if row.idled == Some(run) && row.failure.as_ref().is_some_and(is_late) {
+                        row.failure = None;
+                    }
                 }
                 if let (Some(heard), Some(stop)) = (heard, &last_stop)
                     && heard.run == stop.incarnation

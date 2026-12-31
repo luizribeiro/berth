@@ -6,19 +6,22 @@ use roost_api::{
     Condition, EventAction, Kind, LockInfo, OpKind, OpState, Operation, Problem, ProblemCode, Step,
 };
 use roost_fleet_core::Capacity;
+use roost_host::ctl::CtlClient;
 use roost_ops::{Effect, SagaIn, StepRecord, StepState, VmOp, VmSaga};
 use roost_privd_proto::{ActiveState, CoreRequest, HostRequest, UnitState, UnitVerb};
 use roost_service::{KeptVolume, failpoint};
 use roost_store::{Expect, NewEvent, Record, StoreError, Tx, Version, Versioned};
-use roost_types::{Millis, OperationId, UnixMillis, VmId};
-use roost_vmm_proto::VmmCommand;
+use roost_types::{Millis, OperationId, UnixMillis, VmId, VmUse};
+use roost_vmm_proto::{AgentCommand, VmmCommand};
 use tokio::{sync::OwnedMutexGuard, task::JoinHandle};
 
 use crate::{
     Node, internal,
+    link::ANSWER,
     platform::{ask, is_up},
     records::{Before, OperationRow, Tombstone, VmRow, holding_of},
     stopped::forget,
+    usage::{IDLE, in_use},
 };
 
 /// How long an operation may take to notice that another one takes its place.
@@ -60,6 +63,13 @@ pub fn locked(lock: &LockInfo, now: UnixMillis) -> Problem {
         .with_hint("repeat the move to resume it, or add --cancel before ownership changes");
     }
     let since = now.0.saturating_sub(lock.since.0) / 1_000;
+    if reason == IDLE {
+        let detail = format!(
+            "nobody used the VM, so its guest was asked to shut down {since} s ago; `roost op wait \
+             {operation}` waits for that, and `roost vm stop --force` cuts the power"
+        );
+        return Problem::new(ProblemCode::Locked, detail);
+    }
     let mut detail = format!(
         "a {reason} of the VM has been running for {since} s; `roost op wait {operation}` waits \
          for it"
@@ -155,6 +165,13 @@ pub struct Begun {
 }
 
 impl Node {
+    /// The answer to somebody who wants something of a VM that an operation holds. It is use as well,
+    /// because they may ask again only when an idle stop is over.
+    pub fn held(&self, vm: VmId, lock: &LockInfo) -> Problem {
+        self.saw_use(vm, VmUse::Change);
+        locked(lock, self.deps.clock.now())
+    }
+
     pub async fn row(&self, vm: VmId) -> Result<Versioned<VmRow>, Problem> {
         let key = vm.to_string();
         let row = self.deps.store.read(move |tx| tx.get::<VmRow>(&key));
@@ -218,7 +235,7 @@ impl Node {
             }
             let mut row = stored.record;
             if let Some(lock) = &row.lock {
-                return Err(locked(lock, node.deps.clock.now()).into());
+                return Err(node.held(vm, lock).into());
             }
             if roost_service::moving::pending_release(tx, vm)?.is_some() {
                 return Err(Problem::new(
@@ -239,7 +256,10 @@ impl Node {
             let change = change(&mut row)?;
             if matches!(
                 change.op,
-                VmOp::Stop { .. } | VmOp::Delete { .. } | VmOp::SnapshotDelete { .. }
+                VmOp::Stop { .. }
+                    | VmOp::StopIdle { .. }
+                    | VmOp::Delete { .. }
+                    | VmOp::SnapshotDelete { .. }
             ) {
                 tx.use_reserve();
             }
@@ -422,11 +442,7 @@ impl Node {
                     let hurry = self.state().hurries.remove(&id);
                     match hurry.filter(|_| saga.is_stopping()) {
                         Some(Hurry::GiveWay(to)) => {
-                            let detail = format!("a {to} took its place while the VM stopped");
-                            let problem = Problem::new(ProblemCode::Conflict, detail);
-                            let started = has_started.then_some(vm);
-                            // Nothing went wrong with the VM, so its next restart need not wait.
-                            return self.end(id, started, Err(problem)).await.map(drop);
+                            return self.give_way(id, to, has_started.then_some(vm)).await;
                         }
                         Some(Hurry::Sooner(graceful)) => {
                             if let Some(sooner) = saga.hurry(now(), graceful) {
@@ -442,6 +458,21 @@ impl Node {
                     incarnation,
                     paused,
                 }) => SagaIn::VmmReply(self.change_pause(vm, incarnation, paused).await),
+                Effect::Vmm(command @ VmmCommand::Agent(AgentCommand::ShutdownIfUnused)) => {
+                    let Some(client) = self.client_of_unused(&row).await? else {
+                        let refused = StepRecord {
+                            step: VmOp::ASK.to_owned(),
+                            state: StepState::Failed(in_use()),
+                        };
+                        self.journal(id, &refused).await?;
+                        return self.end(id, None, Err(in_use())).await.map(drop);
+                    };
+                    tokio::select! {
+                        biased;
+                        to = self.wanted_by(id) => return self.give_way(id, to, None).await,
+                        answer = client.command(command, ANSWER) => SagaIn::VmmReply(answer),
+                    }
+                }
                 Effect::Vmm(command) => SagaIn::VmmReply(self.command(vm, command).await),
                 Effect::Errand(errand) => {
                     let result = self.errand(&row, errand).await;
@@ -454,6 +485,13 @@ impl Node {
                     SagaIn::Errand(result)
                 }
                 Effect::Finish(result) => {
+                    let goes_on = [ProblemCode::Timeout, ProblemCode::PreconditionFailed];
+                    if row.op.is_idle_stop() && goes_on.iter().any(|why| has_code(&result, *why)) {
+                        // Perhaps because somebody in it said no, or has logged in since its last
+                        // report.
+                        let mut state = self.state();
+                        state.watches.entry(vm).or_default().usage.start_over(now());
+                    }
                     self.snapshot_fence(&row, false).await?;
                     let started = has_started.then_some(vm);
                     if let VmOp::Restore { door, .. } = &row.op {
@@ -464,6 +502,39 @@ impl Node {
             };
             effect = saga.step(now(), input);
         }
+    }
+
+    /// Nothing went wrong with the VM, so its next restart need not wait.
+    async fn give_way(
+        self: &Arc<Self>,
+        id: OperationId,
+        to: OpKind,
+        started: Option<VmId>,
+    ) -> Result<(), Problem> {
+        let detail = format!("a {to} took its place while the VM stopped");
+        let problem = Problem::new(ProblemCode::Conflict, detail);
+        self.end(id, started, Err(problem)).await.map(drop)
+    }
+
+    /// Returns once another operation wants to take the place of this one.
+    async fn wanted_by(&self, id: OperationId) -> OpKind {
+        loop {
+            if let Some(Hurry::GiveWay(to)) = self.state().hurries.remove(&id) {
+                return to;
+            }
+            tokio::time::sleep(LOOK_AGAIN).await;
+        }
+    }
+
+    /// The way to the guest of an idle stop, if still nobody uses it. Somebody may have begun to since
+    /// the operation did, or roostd may have ended meanwhile and know nothing any more.
+    async fn client_of_unused(&self, stop: &OperationRow) -> Result<Option<CtlClient>, Problem> {
+        let row = self.row(stop.op.vm()).await?.record;
+        let VmOp::StopIdle { vm, run, .. } = stop.op else {
+            return Ok(None);
+        };
+        let client = self.process_client(vm, run).ok();
+        Ok(client.filter(|_| self.may_ask(&row, run)))
     }
 
     /// The disks of one VM are read for a backup at a time, which can take hours. The next VM runs
@@ -543,10 +614,12 @@ impl Node {
         }
         let id = lock.operation;
         let running = self.operation_row(id).await?;
-        let Some(gives_up_at) = running.waits_for_guest() else {
+        if !running.may_give_way() {
             return Ok(nobody);
-        };
-        let is_sooner = chosen && self.deps.clock.now().after(graceful) < gives_up_at;
+        }
+        let ends = self.deps.clock.now().after(graceful);
+        // `None` for an idle stop, which nobody chose.
+        let is_sooner = (running.waits_for_guest()).is_none_or(|at| chosen && ends < at);
         let does_it = match (wanted, &running.op) {
             (VmOp::Stop { .. }, VmOp::Stop { .. })
             | (VmOp::Restart { .. }, VmOp::Restart { .. }) => true,
@@ -616,7 +689,7 @@ impl Node {
             operation: id,
         };
         let gone = async {
-            while self.operation_row(id).await?.waits_for_guest().is_some() {
+            while self.operation_row(id).await?.may_give_way() {
                 tokio::time::sleep(LOOK_AGAIN).await;
             }
             Ok::<_, Problem>(())
@@ -752,7 +825,14 @@ impl Node {
                 row.follow(units.iter().find(|unit| unit.vm == vm && is_up(unit)));
             }
             row.lock = None;
-            row.failure = problem.map(|problem| failure(kind, &problem, now));
+            // Somebody needs the VM, so there is nothing wrong with it.
+            let is_needed = |problem: &Problem| {
+                let codes = [ProblemCode::Conflict, ProblemCode::PreconditionFailed];
+                done.op.is_idle_stop() && codes.contains(&problem.code)
+            };
+            if !problem.as_ref().is_some_and(is_needed) {
+                row.failure = problem.map(|problem| failure(kind, &problem, now));
+            }
             let after = tx.put(&row, Expect::Version(stored.version))?;
             tx.append_event(event(&row, now, EventAction::Status, &message))?;
             self.hold_as_in(tx, &row);
@@ -862,6 +942,10 @@ fn is_stop(request: &HostRequest) -> bool {
     )
 }
 
+fn has_code(result: &Result<(), Problem>, code: ProblemCode) -> bool {
+    result.as_ref().is_err_and(|problem| problem.code == code)
+}
+
 /// The operation does not fail for that.
 fn warn_of_unknown_stop(vm: VmId, settled: Result<(), Problem>) {
     if let Err(problem) = settled {
@@ -949,6 +1033,7 @@ async fn reached(kind: OpKind, record: &StepRecord) {
         (OpKind::Create, "volumes") => failpoint!("create.after_volumes"),
         (OpKind::Create, "apply") => failpoint!("create.after_apply"),
         (OpKind::Create, "start") => failpoint!("create.after_start"),
+        (OpKind::Stop, VmOp::ASK) => failpoint!("stop.after_ask"),
         (OpKind::Stop, "stop") => failpoint!("stop.after_shutdown"),
         (OpKind::Backup, "stop") => failpoint!("backup.after_stop"),
         (OpKind::Backup, "read") => failpoint!("backup.after_read"),

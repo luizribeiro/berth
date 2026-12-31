@@ -6,11 +6,7 @@ use roost_service::About;
 use roost_store::{StoreError, Tx, Versioned};
 use roost_types::{Name, VmId};
 
-use crate::{
-    Node,
-    operations::{event, locked},
-    records::VmRow,
-};
+use crate::{Node, operations::event, records::VmRow};
 
 impl Node {
     /// Everything of roost knows a VM by its id, except for people and managers.
@@ -46,7 +42,7 @@ impl Node {
             return Err(Problem::new(ProblemCode::ManagedByOther, detail));
         }
         if let Some(lock) = &stored.record.lock {
-            return Err(locked(lock, self.deps.clock.now()));
+            return Err(self.held(vm, lock));
         }
         let mut row = stored.record.clone();
         row.name = name.clone();

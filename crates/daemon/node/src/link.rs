@@ -44,7 +44,7 @@ const LAST_WORDS: Duration = Duration::from_secs(1);
 /// The VM is up, so its proxy should be as well. A shorter time is a start or a restart.
 const SILENCE: Millis = Millis(10_000);
 /// For a VMM or an agent to do as it is told.
-const ANSWER: Millis = Millis(10_000);
+pub const ANSWER: Millis = Millis(10_000);
 const MAX_HINTS: usize = 32;
 /// How often a guest whose disk found no space on the host tries again.
 const SPACE_AGAIN: Millis = Millis(30_000);
@@ -131,6 +131,10 @@ impl Link {
     /// Whether it belongs to this run of the VM and not to one before.
     pub fn is_of(&self, unit: &UnitState) -> bool {
         Some(self.run) == unit.incarnation
+    }
+
+    pub fn is_of_run(&self, run: Incarnation) -> bool {
+        self.run == run
     }
 
     /// A proxy that comes back tells of the agent again if it knows one, and says nothing if not.

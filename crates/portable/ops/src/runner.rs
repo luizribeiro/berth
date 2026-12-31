@@ -133,7 +133,12 @@ struct Failure {
 
 impl VmSaga {
     pub fn resume(op: &VmOp, journal: &[StepRecord]) -> Self {
-        let steps = op.steps();
+        let mut steps = op.steps();
+        for step in &mut steps {
+            if let Action::Run(Task::Ask(ask)) = &mut step.action {
+                ask.may_have_asked = may_have_worked(step.name, journal);
+            }
+        }
         let state = |step: &Step| {
             let mut latest = journal.iter().rev();
             latest
@@ -217,7 +222,10 @@ impl VmSaga {
 
     /// Whether nothing happened yet but that the guest was asked to shut down.
     pub fn is_stopping(&self) -> bool {
-        matches!(&self.phase, Phase::Working(_, Task::Down(_)))
+        matches!(
+            &self.phase,
+            Phase::Working(_, Task::Down(_) | Task::Leave(_))
+        )
     }
 
     pub fn hurry(&mut self, now: Millis, graceful: Millis) -> Option<Effect> {

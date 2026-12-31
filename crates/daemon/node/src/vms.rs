@@ -160,6 +160,12 @@ impl Node {
         }
         let write = write.permitted_by(permit);
         let vm = permit.vm_id()?;
+        let principal = permit.principal().cloned();
+        let is_system = principal.is_none();
+        if !is_system {
+            // Before an idle stop gives way to this, or the next one could begin first.
+            self.saw_use(vm, VmUse::Change);
+        }
         let mut expected = write.if_match.as_deref().map(version).transpose()?;
         let clock = self.deps.clock.clone();
         let graceful = move |row: &VmRow| match power_off {
@@ -180,7 +186,6 @@ impl Node {
         };
         let stored = self.row(vm).await?;
         check_manager(&stored.record, &write)?;
-        let principal = permit.principal().cloned();
         check_protection(&stored.record, principal.as_ref())?;
         check_temporary(&stored.record, is_itself)?;
         if expected.is_none_or(|expected| expected == stored.version) {
@@ -192,8 +197,6 @@ impl Node {
             }
         }
         let unit = self.unit(vm).await?;
-        // Nobody is there to say that the VM may be cut off when its time is over.
-        let is_system = principal.is_none();
         let node = self.clone();
         let begun: Begun = self
             .begin(vm, expected, move |row| {
@@ -207,6 +210,7 @@ impl Node {
                     ));
                 }
                 let graceful = graceful(row);
+                // Nobody is there to say that the VM may be cut off when its time is over.
                 if let Some(unit) = unit.filter(|_| !is_system) {
                     node.check_graceful(&unit, &row.definition, graceful)?;
                 }
@@ -304,9 +308,13 @@ fn plan_power(
     };
     let (define, before) = row.start_with(next, is_down_for_it);
     let op = power_op(vm, verb, graceful, define);
+    // Whatever ends the run from now on, it is not that nobody uses the VM.
+    let idled = row.idled.take().filter(|run| row.last_run == Some(*run));
     row.desired_power = match verb {
         PowerVerb::Start | PowerVerb::Restart => DesiredPower::Running,
         PowerVerb::Stop => DesiredPower::Stopped,
+        // Its guest did not shut down, and somebody wants to go on with it.
+        PowerVerb::Reset if idled.is_some() => DesiredPower::Running,
         PowerVerb::Reset => row.desired_power,
     };
     Change {

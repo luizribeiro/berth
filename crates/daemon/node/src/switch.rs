@@ -12,7 +12,6 @@ use roost_types::{Arch, Generation};
 use crate::{
     Node, conflict,
     definition::unprocessable,
-    operations::locked,
     reconfigure::{check_manager, version},
 };
 
@@ -96,7 +95,7 @@ impl Node {
         }
         let old = &stored.record;
         if let Some(lock) = &old.lock {
-            return Err(locked(lock, self.deps.clock.now()));
+            return Err(self.held(vm, lock));
         }
         let units = self.units().await?;
         if old.desired_power != DesiredPower::Stopped

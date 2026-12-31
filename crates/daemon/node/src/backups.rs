@@ -28,7 +28,7 @@ use crate::{
     asked_by, conflict,
     definition::graceful,
     internal,
-    operations::{Change, locked},
+    operations::Change,
     reconfigure::New,
     records::{Before, Definition, DiskRow, Inherited, Made, OperationRow, VmRow},
     vms::check_start,
@@ -86,7 +86,9 @@ pub fn how_left(row: &VmRow) -> HowTaken {
     match row.last_stop.as_ref().map(|stop| stop.reason) {
         // No guest has ever written to them.
         None if row.last_run.is_none() => HowTaken::Stopped,
-        Some(StopReason::Guest | StopReason::Requested | StopReason::Expired) => HowTaken::Stopped,
+        Some(
+            StopReason::Guest | StopReason::Requested | StopReason::Idle | StopReason::Expired,
+        ) => HowTaken::Stopped,
         Some(
             StopReason::Forced
             | StopReason::GuestPanic
@@ -237,7 +239,7 @@ impl Node {
         let stored = self.row(vm).await?;
         let row = &stored.record;
         if let Some(lock) = &row.lock {
-            return Err(locked(lock, self.deps.clock.now()));
+            return Err(self.held(vm, lock));
         }
         check_settled(row, "back it up")?;
         let unit = self.unit(vm).await?;
@@ -484,7 +486,7 @@ impl Node {
         let stored = self.row(vm).await?;
         let row = &stored.record;
         if let Some(lock) = &row.lock {
-            return Err(locked(lock, self.deps.clock.now()));
+            return Err(self.held(vm, lock));
         }
         if self.unit(vm).await?.is_some() {
             return Err(conflict("the VM runs; stop it first"));

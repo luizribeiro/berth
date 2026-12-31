@@ -290,6 +290,8 @@ roost_types::keyed_enum!(StopReason {
     Guest => "guest",
     GuestPanic => "guestPanic",
     Requested => "requested",
+    /// Nobody used it, so its guest was asked to shut down.
+    Idle => "idle",
     /// Its time was up.
     Expired => "expired",
     /// Powered off after the graceful time ran out.
@@ -382,6 +384,8 @@ pub struct ForwardStatus {
 pub struct LockInfo {
     pub operation: OperationId,
     pub since: UnixMillis,
+    /// What the operation does, such as `backup`. An `idle` one waits for the guest of a VM that
+    /// nobody uses to shut down, and a stop, restart or deletion takes its place.
     pub reason: String,
 }
 

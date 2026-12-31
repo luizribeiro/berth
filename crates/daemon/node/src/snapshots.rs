@@ -14,7 +14,7 @@ use crate::{
     Node,
     backups::how_left,
     conflict,
-    operations::{Change, locked},
+    operations::Change,
     reconfigure::version,
     records::{Before, DiskRow, Inherited, Made, VmRow},
 };
@@ -96,7 +96,7 @@ impl Node {
         }
         let mut row = stored.record;
         if let Some(lock) = &row.lock {
-            return Err(locked(lock, self.deps.clock.now()));
+            return Err(self.held(vm, lock));
         }
         if row.spec().lifetime().is_ephemeral() {
             return Err(conflict(

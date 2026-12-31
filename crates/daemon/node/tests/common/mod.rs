@@ -2,6 +2,8 @@
 // Every test file uses a part of this.
 #![allow(dead_code)]
 
+pub mod guest;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -58,7 +60,7 @@ use roost_vmm_proto::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::{net::UnixStream, sync::Notify};
+use tokio::{net::UnixStream, sync::Notify, task};
 
 /// A time that a test can move on.
 #[derive(Default)]
@@ -102,8 +104,10 @@ pub struct TestHost {
     /// Woken when a call hangs.
     pub hangs: Notify,
     holds: Mutex<Vec<(Matcher, Arc<Gate>)>>,
-    /// How often somebody asked which units run.
+    /// How often the node looked at its VMs.
     looks: AtomicU64,
+    /// The task that does. Nobody else limits how long a shutdown of the host takes.
+    looker: Mutex<Option<task::Id>>,
     /// The runtime of another version of roost.
     update: Mutex<Option<RuntimeId>>,
     lacks: Mutex<CapSet>,
@@ -116,6 +120,23 @@ pub struct TestHost {
     ends_later: AtomicU64,
     /// Guests do not shut down when they are asked.
     pub deaf: AtomicBool,
+}
+
+/// Until it is dropped, a timer does not wait when there is nothing else to do. A test may stop waiting
+/// for the node before that has looked.
+struct Hurries;
+
+impl Hurries {
+    fn begin() -> Self {
+        tokio::time::pause();
+        Self
+    }
+}
+
+impl Drop for Hurries {
+    fn drop(&mut self) {
+        tokio::time::resume();
+    }
 }
 
 type Matcher = Box<dyn Fn(&HostRequest) -> bool + Send>;
@@ -168,7 +189,7 @@ impl TestHost {
         gate
     }
 
-    /// Waits until the node looked at all VMs again. The test must not ask it anything meanwhile.
+    /// Waits until the node looked at all VMs again.
     pub async fn looked(&self) {
         // The first look may have begun earlier, and the third says that the second is over.
         let enough = self.looks.load(Ordering::SeqCst) + 3;
@@ -176,16 +197,11 @@ impl TestHost {
         // TestClock and the real deadline below must keep their own time.
         let virtual_time = tokio::runtime::Handle::current().runtime_flavor()
             == tokio::runtime::RuntimeFlavor::CurrentThread;
-        if virtual_time {
-            tokio::time::pause();
-        }
+        let _hurries = virtual_time.then(Hurries::begin);
         let since = Instant::now();
         while self.looks.load(Ordering::SeqCst) < enough {
             assert!(since.elapsed() < Duration::from_secs(30), "no look");
             tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        if virtual_time {
-            tokio::time::resume();
         }
     }
 
@@ -298,7 +314,12 @@ pub fn is_look(request: &HostRequest) -> bool {
 #[async_trait]
 impl HostEffects for TestHost {
     async fn call(&self, mut request: HostRequest) -> HostResult {
-        if is_look(&request) {
+        let is_limit = |core: &CoreRequest| matches!(core, CoreRequest::SetShutdownLimit { .. });
+        if matches!(&request, HostRequest::Core(core) if is_limit(core)) {
+            *self.looker.lock().unwrap() = task::try_id();
+        }
+        // An operation that waits for a guest asks for the units many times between two looks.
+        if is_look(&request) && *self.looker.lock().unwrap() == task::try_id() {
             self.looks.fetch_add(1, Ordering::SeqCst);
         }
         let gate = {
@@ -471,6 +492,7 @@ impl World {
             hangs: Notify::new(),
             holds: Mutex::default(),
             looks: AtomicU64::new(0),
+            looker: Mutex::default(),
             update: Mutex::default(),
             lacks: Mutex::default(),
             free_per_pool: Mutex::new(POOL_SIZE),

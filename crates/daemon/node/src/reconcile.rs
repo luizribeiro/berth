@@ -29,7 +29,7 @@ use crate::{
     platform::is_up,
     records::VmRow,
     stopped::VmActivity,
-    usage::Usage,
+    usage::{IDLE, Usage},
 };
 
 /// How long a VM that ended by itself goes unnoticed at most.
@@ -50,6 +50,8 @@ pub struct Watch {
     /// An end of life, and when that is on the monotonic clock. Worked out once, so that nobody
     /// moves it by setting the clock.
     reap: Option<(UnixMillis, Millis)>,
+    /// After a stop or a deletion that failed, the node tries no other one before this.
+    end_again_at: Millis,
     /// Whether the host was last told to start the VM when it boots, and for which record.
     autostart: Option<(Version, bool)>,
     /// What the last look could not do. It is logged once, or it would fill the log.
@@ -72,8 +74,7 @@ impl Watch {
                 self.restart_at = now.saturating_add(self.backoff.next(Millis(0)));
             }
             OpKind::Delete | OpKind::Stop => {
-                let again = now.saturating_add(self.backoff.next(Millis(0)));
-                self.reap = self.reap.map(|(end, at)| (end, at.max(again)));
+                self.end_again_at = now.saturating_add(self.backoff.next(Millis(0)));
             }
             _ => {}
         }
@@ -107,7 +108,7 @@ impl Watch {
         let (_, at) = known.unwrap_or_else(|| (end, rearm(end, ttl, wall, now)));
         self.reap = Some((end, at));
         let (_, what) = row.spec().lifetime().end()?;
-        Some((at, what))
+        Some((at.max(self.end_again_at), what))
     }
 }
 
@@ -174,9 +175,10 @@ impl Node {
                     }
                     Ok(())
                 }
-                ReconcileAction::Start(vm) => self.act(&rows, vm, OpKind::Start).await,
-                ReconcileAction::Stop(vm) => self.act(&rows, vm, OpKind::Stop).await,
-                ReconcileAction::Reap(vm) => self.act(&rows, vm, OpKind::Delete).await,
+                ReconcileAction::Start(vm) => self.act(&rows, vm, SystemTask::Reconcile).await,
+                ReconcileAction::Stop(vm) => self.act(&rows, vm, SystemTask::TtlStop).await,
+                ReconcileAction::StopIdle(vm) => self.act(&rows, vm, SystemTask::IdleStop).await,
+                ReconcileAction::Reap(vm) => self.act(&rows, vm, SystemTask::TtlReaper).await,
                 ReconcileAction::ReportOrphan(vm) => {
                     self.report_orphan(vm);
                     Ok(())
@@ -321,6 +323,7 @@ impl Node {
         let noted = match (&row.lock, up) {
             (Some(lock), _) if lock.reason == crate::depart::REASON => Ok(()),
             (Some(lock), _) => self.pick_up(lock.operation).await,
+            (None, Some(unit)) if self.is_used_again(row, unit) => self.runs_on(stored).await,
             (None, Some(unit)) => self.note_run(stored, unit).await,
             (None, None) => {
                 let requested = row.desired_power == DesiredPower::Stopped;
@@ -332,6 +335,8 @@ impl Node {
         let (wall, now) = (self.deps.clock.now(), self.deps.clock.monotonic());
         let adopted = self.is_adopted(row.id, up);
         let busy = row.lock.is_some();
+        // While an idle stop asks the guest, it still matters whether somebody uses it.
+        let is_changing = (row.lock.as_ref()).is_some_and(|lock| lock.reason != IDLE);
         let waits = row.spec().autostart().is_some() && row.starts_with_host().is_none();
         let strategy = if waits && up.is_none() && self.host_has_booted_since(row).await {
             RunStrategy::Always
@@ -346,7 +351,7 @@ impl Node {
             (_, Some(_)) => watch.is_up(now),
             (_, None) => watch.is_down(now),
         }
-        let desired = DesiredVm {
+        let mut desired = DesiredVm {
             vm: row.id,
             // Without the reason why it is down, nobody knows whether it should be up again.
             should_run: row.desired_power == DesiredPower::Running && noted.is_ok(),
@@ -354,6 +359,7 @@ impl Node {
             ended_well: last_stop.is_some_and(|stop| stop.reason == StopReason::Guest),
             restart_at: watch.restart_at,
             ends: watch.ends_at(row, wall, now),
+            is_unused: false,
             adopted,
             busy,
         };
@@ -365,8 +371,11 @@ impl Node {
             None if desired.comes_back(now) => Run::Restarting,
             None => Run::Down,
         };
-        watch.usage.look(run, busy, now, wall);
+        watch.usage.look(run, is_changing, now, wall);
         watch.usage.report(row);
+        // Under the same lock as the look, so that a stream that somebody opens now is seen either
+        // here or when the stop begins.
+        desired.is_unused = watch.usage.is_unused(row) && watch.end_again_at <= now;
         let known = activity.map(|known| StoppedCounter::resume(known.run, known.stopped));
         let stopped = watch
             .stopped
@@ -481,7 +490,7 @@ impl Node {
         self: &Arc<Self>,
         rows: &[Versioned<VmRow>],
         vm: VmId,
-        kind: OpKind,
+        task: SystemTask,
     ) -> Result<(), Problem> {
         let seen = rows.iter().find(|row| row.record.id == vm);
         let current = self.row(vm).await;
@@ -490,7 +499,7 @@ impl Node {
             // Somebody changed the VM, perhaps so that this is not wanted any more.
             return Ok(());
         };
-        let Err(problem) = self.try_to_act(row, kind).await else {
+        let Err(problem) = self.try_to_act(row, task).await else {
             return Ok(());
         };
         if matches!(
@@ -500,6 +509,11 @@ impl Node {
             return Ok(());
         }
         let now = self.deps.clock.monotonic();
+        let kind = match task {
+            SystemTask::TtlReaper => OpKind::Delete,
+            SystemTask::TtlStop | SystemTask::IdleStop => OpKind::Stop,
+            SystemTask::Reconcile | SystemTask::Autostart => OpKind::Start,
+        };
         {
             let mut state = self.state();
             let watch = state.watches.entry(vm).or_default();
@@ -534,13 +548,8 @@ impl Node {
     async fn try_to_act(
         self: &Arc<Self>,
         row: &Versioned<VmRow>,
-        kind: OpKind,
+        task: SystemTask,
     ) -> Result<(), Problem> {
-        let task = match kind {
-            OpKind::Delete => SystemTask::TtlReaper,
-            OpKind::Stop => SystemTask::TtlStop,
-            _ => SystemTask::Reconcile,
-        };
         let target = row.record.target(self.deps.node.id, None);
         let permit = Permit::system(&self.authority, task, target);
         let record = AuditRecord {
@@ -558,27 +567,25 @@ impl Node {
             count: 1,
         };
         self.deps.late.access()?.audit(record).await?;
-        if kind == OpKind::Delete {
-            let options = DeleteOptions {
-                write: WriteOptions {
-                    force: true,
-                    if_match: Some(row.version.0.to_string()),
-                    ..WriteOptions::default()
-                },
-                ..DeleteOptions::default()
-            };
-            self.delete(&permit, options).await?;
-        } else {
-            let verb = if kind == OpKind::Stop {
-                PowerVerb::Stop
-            } else {
-                PowerVerb::Start
-            };
-            let options = PowerOptions::default();
-            self.power(&permit, verb, options, Some(row.version))
-                .await?;
-        }
-        Ok(())
+        let verb = match task {
+            SystemTask::TtlReaper => {
+                let options = DeleteOptions {
+                    write: WriteOptions {
+                        force: true,
+                        if_match: Some(row.version.0.to_string()),
+                        ..WriteOptions::default()
+                    },
+                    ..DeleteOptions::default()
+                };
+                return self.delete(&permit, options).await.map(drop);
+            }
+            SystemTask::IdleStop => return self.stop_unused(&permit, row.version).await,
+            SystemTask::TtlStop => PowerVerb::Stop,
+            SystemTask::Reconcile | SystemTask::Autostart => PowerVerb::Start,
+        };
+        let options = PowerOptions::default();
+        let begun = self.power(&permit, verb, options, Some(row.version));
+        begun.await.map(drop)
     }
 
     fn report_orphan(&self, vm: VmId) {

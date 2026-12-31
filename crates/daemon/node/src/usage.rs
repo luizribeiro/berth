@@ -1,12 +1,27 @@
-//! For how long nobody has used each VM, and what tells that somebody does.
+//! For how long nobody has used each VM, what tells that somebody does, and what becomes of a VM that
+//! nobody uses.
 
-use roost_api::{LastUse, VmIdle};
-use roost_node_core::{Blind, IdleCounter, Run, Sight};
-use roost_service::{InUse, Users};
+use std::sync::Arc;
+
+use roost_api::{DesiredPower, EventAction, LastUse, OpKind, Problem, ProblemCode, VmIdle, ops};
+use roost_auth::Permit;
+use roost_node_core::{Blind, IdleCounter, Run, Sight, Since};
+use roost_ops::VmOp;
+use roost_privd_proto::UnitState;
+use roost_service::{About, InUse, Users};
 use roost_spec::built_in;
-use roost_types::{Millis, UnixMillis, VmId, VmUse, time_text};
+use roost_store::{Expect, StoreError, Version, Versioned};
+use roost_types::{Incarnation, Millis, UnixMillis, VmId, VmUse, time_text};
 
-use crate::{Node, records::VmRow};
+use crate::{
+    Node, State,
+    definition::graceful,
+    operations::{Change, event},
+    records::VmRow,
+};
+
+/// Why an operation holds a VM that nobody uses.
+pub const IDLE: &str = "idle";
 
 /// What the node remembers of the use of a VM. Nobody saw what happened before, so it starts afresh
 /// with roostd.
@@ -37,6 +52,12 @@ impl Usage {
     pub fn is_idle_for(&self, timeout: Millis) -> bool {
         let sees_it = self.idle.blind().is_none();
         sees_it && self.open().is_none() && self.idle.unused() >= timeout
+    }
+
+    /// The same for as long as the spec of an ephemeral VM says.
+    pub fn is_unused(&self, row: &VmRow) -> bool {
+        let timeout = row.spec().lifetime().idle();
+        timeout.is_some_and(|seconds| self.is_idle_for(Millis(seconds.saturating_mul(1_000))))
     }
 
     pub fn used(&mut self, by: VmUse, now: Millis, wall: UnixMillis) {
@@ -95,7 +116,89 @@ impl Usage {
     }
 }
 
+/// Somebody uses a VM after all, or nobody can tell any more.
+pub fn in_use() -> Problem {
+    let detail = "somebody uses the VM by now, or roost cannot see whether anybody does";
+    Problem::new(ProblemCode::PreconditionFailed, detail)
+}
+
+impl State {
+    /// `None` unless the node knows that nobody has used this run of the VM for as long as its spec
+    /// says.
+    fn unused(&mut self, row: &VmRow, run: Incarnation) -> Option<&mut Usage> {
+        let link = self.links.get(&row.id);
+        let usage = &mut self.watches.get_mut(&row.id)?.usage;
+        (link?.is_of_run(run) && usage.is_unused(row)).then_some(usage)
+    }
+}
+
 impl Node {
+    /// Whether the guest may be asked to shut down right now. If somebody uses the VM after that and it
+    /// still runs, it goes on like any other.
+    pub fn may_ask(&self, row: &VmRow, run: Incarnation) -> bool {
+        let mut state = self.state();
+        let usage = state.unused(row, run);
+        usage.map(|usage| usage.idle.asked()).is_some()
+    }
+
+    /// `seen` is the version that this was decided for.
+    pub async fn stop_unused(
+        self: &Arc<Self>,
+        permit: &Permit,
+        seen: Version,
+    ) -> Result<(), Problem> {
+        permit.require(ops::VM_STOP.spec.id)?;
+        let vm = permit.vm_id()?;
+        let node = self.clone();
+        let change = move |row: &mut VmRow| {
+            // A stream counts itself before it looks for the lock that this takes, so one of the two
+            // sees the other.
+            let run = row.last_run;
+            let run = run.filter(|run| node.state().unused(row, *run).is_some());
+            let run = run.ok_or_else(in_use)?;
+            let again = row.idled.replace(run) == Some(run);
+            Ok(Change {
+                is_own: true,
+                ..Change::from(VmOp::StopIdle {
+                    vm,
+                    run,
+                    graceful: row.patience(graceful(row.spec()), node.deps.clock.now()),
+                    before: std::mem::replace(&mut row.desired_power, DesiredPower::Stopped),
+                    again,
+                })
+            })
+        };
+        self.begin(vm, Some(seen), change).await.map(drop)
+    }
+
+    /// Whether somebody uses a run whose guest was asked to shut down and did not.
+    pub fn is_used_again(&self, row: &VmRow, unit: &UnitState) -> bool {
+        let state = self.state();
+        let watch = state.watches.get(&row.id);
+        let was_asked = row.idled.is_some() && row.idled == unit.incarnation;
+        was_asked && watch.is_some_and(|watch| watch.usage.idle.since_asked() == Since::Used)
+    }
+
+    /// Whoever uses the VM now would lose it for good if it stayed one that is to be stopped, because
+    /// nothing would start it again after a crash.
+    pub async fn runs_on(self: &Arc<Self>, seen: &Versioned<VmRow>) -> Result<(), Problem> {
+        let (mut row, version) = (seen.record.clone(), seen.version);
+        (row.desired_power, row.idled) = (DesiredPower::Running, None);
+        // What was wrong is that it did not stop.
+        row.failure = (row.failure).filter(|failure| failure.kind != OpKind::Stop.key());
+        let now = self.deps.clock.now();
+        let write = self.deps.store.write(move |tx| {
+            tx.put(&row, Expect::Version(version))?;
+            let message = "runs on, because somebody uses it again";
+            tx.append_event(event(&row, now, EventAction::Status, message))
+        });
+        match write.await {
+            // Somebody else's change is news as well, and the next look sees both.
+            Err(StoreError::Stale) => Ok(()),
+            written => Ok(written.map(drop)?),
+        }
+    }
+
     pub fn idle(&self, vm: VmId) -> Option<VmIdle> {
         self.state().watches.get(&vm)?.usage.shown()
     }

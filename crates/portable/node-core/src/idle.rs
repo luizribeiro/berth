@@ -116,6 +116,17 @@ pub enum Blind {
     PortsTooNew,
 }
 
+/// What became of a VM since its guest was asked to shut down, if that still runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Since {
+    /// Certainly nobody has used it.
+    Unused,
+    /// Somebody may have, and the node would not have heard of it.
+    #[default]
+    Unheard,
+    Used,
+}
+
 /// Only in memory: whoever starts afresh has not seen what happened meanwhile, and so begins at zero.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct IdleCounter {
@@ -126,6 +137,7 @@ pub struct IdleCounter {
     logins_unheard: Millis,
     last_use: Option<(VmUse, UnixMillis)>,
     blind: Option<Blind>,
+    since_asked: Since,
 }
 
 impl IdleCounter {
@@ -144,9 +156,19 @@ impl IdleCounter {
         self.blind
     }
 
+    pub fn since_asked(&self) -> Since {
+        self.since_asked
+    }
+
+    /// The guest is asked to shut down, because nobody uses the VM.
+    pub fn asked(&mut self) {
+        self.since_asked = Since::Unused;
+    }
+
     /// Somebody uses the VM now. `wall` is for people, who read when that was.
     pub fn used(&mut self, by: VmUse, now: Millis, wall: UnixMillis) {
         self.last_use = Some((by, wall));
+        self.since_asked = Since::Used;
         self.start_over(now);
     }
 
@@ -154,6 +176,7 @@ impl IdleCounter {
     pub fn start_over(&mut self, now: Millis) {
         self.unused = Millis(0);
         self.looked_at = Some(now);
+        self.since_asked = self.since_asked.max(Since::Unheard);
     }
 
     pub fn look(&mut self, sight: &Sight, now: Millis, wall: UnixMillis) {
@@ -583,6 +606,25 @@ mod tests {
                 assert_eq!(unused.min(40_000), least, "{:?} {gap}", run(now));
             }
         }
+    }
+
+    #[test]
+    fn the_node_knows_what_it_saw_of_a_vm_since_its_guest_was_asked() {
+        let mut vm = Watched::default();
+        vm.after(0, Run::Restarting);
+        assert_eq!(vm.counter.since_asked(), Since::Unheard);
+        vm.counter.asked();
+        watch(&mut vm, 60_000, |now| up(now, |_| {}));
+        assert_eq!(vm.counter.since_asked(), Since::Unused);
+        vm.after(30_001, Run::Unheard);
+        assert_eq!(vm.counter.since_asked(), Since::Unheard);
+        vm.sees(2_000, see(Some(VmUse::Stream), Run::Unheard));
+        assert_eq!(vm.counter.since_asked(), Since::Used);
+        // Whatever goes unheard after that, somebody has used it.
+        vm.after(30_001, Run::Unheard);
+        assert_eq!(vm.counter.since_asked(), Since::Used);
+        vm.counter.asked();
+        assert_eq!(vm.counter.since_asked(), Since::Unused);
     }
 
     #[test]

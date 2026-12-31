@@ -1,0 +1,543 @@
+//! What becomes of a VM that runs and that nobody uses.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use roost_api::{
+    AgentState, DesiredPower, EventQuery, OpKind, OpState, Operation, Problem, ProblemCode,
+    StopReason, Verdict, Vm,
+};
+use roost_auth::{AllowReason, SystemTask};
+use roost_privd_proto::{CoreRequest, HostRequest, UnitVerb};
+use roost_service::{DeleteOptions, PowerOptions, PowerVerb, StreamRequest};
+use roost_spec::VmPhase;
+use roost_types::{GuestActivity, Millis, VmId, VmUse};
+use roost_vmm_proto::{
+    Ack, AgentEvent, AgentRefusal, BackendError, PortEvent, ToBackend, VmmEvent,
+};
+use serde_json::json;
+
+use common::{
+    Node, World,
+    guest::{Guest, IDLE_TIMEOUT, NOBODY, STEP, exec},
+    id, is_look, name, roostd_alone,
+};
+
+/// How often somebody took the power of a VM or told its VMM to quit.
+fn cuts(world: &World) -> usize {
+    let requests = world.host.fake.requests();
+    let cuts = requests.iter().filter(|request| {
+        matches!(
+            request,
+            HostRequest::Core(CoreRequest::Unit {
+                verb: UnitVerb::Stop { .. } | UnitVerb::Kill,
+                ..
+            })
+        )
+    });
+    cuts.count()
+}
+
+/// Waits until the node waits for a guest that it has asked.
+async fn waits(node: &Node, operation: &Operation) {
+    node.eventually("the node waits for the guest", async || {
+        let steps = node.now(operation).await.steps;
+        steps.iter().any(|step| step.name == "stop").then_some(())
+    })
+    .await;
+}
+
+fn condition(vm: &Vm) -> Option<&str> {
+    let mut all = vm.status.conditions.iter();
+    let failed = all.find(|condition| condition.kind == OpKind::Stop.key())?;
+    Some(&failed.message)
+}
+
+async fn ends(node: &Node, vm: VmId) -> StopReason {
+    let stop = node.eventually("the end is noted", async || {
+        node.vm(vm).await.status.last_stop
+    });
+    stop.await.reason
+}
+
+async fn ask(node: &Node, vm: VmId, what: OpKind) -> Result<Operation, Problem> {
+    let verb = match what {
+        OpKind::Delete => {
+            let permit = node.on("vm.delete", vm).await;
+            return node.vms.delete(&permit, DeleteOptions::default()).await;
+        }
+        OpKind::Start => PowerVerb::Start,
+        OpKind::Restart => PowerVerb::Restart,
+        OpKind::Reset => PowerVerb::Reset,
+        _ => PowerVerb::Stop,
+    };
+    let permit = node.on(verb.op(), vm).await;
+    let options = PowerOptions::default();
+    node.vms.power(&permit, verb, options).await
+}
+
+/// shows vm.idle on any
+#[tokio::test]
+async fn a_guest_that_nobody_uses_is_asked_to_shut_down() {
+    let world = World::new();
+    let node = world.boot().await;
+    let mut guest = Guest::unused(&world, &node).await;
+    let vm = guest.vm;
+    let id = guest.is_asked().await;
+    let operation = guest.idle_stop().await;
+    guest.answers(id, Ok(Ack::Done)).await;
+    waits(&node, &operation).await;
+    // Whoever reads that takes it for the time at which the power is cut.
+    let steps = node.now(&operation).await.steps;
+    assert!(steps.iter().all(|step| step.gives_up_at.is_none()));
+    let status = node.vm(vm).await.status;
+    assert_eq!(status.desired_power, DesiredPower::Stopped);
+    guest.goes_down();
+    let ended = node.finished(&operation).await;
+    assert_eq!(ended.state, OpState::Succeeded);
+    node.settled(vm, VmPhase::Stopped).await;
+    world.host.looked().await;
+    let status = node.vm(vm).await.status;
+    assert_eq!(status.last_stop.unwrap().reason, StopReason::Idle);
+    assert_eq!((status.restart_at, status.idle), (None, None));
+    guest.passes(IDLE_TIMEOUT).await;
+    assert_eq!(node.vm(vm).await.status.phase, VmPhase::Stopped);
+    assert_eq!(cuts(&world), 0);
+    let reason = AllowReason::System(SystemTask::IdleStop);
+    let own = Verdict::Allow { reason };
+    let audit = node.audit().await;
+    let own = audit.iter().filter(|record| record.verdict == own);
+    assert_eq!(own.count(), 1);
+}
+
+#[tokio::test]
+async fn a_persistent_vm_may_be_unused_for_any_time() {
+    let world = World::new();
+    let node = world.boot().await;
+    let mut guest = Guest::unused(&world, &node).await;
+    node.lives(guest.vm, json!({ "persistent": true })).await;
+    guest.goes_unused(Millis(2 * IDLE_TIMEOUT.0)).await;
+    assert!(guest.counts().await >= 2 * IDLE_TIMEOUT.0 / 1_000);
+    let status = node.vm(guest.vm).await.status;
+    assert_eq!(status.phase, VmPhase::Running);
+    assert_eq!(status.lock, None);
+}
+
+#[tokio::test]
+async fn a_guest_that_says_no_goes_on_and_is_asked_less_and_less_often() {
+    let world = World::new();
+    let node = world.boot().await;
+    let mut guest = Guest::unused(&world, &node).await;
+    let vm = guest.vm;
+    let mut id = guest.is_asked().await;
+    for wait in [1, 2, 4, 8, 16, 32, 64] {
+        let operation = guest.idle_stop().await;
+        let no = BackendError::agent_refused(AgentRefusal::NotAllowed, "the guest says: not now");
+        guest.answers(id, Err(no)).await;
+        assert_eq!(node.finished(&operation).await.state, OpState::Failed);
+        let now = node.settled(vm, VmPhase::Running).await;
+        assert_eq!(now.status.desired_power, DesiredPower::Running);
+        assert!(
+            condition(&now)
+                .unwrap()
+                .ends_with("the guest says: not now")
+        );
+        let waited;
+        (waited, id) = guest.asked_after().await;
+        let expected = wait * 1_000..=wait * 1_000 + 4 * STEP.0;
+        assert!(expected.contains(&(waited.0 + STEP.0)), "{wait}: {waited}");
+    }
+    let operation = guest.idle_stop().await;
+    let no = BackendError::agent_refused(AgentRefusal::NotAllowed, "the guest says: not now");
+    guest.answers(id, Err(no)).await;
+    node.finished(&operation).await;
+    guest.goes_down();
+    // It did not go down for want of use.
+    assert_eq!(ends(&node, vm).await, StopReason::Guest);
+    assert_eq!(cuts(&world), 0);
+}
+
+/// Its agent looks last, and the report of a login may still be under way.
+#[tokio::test]
+async fn whoever_logs_in_at_the_last_moment_is_told_to_nobody_as_a_failure() {
+    let world = World::new();
+    let node = world.boot().await;
+    let mut guest = Guest::unused(&world, &node).await;
+    let vm = guest.vm;
+    let id = guest.is_asked().await;
+    let operation = guest.idle_stop().await;
+    let no = BackendError::agent_refused(AgentRefusal::InUse, "somebody is logged in");
+    guest.answers(id, Err(no)).await;
+    let problem = node.finished(&operation).await.error.unwrap();
+    assert_eq!(problem.code, ProblemCode::PreconditionFailed);
+    let now = node.settled(vm, VmPhase::Running).await;
+    assert_eq!(now.status.desired_power, DesiredPower::Running);
+    assert_eq!(condition(&now), None);
+    guest.starts_over().await;
+}
+
+#[tokio::test]
+async fn a_guest_that_hangs_keeps_its_power_and_the_vm_says_how_to_cut_it() {
+    let world = World::new();
+    let node = world.boot().await;
+    let mut guest = Guest::unused(&world, &node).await;
+    let vm = guest.vm;
+    let id = guest.is_asked().await;
+    let operation = guest.idle_stop().await;
+    let silent = BackendError::guest_unresponsive("it does not answer");
+    guest.answers(id, Err(silent)).await;
+    waits(&node, &operation).await;
+    // The node hears all the time that nobody uses it.
+    guest.goes_unused(Millis(92_000)).await;
+    let ended = node.finished(&operation).await;
+    assert_eq!(ended.error.unwrap().code, ProblemCode::Timeout);
+    let now = node.settled(vm, VmPhase::Running).await;
+    // It may still go down, and then it stays down.
+    assert_eq!(now.status.desired_power, DesiredPower::Stopped);
+    let says = condition(&now).unwrap();
+    assert!(says.contains("roost vm stop --force"), "{says}");
+    // Nobody uses it, but it was asked just now.
+    guest.starts_over().await;
+    guest.goes_unused(Millis(60_000)).await;
+    assert_eq!(node.vm(vm).await.status.lock, None);
+    assert_eq!(cuts(&world), 0);
+
+    // Whatever it says the next time, it may still go down for the first.
+    let id = guest.is_asked().await;
+    let operation = guest.idle_stop().await;
+    let no = BackendError::agent_refused(AgentRefusal::NotAllowed, "the guest says: not now");
+    guest.answers(id, Err(no)).await;
+    node.finished(&operation).await;
+    guest.goes_down();
+    let now = node.settled(vm, VmPhase::Stopped).await;
+    assert_eq!(ends(&node, vm).await, StopReason::Idle);
+    assert_eq!(now.status.restart_at, None);
+    node.eventually("nothing is wrong any more", async || {
+        condition(&node.vm(vm).await).is_none().then_some(())
+    })
+    .await;
+}
+
+/// A crash would be its end otherwise, because nothing starts a VM that is to be stopped.
+#[tokio::test]
+async fn a_vm_that_somebody_uses_after_its_guest_did_not_shut_down_is_like_any_other() {
+    for how in ["meanwhile", "port", "login"] {
+        let world = World::new();
+        let node = world.boot().await;
+        let mut guest = Guest::unused(&world, &node).await;
+        let vm = guest.vm;
+        // What was before the question does not count.
+        drop(guest.open(exec()).await);
+        guest.is_used_by(VmUse::Stream).await;
+        guest.hangs(how == "meanwhile").await;
+        if how != "meanwhile" {
+            let query = EventQuery {
+                since: None,
+                project: None,
+            };
+            world.host.looked().await;
+            let mut events = node.vms.events(&node.admin(), query).await.unwrap();
+            assert_eq!(
+                node.vm(vm).await.status.desired_power,
+                DesiredPower::Stopped
+            );
+            if how == "port" {
+                guest.ports(PortEvent::Used).await;
+            } else {
+                let somebody = GuestActivity {
+                    logged_in: true,
+                    ..NOBODY
+                };
+                guest.reports(Some(somebody)).await;
+            }
+            let news = events.recv().await.unwrap();
+            assert_eq!(news.message, "runs on, because somebody uses it again");
+        }
+        let now = node.eventually("it is wanted again", async || {
+            let now = node.vm(vm).await;
+            (now.status.desired_power == DesiredPower::Running).then_some(now)
+        });
+        assert_eq!(condition(&now.await), None);
+        guest.crashes().await;
+        assert_eq!(cuts(&world), 0);
+    }
+}
+
+/// It goes down for somebody who works in it, and not because nobody uses it.
+#[tokio::test]
+async fn whoever_starts_a_vm_whose_guest_hangs_may_shut_it_down_from_inside() {
+    let world = World::new();
+    let node = world.boot().await;
+    let mut guest = Guest::unused(&world, &node).await;
+    let vm = guest.vm;
+    guest.hangs(false).await;
+    let gate = world.host.hold_a_look().await;
+    let start = ask(&node, vm, OpKind::Start).await.unwrap();
+    assert_eq!(node.finished(&start).await.error, None);
+    guest.goes_down();
+    gate.open.notify_one();
+    assert_eq!(ends(&node, vm).await, StopReason::Guest);
+    guest.passes(IDLE_TIMEOUT).await;
+    assert_eq!(node.vm(vm).await.status.phase, VmPhase::Stopped);
+}
+
+/// The guest said yes and hangs, and somebody wants to go on with it.
+#[tokio::test]
+async fn whoever_resets_a_guest_that_hangs_wants_the_vm_to_run() {
+    let world = World::new();
+    let node = world.boot().await;
+    let mut guest = Guest::unused(&world, &node).await;
+    let vm = guest.vm;
+    let id = guest.is_asked().await;
+    let operation = guest.idle_stop().await;
+    guest.answers(id, Ok(Ack::Done)).await;
+    waits(&node, &operation).await;
+    guest.passes(Millis(100_000)).await;
+    node.finished(&operation).await;
+    let resets = async {
+        let reset = ask(&node, vm, OpKind::Reset).await.unwrap();
+        node.finished(&reset).await
+    };
+    let hears = async {
+        let ToBackend::Cmd { id, .. } = guest.proxy.next().await else {
+            panic!("not a command");
+        };
+        guest.answers(id, Ok(Ack::Done)).await;
+    };
+    let (reset, ()) = tokio::join!(resets, hears);
+    assert_eq!(reset.error, None);
+    let now = node.vm(vm).await;
+    assert_eq!(now.status.desired_power, DesiredPower::Running);
+    assert_eq!(condition(&now), None);
+}
+
+/// The node may take its time between the look at the VM and the stop, because it acts on one VM after
+/// the other.
+#[tokio::test]
+async fn whoever_uses_the_vm_before_the_stop_begins_never_hears_of_it() {
+    let world = World::new();
+    let node = world.boot().await;
+    let other = id(&node.create("other", json!({})).await);
+    node.settled(other, VmPhase::Running).await;
+    world.clock.pass(STEP);
+    let mut guest = Guest::unused(&world, &node).await;
+    guest.is_nearly_left().await;
+    let look = world.host.hold_a_look().await;
+    world.host.fake.exit(&other, 1).unwrap();
+    // The next one finds that the other VM waits for its restart.
+    let next = world.host.hold_next(is_look);
+    look.open.notify_one();
+    next.reached.notified().await;
+    world.clock.pass(STEP);
+    let starts_other = world.host.hold_next(is_look);
+    next.open.notify_one();
+    starts_other.reached.notified().await;
+    guest.ports(PortEvent::Used).await;
+    node.eventually("the node hears of it", async || {
+        let shown = guest.shown().await;
+        assert!(shown.unused_seconds >= IDLE_TIMEOUT.0 / 1_000 || shown.last_use.is_some());
+        (guest.last_use().await? == VmUse::Port).then_some(())
+    })
+    .await;
+    starts_other.open.notify_one();
+    node.settled(other, VmPhase::Running).await;
+    world.host.looked().await;
+    let all = node.vms.operations(&node.admin()).await.unwrap();
+    assert!(all.iter().all(|operation| operation.kind != OpKind::Stop));
+}
+
+/// Whatever somebody does after the node has decided and before it asks the guest.
+#[tokio::test]
+async fn whoever_uses_the_vm_at_the_last_moment_keeps_it() {
+    for what in ["stream", "grant", "port", "agent"] {
+        let world = World::new();
+        let node = world.boot().await;
+        let mut guest = Guest::unused(&world, &node).await;
+        let vm = guest.vm;
+        let gate = guest.is_about_to_be_asked().await;
+        let operation = guest.idle_stop().await;
+        let mut keeps = None;
+        match what {
+            "stream" => {
+                let permit = node.on("vm.exec", vm).await;
+                let refused = node.vms.stream(&permit, exec()).await;
+                let refused = refused.map(drop).unwrap_err();
+                assert_eq!(refused.code, ProblemCode::Locked);
+            }
+            "grant" => keeps = Some(node.vms.guest_asks(vm)),
+            "port" => {
+                guest.ports(PortEvent::Used).await;
+                node.eventually("the node hears of it", async || {
+                    let last = guest.last_use().await?;
+                    (last == VmUse::Port).then_some(())
+                })
+                .await;
+            }
+            _ => {
+                let lost = AgentEvent::lost("it hung up");
+                guest.proxy.tell(VmmEvent::Agent(lost)).await;
+                node.eventually("the node hears of it", async || {
+                    let agent = node.vm(vm).await.status.agent.state;
+                    (agent != AgentState::Ready).then_some(())
+                })
+                .await;
+            }
+        }
+        gate.open.notify_one();
+        let ended = node.finished(&operation).await;
+        let problem = ended.error.unwrap();
+        assert_eq!(problem.code, ProblemCode::PreconditionFailed, "{what}");
+        let now = node.vm(vm).await;
+        assert_eq!(now.status.phase, VmPhase::Running, "{what}");
+        assert_eq!(now.status.desired_power, DesiredPower::Running, "{what}");
+        assert_eq!(condition(&now), None, "{what}");
+        drop(keeps);
+    }
+}
+
+/// Both while the guest has not answered yet and while it goes down.
+#[tokio::test]
+async fn what_somebody_asks_for_takes_the_place_of_an_idle_stop() {
+    for (what, has_answered) in [
+        (OpKind::Stop, false),
+        (OpKind::Stop, true),
+        (OpKind::Restart, false),
+        (OpKind::Restart, true),
+        (OpKind::Delete, false),
+        (OpKind::Delete, true),
+    ] {
+        let world = World::new();
+        let node = world.boot().await;
+        let mut guest = Guest::unused(&world, &node).await;
+        let vm = guest.vm;
+        let first = guest.run().await;
+        let id = guest.is_asked().await;
+        let idle = guest.idle_stop().await;
+        if has_answered {
+            guest.answers(id, Ok(Ack::Done)).await;
+            waits(&node, &idle).await;
+        }
+        let wanted = ask(&node, vm, what).await.unwrap();
+        assert_ne!(wanted.id, idle.id);
+        let idle = node.finished(&idle).await.error.unwrap();
+        assert_eq!(idle.code, ProblemCode::Conflict);
+        assert!(idle.detail.contains(&format!("a {what} took its place")));
+        assert_eq!(node.finished(&wanted).await.error, None, "{what}");
+        if what == OpKind::Delete {
+            assert_eq!(node.vms.list(&node.admin()).await.unwrap(), []);
+            continue;
+        }
+        let now = node.vm(vm).await;
+        let restarts = what == OpKind::Restart;
+        let power = [DesiredPower::Stopped, DesiredPower::Running][usize::from(restarts)];
+        assert_eq!(now.status.desired_power, power);
+        assert_eq!(
+            now.status.incarnation.is_some_and(|run| run != first),
+            restarts
+        );
+        assert_eq!(now.status.last_stop.unwrap().reason, StopReason::Requested);
+    }
+}
+
+/// The guest cannot be asked twice, and whoever comes back has to wait for the end.
+#[tokio::test]
+async fn while_a_guest_shuts_down_nobody_gets_a_stream_or_starts_or_changes_its_vm() {
+    let world = World::new();
+    let node = world.boot().await;
+    let mut guest = Guest::unused(&world, &node).await;
+    let vm = guest.vm;
+    let id = guest.is_asked().await;
+    let operation = guest.idle_stop().await;
+    guest.answers(id, Ok(Ack::Done)).await;
+    waits(&node, &operation).await;
+    for request in [exec(), StreamRequest::Connect { port: 80 }] {
+        let permit = node.on(request.op(), vm).await;
+        let refused = node.vms.stream(&permit, request).await;
+        let refused = refused.map(drop).unwrap_err();
+        assert_eq!(refused.code, ProblemCode::Locked);
+        assert!(refused.detail.contains("nobody used the VM"), "{refused}");
+        assert!(refused.detail.contains(&operation.id.to_string()));
+    }
+    assert_eq!(guest.last_use().await, Some(VmUse::Stream));
+    let permit = node.on("vm.rename", vm).await;
+    let change = node.vms.rename(&permit, name("shop")).await;
+    assert_eq!(change.unwrap_err().code, ProblemCode::Locked);
+    assert_eq!(guest.last_use().await, Some(VmUse::Change));
+    let start = ask(&node, vm, OpKind::Start).await.unwrap_err();
+    assert_eq!(start.code, ProblemCode::Locked);
+    // Its last words are for whoever wants to know why it does not go down.
+    let console = StreamRequest::Console { replay_bytes: 0 };
+    drop(guest.open(console).await);
+    guest.goes_down();
+    assert_eq!(node.finished(&operation).await.error, None);
+    node.power(vm, PowerVerb::Start).await;
+    let now = node.settled(vm, VmPhase::Running).await;
+    assert_eq!(now.status.desired_power, DesiredPower::Running);
+}
+
+/// Where roostd ends in the middle of an idle stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ends {
+    BeforeItAsks,
+    BeforeTheAnswer,
+    WhileTheGuestShutsDown,
+}
+
+#[test]
+fn an_idle_stop_goes_on_after_a_crash_of_roostd_and_asks_nobody_again() {
+    for (ends, goes_down_meanwhile) in [
+        (Ends::BeforeItAsks, false),
+        (Ends::BeforeTheAnswer, false),
+        (Ends::BeforeTheAnswer, true),
+        (Ends::WhileTheGuestShutsDown, false),
+        (Ends::WhileTheGuestShutsDown, true),
+    ] {
+        let case = format!("{ends:?}, {goes_down_meanwhile}");
+        let world = World::new();
+        let (vm, operation) = roostd_alone(async {
+            let node = world.boot().await;
+            let mut guest = Guest::unused(&world, &node).await;
+            if ends == Ends::BeforeItAsks {
+                guest.is_about_to_be_asked().await;
+                return (guest.vm, guest.idle_stop().await);
+            }
+            let id = guest.is_asked().await;
+            let operation = guest.idle_stop().await;
+            if ends == Ends::WhileTheGuestShutsDown {
+                guest.answers(id, Ok(Ack::Done)).await;
+                waits(&node, &operation).await;
+            }
+            (guest.vm, operation)
+        });
+        if goes_down_meanwhile {
+            world.host.fake.exit(&vm, 0).unwrap();
+        }
+        roostd_alone(async {
+            let node = world.boot().await;
+            if ends == Ends::BeforeItAsks {
+                // Nobody knows any more whether somebody uses it.
+                let ended = node.finished(&operation).await;
+                let problem = ended.error.unwrap();
+                assert_eq!(problem.code, ProblemCode::PreconditionFailed);
+                let now = node.settled(vm, VmPhase::Running).await;
+                assert_eq!(now.status.desired_power, DesiredPower::Running);
+                return;
+            }
+            if !goes_down_meanwhile {
+                world.host.looked().await;
+                let status = node.vm(vm).await.status;
+                assert_eq!(status.lock.unwrap().reason, "idle");
+                assert_eq!(status.desired_power, DesiredPower::Stopped);
+                world.host.fake.exit(&vm, 0).unwrap();
+            }
+            assert_eq!(node.finished(&operation).await.error, None, "{case}");
+            let status = node.settled(vm, VmPhase::Stopped).await.status;
+            assert_eq!(status.desired_power, DesiredPower::Stopped, "{case}");
+            assert_eq!(status.last_stop.unwrap().reason, StopReason::Idle, "{case}");
+            world.clock.pass(STEP);
+            world.host.looked().await;
+            assert_eq!(node.vm(vm).await.status.phase, VmPhase::Stopped, "{case}");
+        });
+        assert_eq!(cuts(&world), 0, "{case}");
+    }
+}

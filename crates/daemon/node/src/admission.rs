@@ -643,6 +643,7 @@ impl Node {
             last_run: None,
             ran: None,
             last_stop: None,
+            idled: None,
             inherited: None,
             had_agent: None,
             agent_user: None,

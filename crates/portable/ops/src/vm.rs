@@ -1,4 +1,4 @@
-use roost_api::OpKind;
+use roost_api::{DesiredPower, OpKind};
 use roost_privd_proto::{CoreRequest, HostRequest, PoolId, VolumeOp};
 use roost_spec::ImageRef;
 use roost_types::{Autostart, BackupId, Incarnation, Millis, Name, VmId, VolumeId};
@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Errand,
     runner::{Action, OnFailure, Step},
-    task::{Abandon, Calls, Down, Prepare, Start, Task, Up},
+    task::{Abandon, Ask, Calls, Down, Leave, Prepare, Start, Task, Up},
 };
 
 /// A volume that a VM uses.
@@ -76,6 +76,19 @@ pub enum VmOp {
     Start { vm: VmId, define: Option<Define> },
     /// Without a grace period the guest is not asked.
     Stop { vm: VmId, graceful: Millis },
+    /// Nobody uses the VM, so its guest is asked to shut down. That is a guess, so the power is never
+    /// cut.
+    StopIdle {
+        vm: VmId,
+        /// The one that nobody uses.
+        run: Incarnation,
+        /// How long somebody who waits for the guest has to wait at most.
+        graceful: Millis,
+        /// What was wanted of the VM before. It holds again if the guest says no.
+        before: DesiredPower,
+        /// The guest was asked before in this run. Whatever it says now, it may still go down for that.
+        again: bool,
+    },
     /// A new definition takes effect while the VM is down.
     Restart {
         vm: VmId,
@@ -141,6 +154,8 @@ pub enum VmOp {
 impl VmOp {
     /// The only step of [`Self::Autostart`].
     pub const AUTOSTART: &'static str = "autostart";
+    /// In a stop of a VM that nobody uses.
+    pub const ASK: &'static str = "ask";
     /// In a backup.
     pub const READ: &'static str = "read";
     /// In a restore.
@@ -152,6 +167,7 @@ impl VmOp {
             | Self::Clone { vm, .. }
             | Self::Start { vm, .. }
             | Self::Stop { vm, .. }
+            | Self::StopIdle { vm, .. }
             | Self::Restart { vm, .. }
             | Self::Reset { vm }
             | Self::SetPaused { vm, .. }
@@ -166,12 +182,16 @@ impl VmOp {
         }
     }
 
+    pub const fn is_idle_stop(&self) -> bool {
+        matches!(self, Self::StopIdle { .. })
+    }
+
     pub const fn kind(&self) -> OpKind {
         match self {
             Self::Create { .. } => OpKind::Create,
             Self::Clone { .. } => OpKind::Clone,
             Self::Start { .. } => OpKind::Start,
-            Self::Stop { .. } => OpKind::Stop,
+            Self::Stop { .. } | Self::StopIdle { .. } => OpKind::Stop,
             Self::Restart { .. } => OpKind::Restart,
             Self::Reset { .. } => OpKind::Reset,
             Self::SetPaused { paused: true, .. } => OpKind::Pause,
@@ -220,6 +240,7 @@ impl VmOp {
             | Self::SnapshotDelete { .. }
             | Self::Backup { pause: None, .. }
             | Self::Stop { .. }
+            | Self::StopIdle { .. }
             | Self::Reset { .. }
             | Self::SetPaused { .. }
             | Self::Delete { .. }
@@ -227,7 +248,7 @@ impl VmOp {
         }
     }
 
-    /// How long the guest may take in the step `stop`.
+    /// How long the guest may take in the step `stop`, before its power is cut.
     pub const fn graceful(&self) -> Option<Millis> {
         match self {
             Self::Stop { graceful, .. }
@@ -289,6 +310,10 @@ impl VmOp {
                 .chain(start_steps(*vm))
                 .collect(),
             Self::Stop { vm, graceful } => vec![stop_step(*vm, *graceful)],
+            Self::StopIdle { vm, graceful, .. } => vec![
+                step(Self::ASK, Task::Ask(Ask::default())),
+                step("stop", Task::Leave(Leave::new(*vm, *graceful))),
+            ],
             Self::Restart {
                 vm,
                 graceful,

@@ -3840,6 +3840,7 @@
             "$ref": "#/components/schemas/OperationId"
           },
           "reason": {
+            "description": "What the operation does, such as `backup`. An `idle` one waits for the guest of a VM that\nnobody uses to shut down, and a stop, restart or deletion takes its place.",
             "type": "string"
           },
           "since": {
@@ -7360,6 +7361,7 @@
               "guest",
               "guestPanic",
               "requested",
+              "idle",
               "expired",
               "forced",
               "outOfMemory",
@@ -7719,6 +7721,11 @@
           {
             "const": "ttlStop",
             "description": "Stops a VM that keeps its disks when its time is up.",
+            "type": "string"
+          },
+          {
+            "const": "idleStop",
+            "description": "Asks the guest of an ephemeral VM that nobody uses to shut down.",
             "type": "string"
           }
         ]

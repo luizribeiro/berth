@@ -412,6 +412,7 @@ impl Node {
             drop: Vec::new(),
             last_run: None,
             last_stop: None,
+            idled: None,
             ran,
             inherited: Some(Inherited {
                 how: data.how,

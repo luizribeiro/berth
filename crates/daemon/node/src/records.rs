@@ -71,6 +71,10 @@ pub struct VmRow {
     #[serde(default)]
     pub ran: Option<Ran>,
     pub last_stop: Option<StopRecord>,
+    /// The run that ended or is to end because nobody used the VM. The guest was asked to shut down,
+    /// and says in its own time whether it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idled: Option<Incarnation>,
     #[serde(default)]
     pub inherited: Option<Inherited>,
     /// Whether an agent answered in an earlier run. Not known before one took long enough to tell.
@@ -622,6 +626,10 @@ impl VmRow {
             self.desired_power = DesiredPower::Stopped;
         }
         match &done.op {
+            VmOp::StopIdle { before, again, .. } if !may_have_worked(VmOp::ASK, &done.journal) => {
+                self.desired_power = *before;
+                self.idled = self.idled.filter(|_| *again);
+            }
             VmOp::SnapshotCreate { name, .. } => {
                 if done.operation.state == OpState::Succeeded {
                     if let Some(snapshot) = self.snapshots.get_mut(name) {
@@ -911,7 +919,10 @@ impl OperationRow {
         row.lock = Some(LockInfo {
             operation: id,
             since: now,
-            reason: op.kind().to_string(),
+            reason: match op {
+                VmOp::StopIdle { .. } => crate::usage::IDLE.to_owned(),
+                _ => op.kind().to_string(),
+            },
         });
         Self {
             operation: Operation {
@@ -951,6 +962,12 @@ impl OperationRow {
         let is_running = |state| state == OpState::Running;
         let waits = is_running(self.operation.state) && is_running(steps.state);
         steps.gives_up_at.filter(|_| waits)
+    }
+
+    /// Whether it does nothing that a stop, restart or deletion could not do in its place.
+    pub fn may_give_way(&self) -> bool {
+        let is_idle_stop = self.op.is_idle_stop() && self.operation.state == OpState::Running;
+        is_idle_stop || self.waits_for_guest().is_some()
     }
 
     pub const fn makes_vm(&self) -> bool {

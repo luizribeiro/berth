@@ -9,6 +9,7 @@ pub const NAMES: &[&str] = &[
     "create.after_volumes",
     "create.after_apply",
     "create.after_start",
+    "stop.after_ask",
     "stop.after_shutdown",
     "backup.after_stop",
     "backup.after_read",

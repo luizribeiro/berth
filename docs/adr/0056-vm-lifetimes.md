@@ -136,15 +136,22 @@ asks how long a VM lives asks that, and it replaces `deleted_after()` and `on_ex
 ### Stopping and deleting
 
 - An idle stop asks the agent to shut the guest down. **It never cuts the power.** Only a hard end may do that, as today.
-- If the agent refuses, the stop has failed and the VM goes on. The next attempt waits by the same backoff as a restart, as after
-  a deletion that failed.
+- The agent looks for logins and inhibitors right before it does so, because its last report can be 90 seconds old. It refuses if
+  there is one, or if it cannot tell.
+- If the agent refuses, the stop has failed and the VM goes on. The next attempt waits by the same backoff as a restart. A VM has
+  one backoff for stops and deletions, so a guest that keeps refusing can put off the hard end by up to five minutes.
 - If the agent agrees or does not answer, the guest may be going down, and nobody can bring it back. From then on its desired
   power is stopped and the reason is `idle`, however long the guest takes. If it still runs after its time to shut down, it keeps
   its power, and `vm show` names `vm stop --force`.
+- **The exception is a VM that somebody uses after that.** If its guest still runs once the idle stop is over, its desired power is
+  running again and there is an event, so it is like any other VM and can become idle again. A crash would be its end otherwise.
+  Only use that roostd has seen does this, and one that has just started has seen none.
 - Opening a stream counts itself first and is then refused if an idle stop holds the lock of the VM. The transaction that begins
   an idle stop refuses if a stream is counted. The operation carries the reason `idle` and what the agent said, so both hold after
   a restart of roostd.
-- A stop, restart or deletion that somebody asks for takes the place of an idle stop that is under way.
+- A stop, restart or deletion that somebody asks for takes the place of an idle stop that is under way. A start and other changes
+  are refused until it is over, and count as use. A console can still be opened, because its last words say why a guest does not go
+  down.
 - A deletion is for the version of the record that the decision was made for, as today. Starting or changing the VM changes it.
 - A VM that was stopped as idle gives its CPUs and memory back to the node, like one whose time is over (`must_claim`), and claims
   them again when it starts.

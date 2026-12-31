@@ -17,6 +17,8 @@ pub struct DesiredVm {
     pub restart_at: Millis,
     /// The end of its time to live, and what happens then. See [`rearm`].
     pub ends: Option<(Millis, OnExpire)>,
+    /// It runs, and nobody has used it for as long as its spec says.
+    pub is_unused: bool,
     /// roostd holds the control connection of the running VM.
     pub adopted: bool,
     /// An operation is in flight, and it alone decides.
@@ -38,13 +40,16 @@ pub enum ReconcileAction {
     Start(VmId),
     /// The VM is still up when its time is over, and keeps its disks.
     Stop(VmId),
+    /// Nobody uses the VM, so its guest may shut down.
+    StopIdle(VmId),
     /// The VM is not to stay when its time is over.
     Reap(VmId),
     /// A unit without a record. Reported and never touched.
     ReportOrphan(VmId),
 }
 
-/// Stops a VM only when its time is over: one that runs against its record may still be somebody's.
+/// Stops a VM only when its time is over or nobody uses it: one that runs against its record may still
+/// be somebody's.
 pub fn plan_reconcile(
     desired: &[DesiredVm],
     units: &[UnitState],
@@ -77,7 +82,8 @@ fn plan_vm(vm: &DesiredVm, state: ActiveState, now: Millis) -> Option<ReconcileA
         _ => {}
     }
     match state {
-        ActiveState::Active => (!vm.adopted).then_some(ReconcileAction::Adopt(vm.vm)),
+        ActiveState::Active if !vm.adopted => Some(ReconcileAction::Adopt(vm.vm)),
+        ActiveState::Active => vm.is_unused.then_some(ReconcileAction::StopIdle(vm.vm)),
         // Settles by itself.
         ActiveState::Activating | ActiveState::Deactivating => None,
         ActiveState::Inactive | ActiveState::Failed => {
@@ -157,6 +163,7 @@ mod tests {
             ended_well: false,
             restart_at: Millis(0),
             ends: None,
+            is_unused: false,
             adopted: false,
             busy: false,
         }
@@ -248,6 +255,50 @@ mod tests {
     }
 
     #[test]
+    fn only_a_vm_that_runs_and_is_heard_is_stopped_as_unused_and_its_end_comes_first() {
+        let unused = DesiredVm {
+            is_unused: true,
+            adopted: true,
+            ..desired(1)
+        };
+        let idle = [ReconcileAction::StopIdle(vm(1))];
+        let plan = |vm: &DesiredVm, state| {
+            plan_reconcile(std::slice::from_ref(vm), &[unit(1, state)], Millis(10))
+        };
+        assert_eq!(plan(&unused, ActiveState::Active), idle);
+        // Also against its record, as after a stop that its guest did not carry out.
+        let stopped = DesiredVm {
+            should_run: false,
+            ..unused.clone()
+        };
+        assert_eq!(plan(&stopped, ActiveState::Active), idle);
+        for state in [ActiveState::Activating, ActiveState::Deactivating] {
+            assert_eq!(plan(&unused, state), []);
+        }
+        let unheard = DesiredVm {
+            adopted: false,
+            ..unused.clone()
+        };
+        let adopt = [ReconcileAction::Adopt(vm(1))];
+        assert_eq!(plan(&unheard, ActiveState::Active), adopt);
+        let busy = DesiredVm {
+            busy: true,
+            ..unused.clone()
+        };
+        assert_eq!(plan(&busy, ActiveState::Active), []);
+        for (end, expected) in [
+            (OnExpire::Delete, ReconcileAction::Reap(vm(1))),
+            (OnExpire::Stop, ReconcileAction::Stop(vm(1))),
+        ] {
+            let over = DesiredVm {
+                ends: Some((Millis(10), end)),
+                ..unused.clone()
+            };
+            assert_eq!(plan(&over, ActiveState::Active), [expected]);
+        }
+    }
+
+    #[test]
     fn restarts_slow_down_until_a_run_lasts() {
         let mut backoff = Backoff::default();
         let waits: Vec<_> = (0..10).map(|_| backoff.next(Millis(100)).0).collect();
@@ -318,9 +369,9 @@ mod tests {
                         assert!(records.iter().all(|record| record.vm != vm));
                         units.retain(|unit| unit.vm != vm);
                     }
-                    ReconcileAction::Stop(_) | ReconcileAction::Reap(_) => {
-                        panic!("nothing has a time to live")
-                    }
+                    ReconcileAction::Stop(_)
+                    | ReconcileAction::StopIdle(_)
+                    | ReconcileAction::Reap(_) => panic!("nothing has a time to live"),
                 }
             }
             assert_eq!(plan_reconcile(&records, &units, Millis(0)), []);

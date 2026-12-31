@@ -5,7 +5,7 @@ mod ledger;
 mod reconcile;
 mod stopped;
 
-pub use idle::{Blind, Guest, GuestState, IdleCounter, Ports, Report, Run, Sight};
+pub use idle::{Blind, Guest, GuestState, IdleCounter, Ports, Report, Run, Sight, Since};
 pub use ledger::{
     Demand, ForwardName, Held, Holding, HostPort, Ledger, LedgerError, LedgerState, Origin,
     PortDemand,

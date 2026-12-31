@@ -125,6 +125,12 @@ impl Node {
         };
         let unit = self.unit(vm).await?;
         let row = self.row(vm).await?.record;
+        let is_console = matches!(request, StreamRequest::Console { .. });
+        let idles = (row.lock.as_ref()).filter(|lock| lock.reason == crate::usage::IDLE);
+        // A console shows why a guest does not go down, and to look at it is no use of the VM.
+        if let Some(lock) = idles.filter(|_| !is_console) {
+            return Err(locked(lock, self.deps.clock.now()));
+        }
         let Some(unit) = unit else {
             let problem = Problem::new(ProblemCode::Conflict, "the VM is not running");
             return Err(match request {
@@ -138,9 +144,7 @@ impl Node {
                     .map_or(problem, |lock| locked(lock, self.deps.clock.now())),
             });
         };
-        if !matches!(request, StreamRequest::Console { .. })
-            && let Some(why) = self.pause_for_stream(&unit)
-        {
+        if !is_console && let Some(why) = self.pause_for_stream(&unit) {
             return Err(Problem::new(ProblemCode::Conflict, why));
         }
         let port = match request {

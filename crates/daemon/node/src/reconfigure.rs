@@ -30,7 +30,7 @@ use crate::{
     definition::{no_capacity, unprocessable},
     internal,
     limits::PartOf,
-    operations::{Change, PATIENCE, event, locked},
+    operations::{Change, PATIENCE, event},
     records::{
         AgentSetup, Before, Definition, DiskRow, Inherited, Made, RunningAs, VmRow, addresses,
         grown, needs, recorded_hash,
@@ -349,7 +349,7 @@ impl Node {
             .as_ref()
             .filter(|lock| redefined || lock.reason == crate::depart::REASON)
         {
-            return Err(locked(lock, self.deps.clock.now()));
+            return Err(self.held(vm, lock));
         }
         let system = |row: &VmRow| Some(row.definition.system()?.volume);
         let next_system = system(&row);
@@ -806,7 +806,7 @@ impl Node {
         }
         let stored = self.row(source).await?;
         if let Some(lock) = &stored.record.lock {
-            return Err(locked(lock, self.deps.clock.now()));
+            return Err(self.held(source, lock));
         }
         if version(seen)? != stored.version {
             return Err(StoreError::Stale.into());
