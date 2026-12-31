@@ -48,7 +48,7 @@ roost --context home access project set practice --stop-timeout none
 roost --context home vm show web --project practice
 ```
 
-`web` keeps its timeout. A new VM can override a default, but [fleet limits](/docs/settings/) still apply.
+`web` keeps its timeout. A new VM can override a default, but [fleet limits](/docs/settings/) still apply. A project can also decide [how long its new VMs live](/docs/settings/#let-new-vms-end-by-themselves).
 
 ## Retire the practice project
 

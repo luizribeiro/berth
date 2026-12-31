@@ -35,8 +35,14 @@ been stopped, or a hard end that somebody chose.
 | `deleteAfterSeconds` | The hard end: delete it this long after its creation, used or not. | none |
 
 - **An ephemeral VM without a hard end always has the other two timers.** Where one is missing, its default is filled in, cut to
-  the limits. A VM with a hard end gets nothing else but what a limit fills in when it is made, as `--delete-after` does today. So
-  no order of changes leads to an ephemeral VM that nothing would ever delete.
+  the limits. A VM whose hard end somebody names gets nothing else but what a limit fills in when it is made, as `--delete-after`
+  does today. So no order of changes leads to an ephemeral VM that nothing would ever delete.
+- **A hard end that a limit fills in switches no timer off.** The new VM gets the other two as if it had no hard end. Otherwise a VM
+  that nobody uses would run until then, and if only one node has such a limit, that would depend on where the VM was placed.
+- **Beside a hard end, a VM that a guest makes never gets a built-in timer**, whether the grant or a limit filled that end in. It
+  gets only timers that somebody has set, as a default or as a limit for the timer. Workers do work that Roost may not see as use,
+  and a fleet that limits `ttlSeconds` today must not begin to stop its workers after an hour. Without a hard end, such a VM gets
+  both timers like any other.
 - `persistent` is `true` by default until step 5, and `false` from then on. Naming one of the three timers without it makes the VM
   ephemeral, whatever the default is. Naming one together with `persistent: true` is an error.
 - The first two timers are at most 90 days, and an idle timeout is at least 5 minutes. The guest reports every 30 seconds, and a
@@ -206,6 +212,10 @@ asks how long a VM lives asks that, and it replaces `deleted_after()` and `on_ex
 Reading a `Manifest` gives every VM without `persistent` the value `true`. The client, the converger and roostd all read the file
 through that type. They have to agree, because roostd lets the converger do only what the file says.
 
+An older `roost apply` does not know the word and leaves it out. So a create that names a manager and says nothing about the
+lifetime makes a persistent VM, whatever the defaults say, the built-in one included. It takes `vm.persist`, and is refused under
+the limit `persistent: false`, as if it had said so.
+
 A VM that exists reaches less by itself only when it becomes ephemeral, and never more. Whoever moves the end of an ephemeral VM, or
 keeps it, has said nothing about the network. A PUT that names an interface and leaves out its reach, although somebody chose that,
 goes back to the default, as with any other field, and that can be more.
@@ -227,8 +237,8 @@ were called, and it reaches no further than the widest of them. If the VM had no
   is refused. The other three concern only ephemeral VMs. The limit `ttlSeconds` keeps its meaning: every VM needs an end within
   that time, and `deleteAfterSeconds` is one.
   - `persistent: true` is no limit, and is refused.
-  - With `persistent: false`, `protected: true` without a word about the lifetime is refused, and so is a new VM from a manifest,
-    because every declared VM is persistent.
+  - With `persistent: false`, `protected: true` without a word about the lifetime is refused, whether that is a limit or a default.
+    Under the limit, so is a new VM from a manifest, because every declared VM is persistent.
   - No hard end is filled in for a VM that exists. It counts from the creation, so it could be over already.
   - A PUT that keeps the hard end of a VM and drops one of the other timers is refused if there is a limit for that timer.
   - **A VM that moves exists already**, so `persistent: false` of the fleet or of a project does not hold for it. That of the node
@@ -242,7 +252,10 @@ were called, and it reaches no further than the widest of them. If the VM had no
   using it, by moving its hard end, or by running it where nobody can see whether it is used, such as without an agent. Whoever
   has to rule that out sets `limits.vm.deleteAfterSeconds`.
 - **Defaults** are for projects and the fleet. A node has only limits, because how long a VM lives must not depend on where it was
-  placed. A change of a default concerns only new VMs.
+  placed. A change of a default concerns only new VMs. If somebody takes back the `persistent: true` of a VM that exists, a
+  default does not make it ephemeral. Today's defaults for the timers reach such a VM only if somebody takes back a timer or its
+  hard end, or makes a persistent VM ephemeral. That takes `vm.power` if the VM could be stopped sooner by it, and `vm.delete` if
+  it could be deleted sooner.
 - **Shorter lives.** Giving a VM an idle timeout, or a shorter one, takes `vm.power`. Making it ephemeral, or shortening how long
   it is kept, takes `vm.delete`.
 - **Guests with a grant.** `persistent` in a grant works like `nested`: it answers for `vm.persist` when the guest makes a VM, and
@@ -292,7 +305,8 @@ No step changes how long an existing VM lives. Each can wait for as long as the 
 - On a Mac, a VM with a network card is never stopped as idle until the agent can report connections from outside.
 - A guest that agrees to shut down and then hangs keeps its memory until somebody looks at it.
 - From step 3 on, a role with `vm.create` and without `vm.persist` has to say `--ephemeral` until the default changes.
-- A client that makes VMs with the API and wants them to stay has to say `persistent: true` before step 5.
+- A client that makes VMs with the API and wants them to stay has to say `persistent: true` before step 5, unless it names itself
+  as their manager.
 
 ## Alternatives
 

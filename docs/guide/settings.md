@@ -1,6 +1,6 @@
 ---
 title: Defaults and limits
-description: Trace a new VM's settings to their source, set fleet and project limits, test a request and clear the changes.
+description: Trace a new VM's settings to their source, set fleet and project limits, choose how long new VMs live and clear the changes.
 ---
 
 Give VMs in `lab` a minute to shut down and cap them at one CPU each. A VM can request a different timeout. An explicit CPU request still has to fit the limit.
@@ -25,6 +25,8 @@ Check `DEFAULT` and `FROM` for [guest agent installation](/docs/guest-agent/) an
 3. Node defaults
 4. Fleet defaults
 5. Built-in defaults
+
+Nodes have no say in [how long a new VM lives](#let-new-vms-end-by-themselves) by default. For that, the project comes right before the fleet.
 
 `AT MOST` and `SAYS` show the strictest applicable limit and who set it. Local limits in `node.toml` also apply. If `MANAGER` names a [configuration manager](/docs/declarative/), edit its configuration.
 
@@ -73,12 +75,35 @@ Roost reduces the built-in default of two CPUs to one, so the second request can
 
 Some limits decide how long VMs stay. `--vm-persistent off` allows no new VM that stays until somebody deletes it. With `--max-delete-after 30d`, a new ephemeral VM is deleted after 30 days unless it asks for less. Set both to give every new VM an end, including one whose request says nothing about it. VMs that you declare in a manifest are persistent, so `--vm-persistent off` refuses new ones. A persistent VM that exists can still move to another node, unless that node's own configuration has this limit.
 
+## Let new VMs end by themselves
+
+A new VM is persistent unless you say otherwise. It stays until somebody deletes it. With `--persistent off`, new VMs in a project are ephemeral by default. Roost stops such a VM when nobody uses it and deletes it after it has been stopped for a while. Use the same options with `fleet settings` to set this for everybody.
+
+```sh
+roost --context home --via attic access project set lab --persistent off --idle-timeout 2h --keep-stopped 14d
+roost --context home --via attic settings show --project lab --node attic
+```
+
+Look for `persistent`, `idleTimeoutSeconds` and `keepStoppedSeconds` from project `lab`. If you set `--persistent off` alone, Roost stops the VM after an hour without use and deletes it seven days later.
+
+- **Only new VMs follow the default.** Setting, changing or clearing it leaves the lifetime of every existing VM alone. Today's timers reach such a VM only if somebody takes back one of its timers or its hard end, or makes a persistent VM ephemeral. That takes `vm.power` if the VM could then be stopped sooner, and `vm.delete` if it could be deleted sooner. VMs that you [declare in a manifest](/docs/declarative/) are persistent whatever the default is.
+- **The project comes before the fleet.** With `--persistent on`, the new VMs of one project stay even if the fleet says `off`. Limits still apply to both.
+- **A persistent VM takes `vm.persist`.** Where new VMs are ephemeral by default, [`vm.create`](/docs/access/#give-ana-a-project) is enough for a request that says nothing about it.
+- **The two timers also work without `--persistent off`.** They apply to every new ephemeral VM whose request names no hard end, so `settings show` lists them even if new VMs are persistent by default. It marks what holds only for ephemeral VMs with `if ephemeral`. An idle timeout is at least five minutes, and neither timer can be longer than 90 days.
+- **With `--keep-stopped 0s`, stopping an ephemeral VM deletes it.** Such a new VM can reach the internet but [not your local network](/docs/networking/).
+- **Deletion protection needs a persistent VM.** Where new VMs are ephemeral by default, a request for a protected VM also has to ask for a persistent one.
+
+There is no default for a hard end. Use the limit `--max-delete-after`, which also gives an end to new ephemeral VMs that name none. The two timers stay as they would be without it, so Roost still stops and deletes a VM that nobody uses. A worker that a VM creates with a [grant](/docs/grants/) can be busy with work that Roost doesn't see as use. If it has a hard end, it gets only the timers that you set for the project or the fleet.
+
+Update all nodes and clients before you set these defaults. An older home node refuses to store them, and any other older node ignores them and creates a persistent VM. An older client can read settings that have them, but refuses to write them back. VMs that you declare with an older `roost apply` stay persistent. If every new VM must have an end, set the limits, because a node that doesn't know a limit creates no VMs under it.
+
 ## Clear the example settings
 
 Use `none` to remove a value at the level where you set it. For a fleet that started with these fields unset, clear just the examples and verify the result.
 
 ```sh
-roost --context home --via attic access project set lab --stop-timeout none
+roost --context home --via attic access project set lab --stop-timeout none \
+  --persistent none --idle-timeout none --keep-stopped none
 roost --context home --via attic fleet settings --project lab --vm-vcpus none
 roost --context home --via attic fleet settings --stop-timeout none --vm-vcpus none
 roost --context home --via attic fleet settings
