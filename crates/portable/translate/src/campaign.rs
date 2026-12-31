@@ -388,7 +388,10 @@ impl<T: Translate, V: Simulation<T>> Campaign<T, V> {
                 Ok(Some(EndpointIn::Opened(stream, Ok(fd))))
             }
             EndpointOut::AgentCommand(call, command) => {
-                if matches!(command, AgentCommand::Shutdown { reboot: false }) {
+                if matches!(
+                    command,
+                    AgentCommand::Shutdown { reboot: false } | AgentCommand::ShutdownIfUnused
+                ) {
                     self.machine.vmm().guest(self.now, GuestAction::Poweroff);
                 }
                 Ok(Some(EndpointIn::AgentReply(call, Ok(Ack::Done))))

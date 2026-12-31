@@ -53,6 +53,12 @@
     }
   },
   {
+    "title": "shutdown_if_unused",
+    "value": {
+      "t": "shutdown_if_unused"
+    }
+  },
+  {
     "title": "report",
     "value": {
       "t": "report"

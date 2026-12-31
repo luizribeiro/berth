@@ -67,6 +67,8 @@ pub enum AgentRefusal {
     NotFound,
     /// The guest's rights or its administrator forbid it.
     NotAllowed,
+    /// Somebody needs the guest, or nobody can tell.
+    InUse,
     #[serde(other)]
     Other,
 }

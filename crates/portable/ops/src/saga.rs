@@ -111,6 +111,7 @@ pub fn vmm_problem(error: BackendError) -> Problem {
         ErrorKind::AgentRefused(refusal) => match refusal {
             AgentRefusal::NotFound => ProblemCode::GuestNotFound,
             AgentRefusal::NotAllowed => ProblemCode::GuestNotAllowed,
+            AgentRefusal::InUse => ProblemCode::PreconditionFailed,
             AgentRefusal::Other => ProblemCode::GuestRefused,
         },
         ErrorKind::Timeout(_) => ProblemCode::Timeout,

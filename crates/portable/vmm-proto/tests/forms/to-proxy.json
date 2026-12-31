@@ -364,6 +364,23 @@
       "c": {
         "cmd": {
           "c": {
+            "t": "shutdown_if_unused"
+          },
+          "t": "agent"
+        },
+        "id": 7,
+        "timeout": 5000,
+        "vm": "01a2aab6-3e80-7101-8101-010101010101"
+      },
+      "t": "cmd"
+    }
+  },
+  {
+    "title": "cmd agent",
+    "value": {
+      "c": {
+        "cmd": {
+          "c": {
             "t": "report"
           },
           "t": "agent"

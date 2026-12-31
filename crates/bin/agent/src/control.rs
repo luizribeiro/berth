@@ -4,6 +4,7 @@ use roost_agent_proto::{AgentErrorCode, ApiKey, FromAgent, ToAgent};
 use tokio::{net::UnixStream, select, sync::watch};
 
 use crate::{
+    activity,
     metadata::Metadata,
     renewal::Work,
     report,
@@ -75,6 +76,13 @@ async fn answer<E: std::fmt::Display>(
         },
         Ok(ToAgent::Shutdown { reboot }) => match rules.shutdown() {
             Ok(()) => system::shutdown(reboot).await,
+            Err(refused) => Err(refused),
+        },
+        Ok(ToAgent::ShutdownIfUnused) => match rules.shutdown() {
+            Ok(()) => match activity::nobody_needs_it(activity::gather().await) {
+                Ok(()) => system::shutdown(false).await,
+                Err(in_use) => Err(in_use),
+            },
             Err(refused) => Err(refused),
         },
         Ok(ToAgent::Metadata(new)) => rules.ssh_keys().and_then(|()| metadata.apply(&new)),
@@ -230,6 +238,7 @@ mod tests {
                 for request in [
                     ToAgent::Metadata(metadata),
                     ToAgent::Shutdown { reboot: false },
+                    ToAgent::ShutdownIfUnused,
                     ToAgent::Report,
                     ToAgent::Processes,
                 ] {

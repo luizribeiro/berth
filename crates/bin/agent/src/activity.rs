@@ -2,8 +2,10 @@
 
 use std::{path::Path, process::Stdio, time::Duration};
 
-use roost_agent_proto::GuestActivity;
+use roost_agent_proto::{AgentError, AgentErrorCode, GuestActivity};
 use tokio::{process::Command, time::timeout};
+
+use crate::wire::agent_error;
 
 /// It speaks to logind, and is there wherever logind is.
 const LOGINCTL: &str = "loginctl";
@@ -14,6 +16,21 @@ const PATIENCE: Duration = Duration::from_secs(2);
 /// `None` if nobody can tell, because the guest has no logind or it does not answer.
 pub async fn gather() -> Option<GuestActivity> {
     ask(LOGINCTL.as_ref()).await
+}
+
+/// Whether the guest may go down for want of anybody who uses it.
+pub fn nobody_needs_it(activity: Option<GuestActivity>) -> Result<(), AgentError> {
+    let why = match activity {
+        None => "cannot tell whether somebody is logged in",
+        Some(GuestActivity {
+            logged_in: true, ..
+        }) => "somebody is logged in",
+        Some(GuestActivity {
+            inhibited: true, ..
+        }) => "something in the guest inhibits it",
+        Some(_) => return Ok(()),
+    };
+    Err(agent_error(AgentErrorCode::InUse, why))
 }
 
 async fn ask(loginctl: &Path) -> Option<GuestActivity> {
@@ -186,6 +203,25 @@ mod tests {
             assert_eq!(activity.inhibited, expected, "{inhibited}");
             assert!(!activity.logged_in);
         }
+    }
+
+    #[test]
+    fn a_guest_goes_down_for_want_of_use_only_if_it_knows_that_nobody_needs_it() {
+        for (logged_in, inhibited, expected) in [
+            (false, false, None),
+            (true, false, Some("somebody is logged in")),
+            (true, true, Some("somebody is logged in")),
+            (false, true, Some("something in the guest inhibits it")),
+        ] {
+            let activity = GuestActivity {
+                logged_in,
+                inhibited,
+            };
+            let refused = nobody_needs_it(Some(activity)).err();
+            assert_eq!(refused.map(|error| error.message).as_deref(), expected);
+        }
+        let blind = nobody_needs_it(None).unwrap_err();
+        assert_eq!(blind.code, AgentErrorCode::InUse);
     }
 
     #[test]

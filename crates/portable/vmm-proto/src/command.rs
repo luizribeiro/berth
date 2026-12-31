@@ -85,6 +85,9 @@ pub enum AgentCommand {
     Shutdown {
         reboot: bool,
     },
+    /// The same without a reboot, if nobody needs the guest. Its agent looks at that last, because the
+    /// host hears of a login up to half a minute later.
+    ShutdownIfUnused,
     /// Answered by [`crate::AgentEvent::Report`], then `Ack::Done`.
     Report,
     Processes,

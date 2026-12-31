@@ -288,7 +288,11 @@ fn is_honest(error: &BackendError) -> bool {
 
 /// Whether anything but the reply could show that the command was obeyed.
 const fn has_effect(command: &VmmCommand) -> bool {
-    command.is_lifecycle() || matches!(command, VmmCommand::Agent(AgentCommand::Shutdown { .. }))
+    let shuts_down = matches!(
+        command,
+        VmmCommand::Agent(AgentCommand::Shutdown { .. } | AgentCommand::ShutdownIfUnused)
+    );
+    command.is_lifecycle() || shuts_down
 }
 
 /// What an error says about the effect of the command.
@@ -718,7 +722,9 @@ impl Checker {
                 return None;
             }
             VmmCommand::Stop(StopMode::Acpi)
-            | VmmCommand::Agent(AgentCommand::Shutdown { reboot: false }) => {
+            | VmmCommand::Agent(
+                AgentCommand::Shutdown { reboot: false } | AgentCommand::ShutdownIfUnused,
+            ) => {
                 state.add_latent(LatentCause::Guest(GuestAction::Poweroff), false);
             }
             VmmCommand::Reset => {

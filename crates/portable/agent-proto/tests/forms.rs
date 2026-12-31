@@ -35,6 +35,7 @@ fn what_the_host_asks() {
             api_key: ApiKey::new([7; ApiKey::LEN]),
         },
         ToAgent::Shutdown { reboot: true },
+        ToAgent::ShutdownIfUnused,
         ToAgent::Report,
         ToAgent::Processes,
         ToAgent::Metadata(GuestMetadata {

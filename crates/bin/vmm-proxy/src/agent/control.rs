@@ -329,6 +329,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Talk<R, W> {
     ) -> (Result<Ack, BackendError>, Result<(), WireError>) {
         let question = match command {
             AgentCommand::Shutdown { reboot } => ToAgent::Shutdown { reboot },
+            AgentCommand::ShutdownIfUnused => ToAgent::ShutdownIfUnused,
             AgentCommand::Report => ToAgent::Report,
             AgentCommand::Processes => ToAgent::Processes,
             AgentCommand::SetMetadata(metadata) => ToAgent::Metadata(metadata),

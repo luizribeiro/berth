@@ -37,6 +37,10 @@ pub enum ToAgent {
         #[doc(alias = "agent.reboot")]
         reboot: bool,
     },
+    /// Refused with [`AgentErrorCode::InUse`] if somebody is logged in or something inhibits it, and
+    /// also if the guest cannot tell. A message of its own, because an agent that does not know it must
+    /// not shut down.
+    ShutdownIfUnused,
     Report,
     Processes,
     #[doc(alias = "agent.metadata")]
@@ -79,6 +83,8 @@ pub enum AgentErrorCode {
     ConnectionRefused,
     /// The guest's administrator does not allow it.
     Refused,
+    /// Somebody needs the guest, or nobody can tell.
+    InUse,
     #[serde(other)]
     Failed,
 }

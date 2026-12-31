@@ -267,6 +267,20 @@ async fn the_agent_is_asked_and_its_answers_are_cleaned() {
         let refused = tokio::join!(asked, answered).0.unwrap_err();
         assert_eq!(refused.kind, ErrorKind::AgentRefused(AgentRefusal::Other));
         assert_eq!(refused.message, "the guest says: no ");
+
+        let shutdown = agent(AgentCommand::ShutdownIfUnused);
+        let asked = client.command(shutdown, COMMAND);
+        let answered = async {
+            let question = guest.hear::<ToAgent>().await;
+            assert_eq!(question, ToAgent::ShutdownIfUnused);
+            let error = AgentError {
+                code: AgentErrorCode::InUse,
+                message: "somebody is logged in".into(),
+            };
+            guest.say(&FromAgent::Error(error)).await;
+        };
+        let refused = tokio::join!(asked, answered).0.unwrap_err();
+        assert_eq!(refused.kind, ErrorKind::AgentRefused(AgentRefusal::InUse));
     })
     .await;
 }

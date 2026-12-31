@@ -402,7 +402,7 @@ impl Pending {
                 | VmmCommand::SetPaused { .. }
                 | VmmCommand::RetryDisk { .. }
                 | VmmCommand::OpenStream { .. }
-                | VmmCommand::Agent(AgentCommand::Shutdown { .. })
+                | VmmCommand::Agent(AgentCommand::Shutdown { .. } | AgentCommand::ShutdownIfUnused)
         )
     }
 }

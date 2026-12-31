@@ -33,6 +33,7 @@ pub fn refused(error: &AgentError) -> BackendError {
     let refusal = match error.code {
         AgentErrorCode::NotFound => AgentRefusal::NotFound,
         AgentErrorCode::PermissionDenied | AgentErrorCode::Refused => AgentRefusal::NotAllowed,
+        AgentErrorCode::InUse => AgentRefusal::InUse,
         _ => AgentRefusal::Other,
     };
     BackendError::agent_refused(refusal, format!("{who}: {message}"))

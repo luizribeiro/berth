@@ -151,6 +151,7 @@ fn to_backend() -> Vec<ToBackend> {
             },
             VmmCommand::Cancel { cmd: CmdId(6) },
             VmmCommand::Agent(AgentCommand::Shutdown { reboot: false }),
+            VmmCommand::Agent(AgentCommand::ShutdownIfUnused),
             VmmCommand::Agent(AgentCommand::Report),
             VmmCommand::Agent(AgentCommand::Processes),
         ]
@@ -572,6 +573,7 @@ fn vmctl_can_only_do_what_a_start_and_a_stop_need() {
             VmmCommand::Agent(AgentCommand::Shutdown { reboot: true }),
             false,
         ),
+        (VmmCommand::Agent(AgentCommand::ShutdownIfUnused), false),
         (VmmCommand::Agent(AgentCommand::Report), false),
         (VmmCommand::Agent(AgentCommand::Processes), false),
         (VmmCommand::Pause, false),
