@@ -3,20 +3,25 @@
 
 mod common;
 
-use std::{collections::BTreeSet, panic::resume_unwind, sync::Mutex, thread};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    panic::resume_unwind,
+    sync::Mutex,
+    thread,
+};
 
 use roost_api::{
-    DesiredPower, EventQuery, OpKind, OpState, ProblemCode, SnapshotVm, Step, Verdict,
+    DesiredPower, EventQuery, OpKind, OpState, ProblemCode, PutVm, SnapshotVm, Step, Verdict,
 };
-use roost_auth::{AllowReason, SystemTask};
+use roost_auth::{AllowReason, Privilege, SystemTask};
 use roost_caps::Cap;
 use roost_host::HostEffects;
 use roost_privd_proto::{
     CoreRequest, HostRefusal, HostRequest, RefusalKind, StorageRequest, UnitVerb, VolumeOp,
 };
-use roost_service::{Clock, DeleteOptions, PowerOptions, PowerVerb};
+use roost_service::{Clock, DeleteOptions, NodeConfig, PowerOptions, PowerVerb, WriteOptions};
 use roost_spec::VmPhase;
-use roost_types::{Millis, Name, VmId};
+use roost_types::{Labels, Manager, Millis, Name, VmId};
 use roost_vmm_proto::{Ack, Hint, StopCause, StopMode, VmmEvent};
 use serde_json::{Value, json};
 
@@ -57,6 +62,13 @@ async fn stopped(node: &Node, called: &str) -> VmId {
     let vm = runs(node, called, WEEK).await;
     node.power(vm, PowerVerb::Stop).await;
     vm
+}
+
+/// In how many seconds the VM goes if nobody does anything.
+async fn goes_in(world: &World, node: &Node, vm: VmId) -> u64 {
+    passes(world, STEP).await;
+    let goes_at = node.vm(vm).await.status.delete_at.unwrap();
+    (goes_at.0 - world.clock.now().0) / 1_000
 }
 
 /// The names of the VMs that there are.
@@ -213,6 +225,130 @@ fn whoever_changes_a_stopped_vm_while_roostd_starts_has_the_whole_time_again() {
     }
 }
 
+/// With 0, stopping the VM deletes it. Whoever stopped it before that was set has not done so.
+#[tokio::test]
+async fn whoever_lets_a_stopped_vm_go_at_once_has_a_week_to_think_again() {
+    let world = World::new();
+    let node = world.boot().await;
+    let ways = ["patch", "put", "manager", "persistent"];
+    let mut vms = Vec::new();
+    for way in ways {
+        let vm = stopped(&node, way).await;
+        if way == "persistent" {
+            node.lives(vm, json!({ "persistent": true })).await;
+        }
+        vms.push((way, vm));
+    }
+    let zero = json!({
+        "persistent": false,
+        "idleTimeoutSeconds": 3600,
+        "keepStoppedSeconds": 0,
+    });
+    for (way, vm) in &vms {
+        if !["put", "manager"].contains(way) {
+            node.lives(*vm, zero.clone()).await;
+            continue;
+        }
+        let mut spec = serde_json::to_value(node.vm(*vm).await.spec).unwrap();
+        spec["keepStoppedSeconds"] = json!(0);
+        let entry = PutVm {
+            labels: Labels::default(),
+            spec: serde_json::from_value(spec).unwrap(),
+        };
+        let options = WriteOptions {
+            adopt: true,
+            manager: (*way == "manager").then(|| Manager::on(name("nix"), node.me())),
+            ..WriteOptions::default()
+        };
+        let permit = node.on_with("vm.put", *vm, &[Privilege::VmDelete]).await;
+        assert!(node.vms.put(&permit, entry, options).await.unwrap().changed);
+    }
+    passes(&world, Millis(20_000)).await;
+    assert_eq!(there(&node).await, named(ways));
+    for (way, vm) in &vms {
+        assert_eq!(node.vm(*vm).await.spec.keep_stopped_seconds, Some(0));
+        let left = goes_in(&world, &node, *vm).await;
+        assert!(left.abs_diff(WEEK) < 60, "{way}: {left}");
+    }
+}
+
+/// Less than an hour leaves nobody the time to react to a change.
+#[tokio::test]
+async fn whoever_stops_a_vm_has_to_know_that_it_goes_within_the_hour() {
+    let world = World::new();
+    let node = world.boot().await;
+    let changes: [(u64, &[u64], u64); 8] = [
+        (600, &[600], 600),
+        (600, &[1_800], 1_800),
+        (600, &[1_800, 600], WEEK),
+        (600, &[WEEK, 600], WEEK),
+        (1_800, &[600], WEEK),
+        // Whoever means days may write this.
+        (WEEK, &[7], WEEK),
+        (WEEK, &[3_599], WEEK),
+        (WEEK, &[3_600], 3_600),
+    ];
+    for (n, (before, after, kept)) in changes.into_iter().enumerate() {
+        let vm = runs(&node, &format!("vm-{n}"), before).await;
+        node.power(vm, PowerVerb::Stop).await;
+        for keep in after {
+            node.lives(vm, json!({ "keepStoppedSeconds": keep })).await;
+        }
+        let left = goes_in(&world, &node, vm).await;
+        assert!(left.abs_diff(kept) < 60, "{before} {after:?}: {left}");
+    }
+}
+
+/// The spec says nothing of the time that it is kept for.
+#[tokio::test]
+async fn a_limit_of_the_node_is_news_to_whoever_stopped_a_vm_that_was_to_stay() {
+    let mut world = World::new();
+    world.config = NodeConfig::parse("limits.vm = { keepStoppedSeconds = 60 }").unwrap();
+    let node = world.boot().await;
+    let vm = id(&node.create("web", json!({ "runStrategy": "manual" })).await);
+    node.power(vm, PowerVerb::Start).await;
+    node.power(vm, PowerVerb::Stop).await;
+    node.lives(vm, json!({ "persistent": false })).await;
+    assert_eq!(node.vm(vm).await.spec.keep_stopped_seconds, Some(60));
+    let left = goes_in(&world, &node, vm).await;
+    assert!(left.abs_diff(WEEK) < 60, "{left}");
+}
+
+/// The guest goes down while the VM is to go at once, and the host does not carry the change out.
+#[tokio::test]
+async fn a_change_that_the_host_refused_is_news_to_whoever_ended_the_vm() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = runs(&node, "web", 3_600).await;
+    let mut proxy = connected(&world, vm).await;
+    let is_apply =
+        |request: &HostRequest| matches!(request, HostRequest::Core(CoreRequest::Apply { .. }));
+    let apply = world.host.hold_next(is_apply);
+    let refusal = HostRefusal::new(RefusalKind::Io, "the disk is broken");
+    world.host.fake.refuse_next(is_apply, refusal);
+    let change = json!({ "keepStoppedSeconds": 0, "memory": { "mib": 512 } });
+    let change = node.patch(vm, change, WriteOptions::default());
+    let ends = async {
+        apply.reached.notified().await;
+        assert_eq!(node.vm(vm).await.spec.keep_stopped_seconds, Some(0));
+        world.host.looked().await;
+        let look = world.host.hold_a_look().await;
+        apply.open.notify_one();
+        look
+    };
+    let (refused, look) = tokio::join!(change, ends);
+    assert!(refused.unwrap_err().detail.contains("the disk is broken"));
+    assert_eq!(node.vm(vm).await.spec.keep_stopped_seconds, Some(3_600));
+    proxy.tell(poweroff()).await;
+    world.host.fake.exit(&vm, 0).unwrap();
+    look.open.notify_one();
+    let left = goes_in(&world, &node, vm).await;
+    assert!(left.abs_diff(3_600) < 60, "{left}");
+    node.lives(vm, json!({ "keepStoppedSeconds": 0 })).await;
+    let left = goes_in(&world, &node, vm).await;
+    assert!(left.abs_diff(WEEK) < 60, "{left}");
+}
+
 #[tokio::test]
 async fn a_note_that_could_not_be_taken_away_is_put_right() {
     let world = World::new();
@@ -274,9 +410,32 @@ async fn a_start_by_the_host_leaves_no_note_about_the_run_before() {
     .await;
 }
 
+/// The record of the VM follows such a run only after a look. If the host loses all trace of it, the one
+/// before it is the last one again.
+#[tokio::test]
+async fn a_run_that_the_host_starts_says_nothing_of_what_whoever_ended_the_last_one_knew() {
+    let world = World::new();
+    let node = world.boot().await;
+    let vm = stopped(&node, "web").await;
+    node.lives(vm, json!({ "keepStoppedSeconds": 0 })).await;
+    world.host.looked().await;
+    let look = world.host.hold_a_look().await;
+    let verb = UnitVerb::Start;
+    let start = CoreRequest::Unit { vm, verb };
+    world.host.call(start.into()).await.unwrap();
+    let before = node.activity(vm).await.unwrap();
+    let next = world.host.hold_next(is_look);
+    look.open.notify_one();
+    next.reached.notified().await;
+    let after = node.activity(vm).await.unwrap();
+    assert_eq!(after["run"], before["run"]);
+    assert_eq!(after["expectedSeconds"], Value::Null);
+    next.open.notify_one();
+}
+
 /// How the last run of a VM can end, and whether the VM goes at once if its spec says that nobody
 /// wants it once it is stopped. In every other case somebody has a week to notice.
-const ENDS: [(End, bool); 61] = {
+const ENDS: [(End, bool); 67] = {
     use End::*;
     [
         (Stop, true),
@@ -285,6 +444,7 @@ const ENDS: [(End, bool); 61] = {
         (StopThatWaits, true),
         (StopAfterAStart, true),
         (StopDuringALook, true),
+        (StopThenZeroThenStop, true),
         (Poweroff, true),
         (PoweroffHint, true),
         (IdleStop, true),
@@ -298,6 +458,12 @@ const ENDS: [(End, bool); 61] = {
         (StopThenAStartUnseen, false),
         (StopThenAStartByTheHost, false),
         (StopThenARestore, false),
+        // Whoever ended it did not delete it then.
+        (StopThenZero, false),
+        (StopThenTwoChanges, false),
+        (PoweroffThenZero, false),
+        (IdleStopThenZero, false),
+        (ZeroDuringAnIdleStop, false),
         (PoweroffDuringAStart, false),
         (PoweroffByTheHost, false),
         (ExitWithoutAWord, false),
@@ -356,6 +522,8 @@ enum End {
     StopAfterAStart,
     /// The node has read the records of its VMs, and somebody starts and stops one of them.
     StopDuringALook,
+    /// The VM is down already, but now a stop deletes it.
+    StopThenZeroThenStop,
     Poweroff,
     PoweroffHint,
     IdleStop,
@@ -375,6 +543,15 @@ enum End {
     StopThenAStartByTheHost,
     /// The VM gets the disks of an earlier time.
     StopThenARestore,
+    StopThenZero,
+    /// It was to go at once, then later, and then at once after all.
+    StopThenTwoChanges,
+    /// The node has not noted the end yet.
+    PoweroffThenZero,
+    /// The guest is down, but the idle stop may not have ended yet.
+    IdleStopThenZero,
+    /// The guest takes its time.
+    ZeroDuringAnIdleStop,
     /// Somebody is told that the VM is up.
     PoweroffDuringAStart,
     /// Somebody on the host pressed the button, and could not note that.
@@ -487,9 +664,8 @@ fn goes(end: End, at_once: bool) {
             // On a busy machine, the deletion takes longer than the looks.
             is_gone(&node).await;
         } else {
-            let goes_at = node.vm(vm).await.status.delete_at.unwrap();
-            let in_a_week = world.clock.now().after(Millis(WEEK * 1_000));
-            assert!(in_a_week.0.abs_diff(goes_at.0) < MINUTE.0);
+            let left = goes_in(&world, &node, vm).await;
+            assert!(left.abs_diff(WEEK) < 60, "{left}");
         }
     });
     if !at_once {
@@ -509,11 +685,12 @@ fn goes(end: End, at_once: bool) {
 impl End {
     async fn happens(self, world: &World, node: &Node) -> VmId {
         let host = &world.host.fake;
-        let now = json!({ "keepStoppedSeconds": 0, "idleTimeoutSeconds": 3600 });
+        // A shorter time that comes after the end would be news to whoever ended the VM.
+        let later = json!({ "keepStoppedSeconds": 3600, "idleTimeoutSeconds": 3600 });
         match self {
             Self::NeverRan => {
                 let vm = id(&node.create("web", json!({ "runStrategy": "manual" })).await);
-                node.lives(vm, now).await;
+                node.lives(vm, later).await;
                 return vm;
             }
             Self::Expired => {
@@ -523,7 +700,7 @@ impl End {
                 world.clock.pass(HOUR);
                 node.settled(vm, VmPhase::Stopped).await;
                 // Only a persistent VM is stopped at an end, and somebody may change it later.
-                let mut ephemeral = now;
+                let mut ephemeral = later;
                 (ephemeral["ttlSeconds"], ephemeral["onExpire"]) = (Value::Null, Value::Null);
                 node.lives(vm, ephemeral).await;
                 return vm;
@@ -544,7 +721,7 @@ impl End {
                     assert_eq!(node.finished(&done.unwrap()).await.error, None);
                 }
                 // Only a persistent VM has snapshots.
-                node.lives(vm, now).await;
+                node.lives(vm, later).await;
                 return vm;
             }
             Self::GivenUpBeforeItRan => {
@@ -574,6 +751,8 @@ impl End {
             | Self::IdleStopThenUnit
             | Self::IdleStopThenKill
             | Self::IdleStopThenSignal
+            | Self::IdleStopThenZero
+            | Self::ZeroDuringAnIdleStop
             | Self::IdleStopUnseen
             | Self::IdleStopUnanswered => return self.happens_unused(world, node).await,
             _ => {}
@@ -584,12 +763,14 @@ impl End {
                     json!({ "runStrategy": "manual", "cloudInit": { "userData": "#!/bin/sh" } });
                 let vm = id(&node.create("web", spec).await);
                 node.power(vm, PowerVerb::Start).await;
-                node.lives(vm, now).await;
+                node.lives(vm, json!({ "keepStoppedSeconds": 0 })).await;
                 vm
             }
             _ => runs(node, "web", 0).await,
         };
         let mut proxy = connected(world, vm).await;
+        // Whoever ends the VM right after a change may not have heard of it.
+        world.host.looked().await;
         match self {
             Self::Stop => ask(node, vm, PowerOptions::default()).await,
             Self::Force => {
@@ -640,7 +821,13 @@ impl End {
             }
             Self::StopThatWaits => {
                 host.ignore_the_power_button(vm);
+                // Only the stop knows by now that it deletes the VM.
+                let gate = world.host.hold_a_look().await;
+                for keep in [3_600, 0] {
+                    node.lives(vm, json!({ "keepStoppedSeconds": keep })).await;
+                }
                 ask(node, vm, PowerOptions::default()).await;
+                gate.open.notify_one();
                 assert!(node.vm(vm).await.status.lock.is_some());
             }
             Self::StopAfterAStart => {
@@ -652,10 +839,37 @@ impl End {
                 node.power(vm, PowerVerb::Stop).await;
                 let gate = world.host.hold_a_look().await;
                 node.power(vm, PowerVerb::Start).await;
+                node.lives(vm, json!({ "keepStoppedSeconds": 0 })).await;
                 node.power(vm, PowerVerb::Stop).await;
                 gate.open.notify_one();
-                passes(world, STEP).await;
+            }
+            Self::StopThenZero | Self::StopThenZeroThenStop => {
+                node.lives(vm, json!({ "keepStoppedSeconds": 3600 })).await;
+                let gate = world.host.hold_a_look().await;
+                node.power(vm, PowerVerb::Stop).await;
                 node.lives(vm, json!({ "keepStoppedSeconds": 0 })).await;
+                gate.open.notify_one();
+                if self == Self::StopThenZeroThenStop {
+                    passes(world, Millis(20_000)).await;
+                    ask(node, vm, PowerOptions::default()).await;
+                }
+            }
+            Self::StopThenTwoChanges => {
+                let gate = world.host.hold_a_look().await;
+                node.power(vm, PowerVerb::Stop).await;
+                for keep in [3_600, 0] {
+                    node.lives(vm, json!({ "keepStoppedSeconds": keep })).await;
+                }
+                gate.open.notify_one();
+            }
+            Self::PoweroffThenZero => {
+                node.lives(vm, json!({ "keepStoppedSeconds": 3600 })).await;
+                world.host.looked().await;
+                let gate = world.host.hold_a_look().await;
+                proxy.tell(poweroff()).await;
+                host.exit(&vm, 0).unwrap();
+                node.lives(vm, json!({ "keepStoppedSeconds": 0 })).await;
+                gate.open.notify_one();
             }
             Self::StopThenAStart | Self::StopThenAStartUnseen => {
                 host.ignore_the_power_button(vm);
@@ -748,7 +962,6 @@ impl End {
                     world.host.refuses_to_start(1);
                 }
                 start_fails(node, vm).await;
-                node.lives(vm, json!({ "keepStoppedSeconds": 0 })).await;
             }
             Self::FailedStartAfterPoweroff | Self::RefusedStartAfterPoweroff => {
                 let gate = world.host.hold_a_look().await;
@@ -852,7 +1065,11 @@ impl End {
             }
             _ => {}
         }
-        let manual = json!({ "keepStoppedSeconds": 0, "runStrategy": "manual" });
+        let keep = match self {
+            Self::IdleStopThenZero | Self::ZeroDuringAnIdleStop => 3_600,
+            _ => 0,
+        };
+        let manual = json!({ "keepStoppedSeconds": keep, "runStrategy": "manual" });
         node.lives(vm, manual).await;
         if self == Self::IdleStopAfterAStart {
             node.power(vm, PowerVerb::Start).await;
@@ -898,6 +1115,15 @@ impl End {
         .await;
         match self {
             Self::IdleStopUnseen => return vm,
+            Self::IdleStopThenZero => {
+                guest.goes_down().await;
+                node.lives(vm, json!({ "keepStoppedSeconds": 0 })).await;
+            }
+            Self::ZeroDuringAnIdleStop => {
+                node.lives(vm, json!({ "keepStoppedSeconds": 0 })).await;
+                world.host.looked().await;
+                guest.goes_down().await;
+            }
             Self::IdleStopWithRequest => {
                 let permit = node.on(exec().op(), vm).await;
                 assert!(node.vms.stream(&permit, exec()).await.is_err());
@@ -977,7 +1203,7 @@ const STARTS: usize = 100;
 /// The node starts it again whatever its end was, until nobody has used it for long enough.
 fn comes_back() -> Value {
     json!({
-        "keepStoppedSeconds": 0,
+        "keepStoppedSeconds": 3600,
         "idleTimeoutSeconds": IDLE_TIMEOUT.0 / 1_000,
         "runStrategy": "always",
     })
@@ -1004,9 +1230,8 @@ async fn whoever_wants_the_vm_at_the_last_moment_keeps_it() {
     for what in ["start", "full", "rename", "label", "keep", "unit"] {
         let world = World::new();
         let node = world.boot().await;
-        let vm = stopped(&node, "web").await;
-        world.host.looked().await;
-        node.lives(vm, json!({ "keepStoppedSeconds": 60 })).await;
+        let vm = runs(&node, "web", 60).await;
+        node.power(vm, PowerVerb::Stop).await;
         if what == "full" {
             node.rewrite(vm, needs_too_much).await;
         }
@@ -1077,7 +1302,7 @@ async fn whoever_cannot_start_a_vm_for_lack_of_room_has_the_whole_time_again() {
 async fn a_deletion_that_fails_is_tried_again_and_the_vm_says_why() {
     let world = World::new();
     let node = world.boot().await;
-    let vm = stopped(&node, "web").await;
+    let vm = runs(&node, "web", 0).await;
     let is_removal = |request: &HostRequest| {
         let HostRequest::Storage(StorageRequest::Volume(volume)) = request else {
             return false;
@@ -1088,10 +1313,12 @@ async fn a_deletion_that_fails_is_tried_again_and_the_vm_says_why() {
         let all = node.vms.operations(&node.admin()).await.unwrap();
         all.iter().filter(|op| op.kind == OpKind::Delete).count()
     };
-    node.lives(vm, json!({ "keepStoppedSeconds": 0 })).await;
     for tries in 1..=4 {
         let refusal = HostRefusal::new(RefusalKind::Io, "the disk is broken");
         world.host.fake.refuse_next(is_removal, refusal);
+        if tries == 1 {
+            ask(&node, vm, PowerOptions::default()).await;
+        }
         world.clock.pass(Millis(1_000 << tries));
         node.eventually("the VM says why", async || {
             let conditions = node.vm(vm).await.status.conditions;
@@ -1111,11 +1338,18 @@ async fn a_deletion_that_fails_is_tried_again_and_the_vm_says_why() {
 
 #[test]
 fn the_deletion_of_a_stopped_vm_survives_a_crash_at_any_point() {
+    let looks = Mutex::new(BTreeMap::new());
     let kills = killed_everywhere(
         World::new,
-        async |_, node| stopped(node, "web").await,
+        async |world, node| {
+            let vm = runs(node, "web", 0).await;
+            let look = world.host.hold_a_look().await;
+            node.power(vm, PowerVerb::Stop).await;
+            looks.lock().unwrap().insert(vm, look);
+            vm
+        },
         async |node, vm| {
-            node.lives(vm, json!({ "keepStoppedSeconds": 0 })).await;
+            looks.lock().unwrap()[&vm].open.notify_one();
             node.eventually("the deletion begins", async || {
                 let all = node.vms.operations(&node.admin()).await.unwrap();
                 all.into_iter().find(|op| op.kind == OpKind::Delete)

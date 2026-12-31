@@ -1473,7 +1473,7 @@ let
         keepStoppedSeconds = mkOption {
           type = nullOr (ints.between 0 7776000);
           default = null;
-          description = "Delete an ephemeral VM after it has been stopped for this long, at most 90 days. A week when\nabsent, or never if there is `deleteAfterSeconds`. Less than a week counts only if the node\nsaw that the end was wanted: somebody stopped the VM, its guest shut down by itself, or it\ndid so because nobody used the VM. After any other end, such as a crash or a shutdown of the\nhost, and when a start has failed since, the VM is kept for a week. So is one on the backend\n`vz` whose guest shut down by itself, because the node cannot see that there.";
+          description = "Delete an ephemeral VM after it has been stopped for this long, at most 90 days. A week when\nabsent, or never if there is `deleteAfterSeconds`. Less than a week counts only if the node\nsaw that the end was wanted: somebody stopped the VM, its guest shut down by itself, or it\ndid so because nobody used the VM. After any other end, such as a crash or a shutdown of the\nhost, and when a start has failed since, the VM is kept for a week. So is one on the backend\n`vz` whose guest shut down by itself, because the node cannot see that there. With 0,\nstopping the VM deletes it. Less than an hour holds only if whoever ended the VM could know of\nit: a VM that was down already and was to be kept for longer is kept for a week, or until\nsomebody stops it once more.";
         };
         memory = mkOption {
           type = types.MemorySpec;

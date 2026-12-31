@@ -118,7 +118,14 @@ asks how long a VM lives asks that, and it replaces `deleted_after()` and `on_ex
   `vm_activity` as well, for the next roostd.
 - The note belongs to one run, and goes when somebody or something starts the VM or gives it other disks, also if that fails or is
   refused. Other changes of the VM leave it. One that is missing or cannot be read means 7 days, as for a VM that has not run yet.
-- With 0, stopping the VM deletes it. `vm stop` says so.
+- **With 0, stopping the VM deletes it**, and `vm stop` says so. So **less than an hour holds only for an end after it was set**:
+  whoever stopped the VM before that did not say that it may go, and whoever means days may write 7. If a change leaves a VM that
+  is down with less than an hour, and it had more or was persistent, it is kept for 7 days, or until somebody stops it once more.
+  The same goes for a change during an idle stop. From an hour on, the count starts over with the change, and that leaves time to
+  react. Whoever wants the VM gone now has `vm delete`.
+- For that, `vm_activity` has the value as well, if it was less than an hour when roostd last saw the run up or began to stop it.
+  If it has become longer since, it has the longer one, and nothing from an hour on. Only a value that is not below that holds. A
+  guest that powers off within seconds of the change is too early for that, and its VM is kept for 7 days as well.
 
 ### How time is counted
 

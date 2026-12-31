@@ -6,7 +6,7 @@ use roost_api::{
 use roost_auth::{OwnerChain, RequestTarget, Signed, Target};
 use roost_caps::{Cap, Granted, Needs};
 use roost_fleet_core::{CallerEvidence, Capacity, VmRecord, requirements};
-use roost_node_core::{Demand, ForwardName, Holding, HostPort, PortDemand};
+use roost_node_core::{Demand, ForwardName, Holding, HostPort, PortDemand, StoppedCounter};
 use roost_ops::{Define, OwnVolume, StepRecord, StepState, VmOp, may_have_worked};
 use roost_privd_proto::UnitState;
 use roost_service::{KeptVolume, VolumeBase};
@@ -30,6 +30,9 @@ use crate::{
 
 /// For a VM that a grant allowed, once its time is over.
 const LAST_CHANCE: Millis = Millis(60_000);
+/// In seconds. A VM that goes sooner than that leaves nobody who has just changed it the time to think
+/// again.
+const TIME_TO_THINK: u64 = 3_600;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -782,11 +785,23 @@ impl VmRow {
         self.expires_at().is_some_and(|end| end <= now)
     }
 
+    /// For how many seconds the VM is kept while it is stopped, if that is so little that whoever stops
+    /// the VM has to know it.
+    pub fn kept_briefly(&self) -> Option<u64> {
+        let seconds = self.spec().lifetime().keep_stopped();
+        seconds.filter(|seconds| *seconds < TIME_TO_THINK)
+    }
+
     /// For how long an ephemeral VM is kept while it is stopped. Unless the node noted that the end of
-    /// its last run was wanted, somebody has a week to notice it.
-    pub fn kept_for(&self, end_was_wanted: bool) -> Option<Millis> {
+    /// its last run was wanted, somebody has a week to notice it. So they have if the VM is to go
+    /// sooner now than whoever ended that run could know.
+    pub fn kept_for(&self, stopped: &StoppedCounter) -> Option<Millis> {
         let seconds = self.spec().lifetime().keep_stopped()?;
-        let least = if end_was_wanted && self.last_run.is_some() {
+        let is_known = self.kept_briefly().is_none_or(|brief| {
+            let expected = stopped.expected();
+            expected.is_some_and(|expected| expected <= brief)
+        });
+        let least = if stopped.end_was_wanted() && is_known && self.last_run.is_some() {
             0
         } else {
             built_in::KEEP_STOPPED_SECONDS
@@ -1130,18 +1145,38 @@ mod tests {
             spec["keepStoppedSeconds"] = keep.into();
             row.definition.spec = serde_json::from_value(spec).unwrap();
         };
-        for (keep, other) in [(0, WEEK), (60, WEEK), (WEEK + 1, WEEK + 1)] {
+        let ended = |is_wanted, expected| {
+            StoppedCounter::resume(None, is_wanted, false, expected, Millis(0))
+        };
+        let wanted = ended(true, Some(0));
+        let kept = |row: &VmRow, stopped: &StoppedCounter| {
+            let time = row.kept_for(stopped)?;
+            Some(time.0 / 1_000)
+        };
+        for (keep, other) in [(0, WEEK), (60, WEEK), (3_600, WEEK), (WEEK + 1, WEEK + 1)] {
             lives(&mut row, false, Some(keep));
-            let seconds = |time: Millis| Some(time.0 / 1_000);
-            assert_eq!(row.kept_for(true).and_then(seconds), Some(keep));
-            assert_eq!(row.kept_for(false).and_then(seconds), Some(other));
+            assert_eq!(kept(&row, &wanted), Some(keep));
+            assert_eq!(kept(&row, &ended(false, Some(0))), Some(other));
             let new = VmRow {
                 last_run: None,
                 ..row.clone()
             };
-            assert_eq!(new.kept_for(true).and_then(seconds), Some(other));
+            assert_eq!(kept(&new, &wanted), Some(other));
+        }
+        // From an hour on, somebody has the time to think again.
+        for (keep, expected, time) in [
+            (0, None, WEEK),
+            (60, None, WEEK),
+            (60, Some(61), WEEK),
+            (60, Some(60), 60),
+            (60, Some(59), 60),
+            (3_599, None, WEEK),
+            (3_600, None, 3_600),
+        ] {
+            lives(&mut row, false, Some(keep));
+            assert_eq!(kept(&row, &ended(true, expected)), Some(time), "{keep}");
         }
         lives(&mut row, true, None);
-        assert_eq!(row.kept_for(true), None);
+        assert_eq!(kept(&row, &wanted), None);
     }
 }

@@ -31,6 +31,11 @@ pub struct VmActivity {
     /// its guest, and that may go down for the stop all the same.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_to_go_on: bool,
+    /// The `keepStoppedSeconds` that whoever ended that run could know of, if it is less than an hour:
+    /// the one when the node last saw the run up or began to stop it, or the longest since. If the VM
+    /// is to go sooner than that now, nobody has said so by stopping it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_seconds: Option<u64>,
     /// For how long the VM has been stopped since then.
     pub stopped: Millis,
 }
@@ -41,6 +46,7 @@ impl VmActivity {
             self.run,
             self.end_was_wanted,
             self.is_to_go_on,
+            self.expected_seconds,
             self.stopped,
         )
     }
@@ -65,15 +71,18 @@ pub fn forget(tx: &mut Tx<'_>, vm: VmId) -> Result<(), StoreError> {
 
 impl Node {
     /// Part of every step in which somebody changes a VM, so that nobody loses the VM to what was
-    /// counted before.
+    /// counted before. After the change has been written, because what the spec says then counts.
     pub fn saw_change(&self, tx: &mut Tx<'_>, vm: VmId) -> Result<(), StoreError> {
         self.saw_use(vm, VmUse::Change);
-        self.note(tx, vm, |_| ())
+        let stored = tx.get::<VmRow>(&vm.to_string())?;
+        let brief = stored.and_then(|stored| stored.record.kept_briefly());
+        self.note(tx, vm, |known| known.lasts(brief))
     }
 
     /// Part of the step in which somebody or the node begins to stop a VM.
     pub fn stop_begins(&self, tx: &mut Tx<'_>, row: &VmRow) -> Result<(), StoreError> {
-        self.note(tx, row.id, |known| known.stop_begins(row.last_run))
+        let (run, brief) = (row.last_run, row.kept_briefly());
+        self.note(tx, row.id, |known| known.stop_begins(run, brief))
     }
 
     /// Changes what the node knows of the last run of a VM. In the same step for the next roostd, which
@@ -85,7 +94,9 @@ impl Node {
         change: impl FnOnce(&mut StoppedCounter),
     ) -> Result<(), StoreError> {
         change(&mut self.state().watches.entry(vm).or_default().stopped);
-        let says_more = |now: &VmActivity| now.end_was_wanted || now.is_to_go_on;
+        let says_more = |now: &VmActivity| {
+            now.end_was_wanted || now.is_to_go_on || now.expected_seconds.is_some()
+        };
         match self.activity(vm).filter(says_more) {
             Some(now) => tx.put(&now, Expect::Any).map(drop),
             None => forget(tx, vm),
@@ -127,7 +138,7 @@ impl Node {
     /// Whether a VM that is down has been so for as long as it is kept then.
     pub fn is_left(&self, row: &VmRow) -> bool {
         self.activity(row.id).is_some_and(|now| {
-            let kept_for = row.kept_for(now.end_was_wanted);
+            let kept_for = row.kept_for(&now.counter());
             kept_for.is_some_and(|time| now.stopped >= time)
         })
     }
@@ -141,7 +152,7 @@ impl Node {
         if stopped.run() != row.last_run || row.lock.is_some() {
             return None;
         }
-        let left_at = stopped.reaches(row.kept_for(stopped.end_was_wanted())?)?;
+        let left_at = stopped.reaches(row.kept_for(stopped)?)?;
         Some(wall.after(watch.not_before_retry(left_at).saturating_sub(now)))
     }
 
@@ -199,6 +210,7 @@ impl Node {
             run: stopped.run(),
             end_was_wanted: stopped.end_was_wanted(),
             is_to_go_on: stopped.is_to_go_on(),
+            expected_seconds: stopped.expected(),
             stopped: stopped.stopped(),
         })
     }

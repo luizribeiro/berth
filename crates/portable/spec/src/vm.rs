@@ -51,7 +51,10 @@ pub struct VmSpec {
     /// saw that the end was wanted: somebody stopped the VM, its guest shut down by itself, or it
     /// did so because nobody used the VM. After any other end, such as a crash or a shutdown of the
     /// host, and when a start has failed since, the VM is kept for a week. So is one on the backend
-    /// `vz` whose guest shut down by itself, because the node cannot see that there.
+    /// `vz` whose guest shut down by itself, because the node cannot see that there. With 0,
+    /// stopping the VM deletes it. Less than an hour holds only if whoever ended the VM could know of
+    /// it: a VM that was down already and was to be kept for longer is kept for a week, or until
+    /// somebody stops it once more.
     #[schemars(range(max = MAX_EPHEMERAL_SECONDS))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keep_stopped_seconds: Option<u64>,

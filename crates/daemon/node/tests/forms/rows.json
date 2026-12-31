@@ -4505,6 +4505,7 @@
     "schema": 1,
     "value": {
       "endWasWanted": true,
+      "expectedSeconds": 0,
       "isToGoOn": true,
       "run": "01a2b0b6-8a0c-7e2a-a5a7-1f0c4a9e7d11",
       "stopped": 86400000,

@@ -405,7 +405,13 @@ impl Node {
             let is_down = run == Run::Down && !busy && noted.is_ok();
             let stopped = &mut watch.stopped;
             stopped.look(row.last_run, goes && is_down, now);
-            let kept_for = row.kept_for(stopped.end_was_wanted());
+            let brief = row.kept_briefly();
+            match up.filter(|unit| unit.incarnation == row.last_run) {
+                Some(_) => stopped.expect(row.last_run, brief),
+                // Whoever ended a run that is over may not have heard of this.
+                None => stopped.lasts(brief),
+            }
+            let kept_for = row.kept_for(stopped);
             let is_over = kept_for.is_some_and(|time| stopped.stopped() >= time);
             desired.is_left = is_down && is_over && watch.end_again_at <= now;
         }
