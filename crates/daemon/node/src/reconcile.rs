@@ -424,10 +424,11 @@ impl Node {
         row.last_run.is_some() && matches!(record, Ok(HostReply::Exit(None)))
     }
 
-    /// A VM that is down after its time is over cannot start, so others may have its CPUs and memory.
+    /// A VM that is down after its time is over cannot start, and one that nobody used may stay down for
+    /// days, so others may have its CPUs and memory.
     async fn give_back(self: &Arc<Self>, stored: &Versioned<VmRow>) -> Result<(), Problem> {
         let mut row = stored.record.clone();
-        if row.must_claim || !row.is_over(self.deps.clock.now()) {
+        if row.must_claim || !row.leaves_room(self.deps.clock.now()) {
             return Ok(());
         }
         if row.starts_with_host().is_some() {

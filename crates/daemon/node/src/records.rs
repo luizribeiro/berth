@@ -72,7 +72,7 @@ pub struct VmRow {
     pub ran: Option<Ran>,
     pub last_stop: Option<StopRecord>,
     /// The run that ended or is to end because nobody used the VM. The guest was asked to shut down,
-    /// and says in its own time whether it does.
+    /// and says in its own time whether it does. Whoever wants the VM to run takes this away.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idled: Option<Incarnation>,
     #[serde(default)]
@@ -82,9 +82,9 @@ pub struct VmRow {
     /// Who logs in according to the agent that answered last, for as long as the next one starts.
     pub agent_user: Option<LoginName>,
     /// Whether others may have the CPUs and the memory of the definition, so that the VM has to claim
-    /// them before it starts with it: it was down after its time was over, or a change that failed
-    /// put back a definition that needs more. Written down, or a clock that is set back would let
-    /// two VMs run with the same memory.
+    /// them before it starts with it: it was down after its time was over or because nobody used it,
+    /// or a change that failed put back a definition that needs more. Written down, or a clock that
+    /// is set back would let two VMs run with the same memory.
     pub must_claim: bool,
     /// Why the last operation failed.
     pub failure: Option<Condition>,
@@ -782,6 +782,12 @@ impl VmRow {
         self.expires_at().is_some_and(|end| end <= now)
     }
 
+    /// Whether others may have the CPUs and the memory of the VM while it is down.
+    pub fn leaves_room(&self, now: UnixMillis) -> bool {
+        let is_idle = self.idled.is_some_and(|run| self.last_run == Some(run));
+        is_idle || self.is_over(now)
+    }
+
     /// How long a guest gets to shut down that may take `wanted`. Whoever has a VM by a grant chose
     /// that time itself, and the grant says how long the VM may live.
     pub fn patience(&self, wanted: Millis, now: UnixMillis) -> Millis {
@@ -1058,5 +1064,25 @@ mod tests {
     fn stored_rows_round_trip() {
         use crate::{moving::Incoming, stopped::VmActivity};
         roost_forms::check_rows!(VmRow, OperationRow, Tombstone, Incoming, VmActivity);
+    }
+
+    /// One that was stopped because nobody used it.
+    fn idled() -> VmRow {
+        let samples = include_str!("../tests/forms/rows.json");
+        let samples: Vec<serde_json::Value> = serde_json::from_str(samples).unwrap();
+        let mut samples = samples.into_iter();
+        let is_idled =
+            |sample: &serde_json::Value| sample["title"] == "vm stopped because nobody used it";
+        let sample = samples.find(is_idled).unwrap();
+        serde_json::from_value(sample["value"].clone()).unwrap()
+    }
+
+    /// The host may have started it by itself since then, and somebody may count on it.
+    #[test]
+    fn only_a_vm_whose_last_run_nobody_used_leaves_its_room_to_others() {
+        let mut row = idled();
+        assert!(row.leaves_room(UnixMillis(0)));
+        row.last_run = Some(Incarnation::new(UnixMillis(1), [7; 10]));
+        assert!(!row.leaves_room(UnixMillis(0)));
     }
 }

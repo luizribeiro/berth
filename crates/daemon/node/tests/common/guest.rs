@@ -58,7 +58,11 @@ impl<'a> Guest<'a> {
 
     /// One that is stopped once nobody has used it for [`IDLE_TIMEOUT`], and nobody does.
     pub async fn unused(world: &'a World, node: &'a Node) -> Self {
-        let mut guest = Self::start(world, node, json!({})).await;
+        Self::unused_with(world, node, json!({})).await
+    }
+
+    pub async fn unused_with(world: &'a World, node: &'a Node, spec: Value) -> Self {
+        let mut guest = Self::start(world, node, spec).await;
         let idle = IDLE_TIMEOUT.0 / 1_000;
         node.lives(
             guest.vm,

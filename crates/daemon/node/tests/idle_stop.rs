@@ -8,6 +8,7 @@ use roost_api::{
     StopReason, Verdict, Vm,
 };
 use roost_auth::{AllowReason, SystemTask};
+use roost_fleet_core::ReserveReply;
 use roost_privd_proto::{CoreRequest, HostRequest, UnitVerb};
 use roost_service::{DeleteOptions, PowerOptions, PowerVerb, StreamRequest};
 use roost_spec::VmPhase;
@@ -18,8 +19,8 @@ use roost_vmm_proto::{
 use serde_json::json;
 
 use common::{
-    Node, World,
-    guest::{Guest, IDLE_TIMEOUT, NOBODY, STEP, exec},
+    Node, World, create,
+    guest::{Guest, IDLE_TIMEOUT, NOBODY, STEP, connected, exec},
     id, is_look, name, roostd_alone,
 };
 
@@ -540,4 +541,78 @@ fn an_idle_stop_goes_on_after_a_crash_of_roostd_and_asks_nobody_again() {
         });
         assert_eq!(cuts(&world), 0, "{case}");
     }
+}
+
+/// Nobody would come back for days, and others need the memory. The host asks nobody when it boots, so
+/// it must not start the VM either.
+#[test]
+fn a_vm_that_was_stopped_as_idle_leaves_its_memory_to_others_until_it_starts() {
+    let world = World::new();
+    world.host.has_autostart();
+    let vm = roostd_alone(async {
+        let node = world.boot().await;
+        let advert = node.admission.advert().await.unwrap();
+        let facts = advert.peek_unverified().unwrap().facts().unwrap();
+        let memory = json!({ "mib": facts.capacity.memory.0 / 2 + 1 });
+        let second = create("second", json!({ "memory": memory }));
+        let fits = async || {
+            let reply = node.reserve(node.new_id(), &second).await.unwrap();
+            matches!(reply, ReserveReply::Reserved(_))
+        };
+        let with_host = json!({
+            "memory": memory,
+            "autostart": { "enabled": true, "order": 1 },
+        });
+        let mut guest = Guest::unused_with(&world, &node, with_host).await;
+        let vm = guest.vm;
+        assert!(world.host.starts_with_host(vm));
+        let id = guest.is_asked().await;
+        let operation = guest.idle_stop().await;
+        guest.answers(id, Ok(Ack::Done)).await;
+        waits(&node, &operation).await;
+        world.host.looked().await;
+        assert!(!fits().await, "it still runs");
+        guest.goes_down();
+        node.finished(&operation).await;
+        node.eventually("the memory is free", async || fits().await.then_some(()))
+            .await;
+        assert!(!world.host.starts_with_host(vm));
+        let refused = ask(&node, vm, OpKind::Start).await.unwrap_err();
+        assert_eq!(refused.code, ProblemCode::NoCapacity);
+        // The reservation lapses.
+        world.clock.pass(Millis(16_000));
+        node.power(vm, PowerVerb::Start).await;
+        assert!(!fits().await);
+        node.eventually("it starts with its host again", async || {
+            world.host.starts_with_host(vm).then_some(())
+        })
+        .await;
+        let Guest { proxy, .. } = guest;
+        drop(proxy);
+        let proxy = connected(&world, vm).await;
+        let mut guest = Guest {
+            world: &world,
+            node: &node,
+            vm,
+            proxy,
+        };
+        guest.tell_all().await;
+        let id = guest.is_asked().await;
+        guest.answers(id, Ok(Ack::Done)).await;
+        guest.goes_down();
+        node.eventually("the host does not start it", async || {
+            (!world.host.starts_with_host(vm)).then_some(())
+        })
+        .await;
+        vm
+    });
+    world.host.reboot(&[vm]);
+    roostd_alone(async {
+        let node = world.boot().await;
+        world.host.looked().await;
+        let status = node.vm(vm).await.status;
+        assert_eq!(status.phase, VmPhase::Stopped);
+        assert_eq!(status.last_stop.unwrap().reason, StopReason::Idle);
+        assert!(!world.host.starts_with_host(vm));
+    });
 }
