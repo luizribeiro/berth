@@ -2,16 +2,18 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use roost_api::Problem;
+use roost_api::{EventAction, Problem};
 use roost_node_core::StoppedCounter;
 use roost_store::{Expect, Record, StoreError, Tx, Versioned};
-use roost_types::{Incarnation, Millis, UnixMillis, VmId, VmUse};
+use roost_types::{Incarnation, Millis, UnixMillis, VmId, VmUse, time_text};
 use serde::{Deserialize, Serialize};
 
-use crate::{Node, records::VmRow};
+use crate::{Node, operations::event, records::VmRow};
 
 /// By how much the count of a VM may be wrong after a crash of roostd. It would be too low then.
 const WRITE_AGAIN: Millis = Millis(5 * 60 * 1_000);
+/// How long before a VM goes there is an event about it.
+const NOTICE: Millis = Millis(24 * 60 * 60 * 1_000);
 
 /// Not part of [`VmRow`], because each write of that is a new version of the VM for everybody who
 /// compares versions.
@@ -49,6 +51,16 @@ impl VmActivity {
             self.expected_seconds,
             self.stopped,
         )
+    }
+
+    /// For how long the VM has been stopped at least, once there is to be an event because it goes. There
+    /// is none for a VM that is not kept for longer than that anyway, or whose hard end comes first.
+    fn notice_after(&self, row: &VmRow, now: UnixMillis) -> Option<Millis> {
+        if row.is_over(now.after(NOTICE)) {
+            return None;
+        }
+        let after = row.kept_for(&self.counter())?.saturating_sub(NOTICE);
+        (Millis(0) < after && after <= self.stopped).then_some(after)
     }
 }
 
@@ -173,13 +185,15 @@ impl Node {
 
     /// Writes down for how long the VMs have been stopped, where what is `known` is far off, says
     /// something else of how the run ended, or is of another run: that one is the last one again if
-    /// nobody writes down how this one ends.
+    /// nobody writes down how this one ends. A day before a VM goes, this tells of it. What is written
+    /// down then says that somebody has been told.
     pub async fn note_stopped(
         self: &Arc<Self>,
         rows: &[Versioned<VmRow>],
         known: &BTreeMap<VmId, VmActivity>,
     ) -> Result<(), Problem> {
-        let is_far_off = |now: &VmActivity| {
+        let wall = self.deps.clock.now();
+        let is_far_off = |now: &VmActivity, row: &VmRow| {
             let known = known.get(&now.vm);
             let stopped = known.map_or(Millis(0), |known| known.stopped);
             let says = |of: &VmActivity| VmActivity {
@@ -188,10 +202,14 @@ impl Node {
             };
             known.is_some_and(|known| says(known) != says(now))
                 || stopped.0.abs_diff(now.stopped.0) > WRITE_AGAIN.0
+                || now
+                    .notice_after(row, wall)
+                    .is_some_and(|after| stopped < after)
         };
-        let vms = rows.iter().map(|stored| stored.record.id);
-        let far_off: Vec<_> = vms
-            .filter(|vm| self.activity(*vm).is_some_and(|now| is_far_off(&now)))
+        let rows = rows.iter().map(|stored| &stored.record);
+        let far_off: Vec<_> = rows
+            .filter(|row| (self.activity(row.id)).is_some_and(|now| is_far_off(&now, row)))
+            .map(|row| row.id)
             .collect();
         if far_off.is_empty() {
             return Ok(());
@@ -200,10 +218,27 @@ impl Node {
         let write = self.deps.store.write(move |tx| {
             for vm in far_off {
                 // Somebody may have deleted or changed it since.
-                let is_there = tx.get::<VmRow>(&vm.to_string())?.is_some();
-                if let Some(now) = node.activity(vm).filter(|_| is_there) {
-                    tx.put(&now, Expect::Any)?;
+                let row = tx.get::<VmRow>(&vm.to_string())?;
+                let (Some(row), Some(now)) = (row, node.activity(vm)) else {
+                    continue;
+                };
+                let row = row.record;
+                let known = tx.get::<VmActivity>(&vm.to_string())?;
+                let known = known.map(|known| known.record);
+                let known = known.filter(|known| known.run == now.run);
+                let stopped = known.map_or(Millis(0), |known| known.stopped);
+                if let Some(after) = now
+                    .notice_after(&row, wall)
+                    .filter(|after| stopped < *after)
+                {
+                    let after = time_text(after.0 / 1_000);
+                    let message = format!(
+                        "is deleted in about a day, or later if its host is off meanwhile, because \
+                         nobody has started it for {after}"
+                    );
+                    tx.append_event(event(&row, wall, EventAction::Status, &message))?;
                 }
+                tx.put(&now, Expect::Any)?;
             }
             Ok(())
         });

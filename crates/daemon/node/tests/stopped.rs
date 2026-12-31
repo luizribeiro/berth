@@ -140,6 +140,89 @@ fn the_count_survives_roostd_and_is_no_news_of_the_vm() {
     });
 }
 
+/// The names of the VMs of which there was an event that they are to go, in the order of the events.
+/// Forgets the events before.
+async fn told(node: &Node, seen: &mut u64) -> Vec<String> {
+    let since = *seen;
+    let events = node
+        .deps
+        .store
+        .read(move |tx| tx.events_since(since, 1_000));
+    let events = events.await.unwrap();
+    *seen = events.last().map_or(since, |event| event.seq);
+    let mut told = Vec::new();
+    for event in events {
+        if let Some((_, time)) = event.message.split_once("nobody has started it for ") {
+            assert!(event.message.starts_with("is deleted in about a day"));
+            told.push(format!("{} {time}", event.name.unwrap()));
+        }
+    }
+    told
+}
+
+/// shows vm.idle on any
+#[test]
+fn a_day_before_a_stopped_vm_goes_there_is_one_event() {
+    const DAY: u64 = 86_400;
+    let world = World::new();
+    let mut seen = 0;
+    let vms = roostd_alone(async {
+        let node = world.boot().await;
+        let mut vms = Vec::new();
+        for (called, kept) in [("week", WEEK), ("hours", DAY + 7_200), ("day", DAY)] {
+            let vm = runs(&node, called, kept).await;
+            node.power(vm, PowerVerb::Stop).await;
+            vms.push(vm);
+        }
+        // Nobody wanted that it ends, so it is kept for longer than its spec says.
+        let crashed = runs(&node, "crashed", 0).await;
+        world.host.kills(crashed, false);
+        passes(&world, Millis(20_000)).await;
+        vms.push(crashed);
+        // Nobody hears of a hard end, and a day would be too long for one that comes first.
+        for (called, end) in [("ends", DAY), ("ends-later", 3 * DAY)] {
+            let vm = runs(&node, called, WEEK).await;
+            node.lives(vm, json!({ "deleteAfterSeconds": end })).await;
+            node.power(vm, PowerVerb::Stop).await;
+            vms.push(vm);
+        }
+        assert_eq!(told(&node, &mut seen).await, Vec::<String>::new());
+        vms
+    });
+    let nearly = |after: u64| Millis((after - 60) * 1_000);
+    let (week, rest) = ([vms[0], vms[3], vms[4], vms[5]], [vms[1], vms[2]]);
+    roostd_alone(world.were_stopped_for(&week, nearly(WEEK - DAY)));
+    roostd_alone(world.were_stopped_for(&rest, nearly(7_200)));
+    let all = ["crashed 6d", "ends-later 6d", "hours 2h", "week 6d"].map(str::to_owned);
+    roostd_alone(async {
+        let node = world.boot().await;
+        passes(&world, Millis(40_000)).await;
+        assert_eq!(told(&node, &mut seen).await, Vec::<String>::new());
+        passes(&world, Millis(40_000)).await;
+        let mut now = told(&node, &mut seen).await;
+        now.sort();
+        assert_eq!(now, all);
+        passes(&world, Millis(6 * MINUTE.0)).await;
+        assert_eq!(told(&node, &mut seen).await, Vec::<String>::new());
+    });
+    // The next roostd knows that somebody has been told.
+    roostd_alone(async {
+        let node = world.boot().await;
+        passes(&world, Millis(6 * MINUTE.0)).await;
+        assert_eq!(told(&node, &mut seen).await, Vec::<String>::new());
+        // It is stopped for another week from now on.
+        node.label(vms[0], "wanted").await.unwrap();
+        passes(&world, Millis(MINUTE.0)).await;
+        assert_eq!(told(&node, &mut seen).await, Vec::<String>::new());
+    });
+    roostd_alone(world.were_stopped_for(&vms[..1], nearly(WEEK - DAY)));
+    roostd_alone(async {
+        let node = world.boot().await;
+        passes(&world, Millis(2 * MINUTE.0)).await;
+        assert_eq!(told(&node, &mut seen).await, ["week 6d"]);
+    });
+}
+
 #[test]
 fn whoever_changes_a_stopped_vm_or_its_power_starts_the_count_over() {
     let world = World::new();
