@@ -352,6 +352,21 @@ async fn a_stream_is_use_for_as_long_as_it_is_open() {
     }
 }
 
+/// The guest is a runner that waits for a worker.
+#[tokio::test]
+async fn a_guest_that_waits_for_what_a_grant_gives_it_uses_its_vm() {
+    let world = World::new();
+    let node = world.boot().await;
+    let guest = Guest::quiet(&world, &node).await;
+    guest.counts().await;
+    let (first, second) = (node.vms.guest_asks(guest.vm), node.vms.guest_asks(guest.vm));
+    guest.stays_in_use_by(VmUse::Grant).await;
+    drop(first);
+    guest.stays_in_use_by(VmUse::Grant).await;
+    drop(second);
+    guest.counts().await;
+}
+
 /// Whoever tries wants the VM. Nothing stays open, or it would never be idle again.
 #[tokio::test]
 async fn a_stream_that_does_not_come_about_counts_once() {

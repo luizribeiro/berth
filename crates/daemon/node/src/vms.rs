@@ -11,8 +11,8 @@ use roost_caps::Cap;
 use roost_fleet_core::VmRecord;
 use roost_ops::{Define, VmOp};
 use roost_service::{
-    About, DeleteOptions, Growth, PowerOptions, PowerVerb, StreamRequest, VmService, VmStream,
-    WriteOptions, projects::ProjectsAfterJoin, settings,
+    About, DeleteOptions, Growth, InUse, PowerOptions, PowerVerb, StreamRequest, VmService,
+    VmStream, WriteOptions, projects::ProjectsAfterJoin, settings,
 };
 use roost_spec::{RunStrategy, SpecChange};
 use roost_store::{Expect, StoreError, Tx, Version, Versioned};
@@ -505,6 +505,10 @@ impl VmService for Handle {
     async fn stream(&self, permit: &Permit, request: StreamRequest) -> Result<VmStream, Problem> {
         permit.require(request.op())?;
         self.open(permit.vm_id()?, request).await
+    }
+
+    fn guest_asks(&self, vm: VmId) -> InUse {
+        self.opened(vm, VmUse::Grant)
     }
 
     async fn processes(&self, permit: &Permit) -> Result<roost_api::VmProcesses, Problem> {

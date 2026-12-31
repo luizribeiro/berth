@@ -54,6 +54,12 @@ impl Call {
         Ok(Some(ceilings.collect()))
     }
 
+    /// Whether the caller is a guest with a grant.
+    pub(super) fn has_grant(&self) -> Result<bool, Problem> {
+        let grants = self.node_ceilings()?;
+        Ok(grants.is_some_and(|grants| !grants.is_empty()))
+    }
+
     /// The nodes on which a guest may make VMs, and which it may therefore hear of. `None` for
     /// everybody who is not a guest.
     pub fn guest_reach(&self) -> Result<Option<BTreeSet<NodeId>>, Problem> {

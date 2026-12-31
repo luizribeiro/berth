@@ -204,6 +204,8 @@ pub trait VmService: Send + Sync {
         new: RestoreBackup,
     ) -> Result<VmCreated, Problem>;
     async fn stream(&self, permit: &Permit, request: StreamRequest) -> Result<VmStream, Problem>;
+    /// A guest of this node got something under a grant, which counts as use of its own VM.
+    fn guest_asks(&self, vm: VmId) -> InUse;
     /// What the serial console has shown, also of a VM that is stopped.
     async fn log(&self, permit: &Permit, previous: bool) -> Result<VmLog, Problem>;
 

@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use bytes::Bytes;
 use http::{header::IF_MATCH, request::Parts};
@@ -14,8 +14,8 @@ use roost_auth::{
     authorize_open, effective, effective_on, manager_meant,
 };
 use roost_fleet_core::Roster;
-use roost_service::{Checks, Deps, Facts, Requester, WriteOptions, could};
-use roost_types::{Manager, Name, NodeId};
+use roost_service::{Checks, Deps, Facts, InUse, Requester, WriteOptions, could};
+use roost_types::{Manager, Name, NodeId, VmId};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -43,6 +43,9 @@ pub struct Call {
     pub(super) trail: Arc<Trail>,
     #[expect(dead_code, reason = "counts as running until the call is dropped")]
     pub(super) slot: Slot,
+    /// The VM of a guest that got what it asked for under a grant. A stream keeps the call, so a guest
+    /// that only waits for one still counts.
+    pub(super) in_use: Arc<OnceLock<InUse>>,
 }
 
 /// What the audit log says about a request so far.
@@ -254,6 +257,23 @@ impl Call {
         self.audit(kind, Verdict::Deny { code }).await?;
         let detail = format!("only {who} may call {}", self.spec.id);
         Err(Problem::new(ProblemCode::Forbidden, detail))
+    }
+
+    /// The VM of the guest that asks, if this needs a grant and it has one. Nobody else may be using
+    /// the VM of a guest that works for somebody, such as a runner. What every guest may ask is no work
+    /// for anybody.
+    pub(super) fn under_a_grant(&self) -> Result<Option<VmId>, Problem> {
+        let Some(caller) = &self.caller else {
+            return Ok(None);
+        };
+        Ok(match &caller.principal {
+            // The node of the guest counts it, and passes on what others have to answer.
+            Principal::Workload(who) if caller.via.is_none() => {
+                let needs_grant = self.spec.guest == GuestExposure::Granted;
+                (needs_grant && self.has_grant()?).then_some(who.vm)
+            }
+            _ => None,
+        })
     }
 
     /// The home node gives capacity to a guest that its own node vouches for.

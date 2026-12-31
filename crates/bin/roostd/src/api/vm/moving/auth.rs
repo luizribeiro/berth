@@ -260,6 +260,7 @@ impl Evidence {
             found: None,
             trail: Arc::default(),
             slot,
+            in_use: Arc::default(),
         })
     }
 }

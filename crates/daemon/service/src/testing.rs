@@ -120,6 +120,8 @@ pub struct TestFleet {
     pub replies: Mutex<Vec<FanoutReply>>,
     /// What this node asked others.
     pub forwarded: Mutex<Vec<ForwardRequest>>,
+    /// The answer to the next [`FleetService::forward`]. Without one the other node is not there.
+    pub answer: Mutex<Option<ForwardReply>>,
     pub asked: Mutex<Vec<(String, FanoutCaller)>>,
     pub asked_projects: Mutex<Vec<AskProject>>,
     /// What the other nodes have in a project. Without an entry a node has nothing, and with `None`
@@ -199,6 +201,7 @@ impl TestFleet {
             silent: watch::Sender::new(false),
             replies: Mutex::default(),
             forwarded: Mutex::default(),
+            answer: Mutex::default(),
             asked: Mutex::default(),
             asked_projects: Mutex::default(),
             contents: Mutex::default(),
@@ -600,7 +603,8 @@ impl FleetService for TestFleet {
     async fn forward(&self, request: ForwardRequest) -> Result<ForwardReply, Problem> {
         lock(&self.forwarded).push(request);
         let detail = "the other node is not there";
-        Err(Problem::new(ProblemCode::HostUnreachable, detail))
+        let nobody = || Problem::new(ProblemCode::HostUnreachable, detail);
+        lock(&self.answer).take().ok_or_else(nobody)
     }
 
     async fn fanout(

@@ -466,6 +466,10 @@ impl Admission for Fake {
 impl roost_service::testing::TestVm for Fake {
     const UNSUPPORTED: &str = "this part of the fake";
 
+    fn guest_asks(&self, _: VmId) -> InUse {
+        Users::default().one_more()
+    }
+
     fn join_fleet(
         &self,
         _: &mut Tx<'_>,

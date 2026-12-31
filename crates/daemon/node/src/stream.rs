@@ -4,7 +4,9 @@ use std::{
     time::Duration,
 };
 
-use roost_api::{AgentState, Problem, ProblemCode, StreamChannel, VmLog, VmProcesses};
+use roost_api::{
+    AgentState, LockInfo, OpKind, Problem, ProblemCode, StreamChannel, VmLog, VmProcesses,
+};
 use roost_caps::Cap;
 use roost_ops::vmm_problem;
 use roost_privd_proto::{ActiveState, CoreRequest, HostReply, UnitState};
@@ -24,6 +26,7 @@ use tokio::{
 
 use crate::{
     Node,
+    operations::locked,
     platform::{ask, unexpected},
     records::VmRow,
 };
@@ -118,7 +121,7 @@ impl Node {
         // Before this looks at the VM. Otherwise the VM could be taken for idle in between.
         let counts = match request {
             StreamRequest::Console { .. } => Counts::WhenTyped(Arc::downgrade(self)),
-            _ => Counts::WhileOpen(self.opened(vm)),
+            _ => Counts::WhileOpen(self.opened(vm, VmUse::Stream)),
         };
         let unit = self.unit(vm).await?;
         let row = self.row(vm).await?.record;
@@ -129,7 +132,10 @@ impl Node {
                     "`roost vm log {}` shows what its console has shown last",
                     row.name
                 )),
-                _ => problem,
+                // A guest asks again until its new VM is up. The guest API takes that for work, and a
+                // conflict for a refusal.
+                _ => (row.lock.as_ref().filter(|lock| brings_up(lock)))
+                    .map_or(problem, |lock| locked(lock, self.deps.clock.now())),
             });
         };
         if !matches!(request, StreamRequest::Console { .. })
@@ -175,6 +181,12 @@ impl Node {
         };
         Ok(carry(vm, stream, is_framed, None, counts))
     }
+}
+
+/// Whether the VM runs once the operation that holds it is over.
+fn brings_up(lock: &LockInfo) -> bool {
+    let kinds = [OpKind::Create, OpKind::Start, OpKind::Restart].map(OpKind::key);
+    kinds.contains(&lock.reason.as_str())
 }
 
 /// Connects to a port of the guest as anybody on this host can, if the VM forwards it.

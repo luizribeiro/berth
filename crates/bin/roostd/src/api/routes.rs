@@ -125,7 +125,14 @@ impl Routes {
 
     pub async fn run(&self, call: Call) -> Result<Reply, Problem> {
         let (api, trail) = (call.api.clone(), call.trail.clone());
+        let (guest, in_use) = (call.under_a_grant()?, call.in_use.clone());
         let result = self.answer(call).await;
+        if let Some(vm) = guest
+            && !is_refusal(&result)
+        {
+            let vms = api.deps.late.vms()?;
+            in_use.get_or_init(|| vms.guest_asks(vm));
+        }
         if let Err(problem) = &result
             && let Some(record) = trail.refused(problem)
         {
@@ -146,6 +153,30 @@ impl Routes {
         let handler = (self.0.get(id))
             .ok_or_else(|| Problem::new(ProblemCode::Internal, format!("nothing answers {id}")))?;
         handler(call).await
+    }
+}
+
+/// Whether the caller gets nothing, now or if it asks for the same again. A guest that goes on asking
+/// does no work, and would keep its VM up for ever.
+fn is_refusal(answer: &Result<Reply, Problem>) -> bool {
+    let (status, code) = match answer {
+        // What another node says is passed back as it is.
+        Ok(reply) => (reply.status().as_u16(), reply.extensions().get()),
+        Err(problem) => (problem.status, Some(&problem.code)),
+    };
+    match code {
+        // VMs that wait for the room of each other would keep it from each other for ever.
+        Some(ProblemCode::NoCapacity | ProblemCode::NotImplemented) => true,
+        // Another operation ends, and the guest of a VM that has just started will do what it cannot
+        // do yet. Whoever waits for that is at work.
+        Some(
+            ProblemCode::Locked
+            | ProblemCode::PreconditionFailed
+            | ProblemCode::GuestNotFound
+            | ProblemCode::GuestNotAllowed
+            | ProblemCode::GuestRefused,
+        ) => false,
+        _ => (400..500).contains(&status),
     }
 }
 

@@ -3110,6 +3110,46 @@ async fn a_restart_does_not_undo_a_change_made_meanwhile() {
     assert_eq!(after.status.pending_restart, Vec::<String>::new());
 }
 
+/// Whoever has just made a VM and wants to use it asks again until it is up.
+#[tokio::test]
+async fn a_stream_waits_for_an_operation_only_if_that_brings_the_vm_up() {
+    let world = World::new();
+    let node = world.boot().await;
+    let refused = async |vm: VmId, request: StreamRequest| {
+        let permit = node.on(request.op(), vm).await;
+        node.vms.stream(&permit, request).await.err().unwrap()
+    };
+    let port = || StreamRequest::Connect { port: 22 };
+    let holds_a_start = || {
+        world.host.hold_next(|request| {
+            let start = UnitVerb::Start;
+            matches!(request, HostRequest::Core(CoreRequest::Unit { verb, .. }) if *verb == start)
+        })
+    };
+    let vm = node.new_id();
+    let gate = holds_a_start();
+    let created = node.begin(vm, create("web", json!({}))).await;
+    gate.reached.notified().await;
+    let problem = refused(vm, port()).await;
+    assert_eq!(problem.code, ProblemCode::Locked);
+    assert!(problem.detail.contains("a create of the VM"), "{problem}");
+    let console = StreamRequest::Console { replay_bytes: 0 };
+    assert_eq!(refused(vm, console).await.code, ProblemCode::Conflict);
+    gate.open.notify_one();
+    assert_eq!(node.finished(&created.operation).await.error, None);
+
+    node.power(vm, PowerVerb::Stop).await;
+    assert_eq!(refused(vm, port()).await.code, ProblemCode::Conflict);
+    let gate = holds_a_start();
+    let start = begin(&node, vm, PowerVerb::Start, PowerOptions::default()).await;
+    gate.reached.notified().await;
+    let problem = refused(vm, port()).await;
+    assert_eq!(problem.code, ProblemCode::Locked);
+    assert!(problem.detail.contains("a start of the VM"), "{problem}");
+    gate.open.notify_one();
+    assert_eq!(node.finished(&start).await.error, None);
+}
+
 #[tokio::test]
 async fn every_call_needs_the_permit_for_it() {
     let world = World::new();

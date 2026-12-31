@@ -1,19 +1,23 @@
 //! Whoever holds a stream open is still asked whether it may.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use http::StatusCode;
 use http_body_util::Full;
-use roost_api::{OpSpec, PayloadKind, StreamChannel, Vm, ops};
-use roost_auth::{BodyDigest, PolicyKind, PolicySpec, ProjectSpec, RequestTarget};
-use roost_fleet_core::RosterOp;
+use roost_api::{OpSpec, PayloadKind, Problem, ProblemCode, StreamChannel, Vm, ops};
+use roost_auth::{
+    BodyDigest, OwnerLink, PolicyKind, PolicySpec, ProjectSpec, RequestTarget, Signed,
+};
+use roost_fleet_core::{RosterOp, VmRecord};
+use roost_service::{ForwardReply, testing::key};
 use roost_transport::{ApiStream, StreamError, UpgradeReply, request_upgrade};
+use roost_types::{Manager, VmId, VmRef};
 use serde_json::{Value, json};
 
 use crate::fakes::LOGOUT;
 use crate::guests::{created, grant_with};
-use crate::world::{Caller, PATIENCE, World, acl, name, present, request, root, user};
+use crate::world::{ATTIC, Caller, PATIENCE, World, acl, name, present, request, root, user};
 
 pub async fn open(world: &World, caller: Caller, spec: &OpSpec, vm: &Vm) -> Result<ApiStream, u16> {
     let mut request = world.call(spec, vm);
@@ -159,6 +163,191 @@ async fn a_stream_ends_with_the_run_of_the_guest_that_opened_it() {
     // It was not the child that ended.
     let opened = open(&world, Caller::Admin, ops::VM_EXEC.spec, &child).await;
     assert_eq!(echo(&mut opened.unwrap(), "two").await.unwrap(), "two");
+}
+
+/// How often the guest of a VM got something under a grant, and whether it still has it.
+fn asked(world: &World, vm: &Vm) -> (usize, bool) {
+    let asking = world.asking.lock().unwrap();
+    let asked = asking.get(&vm.metadata.id.parse().unwrap());
+    asked.map_or((0, false), |asked| (asked.times, asked.now.is_any()))
+}
+
+/// It got one more thing, and has it still.
+async fn until_asked(world: &World, vm: &Vm, times: usize) {
+    let since = Instant::now();
+    // The answer can be there before the node has counted it.
+    while asked(world, vm).0 < times {
+        assert!(since.elapsed() < PATIENCE, "it does not count");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // Nothing ends it but the guest.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(asked(world, vm), (times, true));
+}
+
+/// A guest is in use for as long as it has something open.
+async fn asks_no_more(world: &World, vm: &Vm) {
+    let since = Instant::now();
+    while asked(world, vm).1 {
+        assert!(since.elapsed() < PATIENCE, "it counts for ever");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// A runner may do nothing but wait for its workers, and nobody else uses it meanwhile.
+///
+/// shows vm.idle on any
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_that_gets_something_under_a_grant_uses_its_own_vm() {
+    let world = World::with_ledger().await;
+    let web = world.vm("web").await;
+    let guest = world.guest_is(&web).await;
+    let get = async |path: &str| world.send(guest, request("GET", path, &Value::Null)).await;
+    let list = ops::VM_LIST.spec.path;
+    assert_eq!(get(list).await.status, StatusCode::OK);
+    assert_eq!(asked(&world, &web), (0, false), "it has no grant");
+    grant_with(&world, &web, &["vm.exec"], json!({})).await;
+    assert!(get(ops::SELF_GET.spec.path).await.status.is_success());
+    assert_eq!(asked(&world, &web), (0, false), "every guest may ask that");
+    assert_eq!(get(list).await.status, StatusCode::OK);
+    assert_eq!(asked(&world, &web), (1, false));
+
+    let child = created(&world, guest, "first").await;
+    let before = asked(&world, &web).0;
+    assert!(before > 1);
+    let opened = open(&world, Caller::Guest, ops::VM_EXEC.spec, &child).await;
+    let stream = opened.unwrap();
+    until_asked(&world, &web, before + 1).await;
+    drop(stream);
+    asks_no_more(&world, &web).await;
+
+    // Whoever asks from outside is not in the VM.
+    let mine = format!("/v1/vms/{}", child.metadata.id);
+    world
+        .send(root(), request("GET", &mine, &Value::Null))
+        .await;
+    assert_eq!(asked(&world, &web), (before + 1, false));
+    assert_eq!(world.asking.lock().unwrap().len(), 1);
+}
+
+/// It would keep its VM up for ever by asking again and again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_that_is_refused_does_not_use_its_vm() {
+    let world = World::with_ledger().await;
+    let (web, other) = (world.vm("web").await, world.vm("other").await);
+    grant_with(&world, &web, &["vm.delete"], json!({})).await;
+    let guest = world.guest_is(&web).await;
+    let child = created(&world, guest, "first").await;
+    let manager = Manager::on(name("nix"), world.attic);
+    let id = child.metadata.id.parse().unwrap();
+    world.managers.lock().unwrap().insert(id, manager);
+    let before = asked(&world, &web);
+    let stop = |vm: &Vm| format!("/v1/vms/{}/stop", vm.metadata.id);
+    let missing = "/v1/vms/01900000-0000-7000-8000-000000000000";
+    let short = json!({ "limits": { "vm": { "ttlSeconds": 30 } } });
+    let short = PolicySpec::Settings(serde_json::from_value(short).unwrap());
+    world.fleet.put("fleet", &short);
+    let second = |seconds: u64| {
+        json!({ "name": "second", "project": "lab", "spec": {
+            "onExpire": "delete", "ttlSeconds": seconds, "nics": {}, "cpu": { "vcpus": 1 },
+            "memory": { "mib": 128 },
+        } })
+    };
+    for (method, path, body, status) in [
+        (
+            "GET",
+            format!("/v1/vms/{}", other.metadata.id),
+            &Value::Null,
+            403,
+        ),
+        // Its grant does not let it stop what it made.
+        ("POST", stop(&child), &Value::Null, 403),
+        ("DELETE", format!("/v1/vms/{id}"), &Value::Null, 409),
+        ("GET", missing.to_owned(), &Value::Null, 403),
+        // The service refuses these after the grant has allowed them.
+        (
+            "POST",
+            ops::VM_CREATE.spec.path.to_owned(),
+            &second(30),
+            403,
+        ),
+        (
+            "POST",
+            ops::VM_CREATE.spec.path.to_owned(),
+            &second(60),
+            422,
+        ),
+        ("POST", ops::VM_CREATE.spec.path.to_owned(), &json!(7), 400),
+    ] {
+        let answer = world.send(guest, request(method, &path, body)).await;
+        assert_eq!(answer.status, status, "{path}: {}", answer.body);
+        assert_eq!(asked(&world, &web), before, "{path}");
+    }
+}
+
+/// Only the node of the guest knows its VM, so it counts what it passes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_that_works_with_another_node_uses_its_vm_here() {
+    let world = World::with_ledger().await;
+    let web = world.vm("web").await;
+    grant_with(&world, &web, &["vm.exec", "vm.read"], json!({})).await;
+    let guest = world.guest_is(&web).await;
+    let mut child = created(&world, guest, "first").await;
+    let chain = async |vm: &Vm| {
+        let vms = world.deps.late.vms().unwrap();
+        let vm = VmRef::Id(vm.metadata.id.parse().unwrap());
+        vms.target(&vm, &name("lab")).await.unwrap().chain.unwrap()
+    };
+    // One like it that the other node has.
+    let far = VmId::new(world.deps.clock.now(), [7; 10]);
+    let record = world.record(far, name("far"), &key(ATTIC));
+    let mut record = VmRecord::clone(&record.verify(record.claimed_key()).unwrap());
+    let link = OwnerLink {
+        vm: far,
+        node: world.attic,
+        ..chain(&child).await.this().clone()
+    };
+    record.chain = chain(&web).await.child(link).unwrap();
+    let record = Signed::sign(&record, &key(ATTIC)).unwrap();
+    world.fleet.records.lock().unwrap().push(record);
+    child.metadata.id = far.to_string();
+
+    let before = asked(&world, &web).0;
+    let answers = |answer| *world.fleet.answer.lock().unwrap() = Some(answer);
+    let mine = format!("/v1/vms/{far}");
+    for (code, counts) in [
+        (Some(ProblemCode::Forbidden), 0),
+        (Some(ProblemCode::NotFound), 0),
+        (Some(ProblemCode::ManagedByOther), 0),
+        (Some(ProblemCode::Conflict), 0),
+        (Some(ProblemCode::RateLimited), 0),
+        (Some(ProblemCode::NoCapacity), 0),
+        (None, 1),
+        // Its guest is at work, or something else with it.
+        (Some(ProblemCode::Locked), 2),
+        (Some(ProblemCode::GuestRefused), 3),
+        (Some(ProblemCode::HostUnreachable), 4),
+    ] {
+        let (status, body) = code.map_or((200, json!({})), |code| {
+            let problem = Problem::new(code, "no");
+            (problem.status, serde_json::to_value(problem).unwrap())
+        });
+        answers(ForwardReply::Response {
+            status,
+            headers: Vec::new(),
+            body: body.to_string().into(),
+        });
+        let get = request("GET", &mine, &Value::Null);
+        assert_eq!(world.send(guest, get).await.status, status);
+        assert_eq!(asked(&world, &web), (before + counts, false), "{code:?}");
+    }
+    let (theirs, far_side) = tokio::io::duplex(1 << 16);
+    answers(ForwardReply::Upgraded(Box::new(theirs)));
+    let opened = open(&world, Caller::Guest, ops::VM_EXEC.spec, &child).await;
+    let stream = opened.unwrap();
+    until_asked(&world, &web, before + 5).await;
+    drop((stream, far_side));
+    asks_no_more(&world, &web).await;
 }
 
 /// More than all buffers hold, so neither side can wait until the other one is finished.

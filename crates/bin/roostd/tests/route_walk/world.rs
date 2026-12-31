@@ -43,7 +43,7 @@ use tokio::sync::watch;
 
 use super::{
     Api,
-    fakes::{BackedUp, Echo, Managers, Meanwhile, News, OneGuest, Rival, SomeBackups},
+    fakes::{Asking, BackedUp, Echo, Managers, Meanwhile, News, OneGuest, Rival, SomeBackups},
     new_api, services, worker_program,
 };
 
@@ -92,6 +92,7 @@ pub struct World {
     pub rival: Rival,
     pub meanwhile: Meanwhile,
     pub news: News,
+    pub asking: Asking,
     backed_up: BackedUp,
 }
 
@@ -328,6 +329,7 @@ impl World {
         let rival = Rival::default();
         let meanwhile = Meanwhile::default();
         let news = News::default();
+        let asking = Asking::default();
         services.vms = Arc::new(Echo {
             vms: services.vms,
             open: streams.clone(),
@@ -335,6 +337,7 @@ impl World {
             rival: rival.clone(),
             meanwhile: meanwhile.clone(),
             news: news.clone(),
+            asking: asking.clone(),
         });
         services.fleet = fleet.clone();
         services.placement = Arc::new(TestPlacement(deps.clone()));
@@ -364,6 +367,7 @@ impl World {
             rival,
             meanwhile,
             news,
+            asking,
             backed_up,
         };
         world.populate();

@@ -271,8 +271,16 @@ fn passed_back(
         let detail = "the other node answered with something that is not HTTP";
         Problem::new(ProblemCode::Internal, detail)
     })?;
+    let problem = match status.is_success() {
+        true => None,
+        false => serde_json::from_slice::<Problem>(&body).ok(),
+    };
     let mut reply = Response::new(full(body));
     *reply.status_mut() = status;
+    // The status alone does not say whether it was a refusal.
+    if let Some(problem) = problem {
+        reply.extensions_mut().insert(problem.code);
+    }
     for name in REPLY_HEADERS {
         let same = |(other, _): &&(String, String)| name.as_str().eq_ignore_ascii_case(other);
         let value = headers.iter().find(same);

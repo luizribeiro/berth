@@ -18,8 +18,8 @@ use roost_api::{
 use roost_auth::{Permit, Principal, Signed, Target, WorkloadId};
 use roost_fleet_core::{ImageFacts, VmRecord};
 use roost_service::{
-    About, BoxRead, DeleteOptions, Growth, GuestRefusals, ImageContent, ImportImage, PowerOptions,
-    PowerVerb, StreamFrame, StreamRequest, VmService, VmStream, WriteOptions,
+    About, BoxRead, DeleteOptions, Growth, GuestRefusals, ImageContent, ImportImage, InUse,
+    PowerOptions, PowerVerb, StreamFrame, StreamRequest, Users, VmService, VmStream, WriteOptions,
     moving::{Destination, depart::Source},
     projects::ProjectsAfterJoin,
     testing::ready_image,
@@ -186,6 +186,17 @@ pub struct Echo {
     pub rival: Rival,
     pub meanwhile: Meanwhile,
     pub news: News,
+    pub asking: Asking,
+}
+
+/// The guests that got something under a grant.
+pub type Asking = Arc<Mutex<BTreeMap<VmId, Asked>>>;
+
+#[derive(Default)]
+pub struct Asked {
+    pub times: usize,
+    /// Those that still have it.
+    pub now: Users,
 }
 
 /// What the next one who follows events hears, and nothing else.
@@ -352,6 +363,13 @@ impl VmService for Echo {
             output,
             forward,
         })
+    }
+
+    fn guest_asks(&self, vm: VmId) -> InUse {
+        let mut asking = self.asking.lock().unwrap();
+        let asked = asking.entry(vm).or_default();
+        asked.times += 1;
+        asked.now.one_more()
     }
 
     async fn processes(&self, permit: &Permit) -> Result<roost_api::VmProcesses, Problem> {

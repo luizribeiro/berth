@@ -196,6 +196,7 @@ impl Api {
             found: None,
             trail: Arc::default(),
             slot,
+            in_use: Arc::default(),
         };
         (self.routes.run(call).await).map_err(|problem| match hint {
             Some(hint) if problem.code == ProblemCode::Forbidden && problem.hint.is_none() => {

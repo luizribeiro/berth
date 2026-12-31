@@ -78,7 +78,7 @@ asks how long a VM lives asks that, and it replaces `deleted_after()` and `on_ex
 | A TCP segment other than a SYN, or a datagram, went to a forwarded port (Linux) | The relay in `roost-launch` |
 | Somebody is logged in: a logind session whose class is `user` or begins with `user-`, as that of root does since systemd 256, in any state but `closing`, and not on the serial console | The guest agent |
 | Something in the guest holds a block inhibitor for `idle` or `shutdown`, also a weak one | The guest agent, from logind |
-| The guest made a request under a grant or has a stream open under one, such as a runner that waits for a worker | The guest API in roostd |
+| The guest got something under a grant or has a stream open under one, such as a runner that waits for a worker. A refused request does not count, also one beyond a limit or without room on any node: a guest that asks again and again would keep its VM up forever. One that asks for a worker that is still being made or started counts as at work, and so does one that asks for a worker on a node that is gone. | The guest API in roostd |
 | Somebody changed the VM or its power | The operation |
 
 - **The idle counter advances only while roostd knows that nobody uses the VM.** That is so while roostd controls this run, the

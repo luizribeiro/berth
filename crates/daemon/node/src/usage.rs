@@ -15,6 +15,8 @@ pub struct Usage {
     idle: IdleCounter,
     /// Those who have a stream into the guest open.
     streams: Users,
+    /// What the guest itself got from roost under a grant and still has open.
+    grants: Users,
     /// The log says already that nobody uses the VM.
     is_told: bool,
 }
@@ -22,7 +24,13 @@ pub struct Usage {
 impl Usage {
     /// Somebody has something open right now, whatever the last look saw.
     pub fn open(&self) -> Option<VmUse> {
-        self.streams.is_any().then_some(VmUse::Stream)
+        if self.streams.is_any() {
+            Some(VmUse::Stream)
+        } else if self.grants.is_any() {
+            Some(VmUse::Grant)
+        } else {
+            None
+        }
     }
 
     /// Whether the node knows that nobody has used the VM for so long.
@@ -35,9 +43,13 @@ impl Usage {
         self.idle.used(by, now, wall);
     }
 
-    fn opened(&mut self, now: Millis, wall: UnixMillis) -> InUse {
-        self.used(VmUse::Stream, now, wall);
-        self.streams.one_more()
+    fn opened(&mut self, by: VmUse, now: Millis, wall: UnixMillis) -> InUse {
+        self.used(by, now, wall);
+        let users = match by {
+            VmUse::Grant => &self.grants,
+            _ => &self.streams,
+        };
+        users.one_more()
     }
 
     /// Somebody may have used the VM while the node could not hear of it.
@@ -102,11 +114,11 @@ impl Node {
 
     /// The VM is in use from now on until the result is gone, and whoever wants to stop it as an idle
     /// one sees that.
-    pub fn opened(&self, vm: VmId) -> InUse {
+    pub fn opened(&self, vm: VmId, by: VmUse) -> InUse {
         let (wall, now) = (self.deps.clock.now(), self.deps.clock.monotonic());
         let mut state = self.state();
         let usage = &mut state.watches.entry(vm).or_default().usage;
-        usage.opened(now, wall)
+        usage.opened(by, now, wall)
     }
 }
 
@@ -160,20 +172,26 @@ mod tests {
         assert!(!usage.is_idle_for(HOUR));
         drop(stream);
         assert!(usage.is_idle_for(HOUR));
+        let request = usage.grants.one_more();
+        assert_eq!(usage.open(), Some(VmUse::Grant));
+        assert!(!usage.is_idle_for(HOUR));
+        drop(request);
         usage.look(Run::Unheard, false, now, UnixMillis(0));
         assert!(!usage.is_idle_for(HOUR));
     }
 
     #[test]
     fn what_was_open_for_a_moment_between_two_looks_counts() {
-        let mut usage = Usage::default();
-        usage.look(Run::Restarting, false, Millis(0), UnixMillis(0));
-        let now = idle(&mut usage, Millis(0));
-        let open = usage.opened(now, UnixMillis(7));
-        assert_eq!(usage.open(), Some(VmUse::Stream));
-        drop(open);
-        assert_eq!(usage.open(), None);
-        assert_eq!(usage.idle.unused(), Millis(0));
-        assert_eq!(usage.idle.last_use(), Some((VmUse::Stream, UnixMillis(7))));
+        for by in [VmUse::Stream, VmUse::Grant] {
+            let mut usage = Usage::default();
+            usage.look(Run::Restarting, false, Millis(0), UnixMillis(0));
+            let now = idle(&mut usage, Millis(0));
+            let open = usage.opened(by, now, UnixMillis(7));
+            assert_eq!(usage.open(), Some(by));
+            drop(open);
+            assert_eq!(usage.open(), None);
+            assert_eq!(usage.idle.unused(), Millis(0));
+            assert_eq!(usage.idle.last_use(), Some((by, UnixMillis(7))));
+        }
     }
 }
