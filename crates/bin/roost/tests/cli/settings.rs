@@ -73,6 +73,17 @@ async fn an_option_changes_one_limit_and_keeps_the_others() {
             }),
         ),
         (
+            "--persistent off --idle-timeout 2h --keep-stopped 0s",
+            json!({
+                "defaults": {
+                    "stop": stop["stop"], "persistent": false, "idleTimeoutSeconds": 7200,
+                    "keepStoppedSeconds": 0,
+                },
+                "limits": { "vm": { "vcpus": 16, "ttlSeconds": 3600 } },
+                "projectLimits": lab,
+            }),
+        ),
+        (
             "--project web --max-ttl 1h",
             json!({
                 "defaults": stop,
@@ -108,20 +119,31 @@ async fn an_option_changes_one_limit_and_keeps_the_others() {
     let line = format!("fleet settings --file {} {options}", file.display());
     let spec = written(&node, "fleet.settings.put", &line).await;
     assert_eq!(spec.get("limits"), None, "{spec}");
+    let defaults = json!({ "defaults": {
+        "persistent": true, "idleTimeoutSeconds": 3600, "keepStoppedSeconds": 60,
+    } });
+    std::fs::write(&file, defaults.to_string()).unwrap();
+    let options = "--persistent none --idle-timeout none --keep-stopped none";
+    let line = format!("fleet settings --file {} {options}", file.display());
+    let spec = written(&node, "fleet.settings.put", &line).await;
+    assert_eq!(spec.get("defaults"), None, "{spec}");
+    std::fs::write(&file, r#"{"defaults":{"deleteAfterSeconds":3600}}"#).unwrap();
+    let args = ["fleet", "settings", "--file", file.to_str().unwrap()];
+    let told = node.fails(&args, 1).await;
+    assert!(told.contains("the limit `deleteAfterSeconds`"), "{told}");
+    let args = ["fleet", "settings", "--persistent", "yes"];
+    let told = node.fails(&args, 2).await;
+    assert!(told.contains("expected on or off, or none"), "{told}");
     // It would limit nothing.
     let args = ["fleet", "settings", "--vm-persistent", "on"];
     let told = node.fails(&args, 2).await;
     assert!(told.contains("expected off, or none"), "{told}");
     // A project has defaults of its own, and they belong into the project.
-    let args = [
-        "fleet",
-        "settings",
-        "--project",
-        "lab",
-        "--stop-timeout",
-        "5m",
-    ];
-    node.fails(&args, 2).await;
+    for options in ["--stop-timeout 5m", "--persistent off", "--keep-stopped 1d"] {
+        let line = format!("fleet settings --project lab {options}");
+        let args: Vec<_> = line.split(' ').collect();
+        node.fails(&args, 2).await;
+    }
 
     let line = "access project set lab --stop-timeout 5m";
     let spec = written(&node, "project.put", line).await;
@@ -130,6 +152,14 @@ async fn an_option_changes_one_limit_and_keeps_the_others() {
         spec,
         json!({ "description": "for tests", "defaults": of_lab })
     );
+    let line = "access project set lab --persistent on --idle-timeout 5m --keep-stopped 1d";
+    let spec = written(&node, "project.put", line).await;
+    let lives =
+        json!({ "persistent": true, "idleTimeoutSeconds": 300, "keepStoppedSeconds": 86400 });
+    assert_eq!(spec["defaults"], lives);
+    // How long a VM lives must not depend on where it was placed.
+    let args = ["node", "settings", "attic", "--persistent", "off"];
+    node.fails(&args, 2).await;
     let line = "node settings attic --stop-timeout 5m --cpu-overcommit 1.5";
     let spec = written(&node, "node.settings.put", line).await;
     assert_eq!(spec["defaults"], of_lab);
@@ -323,13 +353,15 @@ async fn whoever_asks_hears_what_counts_and_who_says_so() {
     let args = ["settings", "show", "--project", "lab", "--node", "attic"];
     let shown = node.roost(&args).await;
     let expected = "\
-SETTING                           DEFAULT  FROM                     MANAGER  AT MOST   SAYS
-cpu.vcpus                         1        Roost, cut to the limit           1         node attic
-stop.gracefulTimeoutSeconds       10m      the fleet                nix
-ttlSeconds                                                                   1h        the fleet, for project lab
-persistent                        false    Roost, cut to the limit           false     the fleet
-deleteAfterSeconds, if ephemeral  1d       the limit                         1d        the fleet
-agent.install                     off      Roost, cut to the limit           only off  the fleet
+SETTING                           DEFAULT  FROM                         MANAGER  AT MOST   SAYS
+cpu.vcpus                         1        Roost, cut to the limit               1         node attic
+stop.gracefulTimeoutSeconds       10m      the fleet                    nix
+ttlSeconds                                                                       1h        the fleet, for project lab
+persistent                        false    Roost, cut to the limit               false     the fleet
+idleTimeoutSeconds, if ephemeral  2h       project lab                  nix
+keepStoppedSeconds, if ephemeral  0s       the fleet, cut to the limit           0s        node attic
+deleteAfterSeconds, if ephemeral  1d       the limit                             1d        the fleet
+agent.install                     off      Roost, cut to the limit               only off  the fleet
 ";
     assert_eq!(String::from_utf8_lossy(&shown.stdout), expected);
     let warning = "too old to understand limits.vm.gpus, which the fleet says";

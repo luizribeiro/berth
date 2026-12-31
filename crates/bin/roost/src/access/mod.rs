@@ -23,7 +23,7 @@ use crate::{
     object::{DeleteOptions, Kind, SpecFile, Write},
     output::{self, Row},
     parse,
-    settings::DefaultOptions,
+    settings::{DefaultOptions, LifetimeOptions},
 };
 
 #[derive(Debug, clap::Subcommand)]
@@ -192,6 +192,8 @@ pub struct ProjectOptions {
     description: Option<String>,
     #[command(flatten)]
     defaults: DefaultOptions,
+    #[command(flatten)]
+    lifetime: LifetimeOptions,
 }
 
 impl Change<ProjectSpec> for ProjectOptions {
@@ -199,6 +201,7 @@ impl Change<ProjectSpec> for ProjectOptions {
         let mut spec = current.unwrap_or_default();
         spec.description = self.description.unwrap_or(spec.description);
         self.defaults.change(&mut spec.defaults);
+        self.lifetime.change(&mut spec.defaults);
         Ok(spec)
     }
 }

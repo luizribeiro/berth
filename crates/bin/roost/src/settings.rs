@@ -53,6 +53,48 @@ pub struct DefaultOptions {
     agent: Option<Maybe<AgentInstall>>,
 }
 
+/// How long a VM lives must not depend on where it was placed, so a node has no options for this.
+#[derive(Clone, Debug, Default, PartialEq, clap::Args)]
+#[command(next_help_heading = "How long new VMs live by default, or `none` to set nothing here")]
+pub struct LifetimeOptions {
+    /// Whether a new VM stays until somebody deletes it: `on` or `off`. With `off`, it is ephemeral: it
+    /// is stopped when nobody uses it, and deleted later. A VM in a manifest stays in any case.
+    #[arg(long, value_name = "SWITCH", value_parser = parse::or_none(switch))]
+    persistent: Option<Maybe<bool>>,
+    /// How long nobody may use an ephemeral VM before it is stopped, at least 5m. This and the next one
+    /// hold for every new ephemeral VM whose request names no hard end, also if new VMs stay by default.
+    #[arg(long, value_name = "TIME", value_parser = parse::or_none(parse::duration))]
+    idle_timeout: Option<Maybe<Duration>>,
+    /// How long an ephemeral VM is kept after it has been stopped, such as 7d. With 0s, stopping it
+    /// deletes it, and it reaches only the internet.
+    #[arg(long, value_name = "TIME", value_parser = parse::or_none(parse::duration))]
+    keep_stopped: Option<Maybe<Duration>>,
+}
+
+impl LifetimeOptions {
+    pub fn change(&self, defaults: &mut VmDefaults) {
+        if let Some(Maybe(persistent)) = self.persistent {
+            defaults.persistent = persistent;
+        }
+        for (time, default) in [
+            (self.idle_timeout, &mut defaults.idle_timeout_seconds),
+            (self.keep_stopped, &mut defaults.keep_stopped_seconds),
+        ] {
+            if let Some(Maybe(time)) = time {
+                *default = time.map(|time| time.as_secs());
+            }
+        }
+    }
+}
+
+fn switch(text: &str) -> Result<bool, String> {
+    match text {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err("expected on or off".to_owned()),
+    }
+}
+
 fn agent(text: &str) -> Result<AgentInstall, String> {
     (text.parse()).map_err(|_| "expected on or off".to_owned())
 }
@@ -186,9 +228,11 @@ pub struct OfFleet {
     #[command(flatten)]
     defaults: DefaultOptions,
     #[command(flatten)]
+    lifetime: LifetimeOptions,
+    #[command(flatten)]
     limits: LimitOptions,
     /// Limit only the VMs of this project. The limits of the fleet hold as well.
-    #[arg(long, conflicts_with = "DefaultOptions")]
+    #[arg(long, conflicts_with_all = ["DefaultOptions", "LifetimeOptions"])]
     project: Option<Name>,
     /// All of the settings from a JSON file, or from standard input for `-`. Other options win over
     /// it.
@@ -264,15 +308,17 @@ const FLEET: Settings<NoPath, FleetSettings> = Settings {
 pub async fn of_fleet(app: &App, options: OfFleet) -> anyhow::Result<()> {
     let OfFleet {
         defaults,
+        lifetime,
         limits,
         project,
         file,
         write,
     } = options;
-    let has_change = is_given(&defaults) || is_given(&limits);
+    let has_change = is_given(&defaults) || is_given(&lifetime) || is_given(&limits);
     let mut limited = None;
     let edit = has_change.then_some(|settings: &mut FleetSettings| {
         defaults.change(&mut settings.defaults);
+        lifetime.change(&mut settings.defaults);
         let Some(project) = project else {
             return limits.change(&mut settings.limits);
         };
