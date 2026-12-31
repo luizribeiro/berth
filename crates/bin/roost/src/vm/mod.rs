@@ -18,14 +18,14 @@ mod starting;
 use std::{collections::BTreeMap, time::Duration};
 
 use roost_api::{
-    AgentState, AgentStatus, CloneVm, DeleteVmQuery, ListQuery, MoveVm, NicStatus, NoBody, NoPath,
-    NodeRef, Op, OpKind, Operation, PatchVm, PowerQuery, ProblemCode, ProjectQuery, PutQuery,
-    RenameVm, SwitchBackend, Vm, VmPath, ops,
+    AgentState, AgentStatus, CloneVm, DeleteVmQuery, LastUse, ListQuery, MoveVm, NicStatus, NoBody,
+    NoPath, NodeRef, Op, OpKind, Operation, PatchVm, PowerQuery, ProblemCode, ProjectQuery,
+    PutQuery, RenameVm, SwitchBackend, Vm, VmPath, ops,
 };
 use roost_caps::BackendId;
 use roost_client::{Client, ClientError};
 use roost_spec::{CpuModel, RunStrategy, VmSpec, write_out};
-use roost_types::{CutBy, GiB, Name, NetworkName, Reach, SettingOrigin, VmRef};
+use roost_types::{CutBy, GiB, Name, NetworkName, Reach, SettingOrigin, VmRef, VmUse};
 
 use crate::{
     app::App,
@@ -905,6 +905,15 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
         ("is stopped at", "ttlSeconds")
     };
     add(end, from(path, status.expires_at.map(output::time)));
+    let idle = status.idle.as_ref();
+    let last_use = idle.and_then(|idle| idle.last_use).map(describe_use);
+    add("last used", last_use);
+    let unused = idle.map(|idle| {
+        let why = idle.stands_still.as_ref();
+        let why = why.map(|why| format!(" (not counting now: {why})"));
+        output::span(idle.unused_seconds) + &why.unwrap_or_default()
+    });
+    add("unused for", unused);
     let restarts_in =
         (status.restart_at).map(|at| at.saturating_sub(parse::now()).0.div_ceil(1000));
     add(
@@ -972,6 +981,21 @@ fn describe_agent(agent: &AgentStatus) -> String {
         }
         state => format!("{state}{version}"),
     }
+}
+
+fn describe_use(last: LastUse) -> String {
+    let what = match last.by {
+        VmUse::Stream => "a command, a login or a connection through roost",
+        VmUse::Console => "somebody typed on its console",
+        VmUse::Port => "traffic on a forwarded port",
+        VmUse::Login => "somebody was logged in",
+        VmUse::Inhibitor => "something in the guest asked not to be stopped",
+        VmUse::Grant => "it asked roost for something",
+        VmUse::Change => "somebody changed it or its power",
+        // A newer node knows more.
+        VmUse::Unknown => return output::time(last.at),
+    };
+    format!("{}: {what}", output::time(last.at))
 }
 
 /// As the options of the command line spell it.

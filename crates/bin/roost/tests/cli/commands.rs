@@ -1248,6 +1248,46 @@ async fn the_end_of_a_vm_is_shown_in_the_words_of_any_version() {
     }
 }
 
+/// shows vm.idle on any
+#[tokio::test(flavor = "multi_thread")]
+async fn a_vm_says_for_how_long_nobody_has_used_it() {
+    let paused = "3h 25m (not counting now: the guest is paused)";
+    let typed = "2023-11-14T22:13:20Z: somebody typed on its console";
+    for (idle, last_used, unused) in [
+        (Value::Null, None, None),
+        (json!({ "unusedSeconds": 59 }), None, Some("59s")),
+        (
+            json!({
+                "unusedSeconds": 12_300, "standsStill": "the guest is paused",
+                "lastUse": { "by": "console", "at": 1_700_000_000_000_u64 },
+            }),
+            Some(typed),
+            Some(paused),
+        ),
+        (
+            json!({
+                "unusedSeconds": 0,
+                "lastUse": { "by": "something new", "at": 1_700_000_000_000_u64 },
+            }),
+            Some("2023-11-14T22:13:20Z"),
+            Some("0s"),
+        ),
+    ] {
+        let node = Node::start(move |_| {
+            let mut vm = vm();
+            vm["status"]["idle"] = idle.clone();
+            ok(&vm)
+        });
+        let shown = node.ok(&["vm", "show", "web"]).await;
+        let line = |name| {
+            let mut lines = shown.lines();
+            lines.find_map(|line| line.strip_prefix(name).map(str::trim))
+        };
+        assert_eq!(line("last used"), last_used, "{shown}");
+        assert_eq!(line("unused for"), unused, "{shown}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_vm_says_how_its_agent_is() {
     let shows = async |agent: Value| {

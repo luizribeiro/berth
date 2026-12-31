@@ -304,6 +304,17 @@ pub fn time(at: UnixMillis) -> String {
     time.map_or_else(|| at.to_string(), |time| time.to_string())
 }
 
+/// The two largest units say enough of how long something took.
+pub fn span(seconds: u64) -> String {
+    let (days, hours, minutes) = (seconds / 86_400, seconds / 3_600 % 24, seconds / 60 % 60);
+    match (days, hours, minutes) {
+        (0, 0, 0) => format!("{seconds}s"),
+        (0, 0, _) => format!("{minutes}m"),
+        (0, ..) => format!("{hours}h {minutes}m"),
+        _ => format!("{days}d {hours}h"),
+    }
+}
+
 pub fn bytes(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
     let mut value = bytes;
@@ -407,6 +418,16 @@ mod tests {
         assert_eq!(bytes(0), "0 B");
         assert_eq!(bytes(1536), "1.5 KiB");
         assert_eq!(bytes(20 << 30), "20 GiB");
+        for (seconds, text) in [
+            (0, "0s"),
+            (59, "59s"),
+            (3_599, "59m"),
+            (3_600, "1h 0m"),
+            (86_399, "23h 59m"),
+            (90_000, "1d 1h"),
+        ] {
+            assert_eq!(span(seconds), text);
+        }
         assert_eq!(time(UnixMillis(1_700_000_000_123)), "2023-11-14T22:13:20Z");
         assert_eq!(time(UnixMillis(u64::MAX)), u64::MAX.to_string());
     }
