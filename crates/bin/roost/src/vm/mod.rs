@@ -6,6 +6,7 @@ mod console;
 mod copy;
 mod create;
 mod exec;
+mod lifetime;
 mod log;
 mod parts;
 mod session;
@@ -15,17 +16,22 @@ mod spec;
 mod ssh;
 mod starting;
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 use roost_api::{
     AgentState, AgentStatus, CloneVm, DeleteVmQuery, LastUse, ListQuery, MoveVm, NicStatus, NoBody,
-    NoPath, NodeRef, Op, OpKind, Operation, PatchVm, PowerQuery, ProblemCode, ProjectQuery,
-    PutQuery, RenameVm, SwitchBackend, Vm, VmPath, ops,
+    NoPath, NoQuery, NodeRef, Op, OpKind, Operation, PatchVm, PowerQuery, ProblemCode,
+    ProjectQuery, PutQuery, RenameVm, SwitchBackend, Vm, VmPath, ops,
 };
 use roost_caps::BackendId;
 use roost_client::{Client, ClientError};
 use roost_spec::{CpuModel, RunStrategy, VmSpec, write_out};
-use roost_types::{CutBy, GiB, Name, NetworkName, Reach, SettingOrigin, VmRef, VmUse};
+use roost_types::{
+    CutBy, GiB, Name, NetworkName, Reach, SettingOrigin, UnixMillis, VmRef, VmUse, time_text,
+};
 
 use crate::{
     app::App,
@@ -34,7 +40,9 @@ use crate::{
     node,
     output::{self, Format, Row},
     parse::{self, LabelOptions},
+    terminal,
 };
+use starting::has_code;
 
 pub use create::{created_vm, made_up_name, send};
 pub use spec::{SpecOptions, Switch, delete_after};
@@ -61,7 +69,7 @@ pub enum Command {
     /// Start a VM.
     Start(ActionOptions),
     /// Shut a VM down.
-    Stop(Power),
+    Stop(StopOptions),
     /// Shut a VM down and start it with its current spec.
     Restart(Power),
     /// Reset a VM without shutting it down, as the button on a computer does.
@@ -320,6 +328,16 @@ pub struct Power {
     no_wait: bool,
 }
 
+#[derive(Debug, clap::Args)]
+pub struct StopOptions {
+    #[command(flatten)]
+    power: Power,
+    /// Do not ask before a stop after which the VM is deleted sooner than before, such as one with
+    /// --keep-stopped 0.
+    #[arg(long)]
+    yes: bool,
+}
+
 type PowerOp = Op<VmPath, PowerQuery, NoBody, Operation>;
 
 pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
@@ -338,8 +356,14 @@ pub async fn run(app: &App, command: Command) -> anyhow::Result<()> {
         Command::Compatibility(which) => compatibility::run(app, which).await,
         Command::Set(options) => set::set(app, *options).await,
         Command::Start(options) => options.run(app, &ops::VM_START).await,
-        Command::Stop(options) => options.run(app, &ops::VM_STOP).await,
-        Command::Restart(options) => options.run(app, &ops::VM_RESTART).await,
+        Command::Stop(options) => options.run(app).await,
+        Command::Restart(options) => {
+            let grace = match options.no_wait {
+                true => Duration::ZERO,
+                false => shutdown(app, &options.which, options.grace()).await?,
+            };
+            options.run(app, &ops::VM_RESTART, grace).await
+        }
         Command::Pause(options) => set_paused(app, options, true).await,
         Command::Resume(options) => set_paused(app, options, false).await,
         Command::Reset(options) => options.run(app, &ops::VM_RESET).await,
@@ -574,19 +598,76 @@ impl ActionOptions {
     }
 }
 
+/// How long the node may take to say what a stop does to a VM. People stop one because something hangs.
+const LOOK: Duration = Duration::from_secs(3);
+
+/// Whether the node refuses whoever got this error altogether, so that it would refuse a stop too.
+async fn is_shut_out(client: &Client, error: &ClientError) -> bool {
+    if !has_code(error, ProblemCode::Forbidden) {
+        return has_code(error, ProblemCode::Unauthenticated);
+    }
+    // Whoever may stop a VM may perhaps not look at it, but everybody may ask who they are.
+    let who = client.call(&ops::WHOAMI_GET, NoPath {}, NoQuery {}, NoBody);
+    who.await.is_err_and(|error| {
+        has_code(&error, ProblemCode::Forbidden) || has_code(&error, ProblemCode::Unauthenticated)
+    })
+}
+
+impl StopOptions {
+    async fn run(self, app: &App) -> anyhow::Result<()> {
+        let which = &self.power.which;
+        let client = app.client().await?;
+        let began = Instant::now();
+        let (vm, warns) = match which.get(&client.answered_within(LOOK)).await {
+            Ok(vm) => {
+                let warns = lifetime::warns_before_stop(&vm);
+                (Some(vm), warns)
+            }
+            // The stop would not get there either.
+            Err(error @ ClientError::Dial(_)) => return Err(error.into()),
+            Err(error) if has_code(&error, ProblemCode::NotFound) => (None, false),
+            Err(error) => {
+                let left = LOOK.saturating_sub(began.elapsed());
+                if is_shut_out(&client.answered_within(left), &error).await {
+                    return Err(error.into());
+                }
+                output::warn(format!(
+                    "could not check whether a stop deletes {}: {error}",
+                    which.vm
+                ));
+                (None, true)
+            }
+        };
+        // A script has nobody who could answer.
+        if warns && !self.yes && terminal::can_ask() {
+            let name = vm.as_ref().map(|vm| vm.metadata.name.to_string());
+            if !terminal::confirmed(&name.unwrap_or_else(|| which.vm.to_string()))? {
+                return Err(crate::exit::usage(
+                    "nothing was changed; say --yes to stop it",
+                ));
+            }
+        }
+        let grace = self.power.grace();
+        let grace = grace.unwrap_or_else(|| graceful(vm.as_ref()));
+        self.power.run(app, &ops::VM_STOP, grace).await
+    }
+}
+
 impl Power {
-    async fn run(self, app: &App, op: &PowerOp) -> anyhow::Result<()> {
+    /// What somebody has given the guest.
+    fn grace(&self) -> Option<Duration> {
+        self.grace.or(self.force.then_some(Duration::ZERO))
+    }
+
+    /// The guest shuts down within `grace`.
+    async fn run(self, app: &App, op: &PowerOp, grace: Duration) -> anyhow::Result<()> {
         let seconds = |grace: Duration| u32::try_from(grace.as_secs());
         let query = PowerQuery {
             project: None,
             force: self.force,
             timeout_seconds: self.grace.map(seconds).transpose()?,
         };
-        let grace = self.grace.or(self.force.then_some(Duration::ZERO));
-        let more = match self.no_wait {
-            true => None,
-            false => Some(shutdown(app, &self.which, grace).await?),
-        };
+        let more = (!self.no_wait).then_some(grace);
         power(app, op, &self.which, query, more).await
     }
 }
@@ -670,8 +751,26 @@ async fn power(
     let Some(more) = more else {
         return print_operation(app, &operation);
     };
-    (app.finish_operation_within(&client, &operation, more)).await?;
-    print(app, &which.get(&client).await?)
+    let done = (app.finish_operation_within(&client, &operation, more)).await?;
+    let mut vm = which.get(&client).await;
+    let is_stop = op.spec.id == ops::VM_STOP.spec.id;
+    if let (true, Ok(stopped)) = (is_stop, &vm) {
+        vm = lifetime::decided(&client, which, stopped.clone()).await;
+    }
+    match vm {
+        // Some are deleted as soon as they are stopped.
+        Err(error) if is_stop && has_code(&error, ProblemCode::NotFound) => {
+            print_operation(app, &done)
+        }
+        vm => {
+            let vm = vm?;
+            print(app, &vm)?;
+            if is_stop {
+                lifetime::tell_after_stop(&vm);
+            }
+            Ok(())
+        }
+    }
 }
 
 async fn delete(
@@ -743,7 +842,7 @@ pub async fn get(client: &Client, path: VmPath, project: Option<Name>) -> Result
 
 impl Row for Vm {
     const HEADER: &'static [&'static str] = &[
-        "NAME", "PROJECT", "PHASE", "NODE", "VCPUS", "MEMORY", "EXPIRES", "ID",
+        "NAME", "PROJECT", "PHASE", "NODE", "VCPUS", "MEMORY", "NEXT", "ID",
     ];
 
     fn cells(&self) -> Vec<String> {
@@ -754,7 +853,7 @@ impl Row for Vm {
             self.status.node.name.to_string(),
             output::maybe(self.spec.cpu.vcpus.as_ref()),
             memory(&self.spec),
-            self.status.expires_at.map(output::time).unwrap_or_default(),
+            lifetime::next(self).unwrap_or_default(),
             self.metadata.id.clone(),
         ]
     }
@@ -937,13 +1036,9 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
         "persistent",
         from("persistent", spec.persistent.map(output::yes)),
     );
-    let (end, path) = if spec.persistent == Some(false) {
-        ("is deleted at", "deleteAfterSeconds")
-    } else {
-        ("is stopped at", "ttlSeconds")
-    };
-    add(end, from(path, status.expires_at.map(output::time)));
     let idle = status.idle.as_ref();
+    let timeout = spec.idle_timeout_seconds.map(time_text);
+    add("idle timeout", from("idleTimeoutSeconds", timeout));
     let last_use = idle.and_then(|idle| idle.last_use).map(describe_use);
     add("last used", last_use);
     let unused = idle.map(|idle| {
@@ -952,6 +1047,26 @@ fn lines(vm: &Vm) -> Vec<(&'static str, String)> {
         output::span(idle.unused_seconds) + &why.unwrap_or_default()
     });
     add("unused for", unused);
+    let stop_at = idle.and_then(|idle| idle.stop_at).map(lifetime::moment);
+    let unless_used = |at| format!("{at}, unless somebody uses it");
+    add("is stopped at", stop_at.map(unless_used));
+    let kept = spec.keep_stopped_seconds.map(lifetime::kept);
+    add("kept stopped", from("keepStoppedSeconds", kept));
+    let end = status.expires_at;
+    let is_sooner = |at: &UnixMillis| end.is_none_or(|end| *at < end);
+    let delete_at = status.delete_at.filter(is_sooner).map(lifetime::moment);
+    add(
+        "kept longer",
+        status.kept_longer.clone().filter(|_| delete_at.is_some()),
+    );
+    let (last, path) = match (spec.persistent, &delete_at) {
+        (Some(false), None) => ("is deleted at", "deleteAfterSeconds"),
+        (Some(false), Some(_)) => ("at the latest", "deleteAfterSeconds"),
+        _ => ("is stopped at", "ttlSeconds"),
+    };
+    let unless_started = |at| format!("{at}, unless somebody starts it");
+    add("is deleted at", delete_at.map(unless_started));
+    add(last, from(path, end.map(lifetime::moment)));
     let restarts_in =
         (status.restart_at).map(|at| at.saturating_sub(parse::now()).0.div_ceil(1000));
     add(

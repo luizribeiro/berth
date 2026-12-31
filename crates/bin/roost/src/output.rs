@@ -306,13 +306,18 @@ pub fn time(at: UnixMillis) -> String {
 
 /// The two largest units say enough of how long something took.
 pub fn span(seconds: u64) -> String {
-    let (days, hours, minutes) = (seconds / 86_400, seconds / 3_600 % 24, seconds / 60 % 60);
-    match (days, hours, minutes) {
-        (0, 0, 0) => format!("{seconds}s"),
-        (0, 0, _) => format!("{minutes}m"),
-        (0, ..) => format!("{hours}h {minutes}m"),
-        _ => format!("{days}d {hours}h"),
+    let parts = [
+        (seconds / 86_400, "d"),
+        (seconds / 3_600 % 24, "h"),
+        (seconds / 60 % 60, "m"),
+    ];
+    let largest = parts.into_iter().skip_while(|part| part.0 == 0).take(2);
+    let largest = largest.filter(|part| part.0 > 0);
+    let texts: Vec<_> = largest.map(|(n, unit)| format!("{n}{unit}")).collect();
+    if texts.is_empty() {
+        return format!("{seconds}s");
     }
+    texts.join(" ")
 }
 
 pub fn bytes(bytes: u64) -> String {
@@ -422,9 +427,13 @@ mod tests {
             (0, "0s"),
             (59, "59s"),
             (3_599, "59m"),
-            (3_600, "1h 0m"),
+            (60, "1m"),
+            (3_600, "1h"),
+            (3_659, "1h"),
             (86_399, "23h 59m"),
+            (86_460, "1d"),
             (90_000, "1d 1h"),
+            (60 * 86_400, "60d"),
         ] {
             assert_eq!(span(seconds), text);
         }

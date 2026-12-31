@@ -54,6 +54,8 @@ pub struct ConnectOptions {
     pub manager: Option<Manager>,
     /// For a whole call, or until a stream opens. Uploads have no limit.
     pub timeout: Option<Duration>,
+    /// For a node to answer once there is a connection to it, if that is less.
+    pub answer: Option<Duration>,
 }
 
 /// Cheap to clone. Clones share connections.
@@ -214,6 +216,15 @@ impl Client {
     pub fn within(&self, limit: Duration) -> Self {
         let mut client = self.clone();
         Arc::make_mut(&mut client.options).timeout = Some(limit);
+        client
+    }
+
+    /// A client that waits no longer than this for a node to answer, but as long as any other to reach
+    /// it. Shares the connections.
+    #[must_use]
+    pub fn answered_within(&self, limit: Duration) -> Self {
+        let mut client = self.clone();
+        Arc::make_mut(&mut client.options).answer = Some(limit);
         client
     }
 
@@ -627,6 +638,13 @@ impl Client {
         self.options.timeout.unwrap_or(DEFAULT_TIMEOUT)
     }
 
+    async fn answer<T>(&self, answer: impl Future<Output = T>) -> Result<T, ClientError> {
+        let limit = self.options.answer.unwrap_or(Duration::MAX);
+        timeout(limit, answer)
+            .await
+            .map_err(|_| ClientError::Timeout)
+    }
+
     /// Runs a request until its reply begins.
     async fn open(&self, draft: &mut Draft) -> Result<Reply, ClientError> {
         match timeout(self.timeout(), self.execute(draft)).await {
@@ -888,7 +906,8 @@ impl Client {
             }
         } else {
             let lost = |error: hyper::Error| ClientError::Lost(error.to_string());
-            send(io, request).await.map_err(lost)
+            let reply = self.answer(send(io, request)).await;
+            reply.and_then(|reply| reply.map_err(lost))
         };
         let reply = reply.map_err(|error| draft.unanswered(self.why(&to.node.node, error)))?;
         if reply.status().is_success() {
@@ -937,11 +956,12 @@ impl Client {
         let Reply::Response(reply) = reply else {
             return Err(ClientError::Reply("a stream instead of a document".into()));
         };
-        let body = Limited::new(reply.into_body(), MAX_REPLY).collect().await;
+        let body = self.answer(Limited::new(reply.into_body(), MAX_REPLY).collect());
         let lost = |error: Box<dyn std::error::Error + Send + Sync>| {
-            draft.unanswered(self.why(&node, ClientError::Lost(error.to_string())))
+            self.why(&node, ClientError::Lost(error.to_string()))
         };
-        let bytes = body.map_err(lost)?.to_bytes();
+        let body = body.await.and_then(|body| body.map_err(lost));
+        let bytes = body.map_err(|error| draft.unanswered(error))?.to_bytes();
         if let Route::Fleet { .. } = self.shared.route {
             learn(&mut self.learned(), draft, node, &bytes);
         }

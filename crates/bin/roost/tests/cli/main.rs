@@ -13,6 +13,7 @@ mod failures;
 mod fleet;
 mod idle;
 mod images;
+mod lifetime;
 mod local;
 mod login;
 mod machine;

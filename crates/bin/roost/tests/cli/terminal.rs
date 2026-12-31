@@ -37,7 +37,7 @@ pub struct Terminal {
 }
 
 impl Terminal {
-    fn start(node: &Node, args: &[&str]) -> Self {
+    pub fn start(node: &Node, args: &[&str]) -> Self {
         Self::start_with(node, args, b"", |command| {
             command.env("ROOST_INSTANCE", "roost-test");
         })

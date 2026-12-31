@@ -3413,6 +3413,7 @@
     "roost vm stop --grace",
     "roost vm stop --no-wait",
     "roost vm stop --project",
+    "roost vm stop --yes",
     "roost vm stop <VM>",
     "roost vm switch-backend",
     "roost vm switch-backend --dry-run",

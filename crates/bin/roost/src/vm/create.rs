@@ -4,7 +4,10 @@ use roost_client::{Client, ClientError};
 use roost_spec::{FieldError, ImageRef, VmSpec, code};
 use roost_types::{Name, VmId, VmRef};
 
-use super::spec::{LifetimeOptions, SpecOptions};
+use super::{
+    lifetime,
+    spec::{LifetimeOptions, SpecOptions},
+};
 use crate::{
     app::App,
     exit::{failed, usage},
@@ -155,6 +158,7 @@ pub async fn created_vm(
     wait: bool,
 ) -> anyhow::Result<()> {
     if !wait {
+        lifetime::tell(&created.vm);
         return super::print(app, &created.vm);
     }
     let metadata = &created.vm.metadata;
@@ -164,7 +168,9 @@ pub async fn created_vm(
     let path = VmPath {
         vm: VmRef::Id(id.context("the id of the new VM")?),
     };
-    super::print(app, &super::get(client, path, None).await?)
+    let vm = super::get(client, path, None).await?;
+    lifetime::tell(&vm);
+    super::print(app, &vm)
 }
 
 struct Offer([String; 9]);

@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::{
-    Which,
+    Which, lifetime,
     parts::PartOptions,
     spec::{BootOption, ComputeOptions, LifetimeOptions, RunStrategyOption, Switch},
 };
@@ -320,6 +320,17 @@ pub async fn set(app: &App, options: Set) -> anyhow::Result<()> {
     let name = options.which.vm.to_string();
     object::report(app, "VM", &name, Some(&current), &applied, write)?;
     remind(&applied.object);
+    if lifetime::differs(&current, &applied.object) {
+        let vm = applied.object.clone();
+        if write.dry_run {
+            lifetime::tell(&vm);
+        } else {
+            match lifetime::decided(&client, which, vm).await {
+                Ok(vm) => lifetime::tell(&vm),
+                Err(_) => output::note(format!("{name} is deleted by now")),
+            }
+        }
+    }
     let taken_out = taken_out(&current.spec, &applied.object.spec);
     for disk in taken_out.filter(|_| !write.dry_run) {
         output::note(format!(

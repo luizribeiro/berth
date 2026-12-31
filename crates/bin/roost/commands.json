@@ -131,7 +131,7 @@
 {"path":"vm.snapshot.restore","about":"Replace the VM's disks and EFI variables with the saved copies","operations":["vm.snapshot.restore"],"args":["<VM>","--project","<NAME>","--no-wait","--yes"]},
 {"path":"vm.ssh","about":"Log in to a VM with this device's ssh","operations":["vm.connect","vm.start"],"reason":"starts the VM if it was stopped because nobody used it","args":["<VM>","--project","--user","-u","--port","--ssh-arg","--no-wait","<COMMAND>"]},
 {"path":"vm.start","about":"Start a VM","operations":["vm.start"],"args":["<VM>","--project","--no-wait"]},
-{"path":"vm.stop","about":"Shut a VM down","operations":["vm.stop"],"args":["<VM>","--project","--force","--grace","--no-wait"]},
+{"path":"vm.stop","about":"Shut a VM down","operations":["vm.stop"],"args":["<VM>","--project","--force","--grace","--no-wait","--yes"]},
 {"path":"vm.switch-backend","about":"Switch a stopped ARM64 VM to another backend on the same node","operations":["vm.patch"],"args":["<VM>","--project","--to","--dry-run","--reset-efi"]},
 {"path":"vm.unlock","about":"Release the lock of an operation that is stuck","operations":["vm.unlock"],"args":["<VM>","--project"]},
 {"path":"volume.delete","about":"Delete a volume with its content","operations":["volume.delete"],"args":["<VOLUME>","--project","--dry-run","--force"]},

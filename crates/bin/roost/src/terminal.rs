@@ -1,11 +1,14 @@
 //! The terminal while a guest has it.
 
-use std::{io, str::FromStr};
+use std::{
+    io::{self, Write as _},
+    str::FromStr,
+};
 
 use roost_types::PtySize;
 use rustix::{
     io::Errno,
-    stdio::{stdin, stdout},
+    stdio::{stderr, stdin, stdout},
     termios::{LocalModes, OptionalActions, Termios, isatty, tcgetattr, tcgetwinsize, tcsetattr},
 };
 use zeroize::Zeroizing;
@@ -21,6 +24,23 @@ pub fn size() -> Option<PtySize> {
         cols: size.ws_col,
         rows: size.ws_row,
     })
+}
+
+/// Whether somebody is there who sees a question and can answer it.
+pub fn can_ask() -> bool {
+    isatty(stdin()) && isatty(stderr())
+}
+
+/// Whether somebody at a terminal types the name of what a command takes away.
+pub fn confirmed(name: &str) -> io::Result<bool> {
+    if !can_ask() {
+        return Ok(false);
+    }
+    eprint!("Type {name} to go on: ");
+    io::stderr().flush()?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    Ok(answer.trim() == name)
 }
 
 /// Reads a line without showing it.

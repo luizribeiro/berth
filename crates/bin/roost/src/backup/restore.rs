@@ -1,7 +1,5 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io,
-    io::Write as _,
     time::Duration,
 };
 
@@ -308,7 +306,7 @@ async fn over(
         "{name} gets these disks as they were then: {disks}. Those that it has now become volumes, \
          named {name}-DISK-before-TIME."
     ));
-    if !options.yes && !confirmed(name)? {
+    if !options.yes && !terminal::confirmed(name.as_str())? {
         return Err(usage("nothing was changed; say --yes to replace the disks"));
     }
     let body = RestoreVm {
@@ -329,17 +327,6 @@ async fn over(
     vm::print(app, &vm::get(client, path, None).await?)?;
     output::note(format!("start it with `roost vm start {name}`"));
     Ok(())
-}
-
-fn confirmed(name: &Name) -> io::Result<bool> {
-    if !terminal::is_interactive() {
-        return Ok(false);
-    }
-    eprint!("Type {name} to go on: ");
-    io::stderr().flush()?;
-    let mut answer = String::new();
-    io::stdin().read_line(&mut answer)?;
-    Ok(answer.trim() == name.as_str())
 }
 
 fn time_to_read(backup: &Backup) -> Duration {

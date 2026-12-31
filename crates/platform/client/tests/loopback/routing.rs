@@ -561,6 +561,41 @@ async fn a_lost_answer_about_a_new_vm_names_the_vm() {
     assert_eq!(asked, [serde_json::Value::Null, id.clone(), id.clone(), id]);
 }
 
+struct TakesTime(MemoryTransport, Duration);
+
+#[async_trait]
+impl Dialer for TakesTime {
+    async fn dial(&self, to: &NodeAddr) -> Result<Arc<dyn Connection>, DialError> {
+        tokio::time::sleep(self.1).await;
+        self.0.dial(to).await
+    }
+}
+
+#[tokio::test]
+async fn a_limit_for_the_answer_does_not_count_the_way_to_the_node() {
+    let (way, limit) = (Duration::from_millis(400), Duration::from_millis(200));
+    let fleet = Fleet::default();
+    fleet.start_with(
+        1,
+        [
+            ok(&vm(vm_id(1), &name("web"), node(1))),
+            Answer::Silence,
+            Answer::Silence,
+        ],
+    );
+    let dialer = TakesTime(fleet.transport.clone(), way);
+    let signer = RequestSigner::device(fleet.id, fleet.device.clone());
+    let options = ConnectOptions::default();
+    let client = Client::with_dialer(Arc::new(dialer), signer, fleet.context([1]), options);
+    let client = client.answered_within(limit);
+    let get = || client.call(&VM_GET, by_id(1), no_project(), NoBody);
+    get().await.unwrap();
+    assert!(matches!(get().await, Err(ClientError::Timeout)));
+    let query = DeleteVmQuery::default();
+    let change = client.call(&VM_DELETE, by_id(1), query, NoBody).await;
+    assert!(matches!(change, Err(ClientError::UnknownOutcome)));
+}
+
 /// Reaches node 1 only so many times.
 struct LosesFirst {
     transport: MemoryTransport,
