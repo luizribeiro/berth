@@ -18,11 +18,11 @@ The preview shows where the VM would run. It doesn't reserve capacity.
 
 ## Start a VM
 
-Use the same SSH public key as for `my-first-vm`.
+Use the same SSH public key as for `my-first-vm`. A build machine should still be there next month, so make it `--persistent`. Without that, Roost [stops and later deletes](/docs/lifetimes/) a VM that nobody uses.
 
 ```sh
 roost vm create builds --image debian-13 --cpus 2 --memory 2G --disk 20G \
-  --network none \
+  --persistent --network none \
   --user me --ssh-key ~/.ssh/id_ed25519.pub
 roost vm list
 roost vm show builds
@@ -99,7 +99,7 @@ On a [user instance](/docs/installation/#run-as-your-own-user), the node is off 
 
 **Host autostart requires the system service.** On a [NixOS host](/docs/nixos/), `autostart.enabled` in the VM spec lets the host start a VM without waiting for the daemon. `autostart.order` sets the order, lowest first. Autostart is off by default and incompatible with `halted`.
 
-To put a time limit on a new VM, choose `--stop-after 8h` to retain its files or `--delete-after 1h` to delete it with its new disks, after 90 days at the latest. Time runs from creation. See [a job in a VM of its own](/docs/lifetimes/#run-a-job-in-a-vm-of-its-own) for an example. With `--ephemeral`, Roost stops the VM once nobody uses it and deletes it later. [How long VMs live](/docs/lifetimes/) explains what counts as use and what can delete a VM.
+Roost stops a VM without `--persistent` once nobody uses it, and deletes it later. To put a fixed time limit on a new VM instead, choose `--stop-after 8h` to retain its files or `--delete-after 1h` to delete it with its new disks, after 90 days at the latest. Time runs from creation. See [a job in a VM of its own](/docs/lifetimes/#run-a-job-in-a-vm-of-its-own) for an example. [How long VMs live](/docs/lifetimes/) explains what counts as use and what can delete a VM.
 
 ## Pause without shutting down
 

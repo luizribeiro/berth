@@ -159,7 +159,6 @@ After installation, leave the console. Delete only the installer VM. The separat
 
 ```sh
 roost vm stop installer
-roost vm set installer --protected off
 roost vm delete installer
 roost volume show bootdisk
 ```
@@ -171,7 +170,7 @@ Check that the volume is free. If you changed the bundle, stop the service, rest
 Substitute the name of your installed volume for `bootdisk`. Check that `portable` is unused. To boot the installed system on VZ, run
 
 ```sh
-roost vm create portable --backend vz --disk root=volume:bootdisk \
+roost vm create portable --persistent --backend vz --disk root=volume:bootdisk \
   --network none --agent off --run-strategy manual
 roost vm start portable
 roost vm console portable
@@ -207,11 +206,10 @@ The `darwinModules.roost` module generates the bundle and applies [declared reso
 
 ## Clean up
 
-To **delete the temporary `lab` VM and its disk**, check its name and turn off deletion protection. Skip the stop command if it's already stopped.
+To **delete the temporary `lab` VM and its disk**, check its name. Skip the stop command if it's already stopped.
 
 ```sh
 roost vm stop lab
-roost vm set lab --protected off
 roost vm delete lab
 roost local stop --instance mac-lab
 ```

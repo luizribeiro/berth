@@ -67,10 +67,9 @@ Wait for `status.attachedTo` to be `null` before reusing or deleting the volume.
 
 ## Reuse the cache on another VM
 
-When you're finished with `compiler`, turn off deletion protection and delete it. **This deletes every disk the VM still owns**, including `root` and any `extra` disk you added. The separately created `build-cache` and the detached `compiler-scratch` both survive.
+When you're finished with `compiler`, delete it. **This deletes every disk the VM still owns**, including `root` and any `extra` disk you added. The separately created `build-cache` and the detached `compiler-scratch` both survive.
 
 ```sh
-roost vm set compiler --protected off
 roost vm delete compiler
 roost -o json volume show build-cache
 ```
@@ -97,7 +96,6 @@ roost volume list
 Both volumes should now show the ID of `restored`. When finished, remove just the VM and confirm that both volumes are free again.
 
 ```sh
-roost vm set restored --protected off
 roost vm delete restored
 roost volume list
 ```

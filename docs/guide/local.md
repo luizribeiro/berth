@@ -60,4 +60,24 @@ VMs and backups created with a VM profile may not load. Remove `--profile` from 
 
 **Don't go back to an earlier build once this version has made a VM or changed the settings of one.** Earlier builds can't read [how long such a VM lives](/docs/lifetimes/). They don't list it and can't stop it, although it may go on running or start with its host. As long as there is one, that node also can't create VMs, find those of other nodes or delete images. The disks stay, and all is back once you run this version again. If you have to go back, stop these VMs first.
 
-A role or token that has `vm.create` but not [`vm.persist`](/docs/access/#grant-access-to-shared-resources) can no longer run a plain `roost vm create`, because that makes a VM that stays. To write a grant with `--persistent`, you need `vm.persist` as well. For an ephemeral VM with a hard end, an earlier `roost vm show` says `is stopped at`, although Roost deletes the VM then.
+To make a VM that stays, a role or token needs [`vm.persist`](/docs/access/#grant-access-to-shared-resources) besides `vm.create`. To write a grant with `--persistent`, you need `vm.persist` as well. For an ephemeral VM with a hard end, an earlier `roost vm show` says `is stopped at`, although Roost deletes the VM then.
+
+### New VMs end by themselves
+
+A new VM is now [ephemeral](/docs/lifetimes/) unless somebody says otherwise: Roost stops it when nobody uses it, and deletes it later. **The VMs that you have keep their lifetime.** So do your backups and the VMs in your manifests, also if you use an older `roost apply`.
+
+Check your scripts and the programs that use the API.
+
+| Before | Now |
+| --- | --- |
+| `roost vm create` makes a VM that stays | Add `--persistent` if you want to keep it. Snapshots and moves are refused without it. In the API, say `"persistent": true`. |
+| `roost vm create --protected on`, or `"protected": true` | Refused without `--persistent` or `"persistent": true`. |
+| `roost sandbox run debian-13 --name job` | `roost vm create job --image debian-13 --delete-after 1h --stop-timeout 10s`, as for [a job in a VM of its own](/docs/lifetimes/#run-a-job-in-a-vm-of-its-own) |
+| `roost vm set NAME --keep` | `roost vm set NAME --persistent` |
+| `"ttlSeconds": 600, "onExpire": "delete"` | `"deleteAfterSeconds": 600`. The former words are refused. Answers have `"persistent": false` and `deleteAfterSeconds` in their place, also for the VMs that you have. |
+| A [grant](/docs/grants/) with `--persistent` allows workers that Roost never deletes | If whoever wrote it doesn't have the new right `vm.persist`, every worker needs `deleteAfterSeconds` or is refused. |
+| An older `roost` on another computer | Update it. Its `sandbox run` and `--delete-after` are refused. Its plain `vm create` makes a VM that ends by itself, and doesn't say so. |
+
+A program can't repeat a request with `"onExpire": "delete"` after the update, not even to find the VM that it has made. If you update while it's waiting for an answer, look for the VM with `roost vm list` before you create it again.
+
+To keep things as they were, [set `--persistent on`](/docs/settings/#choose-whether-new-vms-stay) for a project or the fleet. A plain `vm create` there then takes the right `vm.persist` as well, which your [custom roles](/docs/access/#grant-access-to-shared-resources) don't have yet. Update all nodes of a fleet together, because an older one still makes a VM that stays of a request that says nothing.

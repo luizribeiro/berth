@@ -7,9 +7,10 @@ On Linux, stop [your first VM](/docs/start/#create-the-vm) and take a snapshot. 
 
 ## Save a known good boot
 
-Use `my-first-vm` in the local `default` instance. For another VM, check that it's persistent, was created by hand on the host, has booted at least once and owns all its disks. Turn off host autostart and apply any pending changes first.
+Use `my-first-vm` in the local `default` instance. Only a [persistent VM](/docs/lifetimes/#save-a-vm-before-it-goes) can have snapshots, so the first command keeps it. For another VM, check that it was created by hand on the host, has booted at least once and owns all its disks. Turn off host autostart and apply any pending changes first.
 
 ```sh
+roost vm set my-first-vm --persistent
 roost storage capabilities
 roost vm show my-first-vm
 roost vm snapshot list my-first-vm

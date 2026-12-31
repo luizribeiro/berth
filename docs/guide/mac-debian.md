@@ -76,7 +76,6 @@ The `first` ID should be unchanged and `now` should be different. These commands
 
 ```sh
 roost vm stop proof
-roost vm set proof --protected off
 roost vm delete proof
 ```
 

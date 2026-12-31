@@ -21,11 +21,11 @@ roost --context home access project show practice
 roost --context home settings show --project practice --node attic
 ```
 
-Use [Debian on `attic`](/docs/fleet/#choose-where-a-vm-runs) to create a stopped VM with deletion protection off. Create a separate 1 GiB volume on the same host.
+Use [Debian on `attic`](/docs/fleet/#choose-where-a-vm-runs) to create a VM that doesn't start. Create a separate 1 GiB volume on the same host.
 
 ```sh
 roost --context home --via attic vm create web --on attic --project practice \
-  --image debian-13 --run-strategy manual --protected off
+  --image debian-13 --run-strategy manual
 roost --context home --via attic volume set data --project practice --size 1G
 ```
 
@@ -48,7 +48,7 @@ roost --context home access project set practice --stop-timeout none
 roost --context home vm show web --project practice
 ```
 
-`web` keeps its timeout. A new VM can override a default, but [fleet limits](/docs/settings/) still apply. A project can also decide [how long its new VMs live](/docs/settings/#let-new-vms-end-by-themselves).
+`web` keeps its timeout. A new VM can override a default, but [fleet limits](/docs/settings/) still apply. A project can also decide [how long its new VMs live](/docs/settings/#choose-whether-new-vms-stay).
 
 ## Retire the practice project
 

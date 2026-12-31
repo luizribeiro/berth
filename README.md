@@ -20,7 +20,9 @@ hosts. See [current limitations](#what-does-not-work-yet) and the
 [Install Roost](docs/guide/installation.md) on Linux or macOS to run VMs under
 your own account. Then [create your first VM](docs/guide/start.md). The example
 uses a Debian 13 cloud image. Run a command, log in over SSH and check that
-your files survive a restart. To use another distribution, see
+your files survive a restart. Roost stops a new VM when nobody uses it and
+deletes it a week later. To keep one, [create it with
+`--persistent`](docs/guide/lifetimes.md). To use another distribution, see
 [Images](docs/guide/images.md).
 
 To explore without a VM, try `roostop --demo`. To browse the [guides and
@@ -195,8 +197,8 @@ rights of the VM. Only root and the members of the guest's group `roost-guest` c
 This section covers Linux QEMU/KVM. For Apple Silicon, see
 [networking on VZ and QEMU/HVF](docs/macos.md#scope).
 
-By default a persistent VM can reach the internet and your local network.
-The policy blocks direct access to the host. An ephemeral VM whose deletion time
+By default a VM can reach the internet and your local network.
+The policy blocks direct access to the host. A VM whose deletion time
 you choose, or that is deleted as soon as it stops, gets internet access only. Use
 `--reach` to select a different policy. [How long VMs live](docs/guide/lifetimes.md) says what can delete a VM.
 
@@ -419,7 +421,9 @@ needs `--force`. A VM or a volume that leaves the file stays, unless you say `--
 
 [The schema of the file](crates/portable/api/schema/manifest.json) names every field, and an
 editor can check the file with it. The spec of a VM in it is also what
-`roost vm create --file` takes, and `roost vm set --file` takes a part of one.
+`roost vm create --file` takes, and `roost vm set --file` takes a part of one. A VM in a
+manifest stays until somebody deletes it, and one from `vm create` only if the spec says
+`"persistent": true`.
 
 For an editor that expects a schema for just a VM, select `VmSpec` from the manifest
 schema. Replace `VmSpec` with any other name under `$defs` to select its schema. The API's
@@ -528,8 +532,8 @@ runs `roost login -` too, and then `roost context use home`.
 ```sh
 roost node list
 roost node capabilities
-roost vm create web --image debian-13                # wherever it fits best
-roost vm create db --image debian-13 --on attic      # on this node
+roost vm create web --image debian-13                             # wherever it fits best
+roost vm create db --image debian-13 --on attic --persistent      # on this node
 roost vm list
 roost vm console db
 ```

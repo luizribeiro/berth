@@ -221,6 +221,7 @@ through the manifest.
 {
   # The spec of a VM, for `roost vm create web --file web.json`.
   vm = pkgs.writeText "web.json" (roost.lib.mkVm {
+    persistent = true;
     disks.root.source.image = "debian";
   });
 

@@ -9,10 +9,10 @@ Pausing keeps guest memory on the source host. Shut down the guest before a flee
 
 ## Check the destination
 
-Use the [two-node fleet](/docs/fleet/) with `debian-13` on `attic`. Check that `traveler` is unused.
+Use the [two-node fleet](/docs/fleet/) with `debian-13` on `attic`. Check that `traveler` is unused. Only a [persistent VM](/docs/lifetimes/#create-a-vm-that-stays) can move.
 
 ```sh
-roost --context home --via attic vm create traveler --image debian-13 --on attic
+roost --context home --via attic vm create traveler --image debian-13 --on attic --persistent
 ```
 
 Once the guest is ready, stop it and check the destination.
@@ -62,7 +62,7 @@ The new backend must support the VM's network, devices and guest agent channel. 
 **The Debian VM from the first guide can't switch from VZ to QEMU/HVF.** VZ gives the [guest agent](/docs/guest-agent/) a communication channel called vsock. HVF can't provide it. The setting is fixed at creation and a clone keeps it. If you plan to switch later, create the VM without the agent and supply [cloud-init user data](/docs/mac-debian/) for a console login.
 
 ```sh
-roost vm create flexible --image debian-13 --backend vz --agent off --user-data FILE
+roost vm create flexible --image debian-13 --backend vz --agent off --persistent --user-data FILE
 ```
 
 | Blocker | What to do |

@@ -34,7 +34,7 @@ Save this as `build.json`. It puts `builder` in the built-in `default` project a
 }
 ```
 
-For a one-off VM, `roost vm create --file` accepts just the [`spec`](/docs/reference/manifest/types/#vmspec).
+For a one-off VM, `roost vm create --file` accepts just the [`spec`](/docs/reference/manifest/types/#vmspec). A VM that you declare [stays](/docs/lifetimes/#create-a-vm-that-stays). One from `vm create` only does if its `spec` says `"persistent": true`.
 
 ## Review and apply
 

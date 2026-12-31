@@ -5,7 +5,7 @@ description: Choose whether a VM stays or ends by itself, keep detached work run
 
 **The VMs that you already have live for as long as before.** Each keeps the lifetime it was made with, and neither an update of Roost nor a default that you set later changes that.
 
-A new VM is persistent unless you say otherwise. It stays until somebody deletes it. An ephemeral VM ends by itself: Roost stops it when nobody uses it, and deletes it after it has been stopped for a while.
+A new VM is ephemeral unless you say otherwise. It ends by itself: Roost stops it when nobody uses it, and deletes it after it has been stopped for a while. A persistent VM stays until somebody deletes it. Your project or fleet can have [another default](/docs/settings/#choose-whether-new-vms-stay).
 
 ## What can delete a VM
 
@@ -22,7 +22,7 @@ Roost never deletes a persistent VM by itself. With `--stop-after 8h` it stops o
 Use the `debian-13` image and the SSH key from [Your first virtual machine](/docs/start/).
 
 ```sh
-roost vm create scratch --image debian-13 --ephemeral \
+roost vm create scratch --image debian-13 \
   --user me --ssh-key ~/.ssh/id_ed25519.pub
 ```
 
@@ -32,7 +32,9 @@ Roost tells you what will happen to it.
 scratch is stopped once nobody has used it for 1h, and deleted once it has been stopped for 7d; `roost vm set scratch --persistent` keeps it
 ```
 
-Each of these options also makes a VM ephemeral. You can use them with `vm create` and `vm set`, for up to 90 days.
+The sentence goes to standard error, so `-o json` still prints only the VM. There, `spec` has the timers. With `--dry-run`, the command says how long the VM would live and creates nothing.
+
+Choose other times with these options, for up to 90 days. They work with `vm create` and `vm set`, and each of them also makes a VM ephemeral that wouldn't be otherwise.
 
 | Option | What Roost does | If you leave it out |
 | --- | --- | --- |
@@ -40,11 +42,26 @@ Each of these options also makes a VM ephemeral. You can use them with `vm creat
 | `--keep-stopped 14d` | Deletes the VM after it has been stopped for this long. With `0`, stopping it deletes it. | Seven days |
 | `--delete-after 8h` | Deletes the VM this long after its creation, used or not. With `vm set`, the time counts from now. | No hard end, unless a limit sets one |
 
-A new VM with `--delete-after` alone gets no other timer unless a limit adds one, so it runs until then. A project or the fleet can have [other defaults](/docs/settings/#let-new-vms-end-by-themselves).
+A new VM with `--delete-after` alone gets no other timer unless a limit adds one, so it runs until then. A project or the fleet can have [other timers](/docs/settings/#choose-whether-new-vms-stay).
 
 Check the `NEXT` column of `roost vm list` for what comes next, such as `stopped in 43m` or `deleted in 6d 23h`. `roost vm show scratch` lists the timers, the dates and what counted as use last.
 
+**A VM that Roost has stopped as idle doesn't start with its host**, not even with `--autostart on`. It stays down until somebody starts it, or until it's deleted. Make a VM persistent if it should be up whenever its host is.
+
 The first two timers count only time during which Roost has been watching. A laptop that was asleep or switched off for a month deletes nothing because of them when it comes back. The hard end counts from creation, whether the host is on or not.
+
+## Create a VM that stays
+
+Say `--persistent` for a VM that you want to keep, such as a server or the machine you work on.
+
+```sh
+roost vm create server --image debian-13 --persistent \
+  --user me --ssh-key ~/.ssh/id_ed25519.pub
+```
+
+It's protected from being deleted until you run `roost vm set server --protected off`. Making it takes the `vm.persist` right. The roles `operator` and `admin` have that, and so do you on your own computer.
+
+[Snapshots](/docs/snapshots/) and [moves](/docs/portability/) need a persistent VM. So does a [manifest](/docs/declarative/), and there you don't have to say so: every VM that you declare is persistent.
 
 ## Run a job in a VM of its own
 
@@ -157,12 +174,10 @@ To let the VM end by itself again, take its protection away in the same command.
 roost vm set scratch --ephemeral --protected off
 ```
 
-The command says what becomes of the VM, and when it goes if it's stopped already. The timers can also come from the [defaults of the project](/docs/settings/#let-new-vms-end-by-themselves). Add `--dry-run` to see them first.
+The command says what becomes of the VM, and when it goes if it's stopped already. The timers can also come from the [defaults of the project](/docs/settings/#choose-whether-new-vms-stay). Add `--dry-run` to see them first.
 
 ## Decide for others
 
-- [Make new VMs ephemeral by default](/docs/settings/#let-new-vms-end-by-themselves) in a project or in the whole fleet.
+- [Choose whether new VMs stay](/docs/settings/#choose-whether-new-vms-stay), and for how long the others do, in a project or in the whole fleet.
 - [Set limits](/docs/settings/#test-the-boundary) for the timers, or allow no VM that stays. If every VM has to end, even one that somebody keeps using, set `--max-delete-after`.
 - [Give people a role without `vm.persist`](/docs/access/#grant-access-to-shared-resources), so that they can only make ephemeral VMs.
-
-[Snapshots](/docs/snapshots/), [moves](/docs/portability/) and [manifests](/docs/declarative/) need a persistent VM.

@@ -56,6 +56,8 @@ roost vm create my-first-vm --image debian-13 --disk 10G \
 
 Roost creates a private 10 GiB disk for this VM and **boots it automatically**. On Linux the VM can reach the internet and your local network by default. On a Mac it boots offline.
 
+**Roost stops this VM once nobody has used it for an hour, and deletes it after it has been stopped for seven days**, unless you add `--persistent` here or run `roost vm set my-first-vm --persistent` later. [How long VMs live](/docs/lifetimes/) explains what counts as use.
+
 On first boot, Debian's cloud-init reads a setup disk supplied by Roost. It creates the `me` account, authorizes your public key and installs the bundled [guest agent](/docs/guest-agent/). The guest needs no network connection for this.
 
 ## Run a command
@@ -92,7 +94,7 @@ roost vm stop my-first-vm
 roost vm list
 ```
 
-Once stopped, the VM's processes are gone and the host can reuse their memory. Roost keeps the configuration and disk. It still counts the VM's configured vCPUs, memory and 10 GiB of disk space when deciding [whether another VM fits](/docs/placement/#read-a-plan).
+Once stopped, the VM's processes are gone and the host can reuse their memory. Roost keeps the configuration and disk, for seven days if the VM isn't persistent. It still counts the VM's configured vCPUs, memory and 10 GiB of disk space when deciding [whether another VM fits](/docs/placement/#read-a-plan).
 
 Start a fresh boot from the same disk and read back the file.
 
@@ -103,16 +105,17 @@ roost vm exec my-first-vm -- cat /home/me/hello
 
 You should see `Hello from Debian`. The [snapshot](/docs/snapshots/) and [backup](/docs/backups/) guides use this file to check that a restore worked.
 
-When you come back, run `roost vm list`. After a host reboot, press **Enter** if asked to start the local service, or run `roost local start`. If the VM is stopped, run `roost vm start my-first-vm`.
+When you come back, run `roost vm list`. After a host reboot, press **Enter** if asked to start the local service, or run `roost local start`. If the VM is stopped, run `roost vm start my-first-vm`. The `NEXT` column says when it would be deleted.
 
 ### Optional cleanup
 
 Confirm the destination with `roost context show` and the VM with `roost vm show my-first-vm`. [Remove any snapshots](/docs/snapshots/#retire-a-snapshot) first.
 
-These commands stop the VM, turn off deletion protection and **delete the VM and its disks**. Skip the first command if it's already stopped. The downloaded image stays available.
+These commands stop the VM and **delete it with its disks**. Skip the first command if it's already stopped. The downloaded image stays available.
 
 ```sh
 roost vm stop my-first-vm
-roost vm set my-first-vm --protected off
 roost vm delete my-first-vm
 ```
+
+A persistent VM is protected from this. Turn that off first with `roost vm set my-first-vm --protected off`.

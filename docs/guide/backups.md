@@ -25,12 +25,13 @@ Register the directory as `usb` at the top of `~/.local/state/roost/default/node
 backupRoots.usb.path = "/mnt/usb/roost"
 ```
 
-Restart the user service and check that you're looking at the right VM.
+Restart the user service and check that you're looking at the right VM. The last command [keeps it](/docs/lifetimes/#save-a-vm-before-it-goes), because a copy from a backup lives as long as the original would, counted from the restore.
 
 ```sh
 roost local stop
 roost local start
 roost vm show my-first-vm
+roost vm set my-first-vm --persistent
 ```
 
 If Roost reports that the VM and backups could share a disk, check the mount and storage pool. Reserve `--same-disk` for disposable tests. A single drive failure could take both copies.

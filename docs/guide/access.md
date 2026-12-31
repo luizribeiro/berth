@@ -39,7 +39,7 @@ roost --context home access acl set team-disks --path /storage/default --group r
 
 Use `access role set tenant --allow PRIVILEGE` or `--remove PRIVILEGE` to change every assignment of `tenant`. Built-in roles such as `viewer`, `operator` and `admin` can't be edited or deleted.
 
-A custom role that creates VMs needs `vm.persist` as well as `vm.create`. With only `vm.create`, its members can create VMs that [end by themselves](/docs/lifetimes/), such as with `roost vm create --ephemeral` or `--delete-after 8h`, but none that stay until somebody deletes them. They also can't use `roost vm set --persistent` to keep one. If a project or the fleet makes [new VMs ephemeral by default](/docs/settings/#let-new-vms-end-by-themselves), `vm.create` is also enough for a request that says nothing about it.
+With `vm.create`, the members of a custom role can create VMs that [end by themselves](/docs/lifetimes/), as new VMs do by default. For VMs that stay until somebody deletes them, and to keep one with `roost vm set --persistent`, they need `vm.persist` as well. If a project or the fleet makes [new VMs persistent by default](/docs/settings/#choose-whether-new-vms-stay), people without that right have to say `--ephemeral`.
 
 This setup allows automatic [placement](/docs/placement/). Choosing a particular host or node pool also requires `node.target` on the candidate nodes.
 

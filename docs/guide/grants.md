@@ -18,7 +18,7 @@ roost --context home -o json node settings attic
 Create the runner and copy only the Linux CLI into it. Keep your device key on your computer.
 
 ```sh
-roost --context home --via attic vm create runner --on attic --image debian-13 --disk 10G
+roost --context home --via attic vm create runner --on attic --image debian-13 --disk 10G --persistent
 roost --context home vm exec runner -- sh -c \
   'cat > /usr/local/bin/roost && chmod 755 /usr/local/bin/roost' < "$(command -v roost)"
 ```
@@ -96,5 +96,5 @@ Keep `runner` for [the guest API exercise](/docs/api/#requests-from-inside-a-gue
 
 - `grant bind` can give more runners the same grant. They share its VM count and total budgets for vCPUs, memory and disk. The per-VM limits still apply, including a separate CPU weight limit.
 - `--node` names permitted nodes. `--any-node` allows the whole fleet. The usual [placement rules](/docs/placement/) still apply.
-- `--persistent` allows workers with a stop timer or no timer. You need `vm.persist` in the project to give that out. Without it, Roost deletes a worker that names no time after `--max-ttl`, or after 90 days if that's sooner. A worker can go earlier if the project or the fleet has [timers for new VMs or a limit for how long they live](/docs/settings/#let-new-vms-end-by-themselves). With `--persistent`, a worker that says nothing about its lifetime follows the [default of the project](/docs/settings/#let-new-vms-end-by-themselves).
+- `--persistent` allows workers with a stop timer or no timer. You need `vm.persist` in the project to give that out. Without it, Roost deletes a worker that names no time after `--max-ttl`, or after 90 days if that's sooner. A worker can go earlier if the project or the fleet has [timers for new VMs or a limit for how long they live](/docs/settings/#choose-whether-new-vms-stay). With `--persistent`, a worker that says nothing about its lifetime follows the [default of the project](/docs/settings/#choose-whether-new-vms-stay).
 - `--max-depth` limits how many generations can follow. The default is one. A larger value allows a parent to pass on a subset of its permissions and limits when creating a child. The separate `--nested` option allows nested virtualization.
