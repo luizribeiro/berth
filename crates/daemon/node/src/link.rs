@@ -92,6 +92,8 @@ pub struct Link {
     /// Why the guest did not take its keys and its name, and since when.
     unmet: Option<(String, UnixMillis)>,
     hints: Vec<Hint>,
+    /// Somebody on the host asked the guest to shut down, or told the VMM to quit.
+    host_stops: bool,
     cause: Option<StopCause>,
     /// Ends the connection, and with it everything that the guest asked for through it.
     task: JoinSet<()>,
@@ -170,6 +172,7 @@ impl Link {
             VmmEvent::Hint(hint) => {
                 self.lost_vsock |=
                     matches!(&hint, Hint::SidecarExited { role, .. } if role == "vsock");
+                self.host_stops |= matches!(hint, Hint::HostStop { .. });
                 if let Hint::BlockIoError { slot, no_space } = &hint {
                     self.full = no_space.then(|| slot.clone());
                 }
@@ -371,6 +374,7 @@ impl Node {
             keys: None,
             unmet: None,
             hints: Vec::new(),
+            host_stops: false,
             cause: None,
             task: JoinSet::new(),
         };
@@ -814,8 +818,8 @@ impl Node {
         let _ = tokio::time::timeout(LAST_WORDS, silent).await;
     }
 
-    /// Why a run ended.
-    pub fn cause(&self, vm: VmId, exit: &ExitRecord, requested: bool) -> (StopReason, String) {
+    /// Why a run ended, as far as the host and its proxy have told.
+    pub fn cause(&self, vm: VmId, exit: &ExitRecord) -> StopCause {
         let info = ExitInfo {
             code: exit.code,
             signal: exit.signal,
@@ -828,8 +832,30 @@ impl Node {
         // A proxy runs as the account of the VM, so what systemd saw comes first.
         let cause = info.cause().or(seen);
         let hints = link.map_or(&[][..], |link| &link.hints);
-        let cause = cause.unwrap_or_else(|| info.explain(hints));
-        explain(&cause, exit.stop, requested)
+        cause.unwrap_or_else(|| info.explain(hints))
+    }
+
+    /// Whether the guest of a run that ended with this `cause` shut down, and not because of the host.
+    /// The proxy knows of a request by the host that could not be noted with the exit.
+    /// `was_asked` says that this node asked the guest.
+    pub fn guest_went_down(
+        &self,
+        vm: VmId,
+        run: Incarnation,
+        cause: &StopCause,
+        was_asked: bool,
+    ) -> bool {
+        let state = self.state();
+        let link = state.links.get(&vm);
+        let Some(link) = link.filter(|link| link.run == run && !link.host_stops) else {
+            return false;
+        };
+        let client = link.client.borrow();
+        let caps = client.as_ref().map(|client| client.hello().caps);
+        // Whoever ends the VMM in another way can leave the same exit code, so what the backend can
+        // tell apart has to be certain.
+        let can_tell = caps.is_none_or(|caps| caps.contains(&Cap::GuestShutdownEvent));
+        *cause == StopCause::GuestPoweroff || (was_asked && !can_tell)
     }
 }
 
@@ -991,7 +1017,7 @@ async fn follow(
 
 /// `step` is the last thing that was done to stop the VM, if anything was. The proxy may be gone
 /// before it could tell.
-fn explain(cause: &StopCause, step: Option<StopStep>, requested: bool) -> (StopReason, String) {
+pub fn explain(cause: &StopCause, step: Option<StopStep>, requested: bool) -> (StopReason, String) {
     let requested = requested || step.is_some();
     let (reason, detail) = match cause {
         StopCause::Indistinguishable(_) | StopCause::HostRequested { .. }

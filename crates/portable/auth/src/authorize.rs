@@ -147,6 +147,8 @@ pub enum SystemTask {
     TtlStop,
     /// Asks the guest of an ephemeral VM that nobody uses to shut down.
     IdleStop,
+    /// Deletes an ephemeral VM that has been stopped for long enough.
+    StoppedReaper,
     Reconcile,
     Autostart,
 }
@@ -155,7 +157,7 @@ impl SystemTask {
     /// The one operation that the task may perform.
     pub const fn op(self) -> &'static str {
         match self {
-            Self::TtlReaper => "vm.delete",
+            Self::TtlReaper | Self::StoppedReaper => "vm.delete",
             Self::TtlStop | Self::IdleStop => "vm.stop",
             Self::Reconcile | Self::Autostart => "vm.start",
         }

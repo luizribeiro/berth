@@ -57,11 +57,18 @@ pub struct Watch {
     /// What the last look could not do. It is logged once, or it would fill the log.
     trouble: Option<Problem>,
     pub usage: Usage,
-    /// `None` until the first look finds out what an earlier roostd counted.
-    pub stopped: Option<StoppedCounter>,
+    pub stopped: StoppedCounter,
 }
 
 impl Watch {
+    /// Goes on with what an earlier roostd has counted.
+    pub fn resume(known: &VmActivity) -> Self {
+        Self {
+            stopped: known.counter(),
+            ..Self::default()
+        }
+    }
+
     pub fn operation_ended(&mut self, kind: OpKind, failed: bool, now: Millis) {
         match kind {
             OpKind::Create | OpKind::Start | OpKind::Restart if !failed => {
@@ -151,18 +158,23 @@ impl Node {
     async fn reconcile(self: &Arc<Self>) -> Result<(), Problem> {
         self.follow_settings().await;
         self.forget_lapsed();
-        let watched: BTreeSet<_> = self.state().watches.keys().copied().collect();
+        let before = {
+            let state = self.state();
+            let watches = state.watches.iter();
+            watches.map(|(vm, watch)| (*vm, watch.stopped)).collect()
+        };
         // The other way round, an operation that ends in between would look like a crash.
         let activities = self.activities().await?;
         let rows = self.rows().await?;
         let there = rows.iter().map(|stored| stored.record.id).collect();
-        forget_gone(&mut self.state().watches, &watched, &there);
+        forget_gone(&mut self.state().watches, &before, &there);
         let units = self.units().await?;
         let mut desired = Vec::with_capacity(rows.len());
         for stored in &rows {
             let unit = units.iter().find(|unit| unit.vm == stored.record.id);
-            let activity = activities.get(&stored.record.id);
-            let (vm, trouble) = self.look_at(stored, unit, activity).await;
+            let before = before.get(&stored.record.id).copied();
+            let before = before.unwrap_or_default();
+            let (vm, trouble) = self.look_at(stored, unit, before).await;
             desired.push(vm);
             self.report(stored.record.id, trouble);
         }
@@ -179,6 +191,9 @@ impl Node {
                 ReconcileAction::Stop(vm) => self.act(&rows, vm, SystemTask::TtlStop).await,
                 ReconcileAction::StopIdle(vm) => self.act(&rows, vm, SystemTask::IdleStop).await,
                 ReconcileAction::Reap(vm) => self.act(&rows, vm, SystemTask::TtlReaper).await,
+                ReconcileAction::ReapStopped(vm) => {
+                    self.act(&rows, vm, SystemTask::StoppedReaper).await
+                }
                 ReconcileAction::ReportOrphan(vm) => {
                     self.report_orphan(vm);
                     Ok(())
@@ -309,12 +324,13 @@ impl Node {
     }
 
     /// Writes down what happened to a VM since the last look, and says what it should be. Trouble
-    /// with one VM must not keep the node from looking after the others.
+    /// with one VM must not keep the node from looking after the others. `before` is what the node
+    /// had counted when it read `stored`.
     async fn look_at(
         self: &Arc<Self>,
         stored: &Versioned<VmRow>,
         unit: Option<&UnitState>,
-        activity: Option<&VmActivity>,
+        before: StoppedCounter,
     ) -> (DesiredVm, Option<Problem>) {
         let row = &stored.record;
         let up = unit.filter(|unit| is_up(unit));
@@ -356,10 +372,11 @@ impl Node {
             // Without the reason why it is down, nobody knows whether it should be up again.
             should_run: row.desired_power == DesiredPower::Running && noted.is_ok(),
             strategy,
-            ended_well: last_stop.is_some_and(|stop| stop.reason == StopReason::Guest),
+            ended_well: (last_stop.as_ref()).is_some_and(|stop| stop.reason == StopReason::Guest),
             restart_at: watch.restart_at,
             ends: watch.ends_at(row, wall, now),
             is_unused: false,
+            is_left: false,
             adopted,
             busy,
         };
@@ -376,13 +393,17 @@ impl Node {
         // Under the same lock as the look, so that a stream that somebody opens now is seen either
         // here or when the stop begins.
         desired.is_unused = watch.usage.is_unused(row) && watch.end_again_at <= now;
-        let known = activity.map(|known| StoppedCounter::resume(known.run, known.stopped));
-        let stopped = watch
-            .stopped
-            .get_or_insert_with(|| known.unwrap_or_default());
-        let goes = row.spec().lifetime().keep_stopped().is_some();
-        let is_down = run == Run::Down && !busy && noted.is_ok();
-        stopped.look(row.last_run, goes && is_down, now);
+        // Otherwise somebody has stopped or changed the VM since, and `row` knows nothing of that.
+        if watch.stopped == before {
+            let goes = row.spec().lifetime().keep_stopped().is_some();
+            // Without the reason why it is down, nobody knows for how long to keep it.
+            let is_down = run == Run::Down && !busy && noted.is_ok();
+            let stopped = &mut watch.stopped;
+            stopped.look(row.last_run, goes && is_down, now);
+            let kept_for = row.kept_for(stopped.end_was_wanted());
+            let is_over = kept_for.is_some_and(|time| stopped.stopped() >= time);
+            desired.is_left = is_down && is_over && watch.end_again_at <= now;
+        }
         (desired, noted.and(told).err())
     }
 
@@ -511,7 +532,7 @@ impl Node {
         }
         let now = self.deps.clock.monotonic();
         let kind = match task {
-            SystemTask::TtlReaper => OpKind::Delete,
+            SystemTask::TtlReaper | SystemTask::StoppedReaper => OpKind::Delete,
             SystemTask::TtlStop | SystemTask::IdleStop => OpKind::Stop,
             SystemTask::Reconcile | SystemTask::Autostart => OpKind::Start,
         };
@@ -569,7 +590,7 @@ impl Node {
         };
         self.deps.late.access()?.audit(record).await?;
         let verb = match task {
-            SystemTask::TtlReaper => {
+            SystemTask::TtlReaper | SystemTask::StoppedReaper => {
                 let options = DeleteOptions {
                     write: WriteOptions {
                         force: true,
@@ -612,10 +633,10 @@ impl Node {
 /// moment after that of `watched`, or this would forget one that is new.
 fn forget_gone(
     watches: &mut BTreeMap<VmId, Watch>,
-    watched: &BTreeSet<VmId>,
+    watched: &BTreeMap<VmId, StoppedCounter>,
     there: &BTreeSet<VmId>,
 ) {
-    watches.retain(|vm, _| there.contains(vm) || !watched.contains(vm));
+    watches.retain(|vm, _| there.contains(vm) || !watched.contains_key(vm));
 }
 
 #[cfg(test)]
@@ -627,7 +648,8 @@ mod tests {
         let [stays, gone, new] = [1, 2, 3].map(|n| VmId::new(UnixMillis(n), [0; 10]));
         let mut watches: BTreeMap<_, _> =
             [stays, gone, new].map(|vm| (vm, Watch::default())).into();
-        forget_gone(&mut watches, &[stays, gone].into(), &[stays].into());
+        let watched = [stays, gone].map(|vm| (vm, StoppedCounter::default()));
+        forget_gone(&mut watches, &watched.into(), &[stays].into());
         assert_eq!(watches.into_keys().collect::<Vec<_>>(), [stays, new]);
     }
 }

@@ -4,8 +4,8 @@
 mod common;
 
 use roost_api::{
-    AgentState, DesiredPower, EventQuery, OpKind, OpState, Operation, Problem, ProblemCode,
-    StopReason, Verdict, Vm,
+    AgentState, BackupVm, DesiredPower, EventQuery, OpKind, OpState, Operation, Problem,
+    ProblemCode, StopReason, Verdict, Vm,
 };
 use roost_auth::{AllowReason, SystemTask};
 use roost_fleet_core::ReserveReply;
@@ -93,7 +93,7 @@ async fn a_guest_that_nobody_uses_is_asked_to_shut_down() {
     assert!(steps.iter().all(|step| step.gives_up_at.is_none()));
     let status = node.vm(vm).await.status;
     assert_eq!(status.desired_power, DesiredPower::Stopped);
-    guest.goes_down();
+    guest.goes_down().await;
     let ended = node.finished(&operation).await;
     assert_eq!(ended.state, OpState::Succeeded);
     node.settled(vm, VmPhase::Stopped).await;
@@ -152,7 +152,7 @@ async fn a_guest_that_says_no_goes_on_and_is_asked_less_and_less_often() {
     let no = BackendError::agent_refused(AgentRefusal::NotAllowed, "the guest says: not now");
     guest.answers(id, Err(no)).await;
     node.finished(&operation).await;
-    guest.goes_down();
+    guest.goes_down().await;
     // It did not go down for want of use.
     assert_eq!(ends(&node, vm).await, StopReason::Guest);
     assert_eq!(cuts(&world), 0);
@@ -209,7 +209,7 @@ async fn a_guest_that_hangs_keeps_its_power_and_the_vm_says_how_to_cut_it() {
     let no = BackendError::agent_refused(AgentRefusal::NotAllowed, "the guest says: not now");
     guest.answers(id, Err(no)).await;
     node.finished(&operation).await;
-    guest.goes_down();
+    guest.goes_down().await;
     let now = node.settled(vm, VmPhase::Stopped).await;
     assert_eq!(ends(&node, vm).await, StopReason::Idle);
     assert_eq!(now.status.restart_at, None);
@@ -275,7 +275,7 @@ async fn whoever_starts_a_vm_whose_guest_hangs_may_shut_it_down_from_inside() {
     let gate = world.host.hold_a_look().await;
     let start = ask(&node, vm, OpKind::Start).await.unwrap();
     assert_eq!(node.finished(&start).await.error, None);
-    guest.goes_down();
+    guest.goes_down().await;
     gate.open.notify_one();
     assert_eq!(ends(&node, vm).await, StopReason::Guest);
     guest.passes(IDLE_TIMEOUT).await;
@@ -469,7 +469,7 @@ async fn while_a_guest_shuts_down_nobody_gets_a_stream_or_starts_or_changes_its_
     // Its last words are for whoever wants to know why it does not go down.
     let console = StreamRequest::Console { replay_bytes: 0 };
     drop(guest.open(console).await);
-    guest.goes_down();
+    guest.goes_down().await;
     assert_eq!(node.finished(&operation).await.error, None);
     node.power(vm, PowerVerb::Start).await;
     let now = node.settled(vm, VmPhase::Running).await;
@@ -543,6 +543,36 @@ fn an_idle_stop_goes_on_after_a_crash_of_roostd_and_asks_nobody_again() {
     }
 }
 
+/// Its spec says that nobody wants it once it is stopped, and an idle stop is one like any other.
+#[tokio::test]
+async fn a_vm_may_go_as_soon_as_nobody_uses_it() {
+    let world = World::new();
+    let node = world.boot().await;
+    let mut guest = Guest::unused(&world, &node).await;
+    let vm = guest.vm;
+    node.lives(vm, json!({ "keepStoppedSeconds": 0 })).await;
+    let id = guest.is_asked().await;
+    let operation = guest.idle_stop().await;
+    guest.answers(id, Ok(Ack::Done)).await;
+    waits(&node, &operation).await;
+    guest.goes_unused(Millis(60_000)).await;
+    assert_eq!(node.vm(vm).await.status.phase, VmPhase::Running);
+    assert_eq!(cuts(&world), 0);
+    // Whoever only copies the VM does not want it to stay.
+    let permit = node.on("vm.backup", vm).await;
+    let backup = node.vms.back_up(&permit, BackupVm::default()).await;
+    assert_eq!(backup.unwrap_err().code, ProblemCode::Locked);
+    let permit = node.on_credentials("vm.clone", vm).await;
+    let copy = node.copy(&permit, vm, node.a_clone("copy")).await;
+    assert_eq!(copy.unwrap_err().code, ProblemCode::Locked);
+    guest.goes_down().await;
+    node.eventually("nothing is left", async || {
+        let all = node.vms.list(&node.admin()).await.unwrap();
+        (all.is_empty() && world.leftovers().is_empty()).then_some(())
+    })
+    .await;
+}
+
 /// Nobody would come back for days, and others need the memory. The host asks nobody when it boots, so
 /// it must not start the VM either.
 #[test]
@@ -572,7 +602,7 @@ fn a_vm_that_was_stopped_as_idle_leaves_its_memory_to_others_until_it_starts() {
         waits(&node, &operation).await;
         world.host.looked().await;
         assert!(!fits().await, "it still runs");
-        guest.goes_down();
+        guest.goes_down().await;
         node.finished(&operation).await;
         node.eventually("the memory is free", async || fits().await.then_some(()))
             .await;
@@ -599,7 +629,7 @@ fn a_vm_that_was_stopped_as_idle_leaves_its_memory_to_others_until_it_starts() {
         guest.tell_all().await;
         let id = guest.is_asked().await;
         guest.answers(id, Ok(Ack::Done)).await;
-        guest.goes_down();
+        guest.goes_down().await;
         node.eventually("the host does not start it", async || {
             (!world.host.starts_with_host(vm)).then_some(())
         })

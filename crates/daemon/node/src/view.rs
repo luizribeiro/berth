@@ -9,7 +9,7 @@ use roost_auth::PolicyKind;
 use roost_caps::Cap;
 use roost_node_core::starts_again;
 use roost_ops::host_problem;
-use roost_privd_proto::{ActiveState, CoreRequest, ExitRecord, HostReply, RefusalKind, UnitState};
+use roost_privd_proto::{ActiveState, CoreRequest, HostReply, RefusalKind, UnitState};
 use roost_spec::{CpuModel, RunStrategy, VmPhase};
 use roost_store::{Expect, Versioned};
 use roost_types::{
@@ -18,10 +18,12 @@ use roost_types::{
 
 use crate::{
     Node,
+    link::explain,
     operations::event,
     platform::unexpected,
     reconfigure::hardware_changes,
     records::{Definition, RunningAs, VmRow, grown, needs, user_data_digest},
+    usage::IDLE,
 };
 
 /// Why a VM is down, and whether its record says so.
@@ -122,6 +124,22 @@ fn pending_hardware(earlier: &RunningAs, definition: &Definition) -> Vec<String>
     changes
 }
 
+/// How a run ended.
+struct End {
+    stop: StopRecord,
+    /// The guest shut down, by itself or for an idle stop, and nobody else ended the VMM.
+    by_guest: bool,
+}
+
+impl From<StopRecord> for End {
+    fn from(stop: StopRecord) -> Self {
+        Self {
+            stop,
+            by_guest: false,
+        }
+    }
+}
+
 impl Node {
     pub async fn view(&self, stored: Versioned<VmRow>, units: &[UnitState]) -> Result<Vm, Problem> {
         let row = stored.record;
@@ -136,7 +154,8 @@ impl Node {
         } else {
             let requested = row.desired_power == DesiredPower::Stopped;
             // An operation may have stopped the VM, and not have written that down yet.
-            self.stop_of(&row, requested, row.lock.is_none()).await
+            let end = self.end_of(&row, requested, row.lock.is_none()).await;
+            end.map(|end| end.map(|end| end.stop))
         };
         let nodes = self.deps.late.fleet()?.node_facts();
         let node = nodes.get(&self.deps.node.id);
@@ -425,28 +444,29 @@ impl Node {
 
     /// How the last run of a VM that is down ended. `is_settled` says whether that will stay the
     /// answer to whether somebody `requested` it.
-    pub async fn stop_of(
+    async fn end_of(
         &self,
         row: &VmRow,
         requested: bool,
         is_settled: bool,
-    ) -> Result<Option<StopRecord>, Problem> {
-        let stop = self.work_out_stop(row, requested, is_settled).await?;
-        if stop == row.last_stop {
-            return Ok(stop);
+    ) -> Result<Option<End>, Problem> {
+        let end = self.work_out_end(row, requested, is_settled).await?;
+        if end.as_ref().map(|end| &end.stop) == row.last_stop.as_ref() {
+            return Ok(end);
         }
         // Once the end is written down, what the proxy said about it is forgotten. That may have
         // happened since `row` was read.
         let now = self.row(row.id).await.map(|now| now.record.last_stop);
-        Ok(now.ok().filter(|now| *now != row.last_stop).unwrap_or(stop))
+        let now = now.ok().filter(|now| *now != row.last_stop);
+        Ok(now.map_or(end, |now| now.map(End::from)))
     }
 
-    async fn work_out_stop(
+    async fn work_out_end(
         &self,
         row: &VmRow,
         requested: bool,
         is_settled: bool,
-    ) -> Result<Option<StopRecord>, Problem> {
+    ) -> Result<Option<End>, Problem> {
         let known = row.last_stop.as_ref();
         let not_told = |reason, detail: String| {
             let unseen = |run: &Incarnation| known.is_none_or(|known| known.incarnation != *run);
@@ -474,14 +494,21 @@ impl Node {
         };
         let exit = match exit {
             Ok(exit) => exit,
-            Err(stop) => return Ok(stop.or_else(|| row.last_stop.clone())),
+            Err(stop) => return Ok(stop.or_else(|| row.last_stop.clone()).map(End::from)),
         };
         if let Some(known) = known.filter(|known| known.incarnation == exit.incarnation) {
-            return Ok(Some(known.clone()));
+            return Ok(Some(known.clone().into()));
         }
         let is_idle = row.idled == Some(exit.incarnation);
         let requested = requested || is_idle || self.has_stopped(row.id, exit.incarnation);
-        let mut stop = self.stop_record(row.id, &exit, requested);
+        let cause = self.cause(row.id, &exit);
+        let (reason, detail) = explain(&cause, exit.stop, requested);
+        let mut stop = StopRecord {
+            reason,
+            detail,
+            incarnation: exit.incarnation,
+            at: exit.at,
+        };
         let was_asked = matches!(stop.reason, StopReason::Requested | StopReason::Forced);
         if was_asked && row.is_over(exit.at) {
             stop.reason = StopReason::Expired;
@@ -492,7 +519,11 @@ impl Node {
         } else if exit.stop.is_some() && !requested && is_settled && self.was_there(exit.at) {
             stop.detail += "; roostd did not ask for that, somebody else stopped its unit";
         }
-        Ok(Some(stop))
+        let is_asked = stop.reason == StopReason::Idle;
+        let by_guest = (is_asked || stop.reason == StopReason::Guest)
+            && exit.stop.is_none()
+            && self.guest_went_down(row.id, exit.incarnation, &cause, is_asked);
+        Ok(Some(End { stop, by_guest }))
     }
 
     /// Writes down why a VM is down for the operation that holds its lock, so nobody starts the VM
@@ -516,7 +547,9 @@ impl Node {
     ) -> Result<NotedStop, Problem> {
         let (vm, version, row) = (seen.record.id, seen.version, &seen.record);
         self.hear_out(vm).await;
-        let stop = self.stop_of(row, requested, true).await?;
+        let end = self.end_of(row, requested, true).await?;
+        let by_guest = end.as_ref().is_some_and(|end| end.by_guest);
+        let stop = end.map(|end| end.stop);
         let last_run = row.last_run;
         let heard = self.heard(vm);
         if stop != row.last_stop || row.running.is_some() {
@@ -550,6 +583,11 @@ impl Node {
                 if let Some(stop) = &row.last_stop {
                     let message = format!("stopped ({}): {}", stop.reason, stop.detail);
                     tx.append_event(event(&row, now, EventAction::Status, &message))?;
+                    // Any other operation has plans for the VM.
+                    let is_free = row.lock.as_ref().is_none_or(|lock| lock.reason == IDLE);
+                    if by_guest && is_free && node.may_go(vm, stop) {
+                        node.end_was_wanted(tx, vm, stop.incarnation)?;
+                    }
                 }
                 node.hold_as_in(tx, &row);
                 Ok(true)
@@ -581,15 +619,5 @@ impl Node {
     /// have been `roostd user down --stop-vms`. If it is told to end, the host may be going down.
     fn was_there(&self, at: UnixMillis) -> bool {
         self.since <= at && !self.deps.late.is_leaving()
-    }
-
-    fn stop_record(&self, vm: VmId, exit: &ExitRecord, requested: bool) -> StopRecord {
-        let (reason, detail) = self.cause(vm, exit, requested);
-        StopRecord {
-            reason,
-            detail,
-            incarnation: exit.incarnation,
-            at: exit.at,
-        }
     }
 }

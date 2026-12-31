@@ -30,7 +30,7 @@ use crate::{
     definition::{no_capacity, unprocessable},
     internal,
     limits::PartOf,
-    operations::{Change, PATIENCE, event},
+    operations::{Change, PATIENCE, event, locked},
     records::{
         AgentSetup, Before, Definition, DiskRow, Inherited, Made, RunningAs, VmRow, addresses,
         grown, needs, recorded_hash,
@@ -806,7 +806,7 @@ impl Node {
         }
         let stored = self.row(source).await?;
         if let Some(lock) = &stored.record.lock {
-            return Err(self.held(source, lock));
+            return Err(locked(lock, self.deps.clock.now()));
         }
         if version(seen)? != stored.version {
             return Err(StoreError::Stale.into());

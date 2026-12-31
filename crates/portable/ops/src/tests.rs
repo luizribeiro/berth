@@ -124,6 +124,7 @@ fn stop_idle() -> VmOp {
         graceful: Millis(1_000),
         before: DesiredPower::Running,
         again: false,
+        is_to_go_on: false,
     }
 }
 

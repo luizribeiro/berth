@@ -12,7 +12,7 @@ use roost_privd_proto::UnitState;
 use roost_service::{KeptVolume, VolumeBase};
 use roost_spec::{
     AbiPin, CompleteSpec, Completed, DiskSource, DiskSpec, GuestIdentity, ImageRef, Lifetime,
-    PortForward, Share, spec_hash,
+    PortForward, Share, built_in, spec_hash,
 };
 use roost_store::{Record, Tx};
 use roost_types::{
@@ -782,6 +782,18 @@ impl VmRow {
         self.expires_at().is_some_and(|end| end <= now)
     }
 
+    /// For how long an ephemeral VM is kept while it is stopped. Unless the node noted that the end of
+    /// its last run was wanted, somebody has a week to notice it.
+    pub fn kept_for(&self, end_was_wanted: bool) -> Option<Millis> {
+        let seconds = self.spec().lifetime().keep_stopped()?;
+        let least = if end_was_wanted && self.last_run.is_some() {
+            0
+        } else {
+            built_in::KEEP_STOPPED_SECONDS
+        };
+        Some(Millis(seconds.max(least).saturating_mul(1_000)))
+    }
+
     /// Whether others may have the CPUs and the memory of the VM while it is down.
     pub fn leaves_room(&self, now: UnixMillis) -> bool {
         let is_idle = self.idled.is_some_and(|run| self.last_run == Some(run));
@@ -905,6 +917,9 @@ pub struct OperationRow {
     pub project: UniqueName,
     pub chain: OwnerChain,
     pub temporary: bool,
+    /// Somebody asked for it, and not roostd by itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_asked_for: bool,
 }
 
 impl Record for OperationRow {
@@ -920,7 +935,9 @@ impl Record for OperationRow {
 impl OperationRow {
     /// The operation holds the lock of the VM until it ends.
     pub fn new(id: OperationId, node: NodeId, row: &mut VmRow, change: Change) -> Self {
-        let Change { op, before, .. } = change;
+        let Change {
+            op, before, is_own, ..
+        } = change;
         let now = id.time();
         row.lock = Some(LockInfo {
             operation: id,
@@ -949,7 +966,23 @@ impl OperationRow {
             project: row.project.clone(),
             chain: row.chain.clone(),
             temporary: row.spec().lifetime().is_ephemeral(),
+            is_asked_for: !is_own,
         }
+    }
+
+    /// The last run of `row`, if this has ended it for somebody.
+    pub fn ended_run(&self, row: &VmRow) -> Option<Incarnation> {
+        let is_done = self.operation.state == OpState::Succeeded;
+        let is_stop = matches!(self.op, VmOp::Stop { .. });
+        row.last_run
+            .filter(|_| self.is_asked_for && is_stop && is_done)
+    }
+
+    /// Whether somebody wants the VM to go on as they did before this idle stop, because its guest was
+    /// not asked to shut down or said no.
+    pub fn lets_it_go_on(&self) -> bool {
+        let is_to_go_on = matches!(self.op, VmOp::StopIdle { is_to_go_on, .. } if is_to_go_on);
+        is_to_go_on && !may_have_worked(VmOp::ASK, &self.journal)
     }
 
     pub fn end(&mut self, now: UnixMillis, error: Option<Problem>) {
@@ -1084,5 +1117,31 @@ mod tests {
         assert!(row.leaves_room(UnixMillis(0)));
         row.last_run = Some(Incarnation::new(UnixMillis(1), [7; 10]));
         assert!(!row.leaves_room(UnixMillis(0)));
+    }
+
+    #[test]
+    fn a_vm_goes_sooner_than_in_a_week_only_after_an_end_that_somebody_wanted() {
+        const WEEK: u64 = 604_800;
+        let mut row = idled();
+        let lives = |row: &mut VmRow, persistent: bool, keep: Option<u64>| {
+            let mut spec = serde_json::to_value(&row.definition.spec).unwrap();
+            spec["persistent"] = persistent.into();
+            spec["idleTimeoutSeconds"] = keep.map(|_| 3_600).into();
+            spec["keepStoppedSeconds"] = keep.into();
+            row.definition.spec = serde_json::from_value(spec).unwrap();
+        };
+        for (keep, other) in [(0, WEEK), (60, WEEK), (WEEK + 1, WEEK + 1)] {
+            lives(&mut row, false, Some(keep));
+            let seconds = |time: Millis| Some(time.0 / 1_000);
+            assert_eq!(row.kept_for(true).and_then(seconds), Some(keep));
+            assert_eq!(row.kept_for(false).and_then(seconds), Some(other));
+            let new = VmRow {
+                last_run: None,
+                ..row.clone()
+            };
+            assert_eq!(new.kept_for(true).and_then(seconds), Some(other));
+        }
+        lives(&mut row, true, None);
+        assert_eq!(row.kept_for(true), None);
     }
 }

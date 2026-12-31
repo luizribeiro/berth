@@ -3331,6 +3331,7 @@
           }
         }
       },
+      "isAskedFor": true,
       "journal": [
         {
           "state": "intent",
@@ -4175,6 +4176,7 @@
         "again": false,
         "before": "running",
         "graceful": 90000,
+        "isToGoOn": false,
         "kind": "stopIdle",
         "run": "01a2c9b1-4a42-7000-8000-000000010000",
         "vm": "01a2b0b7-1137-7524-8e13-ed43bc003714"
@@ -4502,6 +4504,8 @@
     "title": "vm_activity",
     "schema": 1,
     "value": {
+      "endWasWanted": true,
+      "isToGoOn": true,
       "run": "01a2b0b6-8a0c-7e2a-a5a7-1f0c4a9e7d11",
       "stopped": 86400000,
       "vm": "01a2b0b6-899c-7da8-b0c8-b498d46aeb2b"

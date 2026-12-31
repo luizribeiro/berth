@@ -7727,6 +7727,11 @@
             "const": "idleStop",
             "description": "Asks the guest of an ephemeral VM that nobody uses to shut down.",
             "type": "string"
+          },
+          {
+            "const": "stoppedReaper",
+            "description": "Deletes an ephemeral VM that has been stopped for long enough.",
+            "type": "string"
           }
         ]
       },

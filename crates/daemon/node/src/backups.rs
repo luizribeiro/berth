@@ -28,7 +28,7 @@ use crate::{
     asked_by, conflict,
     definition::graceful,
     internal,
-    operations::Change,
+    operations::{Change, locked},
     reconfigure::New,
     records::{Before, Definition, DiskRow, Inherited, Made, OperationRow, VmRow},
     vms::check_start,
@@ -239,7 +239,7 @@ impl Node {
         let stored = self.row(vm).await?;
         let row = &stored.record;
         if let Some(lock) = &row.lock {
-            return Err(self.held(vm, lock));
+            return Err(locked(lock, self.deps.clock.now()));
         }
         check_settled(row, "back it up")?;
         let unit = self.unit(vm).await?;

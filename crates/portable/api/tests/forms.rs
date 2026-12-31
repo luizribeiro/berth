@@ -98,6 +98,7 @@ fn audit_records_round_trip() {
         allow(AllowReason::System(SystemTask::TtlReaper)),
         allow(AllowReason::System(SystemTask::TtlStop)),
         allow(AllowReason::System(SystemTask::IdleStop)),
+        allow(AllowReason::System(SystemTask::StoppedReaper)),
         allow(AllowReason::System(SystemTask::Reconcile)),
         allow(AllowReason::System(SystemTask::Autostart)),
         deny(DenyCode::NoRole),

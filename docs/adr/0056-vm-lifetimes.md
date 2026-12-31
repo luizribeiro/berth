@@ -102,8 +102,22 @@ asks how long a VM lives asks that, and it replaces `deleted_after()` and `on_ex
 
 - A VM counts as stopped while it is down and **nothing would start it again**: somebody or an idle stop has stopped it, or its
   run strategy does not restart it after the way it ended. One that waits for a restart does not count.
-- A `keepStoppedSeconds` below 7 days, 0 included, applies only after a stop that somebody asked for, an idle stop or a shutdown
-  by the guest. After any other end, such as a crash or a reboot of the host, and for a VM that has not run yet, it is 7 days.
+- **A `keepStoppedSeconds` below 7 days, 0 included, holds only if roostd noted that the end of the last run was wanted.**
+  Otherwise it is 7 days. Nothing else tells afterwards: a host that shuts down, a VMM that somebody killed and a guest that
+  powered off can leave the same reason and the same desired power. roostd writes the note when
+  - a stop that somebody asked for is done, also if the VM was down already;
+  - the guest has shut down after an idle stop asked it to, and roostd knows that nobody has used the VM since. It does not know
+    that if it was restarted in between, or if it heard nothing of the guest for too long;
+  - the VMM or its proxy told that the guest powered off by itself, and nobody on the host had asked it to.
+- An exit code of 0 is not enough, because a VMM that is told to quit has the same, and so has a kernel that panics while roostd
+  is away. **Only VZ tells no more than that.** There a poweroff in the guest always means 7 days, and only after an idle stop is
+  the exit code taken for the guest's.
+- There is no note if somebody wants that run to go on and no stop has begun since, other than an idle stop that the guest
+  refused. They have asked for a start, and may have been told that a stop is under way, or that the VM is up while its guest was
+  going down. Or they have used the VM after an idle stop had asked its guest, which may still go down for that. This is in
+  `vm_activity` as well, for the next roostd.
+- The note belongs to one run, and goes when somebody or something starts the VM or gives it other disks, also if that fails or is
+  refused. Other changes of the VM leave it. One that is missing or cannot be read means 7 days, as for a VM that has not run yet.
 - With 0, stopping the VM deletes it. `vm stop` says so.
 
 ### How time is counted
@@ -112,7 +126,8 @@ asks how long a VM lives asks that, and it replaces `deleted_after()` and `on_ex
   never more than a few seconds, on a clock that stands still while the host sleeps. So a laptop that slept or was off for a month
   deletes nothing when it comes back.
 - Every request that changes the VM, its lifetime or its power sets both counters to zero, in the transaction of the change or
-  when its operation ends. So nobody loses a VM to a count from before the change.
+  when its operation ends. So nobody loses a VM to a count from before the change. A backup or a copy changes nothing of the VM and
+  leaves both alone, also if the VM is down for its backup. Otherwise one every night would keep the VM forever.
 - **The idle counter is only in memory, and nobody makes up for what roostd did not see.** It is at zero after a restart of roostd,
   and after the connection to the proxy of a run was lost and is back.
 - **It also starts over once a use would have gone unheard for too long**, whatever becomes of the VM after that. For the ports
@@ -129,8 +144,8 @@ asks how long a VM lives asks that, and it replaces `deleted_after()` and `on_ex
 - A start by roostd or by the host is not use and does not reset the idle counter, or a VM in a crash loop would never end. If the
   counter is over while a VM waits for its restart, the desired power becomes stopped, and the VM counts as ended by the crash.
 - The counter for stopped VMs belongs to the last run, and is zero for any other. It is in a record of its own, `vm_activity`,
-  because each write of `VmRow` changes the ETag of the VM. It is written when the stored value is more than five minutes off, all
-  VMs of a look in one transaction, and at once when a request resets it.
+  with the note on how that run ended, because each write of `VmRow` changes the ETag of the VM. It is written when the stored
+  value is more than five minutes off, all VMs of a look in one transaction, and at once when a request resets it.
 - The hard end works like `ttlSeconds` with `onExpire: delete` today.
 
 ### Stopping and deleting
@@ -150,9 +165,10 @@ asks how long a VM lives asks that, and it replaces `deleted_after()` and `on_ex
   an idle stop refuses if a stream is counted. The operation carries the reason `idle` and what the agent said, so both hold after
   a restart of roostd.
 - A stop, restart or deletion that somebody asks for takes the place of an idle stop that is under way. A start and other changes
-  are refused until it is over, and count as use. A console can still be opened, because its last words say why a guest does not go
-  down.
+  are refused until it is over, and count as use, so a VM with `keepStoppedSeconds: 0` then stays for 7 days. A console can still
+  be opened, because its last words say why a guest does not go down.
 - A deletion is for the version of the record that the decision was made for, as today. Starting or changing the VM changes it.
+- A VM with snapshots is not deleted, and says why. Roost gives an ephemeral VM none, so this should not happen.
 - A VM that was stopped as idle gives its CPUs and memory back to the node, like one whose time is over (`must_claim`), and claims
   them again when it starts.
 - So the host does not start such a VM when it boots, because it asks nobody whether the memory is still there. That holds even if

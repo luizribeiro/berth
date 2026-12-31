@@ -265,12 +265,19 @@ impl Node {
             }
             node.take_name(tx, &name, &row)?;
             node.keep_volumes(tx, &change.kept)?;
-            let is_own = change.is_own;
+            // A backup leaves the VM as it is. If it counted, one every night would keep the VM for ever.
+            let is_change = !change.is_own && !matches!(change.op, VmOp::Backup { .. });
             let (operation, claim) = node.operation(&mut row, change)?;
             tx.put(&row, Expect::Version(stored.version))?;
             tx.put(&operation, Expect::Absent)?;
-            if !is_own {
+            if is_change {
                 node.saw_change(tx, vm)?;
+            }
+            if operation.op.brings_back() {
+                node.is_wanted(tx, vm)?;
+            }
+            if matches!(operation.op, VmOp::Stop { .. } | VmOp::StopIdle { .. }) {
+                node.stop_begins(tx, &row)?;
             }
             Ok((operation, claim))
         });
@@ -485,12 +492,12 @@ impl Node {
                     SagaIn::Errand(result)
                 }
                 Effect::Finish(result) => {
-                    let goes_on = [ProblemCode::Timeout, ProblemCode::PreconditionFailed];
-                    if row.op.is_idle_stop() && goes_on.iter().any(|why| has_code(&result, *why)) {
-                        // Perhaps because somebody in it said no, or has logged in since its last
-                        // report.
+                    if let Err(problem) = &result
+                        && row.op.is_idle_stop()
+                    {
                         let mut state = self.state();
-                        state.watches.entry(vm).or_default().usage.start_over(now());
+                        let usage = &mut state.watches.entry(vm).or_default().usage;
+                        usage.runs_on(problem.code, now());
                     }
                     self.snapshot_fence(&row, false).await?;
                     let started = has_started.then_some(vm);
@@ -821,6 +828,8 @@ impl Node {
                 self.deps.late.storage()?.has_grown(tx, volume, size)?;
             }
             self.claim_again(&mut row);
+            // Before the host's units are looked at: it may have started another run meanwhile.
+            let ended = done.ended_run(&row);
             if let Some(units) = units {
                 row.follow(units.iter().find(|unit| unit.vm == vm && is_up(unit)));
             }
@@ -836,6 +845,12 @@ impl Node {
             let after = tx.put(&row, Expect::Version(stored.version))?;
             tx.append_event(event(&row, now, EventAction::Status, &message))?;
             self.hold_as_in(tx, &row);
+            if let Some(run) = ended {
+                self.end_was_wanted(tx, vm, run)?;
+            }
+            if done.lets_it_go_on() {
+                self.goes_on(tx, &row)?;
+            }
             if let Some(asked) = self.state().asked.get_mut(&id) {
                 let before = stored.version;
                 *asked = Some(Ended { before, after });
@@ -940,10 +955,6 @@ fn is_stop(request: &HostRequest) -> bool {
             ..
         })
     )
-}
-
-fn has_code(result: &Result<(), Problem>, code: ProblemCode) -> bool {
-    result.as_ref().is_err_and(|problem| problem.code == code)
 }
 
 /// The operation does not fail for that.

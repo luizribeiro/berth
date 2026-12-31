@@ -42,6 +42,7 @@ use operations::{Ended, Hurry};
 use platform::Platform;
 use reconcile::{Told, Watch};
 use records::{VmRow, holding_of};
+use stopped::VmActivity;
 
 pub struct NodeServices {
     pub vms: Arc<dyn VmService>,
@@ -68,14 +69,19 @@ pub async fn new(
             let row = &incoming.record.row;
             held.push((row.id, holding_of(tx, row)));
         }
-        Ok(held)
+        let (stopped, _) = tx.list_readable::<VmActivity>()?;
+        Ok((held, stopped))
     });
+    let (vms, stopped) = vms.await?;
     let offered = platform.offered(&CapacityOverride::default());
     let PortRange { first, last } = PortRange::FORWARDS;
     let mut ledger = Ledger::new(offered, first..=last);
-    for (vm, holding) in vms.await? {
+    for (vm, holding) in vms {
         ledger.adopt(vm, holding);
     }
+    // Before anybody can change a VM, or the first look would go on with a count that is over.
+    let watches = stopped.into_iter().map(|stored| stored.record);
+    let watches = watches.map(|known| (known.vm, Watch::resume(&known)));
     let node = Arc::new(Node {
         state: Mutex::new(State {
             ledger,
@@ -83,7 +89,7 @@ pub async fn new(
             hurries: BTreeMap::new(),
             asked: BTreeMap::new(),
             pending: BTreeMap::new(),
-            watches: BTreeMap::new(),
+            watches: watches.collect(),
             links: BTreeMap::new(),
             orphans: BTreeSet::new(),
             damaged: BTreeSet::new(),

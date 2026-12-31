@@ -6,7 +6,7 @@ use roost_api::{
     LocateRequest, Operation, PatchVm, Problem, ProblemCode, PutVm, RestoreBackup, Vm, VmCreated,
     VmLog, ops,
 };
-use roost_auth::{Permit, Principal, Signed, Target};
+use roost_auth::{AllowReason, Permit, Principal, Signed, SystemTask, Target};
 use roost_caps::Cap;
 use roost_fleet_core::VmRecord;
 use roost_ops::{Define, VmOp};
@@ -56,6 +56,9 @@ impl Node {
         if !is_system {
             // Also if the node is about to start the VM by itself, and this only waits for that.
             self.saw_use(vm, VmUse::Change);
+            if matches!(verb, PowerVerb::Start | PowerVerb::Restart) {
+                self.start_is_asked(vm).await?;
+            }
         }
         let stored = self.row(vm).await?;
         let row = &stored.record;
@@ -197,12 +200,19 @@ impl Node {
             }
         }
         let unit = self.unit(vm).await?;
+        let was_stopped = *permit.reason() == AllowReason::System(SystemTask::StoppedReaper);
         let node = self.clone();
         let begun: Begun = self
             .begin(vm, expected, move |row| {
                 check_manager(row, &write)?;
                 check_protection(row, principal.as_ref())?;
                 check_temporary(row, is_itself)?;
+                // The host or somebody on it may have started the VM, and a start that failed for lack
+                // of room counts as well. The record says nothing of either.
+                if was_stopped && (unit.is_some() || !node.is_left(row)) {
+                    let detail = "somebody wants the VM again";
+                    return Err(Problem::new(ProblemCode::PreconditionFailed, detail));
+                }
                 if !row.snapshots.is_empty() {
                     return Err(Problem::new(
                         ProblemCode::Conflict,

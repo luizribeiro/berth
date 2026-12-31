@@ -7,8 +7,8 @@ use roost_service::{Clock, StreamRequest, VmStream};
 use roost_spec::VmPhase;
 use roost_types::{GuestActivity, Incarnation, Millis, VmId, VmUse};
 use roost_vmm_proto::{
-    Ack, AgentCommand, AgentEvent, BackendError, CmdId, FromBackend, Observed, PortEvent, RunState,
-    ToBackend, VmmCommand, VmmEvent,
+    Ack, AgentCommand, AgentEvent, AgentRefusal, BackendError, CmdId, FromBackend, Hint, Observed,
+    PortEvent, RunState, ToBackend, VmmCommand, VmmEvent,
 };
 use serde_json::{Value, json};
 use tokio::net::UnixStream;
@@ -248,6 +248,15 @@ impl<'a> Guest<'a> {
         assert_eq!(problem.code, ProblemCode::Timeout);
     }
 
+    /// It is asked to shut down and says no.
+    pub async fn refuses(&mut self) {
+        let id = self.is_asked().await;
+        let operation = self.idle_stop().await;
+        let no = BackendError::agent_refused(AgentRefusal::NotAllowed, "not now");
+        self.answers(id, Err(no)).await;
+        assert!(self.node.finished(&operation).await.error.is_some());
+    }
+
     pub async fn answers(&mut self, id: CmdId, result: Result<Ack, BackendError>) {
         self.proxy.send(&FromBackend::Ack { id, result }).await;
     }
@@ -262,7 +271,8 @@ impl<'a> Guest<'a> {
     }
 
     /// Its guest shuts down.
-    pub fn goes_down(&self) {
+    pub async fn goes_down(&mut self) {
+        self.proxy.tell(poweroff()).await;
         self.world.host.fake.exit(&self.vm, 0).unwrap();
     }
 
@@ -360,6 +370,14 @@ pub async fn connected(world: &World, vm: VmId) -> Proxy {
     let policy = proxy.next().await;
     assert!(matches!(policy, ToBackend::GuestPolicy(_)), "{policy:?}");
     proxy
+}
+
+/// What the VMM says of a guest that shuts down.
+pub fn poweroff() -> VmmEvent {
+    VmmEvent::Hint(Hint::GuestShutdown {
+        guest_initiated: true,
+        reason: None,
+    })
 }
 
 pub fn exec() -> StreamRequest {

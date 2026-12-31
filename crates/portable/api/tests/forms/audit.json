@@ -308,7 +308,7 @@
       "verdict": {
         "allow": {
           "reason": {
-            "system": "reconcile"
+            "system": "stoppedReaper"
           }
         }
       }
@@ -333,7 +333,7 @@
       "verdict": {
         "allow": {
           "reason": {
-            "system": "autostart"
+            "system": "reconcile"
           }
         }
       }
@@ -356,8 +356,10 @@
       "requestId": "01",
       "target": "/projects/lab",
       "verdict": {
-        "deny": {
-          "code": "noRole"
+        "allow": {
+          "reason": {
+            "system": "autostart"
+          }
         }
       }
     }
@@ -380,7 +382,7 @@
       "target": "/projects/lab",
       "verdict": {
         "deny": {
-          "code": "guestNever"
+          "code": "noRole"
         }
       }
     }
@@ -403,7 +405,7 @@
       "target": "/projects/lab",
       "verdict": {
         "deny": {
-          "code": "notOwned"
+          "code": "guestNever"
         }
       }
     }
@@ -426,7 +428,7 @@
       "target": "/projects/lab",
       "verdict": {
         "deny": {
-          "code": "notSelf"
+          "code": "notOwned"
         }
       }
     }
@@ -449,7 +451,7 @@
       "target": "/projects/lab",
       "verdict": {
         "deny": {
-          "code": "noGrant"
+          "code": "notSelf"
         }
       }
     }
@@ -472,7 +474,7 @@
       "target": "/projects/lab",
       "verdict": {
         "deny": {
-          "code": "creatorLost"
+          "code": "noGrant"
         }
       }
     }
@@ -485,6 +487,29 @@
       "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
       "op": "vm.create",
       "peer": "localSocket",
+      "principal": {
+        "node": {
+          "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
+        }
+      },
+      "proof": "308f494100ecbae5165a68ff083bc466eef9c04a4a5b3a46882a5a920aa68ece",
+      "requestId": "01",
+      "target": "/projects/lab",
+      "verdict": {
+        "deny": {
+          "code": "creatorLost"
+        }
+      }
+    }
+  },
+  {
+    "title": "record",
+    "value": {
+      "at": 1798160400000,
+      "count": 3,
+      "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
+      "op": "vm.create",
+      "peer": "fleet",
       "principal": {
         "node": {
           "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
@@ -511,7 +536,7 @@
       "count": 3,
       "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
       "op": "vm.create",
-      "peer": "fleet",
+      "peer": "guest",
       "principal": {
         "node": {
           "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
@@ -538,7 +563,7 @@
       "count": 3,
       "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
       "op": "vm.create",
-      "peer": "guest",
+      "peer": "relay",
       "principal": {
         "node": {
           "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
@@ -561,7 +586,7 @@
       "count": 3,
       "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
       "op": "vm.create",
-      "peer": "relay",
+      "peer": "system",
       "principal": {
         "node": {
           "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
@@ -584,7 +609,7 @@
       "count": 3,
       "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
       "op": "vm.create",
-      "peer": "system",
+      "peer": "localSocket",
       "principal": {
         "node": {
           "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
@@ -607,7 +632,7 @@
       "count": 3,
       "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
       "op": "vm.create",
-      "peer": "localSocket",
+      "peer": "fleet",
       "principal": {
         "node": {
           "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
@@ -630,7 +655,7 @@
       "count": 3,
       "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
       "op": "vm.create",
-      "peer": "fleet",
+      "peer": "guest",
       "principal": {
         "node": {
           "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
@@ -653,7 +678,7 @@
       "count": 3,
       "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
       "op": "vm.create",
-      "peer": "guest",
+      "peer": "relay",
       "principal": {
         "node": {
           "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
@@ -676,7 +701,7 @@
       "count": 3,
       "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
       "op": "vm.create",
-      "peer": "relay",
+      "peer": "system",
       "principal": {
         "node": {
           "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
@@ -699,7 +724,7 @@
       "count": 3,
       "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
       "op": "vm.create",
-      "peer": "system",
+      "peer": "localSocket",
       "principal": {
         "node": {
           "node": "n_aeaqcaibaeaqcaibaeaqcaibae"
@@ -722,7 +747,7 @@
       "count": 3,
       "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
       "op": "vm.create",
-      "peer": "localSocket",
+      "peer": "fleet",
       "principal": null,
       "proof": null,
       "requestId": "01",
@@ -741,7 +766,7 @@
       "count": 3,
       "node": "n_aeaqcaibaeaqcaibaeaqcaibae",
       "op": "vm.create",
-      "peer": "fleet",
+      "peer": "guest",
       "principal": {
         "node": {
           "node": "n_aeaqcaibaeaqcaibaeaqcaibae"

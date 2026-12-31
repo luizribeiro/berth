@@ -88,6 +88,8 @@ pub enum VmOp {
         before: DesiredPower,
         /// The guest was asked before in this run. Whatever it says now, it may still go down for that.
         again: bool,
+        /// Whether somebody wanted the run to go on. They still do if the guest says no.
+        is_to_go_on: bool,
     },
     /// A new definition takes effect while the VM is down.
     Restart {
@@ -179,6 +181,29 @@ impl VmOp {
             | Self::SnapshotRestore { vm, .. }
             | Self::Backup { vm, .. }
             | Self::Restore { vm, .. } => *vm,
+        }
+    }
+
+    /// Whether somebody wants the VM after it, whatever becomes of the operation.
+    pub const fn brings_back(&self) -> bool {
+        match self {
+            Self::Start { .. }
+            | Self::Restart { .. }
+            | Self::Backup { pause: Some(_), .. }
+            | Self::Restore { .. }
+            | Self::SnapshotRestore { .. } => true,
+            Self::Create { .. }
+            | Self::Clone { .. }
+            | Self::Stop { .. }
+            | Self::StopIdle { .. }
+            | Self::Reset { .. }
+            | Self::SetPaused { .. }
+            | Self::Delete { .. }
+            | Self::Reconfigure { .. }
+            | Self::Autostart { .. }
+            | Self::SnapshotCreate { .. }
+            | Self::SnapshotDelete { .. }
+            | Self::Backup { pause: None, .. } => false,
         }
     }
 

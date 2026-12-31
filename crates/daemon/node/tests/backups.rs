@@ -14,8 +14,8 @@ use std::{
 
 use roost_age::{Key, Recipients};
 use roost_api::{
-    Backup, BackupAccess, BackupKeySpec, BackupVm, DesiredPower, OpKind, OpState, Operation,
-    Problem, ProblemCode, PutRequest, RestoreBackup, Vm, VmCreated,
+    Backup, BackupAccess, BackupKeySpec, BackupVm, CloneVm, DesiredPower, OpKind, OpState,
+    Operation, Problem, ProblemCode, PutRequest, RestoreBackup, Vm, VmCreated,
 };
 use roost_auth::{Permit, Principal, Privilege, Target};
 use roost_backup_core::BackedUpVm;
@@ -23,10 +23,16 @@ use roost_host::HostEffects as _;
 use roost_privd_proto::{CoreRequest, HostRefusal, HostRequest, PoolId, RefusalKind, UnitVerb};
 use roost_service::{PowerOptions, PowerVerb, WriteOptions};
 use roost_spec::{DiskSource, VmPhase};
-use roost_types::{BackupId, BackupRoot, Bytes64, GiB, HowTaken, Labels, Name, VmId, VolumeId};
+use roost_types::{
+    BackupId, BackupRoot, Bytes64, GiB, HowTaken, Labels, Millis, Name, VmId, VolumeId,
+};
 use serde_json::{Value, json};
 
-use common::{Node, World, apart_from_idle, id, killed_everywhere, name, roostd};
+use common::{
+    Node, World, apart_from_idle,
+    guest::{Guest, connected},
+    id, killed_everywhere, name, roostd, roostd_alone,
+};
 
 static OWNER: LazyLock<Key> = LazyLock::new(Key::generate);
 
@@ -277,6 +283,76 @@ fn a_restored_vm_is_persistent_only_from_a_permit_that_includes_it() {
         assert!(refused.detail.contains("vm.persist"), "{refused:?}");
         let made = restored(&node, restore("ends", Some(3600)).await.unwrap()).await;
         assert_eq!(made.spec.persistent, Some(false));
+    });
+}
+
+/// Otherwise one every night would keep a VM for ever that nobody wants.
+#[test]
+fn whoever_copies_a_stopped_vm_does_not_start_its_count_over() {
+    let world = world();
+    let days = Millis(500_000_000);
+    let vms = roostd_alone(async {
+        let node = world.boot().await;
+        add_key(&node).await;
+        let mut vms = Vec::new();
+        for called in ["backup", "copy", "stop"] {
+            let vm = id(&node.create(called, spec()).await);
+            node.power(vm, PowerVerb::Stop).await;
+            let timers = json!({ "idleTimeoutSeconds": 3_600, "keepStoppedSeconds": 604_800 });
+            node.lives(vm, timers).await;
+            vms.push(vm);
+        }
+        vms
+    });
+    roostd_alone(world.were_stopped_for(&vms, days));
+    roostd_alone(async {
+        let node = world.boot().await;
+        world.host.looked().await;
+        let [backup, copy, stop] = vms[..] else {
+            panic!("{vms:?}");
+        };
+        let operation = begin(&node, backup, BackupVm::default()).await.unwrap();
+        assert_eq!(node.finished(&operation).await.error, None);
+        let also = [Privilege::VmCredentials, Privilege::VmPersist];
+        let permit = node.on_with("vm.clone", copy, &also).await;
+        let stays = CloneVm {
+            persistent: Some(true),
+            ..node.a_clone("second")
+        };
+        let made = node.copy(&permit, copy, stays).await;
+        assert_eq!(node.finished(&made.unwrap().operation).await.error, None);
+        node.power(stop, PowerVerb::Stop).await;
+        // The node writes the count down only once it is off by minutes.
+        for _ in 0..80 {
+            world.clock.pass(Millis(5_000));
+            world.host.looked().await;
+        }
+        for vm in [backup, copy] {
+            assert!(node.stopped_for(vm).await.unwrap() > days);
+        }
+        assert!(node.stopped_for(stop).await.unwrap() < days);
+    });
+}
+
+#[test]
+fn a_backup_is_no_use_of_a_vm_that_runs() {
+    let world = world();
+    roostd_alone(async {
+        let node = world.boot().await;
+        add_key(&node).await;
+        let mut guest = Guest::start(&world, &node, spec()).await;
+        guest.tell_all().await;
+        let before = guest.counts().await;
+        let backup = BackupVm {
+            graceful_seconds: Some(0),
+            ..stop()
+        };
+        let operation = begin(&node, guest.vm, backup).await.unwrap();
+        guest.proxy = connected(&world, guest.vm).await;
+        assert_eq!(node.finished(&operation).await.error, None);
+        guest.tell_all().await;
+        assert!(guest.counts().await > before);
+        assert_eq!(guest.last_use().await, None);
     });
 }
 
@@ -711,6 +787,39 @@ fn a_run_that_nobody_saw_says_nothing_about_restored_disks() {
         let listed = backups(&node).await;
         let listed = listed.iter().find(|listed| listed.id == last).unwrap();
         assert_eq!(listed.how, HowTaken::PowerCut);
+    });
+}
+
+/// Somebody has stopped the VM before, but nobody wants the end of what it is now.
+#[test]
+fn a_backup_or_a_restore_takes_back_that_a_vm_may_go_soon() {
+    let world = world();
+    roostd(async {
+        let node = world.boot().await;
+        let vm = a_vm(&world, &node).await;
+        let may_go = async || {
+            let noted = node.activity(vm).await;
+            noted.is_some_and(|noted| noted["endWasWanted"] == true)
+        };
+        let backup = back_up(&node, vm).await;
+        node.power(vm, PowerVerb::Stop).await;
+        assert!(may_go().await);
+        let restore = restore_over(&node, vm, backup).await.unwrap();
+        assert!(!may_go().await);
+        assert_eq!(node.finished(&restore).await.error, None);
+        assert!(!may_go().await);
+
+        node.power(vm, PowerVerb::Stop).await;
+        assert!(may_go().await);
+        // The host starts it by itself, and the backup is to do that again.
+        let gate = world.host.hold_a_look().await;
+        let verb = UnitVerb::Start;
+        let start = CoreRequest::Unit { vm, verb };
+        world.host.call(start.into()).await.unwrap();
+        let backup = begin(&node, vm, stop()).await.unwrap();
+        assert!(!may_go().await);
+        gate.open.notify_one();
+        assert_eq!(node.finished(&backup).await.error, None);
     });
 }
 

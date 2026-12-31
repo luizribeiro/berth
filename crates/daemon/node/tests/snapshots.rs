@@ -10,7 +10,6 @@ use std::{
 
 use common::{Node, World, id, killed_everywhere, name};
 use roost_api::{Operation, Problem, ProblemCode, SnapshotVm, VmSnapshots};
-use roost_auth::{Permit, Privilege, Target};
 use roost_host::HostEffects;
 use roost_privd_proto::{
     CoreRequest, HostRefusal, HostRequest, PoolId, RefusalKind, StorageRequest, VolumeOp,
@@ -46,27 +45,8 @@ fn request() -> SnapshotVm {
     }
 }
 
-async fn snapshot_permit(node: &Node, vm: VmId, action: &str) -> Permit {
-    let target = node.on(action, vm).await.target().clone();
-    let fleet = node.deps.late.fleet().unwrap();
-    let roster = fleet.roster();
-    let context = roster.auth(node.me(), node.deps.clock.now());
-    let mut uses = vec![(Privilege::VmCredentials, target.clone())];
-    if action == RESTORE {
-        uses.push((Privilege::VmPower, target.clone()));
-        uses.push((Privilege::VmConfigure, target.clone()));
-    }
-    if action != DELETE {
-        uses.push((
-            Privilege::StorageUse,
-            Target::storage(Name::default_storage(), node.me(), &fleet.node_facts()),
-        ));
-    }
-    node.permit_for(&context, &node.admin(), action, &target, &uses, None)
-}
-
 async fn begin(node: &Node, vm: VmId, action: &str) -> Result<Operation, Problem> {
-    let permit = snapshot_permit(node, vm, action).await;
+    let permit = node.on_snapshot(action, vm).await;
     let seen = node.vm(vm).await.metadata.resource_version;
     node.vms.snapshot(&permit, request(), &seen).await
 }
@@ -216,7 +196,7 @@ async fn snapshot_capture_requires_version_and_credentials_and_excludes_concurre
             .await
             .is_err()
     );
-    let create = snapshot_permit(&node, vm, CREATE).await;
+    let create = node.on_snapshot(CREATE, vm).await;
     assert_eq!(
         node.vms
             .snapshot(&create, request(), "0")

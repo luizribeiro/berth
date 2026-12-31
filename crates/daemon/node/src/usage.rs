@@ -3,7 +3,10 @@
 
 use std::sync::Arc;
 
-use roost_api::{DesiredPower, EventAction, LastUse, OpKind, Problem, ProblemCode, VmIdle, ops};
+use roost_api::{
+    DesiredPower, EventAction, LastUse, OpKind, Problem, ProblemCode, StopReason, StopRecord,
+    VmIdle, ops,
+};
 use roost_auth::Permit;
 use roost_node_core::{Blind, IdleCounter, Run, Sight, Since};
 use roost_ops::VmOp;
@@ -34,6 +37,8 @@ pub struct Usage {
     grants: Users,
     /// The log says already that nobody uses the VM.
     is_told: bool,
+    /// The run whose guest was asked to shut down and did not say no.
+    asked: Option<Incarnation>,
 }
 
 impl Usage {
@@ -71,6 +76,25 @@ impl Usage {
             _ => &self.streams,
         };
         users.one_more()
+    }
+
+    fn is_asked(&mut self, run: Incarnation) {
+        self.asked = Some(run);
+        self.idle.asked();
+    }
+
+    /// The guest still runs after an idle stop that failed for this reason.
+    pub fn runs_on(&mut self, why: ProblemCode, now: Millis) {
+        if why == ProblemCode::Timeout {
+            // It may still go down for that.
+            self.idle.count_again(now);
+            return;
+        }
+        self.asked = None;
+        if why == ProblemCode::PreconditionFailed {
+            // Perhaps because somebody has logged in since its last report.
+            self.start_over(now);
+        }
     }
 
     /// Somebody may have used the VM while the node could not hear of it.
@@ -138,7 +162,7 @@ impl Node {
     pub fn may_ask(&self, row: &VmRow, run: Incarnation) -> bool {
         let mut state = self.state();
         let usage = state.unused(row, run);
-        usage.map(|usage| usage.idle.asked()).is_some()
+        usage.map(|usage| usage.is_asked(run)).is_some()
     }
 
     /// `seen` is the version that this was decided for.
@@ -157,6 +181,7 @@ impl Node {
             let run = run.filter(|run| node.state().unused(row, *run).is_some());
             let run = run.ok_or_else(in_use)?;
             let again = row.idled.replace(run) == Some(run);
+            let known = node.activity(vm).filter(|known| known.run == Some(run));
             Ok(Change {
                 is_own: true,
                 ..Change::from(VmOp::StopIdle {
@@ -165,10 +190,23 @@ impl Node {
                     graceful: row.patience(graceful(row.spec()), node.deps.clock.now()),
                     before: std::mem::replace(&mut row.desired_power, DesiredPower::Stopped),
                     again,
+                    is_to_go_on: known.is_some_and(|known| known.is_to_go_on),
                 })
             })
         };
         self.begin(vm, Some(seen), change).await.map(drop)
+    }
+
+    /// Whether a guest that ended its run did what somebody wanted. If an idle stop asked it to, the node
+    /// has to know that nobody has used the VM since: whoever did would lose it. The VM may run like any
+    /// other by then, and its guest go down for that all the same.
+    pub fn may_go(&self, vm: VmId, stop: &StopRecord) -> bool {
+        let state = self.state();
+        let usage = state.watches.get(&vm).map(|watch| &watch.usage);
+        match usage.filter(|usage| usage.asked == Some(stop.incarnation)) {
+            Some(usage) => usage.idle.since_asked() == Since::Unused,
+            None => stop.reason != StopReason::Idle,
+        }
     }
 
     /// Whether somebody uses a run whose guest was asked to shut down and did not.
@@ -186,9 +224,11 @@ impl Node {
         (row.desired_power, row.idled) = (DesiredPower::Running, None);
         // What was wrong is that it did not stop.
         row.failure = (row.failure).filter(|failure| failure.kind != OpKind::Stop.key());
-        let now = self.deps.clock.now();
+        let (now, node) = (self.deps.clock.now(), self.clone());
         let write = self.deps.store.write(move |tx| {
             tx.put(&row, Expect::Version(version))?;
+            // Its guest may still go down for what it was asked, and only this says so then.
+            node.goes_on(tx, &row)?;
             let message = "runs on, because somebody uses it again";
             tx.append_event(event(&row, now, EventAction::Status, message))
         });
@@ -207,12 +247,11 @@ impl Node {
     pub fn saw_use(&self, vm: VmId, by: VmUse) {
         let (wall, now) = (self.deps.clock.now(), self.deps.clock.monotonic());
         let mut state = self.state();
-        state
-            .watches
-            .entry(vm)
-            .or_default()
-            .usage
-            .used(by, now, wall);
+        let watch = state.watches.entry(vm).or_default();
+        watch.usage.used(by, now, wall);
+        if by == VmUse::Change {
+            watch.stopped.start_over();
+        }
     }
 
     /// The VM is in use from now on until the result is gone, and whoever wants to stop it as an idle

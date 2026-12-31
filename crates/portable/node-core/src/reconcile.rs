@@ -19,6 +19,8 @@ pub struct DesiredVm {
     pub ends: Option<(Millis, OnExpire)>,
     /// It runs, and nobody has used it for as long as its spec says.
     pub is_unused: bool,
+    /// It is down, and has been for as long as it is kept then.
+    pub is_left: bool,
     /// roostd holds the control connection of the running VM.
     pub adopted: bool,
     /// An operation is in flight, and it alone decides.
@@ -44,6 +46,8 @@ pub enum ReconcileAction {
     StopIdle(VmId),
     /// The VM is not to stay when its time is over.
     Reap(VmId),
+    /// Nobody started the VM again for so long that it goes.
+    ReapStopped(VmId),
     /// A unit without a record. Reported and never touched.
     ReportOrphan(VmId),
 }
@@ -86,8 +90,11 @@ fn plan_vm(vm: &DesiredVm, state: ActiveState, now: Millis) -> Option<ReconcileA
         ActiveState::Active => vm.is_unused.then_some(ReconcileAction::StopIdle(vm.vm)),
         // Settles by itself.
         ActiveState::Activating | ActiveState::Deactivating => None,
+        ActiveState::Inactive | ActiveState::Failed if vm.comes_back(now) => {
+            (vm.restart_at <= now).then_some(ReconcileAction::Start(vm.vm))
+        }
         ActiveState::Inactive | ActiveState::Failed => {
-            (vm.comes_back(now) && vm.restart_at <= now).then_some(ReconcileAction::Start(vm.vm))
+            vm.is_left.then_some(ReconcileAction::ReapStopped(vm.vm))
         }
     }
 }
@@ -164,6 +171,7 @@ mod tests {
             restart_at: Millis(0),
             ends: None,
             is_unused: false,
+            is_left: false,
             adopted: false,
             busy: false,
         }
@@ -299,6 +307,44 @@ mod tests {
     }
 
     #[test]
+    fn only_a_vm_that_is_down_and_stays_so_goes_because_it_was_stopped() {
+        let left = DesiredVm {
+            is_left: true,
+            should_run: false,
+            ..desired(1)
+        };
+        let plan = |vm: &DesiredVm, state| {
+            plan_reconcile(std::slice::from_ref(vm), &[unit(1, state)], Millis(10))
+        };
+        let reap = [ReconcileAction::ReapStopped(vm(1))];
+        assert_eq!(plan(&left, ActiveState::Inactive), reap);
+        assert_eq!(plan(&left, ActiveState::Failed), reap);
+        assert_eq!(
+            plan_reconcile(std::slice::from_ref(&left), &[], Millis(10)),
+            reap
+        );
+        for state in [
+            ActiveState::Activating,
+            ActiveState::Active,
+            ActiveState::Deactivating,
+        ] {
+            assert!(!plan(&left, state).contains(&reap[0]), "{state:?}");
+        }
+        let busy = DesiredVm {
+            busy: true,
+            ..left.clone()
+        };
+        let restarts = DesiredVm {
+            should_run: true,
+            restart_at: Millis(11),
+            ..left
+        };
+        for waits in [busy, restarts] {
+            assert_eq!(plan(&waits, ActiveState::Inactive), []);
+        }
+    }
+
+    #[test]
     fn restarts_slow_down_until_a_run_lasts() {
         let mut backoff = Backoff::default();
         let waits: Vec<_> = (0..10).map(|_| backoff.next(Millis(100)).0).collect();
@@ -371,6 +417,7 @@ mod tests {
                     }
                     ReconcileAction::Stop(_)
                     | ReconcileAction::StopIdle(_)
+                    | ReconcileAction::ReapStopped(_)
                     | ReconcileAction::Reap(_) => panic!("nothing has a time to live"),
                 }
             }

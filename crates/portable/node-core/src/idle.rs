@@ -172,10 +172,15 @@ impl IdleCounter {
         self.start_over(now);
     }
 
-    /// Somebody may have used the VM meanwhile, and nobody would have told.
-    pub fn start_over(&mut self, now: Millis) {
+    /// The guest did not shut down, and gets the whole time again before the next question.
+    pub fn count_again(&mut self, now: Millis) {
         self.unused = Millis(0);
         self.looked_at = Some(now);
+    }
+
+    /// Somebody may have used the VM meanwhile, and nobody would have told.
+    pub fn start_over(&mut self, now: Millis) {
+        self.count_again(now);
         self.since_asked = self.since_asked.max(Since::Unheard);
     }
 
@@ -624,7 +629,11 @@ mod tests {
         vm.after(30_001, Run::Unheard);
         assert_eq!(vm.counter.since_asked(), Since::Used);
         vm.counter.asked();
+        vm.counter.count_again(vm.now);
         assert_eq!(vm.counter.since_asked(), Since::Unused);
+        assert_eq!(vm.counter.unused(), Millis(0));
+        vm.counter.start_over(vm.now);
+        assert_eq!(vm.counter.since_asked(), Since::Unheard);
     }
 
     #[test]

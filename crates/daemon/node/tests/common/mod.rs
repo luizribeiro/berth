@@ -34,10 +34,10 @@ use roost_host::{
     FakeEffects, HostEffects,
     ctl::{FrameReader, FrameWriter, read_first, split},
 };
-use roost_hostfx::{Bundle, Paths, UnitKind, prepare_user, read_start};
+use roost_hostfx::{Bundle, Paths, UnitKind, prepare_user, read_start, write_exit};
 use roost_privd_proto::{
-    ActiveState, AdmitImage, CoreRequest, HostMode, HostReply, HostRequest, HostResult, PoolId,
-    StorageRequest, UnitVerb, VolumeOp, VolumeReply,
+    ActiveState, AdmitImage, CoreRequest, ExitRecord, HostMode, HostRefusal, HostReply,
+    HostRequest, HostResult, PoolId, RefusalKind, StorageRequest, UnitVerb, VolumeOp, VolumeReply,
 };
 use roost_service::{
     Admission, Backend, BackendSelection, Clock, Deps, FleetService, GuestRefusals, ImageSource,
@@ -67,6 +67,8 @@ use tokio::{net::UnixStream, sync::Notify, task};
 pub struct TestClock {
     real: SystemClock,
     ahead: AtomicU64,
+    /// By how much somebody set the clock of the host ahead.
+    set_ahead: AtomicU64,
 }
 
 impl TestClock {
@@ -78,6 +80,10 @@ impl TestClock {
         self.ahead.fetch_sub(time.0, Ordering::SeqCst);
     }
 
+    pub fn is_set_ahead(&self, time: Millis) {
+        self.set_ahead.fetch_add(time.0, Ordering::SeqCst);
+    }
+
     fn ahead(&self) -> Millis {
         Millis(self.ahead.load(Ordering::SeqCst))
     }
@@ -85,7 +91,8 @@ impl TestClock {
 
 impl Clock for TestClock {
     fn now(&self) -> UnixMillis {
-        self.real.now().after(self.ahead())
+        let set_ahead = Millis(self.set_ahead.load(Ordering::SeqCst));
+        self.real.now().after(self.ahead()).after(set_ahead)
     }
 
     fn monotonic(&self) -> Millis {
@@ -274,6 +281,45 @@ impl TestHost {
         starts.count()
     }
 
+    /// As a host does that shuts down, or somebody with systemctl.
+    pub async fn stops(&self, vm: VmId) {
+        let verb = UnitVerb::Stop {
+            graceful: Millis(1_000),
+        };
+        let stop = CoreRequest::Unit { vm, verb };
+        self.call(stop.into()).await.unwrap();
+    }
+
+    /// Somebody or the kernel kills the VMM.
+    pub fn kills(&self, vm: VmId, oom: bool) {
+        let paths = self.fake.paths();
+        let exit = ExitRecord {
+            incarnation: read_start(paths, &vm).unwrap().unwrap().incarnation,
+            code: None,
+            signal: Some(9),
+            oom,
+            at: SystemClock::default().now(),
+            stop: None,
+        };
+        write_exit(paths, &vm, &exit).unwrap();
+        let unit = UnitKind::Vmm.name(paths, &vm);
+        self.fake.executor().units().set(&unit, ActiveState::Failed);
+    }
+
+    /// Nothing comes of so many starts of a unit.
+    pub fn refuses_to_start(&self, times: usize) {
+        let is_start = |request: &HostRequest| {
+            let HostRequest::Core(CoreRequest::Unit { verb, .. }) = request else {
+                return false;
+            };
+            matches!(verb, UnitVerb::Start)
+        };
+        for _ in 0..times {
+            let refusal = HostRefusal::new(RefusalKind::Io, "the unit is broken");
+            self.fake.refuse_next(is_start, refusal);
+        }
+    }
+
     pub fn cut(&self, cut: Option<Cut>) {
         *self.cut.lock().unwrap() = cut;
     }
@@ -364,8 +410,8 @@ impl HostEffects for TestHost {
         let publishing = matches!(request, HostRequest::Core(CoreRequest::Apply { .. }));
         let mut reply = self.fake.call(request).await?;
         if publishing && self.fail_after_publish.swap(false, Ordering::Relaxed) {
-            return Err(roost_privd_proto::HostRefusal::new(
-                roost_privd_proto::RefusalKind::NoSpace,
+            return Err(HostRefusal::new(
+                RefusalKind::NoSpace,
                 "failed after publishing launch",
             ));
         }
@@ -596,7 +642,11 @@ impl World {
         let write = self.store.write(move |tx| {
             for vm in vms {
                 let row = tx.get::<RawVm>(&vm.to_string())?.unwrap().record.0;
-                let activity = json!({ "vm": vm, "run": row["lastRun"], "stopped": time });
+                let known = tx.get::<RawActivity>(&vm.to_string())?;
+                let known = known.map(|known| known.record.0);
+                let known = known.filter(|known| known["run"] == row["lastRun"]);
+                let mut activity = known.unwrap_or(json!({ "vm": vm, "run": row["lastRun"] }));
+                activity["stopped"] = json!(time);
                 tx.put(&RawActivity(activity), Expect::Any)?;
             }
             Ok(())
@@ -799,6 +849,25 @@ impl Node {
         let uses: Vec<_> = (also.iter())
             .map(|privilege| (*privilege, target.clone()))
             .collect();
+        self.permit_for(&context, &self.admin(), op, &target, &uses, None)
+    }
+
+    pub async fn on_snapshot(&self, op: &str, vm: VmId) -> Permit {
+        let target = self.on(op, vm).await.target().clone();
+        let fleet = self.deps.late.fleet().unwrap();
+        let roster = fleet.roster();
+        let context = roster.auth(self.me(), self.deps.clock.now());
+        let mut uses = vec![(Privilege::VmCredentials, target.clone())];
+        if op == "vm.snapshot.restore" {
+            uses.push((Privilege::VmPower, target.clone()));
+            uses.push((Privilege::VmConfigure, target.clone()));
+        }
+        if op != "vm.snapshot.delete" {
+            uses.push((
+                Privilege::StorageUse,
+                Target::storage(Name::default_storage(), self.me(), &fleet.node_facts()),
+            ));
+        }
         self.permit_for(&context, &self.admin(), op, &target, &uses, None)
     }
 
@@ -1024,11 +1093,24 @@ impl Node {
         .await;
     }
 
-    /// For how long the VM has been stopped according to what the node wrote down.
-    pub async fn stopped_for(&self, vm: VmId) -> Option<Millis> {
+    /// What the node wrote down about the time that the VM has been stopped.
+    pub async fn activity(&self, vm: VmId) -> Option<Value> {
         let row = (self.deps.store).read(move |tx| tx.get::<RawActivity>(&vm.to_string()));
-        let row = row.await.unwrap()?.record.0;
-        Some(serde_json::from_value(row["stopped"].clone()).unwrap())
+        Some(row.await.unwrap()?.record.0)
+    }
+
+    /// As if the node had not been able to write down something newer.
+    pub async fn has_activity(&self, activity: Value) {
+        let write = self.deps.store.write(move |tx| {
+            let activity = RawActivity(activity);
+            tx.put(&activity, Expect::Any)
+        });
+        write.await.unwrap();
+    }
+
+    pub async fn stopped_for(&self, vm: VmId) -> Option<Millis> {
+        let stopped = self.activity(vm).await?["stopped"].clone();
+        Some(serde_json::from_value(stopped).unwrap())
     }
 
     /// Writes the record of `operation` down as that of `count` others.
@@ -1431,7 +1513,9 @@ pub struct Proxy {
 impl Proxy {
     /// Answers the next connection for the VM, and drops those for others.
     pub async fn serve(world: &World, vm: VmId) -> Self {
-        Self::with_caps(world, vm, Cap::ALL.iter().copied().collect()).await
+        let caps: CapSet = Cap::ALL.iter().copied().collect();
+        let caps = &caps - &*world.host.lacks.lock().unwrap();
+        Self::with_caps(world, vm, caps).await
     }
 
     pub async fn with_caps(world: &World, vm: VmId, caps: CapSet) -> Self {
@@ -1441,7 +1525,10 @@ impl Proxy {
                 continue;
             }
             let (mut reader, mut writer) = split(socket);
-            let hello = reader.read().await.unwrap();
+            // The roostd that connected may have ended since.
+            let Ok(hello) = reader.read().await else {
+                continue;
+            };
             let hello = hello.message::<ToBackend>().unwrap();
             let Some(ToBackend::Hello { client, .. }) = hello else {
                 panic!("{hello:?}");
