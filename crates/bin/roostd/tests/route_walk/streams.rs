@@ -1,6 +1,12 @@
 //! Whoever holds a stream open is still asked whether it may.
 
-use std::time::{Duration, Instant};
+use std::{
+    io,
+    pin::Pin,
+    sync::Arc,
+    task::{Context, Poll},
+    time::{Duration, Instant},
+};
 
 use bytes::Bytes;
 use http::StatusCode;
@@ -11,9 +17,13 @@ use roost_auth::{
 };
 use roost_fleet_core::{RosterOp, VmRecord};
 use roost_service::{ForwardReply, testing::key};
-use roost_transport::{ApiStream, StreamError, UpgradeReply, request_upgrade};
+use roost_transport::{ApiStream, Io, StreamError, UpgradeReply, request_upgrade};
 use roost_types::{Manager, VmId, VmRef};
 use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncWrite, AsyncWriteExt},
+    sync::Notify,
+};
 
 use crate::fakes::LOGOUT;
 use crate::guests::{created, grant_with};
@@ -348,6 +358,76 @@ async fn a_guest_that_works_with_another_node_uses_its_vm_here() {
     until_asked(&world, &web, before + 5).await;
     drop((stream, far_side));
     asks_no_more(&world, &web).await;
+}
+
+/// A node that is finished and reads no more.
+struct Deaf(Arc<Notify>);
+
+impl AsyncWrite for Deaf {
+    fn poll_write(self: Pin<&mut Self>, _: &mut Context<'_>, _: &[u8]) -> Poll<io::Result<usize>> {
+        self.0.notify_one();
+        Poll::Ready(Err(io::ErrorKind::ConnectionReset.into()))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+/// A command in a VM of another node, to which `remote` leads.
+async fn far_command(remote: impl Io + 'static) -> ApiStream {
+    let world = World::new().await;
+    let mut vm = world.vm("web").await;
+    let far = VmId::new(world.deps.clock.now(), [7; 10]);
+    let record = world.record(far, name("far"), &key(ATTIC));
+    world.fleet.records.lock().unwrap().push(record);
+    vm.metadata.id = far.to_string();
+    *world.fleet.answer.lock().unwrap() = Some(ForwardReply::Upgraded(Box::new(remote)));
+    let opened = open(&world, Caller::Root, ops::VM_EXEC.spec, &vm).await;
+    opened.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_another_node_says_last_arrives_after_it_has_stopped_listening() {
+    let (says, heard) = tokio::io::duplex(1 << 16);
+    let refuses = Arc::new(Notify::new());
+    let mut stream = far_command(tokio::io::join(heard, Deaf(refuses.clone()))).await;
+    let typed = Bytes::from_static(b"too late");
+    stream.send(StreamChannel::Stdin, typed).await.unwrap();
+    let refused = tokio::time::timeout(PATIENCE, refuses.notified()).await;
+    refused.expect("nothing was passed on");
+
+    let mut node = ApiStream::server(Box::new(says)).await;
+    let words = Bytes::from_static(b"done");
+    (node.send(StreamChannel::Stdout, words.clone()).await).expect("nobody listens any more");
+    node.close().await.unwrap();
+    let last = tokio::time::timeout(PATIENCE, stream.recv()).await;
+    assert_eq!(last.unwrap().unwrap(), Some((StreamChannel::Stdout, words)));
+    let end = tokio::time::timeout(PATIENCE, stream.recv()).await;
+    assert_eq!(end.unwrap().unwrap(), None);
+}
+
+/// Otherwise the command would run on the other node until somebody ended it there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_caller_that_dies_ends_a_command_elsewhere_that_reads_nothing() {
+    let (theirs, mut prints) = tokio::io::duplex(1 << 10);
+    let mut stream = far_command(theirs).await;
+    let is_full = Duration::from_millis(500);
+    let typed = Bytes::from(vec![0; 32 << 10]);
+    while let Ok(sent) =
+        tokio::time::timeout(is_full, stream.send(StreamChannel::Stdin, typed.clone())).await
+    {
+        sent.unwrap();
+    }
+    drop(stream);
+
+    let refused = async { while prints.write_all(&[0; 512]).await.is_ok() {} };
+    let refused = tokio::time::timeout(PATIENCE, refused).await;
+    refused.expect("the command keeps running");
 }
 
 /// More than all buffers hold, so neither side can wait until the other one is finished.

@@ -18,6 +18,7 @@ use roost_service::{Admission, FanoutCaller, ForwardReply, ForwardRequest};
 use roost_transport::{BoxIo, accept_upgrade};
 use roost_types::NodeId;
 use serde::de::DeserializeOwned;
+use tokio::io::AsyncWriteExt;
 
 use super::{
     call::Call,
@@ -167,14 +168,13 @@ impl Call {
             }
         };
         tokio::spawn(async move {
-            let Ok(mut local) = local.await else {
+            let Ok(local) = local.await else {
                 return;
             };
-            let mut remote = remote;
             // The other node checks what it knows. Only this one knows whether its own channel is
             // still the same caller's.
             tokio::select! {
-                _ = tokio::io::copy_bidirectional(&mut local, &mut remote) => {}
+                () = relay(local, remote) => {}
                 () = self.caller_is_gone() => {}
             }
         });
@@ -260,6 +260,24 @@ impl Call {
 fn misdirected(node: NodeId) -> Problem {
     let detail = format!("the node {node} has to answer this");
     Problem::new(ProblemCode::Misdirected, detail).with_hint(node.to_string())
+}
+
+/// A node whose guest is finished reads no more, and what it said last may still be on its way. A
+/// caller that takes nothing more ends both directions, because a command that reads nothing would
+/// never notice.
+async fn relay(local: BoxIo, remote: BoxIo) {
+    let (mut from_local, mut to_local) = tokio::io::split(local);
+    let (mut from_remote, mut to_remote) = tokio::io::split(remote);
+    let there = async {
+        let _ = tokio::io::copy(&mut from_local, &mut to_remote).await;
+        let _ = to_remote.shutdown().await;
+        Ok(())
+    };
+    let back = async {
+        tokio::io::copy(&mut from_remote, &mut to_local).await?;
+        to_local.shutdown().await
+    };
+    let _ = tokio::try_join!(there, back);
 }
 
 fn passed_back(
